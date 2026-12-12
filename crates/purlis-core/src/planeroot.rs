@@ -1197,6 +1197,8 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
         aliases: AliasBook::of(root),
         disk: std::cell::RefCell::default(),
         may_clone: may_clone(cmd),
+        line: cmd,
+        may_define: std::cell::OnceCell::new(),
     };
     let mut walk = Walk {
         made: Made::default(),
@@ -1213,9 +1215,6 @@ fn walked_once(cmd: &str, cwd: &str, root: &str, elsewhere: Option<Vec<Elsewhere
             .saturating_mul(cmd.len())
             .saturating_add(STRING_BUDGET_FLOOR),
         functions: std::collections::HashSet::new(),
-        body_moves: std::collections::HashMap::new(),
-        body_texts: std::collections::HashMap::new(),
-        calling: std::collections::HashSet::new(),
         unread_clones: Vec::new(),
         too_many_unread_clones: false,
     };
@@ -1423,6 +1422,22 @@ struct Shared<'a> {
     disk: std::cell::RefCell<Disk>,
     /// The line spells `clone` somewhere, quoting aside ([`may_clone`]).
     may_clone: bool,
+    /// The line the walk began with.
+    line: &'a str,
+    /// The line may define a function anywhere the walk reads it
+    /// ([`shellseg::may_define_a_function`]), asked once and only where a segment's own words
+    /// differ from its words ([`Shared::may_define`]).
+    may_define: std::cell::OnceCell<bool>,
+}
+
+impl Shared<'_> {
+    /// Whether the line may define a function anywhere the walk reads it, or is read as before
+    /// O5 already: a line read as the guards read it before O5 (round 5).
+    fn may_define(&self) -> bool {
+        *self.may_define.get_or_init(|| {
+            shellseg::reading_as_before() || shellseg::may_define_a_function(self.line)
+        })
+    }
 }
 
 /// What the disk said of the directories the gits on one line may run in: asked once for the
@@ -1479,11 +1494,9 @@ impl Shared<'_> {
     }
 
     /// Where one git may run, under each reading of its directory words and from each
-    /// directory the shell may be in: whether one of them acts on the root's repository, and,
-    /// where `listed`, every other directory it runs in, [`MAX_ELSEWHERE_DIRS`] at most, and
-    /// whether there were more. One pass over the directories, for both answers. A shell that
-    /// may be in the root or in a clone is judged in each (O5): a reading in the root does not
-    /// hide the clone's.
+    /// directory the shell may be in: whether one of them acts on the root's repository, and
+    /// otherwise, where `listed`, every directory it runs in, [`MAX_ELSEWHERE_DIRS`] at most,
+    /// and whether there were more. One pass over the directories, for both answers.
     fn placed(
         &self,
         readings: &[Reading],
@@ -1492,7 +1505,6 @@ impl Shared<'_> {
     ) -> (bool, Vec<String>, bool) {
         let configured = |dir: &str, git_dir: Option<&str>| self.configured_work_tree(dir, git_dir);
         let (mut dirs, mut more): (Vec<String>, bool) = (Vec::new(), false);
-        let mut named = false;
         for (pre, inherited, chdir) in readings {
             for dir in here {
                 let dir = if chdir.is_empty() {
@@ -1502,8 +1514,7 @@ impl Shared<'_> {
                 };
                 let targets = git_target_with(&dir, pre, inherited, &configured);
                 if targets.iter().any(|target| self.reaches_the_root(target)) {
-                    named = true;
-                    continue;
+                    return (true, Vec::new(), false);
                 }
                 // The directory git runs in is the first of its subjects ([`git_target`]).
                 let Some(runs_in) = targets.into_iter().next().filter(|_| listed && !more) else {
@@ -1520,7 +1531,7 @@ impl Shared<'_> {
                 dirs.push(runs_in);
             }
         }
-        (named, dirs, more)
+        (false, dirs, more)
     }
 }
 
@@ -1559,17 +1570,8 @@ struct Walk {
     left_open: bool,
     /// The bytes of handed-on strings the walk may still read ([`STRING_BUDGET_PER_BYTE`]).
     budget: usize,
-    /// The names of the functions the line defines, as met ([`shellwrap::function_header`]).
+    /// The names of the functions the line defines, as met ([`function_body`]).
     functions: std::collections::HashSet<String>,
-    /// Where a function the line defines leaves the shell, for one whose body moves it: where
-    /// its body ended, and whether a move in it was loose (O5). A call takes the line there.
-    body_moves: std::collections::HashMap<String, (Whereabouts, bool)>,
-    /// The commands of each function the line defines, a line each, nested bodies' included:
-    /// a call reads them from where it is (O5).
-    body_texts: std::collections::HashMap<String, (Vec<String>, Vec<Spot>)>,
-    /// The functions whose bodies are being read for a call, so a call inside one is not read
-    /// again.
-    calling: std::collections::HashSet<String>,
     /// [`LineGit::unread_clones`].
     unread_clones: Vec<Vec<String>>,
     /// [`LineGit::too_many_unread_clones`].
@@ -1755,8 +1757,14 @@ fn walk_line_as_written(
     let segments = read_as_the_line_set(segments);
     // Whether every git on the line only reads: only then is a segment that only assigns, or a
     // git its own reading names, read exactly (O5). A line with a git that may write is read
-    // as before.
-    let reads_alone = only_git_reads(&segments);
+    // as before, and so is any line that may define a function anywhere
+    // ([`shellseg::may_define_a_function`]). Asked only where a segment's own reading differs
+    // from its words, the one place the answer changes anything, so a plain line pays nothing.
+    let reads_alone = segments
+        .iter()
+        .any(|seg| seg.assigns_only || !seg.own.is_empty())
+        && !shared.may_define()
+        && only_git_reads(&segments);
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
     let carried = shellwrap::exported_env_shared(&argvs);
     let aliases = &shared.aliases;
@@ -1807,19 +1815,12 @@ fn walk_line_as_written(
     // second, this walk exports each bare assignment itself.
     let mut allexport_own = false;
     let mut allexport_given = outer.allexport;
-    // The function bodies open around the segment (O5): where the line was where each opened,
-    // and what its moves are measured from, put back where it closes. A body runs only where
-    // its function is called, so its moves move only the rest of it.
-    let mut bodies: Vec<BodyOpen> = Vec::new();
     // What a segment's own reading wrote, put in force from the next segment on (O5).
     let mut wrote_by_own = (false, false, false);
     for (i, seg) in segments.iter().enumerate() {
         walk.wrote |= std::mem::take(&mut wrote_by_own.0);
         walk.changed |= std::mem::take(&mut wrote_by_own.1);
         walk.git_wrote |= std::mem::take(&mut wrote_by_own.2);
-        while let Some(body) = bodies.pop_if(|body| body.level > seg.in_bodies) {
-            body.close(&mut here, &mut left_behind, &mut loose_cd, walk);
-        }
         // Taken apart each segment, so a string handed on can be walked with the whole of it.
         let own = carried.before(i);
         exported.extend_from_slice(&own[exports_taken..]);
@@ -1827,21 +1828,9 @@ fn walk_line_as_written(
         if fed_heredocs || !in_quotes.is_empty() {
             ever.merge(here.clone());
         }
-        // A function's definition (O5): where the reader hands its header over as a segment of
-        // its own, and its body's commands as segments after it, they are read where the line
-        // is, where a call right after the definition runs them. Where it did not
-        // ([`shellseg::JoinedSegment::in_bodies`]'s bound), the body is read as before, from
-        // a place the guard cannot name.
-        let apart = segments
-            .get(i + 1)
-            .is_some_and(|next| next.in_bodies > seg.in_bodies);
-        let header = shellwrap::function_header(&seg.argv).filter(|_| apart);
-        let unread_body = if header.is_none() {
-            function_body(&seg.argv)
-        } else {
-            None
-        };
-        if let Some(body) = unread_body {
+        // A function's body runs wherever, and with whatever arguments, the shell calls it:
+        // read as a line of its own from a directory the guard cannot name.
+        if let Some(body) = function_body(&seg.argv) {
             let keyword = seg.argv.first().is_some_and(|word| word == "function");
             // A `git` that only forwards to git is git (#9247).
             if let Some(name) = seg.argv.get(usize::from(keyword))
@@ -1849,95 +1838,29 @@ fn walk_line_as_written(
             {
                 walk.functions.insert(name.clone());
             }
+            let line: Vec<String> = body.iter().map(|w| crate::handoff::quote(w)).collect();
             walk_line(
-                &requoted(body),
+                &line.join(" "),
                 Whereabouts::unnamed(),
                 &Outer::default(),
                 depth + 1,
                 shared,
                 walk,
             );
-        } else if let Some((names, rest)) = header {
-            for name in names {
-                // A `git` that only forwards to git is git (#9247).
-                if !(name == "git" && only_forwards_to_git(cmd)) {
-                    walk.functions.insert(name.clone());
-                }
-            }
-            // Words after the header the reader did not hand over apart are the body's first
-            // command, read as a line of its own from where the line is.
-            let mut texts = Vec::new();
-            if !rest.is_empty() {
-                let line = requoted(rest);
-                walk_line(
-                    &line,
-                    here.clone(),
-                    &Outer::default(),
-                    depth + 1,
-                    shared,
-                    walk,
-                );
-                for body in &mut bodies {
-                    body.texts.push(line.clone());
-                }
-                texts.push(line);
-            }
-            bodies.push(BodyOpen {
-                level: seg.in_bodies + 1,
-                here: here.clone(),
-                left_behind: std::mem::take(&mut left_behind),
-                loose_cd,
-                names: names.to_vec(),
-                texts,
-            });
-        } else if seg.in_bodies > 0 {
-            // A body's command is one of each body open around it.
-            let line = requoted(&seg.argv);
-            for body in &mut bodies {
-                body.texts.push(line.clone());
-            }
-        }
-        // A body runs where its function is called: a call of one the line defines reads its
-        // commands, in turn, from where the call is (O5).
-        // A body already read from this place, with what the line knew there, is not read
-        // again.
-        let called = if walk.body_texts.is_empty() {
-            String::new()
-        } else {
-            shellwrap::split_env_chdir(&seg.argv).prog
-        };
-        if let Some((texts, read)) = walk.body_texts.get_mut(&called)
-            && !walk.calling.contains(&called)
-            && let spot = Spot::of(&here)
-            && !read.contains(&spot)
-        {
-            read.push(spot);
-            let texts = texts.clone();
-            walk.calling.insert(called.clone());
-            walk_line(
-                &texts.join("\n"),
-                here.clone(),
-                &Outer::default(),
-                depth + 1,
-                shared,
-                walk,
-            );
-            walk.calling.remove(&called);
         }
         // The command after assignments holding a substitution (`x=$(…) git …`) is in the
         // segment's own words, where the words handed out are the substitution's: read as well
         // as a line of its own, each assignment the shell fills in a variable's (O5).
-        if !reads_alone && !seg.assigns_only {
+        if !reads_alone && !seg.assigns_only && !seg.own.is_empty() {
             let filled = |word: &String| word.contains(shellseg::SUBSTITUTED);
-            if let Some(at) = seg
-                .own
+            let own = seg.own_words();
+            if let Some(at) = own
                 .iter()
                 .position(|word| !shellwrap::is_env_assignment(word))
-                && seg.own[..at].iter().any(filled)
-                && !seg.own[at..].iter().any(filled)
+                && own[..at].iter().any(filled)
+                && !own[at..].iter().any(filled)
             {
-                let line = seg
-                    .own
+                let line = own
                     .iter()
                     .map(|word| match word.split_once('=') {
                         Some((name, _)) if filled(word) => format!("{name}=\"$_\""),
@@ -1984,7 +1907,7 @@ fn walk_line_as_written(
         } else {
             &seg.argv
         };
-        let own: &[String] = if reads_alone { &seg.own } else { &[] };
+        let own: &[String] = if reads_alone { seg.own_words() } else { &[] };
         let assigned_splice = assignment_splice(program_words, own);
         let call = match &assigned_splice {
             Some(AssignmentSplice::Program(argv)) => shellwrap::split_env_chdir(argv),
@@ -2036,12 +1959,9 @@ fn walk_line_as_written(
             parts.extend(inherited_parts());
             LineEnv::of(parts)
         };
-        // A call of a function the line defines takes the shell where its body left it (O5).
-        if let Some((there, loose)) = walk.body_moves.get(&prog) {
-            here.merge(there.clone());
-            loose_cd |= *loose;
-        }
-        if let Some(cd) = cd_call(&seg.argv, &prog, &args).or_else(|| filled_cd(seg)) {
+        if let Some(cd) = cd_call(&seg.argv, &prog, &args)
+            .or_else(|| (!seg.own.is_empty()).then(|| filled_cd(seg)).flatten())
+        {
             let moved = if cd
                 .args
                 .iter()
@@ -2252,10 +2172,7 @@ fn walk_line_as_written(
                 };
                 // Fail closed: a directory the guard cannot name may be the root (#1323).
                 let unnamed = spliced || (!named && (here.anywhere || readings.is_none()));
-                let acts_in = match (
-                    &readings,
-                    elsewhere.is_some() && !unnamed && (!named || !dirs.is_empty()),
-                ) {
+                let acts_in = match (&readings, elsewhere.is_some() && !named && !unnamed) {
                     (Some(readings), true) => Some((dirs, more_dirs, pointed_by_name(readings))),
                     _ => None,
                 };
@@ -2287,11 +2204,10 @@ fn walk_line_as_written(
                     unquoted_substitution: unquoted,
                     command_filled: filled,
                 };
-                // One that may also run in a clone is read there too (O5).
                 if named || unnamed {
-                    out.push(inv.clone());
-                }
-                if let (Some(list), Some((dirs, more_dirs, pointed))) = (elsewhere, acts_in) {
+                    out.push(inv);
+                } else if let (Some(list), Some((dirs, more_dirs, pointed))) = (elsewhere, acts_in)
+                {
                     list.push(Elsewhere {
                         inv,
                         dirs,
@@ -2419,9 +2335,6 @@ fn walk_line_as_written(
     walk.wrote |= wrote_by_own.0;
     walk.changed |= wrote_by_own.1;
     walk.git_wrote |= wrote_by_own.2;
-    while let Some(body) = bodies.pop() {
-        body.close(&mut here, &mut left_behind, &mut loose_cd, walk);
-    }
     here.merge(left_behind);
     exported.extend_from_slice(&carried.before(segments.len())[exports_taken..]);
     ever.merge(here.clone());
@@ -2773,7 +2686,7 @@ fn may_clone(cmd: &str) -> bool {
 }
 
 /// The first command of a function's body, where `argv` defines one (`f() { …`, `f() ( …`,
-/// `function f { …`) and the reader handed the definition over as one segment whose words begin
+/// `function f { …`): the reader hands the definition over as one segment whose words begin
 /// with the name. `None` for any other segment.
 fn function_body(argv: &[String]) -> Option<&[String]> {
     let opens = |w: &String| matches!(w.as_str(), "{" | "(");
@@ -2792,88 +2705,21 @@ fn function_body(argv: &[String]) -> Option<&[String]> {
     (!body.is_empty()).then_some(body)
 }
 
-/// A function body open around a segment of [`walk_line_as_written`]'s (O5): the
-/// [`shellseg::JoinedSegment::in_bodies`] of its commands, where the line was and what it had
-/// left behind and made loose where it opened, and the names it is the body of.
-struct BodyOpen {
-    level: usize,
-    here: Whereabouts,
-    left_behind: Whereabouts,
-    loose_cd: bool,
-    names: Vec<String>,
-    /// Its commands, a line each.
-    texts: Vec<String>,
-}
-
-impl BodyOpen {
-    /// The body closes: the line is again where it opened, and where the body left the shell,
-    /// if it moved it, is where a call of its function takes it.
-    fn close(
-        self,
-        here: &mut Whereabouts,
-        left_behind: &mut Whereabouts,
-        loose_cd: &mut bool,
-        walk: &mut Walk,
-    ) {
-        let opened = Spot::of(&self.here);
-        let mut there = std::mem::replace(here, self.here);
-        there.merge(std::mem::replace(left_behind, self.left_behind));
-        let loose = std::mem::replace(loose_cd, self.loose_cd);
-        if there.anywhere != here.anywhere || there.dirs != here.dirs || loose != *loose_cd {
-            for name in &self.names {
-                walk.body_moves.insert(name.clone(), (there.clone(), loose));
-            }
-        }
-        // Where the body was read already: where the line was when it opened.
-        for name in self.names {
-            walk.body_texts
-                .insert(name, (self.texts.clone(), vec![opened.clone()]));
-        }
-    }
-}
-
-/// A place the line may be, as a key: where a function's body was read from.
-#[derive(PartialEq, Clone)]
-struct Spot {
-    anywhere: bool,
-    dirs: Vec<String>,
-}
-
-impl Spot {
-    fn of(here: &Whereabouts) -> Self {
-        let mut dirs = here.dirs.clone();
-        dirs.sort();
-        Spot {
-            anywhere: here.anywhere || here.lost,
-            dirs,
-        }
-    }
-}
-
-/// A segment's words as a line of its own.
-fn requoted(words: &[String]) -> String {
-    words
-        .iter()
-        .map(|w| crate::handoff::quote(w))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// A move after assignments a substitution fills (`x=$(…) cd DIR`, O5): its words handed out
 /// are the substitution's, and the move is in the segment's own words, read there.
 fn filled_cd(seg: &shellseg::JoinedSegment) -> Option<CdCall> {
-    let at = seg
-        .own
+    let own = seg.own_words();
+    let at = own
         .iter()
         .position(|word| !shellwrap::is_env_assignment(word))?;
-    if !seg.own[..at]
+    if !own[..at]
         .iter()
         .any(|word| word.contains(shellseg::SUBSTITUTED))
     {
         return None;
     }
-    let call = shellwrap::split_env_chdir(&seg.own[at..]);
-    cd_call(&seg.own, &call.prog, &call.argv)
+    let call = shellwrap::split_env_chdir(&own[at..]);
+    cd_call(own, &call.prog, &call.argv)
 }
 
 /// Whether a segment redirects into a file: any writing redirection but one to the null
@@ -3048,23 +2894,10 @@ fn assignment_splice(argv: &[String], own: &[String]) -> Option<AssignmentSplice
 /// of git's own, an alias or a function of that name. A word whose end the reading cannot tell
 /// reads as a write, so the answer errs toward reading the line as before.
 ///
-/// The program is read past the wrappers in front of it (a function's body's commands are
-/// segments of their own, [`shellseg::JoinedSegment::in_bodies`]): one the shell fills in (`$`, a backtick) or a glob may be git,
-/// and so may one that hands a shell a string. After a `git`, a word the shell fills in may be
-/// any words (O5).
-///
-/// A line that may define a function whose bodies the reader did not hand over apart (its
-/// bound, O5 round 4) is read as before: there a body's command may be lost among the words of
-/// the segment around it.
+/// The program is read past the wrappers in front of it: one the shell fills in (`$`, a
+/// backtick) or a glob may be git, and so may one that hands a shell a string. After a `git`, a
+/// word the shell fills in may be any words (O5).
 fn only_git_reads(segments: &[shellseg::JoinedSegment]) -> bool {
-    let may_define = segments.iter().any(|seg| {
-        seg.argv
-            .iter()
-            .any(|word| matches!(word.as_str(), "(" | "()" | "function"))
-    });
-    if may_define && !segments.iter().any(|seg| seg.in_bodies > 0) {
-        return false;
-    }
     // A word that may name any program once the shell has filled it in or matched it; `[` and
     // `[[` are the test command, no glob.
     let unspelled = |word: &str| {

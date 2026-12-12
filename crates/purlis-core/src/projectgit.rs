@@ -251,19 +251,14 @@ fn locking(
     // (`x=$(…) git …`): the command after them is in its own words, read as well.
     let readings = segments.iter().enumerate().flat_map(|(i, segment)| {
         let own = (!segment.assigns_only && segment.own != segment.argv).then_some(&segment.own);
-        std::iter::once((i, segment, &segment.argv)).chain(own.map(|own| (i, segment, own)))
+        std::iter::once((i, &segment.argv)).chain(own.map(|own| (i, own)))
     });
-    for (i, segment, argv) in readings {
+    for (i, argv) in readings {
         let before = exported.before(i);
         let call = shellwrap::split_env_chdir(argv);
         let program = base_lower(&call.prog);
-        // Where the rest of the line runs is no longer `cwd`: fail open. A move in a function's
-        // body runs only where the function is called, and the line goes on where it was: the
-        // body's later commands are read from there as well (O5).
+        // Where the rest of the line runs is no longer `cwd`: fail open.
         if matches!(program.as_str(), "cd" | "pushd" | "popd") {
-            if segment.in_bodies > 0 {
-                continue;
-            }
             return None;
         }
         if !call.chdir.is_empty() {

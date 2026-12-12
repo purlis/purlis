@@ -8,6 +8,11 @@
 //! a substitution that only reads. Each verdict is asked of a chat in the workspace and one in
 //! a branch folder, sandboxed and not, from the project's root, its workspace, the clone and the
 //! branch folder.
+//!
+//! **A body is not read** (O5, round 5): a line that defines a function anywhere the guards
+//! walk is refused where a text of it names a program that may write or runs one it does not
+//! spell, and read as before O5 otherwise. So each write in a body below is held by that
+//! refusal, and a read in a body is refused with it.
 
 use std::path::{Path, PathBuf};
 
@@ -342,16 +347,16 @@ fn a_git_that_may_write_in_a_compound_inside_a_substitution_is_held_as_its_write
     p.refused_as_written_plainly(&pairs);
 }
 
-/// What the fix reads as a write is no read it was meant to let through: a git read in a
-/// function or a loop inside a substitution, a listing `git branch` sorted or printed, and a
-/// read whose operand the shell fills in, written plainly.
+/// What the fix reads as a write is no read it was meant to let through: a git read in a loop
+/// inside a substitution, a listing `git branch` sorted or printed, and a read whose operand the
+/// shell fills in, written plainly. (A read in a function's body is refused: see
+/// [`a_defining_line_whose_texts_may_write_is_refused_and_any_other_is_read_as_before`].)
 #[test]
-fn a_git_read_in_a_function_or_a_loop_inside_a_substitution_is_still_let_through() {
+fn a_git_read_in_a_loop_inside_a_substitution_is_still_let_through() {
     purlis_core::unsteered!();
     let p = Project::new();
     let mut refused = Vec::new();
     for cmd in [
-        "x=$(g() { git log -1; }; g); echo \"$x\"",
         "x=$(for i in 1; do git status --short; done); echo \"$x\"",
         "x=$(for i in 1; do git branch --sort=refname; done); echo \"$x\"",
         "x=$(for i in 1; do git branch --format '%(refname)'; done); echo \"$x\"",
@@ -724,4 +729,217 @@ fn a_function_keyword_with_one_command_for_a_body_is_held_as_written_plainly() {
         pairs.push((format!("(function g() {line}; g)"), line.clone()));
     }
     p.refused_as_written_plainly(&pairs);
+}
+
+/// The rows each class of the round-4 review holds, each refused in every place as the move
+/// and the write written plainly are.
+fn held_as_the_move_and_the_write(rows: &[&str]) {
+    let p = Project::new();
+    p.refused_as_written_plainly(&filled(&p, rows, "cd {ROOT}; git checkout main"));
+}
+
+/// **A function defined in a text the line hands `eval`, `source` or a shell, a here-string
+/// or a trap's included, makes the whole line read as the guards read it before O5
+/// (round 5): each git in a body is read from a place the guard cannot name.
+#[test]
+fn a_definition_in_a_text_the_line_hands_on_reads_the_line_as_before() {
+    purlis_core::unsteered!();
+    held_as_the_move_and_the_write(&[
+        r#"eval 'g() { git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#"eval 'g() { git checkout main; }'; export GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"eval 'g() { git checkout main; }'; cd {ROOT}; f=g; "$f""#,
+        r#"eval 'g() { git checkout main; }'; cd {ROOT}; set -- g; "$@""#,
+        r#"eval 'g() { git checkout main; }'; cd {ROOT}; functions -c g k; k"#,
+        r#"eval 'g() { git checkout main; }'; chpwd_functions=(g); cd {ROOT}"#,
+        r#"eval 'g() { git checkout main; }'; chpwd_functions+=(g); cd {ROOT}"#,
+        r#"eval 'g() { git checkout main; }'; trap g ERR; cd {ROOT}; false"#,
+        r#"eval 'g() { git checkout main; }'; trap g DEBUG; cd {ROOT}; :"#,
+        r#"eval 'g() { git checkout main; }'; functions -c g chpwd; cd {ROOT}"#,
+        r#"eval 'g() { git checkout main; }'; functions -c g TRAPEXIT; cd {ROOT}"#,
+        r#"eval 'g() { git checkout main; }'; eval 'cd {ROOT}; f=g; $f'"#,
+        r#"eval 'g() { git checkout main; }'; cd {ROOT}; x=g; eval $x"#,
+        r#"eval 'h() { git checkout main; }'; g() { cd {ROOT}; "$@"; }; g h"#,
+        r#"eval 'h() { git checkout main; }'; g() { cd {ROOT}; $1; }; g h"#,
+        r#"eval 'g() { git checkout main; }'; GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT} g"#,
+        r#"eval 'g() { git checkout main; }'; export GIT_DIR={ROOT}/.git; export GIT_WORK_TREE={ROOT}; g"#,
+        r#"eval 'g() { git checkout main; }'; set -a; GIT_DIR={ROOT}/.git; GIT_WORK_TREE={ROOT}; g"#,
+        r#"eval 'g() { git checkout main; }'; declare -x GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"eval 'g() { git checkout main; }'; typeset -x GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"eval 'g() { git checkout main; }'; GIT_DIR={ROOT}/.git; GIT_WORK_TREE={ROOT}; g"#,
+        r#"eval "g() { git checkout main; }"; cd {ROOT}; f=g; $f"#,
+        r#"eval -- 'g() { git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#"builtin eval 'g() { git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#"command eval 'g() { git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#"eval g\(\) \{ git checkout main\; \}; cd {ROOT}; f=g; $f"#,
+        r#"eval 'g()' '{ git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#". /dev/stdin <<< 'g() { git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#"eval $'g() { git checkout main; }'; cd {ROOT}; f=g; $f"#,
+        r#"(eval 'g() { git checkout main; }'; cd {ROOT}; f=g; $f)"#,
+        r#"sh -c 'g() { git checkout main; }; g'"#,
+        r#"trap 'g() { git checkout main; }; g' EXIT; cd {ROOT}"#,
+    ]);
+}
+
+/// **A body zsh closes at a `}` with no `;` before it makes the whole line read as the guards
+/// read it before O5 (round 5).
+#[test]
+fn a_body_zsh_closes_at_a_brace_with_no_semicolon_reads_the_line_as_before() {
+    purlis_core::unsteered!();
+    held_as_the_move_and_the_write(&[
+        r#"h() { git checkout main }; cd {ROOT}; h"#,
+        r#"h() { git checkout main }cd {ROOT}h"#,
+        r#"h() { git checkout main } ; cd {ROOT} ; h"#,
+        r#"h() { git checkout main } && cd {ROOT} && h"#,
+        r#"function h { git checkout main }; cd {ROOT}; h"#,
+        r#"function h() { git checkout main }; cd {ROOT}; h"#,
+        r#"h() { git checkout main }; cd {ROOT} && h"#,
+        r#"h() { git checkout -q main }; (cd {ROOT}; h)"#,
+        r#"h() { git checkout main 2>&1 }; cd {ROOT}; h"#,
+        r#"h() { git checkout main }; g() { cd {ROOT} }; g; h"#,
+        r#"h() { { git checkout main } }; cd {ROOT}; h"#,
+        r#"h() { git checkout main; { : } }; cd {ROOT}; h"#,
+    ]);
+}
+
+/// **A function that calls itself, or one before it, after a move makes the whole line read
+/// as the guards read it before O5 (round 5).
+#[test]
+fn a_function_that_calls_itself_after_a_move_reads_the_line_as_before() {
+    purlis_core::unsteered!();
+    held_as_the_move_and_the_write(&[
+        r#"g() { git checkout main; cd {ROOT}; g; }; g"#,
+        r#"g() { git checkout main; cd {ROOT} && g; }; g"#,
+        r#"g() { git checkout main; cd ..; g; }; g"#,
+        r#"g() { git checkout main; (cd {ROOT}; g); }; g"#,
+        r#"g() { git checkout main; [ "$1" ] || { cd {ROOT}; g 1; }; }; g"#,
+        r#"g() { git checkout main; [ "$1" ] || cd {ROOT}; [ "$1" ] || g 1; }; g"#,
+        r#"g() { git checkout main; pushd {ROOT}; g; }; g"#,
+        r#"h() { git checkout main; }; g() { [ "$1" ] && h; cd {ROOT}; [ "$1" ] || g 1; }; g"#,
+    ]);
+}
+
+/// **A function the shell calls by a name it builds, or with an environment it builds or
+/// exports by an option it builds, makes the whole line read as the guards read it before
+/// O5 (round 5).
+#[test]
+fn a_body_run_by_a_name_or_an_environment_the_shell_builds_reads_the_line_as_before() {
+    purlis_core::unsteered!();
+    held_as_the_move_and_the_write(&[
+        r#"g() { git checkout main; }; cd {ROOT}"#,
+        r#"g() { git checkout main; }; g; chdir {ROOT}; g"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; - ${x}b"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; { : } always { ${x}b }"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; functions -c ${x}b k; k"#,
+        r#"ab() { git checkout main; }; x=a; y=d; functions -c ${x}b chpw$y; cd {ROOT}"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; zstyle -e :x k ${x}b; zstyle -s :x k v"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; z="q[\$(${x}b)]"; : $(( z ))"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; z="q[\$(${x}b)]"; (( z ))"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; alias k=${x}bk"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; shopt -s expand_aliases; alias k=${x}bk"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; alias t=trap; x=at ${x}b EXIT"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; mapfile -C ${x}b -c 1 arr <<< x"#,
+        r#"ab() { git checkout main; }; cd {ROOT}; x=a; t=tra; - ${t}p ${x}b EXIT"#,
+        r#"g() { git checkout main; }; o=-x; declare $o GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"g() { git checkout main; }; o=x; declare -$o GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"g() { git checkout main; }; o=-x; z=GIT; declare $o ${z}_DIR={ROOT}/.git ${z}_WORK_TREE={ROOT}; g"#,
+        r#"g() { git checkout main; }; o=-x; typeset $o GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"g() { git checkout main; }; setopt -a; : ${GIT_DIR:={ROOT}/.git} ${GIT_WORK_TREE:={ROOT}}; g"#,
+        r#"g() { git checkout main; }; o=a; set -$o; : ${GIT_DIR:={ROOT}/.git} ${GIT_WORK_TREE:={ROOT}}; g"#,
+        r#"g() { git checkout main; }; o=allexpor; set -o ${o}t; : ${GIT_DIR:={ROOT}/.git} ${GIT_WORK_TREE:={ROOT}}; g"#,
+        r#"g() { git checkout main; }; o=allexpor; setopt ${o}t; : ${GIT_DIR:={ROOT}/.git} ${GIT_WORK_TREE:={ROOT}}; g"#,
+        r#"g() { git checkout main; }; emulate zsh -a; : ${GIT_DIR:={ROOT}/.git} ${GIT_WORK_TREE:={ROOT}}; g"#,
+        r#"g() { git checkout main; }; setopt -a; read GIT_DIR <<< {ROOT}/.git; read GIT_WORK_TREE <<< {ROOT}; g"#,
+        r#"g() { git checkout main; }; setopt -a; printf -v GIT_DIR %s {ROOT}/.git; printf -v GIT_WORK_TREE %s {ROOT}; g"#,
+        r#"g() { git checkout main; }; setopt -a; typeset GIT_DIR={ROOT}/.git GIT_WORK_TREE={ROOT}; g"#,
+        r#"g() { git checkout main; }; setopt -a; z=GIT; typeset ${z}_DIR={ROOT}/.git ${z}_WORK_TREE={ROOT}; g"#,
+        r#"g() { git checkout main; }g"#,
+        r#"g() { git checkout main; }; alias git='git -C {ROOT}'g"#,
+        r#"h() { git checkout main; }; g() { chdir {ROOT}; }; g; h"#,
+        r#"g() { git checkout "$@"; }; g main"#,
+        r#"g() { git checkout main; }; g; cd ~; g"#,
+        r#"g() { git checkout main; }; g; cd; g"#,
+    ]);
+}
+
+/// Whether `cmd` is refused from every place a chat's call is made, by a chat in the workspace
+/// and one in a branch folder, sandboxed and not.
+fn refused_everywhere(p: &Project, cmd: &str) -> Vec<String> {
+    let mut let_through = Vec::new();
+    for sandboxed in [true, false] {
+        for chat in [&p.workspace, &p.folder] {
+            for (name, cwd) in p.folders() {
+                if p.refusal_for(cmd, cwd, chat, sandboxed).is_none() {
+                    let_through.push(format!(
+                        "{cmd:?} was let through from {name} (chat in {}, sandboxed: {sandboxed})",
+                        chat.display()
+                    ));
+                }
+            }
+        }
+    }
+    let_through
+}
+
+/// **A line that defines a function whose body may write is refused, from every place and
+/// whatever carries the definition** (O5, round 5): the line itself, a subshell, a substitution
+/// quoted or not, a text handed `eval`, `source` or `.`, a shell's `-c` or a here-string, and a
+/// heredoc a shell reads. A body that names git, gh, glab, hub, jj or purlis, or runs a program
+/// it does not spell, may write, a read among them: the guards do not read a body. A defining
+/// line whose texts name none of those is read as before O5: here, let through where its plain
+/// commands are.
+#[test]
+fn a_defining_line_whose_texts_may_write_is_refused_and_any_other_is_read_as_before() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut missed = Vec::new();
+    for cmd in [
+        "g() { git log -1; }; g",
+        "x=$(g() { git log -1; }; g); echo \"$x\"",
+        "x=$(function g { git status --short; }; g); echo \"$x\"",
+        "echo \"$(g() { git log -1; }; g)\"",
+        "(g() { gh pr list; }; g)",
+        "g() { glab mr list; }; g",
+        "g() { hub sync; }; g",
+        "g() { jj log; }; g",
+        "g() { purlis worktree push; }; g",
+        "g() { env git status; }; g",
+        "g() { $X status; }; g",
+        "g() { \"$@\"; }; g git add -A",
+        "g() { eval \"$1\"; }; g 'git add -A'",
+        "g() { source ./x; }; g",
+        "g() { bash -c \"$1\"; }; g x",
+        "g() { /usr/bin/gi? add -A; }; g",
+        "eval 'g() { git add -A; }; g'",
+        "eval 'g() { git log -1; }'; g",
+        "bash -c 'g() { git add -A; }; g'",
+        "sh -c 'function g { git status; }; g'",
+        ". /dev/stdin <<< 'g() { git add -A; }; g'",
+        "source /dev/stdin <<< 'g() { git add -A; }; g'",
+        "bash <<< 'g() { git add -A; }; g'",
+        "bash <<'EOF'\ng() { git add -A; }; g\nEOF",
+        "eval 'g() { cd /; }'; g; git add -A",
+        "x=$(g() { cd /; }; true) && git pull",
+        "g() { cd /; }; g; git checkout main",
+    ] {
+        missed.extend(refused_everywhere(&p, cmd));
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+    let mut refused = Vec::new();
+    for cmd in [
+        "g() { ls; }; g",
+        "g() { echo \"$1\"; }; g hi",
+        "x=$(f() { date; }; f); echo \"$x\"",
+        "eval 'g() { echo hi; }'; g",
+        "function g { printf '%s\\n' a; }; g",
+        "gh pr create --title x --body 'call foo() first'",
+        "git log -1 --grep \"$(cat <<'EOF'\nCall foo() first.\nEOF\n)\"",
+        "node -e 'function f() { return 1 }; f()'",
+    ] {
+        for (name, cwd) in p.folders() {
+            if let Some(why) = p.refusal_for(cmd, cwd, &p.folder, true) {
+                refused.push(format!("{cmd:?} from {name}: {why}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }

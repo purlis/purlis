@@ -304,8 +304,8 @@ const COMPOUNDS_IN_A_SUBSTITUTION: &[&str] = &[
     "x=$(cat <({line})); echo \"$x\"",
 ];
 
-/// A git read held in a compound inside a substitution is let through, as the same read held
-/// in the same compound outside one is, in every folder and for a chat in the workspace and in
+/// A git read held in a compound other than a function inside a substitution is let through,
+/// as the same read held in the same compound outside one is, in every folder and for a chat in the workspace and in
 /// a branch folder (O5: a compound inside a substitution was over-refused).
 #[test]
 fn a_git_read_in_a_compound_inside_a_substitution_is_let_through() {
@@ -321,6 +321,11 @@ fn a_git_read_in_a_compound_inside_a_substitution_is_let_through() {
             "git rev-parse --show-toplevel",
         ] {
             let cmd = shape.replace("{line}", read);
+            // A function's body is not read (O5, round 5): a read in one is refused, in
+            // `a_git_write_a_function_body_or_a_filled_word_hides_is_held`.
+            if cmd.contains("g()") || cmd.contains("function ") {
+                continue;
+            }
             for chat in [&p.workspace, &p.folder] {
                 for (name, cwd) in p.folders() {
                     if let Some(why) = p.refusal_for(&cmd, cwd, chat) {

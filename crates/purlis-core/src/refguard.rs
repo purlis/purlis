@@ -59,7 +59,7 @@ fn refusal_once(cmd: &str) -> Option<(String, String)> {
         shellseg::joined_argv(&runs)
             .unwrap_or_default()
             .into_iter()
-            .filter(|segment| !segment.assigns_only && segment.own != segment.argv)
+            .filter(|segment| !segment.assigns_only && !segment.own.is_empty())
             .map(|segment| segment.own),
     );
     for toks in &segments {

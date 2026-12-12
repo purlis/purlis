@@ -526,7 +526,10 @@ pub fn judged(
     // A relative path in the line is read against the payload's directory (#7195).
     refused_on_a_panic(|| {
         floorguard::in_directory(call.cwd, || {
-            judged_in_its_directory(call, plane, modes, None)
+            // A line that may define a function is read as before O5, every text of it (round 5).
+            crate::shellseg::reading_as_before_where_a_function_may_be_defined(call.command, || {
+                judged_in_its_directory(call, plane, modes, None)
+            })
         })
     })
 }
@@ -557,7 +560,9 @@ pub fn judged_under(
     };
     refused_on_a_panic(|| {
         floorguard::in_directory(call.cwd, || {
-            judged_in_its_directory(call, plane, &modes, Some(&cause))
+            crate::shellseg::reading_as_before_where_a_function_may_be_defined(call.command, || {
+                judged_in_its_directory(call, plane, &modes, Some(&cause))
+            })
         })
     })
 }
@@ -605,6 +610,15 @@ fn judged_in_its_directory(
     // any of them parses it (#1355). Refusing is the safe direction for every arm at once.
     if let Some(why) = guardcaps::refusal(call.command) {
         let refused = caps_refuse(Verdict::new(Arm::Caps, guardcaps::REASON, None, why));
+        return Judged {
+            refused,
+            logged: gate.logged.into_inner(),
+        };
+    }
+    // Then a line that defines a function whose body may write: the arms do not read a body
+    // (O5, round 5), so such a line is refused before any of them reads it.
+    if let Some(why) = guardcaps::function_body_refusal(call.command) {
+        let refused = caps_refuse(Verdict::new(Arm::Caps, guardcaps::BODY_REASON, None, why));
         return Judged {
             refused,
             logged: gate.logged.into_inner(),

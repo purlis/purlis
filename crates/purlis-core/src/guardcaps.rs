@@ -30,7 +30,7 @@
 //!
 //! The caps refuse; they never allow. A command inside them is read by every guard as before.
 
-use crate::{shellseg, shellwrap};
+use crate::{heredoc, shellseg, shellwrap};
 
 /// The trace reason a command refused here is tallied under.
 pub const REASON: &str = "too-big-to-check";
@@ -127,6 +127,215 @@ pub fn unreadable_refusal() -> String {
     )
 }
 
+/// The trace reason a line is refused under where a function it defines may write.
+pub const BODY_REASON: &str = "a-body-that-may-write";
+
+/// The programs a function's body may write with: git and the forges' and purlis's own.
+const WRITERS: [&str; 6] = ["git", "gh", "glab", "hub", "jj", "purlis"];
+
+/// The builtins that run what their words or a file hold, or a name the line does not spell.
+const RUNNERS: [&str; 7] = ["eval", "source", ".", "exec", "builtin", "command", "trap"];
+
+/// **Why a line that defines a shell function whose body may write is refused, or `None`**
+/// (O5, round 5): the guards do not read a function's body. They read the body's first command
+/// from a place they cannot name, and every other command of it as the line's, so a write a
+/// body holds is not judged as the same write written plainly. A line that defines a function
+/// anywhere the guards walk (the line itself, a text it hands `eval`, `source`, `.`, a shell or
+/// a here-string, and any substitution in them) is refused where that text, or any text in it,
+/// names a program that may write ([`WRITERS`]) or runs a program it does not spell (a variable,
+/// a substitution, a glob, `"$@"`, `eval`, `source`, a shell). Any other defining line is read
+/// as before O5 ([`shellseg::reading_as_before_where_a_function_may_be_defined`]).
+///
+/// The reading is per text, not per body: where a body ends is not something the walk knows,
+/// so a write anywhere in a defining text counts. Stricter than the body alone, on purpose: it
+/// is safe whatever the body holds. A line that defines no function pays one scan of its text
+/// ([`shellseg::may_define_a_function`]).
+pub fn function_body_refusal(cmd: &str) -> Option<String> {
+    if !shellseg::may_define_a_function(cmd) {
+        return None;
+    }
+    let (defines, may_write) = defines_and_may_write(cmd, 0);
+    (defines && may_write).then(|| {
+        "a function body that may write is not read: this command defines a shell function, and \
+         a text of it names git, gh, glab, hub, jj or purlis, or runs a program it does not \
+         spell. Write the commands plainly on the line, without the function."
+            .to_owned()
+    })
+}
+
+/// Whether `text`, or a text in it, defines a function, and whether any of them names a
+/// program that may write or runs one it does not spell. Past [`MAX_NESTING`] texts deep, or
+/// where a text does not lex, both are taken as yes.
+fn defines_and_may_write(text: &str, depth: usize) -> (bool, bool) {
+    if depth > MAX_NESTING {
+        return (true, true);
+    }
+    // A heredoc's body is read only where a shell runs it: one nothing runs is data, and one
+    // only another language's interpreter runs (`python3 - <<'EOF'`) holds no shell command.
+    let lines;
+    let text = if text.contains("<<") {
+        lines = heredoc::lines_a_shell_runs(text);
+        lines.as_str()
+    } else {
+        text
+    };
+    let Some(segments) = shellseg::joined_argv(text) else {
+        return (true, true);
+    };
+    let mut defines = false;
+    let mut may_write = false;
+    let mut inner = Vec::new();
+    for segment in &segments {
+        let argv = &segment.argv;
+        defines |= defines_a_function(argv);
+        may_write |= names_a_writer(argv) || runs_an_unspelled_program(argv);
+        inner.extend(scripts_within(argv));
+    }
+    inner.extend(substitutions_within(text));
+    for inner in inner {
+        if defines && may_write {
+            break;
+        }
+        if inner == text {
+            continue;
+        }
+        let (d, w) = defines_and_may_write(&inner, depth + 1);
+        defines |= d;
+        may_write |= w;
+    }
+    (defines, may_write)
+}
+
+/// Where the program stands in `argv`: past a definition's header, the keywords and the
+/// assignments in front of it.
+fn program_at(argv: &[String]) -> usize {
+    let mut at = shellwrap::past_function_headers(argv).unwrap_or(0);
+    while argv.get(at).is_some_and(|word| {
+        shellwrap::SHELL_KEYWORDS.contains(&word.as_str()) || shellwrap::is_env_assignment(word)
+    }) {
+        at += 1;
+    }
+    at
+}
+
+/// Whether a segment opens a function's definition, in the shapes the walk hands one out:
+/// `f ( ) …`, `function f …`, and the header a `(` before it leaves as `f (` or `f ( {`.
+fn defines_a_function(argv: &[String]) -> bool {
+    if shellwrap::past_function_headers(argv).is_some() {
+        return true;
+    }
+    let at = program_at(argv);
+    let word = |k: usize| argv.get(k).map(String::as_str);
+    if word(at) == Some("function") && word(at + 1).is_some() {
+        return true;
+    }
+    word(at).is_some()
+        && word(at + 1) == Some("(")
+        && matches!(word(at + 2), None | Some(")" | "{" | "("))
+}
+
+/// Whether a word of a segment names a program that may write: as a bare name wherever it
+/// stands (an operand a wrapper runs, `xargs git`), or by a path in the program's place.
+fn names_a_writer(argv: &[String]) -> bool {
+    let writer = |word: &str| WRITERS.contains(&shellwrap::base_lower(word).as_str());
+    argv.iter().any(|word| !word.contains('/') && writer(word))
+        || argv
+            .get(program_at(argv)..)
+            .is_some_and(|rest| !rest.is_empty() && writer(&shellwrap::split_env_chdir(rest).prog))
+}
+
+/// Whether a segment runs a program it does not spell: a variable, a substitution, a glob or a
+/// brace in the program's place, or a builtin or shell that runs what it is handed where the walk
+/// has no text of it to read ([`texts_within`] reads the ones it has).
+fn runs_an_unspelled_program(argv: &[String]) -> bool {
+    let at = program_at(argv);
+    let Some(rest) = argv.get(at..).filter(|rest| !rest.is_empty()) else {
+        return false;
+    };
+    let call = shellwrap::split_env_chdir(rest);
+    let prog = &call.prog;
+    if prog.is_empty() {
+        return false;
+    }
+    let base = shellwrap::base_lower(prog);
+    prog.contains(['$', '`', '*', '?', '[', '{'])
+        || prog.contains(shellseg::SUBSTITUTED)
+        || ((RUNNERS.contains(&base.as_str()) || shellwrap::is_string_shell(&base))
+            && shellwrap::scripts_handed_on(prog, &call.argv).is_empty())
+}
+
+/// The texts a segment hands a shell to run: a shell's or `eval`'s script, and a here-string.
+fn scripts_within(argv: &[String]) -> Vec<String> {
+    let at = program_at(argv);
+    argv.get(at..).map_or_else(Vec::new, |rest| {
+        let call = shellwrap::split_env_chdir(rest);
+        shellwrap::scripts_handed_on(&call.prog, &call.argv)
+    })
+}
+
+/// Each word of `text` in which the shell runs a substitution (`"$(…)"`, a backtick, `<(…)`):
+/// one whose source spelling holds one outside single quotes. A single-quoted word is text
+/// (`-m 'call `f()` first'`), and a word the walk could not measure is read.
+fn substitutions_within(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for reading in shellseg::segment_readings(text) {
+        for (k, word) in reading.own.iter().enumerate() {
+            let source = reading.own_source.get(k).map_or("", String::as_str);
+            let expands = |spelled: &str| {
+                spelled.contains("$(") || spelled.contains('`') || spelled.contains("<(")
+            };
+            if expands(word)
+                && (source.is_empty() || expands(&outside_single_quotes(source)))
+                && !out.contains(word)
+            {
+                out.push(word.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `spelled` with what single quotes (and `$'…'`) hold taken out: what the shell expands.
+fn outside_single_quotes(spelled: &str) -> String {
+    let mut out = String::with_capacity(spelled.len());
+    let mut chars = spelled.chars();
+    let mut double = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !double => {
+                chars.next();
+            }
+            '\\' => {
+                out.push(c);
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            }
+            '"' => {
+                double = !double;
+                out.push(c);
+            }
+            '\'' if !double => {
+                // In `$'…'` a backslash escapes the next character, a quote included.
+                let ansi = out.ends_with('$');
+                if ansi {
+                    out.pop();
+                }
+                while let Some(q) = chars.next() {
+                    if q == '\'' {
+                        break;
+                    }
+                    if ansi && q == '\\' {
+                        chars.next();
+                    }
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 /// Why `cmd` is too big for the guards to read in time, or `None` when it is inside every cap.
 pub fn refusal(cmd: &str) -> Option<String> {
     if cmd.len() > MAX_COMMAND_BYTES {
@@ -155,6 +364,52 @@ pub fn refusal(cmd: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A defining line is refused where a text of it may write, and nowhere else (O5, round 5);
+    /// a line that defines no function is never asked.
+    #[test]
+    fn a_line_is_refused_where_a_function_it_defines_may_write() {
+        for cmd in [
+            "g() { git status; }; g",
+            "(g() { git add -A; }; g)",
+            "x=$(g() { git log -1; }; g)",
+            "echo \"$( (g() { git log; }; g) )\"",
+            "function g { gh pr list; }; g",
+            "g() git add -A; g",
+            "g() { $X; }; g",
+            "g() { \"$@\"; }; g",
+            "g() { eval \"$1\"; }; g x",
+            "g() { source ./x; }; g",
+            "eval 'g() { git add -A; }; g'",
+            "bash -c 'g() { jj log; }; g'",
+            ". /dev/stdin <<< 'g() { purlis worktree push; }'",
+            "g() { :; }; git add -A",
+            "g() { /usr/bin/git add -A; }; g",
+            "bash <<'EOF'\ng() { git add -A; }; g\nEOF",
+            "git commit -m \"Call `f() { :; }` first.\"",
+            "echo \"$(g() { git log; }; g)\"",
+            "echo $'a\\'b'\"$(g() { git add -A; }; g)\"",
+            "echo 'a'\"$(g() { git add -A; }; g)\"",
+        ] {
+            assert!(function_body_refusal(cmd).is_some(), "{cmd:?}");
+        }
+        for cmd in [
+            "g() { ls; }; g",
+            "eval 'g() { echo hi; }'; g",
+            "g() { eval date; }; g",
+            "git status",
+            "x=$(git log -1); echo \"$x\"",
+            "gh pr create --title x --body 'call foo() first'",
+            "git commit -m \"$(cat <<'EOF'\nCall foo() first.\nEOF\n)\"",
+            "node -e 'function f() { return 1 }'",
+            "cd /x/purlis && python3 - <<'EOF'\ndef main():\n    pass\nmain()\nEOF",
+            "cat > f.sh <<'EOF'\ng() { git add -A; }\nEOF",
+            "git commit -m 'Call `foo()` first.'",
+            "gh pr create --body 'Run `$(f() { :; })` once'",
+        ] {
+            assert_eq!(function_body_refusal(cmd), None, "{cmd:?}");
+        }
+    }
 
     #[test]
     fn a_commit_heredoc_is_one_level_deep() {

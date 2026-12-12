@@ -949,13 +949,9 @@ fn found_in<T: Clone>(
             too_many_if_a_move_failed = false;
         }};
     }
-    // The function bodies open around the segment (O5), each with where the shell was where it
-    // opened: a body runs only where its function is called, so its moves move only the rest of
-    // it, and where it closes the line is again where it was. A body whose move this cannot
-    // follow is read on from where it was where the reading stops at what it cannot see.
-    let mut bodies: Vec<(usize, Vec<PathBuf>, Vec<PathBuf>, bool)> = Vec::new();
-    // The same for the subshells open around the segment, and for the commands of the
-    // substitutions read before the segment they stand in.
+    // The subshells open around the segment, each with where the shell was where it opened,
+    // and the same for the commands of the substitutions read before the segment they stand in
+    // (O5): where one closes, the shell is again where it was.
     let mut subshells: Vec<(usize, Vec<PathBuf>, Vec<PathBuf>, bool)> = Vec::new();
     let mut substituted: Option<(Vec<PathBuf>, Vec<PathBuf>, bool)> = None;
     for (i, segment) in segments.iter().enumerate() {
@@ -986,11 +982,6 @@ fn found_in<T: Clone>(
                 too_many_if_a_move_failed,
             ));
         }
-        while let Some((_, was, failed, too_many)) =
-            bodies.pop_if(|(level, ..)| *level > segment.in_bodies)
-        {
-            (here, if_a_move_failed, too_many_if_a_move_failed) = (was, failed, too_many);
-        }
         if segment.before.as_deref().is_some_and(|op| op != "&&") {
             if too_many_if_a_move_failed {
                 out_of_sight!();
@@ -1003,20 +994,6 @@ fn found_in<T: Clone>(
                 out_of_sight!();
             }
         }
-        // Where the reader handed the body over apart from its header (O5).
-        if segments
-            .get(i + 1)
-            .is_some_and(|next| next.in_bodies > segment.in_bodies)
-            && shellwrap::function_header(&segment.argv).is_some()
-        {
-            bodies.push((
-                segment.in_bodies + 1,
-                here.clone(),
-                if_a_move_failed.clone(),
-                too_many_if_a_move_failed,
-            ));
-        }
-        let in_a_body = segment.in_bodies > 0;
         // A segment that only assigns runs no program: the words of its substitutions are
         // commands read as segments of their own. Where assignments the shell fills in lead
         // it, its program is in its own words (O5).
@@ -1080,15 +1057,11 @@ fn found_in<T: Clone>(
                     }
                     continue;
                 }
-                // A body's move this cannot follow runs only when the function is called: where
-                // the reading stops at what it cannot see, it reads on where it was (O5).
-                _ if in_a_body && unplaced == Unplaced::Stop => continue,
                 _ => {
                     out_of_sight!();
                     continue;
                 }
             },
-            "popd" if in_a_body && unplaced == Unplaced::Stop => continue,
             "popd" => {
                 out_of_sight!();
                 continue;

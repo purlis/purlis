@@ -1353,13 +1353,23 @@ pub struct JoinedSegment {
     /// program: `id=$(…)` runs only its substitution, whose commands are segments of their own,
     /// and the words of it [`JoinedSegment::argv`] hands out are not a command of this one.
     pub assigns_only: bool,
-    /// Its own words ([`Reading::own`]), each substitution one word in its place.
+    /// Its own words ([`Reading::own`]), each substitution one word in its place, where they are
+    /// not [`JoinedSegment::argv`]: a command after assignments a substitution fills
+    /// (`x=$(…) git …`) is here (O5). Empty where they are the words handed out, as on every
+    /// segment of a plain line: [`JoinedSegment::own_words`] gives them either way.
     pub own: Vec<String>,
-    /// How many function bodies it stands in (O5): a definition's header (`f ( ) {`,
-    /// `function f {`, zsh's `f ( )` before a simple command) is a segment of its own, and the
-    /// body's commands are segments after it, each counted here. A body runs only where the
-    /// function is called, so a move in it does not move the line.
-    pub in_bodies: usize,
+}
+
+impl JoinedSegment {
+    /// The segment's own words: [`JoinedSegment::own`], or [`JoinedSegment::argv`] where they
+    /// are the same.
+    pub fn own_words(&self) -> &[String] {
+        if self.own.is_empty() {
+            &self.argv
+        } else {
+            &self.own
+        }
+    }
 }
 
 /// [`segment_tokens`] with each segment's [`JoinedSegment::before`] and
@@ -1387,6 +1397,38 @@ std::thread_local! {
     /// Whether a walk has read a `case` as the shell does since the innermost
     /// [`on_either_reading`] began ([`met_a_case`]).
     static READ_A_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the line being judged may define a function anywhere
+    /// ([`reading_as_before_where_a_function_may_be_defined`]): every text of it is read as
+    /// before O5 (round 5).
+    static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **`read`, with every text of `line` read as the guards read it before O5 where `line` may
+/// define a function anywhere** ([`may_define_a_function`], O5 round 5): the walker hands out
+/// a segment's own words as its words and no segment as one that only assigns, so no guard
+/// reads a command behind a filled assignment apart, or lets a read through for that, in the
+/// line or in any text it hands on.
+pub fn reading_as_before_where_a_function_may_be_defined<T>(
+    line: &str,
+    read: impl FnOnce() -> T,
+) -> T {
+    if AS_BEFORE.get() || !may_define_a_function(line) {
+        return read();
+    }
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            AS_BEFORE.set(false);
+        }
+    }
+    AS_BEFORE.set(true);
+    let _restore = Restore;
+    read()
+}
+
+/// Whether [`reading_as_before_where_a_function_may_be_defined`] holds now.
+pub(crate) fn reading_as_before() -> bool {
+    AS_BEFORE.get()
 }
 
 /// **`judge`, and, when a `${…}` it read held an unquoted blank or operator character, `judge`
@@ -1469,8 +1511,8 @@ fn read_twice_braces<T>(
 /// Which of [`on_either_reading`]'s readings is read now: whether [`lex`] reads every `${` the
 /// old way, and whether [`walk_segments`] reads no `case`. A cache of what a text reads as keys
 /// on it, since the text alone no longer says.
-pub(crate) fn reading_now() -> (bool, bool) {
-    (BRACES_OFF.get(), CASES_OFF.get())
+pub(crate) fn reading_now() -> (bool, bool, bool) {
+    (BRACES_OFF.get(), CASES_OFF.get(), AS_BEFORE.get())
 }
 
 /// Reports to the innermost [`on_either_reading`] that a walk read a `case` as the shell does
@@ -1711,7 +1753,13 @@ const LARGE_READINGS_KEPT: usize = 4;
 /// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
 /// way and whether no `case` was read ([`reading_now`]), whether its walk met a nesting past
 /// [`MAX_NESTING`], whether it read a `case` ([`met_a_case`]), and its readings.
-type KeptReading = (String, (bool, bool), Option<Unread>, bool, Vec<Reading>);
+type KeptReading = (
+    String,
+    (bool, bool, bool),
+    Option<Unread>,
+    bool,
+    Vec<Reading>,
+);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was
@@ -1791,8 +1839,48 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     walk_segments_reading(toks, true)
 }
 
+/// Whether a text may define a shell function anywhere a guard walks it: in the line itself, in
+/// a text it hands `eval`, `source` or a shell (a string, a here-string, a heredoc), or in a
+/// substitution, at any depth (O5, round 5). Each of those is a piece of the text, so the text
+/// is read once, as written: `function` anywhere, a `(` with nothing but blanks, quotes and
+/// backslashes before a `)` (`f()`, `f ( )`, `f\(\)`, `'f('')'`), or ANSI-C quoting (`$'…'`),
+/// which may spell either. A line it answers yes for is read as the guards read it before O5;
+/// a yes where no function is defined only costs the line that reading.
+///
+/// **No body is read** (O5, round 5): such a line is judged wholly as before O5 where it gets
+/// past the gate. The guards read a function's body from a place they cannot name, so the gate
+/// refuses a defining line where a text of it may write
+/// ([`crate::guardcaps::function_body_refusal`]), and any other defining line gets the reading
+/// it had before O5. **An accepted limitation:** that refusal is per text, not per body, so it
+/// also refuses a write written plainly beside a definition, and a read in a body.
+pub(crate) fn may_define_a_function(text: &str) -> bool {
+    if text.contains("function") || text.contains("$'") {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(at, &byte)| {
+        byte == b'('
+            && bytes[at + 1..]
+                .iter()
+                .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\\' | b'\'' | b'"'))
+                == Some(&b')')
+    })
+}
+
 /// Whether a segment's own words are all assignments, each unquoted ([`Tok::bare`]): a
 /// [`JoinedSegment::assigns_only`] segment, which runs no program.
+/// [`JoinedSegment::own`]: a segment's own words where they are not the words it hands out,
+/// and nothing where they are, or where the line is read as before O5: a plain line copies no
+/// word for them.
+fn own_apart(as_before: bool, own: &[Tok], outward: &[Tok]) -> Vec<String> {
+    if as_before
+        || (own.len() == outward.len() && own.iter().zip(outward).all(|(a, b)| a.text == b.text))
+    {
+        return Vec::new();
+    }
+    own.iter().map(|t| t.text.clone()).collect()
+}
+
 fn assigns_only(own: &[Tok]) -> bool {
     !own.is_empty()
         && own
@@ -1803,299 +1891,10 @@ fn assigns_only(own: &[Tok]) -> bool {
 /// [`walk_segments`], reading a `case` as the shell does only where `cases` says so: without,
 /// a pattern and its `)` are words of the arm's first command, as a reader that knows no `case`
 /// reads them ([`segment_argv_as_a_reader_of_no_case`]).
-///
-/// A function's body is handed over apart from its header (O5) only on a line
-/// [`bodies_apart_are_bounded`] lets have it: any other line that defines a function is walked
-/// again as before, its header and its body's first command one segment.
 fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
-    let may_define = toks
-        .iter()
-        .any(|t| t.is_op(&["()"]) || t.bare && t.text == "function")
-        || toks
-            .windows(2)
-            .any(|pair| pair[0].is_op(&["("]) && pair[1].is_op(&[")"]));
-    if !may_define {
-        let (walked, deepest, _) = walk_segments_with(toks, cases, true);
-        return (walked, deepest);
-    }
-    let again = toks.clone();
-    let (walked, deepest, elsewhere) = walk_segments_with(toks, cases, true);
-    if !elsewhere && bodies_apart_are_bounded(&walked) {
-        return (walked, deepest);
-    }
-    let (walked, deepest, _) = walk_segments_with(again, cases, false);
-    (walked, deepest)
-}
-
-/// The most functions a line may define and still have their bodies read apart (O5).
-const MOST_FUNCTIONS_READ_APART: usize = 32;
-
-/// Words a function the line defines may not be named, for its body to be read apart (O5): a
-/// move, git and the forge's tools, and the builtins that run, load, export or trap a command.
-/// A call of one is read as what it names.
-const NOT_A_FUNCTION_READ_APART: &[&str] = &[
-    "cd",
-    "pushd",
-    "popd",
-    "dirs",
-    "git",
-    "gh",
-    "hub",
-    "jj",
-    "purlis",
-    "charter",
-    "command",
-    "builtin",
-    "exec",
-    "eval",
-    "source",
-    ".",
-    "set",
-    "setopt",
-    "unsetopt",
-    "export",
-    "unset",
-    "trap",
-    "alias",
-    "unalias",
-    "env",
-    "sudo",
-    "xargs",
-    "time",
-    "nohup",
-    "nice",
-    "exit",
-    "return",
-    "functions",
-    "autoload",
-    "emulate",
-    "enable",
-    "disable",
-    "hash",
-    "typeset",
-    "declare",
-    "local",
-    "readonly",
-    "integer",
-    "float",
-    "noglob",
-    "nocorrect",
-    "coproc",
-];
-
-/// Words that open a compound command: a function defined in one, or whose one-command body is
-/// one, may be defined or not, or end where the reader cannot tell (O5).
-const COMPOUND_OPENERS: &[&str] = &[
-    "if", "while", "until", "for", "case", "select", "repeat", "foreach",
-];
-
-/// Words that start a one-command body (`f ( ) cmd`, zsh's) whose command zsh reads past what
-/// the reader takes for the body (O5).
-const NOT_A_SIMPLE_BODY: &[&str] = &[
-    "time", "!", "coproc", "function", "{", "(", "[[", "((", "then", "do", "else", "elif",
-];
-
-/// Whether a word names a function the shell may call with no call the line spells: a hook zsh
-/// or bash calls on a move, a command not found, an exit or a signal, or one a builtin is given
-/// to run later or with a changed environment (O5).
-fn calls_a_function_unspelled(word: &str) -> bool {
-    const HOOKS: &[&str] = &[
-        "chpwd",
-        "precmd",
-        "preexec",
-        "periodic",
-        "zshexit",
-        "zshaddhistory",
-        "command_not_found",
-        "TRAP",
-        "_functions",
-    ];
-    // `allexport` however zsh may spell it (`ALL_EXPORT`, `all_export`), folded only for a
-    // word that holds it at all.
-    let allexport = || {
-        word.as_bytes()
-            .windows(5)
-            .any(|w| w.eq_ignore_ascii_case(b"xport"))
-            && word
-                .chars()
-                .filter(|c| *c != '_')
-                .flat_map(char::to_lowercase)
-                .collect::<String>()
-                .contains("allexport")
-    };
-    matches!(word, "trap" | "export" | "eval" | "source")
-        || HOOKS.iter().any(|hook| word.contains(hook))
-        || allexport()
-}
-
-/// Whether a program word is one the shell fills in or matches, so it may call any function: a
-/// variable, a substitution, a glob or a brace expansion, or `.` and `eval`, which run a text.
-fn unspelled_program(word: &str) -> bool {
-    word.contains(['$', '`'])
-        || word.contains(SUBSTITUTED)
-        || (!matches!(word, "[" | "[[" | "{" | "}") && word.contains(['*', '?', '[', '{', '}']))
-        || matches!(word, "." | "source" | "eval")
-}
-
-/// Whether `name` stands in `word` as a name of its own: no letter, digit or `_` either side.
-fn names_in(word: &str, name: &str) -> bool {
-    let inner = |c: char| c.is_alphanumeric() || c == '_';
-    word.match_indices(name).any(|(at, _)| {
-        !word[..at].chars().next_back().is_some_and(inner)
-            && !word[at + name.len()..].chars().next().is_some_and(inner)
-    })
-}
-
-/// **The bound on reading a function's body apart** (O5, round 4): whether a line's walk with
-/// each definition's header a segment of its own, and its body's commands segments after it,
-/// is the one every guard reads. It is where each body runs only where a call the line spells
-/// runs it, after its definition and in the definition's environment, so every guard reads the
-/// body from where it is called. Any line that defines a function and may run a body some
-/// other way is read as before, its body from a place the guard cannot name:
-///
-/// - a body not read apart (one command that opens with a redirection, zsh's), a `function`
-///   with one command for a body, or one whose command zsh reads past the reader's segment;
-/// - a function defined twice, more than [`MOST_FUNCTIONS_READ_APART`], or named after a word
-///   a guard reads ([`NOT_A_FUNCTION_READ_APART`]); a definition after `&&`, `||` or a pipe, or
-///   in a compound command ([`COMPOUND_OPENERS`]);
-/// - a program the shell fills in or matches ([`unspelled_program`]); a call before the
-///   definition (from a body, of one defined later); a function's name given to a command as
-///   a word (`trap`, `alias`, zsh's `functions -c`, a variable's value);
-/// - a hook's name, `trap`, `export`, `allexport`, `eval` or `source`
-///   ([`calls_a_function_unspelled`]), an option that exports (`declare -x`, `set -a`), or a
-///   `GIT_` word that stays or reaches a function (`GIT_DIR=…;`, `GIT_DIR=… f`);
-/// - a definition's body closed with `&` or a pipe after it, where it stands in a shell of its
-///   own.
-fn bodies_apart_are_bounded(walked: &[Walked]) -> bool {
-    use crate::shellwrap;
-    let segments = || walked.iter().map(|w| &w.joined);
-    let mut defined: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    let mut simple_body_next = false;
-    for (i, seg) in segments().enumerate() {
-        // zsh's one command for a body: one that is a compound, or that a pipe or `&` ends,
-        // is not the segment the reader takes for it.
-        if std::mem::take(&mut simple_body_next)
-            && (seg
-                .argv
-                .first()
-                .is_none_or(|w| NOT_A_SIMPLE_BODY.contains(&w.as_str()))
-                || seg
-                    .after
-                    .as_deref()
-                    .is_some_and(|op| matches!(op, "&" | "|" | "|&")))
-        {
-            return false;
-        }
-        let Some((names, rest)) = shellwrap::function_header(&seg.argv) else {
-            continue;
-        };
-        let opened = seg.argv.last().is_some_and(|w| w == "{" || w == "(");
-        let keyword = seg.argv.iter().any(|w| w == "function");
-        if !rest.is_empty()
-            || (keyword && !opened)
-            || seg
-                .before
-                .as_deref()
-                .is_some_and(|op| !matches!(op, ";" | "\n" | "("))
-        {
-            return false;
-        }
-        simple_body_next = !opened;
-        for name in names {
-            if NOT_A_FUNCTION_READ_APART.contains(&name.as_str())
-                || defined.insert(name.as_str(), i).is_some()
-                || defined.len() > MOST_FUNCTIONS_READ_APART
-            {
-                return false;
-            }
-        }
-    }
-    if defined.is_empty() {
-        return true;
-    }
-    for (i, seg) in segments().enumerate() {
-        let words = || seg.argv.iter().chain(&seg.own).map(String::as_str);
-        if words().any(calls_a_function_unspelled) {
-            return false;
-        }
-        let leading = seg
-            .argv
-            .iter()
-            .take_while(|w| shellwrap::SHELL_KEYWORDS.contains(&w.as_str()));
-        if leading
-            .clone()
-            .any(|w| COMPOUND_OPENERS.contains(&w.as_str()))
-            || seg
-                .argv
-                .get(leading.count())
-                .is_some_and(|w| COMPOUND_OPENERS.contains(&w.as_str()))
-        {
-            return false;
-        }
-        if shellwrap::function_header(&seg.argv).is_some() {
-            continue;
-        }
-        // An option that exports (`declare -x`, `typeset -gx`) or sets allexport (`set -a`).
-        let has = |names: &[&str]| words().any(|w| names.contains(&w));
-        let option_with = |c: char| words().any(|w| w.starts_with(['-', '+']) && w.contains(c));
-        if (has(&[
-            "declare", "typeset", "local", "readonly", "integer", "float",
-        ]) && option_with('x'))
-            || (has(&["set"]) && option_with('a'))
-        {
-            return false;
-        }
-        let own = &seg.own;
-        // git's environment changed for what may be a body: an assignment that stays, or one in
-        // front of a call the line spells a function's, or that the shell fills in.
-        let git_env = own.iter().any(|w| w.contains("GIT_"));
-        let program = own.iter().position(|w| {
-            !shellwrap::SHELL_KEYWORDS.contains(&w.as_str()) && !shellwrap::is_env_assignment(w)
-        });
-        let mut called: Option<&str> = None;
-        if git_env && program.is_none() {
-            return false;
-        }
-        if let Some(at) = program {
-            let call = shellwrap::split_env_chdir(&own[at..]);
-            if unspelled_program(&own[at]) || unspelled_program(&call.prog) {
-                return false;
-            }
-            if git_env && defined.contains_key(call.prog.as_str()) {
-                return false;
-            }
-            if let Some(&at_definition) = defined.get(call.prog.as_str()) {
-                if at_definition > i {
-                    return false;
-                }
-                called = own.iter().find(|w| **w == call.prog).map(String::as_str);
-            }
-        }
-        // A name given as a word, not called: the program word that calls it aside. A
-        // substitution's words are its own segments', read there.
-        let mut skipped = false;
-        for word in own {
-            if !skipped && called == Some(word.as_str()) {
-                skipped = true;
-                continue;
-            }
-            if defined.keys().any(|name| names_in(word, name)) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// [`walk_segments_reading`], reading a function's header and body apart where `bodies` says
-/// so (O5); without, as before: the header and its body's first command are one segment.
-///
-/// It says as well whether a body it read apart closed with `&` or a pipe after it.
-fn walk_segments_with(
-    toks: Vec<Tok>,
-    cases: bool,
-    bodies_apart: bool,
-) -> (Vec<Walked>, usize, bool) {
+    // A line that may define a function is read as before O5 (round 5): known here where the
+    // gate said so, and asked of the segments below only where one came out filled.
+    let as_before = AS_BEFORE.get();
     let reads_case =
         cases && !CASES_OFF.get() && !toks.iter().any(|t| t.bare && t.text.contains("<<"));
     /// What is open at this point, innermost last.
@@ -2115,45 +1914,7 @@ fn walk_segments_with(
         /// A word that is not a keyword a command follows has come: no reserved word stands
         /// where a command starts any more. Kept as each word comes, so asking costs nothing.
         past_command_word: bool,
-        /// It is the one command of a zsh function's body (`f ( ) cmd`).
-        simple_body: bool,
-        /// A word that no header holds has come before its last two: no word more makes it a
-        /// function's header, so it is not asked again, and a line of many words is read in
-        /// linear time.
-        not_header: bool,
-        /// How many of `outward` the header check has read, the first that is no keyword a
-        /// command follows, and from there the first that no header holds as a name (the
-        /// `function` keyword aside): kept as words come, so each word is read once.
-        scanned: usize,
-        lead: Option<usize>,
-        bad: Option<usize>,
     }
-    /// A function's body still open (O5): a `{ … }` one, closed by the `}` that brings the
-    /// groups open back below `braces` at `level` substitutions and subshells, or a `( … )`
-    /// one, the subshell opened at `level`.
-    enum Body {
-        Brace { braces: usize, level: usize },
-        Paren { level: usize },
-    }
-    /// How far a segment is a function's header ([`walk_segments_reading`]'s `header`).
-    #[derive(PartialEq)]
-    enum Header {
-        /// Names alone (`f`, zsh's `a b`): a `( )` next makes them a header.
-        Names,
-        /// `function` and its names: a body or a `( )` comes next.
-        Function,
-        /// Ended by its `( )`: a body comes next.
-        Complete,
-    }
-    // A body opened at a level a closing substitution or subshell leaves is closed with it.
-    let close_bodies = |bodies: &mut Vec<Body>, level: usize| {
-        while bodies.last().is_some_and(|b| match b {
-            Body::Brace { level: at, .. } => *at > level,
-            Body::Paren { level: at } => *at > level,
-        }) {
-            bodies.pop();
-        }
-    };
     /// Where a `case` is: its `case WORD in`, with how many words it has read, its patterns,
     /// with whether a pattern list starts here (where alone `esac` ends it), or an arm's
     /// commands.
@@ -2173,67 +1934,12 @@ fn walk_segments_with(
             )
     };
     let texts = |toks: Vec<Tok>| toks.into_iter().map(|t| t.text).collect::<Vec<_>>();
-    // Whether a segment closed now stands in a substitution or a group, in how many subshells,
-    // and in how many function bodies.
-    let around = |stack: &[Open], braces: usize, bodies: &[Body]| {
+    // Whether a segment closed now stands in a substitution or a group, and in how many
+    // subshells.
+    let around = |stack: &[Open], braces: usize| {
         let subshells = stack.iter().filter(|o| matches!(o, Open::Subshell)).count();
         let substituted = subshells < stack.len();
-        (
-            substituted || braces > 0,
-            subshells,
-            braces,
-            substituted,
-            bodies.len(),
-        )
-    };
-    // How far `seg` is a function's header (`name ( )`, zsh's `a b ( )`, `function a b`, each
-    // after the keywords a command follows), or `None` where it is none. A name is a bare word
-    // that is no assignment and opens no substitution.
-    // How far the open segment is a function's header. Where it can never be one, it says so
-    // in the segment, which is then not read again.
-    let header = |seg: &mut Seg| {
-        if seg.not_header {
-            return None;
-        }
-        let name =
-            |t: &Tok| t.bare && !t.is_any_op() && !t.text.ends_with('$') && !t.text.contains('=');
-        let function = |t: &Tok| t.bare && t.text == "function";
-        while let Some(t) = seg.outward.get(seg.scanned) {
-            let at = seg.scanned;
-            match seg.lead {
-                None if !keeps_command_word(t) => {
-                    seg.lead = Some(at);
-                    if !function(t) && !name(t) {
-                        seg.bad = Some(at);
-                    }
-                }
-                Some(_) if seg.bad.is_none() && !name(t) => seg.bad = Some(at),
-                _ => {}
-            }
-            seg.scanned += 1;
-        }
-        let len = seg.outward.len();
-        let lead = seg.lead.unwrap_or(len);
-        let keyword = seg.outward.get(lead).is_some_and(function);
-        let names_from = lead + usize::from(keyword);
-        if let Some(bad) = seg.bad
-            && bad + 2 < len
-        {
-            seg.not_header = true;
-            return None;
-        }
-        let parens = len >= lead + 2
-            && seg.outward[len - 2].is_op(&["("])
-            && seg.outward[len - 1].is_op(&[")"]);
-        let names_end = if parens { len - 2 } else { len };
-        if names_from >= names_end || seg.bad.is_some_and(|bad| bad < names_end) {
-            return None;
-        }
-        Some(match (parens, keyword) {
-            (true, _) => Header::Complete,
-            (false, true) => Header::Function,
-            (false, false) => Header::Names,
-        })
+        (substituted || braces > 0, subshells, braces, substituted)
     };
     let split_in_braces = |seg: &Seg| {
         seg.outward
@@ -2253,34 +1959,17 @@ fn walk_segments_with(
     // Where the last substitution closed: a word that starts there is, in the own reading, the
     // rest of the word the substitution stands in (`A=$(true)x`).
     let mut word_goes_on_at: Option<isize> = None;
-    // The `(` just read opened a function's definition (`name ( )`): the `)` next is its word.
-    let mut definition_parens = false;
-    // The `)` just read closed a function's header (`name ( )`): its body comes next.
-    let mut header_ends = false;
-    // The function bodies open, innermost last (O5).
-    let mut bodies: Vec<Body> = Vec::new();
-    // A body closed with `&` or a pipe after it: its definition stands in a shell of its own,
-    // and a call after it runs no body (O5).
-    let mut apart_elsewhere = false;
-    let elsewhere = |t: &Tok| t.is_op(&["&", "|", "|&"]);
     // How many `{ … }` groups are open, at any level.
     let mut braces = 0usize;
     let mut close = |seg: Seg,
                      before: &mut Option<String>,
                      after: &str,
-                     (enclosed, subshells, groups, substituted, in_bodies): (
-        bool,
-        usize,
-        usize,
-        bool,
-        usize,
-    )| {
+                     (enclosed, subshells, groups, substituted)| {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
-                in_bodies: in_bodies + usize::from(seg.simple_body),
-                assigns_only: assigns_only(&seg.own),
-                own: seg.own.iter().map(|t| t.text.clone()).collect(),
+                assigns_only: !as_before && assigns_only(&seg.own),
+                own: own_apart(as_before, &seg.own, &seg.outward),
                 argv: texts(seg.outward),
                 before: before.clone(),
                 after: Some(after.to_string()),
@@ -2351,12 +2040,7 @@ fn walk_segments_with(
                     cases.pop();
                     cases.push((level, CaseAt::Arm));
                     if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                        close(
-                            std::mem::take(seg),
-                            before,
-                            ")",
-                            around(&stack, braces, &bodies),
-                        );
+                        close(std::mem::take(seg), before, ")", around(&stack, braces));
                     }
                     continue;
                 }
@@ -2399,99 +2083,6 @@ fn walk_segments_with(
             cases.push((level, CaseAt::Header { words: 0 }));
             met_a_case();
         }
-        // A function's header ends where its body opens (O5): the header is a segment of its
-        // own, and the body's commands are segments after it, each read as the command it is.
-        // Its words before the header stay with it, and what ended the segment before it ends
-        // it, so the body's first command follows what the header followed. zsh reads a `{`
-        // glued to the body's first word as the body's own (`f() {cmd;}`).
-        let mut t = t;
-        if bodies_apart && !a_pattern_word && !substitution {
-            let ended = std::mem::take(&mut header_ends);
-            // Asked only of a word that may open a body.
-            let may_open = t.is_op(&["{"])
-                || t.is_op(&["("])
-                || (t.bare && !t.is_any_op() && t.text.len() > 1 && t.text.starts_with('{'));
-            let opens_here = may_open
-                && (ended
-                    || open_segs.last_mut().is_some_and(|seg| match header(seg) {
-                        Some(Header::Complete) => true,
-                        Some(Header::Function) => !toks.peek().is_some_and(|n| n.is_op(&[")"])),
-                        Some(Header::Names) | None => false,
-                    }));
-            let glued = opens_here && !t.is_any_op() && t.text.starts_with('{') && t.text.len() > 1;
-            let opener = if glued {
-                let mut brace = t.clone();
-                brace.text = "{".to_owned();
-                brace.end = brace.start.saturating_add(1);
-                t.text.remove(0);
-                t.start = brace.end;
-                brace
-            } else {
-                t.clone()
-            };
-            let body = glued || ((t.is_op(&["{"]) || t.is_op(&["("])) && opens_here);
-            // zsh's one-command body starts with a word zsh may run: a name or a path, a
-            // quoted or filled word, `=name` (the command's path), `-` (the precommand), `[` or
-            // a glob that opens a name (`->` reaches here as `-` and `>`). Code that only
-            // looks like a definition (`f() -> T`,
-            // `.ok()?`, `def f():`) is read as before.
-            let operator_next = toks
-                .peek()
-                .is_some_and(|n| n.is_any_op() || (n.bare && n.text.starts_with(['<', '>'])));
-            let commandlike = |t: &Tok| {
-                let text = t.text.as_str();
-                let mut chars = text.chars();
-                let first = chars.next();
-                let second = chars.next();
-                let opens_a_name = second.is_some_and(|c| c.is_alphanumeric() || c == '_');
-                !t.is_any_op()
-                    && match first {
-                        Some(c) if c.is_alphanumeric() || "_/~.$\"'\\".contains(c) => true,
-                        Some('=' | '?' | '*') => opens_a_name,
-                        Some('-') => second.is_none() && !operator_next,
-                        Some('[') => matches!(text, "[" | "[["),
-                        _ => false,
-                    }
-            };
-            if body || (ended && commandlike(&t)) {
-                let at = around(&stack, braces, &bodies);
-                if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                    let mut seg = std::mem::take(seg);
-                    // A header on a line of its own has closed already.
-                    if body && !seg.outward.is_empty() {
-                        seg.outward.push(opener.clone());
-                        seg.own.push(opener.clone());
-                    }
-                    let op = before.clone().unwrap_or_else(|| ";".to_owned());
-                    if !seg.outward.is_empty() {
-                        close(seg, before, &op, at);
-                    }
-                }
-                if opener.is_op(&["{"]) {
-                    braces += 1;
-                    bodies.push(Body::Brace {
-                        braces,
-                        level: stack.len(),
-                    });
-                    if !glued {
-                        continue;
-                    }
-                } else if t.is_op(&["("]) {
-                    stack.push(Open::Subshell);
-                    bodies.push(Body::Paren { level: stack.len() });
-                    if let Some(b) = befores.last_mut() {
-                        *b = Some("(".to_string());
-                    }
-                    continue;
-                } else if let Some(seg) = open_segs.last_mut() {
-                    // zsh's simple command for a body: the next segment is all of it.
-                    seg.simple_body = true;
-                }
-            } else if ended && t.is_op(&["\n"]) {
-                // bash reads the body's `{` on a line after the header too.
-                header_ends = true;
-            }
-        }
         if a_pattern_word {
             // a word of the pattern, as below
         } else if t.is_op(&["("]) {
@@ -2522,28 +2113,15 @@ fn walk_segments_with(
                 }
                 continue;
             }
-            // `name ( )` after the names of a command is a function's definition: its `)` is
-            // the definition's, not the close of a substitution or a subshell around it, as
-            // it already is where nothing is open (O5). A word holding `=` is an assignment,
-            // which names no function.
-            definition_parens = bodies_apart
-                && open_segs
-                    .last_mut()
-                    .is_some_and(|s| matches!(header(s), Some(Header::Names | Header::Function)))
-                && toks.peek().is_some_and(|n| n.is_op(&[")"]));
             // `cat ( x` — a shell does not start a subshell mid-command; it fails to parse.
             // Treat it as the word it is rather than stranding `cat`'s operand.
-        } else if t.is_op(&[")"]) && std::mem::take(&mut definition_parens) {
-            // The `)` of a function's definition: a word, as above, and the header's end.
-            header_ends = true;
         } else if t.is_op(&[")"]) {
             match stack.last() {
                 Some(Open::Subst) => {
                     let seg = open_segs.pop().unwrap_or_default();
                     let mut before = befores.pop().flatten();
-                    close(seg, &mut before, ")", around(&stack, braces, &bodies));
+                    close(seg, &mut before, ")", around(&stack, braces));
                     stack.pop();
-                    close_bodies(&mut bodies, stack.len());
                     while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
                         cases.pop();
                     }
@@ -2556,17 +2134,9 @@ fn walk_segments_with(
                 }
                 Some(Open::Subshell) => {
                     if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
-                        close(
-                            std::mem::take(seg),
-                            before,
-                            ")",
-                            around(&stack, braces, &bodies),
-                        );
+                        close(std::mem::take(seg), before, ")", around(&stack, braces));
                     }
                     stack.pop();
-                    let open = bodies.len();
-                    close_bodies(&mut bodies, stack.len());
-                    apart_elsewhere |= bodies.len() < open && toks.peek().is_some_and(elsewhere);
                     while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
                         cases.pop();
                     }
@@ -2580,28 +2150,21 @@ fn walk_segments_with(
                 if t.text == "}" && matches!(stack.last(), Some(Open::Funsub)) {
                     let seg = open_segs.pop().unwrap_or_default();
                     let mut before = befores.pop().flatten();
-                    close(seg, &mut before, "}", around(&stack, braces, &bodies));
+                    close(seg, &mut before, "}", around(&stack, braces));
                     stack.pop();
-                    close_bodies(&mut bodies, stack.len());
                     while cases.last().is_some_and(|(at, _)| *at > stack.len()) {
                         cases.pop();
                     }
                 } else if t.text == "{" {
                     braces += 1;
                 } else {
-                    if matches!(bodies.last(), Some(Body::Brace { braces: b, level })
-                        if *b == braces && *level == stack.len())
-                    {
-                        bodies.pop();
-                        apart_elsewhere |= toks.peek().is_some_and(elsewhere);
-                    }
                     braces = braces.saturating_sub(1);
                 }
                 continue; // command position: the reserved word
             }
             // mid-command: an ordinary argument to the program already named.
         } else if t.is_any_op() {
-            let at = around(&stack, braces, &bodies);
+            let at = around(&stack, braces);
             if let (Some(seg), Some(before)) = (open_segs.last_mut(), befores.last_mut()) {
                 close(std::mem::take(seg), before, &t.text, at);
             }
@@ -2643,14 +2206,13 @@ fn walk_segments_with(
         }
         deepest = deepest.max(open_segs.len() - 1);
     }
-    let (enclosed, subshells, groups, substituted, in_bodies) = around(&stack, braces, &bodies);
+    let (enclosed, subshells, groups, substituted) = around(&stack, braces);
     for (k, (seg, before)) in open_segs.into_iter().zip(befores).enumerate() {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
-                in_bodies: in_bodies + usize::from(seg.simple_body),
-                assigns_only: assigns_only(&seg.own),
-                own: seg.own.iter().map(|t| t.text.clone()).collect(),
+                assigns_only: !as_before && assigns_only(&seg.own),
+                own: own_apart(as_before, &seg.own, &seg.outward),
                 argv: texts(seg.outward),
                 before,
                 after: None,
@@ -2667,11 +2229,43 @@ fn walk_segments_with(
         TOO_DEEP.with(|flag| flag.set(true));
     }
     // A segment's own words are among its outward ones, so one with no outward words has none.
-    let out = out
+    let mut out: Vec<Walked> = out
         .into_iter()
         .filter(|w| !w.joined.argv.is_empty())
         .collect();
-    (out, deepest, apart_elsewhere)
+    if !as_before
+        && out
+            .iter()
+            .any(|w| w.joined.assigns_only || !w.joined.own.is_empty())
+        && out.iter().any(|w| defines_a_function(&w.joined))
+    {
+        for w in &mut out {
+            w.joined.assigns_only = false;
+            w.joined.own = Vec::new();
+        }
+    }
+    (out, deepest)
+}
+
+/// Whether a segment's words may define a function, read as the walk hands them out: a `(`
+/// after a word (`f (`, `f ( )`, `x=$ f (` where a substitution's `(` was taken for a close),
+/// `()`, `function`, or a word whose text holds a definition ([`may_define_a_function`]: a
+/// text handed `eval` or a shell). A plain line never asks.
+fn defines_a_function(seg: &JoinedSegment) -> bool {
+    let reads = |words: &[String]| {
+        words
+            .iter()
+            .enumerate()
+            .any(|(at, word)| match word.as_str() {
+                "()" | "function" => true,
+                "(" => at > 0,
+                _ => {
+                    (word.contains('(') || word.contains("function") || word.contains("$'"))
+                        && may_define_a_function(word)
+                }
+            })
+    };
+    reads(&seg.argv) || reads(&seg.own)
 }
 
 /// Split an already-whitespace-split token list on shell operators — the unparseable path only,
@@ -3031,38 +2625,20 @@ fn read(cmd: &str) -> (Vec<Vec<String>>, bool, usize) {
 /// [`segment_argv`] as a reader that knows no `case` reads it: a pattern and its `)` are words
 /// of the command that opens the arm. What a harness's own rule matcher is taken to see, so a
 /// guard can tell a command only the shell's reading of a `case` finds (#9267).
-///
-/// Such a reader takes no function header apart either: a header the reader hands out as a
-/// segment of its own (O5) is put back in front of its body's first command.
 pub fn segment_argv_as_a_reader_of_no_case(cmd: &str) -> Vec<Vec<String>> {
     let cmd = unbacktick(cmd);
-    let walked = match lex(&cmd) {
-        Ok(toks) => walk_segments_reading(toks, false).0,
-        Err(_) => fallback_walk_reading(&cmd, false).0,
-    };
-    let mut out: Vec<Vec<String>> = Vec::new();
-    let mut header: Option<(Vec<String>, usize)> = None;
-    for w in walked {
-        let JoinedSegment {
-            argv, in_bodies, ..
-        } = w.joined;
-        let mut argv = argv;
-        if let Some((mut words, level)) = header.take() {
-            if in_bodies > level {
-                words.extend(argv);
-                argv = words;
-            } else {
-                out.push(words);
-            }
-        }
-        if crate::shellwrap::function_header(&argv).is_some_and(|(_, rest)| rest.is_empty()) {
-            header = Some((argv, in_bodies));
-        } else {
-            out.push(argv);
-        }
+    match lex(&cmd) {
+        Ok(toks) => walk_segments_reading(toks, false)
+            .0
+            .into_iter()
+            .map(|w| w.joined.argv)
+            .collect(),
+        Err(_) => fallback_walk_reading(&cmd, false)
+            .0
+            .into_iter()
+            .map(|w| w.joined.argv)
+            .collect(),
     }
-    out.extend(header.map(|(words, _)| words));
-    out
 }
 
 /// [`segment_argv_parsed`], each segment with the operators around it and whether it stands
@@ -3090,7 +2666,6 @@ pub fn segment_joined_parsed(cmd: &str) -> (Vec<JoinedSegment>, bool) {
                     substituted: true,
                     assigns_only: false,
                     own: Vec::new(),
-                    in_bodies: 0,
                 })
                 .collect();
             (joined, false)
@@ -3184,136 +2759,6 @@ mod tests {
                 segment_argv_as_a_reader_of_no_case(&cmd),
                 "round {round}"
             );
-        }
-    }
-
-    /// A function's header is a segment of its own, in every spelling bash and zsh have, and
-    /// its body's commands are segments after it, each counted in the bodies it stands in (O5):
-    /// every reader then reads a body's commands as the commands they are.
-    #[test]
-    fn a_definitions_header_is_a_segment_of_its_own_and_its_body_is_counted() {
-        let read = |cmd: &str| -> Vec<(String, usize)> {
-            joined_argv(cmd)
-                .expect("lexes")
-                .into_iter()
-                .map(|s| (s.argv.join(" "), s.in_bodies))
-                .collect()
-        };
-        let owned = |want: &[(&str, usize)]| -> Vec<(String, usize)> {
-            want.iter().map(|(w, n)| ((*w).to_owned(), *n)).collect()
-        };
-        for (cmd, want) in [
-            (
-                "g() { git add -A; }; g",
-                &[("g ( ) {", 0), ("git add -A", 1), ("g", 0)][..],
-            ),
-            (
-                "(g() ( git add -A ); g)",
-                &[("g ( ) (", 0), ("git add -A", 1), ("g", 0)],
-            ),
-            (
-                "(g() git add -A; g)",
-                &[("g ( )", 0), ("git add -A", 1), ("g", 0)],
-            ),
-            // zsh runs `=name` and `-` as commands; code after `()` that is plainly no command
-            // is read as before.
-            (
-                "(g() =git add -A; g)",
-                &[("g ( )", 0), ("=git add -A", 1), ("g", 0)],
-            ),
-            (
-                "(g() - git add -A; g)",
-                &[("g ( )", 0), ("- git add -A", 1), ("g", 0)],
-            ),
-            ("f() -> x", &[("f ( ) - > x", 0)]),
-            (
-                "function a b { ! git add -A; }; b",
-                &[("function a b {", 0), ("! git add -A", 1), ("b", 0)],
-            ),
-            (
-                "a b () { coproc git add -A; }",
-                &[("a b ( ) {", 0), ("coproc git add -A", 1)],
-            ),
-            (
-                "function g () { git add -A; }",
-                &[("function g ( ) {", 0), ("git add -A", 1)],
-            ),
-            (
-                "g() { h() { cd x && git add -A; }; h; }; g",
-                &[
-                    ("g ( ) {", 0),
-                    ("h ( ) {", 1),
-                    ("cd x", 2),
-                    ("git add -A", 2),
-                    ("h", 1),
-                    ("g", 0),
-                ],
-            ),
-            ("g()\n{ git add -A; }", &[("g ( )", 0), ("git add -A", 1)]),
-            (
-                "then g() { git add -A; }",
-                &[("then g ( ) {", 0), ("git add -A", 1)],
-            ),
-            (
-                "g() {git add -A;}; g",
-                &[("g ( ) {", 0), ("git add -A", 1), ("g", 0)],
-            ),
-        ] {
-            assert_eq!(read(cmd), owned(want), "{cmd:?}");
-        }
-        // A word between the name and its `( )`'s neighbours is no header.
-        assert_eq!(read("cat ( x"), owned(&[("cat ( x", 0)]));
-        assert_eq!(read("x=1 ( )"), owned(&[("x=1 ( )", 0)]));
-    }
-
-    /// **The bound on reading a body apart** (O5, round 4): a line that defines a function and
-    /// may run a body with no call it spells, where a guard reading the body from its calls
-    /// would miss where it runs, hands no body over apart; a line of plain definitions and
-    /// calls does.
-    #[test]
-    fn a_line_that_may_run_a_body_unseen_hands_no_body_over_apart() {
-        let apart = |cmd: &str| {
-            joined_argv(cmd)
-                .expect("lexes")
-                .iter()
-                .any(|s| s.in_bodies > 0)
-        };
-        for cmd in [
-            "g() { git add -A; }; g",
-            "(g() { cd x; }; g; h() { git add -A; }; h)",
-            "x=$(g() { git log -1; }; g); echo \"$x\"",
-            "(g() git add -A; g)",
-            "(g() - git add -A; g)",
-            "g() { GIT_SSH_COMMAND=x git fetch; }; g",
-        ] {
-            assert!(apart(cmd), "{cmd:?}");
-        }
-        for cmd in [
-            "g() { git add -A; }; f=g; $f",
-            "g() { git add -A; }; $(echo g)",
-            "g() { git add -A; }; eval g",
-            "g() { git add -A; }; source ./x",
-            "(g() ?it add -A; g)",
-            "chpwd() { git add -A; }; cd x",
-            "TRAPEXIT() { git add -A; }; true",
-            "g() { git add -A; }; trap g EXIT",
-            "g() { git add -A; }; alias k=g; k",
-            "g() { h; }; h() { git add -A; }; g",
-            "g() { git add -A; }; g() { :; }; g",
-            "false && g() { git add -A; }; g",
-            "g() { git add -A; } & g",
-            "g() { git add -A; }; if true; then g; fi",
-            "g() { git add -A; }; export GIT_DIR=x; g",
-            "g() { git add -A; }; GIT_DIR=x g",
-            "g() { git add -A; }; GIT_DIR=x; g",
-            "g() { git add -A; }; set -a; g",
-            "g() { git add -A; }; declare -x A=1; g",
-            "(g() >f git add -A; g)",
-            "(function g() ! git add -A; g)",
-            "(g() for i in 1; do git add -A; done; g)",
-            "cd() { :; }; cd x",
-        ] {
-            assert!(!apart(cmd), "{cmd:?}");
         }
     }
 }
