@@ -43,6 +43,24 @@ pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
 /// refusal is named by its code.
 pub const CODE_TRANSFER_LOG: &str = "purlis::code_transfer";
 
+/// **How many bytes are free at a folder**, where that can be read (#9345): what a host measures
+/// a send of code against ([`Hosting::measuring_free_space_with`]).
+pub type FreeSpace = std::sync::Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+/// How many bytes the file system holding `folder` has free for this user, where it says.
+pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let stats = nix::sys::statvfs::statvfs(folder).ok()?;
+        u64::from(stats.blocks_available()).checked_mul(u64::from(stats.fragment_size()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = folder;
+        None
+    }
+}
+
 /// **How a host moves code in a repository of a project it keeps** (#2046): the binary's.
 pub trait Code: Send + Sync + 'static {
     /// Take `refs` into the repository at `repo` in the project at `project`: from the bundle at
@@ -184,6 +202,7 @@ pub trait Code: Send + Sync + 'static {
         Err(Refusal {
             code: session::NOT_STARTED.into(),
             why: "this session host reads no file for its window".into(),
+            data: None,
         })
     }
 
@@ -219,6 +238,7 @@ fn moves_no_chat() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: "this session host moves no chat".into(),
+        data: None,
     }
 }
 
@@ -252,6 +272,7 @@ fn moves_none() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: "this session host moves no code".into(),
+        data: None,
     }
 }
 
@@ -259,6 +280,46 @@ fn not_started(why: impl Into<String>) -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: why.into(),
+        data: None,
+    }
+}
+
+/// **The room a send of code has on this host** (#9345): the bytes its client named, where it
+/// named them, and how many were free where it is kept as it began, where that could be read.
+#[derive(Debug, Clone, Copy, Default)]
+struct Room {
+    needs: Option<u64>,
+    free: Option<u64>,
+}
+
+impl Room {
+    /// Refused [`session::NO_ROOM`], in `why`, with its numbers as data.
+    fn refused(self, why: impl std::fmt::Display) -> Refusal {
+        Refusal {
+            code: session::NO_ROOM.into(),
+            why: format!("there is no room for the bundle: {why}"),
+            data: session::RefusalData {
+                needs: self.needs,
+                free: self.free,
+                ..session::RefusalData::default()
+            }
+            .held(),
+        }
+    }
+
+    /// `why`, where a disk full of it is [`session::NO_ROOM`] and any other is
+    /// [`session::NOT_STARTED`] in `what` (#9345): told by the error's kind, never its words.
+    fn or_not_started(self, what: &str, why: &std::io::Error) -> Refusal {
+        if why.kind() == std::io::ErrorKind::StorageFull {
+            return self.refused(why);
+        }
+        not_started(format!("{what}: {why}"))
+    }
+
+    /// Refused at once where the client named more bytes than are free.
+    fn short(self) -> Option<Refusal> {
+        let (needs, free) = (self.needs?, self.free?);
+        (needs > free).then(|| self.refused(format!("it needs {needs} bytes and {free} are free")))
     }
 }
 
@@ -353,10 +414,25 @@ impl Hosting {
         peer: &Peer,
     ) -> Result<Answer, Refusal> {
         let code = self.code();
+        let kept_in = self.code_scratch(&at);
+        // Measured before a byte is kept, so a send that cannot fit is refused with its numbers,
+        // never part way through (#9345).
+        let room = Room {
+            needs: match &way {
+                Way::In {
+                    held: Some(held), ..
+                } => held.bytes,
+                _ => None,
+            },
+            free: self.free_at(&kept_in),
+        };
+        if let Some(refused) = room.short() {
+            return Err(refused);
+        }
         let scratch = tempfile::Builder::new()
             .prefix(".code-")
-            .tempdir_in(self.code_scratch(&at))
-            .map_err(|why| not_started(format!("there is no room for the bundle: {why}")))?;
+            .tempdir_in(&kept_in)
+            .map_err(|why| room.or_not_started("there is no room for the bundle", &why))?;
         let file = scratch.path().join("transfer.bundle");
         let (most, within) = way.held_to(self.most_bundle());
         let moved = tokio::time::timeout(within, async {
@@ -377,7 +453,7 @@ impl Hosting {
                     moving,
                     held,
                 } => {
-                    let read = take_in(&mut stream, &file, most).await?;
+                    let read = take_in(&mut stream, &file, most, room).await?;
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -389,10 +465,14 @@ impl Hosting {
                     if let Some(named) = held.and_then(|held| held.bytes)
                         && read != named
                     {
-                        return Err(not_started(format!(
-                            "the bundle came short: {read} of its {named} bytes arrived, so \
-                             nothing was taken"
-                        )));
+                        return Err(Refusal {
+                            code: session::CAME_SHORT.into(),
+                            why: format!(
+                                "the bundle came short: {read} of its {named} bytes arrived, so \
+                                 nothing was taken"
+                            ),
+                            data: None,
+                        });
                     }
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
@@ -409,12 +489,16 @@ impl Hosting {
                             (true, None) => Err(Refusal {
                                 code: session::NOT_ALLOWED.into(),
                                 why: "a move names the branch its work tree goes onto".into(),
+                                data: None,
                             }),
                             (false, checkout) => {
                                 code.take(&at, &repo, came, &refs, checkout.as_deref())
                             }
                         }?;
-                        Ok(Answer::Code { heads })
+                        Ok(Answer::Code {
+                            heads,
+                            abilities: Vec::new(),
+                        })
                     })
                     .await;
                     tracing::info!(
@@ -446,10 +530,13 @@ impl Hosting {
                     })
                     .await?;
                     give_out(&mut stream, wrote.then_some(file.as_path()), most).await?;
-                    Ok(Answer::Code { heads })
+                    Ok(Answer::Code {
+                        heads,
+                        abilities: Vec::new(),
+                    })
                 }
                 Way::ConversationIn(carried) => {
-                    take_in(&mut stream, &file, most).await?;
+                    take_in(&mut stream, &file, most, room).await?;
                     blocking(move || code.take_conversation(&at, &carried, &file)).await?;
                     Ok(Answer::Done)
                 }
@@ -470,9 +557,11 @@ impl Hosting {
             } else {
                 format!("{secs} seconds")
             };
-            not_started(format!(
-                "the transfer took longer than {took}, so it was given up"
-            ))
+            Refusal {
+                code: session::OUT_OF_TIME.into(),
+                why: format!("the transfer took longer than {took}, so it was given up"),
+                data: None,
+            }
         })??;
         Ok(moved)
     }
@@ -513,7 +602,13 @@ impl Hosting {
         let at = self.kept_project_held(project, peer)?;
         let code = self.code();
         let heads = blocking(move || code.heads_held(&at, &repo)).await?;
-        Ok(Answer::Code { heads })
+        // What this host can do, said only to a link that knows the words (#9345).
+        let abilities = if peer.version() >= session::KNOWS_TYPED_REFUSALS {
+            session::ABILITIES.to_vec()
+        } else {
+            Vec::new()
+        };
+        Ok(Answer::Code { heads, abilities })
     }
 
     /// **Every repository in the projects the host keeps** (1.69, #4569): no stream, only what
@@ -549,11 +644,13 @@ async fn blocking<T: Send + 'static>(
         .map_err(|why| not_started(format!("the transfer did not finish: {why}")))?
 }
 
-fn unread(why: code::Unread) -> Refusal {
+fn unread(why: code::Unread, room: Room) -> Refusal {
     match why {
+        code::Unread::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => room.refused(io),
         code::Unread::TooLarge { .. } => Refusal {
             code: session::TOO_LARGE.into(),
             why: why.to_string(),
+            data: None,
         },
         code::Unread::Stalled { .. } | code::Unread::Io(_) => not_started(why.to_string()),
     }
@@ -564,16 +661,17 @@ async fn take_in(
     stream: &mut purlis_session_protocol::link::Stream,
     file: &Path,
     most: u64,
+    room: Room,
 ) -> Result<u64, Refusal> {
     let mut kept = tokio::fs::File::create(file)
         .await
-        .map_err(|why| not_started(format!("the bundle could not be kept: {why}")))?;
+        .map_err(|why| room.or_not_started("the bundle could not be kept", &why))?;
     let read = code::copy_held_to(stream, &mut kept, most)
         .await
-        .map_err(unread)?;
+        .map_err(|why| unread(why, room))?;
     kept.flush()
         .await
-        .map_err(|why| not_started(format!("the bundle could not be kept: {why}")))?;
+        .map_err(|why| room.or_not_started("the bundle could not be kept", &why))?;
     Ok(read)
 }
 
@@ -589,7 +687,7 @@ async fn give_out(
             .map_err(|why| not_started(format!("the bundle could not be read: {why}")))?;
         code::copy_held_to(&mut read, stream, most)
             .await
-            .map_err(unread)?;
+            .map_err(|why| unread(why, Room::default()))?;
     }
     stream
         .shutdown()

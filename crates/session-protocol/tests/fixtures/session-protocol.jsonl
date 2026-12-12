@@ -293,3 +293,17 @@
 {"reply":{"re":226,"refused":{"code":"not_started","why":"the bundle came short: 4 of its 9 bytes arrived, so nothing was taken"}}}
 {"call":{"id":227,"command":"open_chats_of","project":"01J9PRJCT00000000000000000"}}
 {"reply":{"re":227,"ok":{"open_chats":[{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","number":3,"cwd":"/planes/p/workspaces/app/web-fix-login","ended":false},{"number":4,"ended":false},{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","number":5,"cwd":"/planes/p/workspaces/app/web","ended":true}]}}}
+{"call":{"id":228,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":13,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":9}}}
+{"reply":{"re":228,"refused":{"code":"came_short","why":"the bundle came short: 4 of its 9 bytes arrived, so nothing was taken"}}}
+{"call":{"id":229,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":14,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":432013312}}}
+{"reply":{"re":229,"refused":{"code":"no_room","why":"there is no room for the bundle: it needs 432013312 bytes and 94371840 are free","data":{"needs":432013312,"free":94371840}}}}
+{"call":{"id":230,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":15,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600}}}
+{"reply":{"re":230,"refused":{"code":"out_of_time","why":"the transfer took longer than 10 minutes, so it was given up"}}}
+{"call":{"id":231,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":16,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":4096}}}
+{"reply":{"re":231,"refused":{"code":"missing_base","why":"the runner does not hold 2222222222222222222222222222222222222222, which the bundle needs, so nothing was taken","data":{"reason":"prerequisite","oids":["2222222222222222222222222222222222222222"]}}}}
+{"call":{"id":232,"command":"list"}}
+{"reply":{"re":232,"refused":{"code":"not_linked","why":"Runner not linked (the runner's machine did not answer). purlis is linking to it again and sent it nothing: send this again once the runner is back"}}}
+{"call":{"id":233,"command":"list"}}
+{"reply":{"re":233,"refused":{"code":"link_stopped","why":"Runner removed outside purlis (pool builds's runner builds was removed outside purlis). purlis sent it nothing and does not link to it again: make the runner again in its pool's settings, then send this again","data":{"reason":"gone"}}}}
+{"call":{"id":234,"command":"heads_held","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web"}}
+{"reply":{"re":234,"ok":{"code":{"heads":[{"name":"refs/heads/fix-login","oid":"2222222222222222222222222222222222222222"}],"abilities":["typed_refusals"]}}}}

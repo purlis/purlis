@@ -409,7 +409,8 @@ async fn while_no_link_is_up_every_command_is_refused_and_none_is_sent_on_later(
             match window.client.stop(&program).await {
                 Err(refused) => {
                     let refusal = refused.refusal().expect("host A's own refusal").clone();
-                    if refusal.why.contains("not linked") {
+                    // Told by its code, never its words (#9345).
+                    if refusal.code == session::NOT_LINKED {
                         break refusal;
                     }
                 }
@@ -421,7 +422,7 @@ async fn while_no_link_is_up_every_command_is_refused_and_none_is_sent_on_later(
     .await
     .expect("host A says no link is up");
 
-    assert_eq!(refusal.code, session::NOT_STARTED);
+    assert!(refusal.why.contains("not linked"), "{refusal:?}");
     window.cable.reach(Reach::HostB);
     window.linked_again().await;
     assert!(
@@ -1276,6 +1277,7 @@ impl session::Host for Gated {
                 let refused = |why: &str| session::Refusal {
                     code: session::NOT_ALLOWED.into(),
                     why: why.into(),
+                    data: None,
                 };
                 *self.tried.lock().unwrap().entry(peer.link()).or_default() += 1;
                 if nth > 0 && self.refusing.lock().unwrap().contains(&project_path) {

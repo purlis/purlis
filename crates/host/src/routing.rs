@@ -121,6 +121,7 @@ impl Routed {
                 code: session::NOT_STARTED.into(),
                 why: "this link is being relayed to a runner; send it once the relay answers"
                     .into(),
+                data: None,
             }),
             Route::There(relay) => Goes::There(relay.clone()),
         }
@@ -163,6 +164,7 @@ impl Routed {
                 return Err(Refusal {
                     code: session::NOT_STARTED.into(),
                     why,
+                    data: None,
                 });
             }
         };
@@ -351,6 +353,7 @@ impl Routed {
                         "the start took longer than {} and was stopped while {step}",
                         how_long(within),
                     ),
+                    data: None,
                 })
             }
         }
@@ -459,6 +462,7 @@ fn not_allowed(why: impl Into<String>) -> Refusal {
     Refusal {
         code: session::NOT_ALLOWED.into(),
         why: why.into(),
+        data: None,
     }
 }
 
@@ -479,6 +483,7 @@ impl session::Host for Routed {
                         why: "a window names itself as its link's first command, and this link \
                               has sent one before"
                             .into(),
+                        data: None,
                     });
                 }
                 *named = Some(command);

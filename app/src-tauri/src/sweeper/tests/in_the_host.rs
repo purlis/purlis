@@ -70,6 +70,7 @@ impl session::Host for StandInHost {
                 Answers::TooOld => Err(session::Refusal {
                     code: session::UNKNOWN_COMMAND.into(),
                     why: "open_chats_of is not a command this host knows".into(),
+                    data: None,
                 }),
             };
         }

@@ -398,6 +398,7 @@ fn a_runner_s_refusal_of_its_list_is_said_in_purlis_s_words_with_its_code_alone(
         list_refused(&CallError::Refused(Refusal {
             code: code.to_owned(),
             why,
+            data: None,
         }))
     };
     assert_eq!(

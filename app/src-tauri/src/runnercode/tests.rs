@@ -120,6 +120,11 @@ impl Taken {
     fn bundles(&self) -> usize {
         self.bundles.lock().unwrap().len()
     }
+
+    /// How many times the runner was asked which heads it holds.
+    fn heads_asked(&self) -> usize {
+        self.heads_asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// The core's code mover, as `purlis serve` runs it, counting each bundle it is handed.

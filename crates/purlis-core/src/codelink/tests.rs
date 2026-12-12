@@ -249,6 +249,121 @@ fn a_bundle_cut_short_is_refused_and_the_runners_refs_stay_where_they_were() {
     assert_eq!(held_refs(&world.runner_repo()).unwrap(), held_before);
 }
 
+/// **A bundle whose base the runner lacks is refused `missing_base` by its prerequisite**
+/// (#9345, D8.8 of #9337): the commit the bundle was cut against is not held, which the runner
+/// finds by reading the bundle's own prerequisite lines and asking git for each commit by exit
+/// status, never by git's words; it names the commits, and nothing moves.
+#[test]
+fn a_bundle_whose_base_the_runner_lacks_is_refused_missing_base_by_its_prerequisite() {
+    let world = World::new();
+    let main = git(&world.desktop, &["rev-parse", "main"]);
+    let into = world.bundle_path("based.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        None,
+        "fix",
+        std::slice::from_ref(&main),
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+
+    let refused = receive(&world.runner_repo(), Some(&into), &sent.refs, None);
+
+    assert_eq!(
+        refused,
+        Err(Refused::MissingBase {
+            reason: Base::Prerequisite,
+            oids: vec![main],
+        })
+    );
+    assert!(held_refs(&world.runner_repo()).unwrap().is_empty());
+}
+
+/// **A bundle whose base commit the runner holds without its objects is refused `missing_base`
+/// by its objects** (#9345): git takes such a bundle and leaves a repository that cannot check
+/// it out, so the runner asks git, by exit status, whether every object of each prerequisite's
+/// tree is held before it takes anything.
+#[test]
+fn a_bundle_whose_bases_objects_the_runner_lacks_is_refused_missing_base_by_its_objects() {
+    let world = World::new();
+    let first = world.push_fix(&[]);
+    let held_before = held_refs(&world.runner_repo()).unwrap();
+    let base = named(&first, "refs/heads/fix").unwrap().oid.clone();
+    let tree = git(
+        &world.runner_repo(),
+        &["rev-parse", &format!("{base}^{{tree}}")],
+    );
+    loosened(&world.runner_repo());
+    let loose = world
+        .runner_repo()
+        .join(".git/objects")
+        .join(&tree[..2])
+        .join(&tree[2..]);
+    std::fs::remove_file(&loose).expect("the base's tree was a loose object");
+    commit(&world.desktop, "fix.txt", "fixed again\n");
+    let into = world.bundle_path("objects.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        None,
+        "fix",
+        std::slice::from_ref(&base),
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+
+    let refused = receive(&world.runner_repo(), Some(&into), &sent.refs, None);
+
+    assert_eq!(
+        refused,
+        Err(Refused::MissingBase {
+            reason: Base::Objects,
+            oids: vec![base],
+        })
+    );
+    assert_eq!(held_refs(&world.runner_repo()).unwrap(), held_before);
+}
+
+/// Every object `repo` holds in a pack, held loose instead, so a test can remove one.
+fn loosened(repo: &Path) {
+    let packs = repo.join(".git/objects/pack");
+    for entry in std::fs::read_dir(&packs).unwrap() {
+        let pack = entry.unwrap().path();
+        if pack.extension().is_none_or(|ext| ext != "pack") {
+            continue;
+        }
+        let moved = repo.with_file_name("moved.pack");
+        std::fs::rename(&pack, &moved).unwrap();
+        std::fs::remove_file(pack.with_extension("idx")).unwrap();
+        let unpacked = std::process::Command::new("git")
+            .args(["unpack-objects", "-q"])
+            .current_dir(repo)
+            .stdin(std::fs::File::open(&moved).unwrap())
+            .status()
+            .unwrap();
+        assert!(unpacked.success());
+        std::fs::remove_file(&moved).unwrap();
+    }
+}
+
+/// **The runner's binary says a missing base by its code, with its reason and commits as data**
+/// (#9345): what crosses the link to the window, which reads it by code.
+#[cfg(unix)]
+#[test]
+fn a_missing_base_is_refused_to_the_window_by_its_code_with_its_commits() {
+    use purlis_host::protocol::session;
+    let refusal = code_refused(Refused::MissingBase {
+        reason: Base::Objects,
+        oids: vec!["2".repeat(40)],
+    });
+    assert_eq!(refusal.code, session::MISSING_BASE);
+    let data = refusal.data();
+    assert_eq!(data.reason, Some(session::RefusalReason::Objects));
+    assert_eq!(data.oids, vec!["2".repeat(40)]);
+}
+
 #[test]
 fn a_bundle_that_carries_a_ref_it_did_not_name_is_refused_and_nothing_moves() {
     let world = World::new();
