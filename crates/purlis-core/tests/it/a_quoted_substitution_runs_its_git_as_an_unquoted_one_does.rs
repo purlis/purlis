@@ -289,3 +289,79 @@ fn a_substitution_that_names_git_only_in_a_path_or_prints_git_alone_is_let_throu
         }
     }
 }
+
+/// The compounds that hold a command inside a substitution: a function, a loop, a process
+/// substitution, each in an assignment's value or a quoted argument, and a `case` in a quoted
+/// one. (A `case` in an unquoted substitution is refused before the arms read it, since where
+/// such a substitution ends is not certain.)
+const COMPOUNDS_IN_A_SUBSTITUTION: &[&str] = &[
+    "x=$(function g { {line}; }; g); echo \"$x\"",
+    "x=$(g() { {line}; }; g); echo \"$x\"",
+    "echo \"$(case a in a) {line};; esac)\"",
+    "x=$(for i in 1; do {line}; done); echo \"$x\"",
+    "echo \"$(for i in 1 2; do {line}; done)\"",
+    "x=$(while false; do :; done; {line}); echo \"$x\"",
+    "x=$(cat <({line})); echo \"$x\"",
+];
+
+/// A git read held in a compound other than a function inside a substitution is let through,
+/// as the same read held in the same compound outside one is, in every folder and for a chat in the workspace and in
+/// a branch folder (O5: a compound inside a substitution was over-refused).
+#[test]
+fn a_git_read_in_a_compound_inside_a_substitution_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut refused = Vec::new();
+    for shape in COMPOUNDS_IN_A_SUBSTITUTION {
+        for read in [
+            "git status --short",
+            "git log -1 --oneline",
+            "git show --stat --oneline HEAD",
+            "git branch --list",
+            "git rev-parse --show-toplevel",
+        ] {
+            let cmd = shape.replace("{line}", read);
+            // A function's body is not read (O5, round 5): a read in one is refused, in
+            // `a_git_write_a_function_body_or_a_filled_word_hides_is_held`.
+            if cmd.contains("g()") || cmd.contains("function ") {
+                continue;
+            }
+            for chat in [&p.workspace, &p.folder] {
+                for (name, cwd) in p.folders() {
+                    if let Some(why) = p.refusal_for(&cmd, cwd, chat) {
+                        refused.push(format!(
+                            "{cmd:?} from {name} (chat in {}): {why}",
+                            chat.display()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// The same compounds holding a git write inside a substitution are held wherever the write
+/// written plainly is, a `case` in an assignment's value among them.
+#[test]
+fn a_git_write_in_a_compound_inside_a_substitution_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&with_each_write(COMPOUNDS_IN_A_SUBSTITUTION));
+    p.refused_as_written_plainly(&with_each_write(&[
+        "x=$(case a in a) {line};; esac); echo \"$x\"",
+    ]));
+}
+
+/// A function defined with `name()` inside a substitution is read to its body: its `)` does not
+/// close the substitution, so a branch move in the body is held as one written plainly.
+#[test]
+fn a_branch_move_in_a_function_defined_inside_a_substitution_is_held() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let moves = [(
+        "echo $(g() { git checkout b; }; g)".to_string(),
+        "git checkout b".to_string(),
+    )];
+    p.refused_as_written_plainly(&moves);
+}

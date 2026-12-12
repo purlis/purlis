@@ -876,7 +876,7 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
     /// The line, the reading it was read on, whether a `case` was read in it, and its name.
-    type Kept = (String, (bool, bool), bool, Option<String>);
+    type Kept = (String, (bool, bool, bool), bool, Option<String>);
     thread_local! {
         static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }

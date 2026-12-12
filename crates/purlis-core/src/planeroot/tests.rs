@@ -3016,3 +3016,109 @@ fn a_program_the_line_sets_just_before_is_read_as_its_value() {
         assert!(branch(&f, cmd).is_some(), "{cmd:?}");
     }
 }
+
+/// A git read held in a compound (a loop, a `case`) inside a command substitution moves no
+/// branch, and is let through as the same read outside the substitution is (O5).
+#[test]
+fn a_git_read_in_a_compound_inside_a_substitution_is_let_through() {
+    let f = fixture();
+    let refused: Vec<(&str, String)> = [
+        "x=$(case a in a) git log -1;; esac); echo \"$x\"",
+        "echo \"$(case a in a) git log -1;; esac)\"",
+        "x=$(for i in 1; do git log -1; done); echo \"$x\"",
+        "echo \"$(for i in 1; do git log -1; done)\"",
+        "x=$(cat <(git branch --list)); echo \"$x\"",
+        "x=$(while false; do :; done; git branch --list); echo \"$x\"",
+    ]
+    .into_iter()
+    .filter_map(|cmd| {
+        // On both readings the gate reads a line with, the second with no `case` read.
+        shellseg::on_either_reading(|| branch(&f, cmd)).map(|why| (cmd, why))
+    })
+    .collect();
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
+/// The same compounds holding a branch move inside a substitution are refused as the move
+/// written plainly is, and a line with any git that may write is read as before (O5).
+#[test]
+fn a_branch_move_in_a_compound_inside_a_substitution_is_refused() {
+    let f = fixture();
+    let let_through: Vec<&str> = [
+        "x=$(case a in a) git checkout feature;; esac); echo \"$x\"",
+        "x=$(for i in 1; do git checkout feature; done); echo \"$x\"",
+        "x=$(while false; do :; done; git checkout feature); echo \"$x\"",
+        "x=$(cat <(git checkout feature)); echo \"$x\"",
+        "x=$(for i in 1; do git log -1; done) git checkout feature",
+        "x=$(git log -1; git checkout feature); echo \"$x\"",
+    ]
+    .into_iter()
+    .filter(|cmd| shellseg::on_either_reading(|| branch(&f, cmd)).is_none())
+    .collect();
+    assert!(let_through.is_empty(), "{let_through:#?}");
+}
+
+/// The bound that lets a read in a compound inside a substitution through holds only where
+/// every git is one the line spells, past the wrappers in front of it, and none of its operands
+/// is one the shell fills in (O5).
+#[test]
+fn a_line_reads_alone_only_where_every_git_is_spelled_and_reads() {
+    let reads = |cmd: &str| only_git_reads(&shellseg::joined_argv(cmd).expect("lexes"));
+    for cmd in [
+        "x=$(for i in 1; do git status; done)",
+        "x=$(git rev-parse HEAD); echo \"$x\"",
+    ] {
+        assert!(reads(cmd), "{cmd:?}");
+    }
+    for cmd in [
+        "A=gi; B=t; x=$(for i in 1; do $A$B add -A; done)",
+        "A=gi; B=t; x=$(for i in 1; do env $A$B add -A; done)",
+        "A=gi; B=t; x=$(for i in 1; do command $A$B log; done)",
+        "x=$(for i in 1; do /usr/bin/gi? checkout main; done)",
+        "x=$(for i in 1; do eval \"$C\"; done)",
+        "x=$(for i in 1; do :; done) git fetch . $R",
+        "x=$(for i in 1; do git symbolic-ref $X; done)",
+        "x=$(for i in 1; do git branch --sort=refname nb; done)",
+    ] {
+        assert!(!reads(cmd), "{cmd:?}");
+    }
+}
+
+/// **A line that may define a function anywhere is read as the guards read it before O5**
+/// (round 5): in any spelling, the line's own or a text it hands on, a git read in a function
+/// inside a substitution is refused as before, where it may be a write in a body read from a
+/// place the guard cannot name. (The gate refuses such a line before this guard reads it, where
+/// a body may write: `guardcaps::function_body_refusal`.)
+#[test]
+fn a_line_that_may_define_a_function_is_read_as_before_o5() {
+    let f = fixture();
+    for cmd in [
+        "x=$(function g { git show --stat --oneline HEAD; }; g); echo \"$x\"",
+        "x=$(function g { git status; }; g); echo ok",
+        "x=$(g() { git log -1; }; g); echo \"$x\"",
+        "x=$(g ( ) { git log -1; }; g); echo \"$x\"",
+    ] {
+        assert!(shellseg::may_define_a_function(cmd), "{cmd:?}");
+        assert!(
+            shellseg::on_either_reading(|| branch(&f, cmd)).is_some(),
+            "{cmd:?}"
+        );
+    }
+    for cmd in [
+        "eval 'g() { :; }'",
+        "eval g\\(\\) \\{ :\\; \\}",
+        "eval 'g(' ')'",
+        "eval $'g\\x28\\x29 { :; }'",
+        ". /dev/stdin <<< 'g() { :; }'",
+        "bash -c 'function g { :; }'",
+    ] {
+        assert!(shellseg::may_define_a_function(cmd), "{cmd:?}");
+    }
+    for cmd in [
+        "x=$(for i in 1; do git log -1; done); echo \"$x\"",
+        "echo \"$(git status)\"",
+        "git log -1 --format='%(describe)'",
+    ] {
+        assert!(!shellseg::may_define_a_function(cmd), "{cmd:?}");
+    }
+}

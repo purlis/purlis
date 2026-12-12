@@ -394,10 +394,17 @@ const ONLY_READ: &[&str] = &[
 /// Whether `git <sub> <post…>` only reads: one of [`ONLY_READ`], or the reading forms of a
 /// command that may also write (`branch` listing, `config --get`, `stash list`, a `fetch` that
 /// names no local ref to update). Anything else may write, a subcommand this does not know
-/// included. Each word is looked at a bounded number of times.
-fn reads_only(sub: &str, post: &[String]) -> bool {
+/// included. Of a command that may also write, a word the shell fills in may be any words, so
+/// it may write (O5): one it expands (`$X`, a backtick), and a brace expansion, which it makes
+/// into more words whatever is on disk. A glob is read as the pattern it is (`--list 'feat*'`):
+/// the words here are unquoted, so a quoted one cannot be told from a bare one. Each word is
+/// looked at a bounded number of times.
+pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
     if ONLY_READ.contains(&sub) {
         return true;
+    }
+    if post.iter().any(|arg| arg.contains(['$', '`', '{', '}'])) {
+        return false;
     }
     let has = |flags: &[&str]| {
         post.iter().any(|arg| {
@@ -415,71 +422,8 @@ fn reads_only(sub: &str, post: &[String]) -> bool {
     match sub {
         // A local ref updated only by a refspec that names one (`<src>:<dst>`).
         "fetch" => !operands().any(|arg| arg.contains(':')),
-        "branch" => {
-            !has(&[
-                "-d",
-                "-D",
-                "-m",
-                "-M",
-                "-c",
-                "-C",
-                "-f",
-                "-u",
-                "--delete",
-                "--move",
-                "--copy",
-                "--force",
-                "--set-upstream-to",
-                "--unset-upstream",
-                "--edit-description",
-                "--create-reflog",
-                "--track",
-                "--no-track",
-            ]) && (first().is_none()
-                || has(&[
-                    "-l",
-                    "--list",
-                    "--contains",
-                    "--no-contains",
-                    "--merged",
-                    "--no-merged",
-                    "--points-at",
-                    "--format",
-                    "--sort",
-                ]))
-        }
-        "tag" => {
-            !has(&[
-                "-d",
-                "-a",
-                "-s",
-                "-u",
-                "-f",
-                "-m",
-                "-F",
-                "--delete",
-                "--annotate",
-                "--sign",
-                "--local-user",
-                "--force",
-                "--message",
-                "--file",
-                "--edit",
-                "-e",
-            ]) && (first().is_none()
-                || has(&[
-                    "-l",
-                    "--list",
-                    "-n",
-                    "--contains",
-                    "--no-contains",
-                    "--merged",
-                    "--no-merged",
-                    "--points-at",
-                    "-v",
-                    "--verify",
-                ]))
-        }
+        "branch" => branch_lists(post),
+        "tag" => tag_lists(post),
         "config" => config_reads(post),
         "symbolic-ref" => !has(&["-d", "--delete"]) && operands().nth(1).is_none(),
         "reflog" => !matches!(first(), Some("expire" | "delete" | "drop" | "write")),
@@ -492,11 +436,165 @@ fn reads_only(sub: &str, post: &[String]) -> bool {
         "bisect" => matches!(first(), Some("log" | "view" | "visualize")),
         "rerere" => matches!(first(), Some("status" | "diff" | "remaining")),
         "bundle" => matches!(first(), Some("verify" | "list-heads")),
+        // Only what it reports, and no option this does not know: git takes `--appl` for
+        // `--apply` (O5).
         "apply" => {
-            has(&["--check", "--stat", "--numstat", "--summary"]) && !has(&["--apply", "--index"])
+            const REPORTS: &[&str] = &["--check", "--stat", "--numstat", "--summary"];
+            has(REPORTS)
+                && post
+                    .iter()
+                    .all(|arg| !arg.starts_with('-') || REPORTS.contains(&arg.as_str()))
         }
         _ => false,
     }
+}
+
+/// Whether `git branch <post…>` only lists, its options read as git's own parser reads them
+/// (O5): a long option by its whole name only, `--sort`, `--format`, `--points-at` and `-u`
+/// taking the next word as their value where none is glued on, and `--contains`, `--merged` and
+/// their `--no-` forms taking the next word whatever it is, where one follows. It lists where
+/// `-l` or `--list` is the last of it and `--no-list`, where a filter is given, or where it has
+/// no operand (`-v` alone lists, and given a name makes that branch); and nothing it is given may write. An option this does not know, an
+/// abbreviated one among them, may be one that writes.
+fn branch_lists(post: &[String]) -> bool {
+    // Long options that only read, with their value glued on where they take one.
+    const READS: &[&str] = &[
+        "--all",
+        "--remotes",
+        "--verbose",
+        "--quiet",
+        "--ignore-case",
+        "--no-ignore-case",
+        "--omit-empty",
+        "--color",
+        "--no-color",
+        "--column",
+        "--no-column",
+        "--abbrev",
+        "--no-abbrev",
+        "--show-current",
+    ];
+    let mut list = false;
+    let mut filtered = false;
+    let mut operands = 0usize;
+    let mut words = post.iter();
+    while let Some(word) = words.next() {
+        let word = word.as_str();
+        if word == "--" {
+            operands += words.len();
+            break;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            let (name, glued) = match long.split_once('=') {
+                Some((name, _)) => (name, true),
+                None => (long, false),
+            };
+            match name {
+                "list" if !glued => list = true,
+                "no-list" if !glued => list = false,
+                // `-v` prints more of a list and makes none: given a name, it makes the branch.
+                "verbose" if !glued => {}
+                "sort" | "format" => {
+                    if !glued && words.next().is_none() {
+                        return false;
+                    }
+                }
+                "points-at" => {
+                    filtered = true;
+                    if !glued && words.next().is_none() {
+                        return false;
+                    }
+                }
+                "contains" | "no-contains" | "merged" | "no-merged" => {
+                    filtered = true;
+                    if !glued {
+                        words.next();
+                    }
+                }
+                "color" | "column" | "abbrev" => {}
+                _ if !glued && READS.contains(&word) => {}
+                _ => return false,
+            }
+            continue;
+        }
+        if let Some(flags) = word.strip_prefix('-').filter(|flags| !flags.is_empty()) {
+            for flag in flags.chars() {
+                match flag {
+                    'l' => list = true,
+                    'a' | 'r' | 'q' | 'i' | 'v' => {}
+                    _ => return false,
+                }
+            }
+            continue;
+        }
+        operands += 1;
+    }
+    list || filtered || operands == 0
+}
+
+/// Whether `git tag <post…>` only lists or verifies, its options read as git's own parser
+/// reads them, as [`branch_lists`] reads `git branch`'s (O5): it lists where `-l` or `--list`
+/// is given, or a filter (`-n`, `--contains`, `--points-at`, …), or no operand, and verifies
+/// with `-v`; and nothing it is given may write. An option this does not know may write.
+fn tag_lists(post: &[String]) -> bool {
+    let mut reads = false;
+    let mut operands = 0usize;
+    let mut words = post.iter();
+    while let Some(word) = words.next() {
+        let word = word.as_str();
+        if word == "--" {
+            operands += words.len();
+            break;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            let (name, glued) = match long.split_once('=') {
+                Some((name, _)) => (name, true),
+                None => (long, false),
+            };
+            match name {
+                "list" | "verify" if !glued => reads = true,
+                "ignore-case" | "omit-empty" | "no-column" if !glued => {}
+                "color" | "column" => {}
+                "sort" | "format" => {
+                    if !glued && words.next().is_none() {
+                        return false;
+                    }
+                }
+                "points-at" => {
+                    reads = true;
+                    if !glued && words.next().is_none() {
+                        return false;
+                    }
+                }
+                "contains" | "no-contains" | "merged" | "no-merged" => {
+                    reads = true;
+                    if !glued {
+                        words.next();
+                    }
+                }
+                _ => return false,
+            }
+            continue;
+        }
+        if let Some(flags) = word.strip_prefix('-').filter(|flags| !flags.is_empty()) {
+            let mut chars = flags.chars();
+            while let Some(flag) = chars.next() {
+                match flag {
+                    'l' | 'v' => reads = true,
+                    'i' => {}
+                    // `-n` takes its count glued on, and nothing else.
+                    'n' if chars.as_str().chars().all(|c| c.is_ascii_digit()) => {
+                        reads = true;
+                        break;
+                    }
+                    _ => return false,
+                }
+            }
+            continue;
+        }
+        operands += 1;
+    }
+    reads || operands == 0
 }
 
 /// Whether `git config <post…>` only reads: a `--get…` or `--list`, the `get` and `list`
@@ -524,6 +622,27 @@ fn config_reads(post: &[String]) -> bool {
     ];
     // The options that take the next word as their value.
     const VALUED: &[&str] = &["-f", "--file", "--blob", "--type", "--default", "--comment"];
+    // The options that change neither what is read nor whether it is set (O5). Any other
+    // option, an abbreviation git takes for one that sets among them, may write.
+    const NEITHER: &[&str] = &[
+        "--global",
+        "--system",
+        "--local",
+        "--worktree",
+        "--includes",
+        "--no-includes",
+        "--show-origin",
+        "--show-scope",
+        "--name-only",
+        "--null",
+        "-z",
+        "--bool",
+        "--int",
+        "--bool-or-int",
+        "--path",
+        "--expiry-date",
+        "--fixed-value",
+    ];
     let mut operands = 0usize;
     let mut first: Option<&str> = None;
     let mut words = post.iter();
@@ -540,6 +659,12 @@ fn config_reads(post: &[String]) -> bool {
         } else if !word.starts_with('-') {
             operands += 1;
             first.get_or_insert(word);
+        } else if !NEITHER.contains(&word)
+            && !word
+                .split_once('=')
+                .is_some_and(|(name, _)| VALUED.contains(&name))
+        {
+            return false;
         }
     }
     if gets {
@@ -775,10 +900,12 @@ fn found_in<T: Clone>(
 ) -> (Vec<InAFolder<T>>, Option<String>) {
     let mut seen = Vec::new();
     let mut lost: Option<String> = None;
-    // A `cd` carries over to the next command only where both run in this shell, in turn.
+    // A `cd` carries over to the next command only where both run in this shell, in turn. A
+    // subshell's or a substitution's parentheses keep the turn: where one closes, the shell is
+    // again where it was where it opened (O5).
     let in_turn = |op: &Option<String>| {
         op.as_deref()
-            .is_none_or(|op| matches!(op, "&&" | ";" | "\n"))
+            .is_none_or(|op| matches!(op, "&&" | ";" | "\n" | "(" | ")"))
     };
     let one_shell = segments
         .iter()
@@ -822,8 +949,39 @@ fn found_in<T: Clone>(
             too_many_if_a_move_failed = false;
         }};
     }
+    // The subshells open around the segment, each with where the shell was where it opened,
+    // and the same for the commands of the substitutions read before the segment they stand in
+    // (O5): where one closes, the shell is again where it was.
+    let mut subshells: Vec<(usize, Vec<PathBuf>, Vec<PathBuf>, bool)> = Vec::new();
+    let mut substituted: Option<(Vec<PathBuf>, Vec<PathBuf>, bool)> = None;
     for (i, segment) in segments.iter().enumerate() {
         let before = exported.before(i);
+        // A subshell opened at the depth of one that has closed starts where that one did.
+        let reopened = segment.before.as_deref() == Some("(");
+        while let Some((_, was, failed, too_many)) = subshells.pop_if(|(level, ..)| {
+            *level > segment.subshells || (reopened && *level == segment.subshells)
+        }) {
+            (here, if_a_move_failed, too_many_if_a_move_failed) = (was, failed, too_many);
+        }
+        if !segment.substituted
+            && let Some((was, failed, too_many)) = substituted.take()
+        {
+            (here, if_a_move_failed, too_many_if_a_move_failed) = (was, failed, too_many);
+        } else if segment.substituted && substituted.is_none() {
+            substituted = Some((
+                here.clone(),
+                if_a_move_failed.clone(),
+                too_many_if_a_move_failed,
+            ));
+        }
+        if segment.subshells > subshells.last().map_or(0, |(level, ..)| *level) {
+            subshells.push((
+                segment.subshells,
+                here.clone(),
+                if_a_move_failed.clone(),
+                too_many_if_a_move_failed,
+            ));
+        }
         if segment.before.as_deref().is_some_and(|op| op != "&&") {
             if too_many_if_a_move_failed {
                 out_of_sight!();
@@ -836,7 +994,22 @@ fn found_in<T: Clone>(
                 out_of_sight!();
             }
         }
-        let call = shellwrap::split_env_chdir(&as_run(&segment.argv));
+        // A segment that only assigns runs no program: the words of its substitutions are
+        // commands read as segments of their own. Where assignments the shell fills in lead
+        // it, its program is in its own words (O5).
+        if segment.assigns_only {
+            continue;
+        }
+        let filled = |word: &String| word.contains(shellseg::SUBSTITUTED);
+        let words = match segment
+            .own
+            .iter()
+            .position(|w| !shellwrap::is_env_assignment(w))
+        {
+            Some(at) if segment.own[..at].iter().any(filled) => &segment.own,
+            _ => &segment.argv,
+        };
+        let call = shellwrap::split_env_chdir(&as_run(words));
         let program = base_lower(&call.prog);
         match program.as_str() {
             // A move to a literal folder, on a line run in one shell, is followed; anything
@@ -861,6 +1034,17 @@ fn found_in<T: Clone>(
                     let mut moved = Vec::new();
                     for from in &here {
                         add(&mut moved, from.join(to));
+                    }
+                    // A substitution's commands come out ahead of the words around them, an inner
+                    // one's first: a move among them adds its folder to where they may run.
+                    if segment.substituted {
+                        for place in moved {
+                            add(&mut here, place);
+                        }
+                        if here.len() > MOST_PLACES {
+                            out_of_sight!();
+                        }
+                        continue;
                     }
                     for left in std::mem::replace(&mut here, moved) {
                         if !too_many_if_a_move_failed {

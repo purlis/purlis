@@ -1349,6 +1349,27 @@ pub struct JoinedSegment {
     pub groups: usize,
     /// It stands inside a substitution, whose moves never outlive it (#9000).
     pub substituted: bool,
+    /// Its own words ([`Reading::own`]) are all assignments, each unquoted, so it runs no
+    /// program: `id=$(…)` runs only its substitution, whose commands are segments of their own,
+    /// and the words of it [`JoinedSegment::argv`] hands out are not a command of this one.
+    pub assigns_only: bool,
+    /// Its own words ([`Reading::own`]), each substitution one word in its place, where they are
+    /// not [`JoinedSegment::argv`]: a command after assignments a substitution fills
+    /// (`x=$(…) git …`) is here (O5). Empty where they are the words handed out, as on every
+    /// segment of a plain line: [`JoinedSegment::own_words`] gives them either way.
+    pub own: Vec<String>,
+}
+
+impl JoinedSegment {
+    /// The segment's own words: [`JoinedSegment::own`], or [`JoinedSegment::argv`] where they
+    /// are the same.
+    pub fn own_words(&self) -> &[String] {
+        if self.own.is_empty() {
+            &self.argv
+        } else {
+            &self.own
+        }
+    }
 }
 
 /// [`segment_tokens`] with each segment's [`JoinedSegment::before`] and
@@ -1376,6 +1397,38 @@ std::thread_local! {
     /// Whether a walk has read a `case` as the shell does since the innermost
     /// [`on_either_reading`] began ([`met_a_case`]).
     static READ_A_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the line being judged may define a function anywhere
+    /// ([`reading_as_before_where_a_function_may_be_defined`]): every text of it is read as
+    /// before O5 (round 5).
+    static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **`read`, with every text of `line` read as the guards read it before O5 where `line` may
+/// define a function anywhere** ([`may_define_a_function`], O5 round 5): the walker hands out
+/// a segment's own words as its words and no segment as one that only assigns, so no guard
+/// reads a command behind a filled assignment apart, or lets a read through for that, in the
+/// line or in any text it hands on.
+pub fn reading_as_before_where_a_function_may_be_defined<T>(
+    line: &str,
+    read: impl FnOnce() -> T,
+) -> T {
+    if AS_BEFORE.get() || !may_define_a_function(line) {
+        return read();
+    }
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            AS_BEFORE.set(false);
+        }
+    }
+    AS_BEFORE.set(true);
+    let _restore = Restore;
+    read()
+}
+
+/// Whether [`reading_as_before_where_a_function_may_be_defined`] holds now.
+pub(crate) fn reading_as_before() -> bool {
+    AS_BEFORE.get()
 }
 
 /// **`judge`, and, when a `${…}` it read held an unquoted blank or operator character, `judge`
@@ -1458,8 +1511,8 @@ fn read_twice_braces<T>(
 /// Which of [`on_either_reading`]'s readings is read now: whether [`lex`] reads every `${` the
 /// old way, and whether [`walk_segments`] reads no `case`. A cache of what a text reads as keys
 /// on it, since the text alone no longer says.
-pub(crate) fn reading_now() -> (bool, bool) {
-    (BRACES_OFF.get(), CASES_OFF.get())
+pub(crate) fn reading_now() -> (bool, bool, bool) {
+    (BRACES_OFF.get(), CASES_OFF.get(), AS_BEFORE.get())
 }
 
 /// Reports to the innermost [`on_either_reading`] that a walk read a `case` as the shell does
@@ -1700,7 +1753,13 @@ const LARGE_READINGS_KEPT: usize = 4;
 /// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
 /// way and whether no `case` was read ([`reading_now`]), whether its walk met a nesting past
 /// [`MAX_NESTING`], whether it read a `case` ([`met_a_case`]), and its readings.
-type KeptReading = (String, (bool, bool), Option<Unread>, bool, Vec<Reading>);
+type KeptReading = (
+    String,
+    (bool, bool, bool),
+    Option<Unread>,
+    bool,
+    Vec<Reading>,
+);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was
@@ -1780,10 +1839,62 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
     walk_segments_reading(toks, true)
 }
 
+/// Whether a text may define a shell function anywhere a guard walks it: in the line itself, in
+/// a text it hands `eval`, `source` or a shell (a string, a here-string, a heredoc), or in a
+/// substitution, at any depth (O5, round 5). Each of those is a piece of the text, so the text
+/// is read once, as written: `function` anywhere, a `(` with nothing but blanks, quotes and
+/// backslashes before a `)` (`f()`, `f ( )`, `f\(\)`, `'f('')'`), or ANSI-C quoting (`$'…'`),
+/// which may spell either. A line it answers yes for is read as the guards read it before O5;
+/// a yes where no function is defined only costs the line that reading.
+///
+/// **No body is read** (O5, round 5): such a line is judged wholly as before O5 where it gets
+/// past the gate. The guards read a function's body from a place they cannot name, so the gate
+/// refuses a defining line where a text of it may write
+/// ([`crate::guardcaps::function_body_refusal`]), and any other defining line gets the reading
+/// it had before O5. **An accepted limitation:** that refusal is per text, not per body, so it
+/// also refuses a write written plainly beside a definition, and a read in a body.
+pub(crate) fn may_define_a_function(text: &str) -> bool {
+    if text.contains("function") || text.contains("$'") {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(at, &byte)| {
+        byte == b'('
+            && bytes[at + 1..]
+                .iter()
+                .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'\\' | b'\'' | b'"'))
+                == Some(&b')')
+    })
+}
+
+/// Whether a segment's own words are all assignments, each unquoted ([`Tok::bare`]): a
+/// [`JoinedSegment::assigns_only`] segment, which runs no program.
+/// [`JoinedSegment::own`]: a segment's own words where they are not the words it hands out,
+/// and nothing where they are, or where the line is read as before O5: a plain line copies no
+/// word for them.
+fn own_apart(as_before: bool, own: &[Tok], outward: &[Tok]) -> Vec<String> {
+    if as_before
+        || (own.len() == outward.len() && own.iter().zip(outward).all(|(a, b)| a.text == b.text))
+    {
+        return Vec::new();
+    }
+    own.iter().map(|t| t.text.clone()).collect()
+}
+
+fn assigns_only(own: &[Tok]) -> bool {
+    !own.is_empty()
+        && own
+            .iter()
+            .all(|t| t.bare && crate::shellwrap::is_env_assignment(&t.text))
+}
+
 /// [`walk_segments`], reading a `case` as the shell does only where `cases` says so: without,
 /// a pattern and its `)` are words of the arm's first command, as a reader that knows no `case`
 /// reads them ([`segment_argv_as_a_reader_of_no_case`]).
 fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
+    // A line that may define a function is read as before O5 (round 5): known here where the
+    // gate said so, and asked of the segments below only where one came out filled.
+    let as_before = AS_BEFORE.get();
     let reads_case =
         cases && !CASES_OFF.get() && !toks.iter().any(|t| t.bare && t.text.contains("<<"));
     /// What is open at this point, innermost last.
@@ -1857,6 +1968,8 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
+                assigns_only: !as_before && assigns_only(&seg.own),
+                own: own_apart(as_before, &seg.own, &seg.outward),
                 argv: texts(seg.outward),
                 before: before.clone(),
                 after: Some(after.to_string()),
@@ -2098,6 +2211,8 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         let split_in_braces = split_in_braces(&seg);
         out.push(Walked {
             joined: JoinedSegment {
+                assigns_only: !as_before && assigns_only(&seg.own),
+                own: own_apart(as_before, &seg.own, &seg.outward),
                 argv: texts(seg.outward),
                 before,
                 after: None,
@@ -2114,11 +2229,43 @@ fn walk_segments_reading(toks: Vec<Tok>, cases: bool) -> (Vec<Walked>, usize) {
         TOO_DEEP.with(|flag| flag.set(true));
     }
     // A segment's own words are among its outward ones, so one with no outward words has none.
-    let out = out
+    let mut out: Vec<Walked> = out
         .into_iter()
         .filter(|w| !w.joined.argv.is_empty())
         .collect();
+    if !as_before
+        && out
+            .iter()
+            .any(|w| w.joined.assigns_only || !w.joined.own.is_empty())
+        && out.iter().any(|w| defines_a_function(&w.joined))
+    {
+        for w in &mut out {
+            w.joined.assigns_only = false;
+            w.joined.own = Vec::new();
+        }
+    }
     (out, deepest)
+}
+
+/// Whether a segment's words may define a function, read as the walk hands them out: a `(`
+/// after a word (`f (`, `f ( )`, `x=$ f (` where a substitution's `(` was taken for a close),
+/// `()`, `function`, or a word whose text holds a definition ([`may_define_a_function`]: a
+/// text handed `eval` or a shell). A plain line never asks.
+fn defines_a_function(seg: &JoinedSegment) -> bool {
+    let reads = |words: &[String]| {
+        words
+            .iter()
+            .enumerate()
+            .any(|(at, word)| match word.as_str() {
+                "()" | "function" => true,
+                "(" => at > 0,
+                _ => {
+                    (word.contains('(') || word.contains("function") || word.contains("$'"))
+                        && may_define_a_function(word)
+                }
+            })
+    };
+    reads(&seg.argv) || reads(&seg.own)
 }
 
 /// Split an already-whitespace-split token list on shell operators — the unparseable path only,
@@ -2517,6 +2664,8 @@ pub fn segment_joined_parsed(cmd: &str) -> (Vec<JoinedSegment>, bool) {
                     subshells: 0,
                     groups: 0,
                     substituted: true,
+                    assigns_only: false,
+                    own: Vec::new(),
                 })
                 .collect();
             (joined, false)
