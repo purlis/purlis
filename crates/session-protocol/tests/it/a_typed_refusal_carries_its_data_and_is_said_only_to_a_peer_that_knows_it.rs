@@ -105,12 +105,19 @@ fn a_typed_refusal_is_said_as_not_started_to_a_link_before_it() {
     assert_eq!(key.said_to(BEFORE).code, session::KEY_CHANGED);
 }
 
-/// A host that refuses every command as it has no room.
+/// A host that refuses every command as it has no room, and answers `heads_held` with every
+/// ability, whatever its link: a relay passes on what the runner told it.
 struct NoRoom;
 
 impl Host for NoRoom {
-    async fn call(&self, _command: Command, _peer: &Peer) -> Result<Answer, Refusal> {
-        Err(no_room())
+    async fn call(&self, command: Command, _peer: &Peer) -> Result<Answer, Refusal> {
+        match command {
+            Command::HeadsHeld { .. } => Ok(Answer::Code {
+                heads: Vec::new(),
+                abilities: session::ABILITIES.to_vec(),
+            }),
+            _ => Err(no_room()),
+        }
     }
 }
 
@@ -145,4 +152,18 @@ async fn a_host_says_a_typed_refusal_only_to_a_peer_at_or_past_its_version() {
     assert_eq!(refusal.code, session::NOT_STARTED);
     assert_eq!(refusal.data, None);
     assert_eq!(refusal.why, no_room().why);
+}
+
+/// **A host names abilities only to a peer that knows them** (R-034 with R-032): a relay of
+/// this build passes on the runner's `heads_held` answer, and a window before 1.109 is told no
+/// ability, as a relay before 1.109 would have dropped them.
+#[tokio::test]
+async fn a_host_names_abilities_only_to_a_peer_at_or_past_their_version() {
+    let now = client_speaking(session::VERSION).await;
+    let held = now.heads_held("p", "r").await.unwrap();
+    assert_eq!(held.abilities, session::ABILITIES);
+
+    let older = client_speaking(BEFORE).await;
+    let held = older.heads_held("p", "r").await.unwrap();
+    assert!(held.abilities.is_empty(), "{held:?}");
 }

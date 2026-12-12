@@ -3109,7 +3109,7 @@ pub enum Answer {
     Code {
         heads: Vec<CodeRef>,
         /// What the host can do with code (1.109, #9345): answered to `heads_held` alone, and
-        /// only to a link of [`KNOWS_TYPED_REFUSALS`] or later.
+        /// only to a link of [`KNOWS_TYPED_REFUSALS`] or later ([`Answer::said_to`]).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abilities: Vec<Ability>,
     },
@@ -3457,6 +3457,22 @@ pub struct Refusal {
     /// ignores it and shows `why`; a relay before 1.109 drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<Box<RefusalData>>,
+}
+
+impl Answer {
+    /// **This answer, as a link of `version` is told it** (1.109, #9345): a link before
+    /// [`KNOWS_TYPED_REFUSALS`] is told no ability, whoever said them, so a relay of this build
+    /// tells an older window what a relay before 1.109 would have, which drops the field.
+    #[must_use]
+    pub fn said_to(self, version: Version) -> Answer {
+        match self {
+            Answer::Code { heads, .. } if version < KNOWS_TYPED_REFUSALS => Answer::Code {
+                heads,
+                abilities: Vec::new(),
+            },
+            answer => answer,
+        }
+    }
 }
 
 impl Refusal {
@@ -4450,13 +4466,13 @@ async fn carry_out<H: Host>(id: u64, command: Command, host: &H, peer: &Peer) ->
     }
 }
 
-/// The frame that answers call `re` on a link of `to`: a refusal as that link is told it
-/// ([`Refusal::said_to`], #9345).
+/// The frame that answers call `re` on a link of `to`: an answer and a refusal as that link is
+/// told them ([`Answer::said_to`], [`Refusal::said_to`], #9345).
 fn reply(re: u64, answer: Result<Answer, Refusal>, to: Version) -> Frame {
     Frame::Reply(Reply {
         re,
         outcome: match answer {
-            Ok(answer) => Outcome::Ok(answer),
+            Ok(answer) => Outcome::Ok(answer.said_to(to)),
             Err(refusal) => Outcome::Refused(refusal.said_to(to)),
         },
     })

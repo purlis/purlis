@@ -604,13 +604,12 @@ impl Hosting {
         let at = self.kept_project_held(project, peer)?;
         let code = self.code();
         let heads = blocking(move || code.heads_held(&at, &repo)).await?;
-        // What this host can do, said only to a link that knows the words (#9345).
-        let abilities = if peer.version() >= session::KNOWS_TYPED_REFUSALS {
-            session::ABILITIES.to_vec()
-        } else {
-            Vec::new()
-        };
-        Ok(Answer::Code { heads, abilities })
+        // What this host can do: a link that does not know the words is told none, where the
+        // answer is written to it (`Answer::said_to`, #9345).
+        Ok(Answer::Code {
+            heads,
+            abilities: session::ABILITIES.to_vec(),
+        })
     }
 
     /// **Every repository in the projects the host keeps** (1.69, #4569): no stream, only what
