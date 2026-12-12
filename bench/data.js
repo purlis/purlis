@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797093575567,
+  "lastUpdate": 1797095153891,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76314,6 +76314,48 @@ window.BENCHMARK_DATA = {
             "value": 101.743505,
             "unit": "ms",
             "extra": "median of 5 runs: 100.846, 101.190, 101.744, 102.091, 102.616 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e4fa06b23fe66ead3c4474f5e5552b2719dcbe27",
+          "message": "G12b: accept a gap in a repo's lock, and warn when a chat gets an open repo (#9544)\n\n* G12b: the accept press, its withdrawal, and the lock warning when a chat gets an open repo (#7208)\n\nSettings > Project > Repo locks: Accept this gap for this repo on each open gap, Withdraw on\neach gap the person accepted, through two window-only commands (lockpress.rs, the one app file\nthat names accepted::press). A gap is named by a digest of its identity; the lock is read again\nbefore the press, so a gap that changed (another write deploy key) is refused and reads open.\nNo accept for a repo whose forge id was not read.\n\nThe warning: RouteGuard::commit tells Notices::route_given; the app reads the run's repos' locks\noff the start and tells the chat's pane (ChatNoticed.unlocked). The day's first chat for a repo\ngets a Notice with the accept press and a link to Repo locks; the pane head says Unlocked while\nthe chat is open. Once a day per repo is kept in lock-warned/<hash>.json (Machine, rebuildable,\nheld from every chat's sandbox).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9K4AZY2H997WKP4ZG2XHH4M\nPurlis-Persona: steward\n\n* G12b fix round: the day's lock warning is used up only once seen, a restart keeps its Notice, and the writer narrowed (#7208)\n\n- The lock-warned day is written only by the window, once the Notice is drawn in a pane in sight or dismissed (window-only lock_warning_shown); a route given only reads it.\n- A restart on the same session keeps the chat's Notice until it closes or the repo reads locked.\n- The sandbox test pins warned::root; lockpress's Press and pressed are private; the uncalled whole-repo press::withdraw is removed (#9507 brings it back with Withdraw all).\n- gap_key returns no key on a serialization failure; Accept is hidden on a linked device; the pane head says Not fully locked.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KAGEDX27MM1TV5HTWYHVCJ\nPurlis-Persona: steward\n\n* The lock warning counts as seen after 3 seconds in sight without a break (#7208)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KPRBZC9XPWTRH0E94HC0QX\nPurlis-Persona: steward\n\n* Story baselines for the lock warning and the accept press, from #9516's stories run (#7208)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KPRBZC9XPWTRH0E94HC0QX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T16:19:31Z",
+          "tree_id": "eb6efe7916b9316faf70d7abf4bf02a3a95bf7ff",
+          "url": "https://github.com/purlis/purlis/commit/e4fa06b23fe66ead3c4474f5e5552b2719dcbe27"
+        },
+        "date": 1797095139310,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7094450000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.708, 0.709, 0.732, 0.732 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.685254,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.409, 16.473, 16.685, 16.753, 16.770 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.38777,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.701, 101.216, 101.388, 101.509, 102.514 ms"
           }
         ]
       }
