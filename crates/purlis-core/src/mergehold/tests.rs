@@ -482,10 +482,50 @@ fn a_failed_ruleset_read_is_unknown_never_none() {
     )
     .expect("the head was read");
 
-    let Ruleset::Unknown(why) = &read.facts.ruleset else {
+    let Ruleset::NotYet(why) = &read.facts.ruleset else {
         panic!("{:?}", read.facts.ruleset);
     };
     assert!(why.contains("Server Error"), "{why}");
+    assert_eq!(read.facts.ruleset.seen(), Seen::Unknown);
+}
+
+/// #9491: a lock read the forge fails on its own side, or for a spent budget, may be answered
+/// later, so the watch is to read it again; one it refuses the sign-in stands until the person
+/// changes something, and is not read again each round.
+#[test]
+fn a_lock_read_is_still_to_read_only_where_its_failure_may_pass_by_itself() {
+    let refused = |status: u16, headers: serde_json::Value| {
+        serde_json::json!({"code": 1, "status": status, "headers": headers,
+            "out": "{\"message\": \"no\"}", "err": format!("gh: no (HTTP {status})")})
+    };
+    for (reply, again, what) in [
+        (refused(502, serde_json::json!([])), true, "a bad gateway"),
+        (
+            refused(429, serde_json::json!([])),
+            true,
+            "too many requests",
+        ),
+        (
+            refused(403, serde_json::json!([["x-ratelimit-remaining", "0"]])),
+            true,
+            "a spent budget",
+        ),
+        (refused(403, serde_json::json!([])), false, "no right"),
+        (refused(404, serde_json::json!([])), false, "not found"),
+    ] {
+        let backend = github_over(recorded(request_12(lock_up_to_the_rulesets(reply))));
+        let read = read(
+            std::sync::Arc::from(backend),
+            "o/r",
+            12,
+            THE_FORGE_IS_READ_WITHIN,
+            40,
+        )
+        .expect("the head was read");
+
+        assert_eq!(read.facts.ruleset.seen(), Seen::Unknown, "{what}");
+        assert_eq!(read.facts.ruleset.still_to_read(), again, "{what}");
+    }
 }
 
 /// #6960 (d): a line that is one merge asking for its help, by a literal `--help` or `-h`
@@ -946,7 +986,7 @@ fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
     // The watch.
     let holds = Holds::default();
     asked(&holds, 4, &request(Some(PINNED)), &still, 40).expect("asked");
-    let watched = holds.watch(&|_| None, &|_| Some((at(PUSHED), facts.clone())));
+    let watched = holds.watch(&|_, _| None, &|_, _| Some((at(PUSHED), facts.clone())));
     assert_eq!(
         watched,
         [Watched::Retired(HeadMoved {

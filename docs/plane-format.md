@@ -2019,8 +2019,9 @@ and its tab says so (#3787).
   and `read`, either
   `{"Ok": …}` with the forge's own id of the repo (`repo_id`), the rulesets (each with the
   forge's own `id`), classic protection and the forge's own "can this sign-in bypass", or
-  `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types as serde
-  writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
+  `{"Err": "<why it could not be read>"}`, and `passing`, `true` where that failure may pass by
+  itself (the forge did not answer, or failed on its own side) and absent otherwise, #9491), as
+  `purlis_core::forge::lock`'s types as serde writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
   `id` and the facts no `repo_id`; `v` 1, before #9449, named a user by a bare text, classic
   protection's actors with no list, and GitHub's deploy key bypass with no keys), reads as no
   entry. A GitHub deploy key bypass is read with the repo's write keys only on a ruleset whose
@@ -2097,6 +2098,30 @@ and its tab says so (#3787).
   repo id the last read named (`Facts::repo_id`), whose answer `forge::lock::read` takes as the
   accepted gaps. A list of them shows each gap's names as the lock reads them now
   (`accepted::named_as_now`), not as written.
+
+### `merge-queued/<project>.json` — a project's requests that wait in a merge queue
+
+- **Format:** `merge-queued/<project>.json` in purlis's data home on the machine (#9491), one
+  file per project, named by the digest the Inbox's updates (`inbox/<project>.json`) are named
+  by. One JSON object: `v` (1) and `queued`, each with `forge` (`github` or `gitlab`), `host`
+  (with its port where it is not 443), `repo` (its path on the forge), `number`, and the `head`
+  and `base` the request had when purlis found it in its merge queue or train.
+- **Access:** no chat reads or writes it: the sandbox holds `merge-queued` in every spelling of
+  the data home, for every harness (`sandbox::kept_by_purlis`). The forge route refuses a chat's
+  change of a listed request's base, so a chat that wrote it could take its own request off.
+- **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
+  once nothing is queued. A request is added as the person's press puts it in the queue, or as
+  the app's watch of a merge ask finds it there; it goes once the forge says it landed, closed
+  or left the queue, or once the person presses Stop waiting where the forge no longer says.
+- **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is said in the log
+  and reads as nothing queued; a request that names no valid repo, head or base is left out.
+- **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
+  rebuildable: with its ask gone, nothing else names the request. Never synced and never in a
+  plane.
+- **Written by:** `purlis_core::mergequeued::Store::write`, from the app's merge holds
+  (`app/src-tauri/src/mergeholds.rs`).
+- **Read by:** `purlis_core::mergequeued::Store::read`, as the project opens, and for the forge
+  route while it is not open.
 
 ### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
 

@@ -91,8 +91,7 @@ pub(in crate::forge) fn facts(
 ) -> Facts {
     let (who_acts, read) = match who(asker, caller) {
         Ok(person) => {
-            let read =
-                protection(asker, caller, repo, publishing, &person).map_err(|e| e.to_string());
+            let read = protection(asker, caller, repo, publishing, &person);
             (person.sign_in, read)
         }
         Err(e) => (
@@ -100,13 +99,14 @@ pub(in crate::forge) fn facts(
                 login: String::new(),
                 id: 0,
             },
-            Err(e.to_string()),
+            Err(e),
         ),
     };
     Facts {
         repo: repo.to_owned(),
         who_acts,
-        read,
+        passing: read.as_ref().is_err_and(ForgeError::passing),
+        read: read.map_err(|e| e.to_string()),
     }
 }
 

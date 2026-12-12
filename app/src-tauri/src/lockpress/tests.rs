@@ -94,6 +94,7 @@ impl LockReads for Forge {
                 id: 1000001,
             },
             read,
+            passing: false,
         }
     }
 }

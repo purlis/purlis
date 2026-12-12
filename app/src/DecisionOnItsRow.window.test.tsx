@@ -464,6 +464,7 @@ const FACTS: MergeShown = {
   read_at: READ_AT,
   ruleset: "none",
   ruleset_why: null,
+  lock_changed: false,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -752,6 +753,40 @@ describe("a held merge in Asks (R-115)", () => {
         expect.objectContaining({ number: 12, ruleset: "protects" }),
       ]),
     );
+  });
+
+  it("says the repo's lock changed while it waited, and where to see how (#9491)", async () => {
+    // The base is covered as before, so the ruleset sentence alone would read the same.
+    const { view, rereadFinds } = await opened([showing({ ruleset: "protects" })]);
+    const row = rowOf(view, "steward 3");
+    expect(row).not.toHaveTextContent("lock changed");
+
+    rereadFinds({ ruleset: "protects", lock_changed: true, digest: "d-changed" });
+    await answersOf(row);
+    await read();
+    await press.click(screen.getByRole("button", { name: "Merge" }));
+
+    await waitFor(() =>
+      expect(rowOf(view, "steward 3")).toHaveTextContent(
+        "The repo's lock changed since this was first asked. See Settings › Project › Repo locks.",
+      ),
+    );
+    expect(rowOf(view, "steward 3")).toHaveTextContent("A ruleset protects main.");
+  });
+
+  it("reads the Inbox's updates again once a merge press comes back (#9491)", async () => {
+    // A merge into another base is kept as an update as its row goes, by the app, with no source
+    // the window derives it from.
+    const { view, asked } = await opened([MERGE]);
+    await answersOf(rowOf(view, "steward 3"));
+    await screen.findByRole("button", { name: "Merge" });
+    await read();
+    const before = asked("inbox_updates").length;
+
+    await mergeTwice();
+
+    await waitFor(() => expect(asked("merge_held_request")).toHaveLength(1));
+    await waitFor(() => expect(asked("inbox_updates").length).toBeGreaterThan(before));
   });
 
   it("shows the request's title as text the chat may have written, never as markup", async () => {
