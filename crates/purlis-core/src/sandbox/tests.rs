@@ -739,6 +739,14 @@ fn a_lock_acceptance_never_reaches_a_chat() {
     every_harness_denies_reading_and_writing(crate::forge::lock::cache::root);
 }
 
+/// #9491: the requests that wait in a merge queue are what a chat's retarget is refused by. A
+/// chat that wrote the list could take its own request off it and move its base while it is
+/// queued. Held from every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue() {
+    every_harness_denies_reading_and_writing(crate::mergequeued::root);
+}
+
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
 /// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
 fn every_harness_denies_reading_and_writing(

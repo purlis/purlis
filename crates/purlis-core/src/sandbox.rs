@@ -3070,12 +3070,15 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // person accepted. No chat writes them, so none accepts a way past the lock for the person
     // or shows a repo locked that is not, and none reads them, so none learns which ways the
     // person left open.
+    // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
+    // by, so no chat writes it and takes its own request off it.
     for data in Homes::data_homes(machine) {
         for dir in [
             crate::forgewire::OBJECT_CACHE_DIR,
             crate::work::cache::DIR,
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
+            crate::mergequeued::DIR,
         ] {
             paths.push(Denial {
                 class: Class::Integrity,

@@ -150,6 +150,7 @@ fn facts_of(served: &Served, read: Result<Protection, String>) -> Facts {
             id: PERSON_ID,
         },
         read,
+        passing: false,
     }
 }
 

@@ -1098,6 +1098,17 @@ export const commands = {
 	 *  merged.
 	 */
 	dontMergeHeldRequest: (plane: PlaneId, session: number, repo: string, number: number, head: string) => typedError<null, string>(__TAURI_INVOKE("dont_merge_held_request", { plane, session, repo, number, head })),
+	/**
+	 *  The queued requests of `plane` the forge does not say of now: what the window's Notice starts
+	 *  from.
+	 */
+	queuedMergesUnread: (plane: PlaneId) => typedError<QueuedUnread[], string>(__TAURI_INVOKE("queued_merges_unread", { plane })),
+	/**
+	 *  **Stop waiting**, pressed on the Notice of a queued request the forge does not say of (#9491):
+	 *  purlis no longer takes request `number` of `repo` on `host` as queued, so a chat may retarget
+	 *  it. Only such a request: one the forge says is queued waits on.
+	 */
+	stopWaitingForQueuedMerge: (plane: PlaneId, host: string, repo: string, number: number) => typedError<null, string>(__TAURI_INVOKE("stop_waiting_for_queued_merge", { plane, host, repo, number })),
 	/**  **The held acts a project's chats asked for**, for Asks. */
 	heldActsWaiting: (plane: PlaneId) => typedError<HeldActShown[], string>(__TAURI_INVOKE("held_acts_waiting", { plane })),
 	/**
@@ -13387,6 +13398,11 @@ export type MergeShown = {
 	 */
 	ruleset_why: string | null,
 	/**
+	 *  **The repo's lock has other gaps than the first read this ask showed** (#9491): the base
+	 *  may be covered as before, so the row says the lock changed and where to see how.
+	 */
+	lock_changed: boolean,
+	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
 	 */
@@ -17147,6 +17163,23 @@ export type QuestionStep = {
 	by: string | null,
 	/**  On `failed`: what failed, `not_read_back` or `not_redirected`. */
 	what: string | null,
+};
+
+/**  A plane's queued requests the forge does not say of, as they are now. */
+export type QueuedMergesUnread = {
+	plane: PlaneId,
+	unread: QueuedUnread[],
+};
+
+/**
+ *  **A request purlis last saw in a merge queue, which the forge no longer says of** (#9491): a
+ *  chat's retarget of it is refused until the forge does, or the person lets it go.
+ */
+export type QueuedUnread = {
+	/**  The forge's host, with its port where it is not 443. */
+	host: string,
+	repo: string,
+	number: number,
 };
 
 /**

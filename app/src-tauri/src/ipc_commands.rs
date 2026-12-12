@@ -179,6 +179,8 @@ macro_rules! app_commands {
                 mergeholds::view_held_merge,
                 mergeholds::merge_held_request,
                 mergeholds::dont_merge_held_request,
+                mergeholds::queued_merges_unread,
+                mergeholds::stop_waiting_for_queued_merge,
                 heldacts::held_acts_waiting,
                 heldacts::press_held_act,
                 heldacts::dont_held_act,

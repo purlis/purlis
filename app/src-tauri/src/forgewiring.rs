@@ -1306,9 +1306,10 @@ pub(crate) fn context_in(
     context
 }
 
-/// **Whether a merge ask of the open project at `project` waits on request `number` of `repo`
-/// on the forge at `host` and `port`** (#9444): [`AppHeldSinks::merge_waits`], read from the
-/// window's [`crate::planes::Planes`]. No where the project is not open. The journey test of
+/// **What waits of the merge of request `number` of `repo` on the forge at `host` and `port`, in
+/// the project at `project`** (#9444): [`AppHeldSinks::merge_waits`], read from the window's
+/// [`crate::planes::Planes`]. Where the project is not open, only a request kept as in a merge
+/// queue waits (#9491). The journey test of
 /// the route's retarget refusal drives this, through a route and the plane's own merge holds
 /// (#9463).
 pub(crate) fn merge_waits_in(
@@ -1318,10 +1319,13 @@ pub(crate) fn merge_waits_in(
     port: u16,
     repo: &str,
     number: u64,
-) -> bool {
-    planes
-        .held_at(project)
-        .is_some_and(|held| held.merge_holds().waits_on(host, port, repo, number))
+) -> Option<purlis_core::forge::proxy::MergeWaits> {
+    match planes.held_at(project) {
+        Some(held) => held.merge_holds().waits_on(host, port, repo, number),
+        None => planes.queued_merges().and_then(|store| {
+            crate::mergeholds::kept_queued(store, project, host, port, repo, number)
+        }),
+    }
 }
 
 impl HeldSinks for AppHeldSinks {
@@ -1347,7 +1351,14 @@ impl HeldSinks for AppHeldSinks {
         }
     }
 
-    fn merge_waits(&self, project: &Path, host: &str, port: u16, repo: &str, number: u64) -> bool {
+    fn merge_waits(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        number: u64,
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
         use tauri::Manager as _;
         merge_waits_in(
             &self.app.state::<crate::planes::Planes>(),
