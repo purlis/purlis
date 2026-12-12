@@ -2073,7 +2073,8 @@ and its tab says so (#3787).
 - **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
   first time; an accept for another `repo_id` at the same place replaces the file, since its
   acceptances were of a repo no longer there; a withdrawal of a gap removes it, and the file
-  with the last one. **One writer:**
+  with the last one; Withdraw all (#9507) removes the file, acceptances of gaps the lock no
+  longer reads included. **One writer:**
   the store locks the file only within one process, which holds while the window's accept press
   is its one writer. The build holds it (#9449): the writes are private to the store, whose one
   way out, `accepted::press`, exists only with purlis-core's `window-press` feature, which only

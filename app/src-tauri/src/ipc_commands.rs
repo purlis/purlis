@@ -404,6 +404,7 @@ macro_rules! app_commands {
                 lockshown::lock_shown,
                 lockpress::lock_gap_accept,
                 lockpress::lock_gap_withdraw,
+                lockpress::lock_acceptances_withdraw_all,
                 lockwarning::lock_warning_shown,
                 gitlabaccess::gitlab_access_remove,
                 forgepkce::forge_pkce_sign_in,

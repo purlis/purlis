@@ -5,10 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { commands, type RepoUnlocked } from "./bindings";
+import { commands, type RepoLockUnread, type RepoUnlocked } from "./bindings";
 import {
+  LOCK_NOT_READ_MARK,
   LOCK_OPEN_MARK,
   LockOpenMark,
+  LockUnreadMark,
   LockOpenNotice,
   OPEN_REPO_LOCKS,
   SEEN_AFTER_MS,
@@ -19,7 +21,10 @@ import { windowOnlyResult } from "./uiRpcLink";
 import { DEPLOY_KEYS_SAYS, gapOf } from "./settings/lockRows.testkit";
 
 /** What the core last told of chat 4's repos, which the test sets and the pane re-reads. */
-const held = vi.hoisted(() => ({ unlocked: [] as RepoUnlocked[] }));
+const held = vi.hoisted(() => ({
+  unlocked: [] as RepoUnlocked[],
+  lockUnread: [] as RepoLockUnread[],
+}));
 const listeners = vi.hoisted(() => new Set<() => void>());
 
 vi.mock("./chatState", async (importOriginal) => {
@@ -33,7 +38,7 @@ vi.mock("./chatState", async (importOriginal) => {
           listeners.add(on);
           return () => listeners.delete(on);
         },
-        () => select({ noticed: { 4: { unlocked: held.unlocked } } }),
+        () => select({ noticed: { 4: { unlocked: held.unlocked, lockUnread: held.lockUnread } } }),
       ),
   };
 });
@@ -125,6 +130,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   held.unlocked = [];
+  held.lockUnread = [];
   askSettingsLink.mockClear();
 });
 
@@ -303,6 +309,32 @@ describe("LockOpenMark", () => {
 
   it("is not drawn where every repo is locked", () => {
     render(<LockOpenMark session={4} />);
+    expect(screen.queryByRole("img")).toBeNull();
+  });
+});
+
+const NOT_ADMIN =
+  "GitHub shows a ruleset's bypass list only to someone who can edit it, and your sign-in cannot here.";
+
+describe("LockUnreadMark (#9507)", () => {
+  it("says on the pane head that a repo's lock was not read, with why on its title", () => {
+    held.lockUnread = [
+      { forge: "github", host: "github.com", repo: "acme/api", why: NOT_ADMIN },
+      { forge: "github", host: "github.com", repo: "acme/web", why: NOT_ADMIN },
+    ];
+    render(<LockUnreadMark session={4} />);
+    expect(screen.getByText(LOCK_NOT_READ_MARK)).toBeTruthy();
+    expect(LOCK_NOT_READ_MARK).toBe("Lock not read");
+    expect(
+      screen.getByRole("img", {
+        name: `purlis could not read the lock of acme/api. ${NOT_ADMIN} purlis could not read the lock of acme/web. ${NOT_ADMIN}`,
+      }),
+    ).toBeTruthy();
+  });
+
+  it("is not drawn where every repo's lock was read", () => {
+    held.unlocked = [unlocked({ warn: false })];
+    render(<LockUnreadMark session={4} />);
     expect(screen.queryByRole("img")).toBeNull();
   });
 });

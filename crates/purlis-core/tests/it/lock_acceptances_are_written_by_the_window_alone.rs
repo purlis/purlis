@@ -58,8 +58,12 @@ const THE_STORE: &str = "crates/purlis-core/src/forge/lock/accepted.rs";
 /// a path from the repo's root.
 const APP_WRITERS: &[&str] = &["app/src-tauri/src/lockpress.rs"];
 
-/// The window's accept and withdraw commands, which call the press.
-const PRESS_COMMANDS: &[&str] = &["lock_gap_accept", "lock_gap_withdraw"];
+/// The window's accept and withdraw commands, and Withdraw all (#9507), which call the press.
+const PRESS_COMMANDS: &[&str] = &[
+    "lock_gap_accept",
+    "lock_gap_withdraw",
+    "lock_acceptances_withdraw_all",
+];
 
 /// Where the app names [`PRESS_COMMANDS`]: their own file, and the window's command handler list.
 const NAMING_THE_COMMANDS: &[&str] = &[
@@ -415,6 +419,7 @@ fn the_stores_public_items_are_these_so_a_new_way_to_write_is_a_reviewed_diff() 
             "mod press",
             "fn accept",
             "fn withdraw_gap",
+            "fn withdraw_all",
         ],
         "a new public item of the store is a way out of it: read it for a write, then list it"
     );

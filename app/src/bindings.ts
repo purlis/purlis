@@ -2492,6 +2492,11 @@ export const commands = {
 	 */
 	lockGapWithdraw: (plane: PlaneId, gap: LockGapPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_gap_withdraw", { plane, gap })),
 	/**
+	 *  **Withdraw all** (#9507): the person withdraws every acceptance kept for a repo, those whose
+	 *  gap the lock no longer reads included. Window-only. Answers every row again.
+	 */
+	lockAcceptancesWithdrawAll: (plane: PlaneId, repo: LockRepoPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_acceptances_withdraw_all", { plane, repo })),
+	/**
 	 *  **The day's warning of a repo was seen** (ruling of 2026-12-11, #9506): the window drew its
 	 *  Notice in a pane in sight, or the person dismissed it, so the rest of the day's chats on the
 	 *  repo say it on their pane head alone. Window-only: a chat that could say so could keep the
@@ -8878,6 +8883,12 @@ export type ChatNoticed = {
 	 *  warning of a repo is a Notice. Empty until one is found.
 	 */
 	unlocked: RepoUnlocked[],
+	/**
+	 *  The repos its route was given whose lock was not read (#9507), in key order, each with
+	 *  why: its pane head says 'Lock not read', so silence never reads as locked. Empty until
+	 *  one is found.
+	 */
+	lock_unread: RepoLockUnread[],
 };
 
 /**  A chat on a device, as its row names it. */
@@ -13027,6 +13038,32 @@ export type LockGapPressed = {
 	key: string,
 };
 
+/**
+ *  **One acceptance the person keeps for a repo** (#9507), whether or not the lock reads its gap
+ *  now.
+ */
+export type LockKept = {
+	/**
+	 *  The gap, in plain words: by the names the forge gives now where the lock still reads it,
+	 *  else by the ones kept when it was accepted.
+	 */
+	says: string,
+	/**  When the person accepted it, RFC 3339. */
+	at: string,
+	/**
+	 *  Whether the lock reads its gap now. One it no longer reads (a ruleset changed, a deploy
+	 *  key went) holds nothing open, and stays kept until the person withdraws it.
+	 */
+	current: boolean,
+};
+
+/**  **Which repo Withdraw all names**: the repo as its row names it. */
+export type LockRepoPressed = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+};
+
 /**  **One repo's lock row.** */
 export type LockRow = {
 	forge: LockForge,
@@ -13059,6 +13096,12 @@ export type LockRow = {
 	 *  own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
 	 */
 	can_accept: boolean,
+	/**
+	 *  **Every acceptance the person keeps for this repo** (#9507), oldest first, those whose
+	 *  gap the lock no longer reads included: what Withdraw all takes away. Empty where the
+	 *  forge's id of the repo was not read, since an acceptance is kept for that id.
+	 */
+	kept: LockKept[],
 };
 
 /**  A repo's lock state, as the row names it. */
@@ -17686,6 +17729,15 @@ export type RepoInForce = {
 export type RepoListing = {
 	repos: ListedRepo[],
 	reaches: RepoReach[],
+};
+
+/**  **One repo of a chat's route whose lock was not read** (#9507), and why. */
+export type RepoLockUnread = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**  Why it was not read, as the lock row says it. */
+	why: string,
 };
 
 /**  One account the list asked as, or a host with no account. */

@@ -417,6 +417,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "link_secret_ask",
             "list_grantable_folder",
             "locate_project",
+            "lock_acceptances_withdraw_all",
             "lock_gap_accept",
             "lock_gap_withdraw",
             "lock_shown",

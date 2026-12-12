@@ -1438,7 +1438,8 @@ impl Notices for AppNotices {
     }
 
     /// **G12b**: the run's repos' locks are read off the start's thread, and the chat's pane is
-    /// told of each that is open, with `warn` where the day's warning of it was not yet seen.
+    /// told of each that is open, with `warn` where the day's warning of it was not yet seen, and
+    /// of each whose lock was not read (#9507).
     /// Nothing is kept here: only the window, once the person saw the warning, uses up the day
     /// (`lockwarning::lock_warning_shown`). The chat goes on.
     fn route_given(&self, project: &Path, session: u32, repos: &[(String, String)]) {
@@ -1458,7 +1459,8 @@ impl Notices for AppNotices {
                     .iter()
                     .any(|open| open.session == session)
                 {
-                    held.noticed().lock_open(session, found);
+                    held.noticed().lock_unread(session, found.unread);
+                    held.noticed().lock_open(session, found.unlocked);
                 }
             });
         if let Err(why) = spawned {

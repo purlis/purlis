@@ -23,12 +23,20 @@
 //!   have no acceptances. An acceptance store that cannot be read counts as nothing accepted,
 //!   which shows more gaps, never fewer.
 //!
+//! - **One read per repo in flight** (#9507): after a restart, N chats on one repo each look at
+//!   its lock on a thread of their own; where the cache is stale, the first reads the forge and
+//!   the others wait for its answer ([`read_lock`]), so the forge is read once, not N times.
+//! - **Every acceptance kept is listed** (#9507, [`LockRow::kept`]), those whose gap the lock no
+//!   longer reads included, so the person can see them and Withdraw all ([`crate::lockpress`]).
+//!
 //! **No publishing branch is named yet**: no record says which of a repo's branches publish, so
 //! the lock covers the default branch and every tag.
 //!
 //! A chat never reads this: the command is the window's alone (`WINDOW_ONLY`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -118,6 +126,20 @@ pub struct LockGap {
     pub key: String,
 }
 
+/// **One acceptance the person keeps for a repo** (#9507), whether or not the lock reads its gap
+/// now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct LockKept {
+    /// The gap, in plain words: by the names the forge gives now where the lock still reads it,
+    /// else by the ones kept when it was accepted.
+    pub says: String,
+    /// When the person accepted it, RFC 3339.
+    pub at: String,
+    /// Whether the lock reads its gap now. One it no longer reads (a ruleset changed, a deploy
+    /// key went) holds nothing open, and stays kept until the person withdraws it.
+    pub current: bool,
+}
+
 /// **One repo's lock row.**
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct LockRow {
@@ -143,6 +165,10 @@ pub struct LockRow {
     /// Whether the person can accept a gap of it or withdraw one (G12b): only where the forge's
     /// own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
     pub can_accept: bool,
+    /// **Every acceptance the person keeps for this repo** (#9507), oldest first, those whose
+    /// gap the lock no longer reads included: what Withdraw all takes away. Empty where the
+    /// forge's id of the repo was not read, since an acceptance is kept for that id.
+    pub kept: Vec<LockKept>,
 }
 
 /// **`lock_shown`** (G12a, #7208): a lock row for each repo a chat of project `plane` works in.
@@ -257,7 +283,57 @@ fn row(
     now: Timestamp,
 ) -> LockRow {
     let (last, lock) = read_lock(served, account, place, stores, reads, now);
-    shown(served, account, &last, &lock)
+    LockRow {
+        kept: kept_of(served.kind, place, stores, &last, &lock),
+        ..shown(served, account, &last, &lock)
+    }
+}
+
+/// **Every acceptance kept for `place`**, the repo `last` read, each said by the names `lock`
+/// gives it now where it reads its gap.
+fn kept_of(
+    kind: Kind,
+    place: &Place,
+    stores: &Stores,
+    last: &LastRead,
+    lock: &lock::Lock,
+) -> Vec<LockKept> {
+    let Some(repo_id) = last.facts.repo_id() else {
+        return Vec::new();
+    };
+    let kept = stores.accepted.read(place, repo_id).unwrap_or_else(|why| {
+        tracing::info!("purlis: a repo's kept lock acceptances could not be read: {why}");
+        Vec::new()
+    });
+    let reads_now: &[Gap] = match &lock.state {
+        LockState::LockedExcept { accepted } | LockState::NotLocked { accepted, .. } => accepted,
+        LockState::Locked | LockState::CannotRead(_) => &[],
+    };
+    lock::accepted::named_as_now(kept, lock)
+        .into_iter()
+        .map(|one| LockKept {
+            says: gap_words(kind, &one.gap),
+            at: one.at.to_string(),
+            current: reads_now.contains(&one.gap),
+        })
+        .collect()
+}
+
+/// **The read of each repo's lock in flight in this process** (#9507), by its cache file: held
+/// while the forge is read, so a second look at the same repo waits for that read instead of
+/// making its own, and then answers with it. Each slot keeps the last read made here, so the
+/// wait answers even where the cache could not keep it.
+static READING: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Option<LastRead>>>>>> =
+    LazyLock::new(Mutex::default);
+
+/// The slot of the repo whose cache file is `file`.
+fn reading(file: PathBuf) -> Arc<Mutex<Option<LastRead>>> {
+    READING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(file)
+        .or_default()
+        .clone()
 }
 
 /// **One repo's lock now**: its last read (from the cache while fresh, else read through `reads`
@@ -271,21 +347,40 @@ pub(crate) fn read_lock(
     reads: &dyn LockReads,
     now: Timestamp,
 ) -> (LastRead, lock::Lock) {
-    let last = match stores.cache.read(place) {
-        Ok(Some(last)) if fresh(&last, account, now) => last,
-        held => {
-            if let Err(why) = held {
-                tracing::info!("purlis: a repo's lock was read again, as its cache entry: {why}");
+    let cached = |now: Timestamp| match stores.cache.read(place) {
+        Ok(Some(last)) if fresh(&last, account, now) => Some(last),
+        Ok(_) => None,
+        Err(why) => {
+            tracing::info!("purlis: a repo's lock was read again, as its cache entry: {why}");
+            None
+        }
+    };
+    let last = match cached(now) {
+        Some(last) => last,
+        None => {
+            // One read of this repo at a time: a look that waited answers with the read it
+            // waited for, from the cache or, where that could not keep it, from the slot.
+            let slot = reading(stores.cache.file_of(place));
+            let mut made = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            let waited_for = made
+                .as_ref()
+                .filter(|last| fresh(last, account, now))
+                .cloned();
+            match cached(now).or(waited_for) {
+                Some(last) => last,
+                None => {
+                    let caller = Caller::window().as_account(account.clone()).background();
+                    let last = LastRead {
+                        read_at: now,
+                        facts: reads.facts(served, &caller),
+                    };
+                    if let Err(why) = stores.cache.write(place, &last) {
+                        tracing::info!("purlis: a repo's lock read was not kept: {why}");
+                    }
+                    *made = Some(last.clone());
+                    last
+                }
             }
-            let caller = Caller::window().as_account(account.clone()).background();
-            let last = LastRead {
-                read_at: now,
-                facts: reads.facts(served, &caller),
-            };
-            if let Err(why) = stores.cache.write(place, &last) {
-                tracing::info!("purlis: a repo's lock read was not kept: {why}");
-            }
-            last
         }
     };
     // Acceptances are bound to the repo the forge identifies, never to its path alone: facts
@@ -360,6 +455,7 @@ fn not_read(served: &Served, why: String) -> LockRow {
         why: Some(why),
         read_at: None,
         can_accept: false,
+        kept: Vec::new(),
     }
 }
 
@@ -452,6 +548,7 @@ fn shown(served: &Served, account: &Account, last: &LastRead, lock: &lock::Lock)
         why,
         read_at: Some(last.read_at.to_string()),
         can_accept: readable && last.facts.repo_id().is_some(),
+        kept: Vec::new(),
     }
 }
 

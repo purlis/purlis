@@ -320,6 +320,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "lock_shown",
     "lock_gap_accept",
     "lock_gap_withdraw",
+    // Withdraw all (#9507): every acceptance kept for a repo, the person's own choice too.
+    "lock_acceptances_withdraw_all",
     // The day a repo's lock warning was seen (G12b, #9506): the window says so once it drew the
     // Notice in a pane in sight, or the person dismissed it. A chat that could say so could keep
     // the person from being warned.
