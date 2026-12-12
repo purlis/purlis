@@ -1981,7 +1981,11 @@ and its tab says so (#3787).
   `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
   key; absent while none), `read_at` (when the forge last answered a page of the repo's items,
   RFC 3339: what the Work view says its items are as of, offline included; absent before the
-  first fill) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
+  first fill), `milestones` (each milestone's own counts as the forge's milestone list said,
+  in its order: `title`, `open` and `closed`, how many of its items are open and closed on the
+  forge, those purlis does not hold included, so a milestone's progress is the forge's (#9510);
+  GitHub counts pull requests among them; absent before that read, or where the repo has none)
+  and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
   `title`, `state` (`open` or `closed`), `labels`, `milestone` (`title` and `due`, a day, or
   null), `assignees`, `updated_at` (when the forge last changed it, RFC 3339) and `url`. Nothing
   else: no body, no comment, no `ForgeRef`.
@@ -1992,20 +1996,23 @@ and its tab says so (#3787).
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones. `rights` and `visibility` are replaced whole by each read of the repo, `skipped`
+  open ones. `rights` and `visibility` are replaced whole by each read of the repo,
+  `milestones` by each read of its milestones (once a run, and after a round whose page changed
+  any item), `skipped`
   only grows, and `read_at` moves only with a page the forge answered: a failed read leaves the
   file as it was.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
   in a plane, since a private repo's issues must not reach git.
-- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_about`, from
+- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting`, `set_about` and
+  `set_milestones`, from
   the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
   reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
   `work::Tracker`, and which never asks the forge, so it answers offline; `purlis doctor`'s
   `item cache` row reads `skipped`, and the Work model (`app/src-tauri/src/workmodel.rs`, W5)
-  reads the items and `visibility`.
+  reads the items, `visibility` and `milestones`.
 
 ### `lock-cache/<hash>.json` — each forge repo's last lock read
 

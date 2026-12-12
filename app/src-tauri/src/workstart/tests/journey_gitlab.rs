@@ -16,15 +16,17 @@
 //! ([`FakeForge::gitlab_finish_job`]), as a runner would. The window's run of this journey is
 //! W17b's, on #9501's server.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use fake_forge::FakeForge;
 use purlis_core::finished::{Forges, RequestCache, answered};
 use purlis_core::forge::backend::{About, ItemPage, Since};
 use purlis_core::forge::budget::VirtualClock;
+use purlis_core::forge::http::{self, ApiRoot};
 use purlis_core::forge::poll::WatchKey;
+use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
 use purlis_core::forge::{Account, Forge, ForgeError, RepoRecord};
 use purlis_core::hookwire::{Conversation, Report};
 use purlis_core::reposmodel::{NeedsRead, RecordedCi, open_request};
@@ -51,12 +53,55 @@ const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
 /// The wall clock the fill reads: 2026-01-01T00:00:00Z, where the fake's own clock starts.
 const START: u64 = 1_767_225_600_000;
 
-/// The fill's reads, over the fake's GitLab.
-struct FillOverTheFake(Arc<OverTheFake>);
+/// **The fake's GitLab, counting each endpoint's calls**: the path after the project's, up to
+/// its query (`milestones`, `issues_statistics`, `issues`), or the whole path for one that is not
+/// under it.
+struct Counted {
+    over: Arc<OverTheFake>,
+    calls: Mutex<BTreeMap<String, u32>>,
+}
+
+impl Counted {
+    /// The calls made of each endpoint since the last `taken`, which starts them again.
+    fn taken(&self) -> BTreeMap<String, u32> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+
+impl Transport for Counted {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        let (_, url, _) = http::request_for(&ApiRoot::of(forge.kind, &forge.host), call)
+            .map_err(NoAnswer::Missing)?;
+        let path = url.split('?').next().unwrap_or_default();
+        let endpoint = path
+            .split_once("projects/group%2Fproj/")
+            .map_or(path, |(_, endpoint)| endpoint)
+            .to_owned();
+        *self.calls.lock().unwrap().entry(endpoint).or_default() += 1;
+        self.over.send(forge, call)
+    }
+
+    fn check_auth(&self, forge: &Forge) -> Result<(), ForgeError> {
+        self.over.check_auth(forge)
+    }
+}
+
+/// The fill's reads, over the fake's GitLab, each call counted.
+struct FillOverTheFake(Arc<Counted>);
+
+impl FillOverTheFake {
+    fn gitlab(&self) -> Box<dyn ForgeBackend> {
+        Forge {
+            kind: Kind::GitLab,
+            host: "gitlab.com".into(),
+        }
+        .backend_over(self.0.clone())
+    }
+}
 
 impl Reads for FillOverTheFake {
     fn about(&self, key: &WatchKey, caller: &Caller) -> Result<About, ForgeError> {
-        gitlab(&self.0).about(
+        self.gitlab().about(
             caller,
             &RepoRecord::addressed_by(&key.path, key.account.kind),
         )
@@ -68,7 +113,15 @@ impl Reads for FillOverTheFake {
         caller: &Caller,
         since: Since<'_>,
     ) -> Result<ItemPage, ForgeError> {
-        gitlab(&self.0).list(caller, &key.path, since)
+        self.gitlab().list(caller, &key.path, since)
+    }
+
+    fn milestones(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<purlis_core::forge::backend::Milestones, ForgeError> {
+        self.gitlab().milestone_progress(caller, &key.path, true)
     }
 }
 
@@ -85,6 +138,7 @@ struct World {
     _dir: tempfile::TempDir,
     fake: Arc<FakeForge>,
     over: Arc<OverTheFake>,
+    counted: Arc<Counted>,
     root: PathBuf,
     cache: ItemCache,
     fill: Arc<Fill>,
@@ -124,9 +178,13 @@ impl World {
         git(&clone, &["config", "user.email", "fixture@example.invalid"]);
         git(&clone, &["config", "commit.gpgsign", "false"]);
         let cache = ItemCache::at(top.join("item-cache"));
+        let counted = Arc::new(Counted {
+            over: over.clone(),
+            calls: Mutex::default(),
+        });
         let fill = Fill::new(
             ItemCache::at(top.join("item-cache")),
-            Arc::new(FillOverTheFake(over.clone())),
+            Arc::new(FillOverTheFake(counted.clone())),
             Arc::new(VirtualClock::new(START, 0)),
         );
         let requests = RequestCache::empty();
@@ -135,6 +193,7 @@ impl World {
             _dir: dir,
             fake,
             over,
+            counted,
             root,
             cache,
             fill,
@@ -147,8 +206,9 @@ impl World {
         self.over.json(method, &format!("{API}/{path}"), body)
     }
 
-    /// One round of the fill, as the merge watch's read of `group/proj` makes it.
-    fn fill(&self) {
+    /// One round of the fill, as the merge watch's read of `group/proj` makes it: the most
+    /// calls its next round may make.
+    fn fill(&self) -> u32 {
         self.fill.round(&WatchKey {
             account: Account {
                 kind: Kind::GitLab,
@@ -156,7 +216,7 @@ impl World {
                 login: "tanuki".into(),
             },
             path: PROJECT.into(),
-        });
+        })
     }
 
     fn reach<T>(&self, then: impl FnOnce(&Reach) -> T) -> T {
@@ -414,4 +474,61 @@ fn an_issue_started_on_gitlab_is_pushed_with_closes_and_merging_its_merge_reques
     );
 
     assert!(w.fake.unknown().is_empty(), "{:?}", w.fake.unknown());
+}
+
+/// #9553's review: **the reads a fill's round answers cover the calls GitLab's milestone read
+/// really makes.** A project with more active milestones than are counted, and closed ones,
+/// costs its list and one `issues_statistics` call for each of the first
+/// [`MILESTONE_COUNTS`](purlis_core::forge::backend::MILESTONE_COUNTS) active ones, and no more:
+/// the round before it answered at least that.
+#[test]
+fn a_rounds_answered_reads_cover_the_calls_of_gitlabs_milestone_read() {
+    use purlis_core::forge::backend::MILESTONE_COUNTS;
+    let w = World::new();
+    let active = MILESTONE_COUNTS + 5;
+    for n in 0..active + 3 {
+        let made = w.api(
+            "POST",
+            "milestones",
+            Some(&json!({"title": format!("M{n}")})),
+        );
+        if n >= active {
+            let id = made["id"].as_u64().unwrap();
+            w.api(
+                "PUT",
+                &format!("milestones/{id}"),
+                Some(&json!({"state_event": "close"})),
+            );
+        }
+    }
+    w.api(
+        "POST",
+        "issues",
+        Some(&json!({"title": "Fix the login page"})),
+    );
+    w.counted.taken();
+
+    // The first round of the run reads the milestones, then a page that holds the issue: the
+    // next round reads them again, and is paced for it.
+    let answered = w.fill();
+    let first = w.counted.taken();
+    assert_eq!(first.get("milestones"), Some(&1), "{first:?}");
+    assert_eq!(
+        first.get("issues_statistics"),
+        Some(&u32::try_from(MILESTONE_COUNTS).unwrap()),
+        "only the first active milestones are counted: {first:?}"
+    );
+
+    w.fill();
+    let next = w.counted.taken();
+    assert_eq!(
+        next.get("issues_statistics"),
+        Some(&u32::try_from(MILESTONE_COUNTS).unwrap()),
+        "the round after a changed page reads the milestones again: {next:?}"
+    );
+    let made: u32 = next.values().sum();
+    assert!(
+        made <= answered,
+        "the round answered {answered} reads, and the next made {made}: {next:?}"
+    );
 }
