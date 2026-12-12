@@ -927,3 +927,53 @@ fn a_read_in_flight_holds_back_no_other_repo() {
         slow.join().expect("read");
     });
 }
+
+/// **A look that waited answers with the read it waited for, however its clock reads**
+/// (#9507): a chat whose `now` was taken a moment before the reading chat's finds that read
+/// later than its own `now`, and still answers with it instead of reading the forge again.
+#[test]
+fn a_look_that_waited_answers_with_a_read_made_after_its_own_now() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (started, wait) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let started = Mutex::new(Some(started));
+    let released = Mutex::new(released);
+    let answers = Answers::with(move |one| {
+        if let Some(started) = lock_held(&started).take() {
+            started.send(()).expect("told");
+            lock_held(&released).recv().expect("released");
+        }
+        locked(one)
+    });
+    let later: Timestamp = "2026-12-10T12:00:01Z".parse().expect("a time");
+    let rows: Vec<LockRow> = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/app")],
+                &stores(&dir),
+                &answers,
+                later,
+            )
+            .remove(0)
+        });
+        wait.recv().expect("the read started");
+        let waiting = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/app")],
+                &stores(&dir),
+                &answers,
+                now(),
+            )
+            .remove(0)
+        });
+        // Let the waiting look reach the read in flight before it ends.
+        std::thread::sleep(Duration::from_millis(300));
+        release.send(()).expect("released");
+        [reading, waiting]
+            .into_iter()
+            .map(|one| one.join().expect("looked"))
+            .collect()
+    });
+    assert_eq!(answers.asked(), ["acme/app"], "the forge was read once");
+    assert_eq!(rows[0], rows[1]);
+}

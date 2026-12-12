@@ -349,26 +349,28 @@ pub(crate) fn read_lock(
     reads: &dyn LockReads,
     now: Timestamp,
 ) -> (LastRead, lock::Lock) {
-    let cached = |now: Timestamp| match stores.cache.read(place) {
-        Ok(Some(last)) if fresh(&last, account, now) => Some(last),
+    let cached = |waited: bool| match stores.cache.read(place) {
+        Ok(Some(last)) if fresh(&last, account, now, waited) => Some(last),
         Ok(_) => None,
         Err(why) => {
             tracing::info!("purlis: a repo's lock was read again, as its cache entry: {why}");
             None
         }
     };
-    let last = match cached(now) {
+    let last = match cached(false) {
         Some(last) => last,
         None => {
             // One read of this repo at a time: a look that waited answers with the read it
             // waited for, from the cache or, where that could not keep it, from the slot.
             let slot = reading(stores.cache.file_of(place));
             let mut made = slot.lock().unwrap_or_else(PoisonError::into_inner);
+            // A read made while this look waited may be later than its `now`: the reading
+            // look took its own a moment after. It still answers.
             let waited_for = made
                 .as_ref()
-                .filter(|last| fresh(last, account, now))
+                .filter(|last| fresh(last, account, now, true))
                 .cloned();
-            match cached(now).or(waited_for) {
+            match cached(true).or(waited_for) {
                 Some(last) => last,
                 None => {
                     let caller = Caller::window().as_account(account.clone()).background();
@@ -414,8 +416,10 @@ pub(crate) fn gap_key(gap: &Gap) -> Option<String> {
 }
 
 /// Whether `last` still answers for `account` at `now`: read as the sign-in that serves it now,
-/// and not older than its freshness.
-fn fresh(last: &LastRead, account: &Account, now: Timestamp) -> bool {
+/// and not older than its freshness. A read later than `now` answers only for a look that
+/// `waited` for a read in flight, and only within its freshness: another look took its `now` a
+/// moment after this one's. Otherwise a read from the future (a clock set back) is read again.
+fn fresh(last: &LastRead, account: &Account, now: Timestamp, waited: bool) -> bool {
     let login = &last.facts.who_acts.login;
     if !login.is_empty() && !login.eq_ignore_ascii_case(&account.login) {
         return false;
@@ -426,7 +430,7 @@ fn fresh(last: &LastRead, account: &Account, now: Timestamp) -> bool {
         FAILED_FRESH_FOR
     };
     let age = now.duration_since(last.read_at);
-    !age.is_negative() && age.unsigned_abs() < lasts
+    (waited || !age.is_negative()) && age.unsigned_abs() < lasts
 }
 
 pub(crate) fn place_of(served: &Served) -> Result<Place, String> {
