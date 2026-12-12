@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797096541142,
+  "lastUpdate": 1797098102616,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -28732,6 +28732,126 @@ window.BENCHMARK_DATA = {
             "value": 128.5,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 130, 136, 131, 130, 121, 126, 127, 127, 127 ms; worst 136 ms; commit e4fa06b23fe66ead3c4474f5e5552b2719dcbe27, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fcc33e738846b0d47f7f877ccb56cb0bc4d11c30",
+          "message": "GitLab: another ref's pipeline holds a request only when its pipeline file may run (replaces #9537) (#9549)\n\n* GitLab: another branch's pipeline holds no request whose head and target hold no pipeline file (#8842)\n\nThe live nightly's merge_when_ready stalled on GitLab: the per-run request's head\nand main hold no .gitlab-ci.yml, so GitLab runs no pipeline for it, but the\nfixture's charter/save pipeline was read as a sign that one would run. The sign\nnow counts only when the project's pipeline file is at the head or the target,\nlives elsewhere, the record does not name it, or Auto DevOps is on.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MPHS6Q68MZTV1FA0W33X2Q\nPurlis-Persona: steward\n\n* GitLab pipelines_expected: keep the sign unless Auto DevOps is said off and GitLab says File Not Found (#8842)\n\nA missing auto_devops_enabled now keeps the sign, as a missing ci_config_path does, and the\nfake's project record says false. Only GitLab's 404 File Not Found reads as no pipeline file;\nany other 404 (Commit, Project, bare) reads as held. Another ref's pipeline whose source names\na policy keeps the sign without the file check, and the doc comment records the compliance\npipeline gap. Tests on the fake GitLab cover each keep-the-sign branch.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9N44JGF4BCZMN6N0752SZ61\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T16:35:54Z",
+          "tree_id": "3c986342260832cf951761fcac4dbf77f175449b",
+          "url": "https://github.com/purlis/purlis/commit/fcc33e738846b0d47f7f877ccb56cb0bc4d11c30"
+        },
+        "date": 1797098088463,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 42, 42, 38, 40, 37, 40, 42, 43, 41 ms; worst 55 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 58, 44, 44, 44, 45, 46, 45, 41, 44 ms; worst 58 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 52, 47, 44, 52, 51, 53, 47, 53, 47 ms; worst 54 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 47, 50, 49, 48, 49, 50, 45, 50, 51 ms; worst 51 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 45, 43, 42, 32, 40, 40, 42, 37 ms; worst 48 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 314, 308, 342, 307, 313, 312, 307, 314, 335 ms; worst 342 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 44, 48, 44, 44, 42, 41, 44, 42, 54 ms; worst 54 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 128, 124, 120, 128, 124, 127, 147, 125, 129 ms; worst 147 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 39, 39, 37, 38, 43, 42, 40, 44 ms; worst 47 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 42, 39, 39, 40, 39, 40, 38, 39, 40 ms; worst 42 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 42, 41, 42, 43, 43, 45, 41, 43 ms; worst 45 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 34, 39, 40, 42, 43, 39, 42, 42, 41 ms; worst 59 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 47, 45, 41, 41, 43, 44, 46, 42, 51 ms; worst 51 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 258, 267, 277, 258, 260, 270, 254, 277, 253 ms; worst 277 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 52, 40, 47, 52, 41, 42, 42, 41, 42 ms; worst 67 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 125, 141, 124, 114, 119, 124, 143, 125, 124 ms; worst 143 ms; commit fcc33e738846b0d47f7f877ccb56cb0bc4d11c30, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
