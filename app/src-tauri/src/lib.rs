@@ -198,7 +198,9 @@ mod killswitch;
 mod kubectl;
 mod lifecycle;
 mod live;
+mod lockpress;
 mod lockshown;
+mod lockwarning;
 mod loginasks;
 #[cfg(unix)]
 mod loginitems;

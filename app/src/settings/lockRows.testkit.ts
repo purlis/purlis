@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LockForge, LockRow } from "../bindings";
+import type { LockForge, LockGap, LockRow } from "../bindings";
 
 /**
  * **Lock rows as the core answers them** (G12a, #7208), one per state on each forge, for the
@@ -45,7 +45,13 @@ function base(forge: LockForge, repo: string): LockRow {
     residuals: residuals(forge),
     why: null,
     read_at: READ_AT,
+    can_accept: true,
   };
+}
+
+/** A gap as the core draws it: its words, whether it is accepted, and a key that names it. */
+export function gapOf(says: string, accepted: boolean, by_default = false): LockGap {
+  return { says, accepted, by_default, key: `key:${says}` };
 }
 
 /** A rule by its name, as the core says it: GitLab's name is already a noun. */
@@ -69,7 +75,7 @@ export function lockedExcept(forge: LockForge, repo = "acme/app"): LockRow {
     ...base(forge, repo),
     state: "locked_except",
     person_can_bypass: true,
-    gaps: [{ says: BYPASS_SAYS, accepted: true }],
+    gaps: [gapOf(BYPASS_SAYS, true, true)],
   };
 }
 
@@ -78,7 +84,7 @@ export function lockedExceptAccepted(forge: LockForge, repo = "acme/app"): LockR
   return {
     ...base(forge, repo),
     state: "locked_except",
-    gaps: [{ says: `${A_TEAM[forge]} can bypass ${A_RULE[forge]} at any time.`, accepted: true }],
+    gaps: [gapOf(`${A_TEAM[forge]} can bypass ${A_RULE[forge]} at any time.`, true)],
   };
 }
 
@@ -87,7 +93,7 @@ export function notLocked(forge: LockForge, repo = "acme/app"): LockRow {
   return {
     ...base(forge, repo),
     state: "not_locked",
-    gaps: [{ says: `No active ${RULE[forge]} protects every tag.`, accepted: false }],
+    gaps: [gapOf(`No active ${RULE[forge]} protects every tag.`, false)],
   };
 }
 
@@ -98,8 +104,8 @@ export function notLockedPersonBypasses(forge: LockForge, repo = "acme/app"): Lo
     state: "not_locked",
     person_can_bypass: true,
     gaps: [
-      { says: `No active ${RULE[forge]} protects every tag.`, accepted: false },
-      { says: BYPASS_SAYS, accepted: true },
+      gapOf(`No active ${RULE[forge]} protects every tag.`, false),
+      gapOf(BYPASS_SAYS, true, true),
     ],
   };
 }
@@ -120,6 +126,7 @@ export function notRead(forge: LockForge, repo = "acme/app"): LockRow {
     residuals: [],
     why: NO_ACCOUNT_CHOSEN[forge],
     read_at: null,
+    can_accept: false,
   };
 }
 
@@ -134,5 +141,28 @@ export function cannotRead(forge: LockForge, repo = "acme/app"): LockRow {
     ...base(forge, repo),
     state: "cannot_read",
     why: forge === "gitlab" ? GITLAB_TAGS_REFUSED : GITHUB_RULESET_REFUSED,
+    can_accept: false,
+  };
+}
+
+/** The words of GitHub's every-write-deploy-key gap, as the core says them (#9449). */
+export const DEPLOY_KEYS_SAYS =
+  "Every write deploy key of this repo (2 today) can bypass the ruleset branches at any time. A new write deploy key reopens this.";
+
+/** Not fully locked by every write deploy key, a gap the person can accept. */
+export function notLockedByDeployKeys(repo = "acme/app"): LockRow {
+  return {
+    ...base("github", repo),
+    state: "not_locked",
+    gaps: [gapOf(DEPLOY_KEYS_SAYS, false)],
+  };
+}
+
+/** {@link notLockedByDeployKeys} once the person accepted the gap. */
+export function deployKeysAccepted(repo = "acme/app"): LockRow {
+  return {
+    ...base("github", repo),
+    state: "locked_except",
+    gaps: [gapOf(DEPLOY_KEYS_SAYS, true)],
   };
 }

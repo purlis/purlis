@@ -2606,7 +2606,7 @@ pub struct LayoutLine {
 /// string nested too deep, which a hit reports again as a fresh walk would.
 /// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with whether
 /// a walk in it read a `case` ([`shellseg::met_a_case`]), which a hit reports again too.
-type Recent = std::collections::VecDeque<(String, (bool, bool), Vec<LayoutLine>, bool, bool)>;
+type Recent = std::collections::VecDeque<(String, (bool, bool, bool), Vec<LayoutLine>, bool, bool)>;
 
 std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
@@ -4610,7 +4610,7 @@ mod tests {
             RECENT.with(|recent| {
                 recent.borrow_mut().push_front((
                     text.clone(),
-                    (false, false),
+                    (false, false, false),
                     layout_of(&text),
                     true,
                     false,

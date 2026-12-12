@@ -54,9 +54,18 @@ const THE_APP: &str = "app/src-tauri/Cargo.toml";
 /// The store's own file, which defines `press`.
 const THE_STORE: &str = "crates/purlis-core/src/forge/lock/accepted.rs";
 
-/// The files of the app that may name `press`: the window's accept command, once G12b lands it.
-/// Each name is a path from the repo's root.
-const APP_WRITERS: &[&str] = &[];
+/// The files of the app that may name `press`: the window's accept command (G12b). Each name is
+/// a path from the repo's root.
+const APP_WRITERS: &[&str] = &["app/src-tauri/src/lockpress.rs"];
+
+/// The window's accept and withdraw commands, which call the press.
+const PRESS_COMMANDS: &[&str] = &["lock_gap_accept", "lock_gap_withdraw"];
+
+/// Where the app names [`PRESS_COMMANDS`]: their own file, and the window's command handler list.
+const NAMING_THE_COMMANDS: &[&str] = &[
+    "app/src-tauri/src/ipc_commands.rs",
+    "app/src-tauri/src/lockpress.rs",
+];
 
 /// The folders of the repo whose Rust sources are read for a reference to `press`: the
 /// workspace's crates, the app aside. `operator/` and `tools/` are left to review (see the top).
@@ -405,7 +414,7 @@ fn the_stores_public_items_are_these_so_a_new_way_to_write_is_a_reviewed_diff() 
             "fn named_as_now",
             "mod press",
             "fn accept",
-            "fn withdraw",
+            "fn withdraw_gap",
         ],
         "a new public item of the store is a way out of it: read it for a write, then list it"
     );
@@ -731,4 +740,41 @@ fn inside_the_app_only_the_window_accept_command_names_the_press() {
         callers, APP_WRITERS,
         "only the window's accept command names the press (name it in APP_WRITERS)"
     );
+}
+
+/// **The window's accept command is named only in its own file and the command handler list**
+/// (G12b): no other part of the app (a link, a chat's hook, the forge route) calls the function
+/// that calls the press. A string (its answer class, its window-only entry) is no call, and the
+/// scan's tokens leave strings out.
+#[test]
+fn the_accept_command_is_named_only_in_its_file_and_the_command_handler_list() {
+    purlis_core::unsteered!();
+    let root = root();
+    let mut files = Vec::new();
+    rust_files(&root.join("app/src-tauri"), &mut files);
+    for dir in SCANNED {
+        rust_files(&root.join(dir), &mut files);
+    }
+    let mut naming: Vec<String> = files
+        .iter()
+        .filter(|file| {
+            let text = std::fs::read_to_string(file).expect("a Rust file");
+            tokens(&text)
+                .iter()
+                .any(|token| PRESS_COMMANDS.contains(&token.as_str()))
+        })
+        .map(|file| from_root(file, &root))
+        .collect();
+    naming.sort();
+    assert_eq!(
+        naming, NAMING_THE_COMMANDS,
+        "only the command handler list may name the window's accept command"
+    );
+    // Both commands are the window's alone: no link and no chat may send either.
+    for command in PRESS_COMMANDS {
+        assert!(
+            purlis_session_protocol::ui::WINDOW_ONLY.contains(command),
+            "{command} is not on the window-only list"
+        );
+    }
 }

@@ -3066,9 +3066,10 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // of each repo's issues, private repos' included, and what the Work view draws. No chat reads
     // it, so none learns a private repo's items through it, and none writes it, so none plants
     // an item the window then shows as the forge's.
-    // ...and the lock's two stores (G7, #7207): each repo's last lock read, and the gaps the
-    // person accepted. No chat writes them, so none accepts a way past the lock for the person
-    // or shows a repo locked that is not, and none reads them, so none learns which ways the
+    // ...and the lock's stores (G7, #7207; G12b, #7208): each repo's last lock read, the gaps the
+    // person accepted, and the day the window last warned of a repo's open lock. No chat writes
+    // them, so none accepts a way past the lock for the person, shows a repo locked that is not,
+    // or keeps the person from being warned, and none reads them, so none learns which ways the
     // person left open.
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
@@ -3079,6 +3080,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::work::cache::DIR,
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
+            crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
         ] {
             paths.push(Denial {
