@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797043585836,
+  "lastUpdate": 1797047934145,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75978,6 +75978,48 @@ window.BENCHMARK_DATA = {
             "value": 101.42633599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.992, 101.242, 101.426, 102.139, 102.602 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "08325067c39d42da45cda64f9f3bf83fc6c4ff72",
+          "message": "Work view: a start's change is kept when its logs cannot be read, and its note is out of chats' reach (#9505) (#9517)\n\n* Request cache: a read out across a forget keeps nothing; a start's change goes with its branch (#9505)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9K68YARCHYBQTCS2ZTYMF5Z\nPurlis-Persona: steward\n\n* Push hands a fresh read of the pushed folders and keeps an open request; a start never joins a person's change (#9505)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9K68YARCHYBQTCS2ZTYMF5Z\nPurlis-Persona: steward\n\n* A start's change goes with its branch only while it is exactly what the start wrote and nothing landed it (#9505)\n\nThe start notes what it made in changes/log/started/<device>.jsonl (Clone state):\nthe change, its one member and a SHA-256 of the record's bytes. The branch delete\nlets the change go only when that note matches the record byte for byte, re-read\nright before the remove, and the change has no landing and no pending landing.\nA person's change of the same shape, an edited one, a landed one (revert reads it)\nand one being landed are kept. The removal says \"Removed the empty change <slug>\nits start made\".\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KDRSWNNGJ5GGQGD5DK3YTW\nPurlis-Persona: steward\n\n* A start's change is kept when anything about it can't be read, and its note lives where no chat reaches it (#9505)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KMS74ND4WFY0RHQ77A4GGC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T02:39:40Z",
+          "tree_id": "5baa2b6552fc88514098173187a1804d92a3337f",
+          "url": "https://github.com/purlis/purlis/commit/08325067c39d42da45cda64f9f3bf83fc6c4ff72"
+        },
+        "date": 1797047921969,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5339875000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.502, 0.527, 0.534, 0.536, 0.543 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2656865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.137, 16.236, 16.266, 16.348, 16.509 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6434275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.925, 101.079, 101.643, 102.464, 102.622 ms"
           }
         ]
       }
