@@ -112,6 +112,10 @@ pub enum What {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ack: Option<u32>,
+        /// **What the task said it waits on, and for how long** (#9559): `--waiting` and
+        /// `--until`. No quiet note is made of it before then.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waiting: Option<crate::silence::Waiting>,
     },
     /// Ask this task's asking chat a question, which this chat pauses on. It names no
     /// recipient, as a note names none.

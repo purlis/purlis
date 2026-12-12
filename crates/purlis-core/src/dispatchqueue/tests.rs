@@ -135,6 +135,7 @@ fn note(text: &str) -> Queued {
     Queued::Note {
         text: Some(text.to_owned()),
         ack: None,
+        waiting: None,
     }
 }
 
@@ -147,6 +148,7 @@ fn a_full_queue_keeps_the_newest_note_and_folds_the_older_ones_into_it() {
     let ack = Queued::Note {
         text: None,
         ack: Some(7),
+        waiting: None,
     };
     queue(&socket, 3, &token, ack.clone(), 1).expect("queued");
     queue(&socket, 3, &token, tell(4, "a tell"), 1).expect("queued");
@@ -163,6 +165,7 @@ fn a_full_queue_keeps_the_newest_note_and_folds_the_older_ones_into_it() {
     let Queued::Note {
         text: Some(text),
         ack: None,
+        waiting: None,
     } = &left[2].what
     else {
         panic!("{:?}", left[2].what);
@@ -435,6 +438,7 @@ fn an_acknowledgement_with_no_words_folds_nothing_and_gains_no_text() {
     let ack = Queued::Note {
         text: None,
         ack: Some(7),
+        waiting: None,
     };
 
     let refused = queue(&socket, 3, &token, ack, 2).expect_err("full");
@@ -447,7 +451,8 @@ fn an_acknowledgement_with_no_words_folds_nothing_and_gains_no_text() {
             &one.what,
             Queued::Note {
                 text: Some(_),
-                ack: None
+                ack: None,
+                waiting: None
             }
         )),
         "{left:?}"

@@ -813,6 +813,7 @@ While a task works, the two chats can say more to each other.
 ```bash
 purlis dispatch tell <chat> "<text>"        # the asking chat, to a task still working
 purlis dispatch note "<text>"               # a task, to the chat that asked
+purlis dispatch note --waiting "ci run 12345" --until 45m  # a task, declaring a wait
 purlis dispatch ask "<question>"            # a task, to the chat that asked; it waits
 purlis dispatch answer <chat> "<text>"      # the asking chat, to that question
 purlis dispatch pass-on <chat> --note "..." # the asking chat, on to you, in the task's words
@@ -824,6 +825,14 @@ purlis dispatch pass-on <chat> --note "..." # the asking chat, on to you, in the
   refused, with its state: `reported: done`, `ended without a report`, `cancelling`.
 - **A progress note** is read by the asking chat on its next turn, the way a report line is.
   It starts no turn, and it is not a needs-you item.
+- **A note can declare a wait** (#9559): `--waiting` says what the task waits on, on one line,
+  and `--until` for how long, as a whole number of `s`, `m` or `h` (at most `6h`); the
+  `dispatch_note` tool takes them as `waiting` and `until`. purlis notes a task that goes quiet
+  (no activity for the quiet limit, or no output from a background command it waits on for 20
+  minutes), to the chat that asked and on the task's tab. Until the declared time has passed it
+  makes no such note of that task; past it, the note says what the task said it was waiting
+  on. A note that says nothing else says the wait itself. The time is counted on the app's
+  clock from when it takes the note, and a newer declaration stands in for an older one.
 - **A question pauses the task.** `ask` holds until the asking chat answers, and prints the
   answer, quoted as data. If the wait runs out first (100 seconds, or `--timeout`), the command
   says to end the turn; the answer is then handed to the task's next turn, which purlis starts

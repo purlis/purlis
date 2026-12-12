@@ -193,11 +193,19 @@ pub enum DispatchCommand {
     },
     /// From a dispatched task: send the chat that asked a progress note. It reads it on its
     /// next turn, and nothing waits on it. With `--ack <number>`, it acknowledges that
-    /// instruction of the asking chat's, and the text may be left out.
+    /// instruction of the asking chat's, and the text may be left out. With `--waiting` and
+    /// `--until`, it says what this task waits on and for how long: no quiet note is made of it
+    /// before then, and the text may be left out.
     Note {
         /// The number of an instruction (a follow-up) of the asking chat's this task has taken in.
         #[arg(long)]
         ack: Option<u32>,
+        /// What this task waits on, on one line, such as `ci run 12345`.
+        #[arg(long, requires = "until")]
+        waiting: Option<String>,
+        /// For how long, as a whole number of s, m or h, such as `45m` (at most 6h).
+        #[arg(long, requires = "waiting")]
+        until: Option<String>,
         /// Where the task has got to, in a few lines.
         text: Option<String>,
     },
@@ -947,7 +955,15 @@ pub fn run(command: &DispatchCommand) -> ExitCode {
         DispatchCommand::Tell { all, words } => said(tell_words(*all, words)),
         DispatchCommand::Answer { chat, text } => said(answer(Via::Command, *chat, text)),
         DispatchCommand::PassOn { chat, note } => said(pass_on(*chat, note.as_deref())),
-        DispatchCommand::Note { ack, text } => said(note(Via::Command, text.as_deref(), *ack)),
+        DispatchCommand::Note {
+            ack,
+            waiting,
+            until,
+            text,
+        } => said(
+            waiting_given(waiting.as_deref(), until.as_deref())
+                .and_then(|waiting| note(Via::Command, text.as_deref(), *ack, waiting)),
+        ),
         DispatchCommand::Ask { question, timeout } => said(ask(Via::Command, question, *timeout)),
     }
 }
@@ -1267,20 +1283,57 @@ pub fn pass_on(to: u32, note: Option<&str>) -> Result<String, CliError> {
     }
 }
 
+/// `--waiting` and `--until` as given (#9559): both or neither.
+pub fn waiting_given(
+    on: Option<&str>,
+    until: Option<&str>,
+) -> Result<Option<purlis_core::silence::Waiting>, CliError> {
+    match (on, until) {
+        (Some(on), Some(until)) => purlis_core::silence::Waiting::given(on, until)
+            .map(Some)
+            .map_err(|why| format!("{SAYS} {why}").into()),
+        (None, None) => Ok(None),
+        _ => Err(format!(
+            "{SAYS} `--waiting` and `--until` go together: what this task waits on, and for how \
+             long. Nothing was sent."
+        )
+        .into()),
+    }
+}
+
 /// `purlis dispatch note "<text>"`: a progress note to the chat that dispatched this one; with
-/// `ack`, the acknowledgement of that instruction of its (#3904), the text then optional.
-pub fn note(via: Via, text: Option<&str>, ack: Option<u32>) -> Result<String, CliError> {
-    // With an acknowledgement, a note left out or empty sends nothing more.
-    let text = match text {
-        Some(text) if ack.is_none() || !text.trim().is_empty() => message(text)?,
+/// `ack`, the acknowledgement of that instruction of its (#3904), the text then optional; with
+/// `waiting`, what this task waits on and for how long (#9559), the text then optional too: the
+/// note says the wait.
+pub fn note(
+    via: Via,
+    text: Option<&str>,
+    ack: Option<u32>,
+    waiting: Option<purlis_core::silence::Waiting>,
+) -> Result<String, CliError> {
+    // With an acknowledgement, a note left out or empty sends nothing more. With a declared
+    // wait, a note left out says the wait.
+    let text = match (text, &waiting) {
+        (Some(text), _) if !text.trim().is_empty() => message(text)?,
+        (_, Some(waiting)) => message(&said_waiting(waiting))?,
+        (Some(text), None) if ack.is_none() => message(text)?,
         _ if ack.is_some() => String::new(),
         _ => message("")?,
     };
     let queued = Queued::Note {
         text: (!text.is_empty()).then(|| text.clone()),
         ack,
+        waiting: waiting.clone(),
     };
-    let answered = match sent(via, What::Note { text, ack }, queued)? {
+    let answered = match sent(
+        via,
+        What::Note {
+            text,
+            ack,
+            waiting: waiting.clone(),
+        },
+        queued,
+    )? {
         Fate::Answered(answered) => answered,
         Fate::Queued => return Ok(queued_said("progress note")),
         Fate::DeliveredEarlier => return Ok(delivered_earlier("progress note")),
@@ -1295,10 +1348,34 @@ pub fn note(via: Via, text: Option<&str>, ack: Option<u32>) -> Result<String, Cl
     let acked = ack
         .map(|number| format!(" It acknowledges instruction {number}."))
         .unwrap_or_default();
+    let held = waiting
+        .map(|waiting| {
+            format!(
+                " No quiet note is made of this task for {}.",
+                minutes(waiting.for_secs)
+            )
+        })
+        .unwrap_or_default();
     Ok(format!(
-        "{SAYS} progress note sent to '{name}'.{acked} It reads it on its next turn; nothing \
-         waits on it, so carry on."
+        "{SAYS} progress note sent to '{name}'.{acked}{held} It reads it on its next turn; \
+         nothing waits on it, so carry on."
     ))
+}
+
+/// A declared wait as a note that said nothing else says it (#9559).
+fn said_waiting(waiting: &purlis_core::silence::Waiting) -> String {
+    let said = waiting.said();
+    let mut chars = said.chars();
+    chars.next().map_or_else(String::new, |first| {
+        format!("{}{}.", first.to_uppercase(), chars.as_str())
+    })
+}
+
+fn minutes(secs: u32) -> String {
+    match secs.div_ceil(60) {
+        1 => "1 minute".to_owned(),
+        n => format!("{n} minutes"),
+    }
 }
 
 /// `purlis dispatch ask "<question>"`: a question to the chat that dispatched this one, and

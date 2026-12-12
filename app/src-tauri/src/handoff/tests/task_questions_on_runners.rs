@@ -366,6 +366,7 @@ fn a_task_on_a_runner_s_notes_questions_and_report_to_a_chat_here_name_its_pool(
         What::Note {
             text: "halfway".to_owned(),
             ack: None,
+            waiting: None,
         },
     );
     asks_over_the_link(&held, &id, task, "Which one?");

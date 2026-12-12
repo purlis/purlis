@@ -68,6 +68,7 @@ fn a_task_on_a_runner_asks_and_notes_through_its_queue_and_is_answered() {
         Queued::Note {
             text: Some("halfway".to_owned()),
             ack: None,
+            waiting: None,
         },
     );
     carried(

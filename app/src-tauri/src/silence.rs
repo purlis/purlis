@@ -15,6 +15,8 @@
 //!   background commands of its own alone (#8623), held to
 //!   [`purlis_core::silence::NO_OUTPUT_AFTER`]: what those commands write counts as activity, by
 //!   their output files' times of change, never what the files hold.
+//! - **A declared wait** ([`declared`], #9559): a task that said what it waits on and for how
+//!   long, in a progress note, is noted of nothing before then, and after, in its own words.
 //! - **A note goes two ways**: to the chat that asked, in purlis's own words, handed to its next
 //!   turn and typed a line where it may be (`dispatchtalk::Talk::quiet_word`); and to the task's
 //!   tab, a Notice in plain words of its own the person can put away ([`EVENT`], [`task_quiet`]).
@@ -102,6 +104,21 @@ pub fn heard(held: &Held, chat: u32, ended: bool) {
     } else {
         quiet.watch().heard(chat, now);
     }
+    let had = quiet.notes().remove(&chat).is_some();
+    if had {
+        held.tell_task_quiet(chat, None);
+    }
+}
+
+/// **Task `chat` declared that it is `waiting`** (#9559), in a progress note the app took: no
+/// quiet note is made of it until that time has passed. It was heard from, so its Notice, where
+/// it had one, comes down.
+pub fn declared(held: &Held, chat: u32, waiting: &purlis_core::silence::Waiting) {
+    if !is_a_task(held, chat) {
+        return;
+    }
+    let quiet = held.tasks().quiet();
+    quiet.watch().declared(chat, waiting, Instant::now());
     let had = quiet.notes().remove(&chat).is_some();
     if had {
         held.tell_task_quiet(chat, None);

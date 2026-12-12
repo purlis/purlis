@@ -37,6 +37,7 @@ fn queues(socket: &Path, token: &ChatToken, text: &str) -> String {
     let note = Queued::Note {
         text: Some(text.to_owned()),
         ack: None,
+        waiting: None,
     };
     dispatchqueue::queue(socket, CHAT, token, note, 10).expect("queued")
 }
@@ -279,6 +280,7 @@ fn a_window_that_never_answers_a_carried_message_is_drained_by_one_thread_at_a_t
     let second = Queued::Note {
         text: Some("never answered".into()),
         ack: None,
+        waiting: None,
     };
     let second = dispatchqueue::queue(&socket, OTHER, &other, second, 10).expect("queued");
     let _ = (host.answer)(

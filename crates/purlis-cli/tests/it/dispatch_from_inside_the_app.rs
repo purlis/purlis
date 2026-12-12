@@ -2177,6 +2177,68 @@ fn a_follow_up_names_the_task_and_carries_the_text_and_nothing_about_the_sender(
 }
 
 #[test]
+fn a_note_that_declares_a_wait_carries_it_and_says_it_where_it_says_nothing_else() {
+    // #9559: the quiet note holds until the time a task gives.
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| sent(Kind::Note, "steward 1"));
+
+    let out = purlis_as(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &[
+            "dispatch",
+            "note",
+            "--waiting",
+            "ci run 12345",
+            "--until",
+            "45m",
+        ],
+        "",
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        text(&out.stdout).contains("No quiet note is made of this task for 45 minutes."),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(
+        the_task_asks(&asked)
+            .into_iter()
+            .map(|(_, ask)| ask.what)
+            .collect::<Vec<_>>(),
+        [What::Note {
+            text: "Waiting on ci run 12345, for up to 45 minutes.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "ci run 12345".to_owned(),
+                for_secs: 45 * 60,
+            }),
+        }]
+    );
+}
+
+#[test]
+fn a_wait_purlis_would_not_hold_is_refused_before_the_app_is_asked() {
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| sent(Kind::Note, "steward 1"));
+
+    for args in [
+        &["dispatch", "note", "--waiting", "ci run", "--until", "7h"][..],
+        &["dispatch", "note", "--waiting", "ci run", "--until", "soon"],
+        &["dispatch", "note", "--waiting", " ", "--until", "45m"],
+        &["dispatch", "note", "--waiting", "ci run", "half way"],
+    ] {
+        let out = purlis_as(&root(&tmp), Some(&app), ASKING, args, "");
+        assert_ne!(out.status.code(), Some(0), "{args:?}");
+        assert_eq!(text(&out.stdout), "", "{args:?}");
+    }
+    assert!(asked.lock().unwrap().is_empty(), "the app was never asked");
+}
+
+#[test]
 fn a_message_purlis_would_not_send_is_refused_before_the_app_is_asked() {
     let tmp = daily();
     let (app, _reading, asked) =
@@ -2471,6 +2533,7 @@ fn a_message_as_another_chat_is_never_heard_by_the_app() {
         What::Note {
             text: "all done".to_owned(),
             ack: None,
+            waiting: None,
         },
         What::Question {
             text: "may I?".to_owned(),

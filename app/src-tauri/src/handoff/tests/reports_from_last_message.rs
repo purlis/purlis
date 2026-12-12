@@ -399,6 +399,91 @@ fn a_task_waiting_on_its_background_command_with_no_output_for_twenty_minutes_is
 }
 
 #[test]
+fn a_task_that_declared_a_wait_is_not_noted_before_its_time_and_after_it_says_what_on_9559() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    let said = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "Waiting on ci run 12345, for up to 45 minutes.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "ci run 12345".to_owned(),
+                for_secs: 45 * 60,
+            }),
+        },
+    );
+    assert!(matches!(said, Answer::Task(_)), "{said:?}");
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    let quiet_words = |held: &Held| {
+        held.tasks()
+            .ledger()
+            .talk
+            .from_person(steward)
+            .iter()
+            .filter(|one| matches!(one, purlis_core::dispatchtalk::PersonSaid::Quiet { .. }))
+            .map(purlis_core::dispatchtalk::person_said)
+            .collect::<Vec<_>>()
+    };
+
+    // Twenty minutes with no output, which a task that declared nothing is noted for: nothing.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(30 * 60));
+    assert_eq!(held.tasks().quiet().note_of(task), None);
+    assert_eq!(quiet_words(&held), Vec::<String>::new());
+
+    // Past its time: noted, in its own words.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(46 * 60));
+    let told = quiet_words(&held);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(&format!(
+            "task 'check prod' (chat {task}) said it was waiting on ci run 12345, and the time \
+             it gave has passed"
+        )),
+        "{}",
+        told[0]
+    );
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
+    assert!(
+        shown.starts_with("This task said it was waiting on ci run 12345"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_wait_a_task_declares_beyond_six_hours_is_refused_and_holds_nothing_9559() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, id, held, _steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    let said = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "Back tomorrow.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "tomorrow".to_owned(),
+                for_secs: 24 * 60 * 60,
+            }),
+        },
+    );
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    assert!(
+        held.tasks()
+            .quiet()
+            .note_of(task)
+            .is_some_and(|shown| shown.starts_with("This task has printed nothing for 2")),
+        "noted as a task that declared nothing"
+    );
+}
+
+#[test]
 fn a_task_waiting_on_a_monitor_or_a_helper_is_not_noted_8623() {
     use std::time::{Duration, Instant};
     for in_flight in [

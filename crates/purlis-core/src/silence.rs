@@ -48,6 +48,90 @@ use std::time::{Duration, Instant};
 /// time of; a chat left waiting for good costs an hour or more of nobody's attention.
 pub const NO_OUTPUT_AFTER: Duration = Duration::from_secs(20 * 60);
 
+/// **The longest wait a task may declare** (#9559): six hours. Longer than any CI run or build
+/// a task waits on, and short enough that a task cannot keep itself out of every note for good.
+pub const MOST_DECLARED_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// The most bytes of what a task says it waits on (#9559).
+pub const MOST_WAITING_BYTES: usize = 200;
+
+/// **What a task said it waits on, and for how long** (#9559): `purlis dispatch note --waiting
+/// "<what>" --until <time>`. Until then no quiet note is made of it; past it, the note says what
+/// it said it was waiting on. A length of time, never a time of day: the app stamps it on its
+/// own clock as it takes the note ([`Watch::declared`]), as it stamps a turn's own work
+/// (`crate::ownwork`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Waiting {
+    /// What it waits on, in its own words, on one line.
+    pub on: String,
+    /// For how many seconds from when the app takes it.
+    pub for_secs: u32,
+}
+
+impl Waiting {
+    /// **`on` and `until` as a task gives them** (`--waiting`, `--until`): `until` is a whole
+    /// number of `s`, `m` or `h`, such as `45m`, at most [`MOST_DECLARED_WAIT`].
+    pub fn given(on: &str, until: &str) -> Result<Self, String> {
+        let Some(span) = crate::clusterpool::idle::after(until.trim()) else {
+            return Err(format!(
+                "`until` takes a whole number of seconds, minutes or hours, such as `45m` or \
+                 `2h`, not `{}`. Nothing was sent.",
+                crate::personas::one_line(until)
+            ));
+        };
+        Self {
+            on: on.to_owned(),
+            for_secs: u32::try_from(span.as_secs()).unwrap_or(u32::MAX),
+        }
+        .sound()
+    }
+
+    /// **It, where it can stand**: words to say, on one line and at most
+    /// [`MOST_WAITING_BYTES`], and a time of at most [`MOST_DECLARED_WAIT`]. What the app checks
+    /// of any declaration a line carries, whatever sent it.
+    pub fn sound(self) -> Result<Self, String> {
+        let on = self.on.split_whitespace().collect::<Vec<_>>().join(" ");
+        if on.is_empty() {
+            return Err(
+                "`waiting` needs words: what this task waits on, such as `ci run \
+                        12345`. Nothing was sent."
+                    .to_owned(),
+            );
+        }
+        if on.len() > MOST_WAITING_BYTES {
+            return Err(format!(
+                "`waiting` says what this task waits on in at most {MOST_WAITING_BYTES} \
+                 bytes. Nothing was sent."
+            ));
+        }
+        if self.for_secs == 0 || u64::from(self.for_secs) > MOST_DECLARED_WAIT.as_secs() {
+            return Err(format!(
+                "`until` is at most {} hours, and more than nothing. Nothing was sent.",
+                MOST_DECLARED_WAIT.as_secs() / 3600
+            ));
+        }
+        Ok(Self {
+            on: crate::shown::one_line(&on, crate::shown::NO_CLIP),
+            for_secs: self.for_secs,
+        })
+    }
+
+    /// How long it holds.
+    pub fn span(&self) -> Duration {
+        Duration::from_secs(u64::from(self.for_secs))
+    }
+
+    /// **It in purlis's words**, as a note that said nothing else says it: `waiting on ci run
+    /// 12345, for up to 45 minutes`.
+    pub fn said(&self) -> String {
+        format!(
+            "waiting on {}, for up to {}",
+            self.on,
+            minutes_said(self.for_secs.div_ceil(60).into())
+        )
+    }
+}
+
 /// **Where a task's turn is**, as a look reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum At {
@@ -75,6 +159,10 @@ pub enum Note {
         minutes: u64,
         program: Option<String>,
     },
+    /// **It said it was waiting on `on`, and the time it gave has passed** (#9559), with
+    /// nothing heard from it for `minutes`: what the note would have said otherwise, in the
+    /// task's own words.
+    WaitedPast { on: String, minutes: u64 },
 }
 
 impl Note {
@@ -105,6 +193,11 @@ impl Note {
                 "task '{name}' (chat {chat}) is running one command for {}",
                 minutes_said(*minutes)
             ),
+            Self::WaitedPast { on, minutes } => format!(
+                "task '{name}' (chat {chat}) said it was waiting on {on}, and the time it gave \
+                 has passed: nothing heard from it for {}. dispatch_tell wakes it",
+                minutes_said(*minutes)
+            ),
         }
     }
 
@@ -116,6 +209,11 @@ impl Note {
             Self::NoOutput { minutes } => format!(
                 "This task has printed nothing for {} while waiting on a background command. The \
                  command may have ended without waking it. Send it a message to wake it.",
+                minutes_said(*minutes)
+            ),
+            Self::WaitedPast { on, minutes } => format!(
+                "This task said it was waiting on {on}, and the time it gave has passed. Nothing \
+                 has been heard from it for {}. Send it a message to wake it.",
                 minutes_said(*minutes)
             ),
             _ => format!(
@@ -153,6 +251,8 @@ struct Heard {
     noted: bool,
     /// This quiet stretch was noted as having no output (#8623).
     no_output: bool,
+    /// What it said it waits on, and until when (#9559): no note is made before then.
+    declared: Option<(String, Instant)>,
 }
 
 /// What purlis has heard of each task of one project, in memory.
@@ -168,6 +268,24 @@ impl Watch {
         heard.last = Some(now);
         heard.noted = false;
         heard.no_output = false;
+        // A wait whose time has passed is over once it is heard from again (#9559).
+        if heard
+            .declared
+            .as_ref()
+            .is_some_and(|(_, until)| *until <= now)
+        {
+            heard.declared = None;
+        }
+    }
+
+    /// **Task `task` said at `now` that it is `waiting`** (#9559): no note is made of it until
+    /// that time has passed, and the note made after says what it waited on. A newer
+    /// declaration stands in for an older one. It counts as being heard from.
+    pub fn declared(&mut self, task: u32, waiting: &Waiting, now: Instant) {
+        self.heard(task, now);
+        if let Some(heard) = self.tasks.get_mut(&task) {
+            heard.declared = Some((waiting.on.clone(), now + waiting.span()));
+        }
     }
 
     /// **A background command of task `task`'s wrote output at `at`** (#8623), as its file's time
@@ -237,6 +355,14 @@ impl Watch {
         if at == At::Other || heard.noted {
             return None;
         }
+        // It said what it waits on, and until when: nothing is noted before then (#9559).
+        if heard
+            .declared
+            .as_ref()
+            .is_some_and(|(_, until)| now < *until)
+        {
+            return None;
+        }
         let note = match &heard.command {
             _ if at == At::OnItsCommands => {
                 let still = now.saturating_duration_since(heard.last?);
@@ -260,6 +386,15 @@ impl Watch {
         }?;
         heard.noted = true;
         heard.no_output = matches!(note, Note::NoOutput { .. });
+        let note = match (&heard.declared, note) {
+            (Some((on, _)), Note::Quiet { minutes } | Note::NoOutput { minutes }) => {
+                Note::WaitedPast {
+                    on: on.clone(),
+                    minutes,
+                }
+            }
+            (_, note) => note,
+        };
         Some(note)
     }
 }
@@ -411,6 +546,158 @@ mod tests {
         // The command writes again after the note: it is no longer noted.
         assert!(watch.output_moved(TASK, start + minutes(19)));
         assert_eq!(watch.no_output_for(TASK, start + minutes(19)), None);
+    }
+
+    fn ci_run(minutes: u32) -> Waiting {
+        Waiting {
+            on: "ci run 12345".to_owned(),
+            for_secs: minutes * 60,
+        }
+    }
+
+    #[test]
+    fn a_declared_wait_holds_the_note_until_its_time_then_says_what_it_waited_on() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.command_began(TASK, None, start);
+        watch.declared(TASK, &ci_run(45), start + minutes(1));
+        watch.turn_ended(TASK, start + minutes(2));
+        let look = |watch: &mut Watch, at: u64, where_: At| {
+            watch.look(TASK, start + minutes(at), where_, QUIET, ONE_COMMAND)
+        };
+        // Past the twenty minutes of no output, and past the quiet limit, but before its time.
+        assert_eq!(look(&mut watch, 30, At::OnItsCommands), None);
+        assert_eq!(look(&mut watch, 45, At::Running), None);
+        // Its time passed: the note says what it said it waited on.
+        assert_eq!(
+            look(&mut watch, 47, At::OnItsCommands),
+            Some(Note::WaitedPast {
+                on: "ci run 12345".to_owned(),
+                minutes: 45
+            })
+        );
+        assert_eq!(watch.no_output_for(TASK, start + minutes(50)), Some(48));
+        // Once a stretch.
+        assert_eq!(look(&mut watch, 60, At::OnItsCommands), None);
+        // Heard from again: the wait is over, and the next stretch is noted as any is.
+        watch.turn_ended(TASK, start + minutes(61));
+        assert_eq!(
+            look(&mut watch, 82, At::OnItsCommands),
+            Some(Note::NoOutput { minutes: 21 })
+        );
+    }
+
+    #[test]
+    fn a_declared_wait_whose_time_has_passed_holds_nothing() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.declared(TASK, &ci_run(5), start);
+        watch.turn_ended(TASK, start);
+        assert_eq!(
+            watch.look(
+                TASK,
+                start + minutes(20),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND
+            ),
+            Some(Note::WaitedPast {
+                on: "ci run 12345".to_owned(),
+                minutes: 20
+            })
+        );
+    }
+
+    #[test]
+    fn a_declared_wait_still_running_holds_a_long_command_too() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.declared(TASK, &ci_run(60), start);
+        watch.command_began(TASK, Some("gh".to_owned()), start + minutes(1));
+        let look = |watch: &mut Watch, at: u64| {
+            watch.look(TASK, start + minutes(at), At::Running, QUIET, ONE_COMMAND)
+        };
+        assert_eq!(look(&mut watch, 40), None);
+        // Past its time, a long command is said as one: the task is heard at work.
+        assert_eq!(
+            look(&mut watch, 61),
+            Some(Note::OneCommand {
+                minutes: 60,
+                program: Some("gh".to_owned())
+            })
+        );
+    }
+
+    #[test]
+    fn a_task_that_declared_nothing_is_noted_as_before() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.turn_ended(TASK, start);
+        assert_eq!(
+            watch.look(
+                TASK,
+                start + minutes(20),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND
+            ),
+            Some(Note::NoOutput { minutes: 20 })
+        );
+        let mut watch = Watch::default();
+        watch.heard(TASK, start);
+        assert_eq!(
+            watch.look(TASK, start + minutes(15), At::Running, QUIET, ONE_COMMAND),
+            Some(Note::Quiet { minutes: 15 })
+        );
+    }
+
+    #[test]
+    fn a_wait_is_given_as_a_whole_number_of_seconds_minutes_or_hours_within_six_hours() {
+        assert_eq!(Waiting::given("ci run 12345", "45m"), Ok(ci_run(45)));
+        assert_eq!(
+            Waiting::given("  the load gate\nbefore a build ", "2h"),
+            Ok(Waiting {
+                on: "the load gate before a build".to_owned(),
+                for_secs: 7200
+            })
+        );
+        assert_eq!(Waiting::given("x", "90s").map(|w| w.for_secs), Ok(90));
+        for refused in ["45", "soon", "0m", "7h", "-5m", ""] {
+            let said = Waiting::given("ci run", refused).expect_err(refused);
+            assert!(said.ends_with("Nothing was sent."), "{said}");
+        }
+        assert!(Waiting::given("   ", "45m").is_err());
+        assert!(Waiting::given(&"x".repeat(MOST_WAITING_BYTES + 1), "45m").is_err());
+        assert_eq!(
+            ci_run(45).said(),
+            "waiting on ci run 12345, for up to 45 minutes"
+        );
+        assert_eq!(
+            Waiting {
+                on: "a build".to_owned(),
+                for_secs: 30
+            }
+            .said(),
+            "waiting on a build, for up to 1 minute"
+        );
+    }
+
+    #[test]
+    fn a_wait_past_its_time_is_said_in_the_task_s_words() {
+        let note = Note::WaitedPast {
+            on: "ci run 12345".to_owned(),
+            minutes: 47,
+        };
+        assert_eq!(
+            note.said("check prod", 9),
+            "task 'check prod' (chat 9) said it was waiting on ci run 12345, and the time it \
+             gave has passed: nothing heard from it for 47 minutes. dispatch_tell wakes it"
+        );
+        assert_eq!(
+            note.in_window("check prod", 9),
+            "This task said it was waiting on ci run 12345, and the time it gave has passed. \
+             Nothing has been heard from it for 47 minutes. Send it a message to wake it."
+        );
     }
 
     #[test]
