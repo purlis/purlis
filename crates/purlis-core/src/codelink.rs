@@ -1129,10 +1129,12 @@ pub fn check_out_fresh(
             "`{branch}` is not a branch to check out"
         )));
     }
+    let _alone = one_check_out_at_a_time(repo)?;
     let checked_out = run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if checked_out.ok() {
         return Ok(());
     }
+    clear_what_a_killed_git_left(repo)?;
     let attr = no_attributes(repo)?;
     let quiet = ["-c", "core.attributesFile=/dev/null", attr.as_str()];
     let commit = format!("{branch}^{{commit}}");
@@ -1145,6 +1147,15 @@ pub fn check_out_fresh(
     #[cfg(any(test, feature = "test-support"))]
     dies_here_in_a_test(repo, DiesAt::BeforeRestore)?;
     if let Some(uncommitted) = uncommitted {
+        // The index first names every file of the branch and of the snapshot, in one write, so
+        // each file the restore writes is one the index tracks: a take that dies from here on
+        // leaves none that the next take's `read-tree --reset -u` would not remove (#9350).
+        let mut args: Vec<&str> = quiet.to_vec();
+        args.extend(["read-tree", commit.as_str(), uncommitted]);
+        let ran = run(repo, &args)?;
+        if !ran.ok() {
+            return Err(git_failed("put the uncommitted work back", &ran));
+        }
         let source = format!("--source={uncommitted}");
         let mut args: Vec<&str> = quiet.to_vec();
         args.extend(["restore", source.as_str(), "--worktree", "--", ":/"]);
@@ -1152,15 +1163,70 @@ pub fn check_out_fresh(
         if !ran.ok() {
             return Err(git_failed("put the uncommitted work back", &ran));
         }
+        #[cfg(any(test, feature = "test-support"))]
+        dies_here_in_a_test(repo, DiesAt::AfterRestore)?;
+        // The index back to the branch alone, so the snapshot's work is uncommitted again and
+        // its new files untracked.
+        let mut args: Vec<&str> = quiet.to_vec();
+        args.extend(["read-tree", commit.as_str()]);
+        let ran = run(repo, &args)?;
+        if !ran.ok() {
+            return Err(git_failed("put the uncommitted work back", &ran));
+        }
     }
-    #[cfg(any(test, feature = "test-support"))]
-    dies_here_in_a_test(repo, DiesAt::AfterRestore)?;
     // HEAD is born last (#9350): a take that dies before this leaves it unborn, so the next take
     // checks the tree out again and puts the uncommitted work back.
     let ran = run(repo, &["symbolic-ref", "HEAD", branch])?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
     }
+    Ok(())
+}
+
+/// **No two check-outs into `repo` at once, in this process or another** (#9350): an `flock` on
+/// its `.git`, which the kernel lets go of when the process holding it dies, so a take killed
+/// with its runner never keeps the next one out. It is what makes [`clear_what_a_killed_git_left`]
+/// safe. No file is made for it.
+#[cfg(unix)]
+fn one_check_out_at_a_time(repo: &Path) -> Result<crate::filelock::Held, Refused> {
+    let git = std::fs::File::open(repo.join(".git"))
+        .map_err(|why| Refused::Git(format!("the repository could not be opened: {why}")))?;
+    git.lock()
+        .map_err(|why| Refused::Git(format!("the repository could not be locked: {why}")))?;
+    Ok(crate::filelock::Held::locked(git))
+}
+
+/// Off unix no lock is taken: a runner's takes run on unix alone (`Moves::on_this_runner` is
+/// unix's), and without the lock [`clear_what_a_killed_git_left`] clears nothing.
+#[cfg(not(unix))]
+fn one_check_out_at_a_time(_repo: &Path) -> Result<(), Refused> {
+    Ok(())
+}
+
+/// **The lock files a git killed outright leaves in `repo`** (#9350): `index.lock` and
+/// `HEAD.lock`, which would refuse every later check-out. Called only with
+/// [`one_check_out_at_a_time`] held and HEAD unborn: no other take is checking out there, and
+/// no check-out has finished, so no chat has started there; a lock file then is a dead git's.
+#[cfg(unix)]
+fn clear_what_a_killed_git_left(repo: &Path) -> Result<(), Refused> {
+    for name in ["index.lock", "HEAD.lock"] {
+        match std::fs::remove_file(repo.join(".git").join(name)) {
+            Ok(()) => tracing::info!("purlis: a check-out cleared {name}, left by a git killed"),
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+            Err(why) => {
+                return Err(Refused::Git(format!(
+                    "{name} left by an earlier take could not be cleared: {why}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Off unix nothing is cleared, since no lock says no other take is at work: a lock file left
+/// there refuses the check-out with git's own words, until it is removed.
+#[cfg(not(unix))]
+fn clear_what_a_killed_git_left(_repo: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
