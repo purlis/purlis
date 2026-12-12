@@ -867,6 +867,7 @@ fn not_taken(why: NotTaken) -> Refusal {
     Refusal {
         code: code.into(),
         why,
+        data: None,
     }
 }
 

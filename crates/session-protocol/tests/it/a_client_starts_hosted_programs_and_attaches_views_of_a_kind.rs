@@ -58,6 +58,7 @@ impl Host for OneProgram {
         let failed = |e: link::LinkError| Refusal {
             code: "view".into(),
             why: e.to_string(),
+            data: None,
         };
         match command {
             Command::StartProgram(_) => Ok(Answer::ProgramStarted {
@@ -96,6 +97,7 @@ impl Host for OneProgram {
             _ => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
                 why: "no such program".into(),
+                data: None,
             }),
         }
     }

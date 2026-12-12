@@ -805,6 +805,7 @@ impl purlis_host::Channel for HookChannel {
             return Err(session::Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "this host records no turns of its chats, so it has none to undo".into(),
+                data: None,
             });
         };
         turns.undo(&self.board.board(), turn)

@@ -204,6 +204,7 @@ fn refusal_of(
         .unwrap_or_else(|| purlis_session_protocol::session::Refusal {
             code: String::new(),
             why: why.to_string(),
+            data: None,
         })
 }
 
@@ -3102,6 +3103,7 @@ impl HostLink {
             Err(purlis_session_protocol::session::Refusal {
                 code: String::new(),
                 why: NOT_IN_TIME.to_owned(),
+                data: None,
             })
         })
     }
@@ -3127,6 +3129,7 @@ impl HostLink {
                 Some(Err(purlis_session_protocol::session::Refusal {
                     code: String::new(),
                     why: "the session host's link ended".to_owned(),
+                    data: None,
                 }))
             }
         }
@@ -3270,6 +3273,7 @@ impl HostLink {
                     return Err(session::Refusal {
                         code: String::new(),
                         why: "the session host's link ended".to_owned(),
+                        data: None,
                     });
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
@@ -3280,6 +3284,7 @@ impl HostLink {
                         return Err(session::Refusal {
                             code: CANCELLED.to_owned(),
                             why: START_CANCELLED.to_owned(),
+                            data: None,
                         });
                     }
                 }
@@ -3299,6 +3304,7 @@ impl HostLink {
                                 "the runner did not answer in time: {}",
                                 self.limit_said(hit)
                             ),
+                            data: None,
                         });
                     }
                 }
@@ -3309,6 +3315,7 @@ impl HostLink {
             why.refusal().cloned().unwrap_or_else(|| session::Refusal {
                 code: String::new(),
                 why: why.to_string(),
+                data: None,
             })
         });
         // A Cancel the host answers with its own refusal is a cancel, not a refused start.
@@ -3620,12 +3627,13 @@ impl HostLink {
 
     /// **The commits the host holds of `repo` in `project`** (1.100, #7866), by the branches and
     /// snapshots a take there answers: none where it holds no such repository yet, and `None`
-    /// from a host before 1.100, which cannot say.
+    /// from a host before 1.100, which cannot say. With what it can do with code (1.109, #9345):
+    /// none from a host or relay before 1.109.
     pub(crate) fn heads_held(
         &self,
         project: &str,
         repo: &str,
-    ) -> Result<Option<Vec<session::CodeRef>>, String> {
+    ) -> Result<Option<session::HeadsHeld>, String> {
         if self.version() < session::KNOWS_HEADS_HELD {
             return Ok(None);
         }
@@ -3633,7 +3641,7 @@ impl HostLink {
             project: project.to_owned(),
             repo: repo.to_owned(),
         })? {
-            Answer::Code { heads } => Ok(Some(heads)),
+            Answer::Code { heads, abilities } => Ok(Some(session::HeadsHeld { heads, abilities })),
             _ => Err("the runner did not say which commits it holds".to_owned()),
         }
     }
@@ -6661,6 +6669,9 @@ const NOTHING_STARTED: &[&str] = &[
     session::STOPPED,
     session::KEY_CHANGED,
     session::PROFILE_CHANGED,
+    // A relay's link to the runner that is down or stopped (1.109, #9345): nothing was sent on.
+    session::NOT_LINKED,
+    session::LINK_STOPPED,
 ];
 
 /// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).

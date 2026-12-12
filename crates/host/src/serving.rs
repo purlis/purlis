@@ -364,6 +364,7 @@ impl PairedLink {
             Err(why) => Err(session::Refusal {
                 code: session::NOT_STARTED.into(),
                 why,
+                data: None,
             }),
         }
     }
@@ -392,6 +393,7 @@ impl PairedLink {
                 Err(session::Refusal {
                     code: session::NOT_STARTED.into(),
                     why,
+                    data: None,
                 })
             }
         }
@@ -409,6 +411,7 @@ impl PairedLink {
             let refused = |why| session::Refusal {
                 code: session::NOT_STARTED.into(),
                 why,
+                data: None,
             };
             if profile.settings.is_some() {
                 return Err(refused(
@@ -425,6 +428,7 @@ impl PairedLink {
             .map_err(|why| session::Refusal {
                 code: session::NOT_STARTED.into(),
                 why,
+                data: None,
             })
     }
 
@@ -445,6 +449,7 @@ impl PairedLink {
         .map_err(|why| session::Refusal {
             code: session::NOT_STARTED.into(),
             why,
+            data: None,
         })
     }
 
@@ -458,6 +463,7 @@ impl PairedLink {
         let refused = |why: String| session::Refusal {
             code: session::NOT_STARTED.into(),
             why,
+            data: None,
         };
         let (deleting, desktop, asked) = (
             Arc::clone(&self.deleting_own_folders),
@@ -484,6 +490,7 @@ impl PairedLink {
             .map_err(|why| session::Refusal {
                 code: session::NOT_STARTED.into(),
                 why,
+                data: None,
             })
     }
 
@@ -502,6 +509,7 @@ impl PairedLink {
             .map_err(|why| session::Refusal {
                 code: session::NOT_STARTED.into(),
                 why,
+                data: None,
             })
     }
 
@@ -517,6 +525,7 @@ impl PairedLink {
         let changed = |why: String| session::Refusal {
             code: session::PROFILE_CHANGED.into(),
             why,
+            data: None,
         };
         let (Some(profile), Some(named)) = (start.profile.clone(), start.profile_held.clone())
         else {
@@ -551,6 +560,7 @@ impl PairedLink {
             .map_err(|why| session::Refusal {
                 code: session::NOT_STARTED.into(),
                 why,
+                data: None,
             })
     }
 }

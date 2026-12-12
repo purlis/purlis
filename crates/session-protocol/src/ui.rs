@@ -2152,6 +2152,7 @@ impl Waiting {
                         crate::session::Refusal {
                             code: crate::session::NOT_ALLOWED.into(),
                             why,
+                            data: None,
                         },
                     )));
                 }

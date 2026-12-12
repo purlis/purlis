@@ -427,18 +427,22 @@ fn not_acted(not: crate::browsers::NotActed) -> Refusal {
         crate::browsers::NotActed::Ended => Refusal {
             code: session::BROWSER_ENDED.into(),
             why: crate::browsers::AN_ENDED_BROWSER.into(),
+            data: None,
         },
         crate::browsers::NotActed::Refused(why) => Refusal {
             code: session::BROWSER_REFUSED.into(),
             why,
+            data: None,
         },
         crate::browsers::NotActed::NoFormOnCleanLoad(why) => Refusal {
             code: session::NO_LOGIN_FORM_ON_CLEAN_LOAD.into(),
             why,
+            data: None,
         },
         crate::browsers::NotActed::LoginNotRun(why) => Refusal {
             code: session::LOGIN_NOT_RUN.into(),
             why,
+            data: None,
         },
     }
 }
@@ -448,6 +452,7 @@ fn not_a_browser() -> Refusal {
     Refusal {
         code: session::MALFORMED.into(),
         why: "this program is not a browser".into(),
+        data: None,
     }
 }
 
@@ -681,6 +686,9 @@ struct Inner {
     /// The most bytes one bundle may be here: [`purlis_session_protocol::code::MOST_BUNDLE_BYTES`]
     /// unless a test holds it lower.
     most_bundle: OnceLock<u64>,
+    /// How many bytes are free where a send of code is kept (#9345): the file system's own
+    /// count unless a test says.
+    free_space: OnceLock<crate::code::FreeSpace>,
     /// Which runner it relays to drains (#2865): the binary's, or nothing.
     drains: OnceLock<crate::routing::DrainsTo>,
     /// What asks for a suspended runner it relays to to run again, as a chat starts there (#3980).
@@ -988,6 +996,7 @@ fn held_at(state: &State, project: &str, link: u64) -> Result<HeldAt, Refusal> {
                 "project {project} is held at more than one place on this host, and this link \
                  holds it at none of them"
             ),
+            data: None,
         }),
     }
 }
@@ -1326,6 +1335,7 @@ impl Hosting {
                 code: OnceLock::new(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
+                free_space: OnceLock::new(),
                 drains: OnceLock::new(),
                 runs_again: OnceLock::new(),
                 link_down_wait: OnceLock::new(),
@@ -1697,6 +1707,21 @@ impl Hosting {
             .unwrap_or(purlis_session_protocol::code::MOST_BUNDLE_BYTES)
     }
 
+    /// **How many bytes are free at a folder, by `free`** (#9345): a test's, which cannot fill
+    /// a disk. Set once; a second is let go of.
+    pub fn measuring_free_space_with(self, free: crate::code::FreeSpace) -> Hosting {
+        let _ = self.inner.free_space.set(free);
+        self
+    }
+
+    /// How many bytes are free at `folder`, where that can be read.
+    pub(crate) fn free_at(&self, folder: &Path) -> Option<u64> {
+        match self.inner.free_space.get() {
+            Some(free) => free(folder),
+            None => crate::code::free_at(folder),
+        }
+    }
+
     /// A host that holds every bundle to `most` bytes: a test's, which cannot send a gibibyte.
     #[cfg(test)]
     pub(crate) fn holding_bundles_to(self, most: u64) -> Hosting {
@@ -1727,6 +1752,7 @@ impl Hosting {
                     "this session host keeps no projects of its own, so project {project} is \
                      held only at a place the hold names"
                 ),
+                data: None,
             });
         };
         if !a_ulid(project) {
@@ -1735,6 +1761,7 @@ impl Hosting {
                 why: format!(
                     "`{project}` is not a project's id, so no folder was made or held for it"
                 ),
+                data: None,
             });
         }
         let place = folder.join(project);
@@ -1746,6 +1773,7 @@ impl Hosting {
                     "the folder for project {project} is a link or a file, so it is not held \
                      and no code is moved there"
                 ),
+                data: None,
             });
         }
         Ok(place)
@@ -1764,6 +1792,7 @@ impl Hosting {
                     "project {project} is held at a place the hold named, not where this host \
                      keeps it, so no code is moved there"
                 ),
+                data: None,
             });
         }
         Ok(at.path)
@@ -1930,6 +1959,7 @@ impl Hosting {
             why: "no purlis window has this project open, and a grade runs in the window: open \
                   the project in purlis, then run this again"
                 .to_owned(),
+            data: None,
         };
         let path = std::fs::canonicalize(&project_path).map_err(|_| not_open())?;
         let starts = matches!(ask, session::GradeAsk::Start { .. });
@@ -1982,6 +2012,7 @@ impl Hosting {
                 Err(Refusal {
                     code: session::NOT_STARTED.into(),
                     why: "the purlis window did not answer, so nothing was started".to_owned(),
+                    data: None,
                 })
             }
         }
@@ -2044,6 +2075,7 @@ impl Hosting {
         Err(Refusal {
             code: session::NO_SUCH_PROJECT.into(),
             why: "nobody follows this grade any more".to_owned(),
+            data: None,
         })
     }
 
@@ -2190,6 +2222,7 @@ impl Hosting {
             std::fs::create_dir_all(&kept).map_err(|why| Refusal {
                 code: session::NOT_STARTED.into(),
                 why: format!("the folder for project {project} could not be made: {why}"),
+                data: None,
             })?;
             kept
         } else {
@@ -2205,6 +2238,7 @@ impl Hosting {
                         "{} is not a folder on this machine, so project {project} is not held",
                         given.display()
                     ),
+                    data: None,
                 });
             }
         };
@@ -2224,6 +2258,7 @@ impl Hosting {
                     elsewhere.path.display(),
                     at.path.display()
                 ),
+                data: None,
             });
         }
         if !state.projects.contains_key(&at) {
@@ -2363,6 +2398,7 @@ impl Hosting {
             return Err(Refusal {
                 code: session::STOPPED.into(),
                 why: self.inner.switch.refusal(),
+                data: None,
             });
         }
         Ok(())
@@ -2432,6 +2468,7 @@ impl Hosting {
                     return Err(Refusal {
                         code: session::MALFORMED.into(),
                         why: format!("this host already holds a program {id}"),
+                        data: None,
                     });
                 }
                 Some(id) => id.clone(),
@@ -2453,6 +2490,7 @@ impl Hosting {
                     why: "a start names what the window allowed the chat alone only beside the \
                           confinement the host composes for it"
                         .into(),
+                    data: None,
                 });
             }
             if let Some(named) = &start.confinement {
@@ -2461,6 +2499,7 @@ impl Hosting {
                         code: session::MALFORMED.into(),
                         why: "a start with its own launch names its confinement in the launch"
                             .into(),
+                        data: None,
                     });
                 }
                 if state.confinements.contains_key(named) {
@@ -2875,6 +2914,7 @@ impl Hosting {
             Some(given) => given.checked().map_err(|why| Refusal {
                 code: session::MALFORMED.into(),
                 why,
+                data: None,
             })?,
         };
         // Read before the lock: it may read this machine's store.
@@ -2888,12 +2928,14 @@ impl Hosting {
                     return Err(Refusal {
                         code: session::MALFORMED.into(),
                         why: format!("this host already holds a program {id}"),
+                        data: None,
                     });
                 }
                 Some(id) if !a_plain_name(id) => {
                     return Err(Refusal {
                         code: session::MALFORMED.into(),
                         why: "a program's id is letters, digits, `-` and `_`".into(),
+                        data: None,
                     });
                 }
                 Some(id) => id.clone(),
@@ -3062,6 +3104,7 @@ impl Hosting {
             in_its_project(Path::new(folder), &project).map_err(|why| Refusal {
                 code: session::MALFORMED.into(),
                 why,
+                data: None,
             })?;
         }
         tokio::task::spawn_blocking(move || {
@@ -3167,6 +3210,7 @@ impl Hosting {
                         .ok_or_else(|| Refusal {
                             code: session::MALFORMED.into(),
                             why: format!("program {program} has no view of that kind"),
+                            data: None,
                         })?,
                     None,
                 ),
@@ -3180,6 +3224,7 @@ impl Hosting {
         let view = peer.views().open(source).await.map_err(|why| Refusal {
             code: session::NOT_STARTED.into(),
             why: format!("the view could not be opened: {why}"),
+            data: None,
         })?;
         Ok(Answer::Attached(Attached {
             view: view.0,
@@ -3237,6 +3282,7 @@ impl Hosting {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "who is open is answered only to a window, and this link named none".into(),
+                data: None,
             });
         }
         let mut chats: Vec<session::OpenChat> = state
@@ -3259,6 +3305,7 @@ impl Hosting {
                              protocol cannot name: who is open is not answered",
                             hosted.number
                         ),
+                        data: None,
                     })?),
                     None => None,
                 };
@@ -3376,6 +3423,7 @@ impl Hosting {
                 return Err(Refusal {
                     code: session::MALFORMED.into(),
                     why: format!("this link is window {named}'s, so it is not window {window}'s"),
+                    data: None,
                 });
             }
             Some(_) => {}
@@ -3576,6 +3624,7 @@ impl Hosting {
             .map_err(|why| Refusal {
                 code: session::NOT_STARTED.into(),
                 why: format!("the undo did not finish: {why}"),
+                data: None,
             })?
     }
 
@@ -3609,6 +3658,7 @@ impl Hosting {
         .map_err(|why| Refusal {
             code: session::NOT_STARTED.into(),
             why: format!("the read did not finish: {why}"),
+            data: None,
         })??;
         Ok(Answer::File(Box::new(said_to(read, peer.version()))))
     }
@@ -4482,6 +4532,7 @@ impl Hosting {
             .ok_or_else(|| Refusal {
                 code: session::NO_SUCH_PROJECT.into(),
                 why: format!("this session host does not save project {project}"),
+                data: None,
             })?;
         saving.poke(Poke::Fetch);
         Ok(Answer::Done)
@@ -4605,6 +4656,7 @@ impl session::Host for Hosting {
                     return Err(Refusal {
                         code: session::MALFORMED.into(),
                         why: purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE.into(),
+                        data: None,
                     });
                 }
                 if let Some(projects) = self.projects_kept_in() {
@@ -4695,6 +4747,7 @@ impl session::Host for Hosting {
                 Some(channel) => channel.board().map(Answer::Board).map_err(|why| Refusal {
                     code: session::TOO_LARGE.into(),
                     why,
+                    data: None,
                 }),
                 None => Ok(Answer::Board(serde_json::Value::Null)),
             },
@@ -4745,6 +4798,7 @@ impl session::Host for Hosting {
                 let switch = self.inner.switch.rearm().map_err(|why| Refusal {
                     code: session::STOPPED.into(),
                     why,
+                    data: None,
                 })?;
                 Ok(Answer::KillSwitch(self.rearmed_runners(switch).await))
             }
@@ -4843,6 +4897,7 @@ impl session::Host for Hosting {
             Command::Answer { chat, .. } => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
                 why: format!("program {chat} has no ask this host holds"),
+                data: None,
             }),
             // `serve` keeps these: 1.0's words come as the hosted-program ones, and the
             // subscription is the link's.
@@ -4853,6 +4908,7 @@ impl session::Host for Hosting {
                 why: "this host is paired with no desktop over this link, so there is nothing to \
                       unpair"
                     .into(),
+                data: None,
             }),
             // A runner's host keeps its desktop's profile on its link from that desktop
             // (`serving`) before this host hears of it (1.43, #2049).
@@ -4865,6 +4921,7 @@ impl session::Host for Hosting {
                 why: "this host is paired with no desktop over this link, so it keeps no \
                       desktop's profile"
                     .into(),
+                data: None,
             }),
             // Nor does it wait on a login for one (1.59, #4044).
             Command::SignInRedirect { .. } => Err(Refusal {
@@ -4872,6 +4929,7 @@ impl session::Host for Hosting {
                 why: "this host is paired with no desktop over this link, so it carries no \
                       sign-in's redirect"
                     .into(),
+                data: None,
             }),
             // Nor runs a sign-in for one (1.79).
             Command::StartSignIn(_)
@@ -4882,12 +4940,14 @@ impl session::Host for Hosting {
                 why: "this host is paired with no desktop over this link, so it runs no sign-in \
                       for one"
                     .into(),
+                data: None,
             }),
             // The desktop's host relays a window's link to a runner before this host hears of
             // the link (`serving`, 1.33, #2679): a host that hears it relays to no runner.
             Command::RelayTo { .. } => Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "this host relays to no runner, so the link was not relayed".into(),
+                data: None,
             }),
             Command::Start(_)
             | Command::Attach { .. }
@@ -4896,6 +4956,7 @@ impl session::Host for Hosting {
             | Command::Unsubscribe => Err(Refusal {
                 code: session::MALFORMED.into(),
                 why: "a command the link carries out itself".into(),
+                data: None,
             }),
         }
     }
@@ -5023,6 +5084,7 @@ fn a_note_that_fits(note: Option<&session::ProgramNote>) -> Result<(), Refusal> 
                 session::ProgramNote::MOST,
                 note.bytes()
             ),
+            data: None,
         }),
         _ => Ok(()),
     }
@@ -5045,6 +5107,7 @@ fn no_such_program(program: &str) -> Refusal {
     Refusal {
         code: session::NO_SUCH_CHAT.into(),
         why: format!("this session host holds no program {program}"),
+        data: None,
     }
 }
 
@@ -5060,6 +5123,7 @@ fn no_such_project(project: &str) -> Refusal {
     Refusal {
         code: session::NO_SUCH_PROJECT.into(),
         why: format!("this session host does not hold project {project}"),
+        data: None,
     }
 }
 
@@ -5069,6 +5133,7 @@ fn no_number_left(project: &str) -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: format!("project {project} has no chat number left to deal"),
+        data: None,
     }
 }
 
@@ -5076,6 +5141,7 @@ fn no_such_confinement(id: &str) -> Refusal {
     Refusal {
         code: session::NO_SUCH_CHAT.into(),
         why: format!("this session host holds no confinement {id}"),
+        data: None,
     }
 }
 
@@ -5085,6 +5151,7 @@ fn not_fitting(why: String) -> Refusal {
     Refusal {
         code: session::NOT_ALLOWED.into(),
         why,
+        data: None,
     }
 }
 
@@ -5092,6 +5159,7 @@ fn already_confined(id: &str) -> Refusal {
     Refusal {
         code: session::MALFORMED.into(),
         why: format!("this session host already holds a confinement {id}"),
+        data: None,
     }
 }
 
@@ -5099,6 +5167,7 @@ fn not_recorded(why: String) -> Refusal {
     Refusal {
         code: session::NOT_RECORDED.into(),
         why,
+        data: None,
     }
 }
 
@@ -5129,6 +5198,7 @@ impl PlaceInTheBudget {
                          Browsers",
                         if most == 1 { "browser" } else { "browsers" }
                     ),
+                    data: None,
                 });
             }
         }
@@ -5191,6 +5261,7 @@ fn browser_not_started(why: crate::browsers::NotStarted) -> Refusal {
         crate::browsers::NotStarted::NoEngineSandbox(why) => Refusal {
             code: session::NO_ENGINE_SANDBOX.into(),
             why,
+            data: None,
         },
         crate::browsers::NotStarted::Failed(why) => not_started(why),
     }
@@ -5200,6 +5271,7 @@ fn not_started(why: String) -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why,
+        data: None,
     }
 }
 
@@ -5454,6 +5526,7 @@ pub(crate) fn records_no_turns() -> Refusal {
     Refusal {
         code: session::NOT_ALLOWED.into(),
         why: "this host records no turns of its chats, so it has none to undo".into(),
+        data: None,
     }
 }
 
