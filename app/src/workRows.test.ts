@@ -191,3 +191,46 @@ describe("the detail pane's change (W12, #738)", () => {
     expect(editable(MAY_TRIAGE)).toBe(true);
   });
 });
+
+describe("A linked chat's live state on GitLab, in GitLab's words (W17a, #740)", () => {
+  it("says a chat on GitLab is running", () => {
+    expect(chatStatesSaid(workChat(1, { running: true }), "gitlab")).toEqual([
+      { state: "running", said: "Running" },
+    ]);
+  });
+
+  it("says a chat on GitLab needs you", () => {
+    expect(chatStatesSaid(workChat(1, { needs_you: true }), "gitlab")).toEqual([
+      { state: "needs-you", said: "Needs you" },
+    ]);
+  });
+
+  it("names its merge request by its iid, never a pull request", () => {
+    expect(chatStatesSaid(workChat(1, { request: 11 }), "gitlab")).toEqual([
+      { state: "request", said: "MR !11 open" },
+    ]);
+  });
+
+  it("says its pipeline failed, never that CI is failing", () => {
+    expect(chatStatesSaid(workChat(1, { request: 11, ci_red: true }), "gitlab")).toEqual([
+      { state: "request", said: "MR !11 open" },
+      { state: "ci-red", said: "Pipeline failed" },
+    ]);
+  });
+
+  it("says a failed pipeline on a branch with no merge request open", () => {
+    expect(chatStatesSaid(workChat(1, { ci_red: true }), "gitlab")).toEqual([
+      { state: "ci-red", said: "Pipeline failed" },
+    ]);
+  });
+
+  it("says every state, needs you first", () => {
+    const all = workChat(1, { running: true, needs_you: true, request: 11, ci_red: true });
+    expect(chatStatesSaid(all, "gitlab").map(({ said }) => said)).toEqual([
+      "Needs you",
+      "Running",
+      "MR !11 open",
+      "Pipeline failed",
+    ]);
+  });
+});
