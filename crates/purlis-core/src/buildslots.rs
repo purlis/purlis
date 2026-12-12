@@ -1,0 +1,558 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Build slots: one machine-wide limit on chats' heavy builds** (#9561,
+//! `docs/design/build-slots.md`). This is the pool and the host's line (the design's part 1);
+//! the shim that asks for a slot is a later part.
+//!
+//! - **The pool** ([`Pool`]) is a value in the session host's memory, shared by every project
+//!   the host holds, never written to disk. It has [`Shape::slots`] slots of [`Shape::width`]
+//!   cores each, from the core count.
+//! - **A lease is a connection** ([`Slots`]): a chat's `build_slot` line on its own hook socket,
+//!   admitted by its token as every hook line is, hands the connection here. The host keeps it
+//!   open, tells it its place and then its grant, and one thread polls every held and waiting
+//!   connection. When the connection ends, as the kernel ends it when the asker exits or is
+//!   killed, what it held is freed. A slot cannot leak.
+//! - **Who goes next:** one slot per chat; the chat that has waited longest first, its age
+//!   running from its first unmet request and kept across a re-ask within
+//!   [`KEEPS_ITS_PLACE_FOR`]; a chat that has waited [`WAITS_AT_MOST`] is told to build at once,
+//!   [`NARROW`] wide.
+//! - **Fails open, never wide** ([`Next::of`]): whatever the host answers, or fails to, the
+//!   asker builds, and always under a width no greater than a slot's.
+//! - **Counts only:** what a chat is told names no other chat.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+mod held;
+#[cfg(unix)]
+pub use held::Slots;
+
+/// How wide a build runs that waited too long or was refused a place: 2, or a slot's width
+/// where that is narrower.
+pub const NARROW: usize = 2;
+
+/// How long a chat waits for a slot before it builds at once, [`NARROW`] wide.
+pub const WAITS_AT_MOST: Duration = Duration::from_secs(20 * 60);
+
+/// How long a chat with nothing waiting keeps its age: a command cut off at its timeout that
+/// asks again within this keeps its place.
+pub const KEEPS_ITS_PLACE_FOR: Duration = Duration::from_secs(2 * 60);
+
+/// How many connections one chat may have waiting, or building past its wait, at once.
+pub const MOST_WAITING_FOR_A_CHAT: usize = 8;
+
+/// How many connections the pool holds waiting, or building past their wait, at once.
+pub const MOST_WAITING: usize = 256;
+
+/// The longest `build_slot` line read.
+pub const A_LINE_IS_AT_MOST: usize = 512;
+
+/// What a chat is told where it has too many waiting already, or the machine has.
+pub const TOO_MANY_WAITING: &str = "too many builds are waiting for a slot";
+
+/// What a chat is told where its line was longer than [`A_LINE_IS_AT_MOST`], or it wrote past
+/// its line before it was answered.
+pub const NOT_ONE_LINE: &str = "a build slot line is sent alone, and its answers waited for";
+
+/// What a chat is told where nothing here keeps build slots.
+pub const NOTHING_POOLS: &str = "this app keeps no build slots";
+
+/// **How many slots, and how wide**: `slots = max(1, cores / 4)`, `width = cores / slots`,
+/// which gives 3 slots of 4 on 12 cores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub slots: usize,
+    pub width: usize,
+}
+
+impl Shape {
+    /// The shape for a machine of `cores` cores (at least 1).
+    pub fn of(cores: usize) -> Shape {
+        let cores = cores.max(1);
+        let slots = (cores / 4).max(1);
+        Shape {
+            slots,
+            width: cores / slots,
+        }
+    }
+
+    /// The shape for this machine, from `std::thread::available_parallelism`.
+    pub fn of_this_machine() -> Shape {
+        Shape::of(std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+    }
+
+    /// How wide a build runs past its wait: [`NARROW`], or the slot's width where narrower.
+    pub fn narrow(self) -> usize {
+        NARROW.min(self.width).max(1)
+    }
+}
+
+/// **Whose a lease is**: chat `chat` of the project whose hook channel is numbered `house` in
+/// this host. Chat numbers are a project's own, so the number alone names no chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Owner {
+    pub house: u64,
+    pub chat: u32,
+}
+
+/// The `build_slot` line: chat `chat` asks for a build slot for a build it labels `build_slot`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Ask {
+    pub chat: u32,
+    pub build_slot: String,
+}
+
+/// **What a build is called**: one of a closed set, so nothing a chat wrote is ever shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    Cargo(&'static str),
+    /// Anything else.
+    ABuild,
+}
+
+/// The cargo subcommands a slot is asked for, as the shim names them.
+const CARGO_LABELS: &[&str] = &[
+    "cargo build",
+    "cargo check",
+    "cargo test",
+    "cargo bench",
+    "cargo clippy",
+    "cargo doc",
+    "cargo rustc",
+    "cargo rustdoc",
+    "cargo fix",
+    "cargo install",
+    "cargo nextest",
+    "cargo llvm-cov",
+    "cargo miri",
+];
+
+impl Label {
+    /// The label `said` names, or [`Label::ABuild`].
+    pub fn of(said: &str) -> Label {
+        CARGO_LABELS
+            .iter()
+            .find(|known| **known == said)
+            .map_or(Label::ABuild, |known| Label::Cargo(known))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Label::Cargo(label) => label,
+            Label::ABuild => "a build",
+        }
+    }
+}
+
+/// **One answer the host writes on a lease's connection**, one JSON line each.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Said {
+    /// Waiting: `place` in line, `held` of `slots` slots held. Counts only.
+    Place {
+        place: usize,
+        held: usize,
+        slots: usize,
+    },
+    /// The slot is the asker's, `granted` cores wide, for as long as the connection is open.
+    Granted { granted: usize },
+    /// Waited [`WAITS_AT_MOST`]: build at once, `overflow` cores wide. The connection stays
+    /// open, so the build is still known as one past its wait.
+    Overflow { overflow: usize },
+    /// Not taken (`refused` says why): build at once, `width` cores wide. The connection ends.
+    Refused { refused: String, width: usize },
+}
+
+impl Said {
+    /// The line written: JSON and a newline.
+    pub fn line(&self) -> Vec<u8> {
+        let mut line = serde_json::to_vec(self).unwrap_or_default();
+        line.push(b'\n');
+        line
+    }
+}
+
+/// **What the asker does next**, read from a line the host answered ([`Next::of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Wait for the next line: `place` in line, `held` of `slots` held.
+    Wait {
+        place: usize,
+        held: usize,
+        slots: usize,
+    },
+    /// Build now, `width` cores wide, and say how it came to run ([`How`]).
+    Run { width: usize, how: How },
+}
+
+/// How a build came to run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// In a slot it holds.
+    Slotted,
+    /// Past its wait, narrow.
+    Overflow,
+    /// With no slot: the host refused it, was not there, or answered what this does not read.
+    Unslotted,
+}
+
+impl Next {
+    /// **What the asker does on `line`**, on a machine of `shape`. Fails open, never wide:
+    /// any line this does not read (an older host's refusal of an unknown line, nonsense)
+    /// builds at once a slot wide, and every width the host names is held to a slot's.
+    pub fn of(line: &str, shape: Shape) -> Next {
+        let capped = |width: usize, most: usize| width.clamp(1, most);
+        match serde_json::from_str::<Said>(line.trim_end()) {
+            Ok(Said::Place { place, held, slots }) => Next::Wait { place, held, slots },
+            Ok(Said::Granted { granted }) => Next::Run {
+                width: capped(granted, shape.width),
+                how: How::Slotted,
+            },
+            Ok(Said::Overflow { overflow }) => Next::Run {
+                width: capped(overflow, shape.narrow()),
+                how: How::Overflow,
+            },
+            Ok(Said::Refused { width, .. }) => Next::Run {
+                width: capped(width, shape.width),
+                how: How::Unslotted,
+            },
+            Err(_) => Next::without_a_host(shape),
+        }
+    }
+
+    /// **What the asker does with no host to ask**: no socket, one that would not connect, or a
+    /// host that went and did not come back. It builds at once, a slot wide.
+    pub fn without_a_host(shape: Shape) -> Next {
+        Next::Run {
+            width: shape.width,
+            how: How::Unslotted,
+        }
+    }
+}
+
+/// **What the pool holds, in counts.**
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counts {
+    pub slots: usize,
+    pub held: usize,
+    pub waiting: usize,
+    pub overflow: usize,
+}
+
+/// One answer for one lease.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub lease: u64,
+    pub said: Said,
+}
+
+struct Waiter {
+    lease: u64,
+    owner: Owner,
+    label: Label,
+}
+
+/// When a chat's wait began, and since when it has had nothing waiting.
+#[derive(Debug, Clone, Copy)]
+struct Age {
+    since: Instant,
+    idle_since: Option<Instant>,
+}
+
+/// **The pool itself**, with no sockets and no clock of its own: each call is told the time,
+/// and answers what each lease is to be told. [`Slots`] carries it over connections.
+pub struct Pool {
+    shape: Shape,
+    held: HashMap<u64, (Owner, Label)>,
+    /// In the order they came.
+    waiting: Vec<Waiter>,
+    overflow: HashMap<u64, (Owner, Label)>,
+    ages: HashMap<Owner, Age>,
+    /// The place each waiter was last told.
+    places: HashMap<u64, usize>,
+}
+
+impl Pool {
+    pub fn new(shape: Shape) -> Pool {
+        Pool {
+            shape,
+            held: HashMap::new(),
+            waiting: Vec::new(),
+            overflow: HashMap::new(),
+            ages: HashMap::new(),
+            places: HashMap::new(),
+        }
+    }
+
+    pub fn shape(&self) -> Shape {
+        self.shape
+    }
+
+    /// **`owner` asks for a slot on lease `lease`** (a number new to the pool) at `now`. What
+    /// each lease is to be told, this one's answer among them. Where it is refused
+    /// ([`Said::Refused`]), the pool does not keep it, and its connection is the caller's to end.
+    pub fn ask(&mut self, lease: u64, owner: Owner, label: Label, now: Instant) -> Vec<Told> {
+        self.forget_idle(now);
+        let of_its = self
+            .waiting
+            .iter()
+            .filter(|waiter| waiter.owner == owner)
+            .count()
+            + self.overflow.values().filter(|(o, _)| *o == owner).count();
+        let all = self.waiting.len() + self.overflow.len();
+        if of_its >= MOST_WAITING_FOR_A_CHAT || all >= MOST_WAITING {
+            return vec![Told {
+                lease,
+                said: Said::Refused {
+                    refused: TOO_MANY_WAITING.to_owned(),
+                    width: self.shape.narrow(),
+                },
+            }];
+        }
+        self.ages
+            .entry(owner)
+            .and_modify(|age| age.idle_since = None)
+            .or_insert(Age {
+                since: now,
+                idle_since: None,
+            });
+        self.waiting.push(Waiter {
+            lease,
+            owner,
+            label,
+        });
+        self.settle(now)
+    }
+
+    /// **Lease `lease` ended**: its connection closed, or it was dropped. What it held is free.
+    pub fn gone(&mut self, lease: u64, now: Instant) -> Vec<Told> {
+        self.places.remove(&lease);
+        let owner = if let Some((owner, _)) = self.held.remove(&lease) {
+            Some(owner)
+        } else if let Some((owner, _)) = self.overflow.remove(&lease) {
+            Some(owner)
+        } else if let Some(at) = self.waiting.iter().position(|w| w.lease == lease) {
+            Some(self.waiting.remove(at).owner)
+        } else {
+            None
+        };
+        if let Some(owner) = owner {
+            self.idle_if_nothing_waits(owner, now);
+        }
+        self.settle(now)
+    }
+
+    /// **`owner`'s chat ended**: every lease of its is dropped, whoever still holds the
+    /// connection. The leases dropped, whose connections are the caller's to end, and what the
+    /// others are to be told.
+    pub fn chat_went(&mut self, owner: Owner, now: Instant) -> (Vec<u64>, Vec<Told>) {
+        let mut dropped: Vec<u64> = Vec::new();
+        self.held.retain(|lease, (o, _)| {
+            let its = *o == owner;
+            if its {
+                dropped.push(*lease);
+            }
+            !its
+        });
+        self.overflow.retain(|lease, (o, _)| {
+            let its = *o == owner;
+            if its {
+                dropped.push(*lease);
+            }
+            !its
+        });
+        self.waiting.retain(|waiter| {
+            let its = waiter.owner == owner;
+            if its {
+                dropped.push(waiter.lease);
+            }
+            !its
+        });
+        for lease in &dropped {
+            self.places.remove(lease);
+        }
+        self.ages.remove(&owner);
+        (dropped, self.settle(now))
+    }
+
+    /// **What the time alone changes**: a waiter past [`WAITS_AT_MOST`] builds narrow.
+    pub fn tick(&mut self, now: Instant) -> Vec<Told> {
+        self.forget_idle(now);
+        self.settle(now)
+    }
+
+    /// When [`Self::tick`] next has something to do: the first waiter's wait ends.
+    pub fn next_due(&self) -> Option<Instant> {
+        self.waiting
+            .iter()
+            .filter_map(|waiter| self.ages.get(&waiter.owner))
+            .map(|age| age.since + WAITS_AT_MOST)
+            .min()
+    }
+
+    /// Whether `lease` is held, waiting or building past its wait.
+    pub fn keeps(&self, lease: u64) -> bool {
+        self.held.contains_key(&lease)
+            || self.overflow.contains_key(&lease)
+            || self.waiting.iter().any(|waiter| waiter.lease == lease)
+    }
+
+    pub fn counts(&self) -> Counts {
+        Counts {
+            slots: self.shape.slots,
+            held: self.held.len(),
+            waiting: self.waiting.len(),
+            overflow: self.overflow.len(),
+        }
+    }
+
+    /// **Who holds and who waits, with each build's label**: holders first, then waiters in
+    /// the order they came. For the window's list (a later part); never told to a chat.
+    pub fn rows(&self) -> Vec<(Owner, Label, bool)> {
+        let held = self
+            .held
+            .values()
+            .map(|(owner, label)| (*owner, *label, true));
+        let waiting = self
+            .waiting
+            .iter()
+            .map(|waiter| (waiter.owner, waiter.label, false));
+        held.chain(waiting).collect()
+    }
+
+    fn idle_if_nothing_waits(&mut self, owner: Owner, now: Instant) {
+        if !self.waiting.iter().any(|waiter| waiter.owner == owner)
+            && let Some(age) = self.ages.get_mut(&owner)
+        {
+            age.idle_since.get_or_insert(now);
+        }
+    }
+
+    fn forget_idle(&mut self, now: Instant) {
+        self.ages.retain(|_, age| {
+            age.idle_since
+                .is_none_or(|idle| now.saturating_duration_since(idle) < KEEPS_ITS_PLACE_FOR)
+        });
+    }
+
+    /// The age a waiter's chat has waited from; a chat with none is as young as `now`.
+    fn since(&self, owner: Owner, now: Instant) -> Instant {
+        self.ages.get(&owner).map_or(now, |age| age.since)
+    }
+
+    /// **Moves the pool on at `now`**: past-wait waiters to overflow, free slots to the oldest
+    /// waiting chats that hold none, and each waiter whose place changed told its new one.
+    fn settle(&mut self, now: Instant) -> Vec<Told> {
+        let mut told = Vec::new();
+        // Past their wait: built narrow at once.
+        let mut at = 0;
+        while at < self.waiting.len() {
+            let owner = self.waiting[at].owner;
+            if now.saturating_duration_since(self.since(owner, now)) >= WAITS_AT_MOST {
+                let waiter = self.waiting.remove(at);
+                self.places.remove(&waiter.lease);
+                self.overflow
+                    .insert(waiter.lease, (waiter.owner, waiter.label));
+                told.push(Told {
+                    lease: waiter.lease,
+                    said: Said::Overflow {
+                        overflow: self.shape.narrow(),
+                    },
+                });
+                self.idle_if_nothing_waits(owner, now);
+            } else {
+                at += 1;
+            }
+        }
+        // Free slots, each to the oldest waiting chat that holds none: one slot per chat.
+        while self.held.len() < self.shape.slots {
+            let holding: Vec<Owner> = self.held.values().map(|(owner, _)| *owner).collect();
+            let next = self
+                .waiting
+                .iter()
+                .enumerate()
+                .filter(|(_, waiter)| !holding.contains(&waiter.owner))
+                .min_by_key(|(at, waiter)| (self.since(waiter.owner, now), *at))
+                .map(|(at, _)| at);
+            let Some(at) = next else { break };
+            let waiter = self.waiting.remove(at);
+            self.places.remove(&waiter.lease);
+            self.held.insert(waiter.lease, (waiter.owner, waiter.label));
+            told.push(Told {
+                lease: waiter.lease,
+                said: Said::Granted {
+                    granted: self.shape.width,
+                },
+            });
+            // Its chat's wait is met. Another build of its still waiting waits from now.
+            if self.waiting.iter().any(|w| w.owner == waiter.owner) {
+                if let Some(age) = self.ages.get_mut(&waiter.owner) {
+                    age.since = now;
+                }
+            } else {
+                self.ages.remove(&waiter.owner);
+            }
+        }
+        // Places: oldest chat first, then the order they came.
+        let mut order: Vec<(Instant, usize, u64)> = self
+            .waiting
+            .iter()
+            .enumerate()
+            .map(|(at, waiter)| (self.since(waiter.owner, now), at, waiter.lease))
+            .collect();
+        order.sort();
+        let held = self.held.len();
+        for (place, (_, _, lease)) in order.into_iter().enumerate() {
+            let place = place + 1;
+            if self.places.insert(lease, place) != Some(place) {
+                told.push(Told {
+                    lease,
+                    said: Said::Place {
+                        place,
+                        held,
+                        slots: self.shape.slots,
+                    },
+                });
+            }
+        }
+        told
+    }
+}
+
+/// What hears a `build_slot` line where nothing keeps build slots: told so, a slot wide, and
+/// closed. The asker builds at once.
+pub fn unpooled() -> Leasing {
+    Box::new(|_, connection| refuse(connection, NOTHING_POOLS, Shape::of_this_machine().width))
+}
+
+/// **What hears a `build_slot` line** once its chat's token has checked: the ask and its
+/// connection, which is the lease. It returns at once.
+#[cfg(unix)]
+pub type Leasing = Box<dyn Fn(Ask, std::os::unix::net::UnixStream) + Send + Sync + 'static>;
+#[cfg(not(unix))]
+pub type Leasing = Box<dyn Fn(Ask, std::convert::Infallible) + Send + Sync + 'static>;
+
+/// Tells `connection` it is refused, `width` wide, and closes it.
+#[cfg(unix)]
+pub fn refuse(mut connection: std::os::unix::net::UnixStream, why: &str, width: usize) {
+    use std::io::Write as _;
+    let _ = connection.set_nonblocking(true);
+    let _ = connection.write_all(
+        &Said::Refused {
+            refused: why.to_owned(),
+            width,
+        }
+        .line(),
+    );
+    let _ = connection.shutdown(std::net::Shutdown::Both);
+}
+
+#[cfg(not(unix))]
+pub fn refuse(connection: std::convert::Infallible, _: &str, _: usize) {
+    match connection {}
+}
+
+#[cfg(test)]
+mod tests;

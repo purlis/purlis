@@ -81,6 +81,7 @@ fn run(word: &str, payload: &serde_json::Value, env: &[(&str, &str)], host: Host
     let held = Mutex::new(held);
     let reading = listener.hear(Hearing {
         serve: purlis_core::hookwire::serve::refusing(),
+        build_slot: purlis_core::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| purlis_core::secrets::brokered::not_answered(writer)),
         blocked: Box::new(|_| {}),
         doing: Box::new(|_| {}),
@@ -440,6 +441,7 @@ fn a_tool_hook_answers_only_once_the_host_has_recorded_its_call() {
     let recorded_at = std::sync::Arc::new(Mutex::new(None::<Instant>));
     let _reading = listener.hear(Hearing {
         serve: purlis_core::hookwire::serve::refusing(),
+        build_slot: purlis_core::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| purlis_core::secrets::brokered::not_answered(writer)),
         blocked: Box::new(|_| {}),
         doing: Box::new(|_| {}),

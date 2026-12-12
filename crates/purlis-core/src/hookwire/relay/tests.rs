@@ -90,6 +90,7 @@ pub(super) struct Holding {
 pub(super) fn the_windows(window: &Arc<Window>, holding: &Arc<Holding>) -> Hearing {
     Hearing {
         serve: crate::hookwire::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         each: {
             let window = Arc::clone(window);
             Box::new(move |report| {

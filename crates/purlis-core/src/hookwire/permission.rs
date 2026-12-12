@@ -437,6 +437,7 @@ mod tests {
         let held = held_in(hooks, Arc::new(|| {}));
         Hearing {
             serve: crate::hookwire::serve::refusing(),
+            build_slot: crate::buildslots::unpooled(),
             secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
             each: Box::new(|_| Ok(())),
             answer: Box::new(|_, _| super::super::Answer::No { why: String::new() }),

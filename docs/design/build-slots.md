@@ -106,8 +106,10 @@ disk, so it is no new store (ADR 0069).
    - The label is one of a closed set (`cargo build`, `cargo test` and the rest of the
      subcommands above). Anything else is recorded as "a build". The window never shows text a
      chat wrote.
-   - The host keeps the connection open, and answers `{"place": n}` each time the place
-     changes and `{"granted": K}` when the slot is the shim's.
+   - The host keeps the connection open, and answers `{"place": n, "held": h, "slots": N}`
+     each time the place changes and `{"granted": K}` when the slot is the shim's. Past the
+     20-minute wait it answers `{"overflow": 2}`; refused, `{"refused": why, "width": w}`, and
+     closes.
    - **The slot is the open connection**: one host thread polls every held and waiting
      connection, and a hangup frees what it held.
 5. **The build runs under a private jobserver of K.** The shim makes a fifo in the chat's own
@@ -143,14 +145,15 @@ make -- -j8`. Its label is "a build".
   request, not from its connection. A command cut off at its timeout that asks again within 2
   minutes keeps its place. This matters because a foreground Bash call ends at 2 to 10 minutes
   and a build here can wait longer.
-- **Waiting is bounded.** After 20 minutes the shim says so and builds narrow: unslotted,
+- **Waiting is bounded.** After 20 minutes the host answers `{"overflow": 2}`, and the shim
+  says so and builds narrow: unslotted,
   under a private jobserver of 2, with the test-thread variables at 2. The 20 minutes run from
   the chat's first unmet request, which the host keeps per chat, not from each connection, so
   a foreground command cut off at each timeout still reaches it. Slots must never stop a chat
   working. **This is where the limit gives**: on a day when queues pass 20 minutes, more than
   N builds run, each 2 wide. The load then stays near (N × K) + 2 × (the narrow builds), not
-  near T. The shim keeps its connection open and says `{"overflow": true}`, so the
-  Builds list shows such builds apart.
+  near T. The host decides it, since only the host keeps the chat's age. The shim keeps its
+  connection open, so the Builds list shows such builds apart.
 - **The host bounds what it holds:**
   - 8 waiting connections per chat and 256 on the machine; past either, the request is
     refused and the build runs at once.
@@ -224,16 +227,32 @@ slots do not stop it. CPU containment is a different tool, outside this issue. W
 - No waiter waits more than 20 minutes, and past that it builds only 2 wide.
 - No chat learns which other chats are building.
 
-## An open item: sccache
+## sccache: measured, and it does overshoot
 
 With the project's compile cache on (`[sandbox] compile-cache = "sccache"`), rustc is run by the
-chat's own sccache server, not by cargo. The server sizes its own jobserver to the core count,
-so a rustc's codegen threads do not come from the slot's K. cargo still runs at most K rustc at
-once, since each waits on its sccache client, but each may use more threads than its token.
+chat's own sccache server, not by cargo. Whether that lets a rustc take more than K threads was
+the design's one open point. It was measured on 2026-12-13 in a task chat on this 12-core Mac,
+with cargo 1.100.1 and sccache 0.19.0:
 
-The core pull request first measures this: two purlis-core builds under slots, sccache on, peak
-load. If it overshoots, the env file starts the chat's server under a jobserver of its own of a
-few tokens.
+- A crate of 120 functions with `codegen-units = 16` was built under a private fifo jobserver
+  of 3 tokens (K = 4, named in `CARGO_MAKEFLAGS` and `MAKEFLAGS` as above), with `RUSTC`
+  pointing at a wrapper that logs the jobserver each rustc inherits, then runs the real one.
+- **Without sccache** the compiling rustc inherited the slot's fifo
+  (`--jobserver-auth=fifo:PATH`), so its codegen threads come out of the slot.
+- **Through sccache** the compiling rustc is the server's child, and the server replaces the
+  variable with its own pipe: `CARGO_MAKEFLAGS=-j --jobserver-fds=3,4 --jobserver-auth=3,4`.
+  That pipe held **11 free tokens**, T − 1. So each rustc may run up to 12 codegen threads,
+  whatever K is, and the server's tokens are shared only by that chat's own rustc runs.
+- cargo still runs at most K rustc at once: each holds a slot token while its sccache client
+  waits. The fifo's 3 tokens all came back after both builds.
+
+So, with sccache on, a slotted build is bounded at about K rustc processes, each up to T
+threads in codegen, not K cores. The remedy belongs with the shim (part 2): start the chat's
+sccache server under a jobserver of its own of a few tokens, handed in its environment as it
+starts, in place of its core-count pool. That sccache takes an inherited jobserver over its own
+is read from its source, not yet measured: part 2 measures it, and the remedy, by peak load: two purlis-core builds under slots, sccache on. Thread counts could not be
+read in the sandbox (`ps -M` sees no other process's threads there), so the jobserver each
+rustc inherited is the evidence.
 
 ## Not in this design
 
@@ -258,7 +277,13 @@ so check whether each part needs the marker commits.
 | part                                                                                      | days |
 | ----------------------------------------------------------------------------------------- | ---- |
 | 1. The pool and the host's line: slots, one per chat, places, hangup, ages, bounds        | 2    |
-| 2. `purlis build-slot` and the shim folder on a chat's `PATH`; the sccache measurement    | 2    |
+| 2. `purlis build-slot` and the shim folder on a chat's `PATH`; sccache's own jobserver    | 2    |
 | 3. The window's Builds item, its story, and the quiet-task notice                         | 1½   |
 
 Part 1 can land alone, unused; part 2 is what brings the load down.
+
+**Part 1 is built** (`crates/purlis-core/src/buildslots.rs`): the pool, the `build_slot` line
+on the hook socket, the session host's one pool for all its projects, and the reading of the
+host's answers into a width that fails open and never runs wider than a slot (`Next::of`), for
+the shim to use. A chat's leases are keyed by its project's channel and its number, since chat
+numbers are a project's own.
