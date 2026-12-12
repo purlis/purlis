@@ -6,7 +6,7 @@
 //
 // It reads the `work_start` lines of the app's slow log (`slow.jsonl`, `app/src/workStart.ts`),
 // which stays on the machine that wrote it: whoever fills the release checklist runs this there
-// and pastes the line into its "Outcome bars" field (`.github/ISSUE_TEMPLATE/release.yml`). What
+// and pastes the line into its "Outcome bars" field (CONTRIBUTING.md, "Releases"). What
 // is printed is a release, a time and a count, never an item or a chat.
 //
 // A dev build counts towards the release it becomes, whose version it carries.

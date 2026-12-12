@@ -110,16 +110,13 @@ body:
       description: |
         Each feature this release ships, its outcome bar and what dogfood measured against it
         (decision V12). Decided so far: SD-2's bar, the sandbox turned off in under 10% of chats,
-        with the false denials on the everyday corpus (ADR 0067); HP-5's measure, the median
-        time from an ask being raised to its answer being applied; and FW-9's, the median time
-        from opening the Work view to a chat started on an item, which
-        `node tools/work-start-bar.mjs <slow.jsonl> <version>` prints from the dogfood machine's
-        slow log (on macOS `~/Library/Logs/dev.purlis.app/slow.jsonl`). A feature whose bar is not
+        with the false denials on the everyday corpus (ADR 0067); and HP-5's measure, the median
+        time from an ask being raised to its answer being applied. A feature whose bar is not
         decided yet says so, and is "built", not "done".
       placeholder: |
         SD-2: off in <n>% of chats; <n> false denials on the everyday corpus
         HP-5: median <n> s from an ask to its answer
-        FW-9: median <n> s from opening the Work view to a started chat
+        FW-9: bar not decided yet (built, not done)
     validations:
       required: true
   - type: checkboxes
