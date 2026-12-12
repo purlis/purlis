@@ -13,6 +13,10 @@
 //!   whose lock reads not locked, with its open gaps. Its pane head says so for as long as the
 //!   chat is open, and the first of the day for that repo is a Notice ([`RepoUnlocked::warn`]),
 //!   with the accept press on each gap and a link to Settings › Project › Repo locks.
+//! - **What the pane head is told of a lock not read** (#9507,
+//!   [`crate::stuck::Noticed::lock_unread`]): each of the run's repos whose lock could not be read
+//!   (a sign-in that is not an admin there reads 'cannot read'), with why, so its pane head says
+//!   'Lock not read' and silence never reads as locked. Never a Notice: nothing is known open.
 //! - **Once per repo per day**, across a restart of the app: kept in
 //!   [`purlis_core::forge::lock::warned`] (`lock-warned/<hash>.json`, Machine, rebuildable), by
 //!   the person's day in this machine's time zone. A store that cannot be read or written warns
@@ -54,6 +58,39 @@ pub struct RepoUnlocked {
     /// yet seen when its route was given. Once a pane drew it in sight, or the person dismissed
     /// it, every chat given a route to it later that day says it on its pane head alone.
     pub warn: bool,
+}
+
+/// **One repo of a chat's route whose lock was not read** (#9507), and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct RepoLockUnread {
+    pub forge: LockForge,
+    pub host: String,
+    pub repo: String,
+    /// Why it was not read, as the lock row says it.
+    pub why: String,
+}
+
+impl RepoLockUnread {
+    /// The repo of `row`, whose lock was not read, and why.
+    pub(crate) fn of(row: &LockRow) -> RepoLockUnread {
+        RepoLockUnread {
+            forge: row.forge,
+            host: row.host.clone(),
+            repo: row.repo.clone(),
+            why: row.why.clone().unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn key(&self) -> String {
+        key_of(self.forge, &self.host, &self.repo)
+    }
+}
+
+/// **What a run's repos' locks told its chat**: the repos open, and the ones not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Looked {
+    pub unlocked: Vec<RepoUnlocked>,
+    pub unread: Vec<RepoLockUnread>,
 }
 
 /// The key a chat's warnings are kept by: one per repo.
@@ -121,14 +158,28 @@ pub(crate) fn unlocked_of(
         .collect()
 }
 
+/// **The repos of `rows` whose lock was not read**: it could not be read, or purlis does not read
+/// it, each with why.
+pub(crate) fn unread_of(rows: &[LockRow]) -> Vec<RepoLockUnread> {
+    rows.iter()
+        .filter(|row| {
+            matches!(
+                row.state,
+                LockShownState::CannotRead | LockShownState::NotRead
+            )
+        })
+        .map(RepoLockUnread::of)
+        .collect()
+}
+
 /// **The locks of `given`, the repos of a run of the project at `root`**, read as the row reads
 /// them, and what its chat is told of them on `today`.
-pub(crate) fn look(root: &Path, given: &[(String, String)], today: Date) -> Vec<RepoUnlocked> {
+pub(crate) fn look(root: &Path, given: &[(String, String)], today: Date) -> Looked {
     let (served, stores) = match lockshown::of_the_project(root) {
         Ok(found) => found,
         Err(why) => {
             tracing::info!("purlis: a chat's repos' locks were not read: {why}");
-            return Vec::new();
+            return Looked::default();
         }
     };
     let served: Vec<Served> = served
@@ -136,11 +187,14 @@ pub(crate) fn look(root: &Path, given: &[(String, String)], today: Date) -> Vec<
         .filter(|one| given_to_the_run(one, given))
         .collect();
     if served.is_empty() {
-        return Vec::new();
+        return Looked::default();
     }
     let rows = lockshown::rows(&served, &stores, &OfTheForge, Timestamp::now());
     let warned = warned::root(&purlis_core::sandbox::Machine::this()).map(Warned::at);
-    unlocked_of(&rows, warned.as_ref(), today)
+    Looked {
+        unlocked: unlocked_of(&rows, warned.as_ref(), today),
+        unread: unread_of(&rows),
+    }
 }
 
 /// The person's day now, in this machine's time zone.

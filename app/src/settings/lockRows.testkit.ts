@@ -46,6 +46,7 @@ function base(forge: LockForge, repo: string): LockRow {
     why: null,
     read_at: READ_AT,
     can_accept: true,
+    kept: [],
   };
 }
 
@@ -158,11 +159,32 @@ export function notLockedByDeployKeys(repo = "acme/app"): LockRow {
   };
 }
 
+/** When the person accepted a gap, in the fixtures. */
+export const ACCEPTED_AT = "2026-12-10T11:00:00Z";
+
 /** {@link notLockedByDeployKeys} once the person accepted the gap. */
 export function deployKeysAccepted(repo = "acme/app"): LockRow {
   return {
     ...base("github", repo),
     state: "locked_except",
     gaps: [gapOf(DEPLOY_KEYS_SAYS, true)],
+    kept: [{ says: DEPLOY_KEYS_SAYS, at: ACCEPTED_AT, current: true }],
+  };
+}
+
+/** The words of the deploy-key gap once a third write deploy key was added. */
+export const THREE_DEPLOY_KEYS_SAYS =
+  "Every write deploy key of this repo (3 today) can bypass the ruleset branches at any time. A new write deploy key reopens this.";
+
+/**
+ * {@link deployKeysAccepted} after a third write deploy key was added (#9507): the gap reads open
+ * again, and the acceptance of the old one is still kept, though the lock no longer reads it.
+ */
+export function deployKeysReopened(repo = "acme/app"): LockRow {
+  return {
+    ...base("github", repo),
+    state: "not_locked",
+    gaps: [gapOf(THREE_DEPLOY_KEYS_SAYS, false)],
+    kept: [{ says: DEPLOY_KEYS_SAYS, at: ACCEPTED_AT, current: false }],
   };
 }

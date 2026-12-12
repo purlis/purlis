@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { LockOpen } from "lucide-react";
-import { commands, type LockRow, type PlaneId, type RepoUnlocked } from "./bindings";
-import { unlockedOf, useChatsHere, useChatsSelect } from "./chatState";
+import { Lock, LockOpen } from "lucide-react";
+import {
+  commands,
+  type LockRow,
+  type PlaneId,
+  type RepoLockUnread,
+  type RepoUnlocked,
+} from "./bindings";
+import { lockUnreadOf, unlockedOf, useChatsHere, useChatsSelect } from "./chatState";
 import { Notice } from "./Notice";
 import { inTheWindow } from "./personaHostsAllow";
 import { pressedOnTheCore } from "./settings/lockRows";
@@ -50,6 +56,7 @@ function rowOf(unlocked: RepoUnlocked): LockRow {
     why: null,
     read_at: null,
     can_accept: unlocked.can_accept,
+    kept: [],
   };
 }
 
@@ -250,6 +257,36 @@ export function LockOpenMark({ session }: { session: number }) {
       <span className="pane-lock-open ui-text-meta" role="img" aria-label={said}>
         <LockOpen className="tab-mark" aria-hidden="true" />
         <span aria-hidden="true">{LOCK_OPEN_MARK}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
+/** The pane head's word for a chat whose repo's lock was not read (#9507). */
+export const LOCK_NOT_READ_MARK = "Lock not read";
+
+/** What the pane head says of a chat whose repos' locks were not read, and why. */
+export function lockUnreadMarkSaid(unread: readonly RepoLockUnread[]): string {
+  return unread
+    .map((one) => `purlis could not read the lock of ${one.repo}. ${one.why}`.trim())
+    .join(" ");
+}
+
+/**
+ * **The pane head says when a repo's lock was not read** (#9507): a person who is not an admin of
+ * a repo reads 'cannot read' on it, and no warning fires, so the pane head says so for as long as
+ * the chat is open, with why on its title and to a screen reader, and silence never reads as
+ * locked. Nothing where every repo of its route was read.
+ */
+export function LockUnreadMark({ session }: { session: number }) {
+  const unread = useChatsSelect(useChatsHere(), (states) => lockUnreadOf(states, session));
+  if (unread.length === 0) return null;
+  const said = lockUnreadMarkSaid(unread);
+  return (
+    <Tooltip tip={said}>
+      <span className="pane-lock-open ui-text-meta" role="img" aria-label={said}>
+        <Lock className="tab-mark" aria-hidden="true" />
+        <span aria-hidden="true">{LOCK_NOT_READ_MARK}</span>
       </span>
     </Tooltip>
   );
