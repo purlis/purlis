@@ -10563,7 +10563,7 @@ fn the_chats_own_server_is_started_to_wait_out_a_compile_longer_than_sccaches_te
         format!("idle={}\n", compile_cache::IDLE_SECONDS)
     );
     // Longer than any one crate has taken under load: purlis-core's `it` crate took 19 minutes.
-    assert!(compile_cache::IDLE_SECONDS >= 60 * 60);
+    const { assert!(compile_cache::IDLE_SECONDS >= 60 * 60) };
 }
 
 /// Where a server answers on the chat's socket, the file starts none, and holds no command up.
