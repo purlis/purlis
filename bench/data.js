@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797095153891,
+  "lastUpdate": 1797096070155,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76356,6 +76356,48 @@ window.BENCHMARK_DATA = {
             "value": 101.38777,
             "unit": "ms",
             "extra": "median of 5 runs: 100.701, 101.216, 101.388, 101.509, 102.514 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fcc33e738846b0d47f7f877ccb56cb0bc4d11c30",
+          "message": "GitLab: another ref's pipeline holds a request only when its pipeline file may run (replaces #9537) (#9549)\n\n* GitLab: another branch's pipeline holds no request whose head and target hold no pipeline file (#8842)\n\nThe live nightly's merge_when_ready stalled on GitLab: the per-run request's head\nand main hold no .gitlab-ci.yml, so GitLab runs no pipeline for it, but the\nfixture's charter/save pipeline was read as a sign that one would run. The sign\nnow counts only when the project's pipeline file is at the head or the target,\nlives elsewhere, the record does not name it, or Auto DevOps is on.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MPHS6Q68MZTV1FA0W33X2Q\nPurlis-Persona: steward\n\n* GitLab pipelines_expected: keep the sign unless Auto DevOps is said off and GitLab says File Not Found (#8842)\n\nA missing auto_devops_enabled now keeps the sign, as a missing ci_config_path does, and the\nfake's project record says false. Only GitLab's 404 File Not Found reads as no pipeline file;\nany other 404 (Commit, Project, bare) reads as held. Another ref's pipeline whose source names\na policy keeps the sign without the file check, and the doc comment records the compliance\npipeline gap. Tests on the fake GitLab cover each keep-the-sign branch.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9N44JGF4BCZMN6N0752SZ61\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T16:35:54Z",
+          "tree_id": "3c986342260832cf951761fcac4dbf77f175449b",
+          "url": "https://github.com/purlis/purlis/commit/fcc33e738846b0d47f7f877ccb56cb0bc4d11c30"
+        },
+        "date": 1797096054266,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.576219,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.576, 0.576, 0.577, 0.595 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2501575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.176, 16.250, 16.356, 16.386 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.765377,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.980, 101.582, 102.765, 103.038, 103.051 ms"
           }
         ]
       }
