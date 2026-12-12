@@ -143,8 +143,12 @@ const RUNNERS: [&str; 7] = ["eval", "source", ".", "exec", "builtin", "command",
 /// anywhere the guards walk (the line itself, a text it hands `eval`, `source`, `.`, a shell or
 /// a here-string, and any substitution in them) is refused where that text, or any text in it,
 /// names a program that may write ([`WRITERS`]) or runs a program it does not spell (a variable,
-/// a substitution, a glob, `"$@"`, `eval`, `source`, a shell). Any other defining line is read
-/// as before O5 ([`shellseg::reading_as_before_where_a_function_may_be_defined`]).
+/// a substitution, a glob, `"$@"`, `eval`, `source`, a shell). The one exemption is a git that
+/// only reads, strictly: one of an explicit list of reads, written plainly as its segment's own
+/// program, with no pipe, redirect or assignment in front, on a line that sets no variable,
+/// option or alias anywhere ([`a_plain_git_read`], [`sets_the_environment`]). The guard
+/// oracle's clean list holds such bodies. Any other defining line is read as before O5
+/// ([`shellseg::reading_as_before_where_a_function_may_be_defined`]).
 ///
 /// The reading is per text, not per body: where a body ends is not something the walk knows,
 /// so a write anywhere in a defining text counts. Stricter than the body alone, on purpose: it
@@ -157,18 +161,44 @@ pub fn function_body_refusal(cmd: &str) -> Option<String> {
     let (defines, may_write) = defines_and_may_write(cmd, 0);
     (defines && may_write).then(|| {
         "a function body that may write is not read: this command defines a shell function, and \
-         a text of it names git, gh, glab, hub, jj or purlis, or runs a program it does not \
-         spell. Write the commands plainly on the line, without the function."
+         a text of it runs a git that may write, names gh, glab, hub, jj or purlis, or runs a \
+         program it does not spell. Write the commands plainly on the line, without the \
+         function."
             .to_owned()
     })
 }
 
 /// Whether `text`, or a text in it, defines a function, and whether any of them names a
-/// program that may write or runs one it does not spell. Past [`MAX_NESTING`] texts deep, or
-/// where a text does not lex, both are taken as yes.
+/// program that may write or runs one it does not spell. A git read written plainly counts as
+/// a write where any text of the line sets the environment, an option or an alias.
 fn defines_and_may_write(text: &str, depth: usize) -> (bool, bool) {
+    let found = defining_texts(text, depth);
+    (found.defines, found.may_write || (found.reads && found.sets))
+}
+
+/// What the walk finds in a text and the texts in it.
+#[derive(Default)]
+struct Found {
+    /// A function is defined.
+    defines: bool,
+    /// A program that may write is named, or one is run that the text does not spell.
+    may_write: bool,
+    /// A git read written plainly ([`a_plain_git_read`]) stands as a program.
+    reads: bool,
+    /// The environment, an option or an alias is set ([`sets_the_environment`]).
+    sets: bool,
+}
+
+/// [`Found`] for `text` and every text in it. Past [`MAX_NESTING`] texts deep, or where a text
+/// does not lex, it defines and may write.
+fn defining_texts(text: &str, depth: usize) -> Found {
+    let unreadable = Found {
+        defines: true,
+        may_write: true,
+        ..Found::default()
+    };
     if depth > MAX_NESTING {
-        return (true, true);
+        return unreadable;
     }
     // A heredoc's body is read only where a shell runs it: one nothing runs is data, and one
     // only another language's interpreter runs (`python3 - <<'EOF'`) holds no shell command.
@@ -180,30 +210,34 @@ fn defines_and_may_write(text: &str, depth: usize) -> (bool, bool) {
         text
     };
     let Some(segments) = shellseg::joined_argv(text) else {
-        return (true, true);
+        return unreadable;
     };
-    let mut defines = false;
-    let mut may_write = false;
+    let mut found = Found::default();
     let mut inner = Vec::new();
     for segment in &segments {
         let argv = &segment.argv;
-        defines |= defines_a_function(argv);
-        may_write |= names_a_writer(argv) || runs_an_unspelled_program(argv);
+        let at = program_at(argv);
+        found.defines |= defines_a_function(argv);
+        found.may_write |= names_a_writer(segment) || runs_an_unspelled_program(argv);
+        found.reads |= argv.get(at).is_some_and(|w| w == "git") && a_plain_git_read(segment, at);
+        found.sets |= sets_the_environment(argv);
         inner.extend(scripts_within(argv));
     }
     inner.extend(substitutions_within(text));
     for inner in inner {
-        if defines && may_write {
+        if found.defines && found.may_write {
             break;
         }
         if inner == text {
             continue;
         }
-        let (d, w) = defines_and_may_write(&inner, depth + 1);
-        defines |= d;
-        may_write |= w;
+        let more = defining_texts(&inner, depth + 1);
+        found.defines |= more.defines;
+        found.may_write |= more.may_write;
+        found.reads |= more.reads;
+        found.sets |= more.sets;
     }
-    (defines, may_write)
+    found
 }
 
 /// Where the program stands in `argv`: past a definition's header, the keywords and the
@@ -235,13 +269,113 @@ fn defines_a_function(argv: &[String]) -> bool {
 }
 
 /// Whether a word of a segment names a program that may write: as a bare name wherever it
-/// stands (an operand a wrapper runs, `xargs git`), or by a path in the program's place.
-fn names_a_writer(argv: &[String]) -> bool {
+/// stands (an operand a wrapper runs, `xargs git`), or by a path in the program's place. A git
+/// that is the segment's own program and only reads, written plainly ([`a_plain_git_read`]),
+/// is none.
+fn names_a_writer(segment: &shellseg::JoinedSegment) -> bool {
+    let argv = &segment.argv;
     let writer = |word: &str| WRITERS.contains(&shellwrap::base_lower(word).as_str());
-    argv.iter().any(|word| !word.contains('/') && writer(word))
-        || argv
-            .get(program_at(argv)..)
-            .is_some_and(|rest| !rest.is_empty() && writer(&shellwrap::split_env_chdir(rest).prog))
+    let at = program_at(argv);
+    argv.iter().enumerate().any(|(j, word)| {
+        !word.contains('/') && writer(word) && !(j == at && a_plain_git_read(segment, at))
+    }) || argv.get(at..).is_some_and(|rest| {
+        let prog = shellwrap::split_env_chdir(rest).prog;
+        !rest.is_empty() && prog.contains('/') && writer(&prog)
+    })
+}
+
+/// The git reads a function's body may hold and still count as no write (O5, round 5): each
+/// subcommand with the option words it may carry, exactly as written, and whether it takes
+/// operands ([`an_operand`]). Nothing else counts: an allowlist, not a reading of git's options,
+/// so no option that writes a file, runs a program or abbreviates one can slip in.
+const PURE_READS: [(&str, &[&str], bool); 9] = [
+    ("status", &["-s", "--short", "-b", "--branch", "--porcelain"], false),
+    ("log", &["--oneline", "--stat"], true),
+    ("show", &["--oneline", "--stat"], true),
+    ("diff", &["--stat", "--cached", "--name-only"], true),
+    ("rev-parse", &["--show-toplevel", "--abbrev-ref", "--git-dir"], true),
+    ("branch", &["--list", "--show-current"], false),
+    ("tag", &["--list", "-l"], false),
+    ("remote", &["-v"], false),
+    ("stash", &["list"], false),
+];
+
+/// Whether the segment's program, at `at`, is a git that only reads, written plainly (O5,
+/// round 5): `git` itself (no wrapper, no path), no assignment in front, in no substitution, no
+/// pipe on either side, then a subcommand of [`PURE_READS`] with only its own option words
+/// (`log` also `-<count>`) and plain operands, or `config --get <name>`. A global option, a word
+/// the shell fills in, a redirect or any other option is not in the list, so it makes the git a
+/// may-write. An assignment elsewhere on the line is read by [`sets_the_environment`].
+fn a_plain_git_read(segment: &shellseg::JoinedSegment, at: usize) -> bool {
+    let argv = &segment.argv;
+    let piped = |op: &Option<String>| matches!(op.as_deref(), Some("|" | "|&"));
+    if argv[at] != "git"
+        || segment.substituted
+        || piped(&segment.before)
+        || piped(&segment.after)
+        || argv[..at].iter().any(|word| shellwrap::is_env_assignment(word))
+    {
+        return false;
+    }
+    let words: Vec<&str> = argv[at + 1..].iter().map(String::as_str).collect();
+    let Some((&sub, rest)) = words.split_first() else {
+        return false;
+    };
+    if sub == "config" {
+        return matches!(rest, ["--get", name] if a_config_name(name));
+    }
+    PURE_READS.iter().any(|&(name, options, operands)| {
+        name == sub
+            && rest.iter().all(|word| {
+                options.contains(word)
+                    || (sub == "log" && a_count(word))
+                    || (operands && an_operand(word))
+            })
+    })
+}
+
+/// `-<digits>`: how many commits `git log` shows.
+fn a_count(word: &str) -> bool {
+    word.strip_prefix('-')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A revision or a path written plainly: a letter or digit first, then letters, digits and
+/// `._/~^-` only. No option, no word the shell fills in, no redirect, no `@{…}`.
+fn an_operand(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._/~^-".contains(c))
+}
+
+/// A config key written plainly: `section.name`, letters, digits, `.` and `-`.
+fn a_config_name(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphabetic())
+        && word.contains('.')
+        && word.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+}
+
+/// The builtins that set a variable, an option or an alias, or say how a name is run: what can
+/// change the git a body runs, or its environment, from elsewhere on the line.
+const SETTERS: [&str; 22] = [
+    "export", "declare", "typeset", "local", "readonly", "set", "setopt", "unsetopt", "emulate",
+    "alias", "unalias", "unset", "read", "mapfile", "readarray", "getopts", "printf", "let",
+    "functions", "enable", "hash", "shopt",
+];
+
+/// Whether a segment sets the environment or how a name runs (O5, round 5): an assignment in
+/// front of its program or standing alone, a loop's variable, a builtin of [`SETTERS`], an
+/// arithmetic command, or a `${…}` (which can assign, `${X:=…}`). Where any segment of a
+/// defining line does, no git read on it counts as one.
+fn sets_the_environment(argv: &[String]) -> bool {
+    let at = program_at(argv);
+    argv[..at].iter().any(|word| {
+        shellwrap::is_env_assignment(word) || matches!(word.as_str(), "for" | "select")
+    }) || argv
+        .get(at)
+        .is_some_and(|prog| SETTERS.contains(&prog.as_str()) || prog.starts_with("(("))
+        || argv.iter().any(|word| word.contains("${"))
 }
 
 /// Whether a segment runs a program it does not spell: a variable, a substitution, a glob or a
@@ -370,10 +504,7 @@ mod tests {
     #[test]
     fn a_line_is_refused_where_a_function_it_defines_may_write() {
         for cmd in [
-            "g() { git status; }; g",
             "(g() { git add -A; }; g)",
-            "x=$(g() { git log -1; }; g)",
-            "echo \"$( (g() { git log; }; g) )\"",
             "function g { gh pr list; }; g",
             "g() git add -A; g",
             "g() { $X; }; g",
@@ -387,14 +518,45 @@ mod tests {
             "g() { /usr/bin/git add -A; }; g",
             "bash <<'EOF'\ng() { git add -A; }; g\nEOF",
             "git commit -m \"Call `f() { :; }` first.\"",
-            "echo \"$(g() { git log; }; g)\"",
             "echo $'a\\'b'\"$(g() { git add -A; }; g)\"",
             "echo 'a'\"$(g() { git add -A; }; g)\"",
+            "g() { git status; git add -A; }; g",
+            "g() { git log $X; }; g",
+            "g() { git -C /x status; }; g",
+            "g() { git branch -v topic; }; g",
+            "g() { git -c core.pager=x log; }; g",
+            "g() { GIT_DIR=/x git log; }; g",
+            "g() { PAGER=x git log; }; g",
+            "g() { git log --output=f; }; g",
+            "g() { git log --out=f; }; g",
+            "g() { git diff --ext-diff; }; g",
+            "g() { git diff --textconv; }; g",
+            "g() { git grep -Ovim x; }; g",
+            "g() { git log > f; }; g",
+            "g() { git log 2>f; }; g",
+            "g() { git log {a,b}; }; g",
+            "g() { git log | sh; }; g",
+            "g() { git log | xargs git add; }; g",
+            "g() { git status; gh pr list; }; g",
+            "g() { git status --short | cat; }; g",
+            "g() { cat x | git log; }; g",
+            "g() { git diff --stat >/dev/null 2>&1; }; g",
+            "g() { git remote -v 2> /dev/null; }; g",
+            "g() { ORACLE=1 git stash list; }; g",
+            "g() { git --no-pager log; }; g",
+            "g() { git log --textc; }; g",
         ] {
             assert!(function_body_refusal(cmd).is_some(), "{cmd:?}");
         }
         for cmd in [
             "g() { ls; }; g",
+            "g() { git status; }; g",
+            "g() { git log -1 --oneline; }; g; g",
+            "function oracle_g { cd . && git tag --list; }; oracle_g",
+            "oracle_f() { git config --get user.name; }; oracle_f",
+            "function oracle_g { git status --short; }; oracle_g",
+            "g() { ! git rev-parse --show-toplevel; }; g",
+            "g() { git show --stat --oneline HEAD~1; }; g",
             "eval 'g() { echo hi; }'; g",
             "g() { eval date; }; g",
             "git status",
@@ -409,6 +571,72 @@ mod tests {
         ] {
             assert_eq!(function_body_refusal(cmd), None, "{cmd:?}");
         }
+    }
+
+    /// **A git read in a body counts as no write only strictly** (O5, round 5): one of an
+    /// explicit list of reads, as its segment's own program, out of any substitution, with no
+    /// pipe, redirect or assignment in front, on a line that sets no variable, option or alias
+    /// anywhere. Anything more makes it a may-write, and the defining line is refused.
+    #[test]
+    fn a_git_read_in_a_body_counts_as_a_read_only_strictly() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "x=$(g() { git log -1; }; g)",
+            "echo \"$( (g() { git log; }; g) )\"",
+            "echo \"$(g() { git log; }; g)\"",
+            "g() { echo \"$(git rev-parse --show-toplevel)\"; }; g",
+            "g() { xargs time git status; }; g",
+            "g() { time git status; }; g",
+            "g() { nice git status; }; g",
+            "g() { command git status; }; g",
+            "g() { git fetch; }; g",
+            "g() { git fetch --stdin .; }; g",
+            "g() { git stash -- list; }; g",
+            "g() { git stash; }; g",
+            "g() { git ls-remote --upload-pack=x .; }; g",
+            "g() { git archive --remote=. HEAD; }; g",
+            "g() { git log -1 --format=%H; }; g",
+            "g() { git log -1 -- x; }; g",
+            "g() { git log @{u}; }; g",
+            "g() { git config --get core.pager x; }; g",
+            "g() { git config core.pager x; }; g",
+            "g() { git branch topic; }; g",
+            "g() { git tag x; }; g",
+            "g() { git remote add o x; }; g",
+            "g() { git diff; }; X=1 g",
+            "g() { git diff; }; export X=1; g",
+            "X=1; g() { git status; }; g",
+            "g() { git status; }; declare -x X=1; g",
+            "g() { git status; }; set -a; g",
+            "alias -g status=x\ng() { git status; }; g",
+            "alias x=y; g() { git log; }; g",
+            "g() { git log; }; : ${X:=1}; g",
+            "for X in 1; do g() { git status; }; g; done",
+            "g() { git status; }; read X; g",
+            "g() { git status; }; setopt allexport; g",
+            "g() { git status; }; ((X=1)); g",
+            "g() { git status |& cat; }; g",
+            "g() { git status <<< x; }; g",
+            "g() { git status &> f; }; g",
+        ] {
+            if function_body_refusal(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "g() { git status; }; g",
+            "g() { git status -s; git branch --show-current; }; g",
+            "g() { git log -3 --oneline main; }; g",
+            "g() { git diff --cached --stat; }; g",
+            "g() { git remote -v && git tag -l; }; g",
+            "g() { cd . && git stash list; }; g",
+            "g() { git rev-parse --abbrev-ref HEAD || true; }; g",
+        ] {
+            if function_body_refusal(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

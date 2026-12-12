@@ -5,5 +5,5 @@
   command it could not read, though it moved no branch. Where every git on the line only reads,
   a segment that only assigns now runs no program of its own, and the commands of its
   substitution are judged as their own; a line with a git that may write is read as before. A read
-  in a function's body is still refused: a command that defines a function whose body may write
-  is refused whole (part of #7056).
+  in a function's body is read as before only where it is strictly a read; a command that
+  defines a function whose body may write is refused whole (part of #7056).

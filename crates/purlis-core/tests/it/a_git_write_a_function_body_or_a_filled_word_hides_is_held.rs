@@ -12,7 +12,7 @@
 //! **A body is not read** (O5, round 5): a line that defines a function anywhere the guards
 //! walk is refused where a text of it names a program that may write or runs one it does not
 //! spell, and read as before O5 otherwise. So each write in a body below is held by that
-//! refusal, and a read in a body is refused with it.
+//! refusal; a git read in a body is no write only strictly, and is then read as before.
 
 use std::path::{Path, PathBuf};
 
@@ -883,20 +883,18 @@ fn refused_everywhere(p: &Project, cmd: &str) -> Vec<String> {
 /// **A line that defines a function whose body may write is refused, from every place and
 /// whatever carries the definition** (O5, round 5): the line itself, a subshell, a substitution
 /// quoted or not, a text handed `eval`, `source` or `.`, a shell's `-c` or a here-string, and a
-/// heredoc a shell reads. A body that names git, gh, glab, hub, jj or purlis, or runs a program
-/// it does not spell, may write, a read among them: the guards do not read a body. A defining
-/// line whose texts name none of those is read as before O5: here, let through where its plain
-/// commands are.
+/// heredoc a shell reads. A body that runs a git that may write, names gh, glab, hub, jj or
+/// purlis, or runs a program it does not spell, may write: the guards do not read a body. A git
+/// read counts as one only strictly: one of an explicit list of reads, as its segment's own
+/// program, out of any substitution, with no pipe, redirect or assignment in front, on a line
+/// that sets no variable, option or alias anywhere. A defining line whose texts hold nothing
+/// more is read as before O5: here, let through where its plain commands are.
 #[test]
 fn a_defining_line_whose_texts_may_write_is_refused_and_any_other_is_read_as_before() {
     purlis_core::unsteered!();
     let p = Project::new();
     let mut missed = Vec::new();
     for cmd in [
-        "g() { git log -1; }; g",
-        "x=$(g() { git log -1; }; g); echo \"$x\"",
-        "x=$(function g { git status --short; }; g); echo \"$x\"",
-        "echo \"$(g() { git log -1; }; g)\"",
         "(g() { gh pr list; }; g)",
         "g() { glab mr list; }; g",
         "g() { hub sync; }; g",
@@ -910,9 +908,7 @@ fn a_defining_line_whose_texts_may_write_is_refused_and_any_other_is_read_as_bef
         "g() { bash -c \"$1\"; }; g x",
         "g() { /usr/bin/gi? add -A; }; g",
         "eval 'g() { git add -A; }; g'",
-        "eval 'g() { git log -1; }'; g",
         "bash -c 'g() { git add -A; }; g'",
-        "sh -c 'function g { git status; }; g'",
         ". /dev/stdin <<< 'g() { git add -A; }; g'",
         "source /dev/stdin <<< 'g() { git add -A; }; g'",
         "bash <<< 'g() { git add -A; }; g'",
@@ -920,6 +916,35 @@ fn a_defining_line_whose_texts_may_write_is_refused_and_any_other_is_read_as_bef
         "eval 'g() { cd /; }'; g; git add -A",
         "x=$(g() { cd /; }; true) && git pull",
         "g() { cd /; }; g; git checkout main",
+        "g() { git log -1; git add -A; }; g",
+        "g() { git -C /x log -1; }; g",
+        "g() { GIT_DIR=/x git log -1; }; g",
+        "g() { git log -1 --output=f; }; g",
+        "g() { git diff --ext-diff; }; g",
+        "g() { git log -1 > f; }; g",
+        "g() { git log -1 $X; }; g",
+        "g() { git branch -v topic; }; g",
+        "x=$(g() { git status; gh pr list; }; g)",
+        "g() { git status --short | cat; }; g",
+        "g() { git diff --stat >/dev/null; }; g",
+        "g() { ORACLE=1 git status; }; g",
+        "g() { git -c core.pager=x log -1; }; g",
+        "g() { git --no-pager log -1; }; g",
+        "g() { git log -1 --out=f; }; g",
+        "g() { git grep -Ovim x; }; g",
+        "g() { git log -1 {a,b}; }; g",
+        "g() { git log -1; $X; }; g",
+        "x=$(g() { git log -1; }; g); echo \"$x\"",
+        "x=$(function g { git status --short; }; g); echo \"$x\"",
+        "echo \"$(g() { git log -1; }; g)\"",
+        "g() { git fetch; }; g",
+        "g() { git stash -- list; }; g",
+        "g() { git ls-remote --upload-pack=x .; }; g",
+        "g() { xargs time git status; }; g",
+        "g() { git diff; }; X=1 g",
+        "g() { git status; }; export X=1; g",
+        "alias x=y; g() { git log -1; }; g",
+        "g() { git log -1; }; : ${X:=1}; g",
     ] {
         missed.extend(refused_everywhere(&p, cmd));
     }
@@ -927,6 +952,11 @@ fn a_defining_line_whose_texts_may_write_is_refused_and_any_other_is_read_as_bef
     let mut refused = Vec::new();
     for cmd in [
         "g() { ls; }; g",
+        "g() { git log -1; }; g",
+        "oracle_f() { git config --get user.name; }; oracle_f",
+        "function oracle_g { git status --short; }; oracle_g",
+        "eval 'g() { git log -1; }'; g",
+        "sh -c 'function g { git status; }; g'",
         "g() { echo \"$1\"; }; g hi",
         "x=$(f() { date; }; f); echo \"$x\"",
         "eval 'g() { echo hi; }'; g",

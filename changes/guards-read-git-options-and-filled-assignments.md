@@ -10,7 +10,11 @@
 - **A command that defines a shell function whose body may write is refused.** The guards do not
   read a function's body, so a write in one was not judged as the same write written plainly. A
   command that defines a function anywhere the guards read (the line, a text it hands `eval`,
-  `source` or a shell, a here-string, a substitution) is now refused where it names git, gh, glab,
-  hub, jj or purlis, or runs a program it does not spell, with one sentence: write the commands
-  plainly on the line, without the function. Any other command that defines a function is read as
+  `source` or a shell, a here-string, a substitution) is now refused where it runs a git that may
+  write, names gh, glab, hub, jj or purlis, or runs a program it does not spell, with one
+  sentence: write the commands plainly on the line, without the function. A git in a body counts
+  as a read only strictly: one of a short list of reads (`status`, `log`, `diff`, `show`,
+  `rev-parse`, `config --get` and the listing forms of `branch`, `tag`, `remote` and `stash`),
+  run as git itself, with no pipe, no redirect and no assignment in front, on a command that sets
+  no variable, option or alias anywhere. Any other command that defines a function is read as
   before (part of #7056).

@@ -1852,7 +1852,7 @@ fn walk_segments(toks: Vec<Tok>) -> (Vec<Walked>, usize) {
 /// refuses a defining line where a text of it may write
 /// ([`crate::guardcaps::function_body_refusal`]), and any other defining line gets the reading
 /// it had before O5. **An accepted limitation:** that refusal is per text, not per body, so it
-/// also refuses a write written plainly beside a definition, and a read in a body.
+/// also refuses a write written plainly beside a definition.
 pub(crate) fn may_define_a_function(text: &str) -> bool {
     if text.contains("function") || text.contains("$'") {
         return true;
