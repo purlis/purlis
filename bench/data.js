@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797096070155,
+  "lastUpdate": 1797098206675,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76398,6 +76398,48 @@ window.BENCHMARK_DATA = {
             "value": 102.765377,
             "unit": "ms",
             "extra": "median of 5 runs: 99.980, 101.582, 102.765, 103.038, 103.051 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ce719ec93d17b32425367e88eff4be9ba9c9c45e",
+          "message": "A chat can't hold up a change's writes: they take turns on a lock no chat can reach (#9518) (#9551)\n\n* WIP #9518: change writers take their turn on a lock file no chat can hold; change_status reads shared; odd log entries keep the change\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9MP87N0E47QMNXB2S9SQ7T2\nPurlis-Persona: steward\n\n* #9518: make the FIFO through forklock::status, and format\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9MP87N0E47QMNXB2S9SQ7T2\nPurlis-Persona: steward\n\n* A delete of a start's change waits on changes/ before it takes the turn, never with it held (#9518 review)\n\n- let_go takes the changes/ lock first, then the turn, so a chat holding\n  changes/ never holds up purlis's writers through a waiting delete.\n- turn() logs one line whenever it falls back to changes/.\n- held::Store says whether it holds its own lock shared or whole; a lock\n  of a store held only to read is refused, not answered as held whole.\n- Tests: a write finishes promptly while a delete waits on changes/; a\n  lock file out of reach or notes out of reach keep the change.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9N5MDMZGWTV376Z71RMFBGF\nPurlis-Persona: steward\n\n* Format the review round's tests\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9N5MDMZGWTV376Z71RMFBGF\nPurlis-Persona: steward\n\n* No data home is a sandboxed chat's usual case: log its fallback to changes/ at debug, not warn (#9518)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NDPBEYAZSFTKBASNK0HDBT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T17:10:33Z",
+          "tree_id": "8e9ddfcf280cab55dccb014e7de458f67e0bc4d1",
+          "url": "https://github.com/purlis/purlis/commit/ce719ec93d17b32425367e88eff4be9ba9c9c45e"
+        },
+        "date": 1797098190394,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6915385000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.683, 0.692, 0.698, 0.698 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.606738,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.511, 16.577, 16.607, 16.629, 16.734 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8051915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.455, 101.475, 101.805, 102.118, 102.496 ms"
           }
         ]
       }
