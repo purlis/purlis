@@ -3536,6 +3536,7 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Holds<H
                 return Err(session::Refusal {
                     code: session::NOT_ALLOWED.into(),
                     why: NOT_THERE.into(),
+                    data: None,
                 });
             }
         }
@@ -3844,6 +3845,7 @@ impl session::Host for RefusesNames {
             return Err(session::Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "another window's link holds this name now".into(),
+                data: None,
             });
         }
         self.0.call(command, peer).await
@@ -5104,6 +5106,7 @@ fn refused_as(code: &str) -> Result<Answer, session::Refusal> {
     Err(session::Refusal {
         code: code.into(),
         why: "said".into(),
+        data: None,
     })
 }
 
@@ -5256,6 +5259,7 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Says<H>
             (session::Command::ProgramsOf { .. }, Listing::Refused) => Err(session::Refusal {
                 code: "unknown".into(),
                 why: "this host does not say".into(),
+                data: None,
             }),
             (command, _) => self.inner.call(command, peer).await,
         }

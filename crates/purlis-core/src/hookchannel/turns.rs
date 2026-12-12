@@ -118,11 +118,13 @@ impl HostedTurns {
                 Refusal {
                     code: session::NOT_ALLOWED.into(),
                     why: refused.to_string(),
+                    data: None,
                 }
             })?;
         let edit = serde_json::to_value(&undone.edit).map_err(|why| Refusal {
             code: session::NOT_STARTED.into(),
             why: format!("the files are back, but the record of it could not be written: {why}"),
+            data: None,
         })?;
         Ok(Answer::TurnUndone {
             edit,
