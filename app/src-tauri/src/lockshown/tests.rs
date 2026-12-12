@@ -853,3 +853,128 @@ fn an_accepted_gap_is_shown_by_the_names_the_forge_gives_now() {
         ],
     );
 }
+
+/// **One lock read per repo when chats start at once** (#9507): after a restart, N chats on one
+/// repo each look at its lock on a thread of their own, and a stale cache is read from the forge
+/// once; the others wait for that read and answer with it.
+#[test]
+fn chats_looking_at_once_read_a_stale_repos_lock_once() {
+    const CHATS: usize = 8;
+    let dir = tempfile::tempdir().expect("a folder");
+    let answers = Answers::with(|one| {
+        std::thread::sleep(Duration::from_millis(200));
+        locked(one)
+    });
+    let at_once = std::sync::Barrier::new(CHATS);
+    let rows: Vec<LockRow> = std::thread::scope(|scope| {
+        let looking: Vec<_> = (0..CHATS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let stores = stores(&dir);
+                    at_once.wait();
+                    rows(
+                        &[served(Kind::GitHub, "acme/app")],
+                        &stores,
+                        &answers,
+                        now(),
+                    )
+                    .remove(0)
+                })
+            })
+            .collect();
+        looking
+            .into_iter()
+            .map(|one| one.join().expect("looked"))
+            .collect()
+    });
+    assert_eq!(answers.asked(), ["acme/app"], "the forge was read once");
+    assert!(rows.iter().all(|row| row == &rows[0]), "{rows:?}");
+    assert_eq!(rows[0].state, LockShownState::Locked);
+}
+
+/// One repo's read in flight holds back no other repo's.
+#[test]
+fn a_read_in_flight_holds_back_no_other_repo() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (started, wait) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let started = Mutex::new(started);
+    let answers = Answers::with(move |one| {
+        if one.path == "acme/slow" {
+            lock_held(&started).send(()).expect("told");
+            lock_held(&released).recv().expect("released");
+        }
+        locked(one)
+    });
+    std::thread::scope(|scope| {
+        let slow = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/slow")],
+                &stores(&dir),
+                &answers,
+                now(),
+            )
+        });
+        wait.recv().expect("the slow read started");
+        let other = rows(
+            &[served(Kind::GitHub, "acme/app")],
+            &stores(&dir),
+            &answers,
+            now(),
+        );
+        assert_eq!(other[0].state, LockShownState::Locked);
+        release.send(()).expect("released");
+        slow.join().expect("read");
+    });
+}
+
+/// **A look that waited answers with the read it waited for, however its clock reads**
+/// (#9507): a chat whose `now` was taken a moment before the reading chat's finds that read
+/// later than its own `now`, and still answers with it instead of reading the forge again.
+#[test]
+fn a_look_that_waited_answers_with_a_read_made_after_its_own_now() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (started, wait) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let started = Mutex::new(Some(started));
+    let released = Mutex::new(released);
+    let answers = Answers::with(move |one| {
+        if let Some(started) = lock_held(&started).take() {
+            started.send(()).expect("told");
+            lock_held(&released).recv().expect("released");
+        }
+        locked(one)
+    });
+    let later: Timestamp = "2026-12-10T12:00:01Z".parse().expect("a time");
+    let rows: Vec<LockRow> = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/app")],
+                &stores(&dir),
+                &answers,
+                later,
+            )
+            .remove(0)
+        });
+        wait.recv().expect("the read started");
+        let waiting = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/app")],
+                &stores(&dir),
+                &answers,
+                now(),
+            )
+            .remove(0)
+        });
+        // Let the waiting look reach the read in flight before it ends.
+        std::thread::sleep(Duration::from_millis(300));
+        release.send(()).expect("released");
+        [reading, waiting]
+            .into_iter()
+            .map(|one| one.join().expect("looked"))
+            .collect()
+    });
+    assert_eq!(answers.asked(), ["acme/app"], "the forge was read once");
+    assert_eq!(rows[0], rows[1]);
+}

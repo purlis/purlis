@@ -155,6 +155,23 @@ impl Acceptances {
             .collect())
     }
 
+    /// Refuses to change `place`'s file where a newer purlis wrote it: its acceptances are not
+    /// this build's to drop.
+    #[cfg(any(test, feature = "window-press"))]
+    fn refuse_a_newer_file(&self, place: &Place) -> io::Result<()> {
+        match stored::read::<Versioned>(&self.dir, place)? {
+            Some(Versioned { v }) if v > V => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{}'s acceptances were written by a newer purlis (version {v}), so this one \
+                     leaves them as they are",
+                    place.as_str()
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// **Keeps the person's acceptance of `gaps` for `place`, the repo `repo_id`, at `at`**: each
     /// gap not already accepted is added, and one accepted before keeps its first time. A file
     /// held for another repo at the same place is replaced: its acceptances were of a repo that
@@ -163,18 +180,7 @@ impl Acceptances {
     #[cfg(any(test, feature = "window-press"))]
     fn accept(&self, place: &Place, repo_id: u64, gaps: &[Gap], at: Timestamp) -> io::Result<()> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(Versioned { v }) = stored::read::<Versioned>(&self.dir, place)?
-            && v > V
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "{}'s acceptances were written by a newer purlis (version {v}), so this one \
-                     leaves them as they are",
-                    place.as_str()
-                ),
-            ));
-        }
+        self.refuse_a_newer_file(place)?;
         let mut accepted = self.read(place, repo_id)?;
         for gap in gaps {
             if !accepted.iter().any(|one| &one.gap == gap) {
@@ -203,18 +209,7 @@ impl Acceptances {
     #[cfg(any(test, feature = "window-press"))]
     fn withdraw_gap(&self, place: &Place, repo_id: u64, gap: &Gap) -> io::Result<()> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(Versioned { v }) = stored::read::<Versioned>(&self.dir, place)?
-            && v > V
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "{}'s acceptances were written by a newer purlis (version {v}), so this one \
-                     leaves them as they are",
-                    place.as_str()
-                ),
-            ));
-        }
+        self.refuse_a_newer_file(place)?;
         let mut accepted = self.read(place, repo_id)?;
         accepted.retain(|one| &one.gap != gap);
         if accepted.is_empty() {
@@ -233,6 +228,20 @@ impl Acceptances {
                 accepted,
             },
         )
+    }
+
+    /// **Withdraws every acceptance kept for `place`** (#9507): Withdraw all, the person's way to
+    /// drop acceptances whose gaps the lock no longer reads (a ruleset changed, a deploy key
+    /// went) as well as the ones it does. The file goes. Reached only through
+    /// [`press::withdraw_all`]. A file a newer purlis wrote is refused and left as it is.
+    #[cfg(any(test, feature = "window-press"))]
+    fn withdraw_all(&self, place: &Place) -> io::Result<()> {
+        let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        self.refuse_a_newer_file(place)?;
+        match std::fs::remove_file(self.file_of(place)) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -283,6 +292,11 @@ pub mod press {
         gap: &Gap,
     ) -> io::Result<()> {
         store.withdraw_gap(place, repo_id, gap)
+    }
+
+    /// The person withdrew every acceptance of `place` (Withdraw all, #9507).
+    pub fn withdraw_all(store: &Acceptances, place: &Place) -> io::Result<()> {
+        store.withdraw_all(place)
     }
 }
 

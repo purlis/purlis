@@ -307,3 +307,61 @@ fn an_open_gap_cannot_be_withdrawn_nor_an_accepted_one_accepted_again() {
         Err(NOT_THE_GAP_NOW.to_owned())
     );
 }
+
+/// **Every acceptance kept, listed, and Withdraw all** (#9507): an acceptance whose gap the lock
+/// no longer reads (a deploy key added since) stays listed, marked so, and Withdraw all takes it
+/// and every other acceptance of the repo away.
+#[test]
+fn an_acceptance_the_lock_no_longer_reads_is_listed_and_withdraw_all_takes_every_one_away() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let stores = stores(&dir);
+    let forge = Forge::with_keys(&[3]);
+    let served = [served()];
+    let first = row(&served, &stores, &forge, FIRST);
+    assert_eq!(first.kept, [], "nothing is kept before an accept");
+    let drawn = pressing(&first, &first.gaps[0]);
+    pressed(&served, &stores, &forge, at(FIRST), &drawn, Press::Accept).expect("accepted");
+    let accepted = row(&served, &stores, &forge, FIRST);
+    let [kept] = accepted.kept.as_slice() else {
+        panic!("one acceptance kept: {accepted:?}");
+    };
+    assert!(kept.current, "the lock reads its gap now: {kept:?}");
+    assert_eq!(kept.at, FIRST);
+    assert_eq!(kept.says, accepted.gaps[0].says);
+
+    // A deploy key is added: the acceptance is of a gap the lock no longer reads.
+    forge.keys_now(&[3, 5]);
+    let reopened = row(&served, &stores, &forge, LATER);
+    let [kept] = reopened.kept.as_slice() else {
+        panic!("the old acceptance is still listed: {reopened:?}");
+    };
+    assert!(!kept.current, "{kept:?}");
+    assert!(kept.says.contains("(1 today)"), "{}", kept.says);
+
+    withdrawn_all(&served, &stores, &repo_pressed(&reopened)).expect("withdrawn");
+    assert_eq!(stores.accepted.read(&place(), REPO_ID).expect("read"), []);
+    assert_eq!(row(&served, &stores, &forge, LATER).kept, []);
+}
+
+#[test]
+fn withdraw_all_is_refused_for_a_repo_no_chat_is_served() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let stores = stores(&dir);
+    let named = LockRepoPressed {
+        forge: crate::lockshown::LockForge::GitHub,
+        host: "github.com".to_owned(),
+        repo: "acme/other".to_owned(),
+    };
+    assert_eq!(
+        withdrawn_all(&[served()], &stores, &named),
+        Err(NOT_SERVED.to_owned())
+    );
+}
+
+fn repo_pressed(row: &LockRow) -> LockRepoPressed {
+    LockRepoPressed {
+        forge: row.forge,
+        host: row.host.clone(),
+        repo: row.repo.clone(),
+    }
+}

@@ -796,6 +796,8 @@ export const HEAD_ROW: ChipRow = {
     PolicyMark: "pane-policy",
     // A repo of its route that is not fully locked (G12b, #7208).
     LockOpenMark: "pane-lock-open",
+    // A repo of its route whose lock was not read (#9507): the same chip.
+    LockUnreadMark: "pane-lock-open",
   },
 };
 

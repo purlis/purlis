@@ -20,12 +20,15 @@ import {
   NO_REPO_YET,
   STATE_SAID,
   STATE_SAYS,
+  NO_LONGER_READ,
+  WITHDRAW_ALL,
   WITHDRAW_GAP,
 } from "./lockRows";
 import {
   cannotRead,
   DEPLOY_KEYS_SAYS,
   deployKeysAccepted,
+  deployKeysReopened,
   GITLAB_TAGS_REFUSED,
   locked,
   lockedExcept,
@@ -54,10 +57,12 @@ const meta = {
   beforeEach: ({ parameters }) => {
     const rows = (parameters.rows as LockRow[] | undefined) ?? [];
     const accepted = (parameters.accepted as LockRow[] | undefined) ?? rows;
+    const withdrawn = (parameters.withdrawn as LockRow[] | undefined) ?? rows;
     mockIPC((cmd) => {
       if (cmd === "lock_shown") return rows;
       if (cmd === "lock_gap_accept") return accepted;
       if (cmd === "lock_gap_withdraw") return rows;
+      if (cmd === "lock_acceptances_withdraw_all") return withdrawn;
       return null;
     });
     return () => clearMocks();
@@ -147,5 +152,27 @@ export const AcceptAGap: Story = {
     await userEvent.keyboard("{Enter}");
     await expect(await within(group).findByText(STATE_SAID.locked_except)).toBeVisible();
     await expect(within(group).getByRole("button", { name: WITHDRAW_GAP })).toBeVisible();
+  },
+};
+
+/**
+ * **Every acceptance kept, and Withdraw all** (#9507): a GitHub repo whose deploy-key gap the
+ * person accepted, and a third write deploy key added since. The gap reads open again, and the old
+ * acceptance is still listed, open, saying the lock no longer reads it. The keyboard reaches
+ * Withdraw all and presses it; the list goes.
+ */
+export const KeptAcceptances: Story = {
+  parameters: { rows: [deployKeysReopened()], withdrawn: [notLockedByDeployKeys()] },
+  play: async ({ canvas, userEvent }) => {
+    const group = await canvas.findByRole("region", { name: "Repo locks" });
+    await expect(await within(group).findByText(NO_LONGER_READ, { exact: false })).toBeVisible();
+    const withdrawAll = within(group).getByRole("button", { name: WITHDRAW_ALL });
+    withdrawAll.focus();
+    await untilFocused(() => withdrawAll, "Withdraw all takes the focus");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(within(group).queryByRole("list", { name: "Your acceptances" })).toBeNull(),
+    );
   },
 };
