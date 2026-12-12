@@ -1222,3 +1222,43 @@ fn a_window_before_1_97_hears_a_kept_file_as_not_there() {
         session::FileRead::NotThere
     );
 }
+
+/// **A disk that fills as the bundle is kept is `no_room`, with what the send needed and had**
+/// (#9345, review of #9526): told by the error's kind, and any other kind stays `not_started`.
+#[test]
+fn a_disk_full_as_the_bundle_is_kept_is_no_room_and_any_other_failure_is_not_started() {
+    let room = Room {
+        needs: Some(9),
+        free: Some(5),
+    };
+    let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+    let other = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+
+    for refused in [
+        room.or_not_started("the bundle could not be kept", &full()),
+        unread(code::Unread::Io(full()), room),
+    ] {
+        assert_eq!(refused.code, session::NO_ROOM, "{refused:?}");
+        assert_eq!(
+            (refused.data().needs, refused.data().free),
+            (Some(9), Some(5))
+        );
+    }
+    for refused in [
+        room.or_not_started("the bundle could not be kept", &other()),
+        unread(code::Unread::Io(other()), room),
+    ] {
+        assert_eq!(refused.code, session::NOT_STARTED, "{refused:?}");
+        assert_eq!(refused.data, None);
+    }
+}
+
+/// **A file system that reports no blocks has no free space known** (#9345, review of #9526):
+/// a mount that does not answer `statfs` gives 0, which must not refuse every send `no_room`.
+#[test]
+fn a_file_system_that_reports_no_blocks_has_no_free_space_known() {
+    assert_eq!(free_of(0, 0, 4096), None);
+    assert_eq!(free_of(7, 100, 0), None);
+    assert_eq!(free_of(0, 100, 4096), Some(0));
+    assert_eq!(free_of(10, 100, 4096), Some(40960));
+}
