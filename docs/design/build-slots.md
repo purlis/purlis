@@ -1,243 +1,264 @@
 # Build slots: one machine-wide limit on chats' heavy builds
 
 **A design for #9561, before any code.** Chats in different workspaces and planes each start
-cargo builds with no shared limit. On 2026-12-12 the load average sat between 60 and 110 on a
-12-core Mac for hours (123 as this was written). Builds ran several times slower, `git push`
-timed out, dispatch calls took minutes to answer (#8558), and timing-sensitive tests failed.
-Each chat now polls `uptime` before a build, a gate every workspace writes again and no other
-workspace sees.
+cargo builds with no shared limit. On 2026-12-12 the load average on a 12-core Mac sat between
+60 and 110 for hours, and it was 123 as this was written. Builds ran several times slower,
+`git push` timed out, dispatch calls took minutes to answer (#8558), and timing-sensitive tests
+failed. Each chat now polls `uptime` before it builds, a gate every workspace writes again and
+no other workspace sees.
 
-The short version: **a chat's `cargo` is a small shim that asks the session host for a lease of
-cores over the chat's own hook socket, waits in a fair queue, and then runs the real cargo
-under a private jobserver of that many tokens.** The lease ends when the connection closes,
-and the kernel closes it when the shim exits or is killed, so a slot can never leak.
+**In short:**
 
-## What was tried first: one machine-wide jobserver
+- A chat's `cargo` is a small shim. It asks the session host for a build slot over the chat's
+  own hook socket and waits its turn.
+- Once granted, it runs the real cargo under a jobserver of the slot's width.
+- The slot is the open connection. The kernel closes it when the shim exits or is killed, so a
+  slot cannot leak.
 
-cargo honours a GNU make jobserver it inherits, and runs no more jobs at once than the
-jobserver's tokens plus its one implicit token. It hands the same jobserver on to rustc, whose
-codegen threads take tokens from it too. So the brief's first idea was a single jobserver
-fifo, made once for the machine and handed to every chat's cargo. Measured in a task chat's
-sandbox with cargo 1.100.1, on a workspace of six crates whose build scripts each sleep 1.5 s
-and log when they start and end:
+## Why not one jobserver for the whole machine
 
-| jobserver handed to cargo                              | `-j` | most build scripts at once | tokens back after |
-| ------------------------------------------------------ | ---- | -------------------------- | ----------------- |
-| none                                                   | 8    | 6                          | n/a               |
-| `CARGO_MAKEFLAGS=--jobserver-auth=fifo:PATH`, 1 token  | 8    | 2                          | 1 of 1            |
-| the same, 2 tokens                                     | none | 3                          | 2 of 2            |
-| the same, 3 tokens                                     | 2    | 4                          | 3 of 3            |
-| `MAKEFLAGS=--jobserver-auth=fifo:PATH`, 1 token        | none | 2                          | 1 of 1            |
-| the same fifo, 0 tokens                                | 8    | 1                          | 0 of 0            |
-| 3 tokens, cargo sent SIGKILL 0.8 s in                  | none | n/a                        | **0 of 3**        |
-| 3 tokens, its process group sent SIGKILL               | none | n/a                        | **0 of 3**        |
-| 3 tokens, its process group sent SIGTERM               | none | n/a                        | **0 of 3**        |
-| 3 tokens, its process group sent SIGINT                | none | n/a                        | **0 of 3**        |
+cargo honours a GNU make jobserver it inherits. It then runs no more jobs at once than the
+jobserver's tokens plus its own implicit one, whatever `-j` says. So the first idea was a single
+jobserver fifo for the machine, handed to every chat's cargo.
 
-So cargo does take an external fifo jobserver, from either variable (the GNU make 4.4
-`fifo:` form), and it then ignores its own `-j`. **But every interrupted build loses every
-token it held.** Even a clean Ctrl-C or SIGTERM returns nothing. A chat's Bash command is cut
-off at its timeout, and the person stops chats. On a shared fifo each such stop would take
-cores out of the machine for good, until purlis noticed and refilled it. It cannot notice,
-because nothing tells a held token from a lost one. A machine-wide fifo is therefore a design
-that fails closed, slowly, and nobody can see it happen.
+It was measured in a task chat's sandbox with cargo 1.100.1. The test workspace had six crates
+whose build scripts each sleep 1.5 s and log their start and end. The fifo was handed as
+`CARGO_MAKEFLAGS=-jN --jobserver-auth=fifo:PATH`, the GNU make 4.4 form; `MAKEFLAGS` behaved the
+same.
 
-What the trial does show is the half worth keeping. **Given a jobserver, cargo and rustc
-together stay within its tokens, whatever `-j` the chat typed.** So purlis decides how many
-cores a build may use, and hands that number to the build as a jobserver of its own.
+| run                                                         | most build scripts at once | tokens back |
+| ----------------------------------------------------------- | -------------------------- | ----------- |
+| no jobserver, `-j 8`                                        | 6                          | n/a         |
+| fifo with 1 token, `-j 8`                                   | 2                          | 1 of 1      |
+| fifo with 3 tokens, `-j 2`                                  | 4                          | 3 of 3      |
+| fifo with 3 tokens, cargo sent SIGKILL 0.8 s in             | n/a                        | **0 of 3**  |
+| the same, its process group sent SIGTERM, or SIGINT         | n/a                        | **0 of 3**  |
+
+cargo takes an external fifo jobserver and ignores its own `-j` under it. **But every
+interrupted build loses every token it held**, even after a clean Ctrl-C. Chats' commands are cut
+off at their timeouts all the time. A shared fifo would lose cores with each one, and nothing
+can tell a lost token from a held one. So purlis keeps the jobserver, but only as a private one
+per build, and counts slots somewhere the kernel cleans up.
+
+**Why not lock files** (N files under `flock`, released by the kernel, with no host involved):
+
+- Every chat's sandbox would need a new machine-wide folder it can open.
+- Any chat could hold or delete the locks. #9518 has just moved a lock out of chats' reach for
+  this reason.
+- They give no queue, no place in it and no list of holders, which issue items 3 and 4 ask for.
 
 ## The design
 
-### Where the slots live: the session host, one pool for the machine
+### The pool: in the session host's memory
 
 The session host is one process per user per device (ADR 0068). It holds every project the
-window opens, and each project's hook socket is the host's (#2000). The pool of build slots is
-**a value in that process's memory**: one per machine, shared by every plane and workspace the
-host holds. It is not on disk. Nothing is kept between launches, and no new store needs a tier
-(ADR 0069). A second user on the Mac has a host and a pool of their own. That user's builds are
-not counted in this pool (a declared gap).
+window opens, and each project's hook socket is the host's (#2000). The pool is a value in that
+process's memory, shared by every plane and workspace the host holds. It is never written to
+disk, so it is no new store (ADR 0069).
 
-### How a build takes a slot: a lease held by a connection
+### Slots: N from the core count
 
-1. **The chat's `cargo` is a shim.** As a Claude Code chat starts, purlis writes a folder
-   holding one file, `cargo`, which runs `<purlis> build-slot cargo -- "$@"`. `<purlis>` is the
-   absolute path of the `purlis` binary that chat is handed already. The folder goes on `PATH`
-   in the one file the chat's commands read first (`CLAUDE_ENV_FILE`), after a persona's tools
-   folder and the ssh route, and before the inherited `PATH`. This is how purlis already hands
-   persona tools (`.purlis/app/tools/<persona>/bin/`) and the compile cache
-   (`sandbox/compile_cache.rs`). It is also ccache's "masquerade" folder: a standard pattern,
-   not a new one. The real cargo is the next `cargo` on `PATH` after the shim's folder, found at
-   each run, and rustup's proxy usually answers there. The shim runs inside the chat's sandbox
-   and starts the real cargo there, so no privilege crosses. Nothing outside the sandbox runs
-   anything for the chat.
-2. **Light commands are never held.** The shim takes a slot only for the subcommands that
-   compile or run tests: `build`, `b`, `check`, `c`, `test`, `t`, `bench`, `clippy`, `doc`,
-   `d`, `rustc`, `rustdoc`, `fix`, `install`, `nextest`, `llvm-cov`, `miri`, `mutants`.
-   Everything else (`fmt`, `metadata`, `tree`, `update`, `fetch`, `--version`, `locate-project`
-   and the like) runs the real cargo at once. **`run` is not held**: it would hold its slot for as
-   long as the program it starts keeps running, a dev server for hours. Its build runs
-   unslotted, a declared gap.
-3. **The lease is one line on the chat's own hook socket.** That socket is already the one
-   socket the chat's sandbox may reach. `purlis` commands in the chat already report on it, with
-   the chat's token, and the host already admits each line by that token and by the sending
-   process running inside the chat. The shim writes `{"chat": N, "build_slot": "cargo test"}`.
-   The host parks the connection as a waiter, as it parks a door's `serve` slot
-   (`hookwire/serve.rs`). When a slot is free, it answers `{"granted": K}` on the same
-   connection. **The lease is the open connection.** When the shim exits for any reason, its
-   SIGKILL included, the kernel closes the connection, and the host reads EOF and frees the K
-   cores. No sandbox grant is added, no socket and no file.
-4. **The build runs under a jobserver of exactly K.** The shim makes a private jobserver with
-   the `jobserver` crate (`Client::new(K - 1)`; cargo's implicit token makes K). It hands it to
-   the real cargo with `configure_make`, which names it in `CARGO_MAKEFLAGS` and `MAKEFLAGS`.
-   That jobserver lives and dies with this one build, so a token cargo loses when it is killed
-   is lost from nothing but that build's own jobserver. The shim also sets
-   `RUST_TEST_THREADS=K` and `NEXTEST_TEST_THREADS=K` where the chat has not set them, because
-   test binaries take their thread count from the core count and never ask a jobserver. Then
-   it waits for cargo and exits with cargo's status. The shim stays cargo's parent, and keeps
-   the connection close-on-exec, so no daemon a build starts (an sccache server) inherits the
-   lease.
-5. **A build inside a held build passes straight through.** The shim sets
-   `PURLIS_BUILD_SLOT=held` for its child. A nested `cargo` (a test that runs cargo, a build
-   script) sees it and runs at once, under the parent's jobserver, which it inherits. Without
-   this, a parent holding the last slot while its child waits for one would deadlock.
+- **T** is `std::thread::available_parallelism()`, 12 on this Mac.
+- **N slots of K cores**: `N = max(1, T / 4)` and `K = T / N`, which gives 3 slots of 4 on 12
+  cores.
+- Smaller slots keep a long, mostly serial test run from idling half the machine while others
+  queue.
+- No override and no setting in this design. Add one if a machine needs it.
 
-The shim is `purlis build-slot <program> -- <args>`, so a chat may also put any heavy command
-under a slot by hand: `purlis build-slot make -- -j8`.
+### Taking a slot
 
-### How many: N from the core count
+1. **The chat's `cargo` is a shim**, a one-line script:
+   `exec <purlis> build-slot cargo -- "$@"`.
+   - It is written as a chat starts into a folder under `.purlis/app/`, beside the persona tool
+     shims (`.purlis/app/tools/<persona>/bin/`), in a folder no chat may write.
+   - `<purlis>` is the absolute path of the `purlis` binary. It is judged as
+     `compile_cache::resolved` judges sccache: it must lie outside every folder the chat may
+     write, and neither it nor its folder may be writable by anyone but its owner.
+   - The folder goes first on `PATH` in the file Claude Code reads before each of the chat's
+     commands (`CLAUDE_ENV_FILE`). **It goes there only inside the chat's sandbox.** Claude Code
+     reads that file before a `!` command the person runs too, outside the sandbox. So, as the
+     compile cache does (#7935), the file first tries to touch the shim itself
+     (`touch -c -r <shim> <shim>`, which changes nothing). Only the sandbox refuses that with
+     "Operation not permitted". Any other answer, a missing shim included, means "outside", and
+     the folder is not added. The person's own builds are never slotted.
+   - The shim is never on the `PATH` of a program purlis runs for the chat outside its sandbox
+     (`purlis secret exec`, which builds that program's environment from nothing).
+   - Pointing a command at a shim on `PATH` is the standard masquerade pattern ccache uses, and
+     how purlis already hands persona tools.
+2. **Finding the real cargo.** The shim takes the next `cargo` on `PATH` that is not the shim
+   itself (compared by file identity, not by path). It stops with an error if it would start
+   itself again.
+3. **Light commands are never held.** The shim reads the subcommand as the first word after the
+   global flags (`+toolchain`, `--locked`, `--offline`, `--frozen`, `-C dir`, `--config x`,
+   `-Z x`, `-v`, `-q`, `--color x`).
+   - Slotted: `build b check c test t bench clippy doc d rustc rustdoc fix install nextest
+     llvm-cov miri`.
+   - Run at once: everything else, including `[alias]` names and anything it cannot read.
+   - `cargo run` is split in two: a slotted `cargo build` with the same arguments up to `--`,
+     then an unslotted `cargo run` whose build has nothing left to do. A server it starts then
+     never holds a slot.
+4. **The request is one line on the chat's hook socket.** That socket is the one socket the
+   chat's sandbox reaches, and `purlis` commands in the chat already report on it.
+   - The shim sends `{"chat": N, "build_slot": "<label>"}` with the chat's token.
+   - The host admits the line as it admits every hook line: by the token, and by the sending
+     process running inside the chat. **The slot belongs to the chat that admission names,
+     never to the line's `chat` field alone.**
+   - The label is one of a closed set (`cargo build`, `cargo test` and the rest of the
+     subcommands above). Anything else is recorded as "a build". The window never shows text a
+     chat wrote.
+   - The host keeps the connection open, and answers `{"place": n}` each time the place
+     changes and `{"granted": K}` when the slot is the shim's.
+   - **The slot is the open connection**: one host thread polls every held and waiting
+     connection, and a hangup frees what it held.
+5. **The build runs under a private jobserver of K.** The shim makes a fifo in the chat's own
+   temp folder and opens it read-write. It keeps that descriptor (close-on-exec) for the
+   build's whole life, both halves of a `cargo run` included, because a fifo drops its tokens
+   when its last opener closes it. It writes K − 1 tokens (cargo's implicit token makes K), and
+   names the fifo in `CARGO_MAKEFLAGS` and `MAKEFLAGS` (`--jobserver-auth=fifo:PATH`), the form
+   measured above. The standard `jobserver` crate is not used to make it: its `Client::new`
+   makes a pipe that is passed by descriptor number. A program between cargo and a nested
+   cargo that closes extra descriptors (node, Python's `close_fds`) breaks that, and it cannot
+   break a path.
+   - It sets `RUST_TEST_THREADS=K` and `NEXTEST_TEST_THREADS=K` where the chat has not set
+     them, because test binaries size their threads from the core count and never ask a
+     jobserver. nextest's processes can still run threads of their own, so this bound is soft.
+   - The shim stays cargo's parent. It forwards TERM, INT and HUP to cargo's process group and
+     exits with cargo's status. It removes the fifo as it ends.
+6. **A build inside a slotted build passes straight through.** A test that runs cargo, or a
+   build script, inherits the fifo's name in `CARGO_MAKEFLAGS`. The shim also sets
+   `PURLIS_BUILD_SLOT_FIFO` to it, for a child whose make rewrites the `MAKEFLAGS` variables. A
+   shim that finds either variable naming a fifo that is still there runs at once under it.
+   Otherwise, with one slot per chat, the child would wait behind its own parent.
 
-- **T, the machine's cores**, is `std::thread::available_parallelism()` as the host reads it
-  (12 on this Mac).
-- **A lease's width** is set once, as it is granted: `K = min(free, ceil(T / 2))`, and at least
-  2 where T ≥ 2. A build alone on the machine gets half its cores, so two builds at once never
-  wait on each other, and a third waits for one of them. With 12 cores that is 6 + 6.
-  Builds that come while cores are partly taken get what is free, down to 2.
-- **A waiter is granted when at least `min(2, T)` cores are free.**
-- **The total held never exceeds T.** Each build runs at most K jobs (cargo's implicit token
-  included), so the load from chats' slotted builds stays near T. Linkers and the occasional
-  rustc thread that takes no token cross it briefly.
-- **The person may lower T for this machine**, in Settings (the machine store, never a
-  committed file), and never raise it above the core count. An administrator's policy may set
-  a ceiling, as `dispatch` already does in `sandbox/policy::MACHINE_FILE`.
+`purlis build-slot <program> -- <args>` also slots any other command by hand: `purlis build-slot
+make -- -j8`. Its label is "a build".
 
-Widths are fixed for a build's life. Growing and shrinking a running build's jobserver is
-possible, because the shim holds its write end and could hand tokens in and read idle ones
-back, but it costs polling and a second protocol. That is left for later, and only if fixed
-widths measurably idle the machine.
+### Who goes next
 
-### Who goes next: fair across chats
-
-The queue is per chat, not a single line, so one chat's ten queued builds never hold up
-another chat's first. When cores free up, the host grants the oldest waiter of **the chat that
-holds the fewest cores**, and among equals the chat that has waited longest. A chat may have at
-most 8 waiters parked. A ninth is answered `{"refused": "too many builds waiting"}`, and that
-build runs at once and unslotted (see "Fails open" below). This bounds what one chat can park
-on the host.
+- **One slot per chat.** A chat's second build waits for its first to end, even with slots
+  free. A chat cannot hold more than one slot of N. Holding every slot takes N chats. A chat
+  that may dispatch tasks can start that many, and so can delay other chats' builds by at most
+  the 20-minute bound below.
+- **The oldest waiting chat is granted first.** A chat's waiting age runs from its first unmet
+  request, not from its connection. A command cut off at its timeout that asks again within 2
+  minutes keeps its place. This matters because a foreground Bash call ends at 2 to 10 minutes
+  and a build here can wait longer.
+- **Waiting is bounded.** After 20 minutes the shim says so and builds narrow: unslotted,
+  under a private jobserver of 2, with the test-thread variables at 2. The 20 minutes run from
+  the chat's first unmet request, which the host keeps per chat, not from each connection, so
+  a foreground command cut off at each timeout still reaches it. Slots must never stop a chat
+  working. **This is where the limit gives**: on a day when queues pass 20 minutes, more than
+  N builds run, each 2 wide. The load then stays near (N × K) + 2 × (the narrow builds), not
+  near T. The shim keeps its connection open and says `{"overflow": true}`, so the
+  Builds list shows such builds apart.
+- **The host bounds what it holds:**
+  - 8 waiting connections per chat and 256 on the machine; past either, the request is
+    refused and the build runs at once.
+  - Lines of at most 512 bytes.
+  - Answers are written without blocking; a waiter that does not read them is dropped.
+- **A chat's slots end with the chat.** When the host ends a chat, it drops its held and
+  waiting connections from the pool, even if a process the chat started with `setsid` still
+  holds one.
 
 ### What the chat sees
 
-The shim writes its state to stderr, where the chat's Bash output shows it:
+The shim writes to stderr, once per change of place:
 
 ```
-purlis: waiting for a build slot: 2nd in line; 12 of 12 cores held by 2 builds (smart-ide › steward, ops › task 4)
-purlis: build slot taken after 1m 40s: 6 cores
+purlis: waiting for a build slot: 2nd in line, 3 of 3 slots held. Run long builds in the background.
+purlis: build slot taken after 1m 40s: 4 cores
 ```
 
-It writes a new line only when its place changes. The host answers each change on the parked
-connection (`{"place": 2, "held": 12, "of": 12, "holders": [...]}`), so the shim never polls.
-Holders are named the way the window names a chat, by workspace and title, and only for the
-person's own chats on this machine.
+**Counts only.** A chat is never told which chats hold slots. Their titles are text other chats
+wrote, and they may come from other planes. A foreground command's stderr appears only when the
+command ends, hence the advice to run long builds in the background.
 
-**A quiet-task notice says why.** A dispatched task whose chat has a waiter parked is "waiting
-for a build slot (2nd in line)", not quiet: the host knows the waiter's chat, and the quiet
-check (`dispatched.rs`) asks the pool before it calls a task quiet.
+**The quiet-task notice.** A dispatched task whose chat is waiting for a slot reads "waiting
+for a build slot (2nd in line)", not quiet. The quiet check (`dispatched.rs`) asks the pool.
 
 ### What the window shows
 
-The status bar has a **Builds** item, `2 of 2 · 3 waiting`, present only while a slot is held
-or waited for. It opens a popover built from the existing families (ADR 0104): a list of the
-holders, then the waiters in their order. Each row shows:
+The status bar has a **Builds** item, `3 of 3 · 2 waiting`, present only while a slot is held or
+waited for. It opens a popover built from the component families (ADR 0104). Holders come first,
+then waiters in order. Each row shows:
 
-- the chat, as its chip, with its workspace and project;
-- what it runs (`cargo test`, the subcommand alone, never its arguments);
-- its cores;
+- the chat's chip, with its workspace and project;
+- the label (`cargo test`);
 - how long it has held or waited.
 
-A row links to its chat. **Stop** on a holder stops that chat's command as the chat's own stop
-does, and the build's exit frees the slot. This needs a story, and Chromium baselines before it
-lands. A Settings › Machine row holds T and its override.
+A row links to its chat, whose own Stop ends the build. Being new UI, it needs a story, and
+Chromium baselines before it lands.
 
 ### Fails open
 
-purlis must never make a chat unable to build. Every failure lets the build run, unslotted,
-with one stderr line saying so:
+Slots must never stop a chat from building. Every failure lets the build run, unslotted. The
+shim says so on stderr once per chat (it marks this in the chat's temp folder), not on every
+cargo call.
 
-| what fails                                                         | what the shim does                                                                                |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| no hook socket in the chat's environment, or it does not connect   | runs at once: "no build slots here: building now"                                                |
-| the host does not know the line (an older host)                    | runs at once                                                                                      |
-| the host refuses it (too many waiting)                             | runs at once, saying why                                                                          |
-| the host closes the connection while the shim waits (it quit)      | runs at once                                                                                      |
-| the host goes away while the build runs                            | nothing: the build goes on                                                                        |
-| the host restarts                                                  | the new pool does not count builds already running, so chats briefly use more than T, until those end |
-| the private jobserver cannot be made                               | runs the real cargo under the lease with `CARGO_BUILD_JOBS=K`, which a `-j` on the line overrides |
-| no real `cargo` after the shim's folder                            | exits 127 with "cargo: command not found", as a shell would                                       |
+Running "at once" always means under a private jobserver: the fifo needs no host. So even
+unslotted, a chat's build never runs at the core count.
 
-A held lease is never revoked. A hung test holds its slot until it is stopped, and the
-window's Builds list shows the hold and its duration, with Stop beside it. Revoking a lease
-could not stop the build, only stop counting it, which brings back the overload. So a lease
-held longer than an hour is listed as "held 1h 12m" in warning colour, and nothing more.
+| what fails                                                   | what happens                                                                     |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| no hook socket in the environment, or it does not connect    | runs at once, K wide                                                             |
+| an older host does not know the line                         | runs at once, K wide                                                             |
+| the host refuses the request (too many waiting)              | runs at once, 2 wide                                                             |
+| waited 20 minutes                                            | runs at once, 2 wide                                                             |
+| the host goes away while the shim waits                      | reconnects with jittered backoff for up to 60 s, then runs at once, K wide. The new pool's age for it starts at the reconnection: a claimed age would let a chat jump the queue. The shim still counts its own 20 minutes |
+| the host goes away while the build runs                      | the build goes on, uncounted by the new pool until it ends                       |
+| the fifo cannot be made                                      | runs with `CARGO_BUILD_JOBS` at its width, which a `-j` on the line overrides    |
+| only the shim is SIGKILLed                                   | cargo is orphaned and builds on, its slot freed: a declared gap                  |
 
-### What slots are not
+A held slot is never revoked. Revoking it could not stop the build, only stop counting it,
+which brings back the overload. A hung test holds its slot until its chat stops it, and the
+window shows how long it has held.
 
-**Build slots are cooperative, not a boundary.** A chat can call cargo by its absolute path, set
-`PURLIS_BUILD_SLOT=held`, or run a busy loop that never builds at all. Each of these escapes the
-slots and loads the machine, and a chat could do all of them today. Slots exist to keep honest
-builds from piling on, not to contain a chat. Containing CPU is a different tool
-(`taskpolicy`, cgroups), out of this issue's scope. What the design does hold:
+### What slots are, and are not
 
-- **No chat takes a slot in another chat's name.** Each line is admitted by the chat's token
-  and its process, as every hook line is.
-- **No chat can starve another for longer than its own builds run.** Fairness is per chat, and
-  a lease ends when the chat's process does.
-- **No chat parks more than 8 waiters** on the host.
-- **No chat learns more about other chats than the window shows its person.** Holders are named
-  by workspace and chat title only. It never sees their arguments, folders or output.
+**Slots are cooperative: they give a chat no new power over other chats.** A chat can still
+call cargo by its absolute path or spin a loop that never builds. It can do both today, and
+slots do not stop it. CPU containment is a different tool, outside this issue. What slots hold:
 
-## Other declared heavy builders
+- No chat takes a slot in another's name.
+- No chat holds more than one slot.
+- No waiter waits more than 20 minutes, and past that it builds only 2 wide.
+- No chat learns which other chats are building.
 
-`[sandbox] build-slots = ["cargo", "make", "xcodebuild"]` in the project's `charter.toml`
-names the programs whose chats get a shim. The default is `["cargo"]`. Only cargo has a
-subcommand list (above). Any other named program holds a slot for its whole run, and is handed
-the private jobserver in `MAKEFLAGS`. GNU make 4.4 and later, ninja 1.13 and later, and cc's
-parallel builds honour it. macOS's own make 3.81 does not, and runs at its own `-j`, a declared
-gap. Adding the key is a `docs/plane-format.md` change made first, with its tier (Plane:
-committed).
+## An open item: sccache
 
-## Where purlis can do this
+With the project's compile cache on (`[sandbox] compile-cache = "sccache"`), rustc is run by the
+chat's own sccache server, not by cargo. The server sizes its own jobserver to the core count,
+so a rustc's codegen threads do not come from the slot's K. cargo still runs at most K rustc at
+once, since each waits on its sccache client, but each may use more threads than its token.
 
-A Claude Code chat, on macOS or Linux, whose start writes `CLAUDE_ENV_FILE`. Other harnesses
-(Codex, OpenCode) and the floor get no shim until each has a way to front `PATH` for its
-commands. They can still run `purlis build-slot` by hand. The person's own terminal is never
-slotted.
+The core pull request first measures this: two purlis-core builds under slots, sccache on, peak
+load. If it overshoots, the env file starts the chat's server under a jobserver of its own of a
+few tokens.
 
-## Size, and what ships first
+## Not in this design
 
-| part                                                                                     | estimate |
-| ---------------------------------------------------------------------------------------- | -------- |
-| `purlis-core` `buildslots`: the pool, widths, per-chat fairness, places (pure, unit tests) | ½ day    |
-| the hook line, parked waiters and EOF release in the session host                        | 1 day    |
-| `purlis build-slot`: subcommand list, private jobserver, nesting, fail-open, stderr lines | ½ day    |
-| the shim folder and `PATH` in a Claude Code chat's start, and its plane-format row       | ½ day    |
-| window: Builds status item and popover, story, Settings row                              | 1 day    |
-| quiet-task notice                                                                         | ¼ day    |
-| `[sandbox] build-slots` for other programs                                               | ¼ day    |
+- **`[sandbox] build-slots` for other programs** in `charter.toml`. `purlis build-slot <program>
+  --` covers them by hand, and macOS's make 3.81 and xcodebuild ignore a jobserver anyway. A
+  committed list would also let a chat's commit put a shim in front of any program, so it needs
+  its own design.
+- **Harnesses other than Claude Code**, and chats without a sandbox: no shim until each can put
+  a folder first on its commands' `PATH`.
+- **The person's own terminal**, and other users of the Mac: never slotted.
+- **Growing or shrinking a running build's width.**
 
-That is about **4 days**. The hook-socket tests bind a socket, which a task chat's sandbox
-denies, so they are read only in CI, at about an hour a round. This is over the 2-day line the
-brief set, so this pull request carries the design alone. A natural split for the follow-ups:
+## Size, and how it ships
 
-1. **Core and shim** (rows 1 to 4): the limit itself, with its stderr lines. This fixes the
-   overload, and is the half that matters.
-2. **Window and notice** (rows 5 and 6).
-3. **Other builders** (row 7).
+About **6 to 7 days**: the table's 5½, plus CI rounds and the guard oracle's marker commits. The
+task that wrote this design was to stop after the design if the work came to more than about 2
+days, so this pull request carries the design alone. Hook-socket tests bind a socket, which a
+task chat's sandbox denies, so they are read only in CI, at about an hour a round. `sandbox`
+and `hookwire` sources are on the guard oracle's reader list (`tools/guard-oracle/readers.toml`),
+so check whether each part needs the marker commits.
+
+| part                                                                                      | days |
+| ----------------------------------------------------------------------------------------- | ---- |
+| 1. The pool and the host's line: slots, one per chat, places, hangup, ages, bounds        | 2    |
+| 2. `purlis build-slot` and the shim folder on a chat's `PATH`; the sccache measurement    | 2    |
+| 3. The window's Builds item, its story, and the quiet-task notice                         | 1½   |
+
+Part 1 can land alone, unused; part 2 is what brings the load down.
