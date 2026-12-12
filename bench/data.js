@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797098746834,
+  "lastUpdate": 1797099308681,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76482,6 +76482,48 @@ window.BENCHMARK_DATA = {
             "value": 102.8433405,
             "unit": "ms",
             "extra": "median of 5 runs: 101.769, 102.027, 102.843, 102.992, 103.571 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1e5abd1639cde11c5e17d11a6537835a47c1d90c",
+          "message": "Guard oracle: the machine's temp cleaner no longer counts as a vault read (#9496) (#9546)\n\n* Guard oracle: the fixture is locked against the machine's temp cleaner (#9496), with a throwaway probe\n\nThe probe fails on purpose, to show in CI what systemd-tmpfiles does to a folder under /tmp. The next commit removes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9M3XN1WJ1GF4B83CQ5QM8JQ\nPurlis-Persona: steward\n\n* Guard oracle: remove the throwaway temp-cleaner probe; the whole-list marker (#9496)\n\nThe probe showed it on the runner: systemd-tmpfiles-clean.timer fires 15 minutes after boot,\nmid-run, and opens folders below /tmp (unlocked: 2 opens, locked: 0). This commit carries the\nmarker so the run draws the oracle's whole list; the next removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9MPD39ZF3EDQRVWH9DMFRJN\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9496)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MPD39ZF3EDQRVWH9DMFRJN\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker, with main merged in (#9496)\n\nThis commit carries the marker so the run draws the oracle's whole list; the next removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NCY07R6YZW6DG3TF4NJTWQ\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9496)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NCY07R6YZW6DG3TF4NJTWQ\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker again, pushed alone so its run draws the whole list (#9496)\n\nThe previous marker commit was pushed together with its removal, so it got no run of its own.\nThis commit carries the marker; the next removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NCY07R6YZW6DG3TF4NJTWQ\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#9496)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NCY07R6YZW6DG3TF4NJTWQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T17:31:50Z",
+          "tree_id": "f9b29b48d9c9380a5164cad3817511b4cd9421ec",
+          "url": "https://github.com/purlis/purlis/commit/1e5abd1639cde11c5e17d11a6537835a47c1d90c"
+        },
+        "date": 1797099294643,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.523089,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.504, 0.507, 0.523, 0.523, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.169554499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.165, 16.166, 16.170, 16.254, 16.261 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.513586,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.571, 101.953, 102.514, 102.640, 102.968 ms"
           }
         ]
       }
