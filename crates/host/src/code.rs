@@ -49,7 +49,9 @@ pub type FreeSpace = std::sync::Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
 
 /// How many bytes the file system holding `folder` has free for this user, where it says.
 pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    // The counts are `u32` on macOS and `u64` on Linux: the conversion is needed on one alone.
     #[cfg(unix)]
+    #[allow(clippy::useless_conversion)]
     {
         let stats = nix::sys::statvfs::statvfs(folder).ok()?;
         u64::from(stats.blocks_available()).checked_mul(u64::from(stats.fragment_size()))
