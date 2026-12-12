@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797047934145,
+  "lastUpdate": 1797048103477,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76020,6 +76020,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6434275,
             "unit": "ms",
             "extra": "median of 5 runs: 100.925, 101.079, 101.643, 102.464, 102.622 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8459e4afab2c7fab6edc4fc5862eb8e3ceb5120e",
+          "message": "Work view: the outcome bar, from opening it to a started chat, reported per release (W8, part of #737) (#9522)\n\n* Work view: the outcome bar, from opening it to a started chat, reported per release (W8, #737)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KSD8GJ190YVS37NX48BZNV\nPurlis-Persona: steward\n\n* Work view: the outcome bar's release step lives in CONTRIBUTING.md (W8, #737)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KSD8GJ190YVS37NX48BZNV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T03:14:10Z",
+          "tree_id": "8471100fb60e33f81fd8a501d30ae9388f9105f2",
+          "url": "https://github.com/purlis/purlis/commit/8459e4afab2c7fab6edc4fc5862eb8e3ceb5120e"
+        },
+        "date": 1797048094359,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37489400000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.364, 0.370, 0.375, 0.390, 0.395 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4557635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.395, 16.429, 16.456, 16.497, 16.516 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7057005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.388, 101.698, 101.706, 101.842, 102.103 ms"
           }
         ]
       }
