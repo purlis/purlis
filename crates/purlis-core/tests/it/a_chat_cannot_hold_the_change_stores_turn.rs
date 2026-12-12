@@ -173,7 +173,9 @@ fn a_starts_change_is_kept_while_an_entry_named_as_a_log_is_no_plain_file() {
                 "a hard link" => std::fs::hard_link(&outside, &log).unwrap(),
                 "a folder" => std::fs::create_dir(&log).unwrap(),
                 _ => {
-                    let made = std::process::Command::new("mkfifo").arg(&log).status();
+                    let made = purlis_core::forklock::status(
+                        std::process::Command::new("mkfifo").arg(&log),
+                    );
                     assert!(made.unwrap().success());
                 }
             }

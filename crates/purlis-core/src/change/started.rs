@@ -152,7 +152,12 @@ pub(super) fn turn(plane: &Path, ws: &str) -> Result<Option<Turn>, String> {
     {
         return Ok(None);
     }
-    let not_plain = || format!("{} is not a plain file, so nothing was done", path.display());
+    let not_plain = || {
+        format!(
+            "{} is not a plain file, so nothing was done",
+            path.display()
+        )
+    };
     let file = match std::fs::OpenOptions::new()
         .read(true)
         .write(true)
