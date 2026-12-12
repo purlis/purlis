@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797018990682,
+  "lastUpdate": 1797035553819,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75852,6 +75852,48 @@ window.BENCHMARK_DATA = {
             "value": 101.66614799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.780, 101.434, 101.666, 101.997, 102.405 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eae85392f688b18169fd98fc13478c2e6513fb1f",
+          "message": "Work view: GitLab's words and states on a chat's card, and the journey on GitLab's fake (W17a, part of #740) (#9514)\n\n* W17a: GitLab's words and states on the Work view's card, model tests and the journey on GitLab's fake (part of #740)\n\n- The card says a GitLab chat's merge request as MR !n and a failed pipeline as\n  Pipeline failed (GitHub keeps PR #n and CI failing), with tests per state and\n  stories for running, needs you and pipeline failed on GitLab.\n- Model tests per state on GitLab, and every GitLab pipeline status as ci_at\n  records it: only failed is red.\n- work/start: GitLab's closing is a bare iid, handed only to a merge request of\n  the issue's own project; a triggered start on a public GitLab project is\n  refused at the merge request's opening.\n- The GitLab twin of W16's journey on F2, in-process.\n- GitLab's fake reads an issue list's updated_after, as the item fill sends it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9K9R3TMC42XVMS8W9XPX5J1\nPurlis-Persona: steward\n\n* W17a: story pictures for the GitLab chat states, from #9511's stories run\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KHYAD405NCWR8FZTRN9ECD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-11T23:49:17Z",
+          "tree_id": "dad389de85e7dd331a7c1c53a9b911fbcc44cc9e",
+          "url": "https://github.com/purlis/purlis/commit/eae85392f688b18169fd98fc13478c2e6513fb1f"
+        },
+        "date": 1797035537218,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5669010000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.563, 0.567, 0.570, 0.572 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.564584500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.386, 16.490, 16.565, 16.578, 16.659 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.44277149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.083, 102.105, 102.443, 102.578, 102.681 ms"
           }
         ]
       }
