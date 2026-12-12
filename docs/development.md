@@ -47,6 +47,15 @@ npm run typecheck && npm run lint && npm run format:check && npm test
 npx tauri build --debug --no-bundle          # the app crate, with its frontend built first
 ```
 
+**The app's type-check has a heap limit of its own.** It needs about 2 GB (measured 2026-12-12),
+which is all Node allows by default on GitHub's 7 GB macOS runner, so `npm run build` there
+sometimes died with "JavaScript heap out of memory" (#9520). `npm run build` now allows `tsc`
+4096 MB, and `npm run typecheck`, which CI runs on every pull request that changes the app,
+allows it 3072 MB. So when the types outgrow the budget, `npm run typecheck` fails with that
+message first, while the build still has room. Then find what grew
+(`npx tsc --noEmit --extendedDiagnostics`), or raise both limits, the build's first and still
+below the runner's 7 GB. `tools/typecheck-heap.test.mjs` holds the budget below the build's limit.
+
 `tools/no-orphans.sh` counts every process of yours that started while the suite ran and is still
 running after it, so on a machine doing other work it names that work too. CI runs it with
 `--reap`, which also kills each one by pid; leave that off on a shared machine.
