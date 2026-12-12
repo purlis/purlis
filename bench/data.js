@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797086897406,
+  "lastUpdate": 1797093575567,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76272,6 +76272,48 @@ window.BENCHMARK_DATA = {
             "value": 102.44789599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.791, 102.220, 102.448, 102.485, 102.576 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "25632bede46d5b63ff9cb1fa3c6a6feb8a1d3eab",
+          "message": "Work view start bar: the timer restarts on focus, starts over 30 min are counted apart, and the slow log's wording is honest (#9523) (#9542)\n\nThe Work view's timer starts again when the window is focused again (and, as before, when its\nproject comes back in front), so time away is not a sample. tools/work-start-bar.mjs leaves a\nstart over 30 min out of the median and counts it apart. The slow log's docs no longer say\nnothing but a person reads it: Copy diagnostics copies its newest entries, and a chat can read\nthe file. Tests for a project shown again and a refused start; CONTRIBUTING gives the Linux path.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9N9WW6SKYZYF20Q709Z5WM9\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T15:53:20Z",
+          "tree_id": "dbf2db282139d7dd23fc86a0c52551a2d27f4397",
+          "url": "https://github.com/purlis/purlis/commit/25632bede46d5b63ff9cb1fa3c6a6feb8a1d3eab"
+        },
+        "date": 1797093559784,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4259035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.414, 0.423, 0.426, 0.433, 0.445 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.437559999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.168, 16.319, 16.438, 16.895, 16.916 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.743505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.846, 101.190, 101.744, 102.091, 102.616 ms"
           }
         ]
       }
