@@ -861,6 +861,40 @@ fn a_reconnect_followed_by_a_start_sends_nothing_the_runner_already_has() {
     );
 }
 
+/// **A take that died between `checkout` and `restore` restores the snapshot on the next take**
+/// (R-051, #9350): the runner is killed once the clone's tree is written and before its
+/// uncommitted work is put back; the next start ends with that work in the tree.
+#[test]
+fn a_take_that_died_before_restore_restores_on_the_next() {
+    let world = World::new();
+    let web = world.root.join("workspaces/app/web");
+    std::fs::write(web.join("README"), "web, changed\n").unwrap();
+    std::fs::write(web.join("login.rs"), "fn log_in() {}\n").unwrap();
+    let there = world.kept().join("workspaces/app/web");
+    purlis_core::codelink::a_take_dies_before_its_restore_in_a_test(&there);
+
+    let _ = World::starts_in_app(&world.sessions);
+    World::starts_in_app(&world.sessions).expect("the start after the take that died");
+
+    assert_eq!(
+        std::fs::read_to_string(there.join("login.rs"))
+            .ok()
+            .as_deref(),
+        Some("fn log_in() {}\n"),
+        "the snapshot's new file is in the tree"
+    );
+    assert_eq!(
+        std::fs::read_to_string(there.join("README")).unwrap(),
+        "web, changed\n",
+        "the snapshot's change is in the tree"
+    );
+    assert_eq!(
+        git(&there, &["symbolic-ref", "--short", "HEAD"]),
+        "fix-login",
+        "checked out on the branch"
+    );
+}
+
 /// **A window that holds the project anew sends a start nothing the runner kept** (#7866): a new
 /// link, the project held again over it, as after the app starts again or a link the runner did
 /// not carry over, and the code it sends is asked of the runner first.
