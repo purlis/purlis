@@ -14,14 +14,24 @@ import type { LockRow } from "../bindings";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { SettingGroup } from "./components";
 import { LiveRow } from "./SettingsTab";
-import { lockRowsSetting, NO_REPO_YET, STATE_SAYS } from "./lockRows";
+import {
+  ACCEPT_GAP,
+  lockRowsSetting,
+  NO_REPO_YET,
+  STATE_SAID,
+  STATE_SAYS,
+  WITHDRAW_GAP,
+} from "./lockRows";
 import {
   cannotRead,
+  DEPLOY_KEYS_SAYS,
+  deployKeysAccepted,
   GITLAB_TAGS_REFUSED,
   locked,
   lockedExcept,
   NO_ACCOUNT_CHOSEN,
   notLocked,
+  notLockedByDeployKeys,
   notLockedPersonBypasses,
   notRead,
 } from "./lockRows.testkit";
@@ -43,7 +53,13 @@ const meta = {
   // What the core answers: a story's `parameters.rows`, none by default.
   beforeEach: ({ parameters }) => {
     const rows = (parameters.rows as LockRow[] | undefined) ?? [];
-    mockIPC((cmd) => (cmd === "lock_shown" ? rows : null));
+    const accepted = (parameters.accepted as LockRow[] | undefined) ?? rows;
+    mockIPC((cmd) => {
+      if (cmd === "lock_shown") return rows;
+      if (cmd === "lock_gap_accept") return accepted;
+      if (cmd === "lock_gap_withdraw") return rows;
+      return null;
+    });
     return () => clearMocks();
   },
   decorators: [
@@ -108,5 +124,28 @@ export const NoRepoYet: Story = {
     const group = await canvas.findByRole("region", { name: "Repo locks" });
     await expect(await within(group).findByText(NO_REPO_YET)).toBeVisible();
     await expect(within(group).queryByRole("button")).toBeNull();
+  },
+};
+
+/**
+ * **Accept this gap for this repo** (G12b): a GitHub repo every write deploy key can bypass, a gap
+ * that says how many keys there are today and that a new one reopens it. The keyboard reaches the
+ * accept press and presses it; the row then reads locked with the gap accepted, and its Withdraw
+ * is next.
+ */
+export const AcceptAGap: Story = {
+  parameters: { rows: [notLockedByDeployKeys()], accepted: [deployKeysAccepted()] },
+  play: async ({ canvas, userEvent }) => {
+    const group = await canvas.findByRole("region", { name: "Repo locks" });
+    await expect(await within(group).findByText(DEPLOY_KEYS_SAYS)).toBeVisible();
+    const accept = within(group).getByRole("button", { name: ACCEPT_GAP });
+    await userEvent.click(within(group).getByRole("button", { name: /acme\/app/ }));
+    await userEvent.click(within(group).getByRole("button", { name: /acme\/app/ }));
+    await userEvent.tab();
+    await untilFocused(() => accept, "Tab reaches the accept press");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await expect(await within(group).findByText(STATE_SAID.locked_except)).toBeVisible();
+    await expect(within(group).getByRole("button", { name: WITHDRAW_GAP })).toBeVisible();
   },
 };

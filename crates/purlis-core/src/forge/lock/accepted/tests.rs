@@ -125,15 +125,29 @@ fn a_repos_acceptances_are_its_own() {
 }
 
 #[test]
-fn a_withdrawn_acceptance_leaves_the_gap_open_again() {
+fn a_gap_withdrawn_alone_reads_open_again_and_the_others_stay() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
-    store.withdraw(&api()).unwrap();
     store
-        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot(), nightly()], at("2026-12-10T12:00:00Z"))
         .unwrap();
-    store.withdraw(&api()).unwrap();
-    assert_eq!(store.read(&api(), API).unwrap(), []);
+    store.withdraw_gap(&api(), API, &bot()).unwrap();
+    assert_eq!(store.gaps(&api(), API).unwrap(), [nightly()]);
+    // The last one withdrawn leaves no file behind.
+    store.withdraw_gap(&api(), API, &nightly()).unwrap();
+    assert!(!store.file_of(&api()).exists());
+    // A gap never accepted, or a store with no file, is nothing to withdraw.
+    store.withdraw_gap(&api(), API, &bot()).unwrap();
+}
+
+#[test]
+fn a_withdrawal_over_a_newer_versions_file_is_refused_and_leaves_it_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |file| file["v"] = serde_json::json!(V + 1));
+    let before = std::fs::read(store.file_of(&api())).unwrap();
+    assert!(store.withdraw_gap(&api(), API, &bot()).is_err());
+    assert_eq!(std::fs::read(store.file_of(&api())).unwrap(), before);
 }
 
 /// What the store is for: the gaps it holds are the ones [`crate::forge::lock::read`] takes, so
