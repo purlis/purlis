@@ -128,7 +128,10 @@ fn a_writer_out_of_the_locks_reach_takes_its_turn_on_changes() {
     store::write(&f.plane, &f.ws, &record("other", &f.repo)).expect("it still writes");
     let answer = started::let_go(&f.plane, &f.ws, &f.repo, "other");
     assert!(answer.is_err(), "the notes out of reach: {answer:?}");
-    assert!(store::exists(&f.plane, &f.ws, "other"), "the change is kept");
+    assert!(
+        store::exists(&f.plane, &f.ws, "other"),
+        "the change is kept"
+    );
     let delete = kept_locked(&store::dir(&f.plane, &f.ws));
     let (plane, ws, third) = (f.plane.clone(), f.ws.clone(), record("third", &f.repo));
     let written = meanwhile(move || store::write(&plane, &ws, &third).map_err(|e| e.to_string()));

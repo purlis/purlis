@@ -1252,9 +1252,13 @@ mod tests {
             "another reader is let in"
         );
 
-        let refused = store.lock_within(std::time::Duration::from_millis(100)).map(drop);
+        let refused = store
+            .lock_within(std::time::Duration::from_millis(100))
+            .map(drop);
         assert!(
-            refused.as_ref().is_err_and(|e| e.contains("held only to read")),
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("held only to read")),
             "{refused:?}"
         );
     }
