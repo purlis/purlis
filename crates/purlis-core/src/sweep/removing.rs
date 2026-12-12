@@ -1187,6 +1187,9 @@ fn branch_outcome(
     ) {
         standing::Dropped::Deleted => {
             say(Say::Done(format!("Deleted branch {branch}").into()));
+            if let Some(line) = standing::take_let_go() {
+                say(Say::Info(line.into()));
+            }
             (BranchOutcome::Deleted, None)
         }
         standing::Dropped::Gone => {
@@ -1805,6 +1808,9 @@ pub(super) fn gone_branches(
                         format!("Deleted branch {branch} of {repo}, whose folder was gone ({why})")
                             .into(),
                     ));
+                    if let Some(line) = standing::take_let_go() {
+                        say(Say::Info(line.into()));
+                    }
                 }
                 Ok(standing::Dropped::Gone) => say(Say::Info(
                     format!("Branch {branch} of {repo} was already deleted").into(),

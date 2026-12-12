@@ -566,3 +566,92 @@ fn a_pushed_branchs_kept_answer_is_dropped_so_the_next_sweep_asks_for_its_reques
         "another branch keeps its answer"
     );
 }
+
+/// The widget clone's folder on the pushed branch, as the sweeper lists it.
+fn widget_folder() -> purlis_core::sweep::Folder {
+    purlis_core::sweep::Folder {
+        ws: "alpha".into(),
+        repo: "widget".into(),
+        piece: "api-2".into(),
+    }
+}
+
+fn bound_requests() -> purlis_core::finished::RequestCache {
+    let requests = purlis_core::finished::RequestCache::empty();
+    requests.bind(
+        "alpha",
+        "widget",
+        purlis_core::forge::Kind::GitHub,
+        "github.com",
+        "acme/widget",
+    );
+    requests
+}
+
+#[test]
+fn a_re_pushed_branchs_open_request_is_kept_so_its_badge_and_mergeability_stay() {
+    use purlis_core::finished::Request;
+    let world = World::new(&[("widget", &[])]);
+    let requests = bound_requests();
+    let key = requests.key_of("alpha", "widget", BRANCH).unwrap();
+    let open = Request::Open {
+        number: 7,
+        mergeable: purlis_core::forge::pr::Mergeable::Clean,
+        checks: purlis_core::reposmodel::Checks::None,
+        head: None,
+    };
+    requests.keep(key.clone(), open.clone());
+
+    asked_again(&requests, "alpha", &[widget_destination(&world)]);
+
+    assert_eq!(
+        requests.answer(&key),
+        Some(open),
+        "a push keeps an open request open: only its head moved"
+    );
+}
+
+#[test]
+fn a_push_hands_the_sweeper_a_fresh_read_of_the_pushed_branchs_folder_at_once() {
+    use purlis_core::sweep::{Scope, Trigger};
+    let world = World::new(&[("widget", &[])]);
+    let requests = bound_requests();
+    let mut handed = Vec::new();
+
+    read_after_push(
+        &requests,
+        "alpha",
+        &[widget_destination(&world)],
+        |repo, branch| {
+            if (repo, branch) == ("widget", BRANCH) {
+                vec![widget_folder()]
+            } else {
+                Vec::new()
+            }
+        },
+        |trigger, scope| handed.push((trigger, scope)),
+    );
+
+    assert_eq!(
+        handed,
+        vec![(Trigger::You, Scope::Folders(vec![widget_folder()]))],
+        "the request a first push opened is read now, not at the next fresh timer"
+    );
+}
+
+#[test]
+fn a_push_whose_branch_no_folder_is_on_hands_no_read() {
+    let world = World::new(&[("widget", &[])]);
+    let requests = bound_requests();
+    let mut handed = 0;
+
+    read_after_push(
+        &requests,
+        "alpha",
+        &[widget_destination(&world)],
+        |_, _| Vec::new(),
+        |_, _| handed += 1,
+    );
+
+    assert_eq!(handed, 0, "no read of the whole workspace for one push");
+}

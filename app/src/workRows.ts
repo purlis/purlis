@@ -4,6 +4,7 @@
 import type {
   ForgeKind,
   WorkChat,
+  WorkGroup,
   WorkItemChange,
   WorkItemFields,
   WorkMay,
@@ -25,6 +26,51 @@ export type WorkShown = "open" | "closed";
 /** The rows of `shown`'s state, in the model's order (the latest changed first). */
 export function rowsShown(model: WorkModel, shown: WorkShown): WorkRow[] {
   return model.rows.filter((row) => row.state === shown);
+}
+
+/**
+ * **What the view groups the items by** (W7, #737): nothing (the list), their state (the board's
+ * Open and Closed columns) or their milestone (a group per milestone, with its progress). The
+ * groups are the model's (`board.rs`); the view only draws them.
+ */
+export type WorkGroupBy = "none" | "state" | "milestone";
+
+/** The model's groups on `by`: none for the list. */
+export function groupsOf(model: WorkModel, by: WorkGroupBy): WorkGroup[] {
+  if (by === "none") return [];
+  return by === "state" ? model.groups.state : model.groups.milestone;
+}
+
+/** The rows of `group`, in its order. */
+export function groupRows(model: WorkModel, group: WorkGroup): WorkRow[] {
+  const byKey = new Map(model.rows.map((row) => [row.key, row]));
+  return group.rows.flatMap((key) => byKey.get(key) ?? []);
+}
+
+/** A milestone's progress in words: "2 of 3 closed". */
+export function progressSaid(group: WorkGroup): string {
+  return `${group.closed} of ${group.total} closed`;
+}
+
+/** A group's name with its due day where it has one: "1.0, due 2026-12-31". */
+export function groupSaid(group: WorkGroup): string {
+  return group.due === null ? group.title : `${group.title}, due ${group.due}`;
+}
+
+/** **"200 of 431"**, where the model's cap left some of `group`'s items out of its rows. */
+export function groupCappedSaid(group: WorkGroup): string | undefined {
+  return group.rows.length < group.total ? `${group.rows.length} of ${group.total}` : undefined;
+}
+
+/**
+ * **What a group with no row says**: that it holds no item, or, where it holds some but none is
+ * among the rows the model's cap kept (a milestone whose items are all closed and older than the
+ * latest 200), that none of them is shown.
+ */
+export function groupNoneSaid(group: WorkGroup): string {
+  return group.total === 0
+    ? `No items in ${group.title}`
+    : "None of its items is among the latest 200 shown";
 }
 
 /** How many items of `shown`'s state there are, before the model's cap. */

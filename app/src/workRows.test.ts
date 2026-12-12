@@ -13,6 +13,7 @@ import {
   chatShows,
   chatStatesSaid,
   emptySaid,
+  groupNoneSaid,
   keySaid,
   milestoneSaid,
   repoSaid,
@@ -28,6 +29,7 @@ import {
   MAY_NOTHING,
   MAY_TRIAGE,
   NO_WORK,
+  PAST_CAP_MILESTONE_WORK,
   PICKER_DETAIL,
   SOME_WORK,
   UNREAD_WORK,
@@ -189,6 +191,26 @@ describe("the detail pane's change (W12, #738)", () => {
   it("offers the pane's controls only where some right allows one", () => {
     expect(editable(MAY_NOTHING)).toBe(false);
     expect(editable(MAY_TRIAGE)).toBe(true);
+  });
+});
+
+describe("a group with no row (W7, #737)", () => {
+  const milestone = (key: string) => {
+    const group = PAST_CAP_MILESTONE_WORK.groups.milestone.find((each) => each.key === key);
+    if (group === undefined) throw new Error(`no group ${key}`);
+    return group;
+  };
+
+  it("says none of its items is shown, not that it has none, where the cap left them all out", () => {
+    const past = milestone("milestone:0.9");
+    expect(past.rows).toEqual([]);
+    expect(past.total).toBe(12);
+    expect(groupNoneSaid(past)).toBe("None of its items is among the latest 200 shown");
+  });
+
+  it("says it has no item where it holds none", () => {
+    const empty = { ...milestone("milestone:0.9"), closed: 0, total: 0 };
+    expect(groupNoneSaid(empty)).toBe("No items in 0.9");
   });
 });
 

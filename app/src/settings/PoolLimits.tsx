@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { PoolCodeFile, PoolLimitGroup, PoolLimitRow } from "../bindings";
+import type { PoolCodeFile, PoolCodeSettingRow, PoolLimitGroup, PoolLimitRow } from "../bindings";
 import { Notice } from "../Notice";
 import {
   askLimits,
@@ -11,6 +11,7 @@ import {
   rereadPools,
   resetPoolCode,
   saveLimits,
+  setPoolCode,
   usePools,
 } from "../pools";
 import { Badge } from "../ui/badge/Badge";
@@ -18,7 +19,7 @@ import { Button } from "../ui/button/Button";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { Disclosure } from "../ui/disclosure/Disclosure";
 import { TextField } from "../ui/field/Field";
-import { SettingRow } from "./components";
+import { Choice, SettingRow } from "./components";
 
 /** What the page says of limits, over its groups (A1, Q11). */
 const ABOUT =
@@ -275,10 +276,95 @@ function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
         </p>
       </header>
       {group.code_file !== null && <CodeFile pool={pool} file={group.code_file} />}
+      {group.settings.map((setting) => (
+        <CodeSettingRow key={setting.key} pool={pool} setting={setting} />
+      ))}
       {group.limits.map((row) => (
         <LimitRow key={row.key} pool={pool} row={row} />
       ))}
     </section>
+  );
+}
+
+/**
+ * **Where a code setting's value comes from**, in a sentence (#9346): nothing more for the default
+ * or the person's own, which the badge marks; where it could not be read, what purlis uses.
+ */
+function originSaid(setting: PoolCodeSettingRow): string | undefined {
+  switch (setting.origin) {
+    case "default":
+    case "you":
+      return undefined;
+    case "unread":
+      return `Its value could not be read, so purlis uses ${setting.value}.`;
+    case "file_unreadable":
+      return `The file of code settings could not be read, so purlis uses ${setting.value}.`;
+  }
+}
+
+/**
+ * **One of the pool's code settings** (#9346, design §2): every value it takes in a list, saved as
+ * it is picked; what it does; where its value comes from; and Reset to its default, on for a value
+ * the person set or one that could not be read. A refused save says why under it, in the core's
+ * words, and the list shows what is held. Where the whole file could not be read, the list is out
+ * of reach: the Code group's own Reset writes the file anew.
+ */
+function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSettingRow }) {
+  const [why, setWhy] = useState<string>();
+  // One save after another, and only the newest pick's answer is shown.
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
+  const picking = useRef(0);
+  const save = (typed: string | null) => {
+    const mine = ++picking.current;
+    setWhy(undefined);
+    saves.current = saves.current.then(async () => {
+      const refused = await setPoolCode(pool, setting.key, typed);
+      if (mine === picking.current) setWhy(refused);
+    });
+  };
+  const set = setting.origin === "you";
+  const unread = setting.origin === "unread";
+  const said = originSaid(setting);
+  return (
+    <div className="pool-limit">
+      <SettingRow
+        label={setting.plain}
+        help={setting.help}
+        origin={
+          said ??
+          (set
+            ? `${setting.value}, set by you. Default ${setting.default_said}.`
+            : `${setting.value}, the default.`)
+        }
+        modified={set}
+        error={why === undefined ? undefined : [why]}
+        reset={{
+          label: `Reset to ${setting.default_said}`,
+          name: `Reset to ${setting.default_said}: ${setting.plain} on pool ${pool}`,
+          disabled: !(set || unread),
+          onReset: () => save(null),
+        }}
+        control={(ids) => (
+          <Choice
+            ids={ids}
+            kind="select"
+            value={setting.value}
+            disabled={setting.origin === "file_unreadable"}
+            options={setting.choices.map((choice) => ({ value: choice, label: choice }))}
+            onValueChange={(to) => {
+              // A value that could not be read is written even where the safe value is picked.
+              if (to !== setting.value || unread) save(to);
+            }}
+          />
+        )}
+      />
+      <p className="ui-setting-help ui-text-secondary pool-limit-says">
+        {set && <Badge variant="accent">You set this</Badge>}
+        <span>
+          Default {setting.default_said}.{said !== undefined && ` ${said}`}
+        </span>
+      </p>
+    </div>
   );
 }
 

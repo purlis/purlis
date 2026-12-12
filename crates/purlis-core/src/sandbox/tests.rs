@@ -747,6 +747,14 @@ fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue(
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
 }
 
+/// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
+/// branch. A chat that wrote one could have a person's change deleted; one that read them would
+/// learn which changes are a start's. Held from every chat, reading and writing, on both systems.
+#[test]
+fn a_start_s_note_never_reaches_a_chat() {
+    every_harness_denies_reading_and_writing(crate::change::started::root);
+}
+
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
 /// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
 fn every_harness_denies_reading_and_writing(
