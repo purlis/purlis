@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797035553819,
+  "lastUpdate": 1797043157629,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75894,6 +75894,48 @@ window.BENCHMARK_DATA = {
             "value": 102.44277149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 102.083, 102.105, 102.443, 102.578, 102.681 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3e8a65079ec3f9c343ed94ce681a8c5dda3a8510",
+          "message": "App build: tsc gets a 4 GB heap, and the type-check a smaller budget (#9520) (#9521)\n\nThe type-check needs about 2 GB, which is Node's default limit on GitHub's\nmacOS runner, so npm run build there sometimes ran out of heap.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KW5Y165FW6ZHK4NF5CVYRP\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T01:52:37Z",
+          "tree_id": "bce49c234b24345ad035ac0675e6bd8dc512d794",
+          "url": "https://github.com/purlis/purlis/commit/3e8a65079ec3f9c343ed94ce681a8c5dda3a8510"
+        },
+        "date": 1797043146218,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.36057000000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.322, 0.360, 0.361, 0.361, 0.362 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3671525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.083, 16.093, 16.367, 16.607, 16.741 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4374905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.999, 101.371, 101.437, 101.701, 102.457 ms"
           }
         ]
       }
