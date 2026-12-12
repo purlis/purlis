@@ -380,6 +380,7 @@ fn a_moment_under_its_kinds_threshold_is_not_written_and_one_at_it_is() {
             since: 0,
             commands: vec![],
         },
+        work_start(0),
     ];
 
     for slow in under.iter().chain(&at) {
@@ -404,6 +405,8 @@ fn the_thresholds_are_the_ones_each_writer_held_to_before_they_were_the_logs() {
     // Written whatever their time: they have none.
     assert_eq!(from(Kind::Visibility), 0);
     assert_eq!(from(Kind::AnswerSummary), 0);
+    // Written whatever its time: a median of the slow ones alone is not the bar's.
+    assert_eq!(from(Kind::WorkStart), 0);
 }
 
 /// **Stall and answer rows keep at least the 2.3 h they covered on 2026-11-27** (#7891). Then
@@ -599,6 +602,28 @@ fn an_answer_summary_is_one_json_line_with_each_commands_count_median_and_99th_p
     assert_eq!(recent_in(&file), vec![summary]);
 }
 
+fn work_start(ms: u32) -> Slow {
+    Slow::WorkStart {
+        ms,
+        at: 1_793_000_000_000,
+        release: "0.5.3".into(),
+    }
+}
+
+#[test]
+fn a_work_start_is_one_json_line_with_how_long_when_and_the_release_and_nothing_of_the_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+
+    record_in(&file, &work_start(42_000)).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "{\"kind\":\"work_start\",\"ms\":42000,\"at\":1793000000000,\"release\":\"0.5.3\"}\n"
+    );
+    assert_eq!(recent_in(&file), vec![work_start(42_000)]);
+}
+
 #[test]
 fn a_visibility_line_written_before_it_named_its_window_reads_back_with_none() {
     let dir = tempfile::tempdir().unwrap();
@@ -652,13 +677,14 @@ fn each_kinds_name_is_the_tag_its_line_is_written_with() {
             since: 0,
             commands: vec![],
         },
+        work_start(1),
     ];
     let mut seen = std::collections::HashSet::new();
     for slow in &one_of_each {
         assert_eq!(kind_of(&line(slow)), Some(slow.kind()), "{}", line(slow));
         seen.insert(slow.kind());
     }
-    // Each of the eight kinds, once.
+    // Each of the nine kinds, once.
     assert_eq!(seen.len(), one_of_each.len());
 }
 
