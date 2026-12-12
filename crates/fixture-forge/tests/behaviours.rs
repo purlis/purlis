@@ -324,18 +324,26 @@ fn the_fixture_forge_refuses_a_fetch_whose_wants_it_cannot_read() {
 #[test]
 fn the_fixture_forge_refuses_a_want_that_is_not_a_commit() {
     let (forge, app, _) = forge_with_history();
-    let tree = String::from_utf8(
-        Command::new("git")
-            .args(["--git-dir", &app.git_dir().display().to_string()])
-            .args(["rev-parse", "main^{tree}"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_string();
-    let (ran, _) = fetch(&forge.url(&app), Some(forge.ca_file()), &tree, &[]);
+    // A blob only this repository holds: not the empty tree, which git knows without asking.
+    let mut writing = Command::new("git")
+        .args(["--git-dir", &app.git_dir().display().to_string()])
+        .args(["hash-object", "-w", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writing
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"a blob the forge holds\n")
+        .unwrap();
+    let blob = String::from_utf8(writing.wait_with_output().unwrap().stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(blob.len(), 40, "a blob's oid: {blob:?}");
+    let (ran, _) = fetch(&forge.url(&app), Some(forge.ca_file()), &blob, &[]);
     assert!(!ran.ok, "{ran:?}");
     assert!(ran.err.contains("not our ref"), "{}", ran.err);
 }

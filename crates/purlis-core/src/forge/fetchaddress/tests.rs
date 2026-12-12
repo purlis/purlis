@@ -21,7 +21,11 @@ fn only_a_fenced_build_can_name_the_fixture_forges_address() {
         .match_indices("fn fixture(")
         .map(|(at, _)| at)
         .collect();
-    assert_eq!(constructors.len(), 1, "one constructor of the fixture's address");
+    assert_eq!(
+        constructors.len(),
+        1,
+        "one constructor of the fixture's address"
+    );
     let above: Vec<&str> = source[..constructors[0]]
         .lines()
         .rev()
@@ -38,7 +42,11 @@ fn only_a_fenced_build_can_name_the_fixture_forges_address() {
         .find("\n    }\n")
         .map(|at| constructors[0] + at)
         .expect("the constructor's end");
-    assert_eq!(source.matches("ca: Some(").count(), 1, "one place gives a CA");
+    assert_eq!(
+        source.matches("ca: Some(").count(),
+        1,
+        "one place gives a CA"
+    );
     let given = source.find("ca: Some(").unwrap();
     assert!(
         (constructors[0]..body_end).contains(&given),
