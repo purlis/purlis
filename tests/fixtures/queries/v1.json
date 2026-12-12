@@ -335,12 +335,18 @@
                 "description": "open or closed."
               },
               "open_issues": {
-                "type": "integer",
-                "description": "How many of its issues are open."
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "How many of its issues are open, or null where the forge was not asked (on GitLab a closed milestone, or one past the first 20 active ones) or did not answer."
               },
               "closed_issues": {
-                "type": "integer",
-                "description": "How many of its issues are closed."
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "How many of its issues are closed, or null as open_issues is."
               },
               "url": {
                 "type": "string",
