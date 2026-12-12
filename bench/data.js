@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797099308681,
+  "lastUpdate": 1797109276255,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76524,6 +76524,48 @@ window.BENCHMARK_DATA = {
             "value": 102.513586,
             "unit": "ms",
             "extra": "median of 5 runs: 101.571, 101.953, 102.514, 102.640, 102.968 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e443815236e7a96611a7596d720550df55c19e46",
+          "message": "Merge holds: follow-ups after #9487 (#9491) (#9554)\n\n* WIP: merge-hold follow-ups after #9487 (#9491), carried over; marker whole-list.toml; build not yet verified\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9MP3QYZ96MV2FNT8C7GRKW7\nPurlis-Persona: steward\n\n* Remove the guard-oracle marker (#9491)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MP3QYZ96MV2FNT8C7GRKW7\nPurlis-Persona: steward\n\n* Add the guard-oracle marker (#9491)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ND2CQEQ96M7023YFCY9M24\nPurlis-Persona: steward\n\n* Remove the guard-oracle marker (#9491)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ND2CQEQ96M7023YFCY9M24\nPurlis-Persona: steward\n\n* Add the guard-oracle marker again, for its own run (#9491)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ND2CQEQ96M7023YFCY9M24\nPurlis-Persona: steward\n\n* Remove the guard-oracle marker (#9491)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ND2CQEQ96M7023YFCY9M24\nPurlis-Persona: steward\n\n* Add the guard-oracle marker for this re-ship's own run (#9491)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NKYR5N1DPBVWC85Q9YXK0A\nPurlis-Persona: steward\n\n* Remove the guard-oracle marker (#9491)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NKYR5N1DPBVWC85Q9YXK0A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T20:05:18Z",
+          "tree_id": "74e807417b839bc5328464889006377d1aa3636c",
+          "url": "https://github.com/purlis/purlis/commit/e443815236e7a96611a7596d720550df55c19e46"
+        },
+        "date": 1797109265634,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35804,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.339, 0.348, 0.358, 0.363, 0.371 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.342758500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.205, 16.285, 16.343, 16.366, 16.476 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.83490400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.369, 101.715, 101.835, 103.196, 103.527 ms"
           }
         ]
       }
