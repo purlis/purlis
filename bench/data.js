@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797059780058,
+  "lastUpdate": 1797062007087,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76104,6 +76104,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1676745,
             "unit": "ms",
             "extra": "median of 5 runs: 100.260, 101.550, 102.168, 102.861, 103.055 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e75305de540f67297118992e92563eac5b64607d",
+          "message": "D1: runner and relay refusals are typed, carry data, and are said only to peers that know them (#9345) (#9526)\n\n* D1: typed refusals carry their data and are said only to peers that know them (#9345)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n* D1: the typed-refusal protocol test, ADR 0068 amendment and changes fragment (#9345)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n* D1: allow the free-space conversion only macOS needs (#9345)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n* D1: unpack a test's objects through forklock (#9345)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n* D1: gate an answer's abilities where it is written to a link, so a relay tells an older window none (#9345)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T07:06:49Z",
+          "tree_id": "3695a37b10af4378e47707399fd152495d7080ba",
+          "url": "https://github.com/purlis/purlis/commit/e75305de540f67297118992e92563eac5b64607d"
+        },
+        "date": 1797061986647,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5231750000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.502, 0.516, 0.523, 0.531, 0.532 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.319554500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.144, 16.253, 16.320, 16.385, 16.721 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8865175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.730, 101.775, 101.887, 101.919, 101.945 ms"
           }
         ]
       }
