@@ -24,12 +24,16 @@ use purlis_core::dockerpool::{Docker, Made};
 use purlis_host::CommandConnector;
 use purlis_session_protocol::hostlink::{self, Handshake, Identity, LinkKey, Linked, Liveness};
 use purlis_session_protocol::link::Acceptor;
-use purlis_session_protocol::session::{CallError, Client, CodeRef};
+use purlis_session_protocol::session::{CallError, Client, CodeHeld, CodeRef};
 use purlis_session_protocol::view::{Opened, Viewer};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// How long a link may take to come up, and a code stream to open.
 pub const PATIENCE: Duration = Duration::from_secs(90);
+/// How long a send is given, as the window gives one through `codeSendTime`: an hour, past the
+/// longest cell (purlis's history over the rig's link, about twenty-five minutes), so a send is
+/// never ended by its own limit here.
+pub const SEND_WITHIN: Duration = Duration::from_secs(60 * 60);
 /// The project a send goes into.
 pub const PROJECT: &str = "01J9PRJCT00000000000000000";
 /// The repository's folder in it: the project's own.
@@ -296,12 +300,19 @@ pub async fn send_whole(
             oid: one.oid.clone(),
         })
         .collect();
-    let asked = client.take_code(
+    // Held as the window holds a send (`held_for_a_send`): to the bundle's own length, so a
+    // bundle past the host's default gibibyte is asked for as the window asks for it.
+    let asked = client.take_code_held(
         PROJECT,
         REPO,
         transfer,
         refs,
         Some(format!("refs/heads/{}", "main")),
+        Some(CodeHeld {
+            most_bytes: bundle.bytes,
+            within_secs: SEND_WITHIN.as_secs(),
+            bytes: Some(bundle.bytes),
+        }),
     );
     let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let writing = write(streams, &bundle.file, fault, Arc::clone(&written));

@@ -7,9 +7,10 @@
 //! (`tests/remote-docker/up.sh`: `docker:dind` behind an sshd, with 40 ms ± 10 ms of latency and
 //! 1 % loss), each send crossing the pool's own SSH forward.
 //!
-//! - purlis's own history and a generated repository of [`GENERATED_MIB`] MiB, each to a fresh
-//!   runner and then to its successor made beside it, at the pool's default memory and at half
-//!   of it: each is taken, with no out-of-memory kill in the runner's cgroup;
+//! - purlis's own history, whole, to a fresh runner at the pool's default memory; a generated
+//!   repository of [`GENERATED_MIB`] MiB to a fresh runner and then to its successor made beside
+//!   it, at the default memory and at half of it: each is taken, with no out-of-memory kill in
+//!   the runner's cgroup;
 //! - the SSH forward cut mid-send (`tests/remote-faults/faults.sh drop` on the sshd): the link
 //!   ends under the send, and the runner runs on.
 //!
@@ -97,19 +98,21 @@ fn sent(
     ended
 }
 
-/// **A fresh runner there and then its successor, made beside it, each take `bundle` whole**
-/// over the forward at `memory_mib`, with no out-of-memory kill in either's cgroup.
-fn fresh_then_successor(pool: &str, bundle: &Bundle, memory_mib: u64) {
+/// **A fresh runner there, and then its successor made beside it where `successor` is, each
+/// take `bundle` whole** over the forward at `memory_mib`, with no out-of-memory kill in either's
+/// cgroup.
+fn sent_whole_to(pool: &str, bundle: &Bundle, memory_mib: u64, successor: bool) {
     let Some((_fixture, _remote, docker, image)) = rig(pool) else {
         return;
     };
     let mut removes = Removes::new(&docker);
     let (key, desktop) = first_send::desktop_key();
     let cell = format!("whole first send, memory {memory_mib} MiB");
-    for (kind, name) in [
+    let runners = [
         ("fresh", pool.to_owned()),
         ("successor", dockerpool::successor_name(pool, &image)),
-    ] {
+    ];
+    for (kind, name) in runners.into_iter().take(if successor { 2 } else { 1 }) {
         let (made, runner) = made(&docker, &image, &name, memory_mib, &desktop, &mut removes);
         let ended = sent(&docker, &made, &key, runner, bundle, None);
         let seen = Evidence::of(&docker, &made);
@@ -144,8 +147,11 @@ fn rig_is_there() -> bool {
     .is_some()
 }
 
+/// **purlis's own history, whole, to a fresh runner there at the default memory**: what
+/// 2026-12-09 sent, once (see the local file's cell of the same name: 2.7 GiB that day). Over
+/// the rig's link it takes about twenty-five minutes.
 #[test]
-fn purlis_history_reaches_a_fresh_runner_and_its_successor_over_ssh_at_the_default_memory() {
+fn purlis_history_reaches_a_fresh_runner_over_ssh_at_the_default_memory() {
     purlis_core::unsteered!();
     if !rig_is_there() {
         return;
@@ -153,19 +159,7 @@ fn purlis_history_reaches_a_fresh_runner_and_its_successor_over_ssh_at_the_defau
     let scratch = tempfile::tempdir().unwrap();
     let repo = first_send::purlis_history(scratch.path());
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&pool(), &bundle, DEFAULT_MEMORY);
-}
-
-#[test]
-fn purlis_history_reaches_a_fresh_runner_and_its_successor_over_ssh_at_half_the_memory() {
-    purlis_core::unsteered!();
-    if !rig_is_there() {
-        return;
-    }
-    let scratch = tempfile::tempdir().unwrap();
-    let repo = first_send::purlis_history(scratch.path());
-    let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&pool(), &bundle, HALF_MEMORY);
+    sent_whole_to(&pool(), &bundle, DEFAULT_MEMORY, false);
 }
 
 #[test]
@@ -178,7 +172,7 @@ fn a_generated_repository_reaches_a_fresh_runner_and_its_successor_over_ssh_at_t
     let scratch = tempfile::tempdir().unwrap();
     let repo = first_send::generated(scratch.path(), GENERATED_MIB);
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&pool(), &bundle, DEFAULT_MEMORY);
+    sent_whole_to(&pool(), &bundle, DEFAULT_MEMORY, true);
 }
 
 #[test]
@@ -190,7 +184,7 @@ fn a_generated_repository_reaches_a_fresh_runner_and_its_successor_over_ssh_at_h
     let scratch = tempfile::tempdir().unwrap();
     let repo = first_send::generated(scratch.path(), GENERATED_MIB);
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&pool(), &bundle, HALF_MEMORY);
+    sent_whole_to(&pool(), &bundle, HALF_MEMORY, true);
 }
 
 /// Runs `faults.sh --machine <machine> <verb>`; a verb that fails fails the test.

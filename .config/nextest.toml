@@ -95,6 +95,18 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 filter = "package(purlis-core) & binary(it) & test(/^a_live_remote_chat_survives_the_faults_that_define_trust::/)"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# The whole first send's cells (#9340, D9.4): each sends a whole repository to a Docker pool's
+# runner, locally or over the rig's SSH link with its latency and loss. A generated 256 MiB sent
+# to a fresh runner and its successor took 270 s over that link (run 48930463693), and purlis's
+# own history, 2.7 GiB on 2026-12-09, takes about twenty-five minutes there: forty before a cell
+# is called hung. Each cell's row of the cause table is its output, shown as it ends, so a
+# passing run's rows are in the job's log (a job's summary cannot be read through the API).
+[[profile.ci.overrides]]
+filter = "package(purlis-core) & binary(it) & test(/^a_whole_first_send_reaches_a_(remote_)?docker_pools_runner::/)"
+slow-timeout = { period = "60s", terminate-after = 40 }
+success-output = "immediate"
+retries = 0
+
 # The remote start's step table (#7182) is this test's output, not a diagnosis: it prints what each
 # step of a start cost over SSH, the baseline `docs/research/2026-11-remote-start-baseline.md` is
 # read from. nextest keeps a passing test's output to itself and a job's summary cannot be read

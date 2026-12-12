@@ -5,12 +5,13 @@
 //! the code-to-runners effort, D9.3 and D9.4): the reproduction matrix of the send that failed
 //! on 2026-12-09 with "the host closed the link", kept as tests.
 //!
-//! - purlis's own history and a generated repository of [`GENERATED_MIB`] MiB, each to a fresh
-//!   runner and then to its successor made beside it (a new container with a new home volume,
-//!   as after a desktop update, #2749), at the pool's default memory and at half of it: each is
-//!   taken, and the runner's cgroup counts no out-of-memory kill;
-//! - the runner's home on a volume of bounded size (a `tmpfs`, never the engine's own disk) too
-//!   small for the send: refused as a full disk, with the link up;
+//! - purlis's own history, whole, to a fresh runner at the pool's default memory; a generated
+//!   repository of [`GENERATED_MIB`] MiB to a fresh runner and then to its successor made beside
+//!   it (a new container with a new home volume, as after a desktop update, #2749), at the
+//!   default memory and at half of it: each is taken, and the runner's cgroup counts no
+//!   out-of-memory kill;
+//! - the runner's home, on the engine's disk, filled until too little is left for the send:
+//!   refused as a full disk, with the link up;
 //! - the runner's container stopped mid-send: the link ends under the send, in the words of
 //!   2026-12-09 (the pinning cell, which P2 turns over);
 //! - the `docker exec` that carries the link killed mid-send: the link ends, the runner runs on;
@@ -37,9 +38,12 @@ use crate::support::first_send::{
 const DEFAULT_MEMORY: u64 = 4096;
 const HALF_MEMORY: u64 = DEFAULT_MEMORY / 2;
 
-/// The bounded home of the disk cell: room for a runner's host and its project, not for the
-/// send.
-const SMALL_HOME_MIB: u64 = 64;
+/// What the disk cell leaves free on the runner's home: room for a runner's host and its
+/// project, not for the send.
+const ROOM_LEFT_MIB: u64 = 96;
+
+/// The file that fills it.
+const FILLER: &str = ".b2-filler";
 
 /// This machine's Docker and the runner image of this build, or `None` on a laptop without them.
 fn engine() -> Option<(Docker, Image, tempfile::TempDir)> {
@@ -112,17 +116,24 @@ fn sent(
     (ended, Evidence::of(docker, made))
 }
 
-/// **A fresh runner and then its successor, made beside it, each take `bundle` whole** at
-/// `memory_mib`, with no out-of-memory kill in either's cgroup.
-fn fresh_then_successor(docker: &Docker, image: &Image, bundle: &Bundle, memory_mib: u64) {
+/// **A fresh runner, and then its successor made beside it where `successor` is, each take
+/// `bundle` whole** at `memory_mib`, with no out-of-memory kill in either's cgroup.
+fn sent_whole_to(
+    docker: &Docker,
+    image: &Image,
+    bundle: &Bundle,
+    memory_mib: u64,
+    successor: bool,
+) {
     let mut removes = Removes::new(docker);
     let (key, desktop) = first_send::desktop_key();
     let pool = pool();
     let cell = format!("whole first send, memory {memory_mib} MiB");
-    for (kind, name) in [
+    let runners = [
         ("fresh", pool.clone()),
         ("successor", dockerpool::successor_name(&pool, image)),
-    ] {
+    ];
+    for (kind, name) in runners.into_iter().take(if successor { 2 } else { 1 }) {
         let (made, runner) = made(
             docker,
             image,
@@ -161,8 +172,13 @@ fn fresh_then_successor(docker: &Docker, image: &Image, bundle: &Bundle, memory_
     }
 }
 
+/// **purlis's own history, whole, to a fresh runner at the default memory**: what 2026-12-09
+/// sent. Once, and to a fresh runner only: the history was 2.7 GiB that day, most of it the
+/// stories' screenshot baselines, and a send of it takes most of half an hour on a CI runner. A
+/// successor and half the memory are the generated repository's cells, of about the size the
+/// history was when the send was designed (235 MiB).
 #[test]
-fn purlis_history_reaches_a_fresh_runner_and_its_successor_at_the_default_memory() {
+fn purlis_history_reaches_a_fresh_runner_at_the_default_memory() {
     purlis_core::unsteered!();
     let Some((docker, image, _settings)) = engine() else {
         return;
@@ -170,19 +186,7 @@ fn purlis_history_reaches_a_fresh_runner_and_its_successor_at_the_default_memory
     let scratch = tempfile::tempdir().unwrap();
     let repo = first_send::purlis_history(scratch.path());
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&docker, &image, &bundle, DEFAULT_MEMORY);
-}
-
-#[test]
-fn purlis_history_reaches_a_fresh_runner_and_its_successor_at_half_the_memory() {
-    purlis_core::unsteered!();
-    let Some((docker, image, _settings)) = engine() else {
-        return;
-    };
-    let scratch = tempfile::tempdir().unwrap();
-    let repo = first_send::purlis_history(scratch.path());
-    let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&docker, &image, &bundle, HALF_MEMORY);
+    sent_whole_to(&docker, &image, &bundle, DEFAULT_MEMORY, false);
 }
 
 #[test]
@@ -194,7 +198,7 @@ fn a_generated_repository_reaches_a_fresh_runner_and_its_successor_at_the_defaul
     let scratch = tempfile::tempdir().unwrap();
     let repo = first_send::generated(scratch.path(), GENERATED_MIB);
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&docker, &image, &bundle, DEFAULT_MEMORY);
+    sent_whole_to(&docker, &image, &bundle, DEFAULT_MEMORY, true);
 }
 
 #[test]
@@ -206,12 +210,14 @@ fn a_generated_repository_reaches_a_fresh_runner_and_its_successor_at_half_the_m
     let scratch = tempfile::tempdir().unwrap();
     let repo = first_send::generated(scratch.path(), GENERATED_MIB);
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
-    fresh_then_successor(&docker, &image, &bundle, HALF_MEMORY);
+    sent_whole_to(&docker, &image, &bundle, HALF_MEMORY, true);
 }
 
-/// **Docker's disk full, on a disk of its own** (D9.3's second cause): the runner's home is a
-/// `tmpfs` volume of [`SMALL_HOME_MIB`], so the send fills that and never the engine's disk. The
-/// runner refuses it in words that name a full disk; the link stays up; nothing is taken.
+/// **Docker's disk full** (D9.3's second cause): the runner's home, on the engine's disk, is
+/// filled until [`ROOM_LEFT_MIB`] is left, less than the send. The runner refuses it in words that
+/// name a full disk; the link stays up; nothing is taken. The filler goes as soon as the send
+/// ends, and the home with the runner. A volume made beforehand of a bounded size is no way in: a
+/// runner's home is a volume made for it alone, and `Docker::make` refuses one already there.
 #[test]
 fn a_runner_home_too_small_for_the_send_refuses_it_as_a_full_disk_and_the_link_stays_up() {
     purlis_core::unsteered!();
@@ -223,50 +229,36 @@ fn a_runner_home_too_small_for_the_send_refuses_it_as_a_full_disk_and_the_link_s
     let bundle = first_send::bundled(&repo, &scratch.path().join("b"));
     let mut removes = Removes::new(&docker);
     let (key, desktop) = first_send::desktop_key();
-    let name = pool();
-    let (user, _) = docker.declared(&image).unwrap();
-    let volume = format!("{name}-small-home");
-    removes.volumes.push(volume.clone());
-    cli(
-        &docker,
-        &[
-            "volume",
-            "create",
-            "--driver",
-            "local",
-            "--opt",
-            "type=tmpfs",
-            "--opt",
-            "device=tmpfs",
-            "--opt",
-            &format!("o=size={SMALL_HOME_MIB}m,uid={0},gid={0}", user.uid()),
-            &volume,
-        ],
-    )
-    .expect("a bounded volume is made");
     let (made, runner) = made(
         &docker,
         &image,
-        &name,
+        &pool(),
         DEFAULT_MEMORY,
-        Some(volume.clone()),
+        None,
         &desktop,
         &mut removes,
     );
-    let mounted = cli(
+    let id = made.container.as_str();
+    let left = cli(
         &docker,
         &[
-            "volume",
-            "inspect",
-            "--format",
-            "{{json .Options}}",
-            &volume,
+            "exec",
+            id,
+            "sh",
+            "-c",
+            &format!(
+                "set -e; free=$(df -Pk \"$HOME\" | awk 'NR==2 {{print $4}}'); \
+                 fallocate -l $(( (free - {ROOM_LEFT_MIB} * 1024) * 1024 )) \"$HOME/{FILLER}\"; \
+                 df -Pk \"$HOME\" | awk 'NR==2 {{print $4}}'"
+            ),
         ],
     )
-    .unwrap();
+    .expect("the runner's home is filled");
+    let left_mib = left.trim().parse::<u64>().unwrap_or(u64::MAX) / 1024;
     assert!(
-        mounted.contains("tmpfs") && mounted.contains(&format!("size={SMALL_HOME_MIB}m")),
-        "the runner's home is the bounded tmpfs, not the engine's disk: {mounted}"
+        left_mib < bundle.bytes / (1024 * 1024),
+        "the runner's home has less room than the send: {left_mib} MiB left for {}",
+        bundle.named
     );
     let (ended, seen) = sent(
         &docker,
@@ -277,9 +269,13 @@ fn a_runner_home_too_small_for_the_send_refuses_it_as_a_full_disk_and_the_link_s
         &bundle,
         None,
     );
+    let _ = cli(
+        &docker,
+        &["exec", id, "sh", "-c", &format!("rm -f \"$HOME/{FILLER}\"")],
+    );
     first_send::row(
         "local Docker",
-        &format!("runner home {SMALL_HOME_MIB} MiB"),
+        &format!("runner home with {ROOM_LEFT_MIB} MiB left"),
         "fresh",
         &bundle,
         &ended,

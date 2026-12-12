@@ -1278,17 +1278,18 @@ jobs:
     # a merge group and a push.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.parity != 'false') }}
     runs-on: ubuntu-24.04
-    # The build and the suites, about 40 minutes, and the whole first send's cells, about 20.
-    timeout-minutes: 75
+    # The build and the suites, about 30 minutes, and the whole first send's cells, about 40:
+    # purlis's history alone is 2.7 GiB (#9340).
+    timeout-minutes: 100
     env:
       # A Docker pool's target is made here or its test fails (`behaviour::in_a_docker_pool`).
       PURLIS_PARITY: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request's merge commit and the base branch's tip, or a push and the commit
-          # before it: what the change is.
-          fetch-depth: 2
+          # Every commit: what the change is (the base's tip, or the commit before a push), and
+          # purlis's whole history, which the whole first send's matrix sends (#9340, D9.4).
+          fetch-depth: 0
       - name: The commit this change is measured against
         id: base
         uses: ./.github/actions/change-base
@@ -1406,7 +1407,7 @@ jobs:
       # take Docker's memory and disk. Each writes its row of the cause table to the summary.
       - name: A whole first send to a Docker pool's runner, cell by cell
         if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
-        timeout-minutes: 30
+        timeout-minutes: 55
         run: >-
           tools/no-orphans.sh --reap --
           cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
@@ -1688,9 +1689,11 @@ jobs:
     if: needs.remote-parity-build.outputs.run == 'true'
     runs-on: ubuntu-24.04
     # Its rig, about 6 minutes, the fault step's own 60, the behaviour suite's few and the whole
-    # first send's 40: two hours and a quarter. The fault suite took 8.6 minutes at the median of 2026-12-02 and 03; 44 is its worst
-    # case by the sum of its waits (the step's comment), and its limit is the step's 60 (#7817).
-    timeout-minutes: 135
+    # first send's 60 (purlis's history over the rig's link is about 25 of them, #9340): two hours
+    # and a half. The fault suite took 8.6 minutes at the median of 2026-12-02 and 03; 44 is its
+    # worst case by the sum of its waits (the step's comment), and its limit is the step's 60
+    # (#7817).
+    timeout-minutes: 150
     env:
       # A missing fixture fails here instead of passing unrun (`support::real_infra`).
       PURLIS_PARITY: "1"
@@ -1698,6 +1701,9 @@ jobs:
       FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # purlis's whole history, which the whole first send's remote cells send (#9340).
+          fetch-depth: 0
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1793,7 +1799,7 @@ jobs:
       # time: the cut changes the sshd. Each writes its row of the cause table to the summary.
       - name: A whole first send to a remote Docker pool's runner, cell by cell
         if: ${{ !cancelled() && steps.images.outcome == 'success' && steps.machine.outcome == 'success' }}
-        timeout-minutes: 40
+        timeout-minutes: 60
         run: |
           # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
           tools/no-orphans.sh --reap -- \
