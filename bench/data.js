@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797114209763,
+  "lastUpdate": 1797119465825,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76608,6 +76608,48 @@ window.BENCHMARK_DATA = {
             "value": 102.018659,
             "unit": "ms",
             "extra": "median of 5 runs: 100.795, 101.821, 102.019, 102.214, 102.750 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "587015d8664496b8a00f0f7fce2527d4f92dd3fb",
+          "message": "Work view groups after W7: the forge's milestone counts (GitLab's capped), open milestones first, accessibility (#9510) (#9564)\n\n* Work view groups after W7: the forge's milestone counts, open milestones first, accessibility points (#9510)\n\n- The fill reads each repo's milestone list (open and closed, with counts) once a run and in\n  the round after one whose page changed an item, paced as a milestone read's pages, and the\n  item cache keeps the counts (plane-format: item-cache's milestones).\n- A milestone's progress is the forge's count in each repo whose list named it, and the items\n  purlis holds elsewhere; a title shared across repos names the repos it spans.\n- Milestones with open items come before the finished ones.\n- Each group is a named group under its heading, not a landmark; its badge's count is said in\n  words; its progress is a Meter; the rows map is built once per list.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NA1C4M6W8BXPVCPMRBEJYC\nPurlis-Persona: steward\n\n* GitLab milestone read: count only the first 20 active milestones, keep held counts for the rest, pace the fill by the real call count, and re-read only once a listing is done (#9553's review)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NN2ATDGKGG8XYVDJAA1R39\nPurlis-Persona: steward\n\n* Work view stories: Board, Milestones and MilestonePastTheCap baselines, Chromium and WebKit, from #9556's stories run\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NN2ATDGKGG8XYVDJAA1R39\nPurlis-Persona: steward\n\n* Pin the nullable milestone counts in the query fixture and the artifact kit's types\n\npurlis.forge_milestones' open_issues and closed_issues may be null since the GitLab\nmilestone-cost fix; tests/fixtures/queries/v1.json and purlis-page.d.ts still pinned\nplain integers.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NYE9KZJ12708ZD6S8XQM0F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T23:00:19Z",
+          "tree_id": "507cce1b24483f537347342a3d2f28fdeac66ff3",
+          "url": "https://github.com/purlis/purlis/commit/587015d8664496b8a00f0f7fce2527d4f92dd3fb"
+        },
+        "date": 1797119453225,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6919930000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.665, 0.683, 0.692, 0.693, 0.715 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.659874000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.366, 16.566, 16.660, 16.690, 16.724 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.74264199999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.299, 101.519, 101.743, 102.610, 103.111 ms"
           }
         ]
       }
