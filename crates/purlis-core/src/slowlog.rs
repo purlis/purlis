@@ -37,8 +37,11 @@
 //! a kind that comes often never cuts into the hours another covers (#7891). A line is only
 //! appended, by one writer thread, and the file is cut back to the caps once a kind passes its
 //! cap by half again ([`Log`], #8319). Machine, device-bound, transient (ADR 0069; `docs/plane-format.md`):
-//! never in a plane, never sent, and nothing is lost but a record when it is deleted. Not the
-//! audit and not telemetry (O1, ADR 0075): nothing reads it but a person, through [`recent`].
+//! never in a plane, never sent by purlis, and nothing is lost but a record when it is deleted.
+//! Not the audit and not telemetry (O1, ADR 0075): a person reads it, through [`recent`], and
+//! the window's Copy diagnostics copies its newest 200 entries into a report that leaves the
+//! machine only where the person pastes it. A chat's sandbox does not deny it, so a chat on
+//! this machine can read it too (#9523).
 //!
 //! **Never a chat's content.** An entry is the fields of [`Slow`] and nothing else: a
 //! command's name and never its arguments, a tab's name and never what it shows.
