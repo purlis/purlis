@@ -117,6 +117,34 @@ fn status(dir: &Path) -> String {
 }
 
 #[test]
+fn a_move_whose_take_died_before_its_restore_is_checked_out_whole_by_the_next() {
+    let world = World::new();
+    crate::codelink::a_take_dies_before_its_restore_in_a_test(&world.runner);
+
+    world.move_to_runner().expect_err("the first take dies");
+    assert!(
+        !crate::testgit::run(&world.runner, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok(),
+        "a take that died leaves HEAD unborn"
+    );
+    assert_eq!(
+        read(&world.runner, "new.txt"),
+        None,
+        "it died before its restore"
+    );
+
+    world.move_to_runner().expect("the next move");
+    assert_eq!(git(&world.runner, &["branch", "--show-current"]), "fix");
+    assert_eq!(
+        read(&world.runner, "fix.txt").as_deref(),
+        Some("fixed, not yet committed\n")
+    );
+    assert_eq!(
+        read(&world.runner, "new.txt").as_deref(),
+        Some("brand new\n")
+    );
+}
+
+#[test]
 fn a_work_tree_moved_to_the_runner_and_back_keeps_its_branch_commits_and_uncommitted_work() {
     let world = World::new();
 

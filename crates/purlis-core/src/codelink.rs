@@ -1143,7 +1143,7 @@ pub fn check_out_fresh(
         return Err(git_failed("check the code out", &ran));
     }
     #[cfg(any(test, feature = "test-support"))]
-    dies_here_in_a_test(repo)?;
+    dies_here_in_a_test(repo, DiesAt::BeforeRestore)?;
     if let Some(uncommitted) = uncommitted {
         let source = format!("--source={uncommitted}");
         let mut args: Vec<&str> = quiet.to_vec();
@@ -1153,6 +1153,8 @@ pub fn check_out_fresh(
             return Err(git_failed("put the uncommitted work back", &ran));
         }
     }
+    #[cfg(any(test, feature = "test-support"))]
+    dies_here_in_a_test(repo, DiesAt::AfterRestore)?;
     // HEAD is born last (#9350): a take that dies before this leaves it unborn, so the next take
     // checks the tree out again and puts the uncommitted work back.
     let ran = run(repo, &["symbolic-ref", "HEAD", branch])?;
@@ -1162,33 +1164,50 @@ pub fn check_out_fresh(
     Ok(())
 }
 
-/// The repositories whose next take dies between writing its tree and putting the uncommitted
-/// work back ([`a_take_dies_before_its_restore_in_a_test`]).
+/// **Where a test's take dies** ([`a_take_dies_in_a_test`]).
 #[cfg(any(test, feature = "test-support"))]
-static DIES_BEFORE_RESTORE: std::sync::Mutex<Vec<std::path::PathBuf>> =
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiesAt {
+    /// Once the branch's tree is written, before the uncommitted work is put back.
+    BeforeRestore,
+    /// Once the uncommitted work is put back, before HEAD names the branch.
+    AfterRestore,
+}
+
+/// The repositories whose next take dies, and where ([`a_take_dies_in_a_test`]).
+#[cfg(any(test, feature = "test-support"))]
+static DIES: std::sync::Mutex<Vec<(std::path::PathBuf, DiesAt)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// **For tests only**: the next take into `repo` dies once its tree is written and before the
-/// uncommitted work is put back (#9350), leaving `repo` as a runner killed there leaves it. By
-/// path, so a test's take on a thread of the host's own is reached and no other test's is.
+/// **For tests only**: the next take into `repo` dies `at` that point of its check-out (#9350),
+/// leaving `repo` as a runner killed there leaves it. By path, so a test's take on a thread of
+/// the host's own is reached and no other test's is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn a_take_dies_in_a_test(repo: &Path, at: DiesAt) {
+    DIES.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((repo.to_path_buf(), at));
+}
+
+/// [`a_take_dies_in_a_test`] once the tree is written, before the uncommitted work is put back.
 #[cfg(any(test, feature = "test-support"))]
 pub fn a_take_dies_before_its_restore_in_a_test(repo: &Path) {
-    DIES_BEFORE_RESTORE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(repo.to_path_buf());
+    a_take_dies_in_a_test(repo, DiesAt::BeforeRestore);
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn dies_here_in_a_test(repo: &Path) -> Result<(), Refused> {
-    let mut dying = DIES_BEFORE_RESTORE
+fn dies_here_in_a_test(repo: &Path, here: DiesAt) -> Result<(), Refused> {
+    let mut dying = DIES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let here = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
-    match dying.iter().position(|one| *one == here || one == repo) {
-        Some(at) => {
-            dying.remove(at);
-            Err(Refused::Git("the take died before its restore".into()))
+    let real = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    match dying
+        .iter()
+        .position(|(one, at)| *at == here && (*one == real || one == repo))
+    {
+        Some(found) => {
+            dying.remove(found);
+            Err(Refused::Git(format!("the take died at {here:?}")))
         }
         None => Ok(()),
     }
