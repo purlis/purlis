@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797048103477,
+  "lastUpdate": 1797059780058,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76062,6 +76062,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7057005,
             "unit": "ms",
             "extra": "median of 5 runs: 101.388, 101.698, 101.706, 101.842, 102.103 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c4fc7a9e85fabeedb372a6a568774642c808f201",
+          "message": "Fixture forge: git http-backend over https with its own CA, for tests only (B1, #9339) (#9495)\n\n* Fixture forge: tests first, behaviours not yet wired (B1, #9339)\n\nRed on purpose: the fixture forge's switches and FetchAddress::fixture's\nchecks are stubs, so each behaviour test fails on its assertion. The next\ncommit wires them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: the crate and the address, tests first (B1, #9339)\n\nThe new files of the red commit before it: behaviours still stubs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: wire its switches and the address's checks (B1, #9339)\n\nFetchAddress::fixture answers only in a test build (crate::fence::FENCED,\nas gitcredential's secure() does) and checks https, a host that is a name,\nno userinfo, no query or fragment, a repository path and one PEM CA.\n\nThe forge refuses an oid, serves a force-pushed-away oid and a sibling\nfork's oid through the parent (each a switch), redirects, sends sideband\ntext, goes silent on a fetch, and answers 429 with Retry-After and 503.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: red again, warning-free, for CI's test run (B1, #9339)\n\nThe first red commit did not compile under -D warnings (an unused function),\nso no test ran. This one stubs the same behaviours and compiles; the next\ncommit restores the implementation.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: the implementation again, and no constant assertion (B1, #9339)\n\nRestores the switches and the address's checks after the red run, and drops\nassert!(FENCED) from the address's tests, which clippy refuses as a\nconstant assertion.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Git guard: a test-only crate is not shipped code (B1, #9339)\n\nevery_git_call_goes_through_the_runner walked crates/fixture-forge, whose\ngit http-backend runs as a CGI program with the environment CGI needs, which\nthe runner does not pass. The guard now skips the crates release-features\nholds out of every shipped build, and fails if one it skips is not held\nthere. git-policy.md says so beside test fixtures.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: the review's fixes (B1, #9339)\n\n- FetchAddress::fixture is compiled under the fenced feature alone, with no\n  bool seam; a test pins the attribute and that only it gives a CA.\n  Forge::address goes: a test builds the address itself.\n- The certificate is valid from a day before now to thirty days after,\n  never ending at a year's turn.\n- The forge listens on IPv6's loopback too, at the same port; Drop never\n  waits on a wake connection; the accept loop polls and cannot spin.\n- The rules fail closed: an undecodable gzip or a cut pkt-line refuses the\n  fetch, and a want that is not a commit is not served.\n- It listens on loopback only (the library panics, the binary exits 2);\n  --refuse takes either case; git is found on the inherited PATH.\n- Tests: the 429 and 503 tests check git saw the status; new tests for the\n  fail-closed reads, a non-commit want, both loopbacks, loopback only, and\n  the binary's flags and JSON line.\n\nThe rest is #9528.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: a non-commit want is a blob the client must ask for; fmt (B1, #9339)\n\nThe test asked for the commits' tree, the empty tree, which git holds\nwithout fetching, so no want was sent and the test passed for no reason.\nIt now asks for a blob only the forge holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T06:26:20Z",
+          "tree_id": "4f881f5763fc1145380f1ed3a2ab97ed23cd81e0",
+          "url": "https://github.com/purlis/purlis/commit/c4fc7a9e85fabeedb372a6a568774642c808f201"
+        },
+        "date": 1797059769295,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7221545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.705, 0.708, 0.722, 0.733, 0.739 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5294275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.486, 16.524, 16.529, 16.691, 16.835 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1676745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.260, 101.550, 102.168, 102.861, 103.055 ms"
           }
         ]
       }
