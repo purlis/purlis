@@ -10,6 +10,7 @@ use purlis_core::work::log::{Cause, Op, append, append_alias};
 
 use purlis_core::reposmodel::{Checks, Mergeable, NeedsRead, OpenRequest, RecordedCi};
 
+use super::board::WorkGroup;
 use super::*;
 
 const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
@@ -797,4 +798,482 @@ fn a_chats_folder_is_the_listed_folder_its_directory_is_in() {
         Some("one".to_owned())
     );
     assert_eq!(found("/p/workspaces/alpha/api"), None);
+}
+
+// W12 (#738): what the detail pane offers, from the rights the fill read.
+
+/// The rights `push` and `triage`, as a repo read answers them.
+fn rights(push: Option<bool>, triage: Option<bool>) -> Rights {
+    Rights { push, triage }
+}
+
+const EVERYTHING: WorkMay = WorkMay {
+    body: true,
+    labels: true,
+    milestone: true,
+};
+
+#[test]
+fn a_repo_the_person_may_push_to_offers_every_control_of_its_issues() {
+    let f = fixture();
+    let model = model_of(&f);
+    assert_eq!(row(&model, "github:github.com/acme/api#12").may, EVERYTHING);
+    assert_eq!(
+        row(&model, "gitlab:gitlab.example.com/team/app#3").may,
+        EVERYTHING
+    );
+}
+
+#[test]
+fn a_user_without_triage_rights_is_offered_no_label_control_on_either_forge() {
+    let f = fixture();
+    for place in [api(), app()] {
+        f.cache
+            .set_rights(&place, rights(Some(false), Some(false)))
+            .unwrap();
+    }
+    let model = model_of(&f);
+    for key in [
+        "github:github.com/acme/api#12",
+        "gitlab:gitlab.example.com/team/app#3",
+    ] {
+        assert_eq!(row(&model, key).may, WorkMay::default(), "{key}");
+    }
+}
+
+#[test]
+fn rights_the_fill_has_not_read_offer_nothing() {
+    let f = fixture();
+    let unread = Place::github("github.com", "acme/unread").unwrap();
+    f.cache
+        .upsert(
+            &unread,
+            &[item(
+                "github:github.com/acme/unread#1",
+                "Read me",
+                State::Open,
+                "2026-12-03T10:00:00Z",
+            )],
+            None,
+        )
+        .unwrap();
+    let (repos, links) = read(&f.root, &f.cache, &BTreeSet::from([unread]));
+    let model = model("alpha", &repos, &links, &open_chats());
+    assert_eq!(
+        row(&model, "github:github.com/acme/unread#1").may,
+        WorkMay::default()
+    );
+}
+
+#[test]
+fn triage_alone_offers_labels_and_milestone_and_on_github_not_the_description() {
+    let triage = Some(rights(Some(false), Some(true)));
+    assert_eq!(
+        may(triage, ForgeKind::Github, WorkKind::Issue),
+        WorkMay {
+            body: false,
+            labels: true,
+            milestone: true,
+        }
+    );
+    // A GitLab Reporter edits an issue's description.
+    assert_eq!(may(triage, ForgeKind::Gitlab, WorkKind::Issue), EVERYTHING);
+}
+
+#[test]
+fn rights_a_forge_did_not_say_are_none_and_push_carries_triage() {
+    let unsaid = Some(rights(None, None));
+    for forge in [ForgeKind::Github, ForgeKind::Gitlab] {
+        assert_eq!(may(unsaid, forge, WorkKind::Issue), WorkMay::default());
+        assert_eq!(
+            may(Some(rights(Some(true), None)), forge, WorkKind::Issue),
+            EVERYTHING
+        );
+    }
+}
+
+#[test]
+fn an_epic_offers_no_control_whatever_the_rights() {
+    let all = Some(rights(Some(true), Some(true)));
+    assert_eq!(
+        may(all, ForgeKind::Gitlab, WorkKind::Epic),
+        WorkMay::default()
+    );
+}
+
+// **Group by one field** (W7, #737): the board and the milestones view, from one mechanism.
+
+/// An item of `key_text` in the milestone `title`, due on `due` where it has a due day.
+fn in_milestone(
+    key_text: &str,
+    state: State,
+    updated: &str,
+    title: &str,
+    due: Option<jiff::civil::Date>,
+) -> Cached {
+    let mut it = item(key_text, key_text, state, updated);
+    it.milestone = Some(CachedMilestone {
+        title: title.to_owned(),
+        due,
+    });
+    it
+}
+
+/// The fixture, with `1.0` given two closed items (one in each repo) beside `api#12`, and an
+/// earlier milestone `0.9` holding one open item.
+fn grouped_fixture() -> Fixture {
+    let f = fixture();
+    let due = Some(jiff::civil::date(2026, 12, 31));
+    f.cache
+        .upsert(
+            &api(),
+            &[
+                in_milestone(
+                    "github:github.com/acme/api#16",
+                    State::Closed,
+                    "2026-12-06T10:00:00Z",
+                    "1.0",
+                    due,
+                ),
+                in_milestone(
+                    "github:github.com/acme/api#17",
+                    State::Open,
+                    "2026-11-01T10:00:00Z",
+                    "0.9",
+                    Some(jiff::civil::date(2026, 11, 30)),
+                ),
+            ],
+            None,
+        )
+        .unwrap();
+    f.cache
+        .upsert(
+            &app(),
+            &[in_milestone(
+                "gitlab:gitlab.example.com/team/app#4",
+                State::Closed,
+                "2026-12-03T10:00:00Z",
+                "1.0",
+                due,
+            )],
+            None,
+        )
+        .unwrap();
+    f
+}
+
+/// A group as `(key, title, due, closed, total, rows)`.
+type Said<'a> = (&'a str, &'a str, Option<&'a str>, u32, u32, Vec<&'a str>);
+
+/// Each group as [`Said`].
+fn said(groups: &[WorkGroup]) -> Vec<Said<'_>> {
+    groups
+        .iter()
+        .map(|group| {
+            (
+                group.key.as_str(),
+                group.title.as_str(),
+                group.due.as_deref(),
+                group.closed,
+                group.total,
+                group.rows.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect()
+}
+
+/// #737's acceptance, for W7: "the board rebuilds to the same state and writes no file". The
+/// board (by state) and the milestones (with their progress) are built twice from the same cache
+/// and come out the same, and building them wrote nothing.
+#[test]
+fn the_board_rebuilds_to_the_same_state_and_writes_no_file() {
+    let f = grouped_fixture();
+    let before = files_under(&f.dir);
+    let first = model_of(&f);
+    let second = model_of(&f);
+    assert_eq!(
+        first.groups, second.groups,
+        "the same cache, the same groups"
+    );
+    assert_eq!(
+        files_under(&f.dir),
+        before,
+        "grouping wrote, removed or touched no file"
+    );
+    let api = |n: u32| format!("github:github.com/acme/api#{n}");
+    let (a12, a13, a14, a15, a16, a17) = (api(12), api(13), api(14), api(15), api(16), api(17));
+    let g3 = "gitlab:gitlab.example.com/team/app#3";
+    let g4 = "gitlab:gitlab.example.com/team/app#4";
+    assert_eq!(
+        said(&first.groups.state),
+        vec![
+            (
+                "open",
+                "Open",
+                None,
+                0,
+                5,
+                vec![g3, a12.as_str(), a14.as_str(), a15.as_str(), a17.as_str()]
+            ),
+            (
+                "closed",
+                "Closed",
+                None,
+                3,
+                3,
+                vec![a16.as_str(), a13.as_str(), g4]
+            ),
+        ],
+        "the board: Open then Closed, each in the model's order"
+    );
+    assert_eq!(
+        said(&first.groups.milestone),
+        vec![
+            (
+                "milestone:0.9",
+                "0.9",
+                Some("2026-11-30"),
+                0,
+                1,
+                vec![a17.as_str()]
+            ),
+            (
+                "milestone:1.0",
+                "1.0",
+                Some("2026-12-31"),
+                2,
+                3,
+                vec![a12.as_str(), a16.as_str(), g4]
+            ),
+            (
+                "none",
+                "No milestone",
+                None,
+                1,
+                4,
+                vec![g3, a14.as_str(), a15.as_str(), a13.as_str()]
+            ),
+        ],
+        "a group per milestone across both repos, the soonest due first, with its closed of all"
+    );
+}
+
+/// A milestone's progress counts every item of it, not only the rows W6's cap leaves: 205 closed
+/// items and 1 open one are 205 of 206, though only 200 closed rows are drawn.
+#[test]
+fn a_milestones_progress_counts_the_items_the_cap_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    let cache = ItemCache::at(base.join("item-cache"));
+    let mut items: Vec<Cached> = (1..=205)
+        .map(|n| {
+            in_milestone(
+                &format!("github:github.com/acme/api#{n}"),
+                State::Closed,
+                "2026-12-01T10:00:00Z",
+                "1.0",
+                None,
+            )
+        })
+        .collect();
+    items.push(in_milestone(
+        "github:github.com/acme/api#999",
+        State::Open,
+        "2026-12-01T10:00:00Z",
+        "1.0",
+        None,
+    ));
+    cache.upsert(&api(), &items, None).unwrap();
+    let (repos, links) = read(&root, &cache, &BTreeSet::from([api()]));
+    let model = model("alpha", &repos, &links, &[]);
+    let [milestone] = model.groups.milestone.as_slice() else {
+        panic!("one milestone: {:?}", said(&model.groups.milestone));
+    };
+    assert_eq!((milestone.closed, milestone.total), (205, 206));
+    assert_eq!(
+        milestone.rows.len(),
+        1 + MOST_ROWS,
+        "its rows are the model's"
+    );
+    assert_eq!(milestone.due, None, "a milestone with no due day says none");
+}
+
+/// With no item cache on this machine there is nothing to group, but the board still has its two
+/// columns, so the view never draws a board with none.
+#[test]
+fn with_no_item_cache_the_board_has_its_two_empty_columns_and_no_milestone() {
+    let f = fixture();
+    let model = answer(&f.root, "alpha", None, &[]).unwrap();
+    assert_eq!(
+        said(&model.groups.state),
+        vec![
+            ("open", "Open", None, 0, 0, vec![]),
+            ("closed", "Closed", None, 0, 0, vec![]),
+        ]
+    );
+    assert!(model.groups.milestone.is_empty());
+}
+
+// **The card's live state on GitLab** (W17a, #740): the same four states, read from the same
+// sources, for a chat on a GitLab issue: its merge request by its iid, and its pipeline red
+// where GitLab's pipeline status, as the forge cache records it, failed.
+
+/// An open merge request of a folder's branch, `!7`, whose own checks say `checks`.
+fn merge_request(checks: Checks) -> OpenRequest {
+    OpenRequest {
+        number: 7,
+        ..request(checks)
+    }
+}
+
+/// The GitLab row `app#3`, with [`GONE_CHAT`] open in this app on its branch, in state `live`.
+fn gitlab_card(live: ChatLive) -> WorkChat {
+    let f = fixture();
+    let (repos, links) = read(&f.root, &f.cache, &places());
+    let chats = [OpenChat {
+        session: 9,
+        id: GONE_CHAT.to_owned(),
+        name: "Ship the build".to_owned(),
+        branch: Some("3-ship-the-build".to_owned()),
+        folder: None,
+        live,
+    }];
+    let model = model("alpha", &repos, &links, &chats);
+    let row = row(&model, "gitlab:gitlab.example.com/team/app#3");
+    assert_eq!(row.forge, ForgeKind::Gitlab);
+    assert_eq!(row.chats.len(), 1, "{row:?}");
+    row.chats[0].clone()
+}
+
+/// A card's four states: running, needs you, its request, its CI red.
+fn states(card: &WorkChat) -> (bool, bool, Option<u64>, bool) {
+    (card.running, card.needs_you, card.request, card.ci_red)
+}
+
+#[test]
+fn on_gitlab_a_chat_whose_turn_is_in_flight_is_running() {
+    let card = gitlab_card(live(true, false, None));
+    assert_eq!(states(&card), (true, false, None, false));
+}
+
+#[test]
+fn on_gitlab_a_chat_in_the_needs_you_queue_needs_you() {
+    let card = gitlab_card(live(false, true, None));
+    assert_eq!(states(&card), (false, true, None, false));
+}
+
+#[test]
+fn on_gitlab_a_chat_whose_branch_has_an_open_merge_request_shows_it_by_its_iid() {
+    let read = folder(Some(merge_request(Checks::Passing)), None);
+    let card = gitlab_card(live(false, false, Some(&read)));
+    assert_eq!(states(&card), (false, false, Some(7), false));
+}
+
+#[test]
+fn on_gitlab_a_merge_request_whose_pipeline_failed_at_the_tip_is_red() {
+    let ci = RecordedCi {
+        request: Some(7),
+        ..recorded("failed", TIP)
+    };
+    let read = folder(Some(merge_request(Checks::None)), Some(ci));
+    let card = gitlab_card(live(true, false, Some(&read)));
+    assert_eq!(states(&card), (true, false, Some(7), true));
+}
+
+#[test]
+fn on_gitlab_a_failed_pipeline_at_the_tip_with_no_merge_request_is_red() {
+    let ci = RecordedCi {
+        request: None,
+        ..recorded("failed", TIP)
+    };
+    let read = folder(None, Some(ci));
+    let card = gitlab_card(live(false, false, Some(&read)));
+    assert_eq!(states(&card), (false, false, None, true));
+}
+
+#[test]
+fn on_gitlab_a_pipeline_that_failed_at_a_commit_the_branch_has_left_is_not_red() {
+    let ci = RecordedCi {
+        request: Some(7),
+        ..recorded("failed", OLDER)
+    };
+    let read = folder(Some(merge_request(Checks::None)), Some(ci));
+    let card = gitlab_card(live(false, false, Some(&read)));
+    assert_eq!(states(&card), (false, false, Some(7), false));
+}
+
+/// A GitLab whose pipelines list answers one pipeline, `status` at [`TIP`].
+struct Pipelines(&'static str);
+
+impl purlis_core::forge::transport::Transport for Pipelines {
+    fn send(
+        &self,
+        _forge: &purlis_core::forge::Forge,
+        _call: &purlis_core::forge::transport::Call,
+    ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer> {
+        let out = serde_json::json!([{"id": 1, "status": self.0, "sha": TIP}]).to_string();
+        Ok(purlis_core::forge::transport::Reply::of(
+            0,
+            out,
+            String::new(),
+        ))
+    }
+
+    fn check_auth(
+        &self,
+        _forge: &purlis_core::forge::Forge,
+    ) -> Result<(), purlis_core::forge::ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn on_gitlab_only_a_failed_pipeline_is_red_of_every_status_gitlab_names() {
+    // GitLab 19.4's thirteen pipeline statuses (`doc/api/pipelines.md`), read by the GitLab
+    // backend's `ci_at` as the forge cache's refresh reads them, then by the card.
+    let statuses = [
+        "created",
+        "waiting_for_resource",
+        "preparing",
+        "waiting_for_callback",
+        "pending",
+        "running",
+        "success",
+        "failed",
+        "canceling",
+        "canceled",
+        "skipped",
+        "manual",
+        "scheduled",
+    ];
+    for status in statuses {
+        let backend = purlis_core::forge::Forge {
+            kind: purlis_core::forge::Kind::GitLab,
+            host: "gitlab.example.com".into(),
+        }
+        .backend_over(std::sync::Arc::new(Pipelines(status)));
+        let ci = backend
+            .ci_at(
+                &purlis_core::forge::backend::Caller::window().background(),
+                "team/app",
+                "3-ship-the-build",
+            )
+            .unwrap_or_else(|_| panic!("{status}: the pipeline is read"));
+        assert_eq!(ci.at.as_deref(), Some(TIP), "{status}");
+        let recorded = RecordedCi {
+            state: ci.word.clone(),
+            request: Some(7),
+            at: at("2026-12-10T09:00:00Z"),
+            head: ci.at,
+        };
+        let read = folder(Some(merge_request(Checks::None)), Some(recorded));
+        assert_eq!(
+            live(false, false, Some(&read)).ci_red,
+            status == "failed",
+            "{status}, recorded as {:?}",
+            ci.word
+        );
+    }
 }

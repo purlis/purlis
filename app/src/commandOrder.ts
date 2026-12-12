@@ -133,6 +133,12 @@ export const LANES = {
    * press will change (G12b).
    */
   lock: { reads: ["lockShown"], changes: [] },
+  /**
+   * A work item on its forge (W12, #738): the detail pane's read of an issue, and the person's
+   * save to it. A read asked after a save waits for it, so the pane never draws the item as it was
+   * before the save it just made. No file of the project's: the forge holds it.
+   */
+  workItem: { reads: ["workItem"], changes: ["saveWorkItem"] },
   /** This machine's store: the person's pins in a project, by its path. */
   pins: {
     reads: ["planePins", "chatsRunOn", "projectChatsRunOn"],

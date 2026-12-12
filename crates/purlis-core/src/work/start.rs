@@ -69,7 +69,13 @@ impl Start {
 
     /// The line the request's block carries, in its forge's words: GitHub closes an issue for
     /// `Closes #12` in a pull request's description, and GitLab's default closing pattern reads
-    /// the same words in a merge request's.
+    /// the same words in a merge request's (W17a, #740).
+    ///
+    /// **A bare number, on both forges.** GitLab reads `#12` against the project the merge
+    /// request targets, and its number is the issue's `iid` there, never its global `id`. The
+    /// closing is handed only to a request of the item's own repo ([`Closing::of`]), so the bare
+    /// iid always names the item and no project-qualified reference (`group/proj#12`) is needed.
+    /// Like GitHub, GitLab closes it when the request merges into the default branch.
     pub fn closing_line(&self) -> String {
         match self.repo.forge.kind {
             Kind::GitHub | Kind::GitLab => format!("Closes #{}", self.number),

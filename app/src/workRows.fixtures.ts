@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { WorkChat, WorkModel, WorkRow } from "./bindings";
+import type { WorkChat, WorkGroup, WorkItemDetail, WorkMay, WorkModel, WorkRow } from "./bindings";
 
 /**
  * **Stand-in Work models** (W6, #737), as `work_model` answers them, for the Work view's stories
@@ -10,6 +10,15 @@ import type { WorkChat, WorkModel, WorkRow } from "./bindings";
 
 const API = "github:github.com/acme/api";
 const APP = "gitlab:gitlab.example.com/team/app";
+
+/** Every control of the detail pane offered: the person may push to the repo (W12). */
+export const MAY_ALL: WorkMay = { body: true, labels: true, milestone: true };
+
+/** No control offered: the person has neither push nor triage rights on the repo (W12). */
+export const MAY_NOTHING: WorkMay = { body: false, labels: false, milestone: false };
+
+/** Triage rights alone, on GitHub: labels and milestone, not the description (W12). */
+export const MAY_TRIAGE: WorkMay = { body: false, labels: true, milestone: true };
 
 /** One row of `acme/api`, as the model draws it; `over` changes any field. */
 export function workRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
@@ -28,6 +37,7 @@ export function workRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
     url: `https://github.com/acme/api/issues/${number}`,
     linked: false,
     chats: [],
+    may: MAY_ALL,
     ...over,
   };
 }
@@ -49,8 +59,53 @@ export function workChat(session: number, over: Partial<WorkChat> = {}): WorkCha
   };
 }
 
+/**
+ * **A stand-in model's groups** (W7), as `board.rs` would answer them for `model`'s rows: the
+ * board's Open and Closed (counted by the model's totals), and a group per milestone, the soonest
+ * due first, then no milestone. A stand-in for stories and tests only: the window draws the
+ * core's groups and never works them out itself.
+ */
+export function withGroups(model: Omit<WorkModel, "groups">): WorkModel {
+  const of = (key: string, title: string, due: string | null, rows: WorkRow[], total: number) =>
+    ({
+      key,
+      title,
+      due,
+      closed: rows.filter((row) => row.state === "closed").length,
+      total,
+      rows: rows.map((row) => row.key),
+    }) satisfies WorkGroup;
+  const open = model.rows.filter((row) => row.state === "open");
+  const closed = model.rows.filter((row) => row.state === "closed");
+  const milestones = new Map<string, { due: string | null; rows: WorkRow[] }>();
+  for (const row of model.rows) {
+    const title = row.milestone?.title ?? "";
+    const group = milestones.get(title) ?? { due: row.milestone?.due ?? null, rows: [] };
+    group.rows.push(row);
+    milestones.set(title, group);
+  }
+  const rank = ([title, { due }]: [string, { due: string | null }]) =>
+    [title === "" ? 2 : due === null ? 1 : 0, due ?? "", title].join("\u0000");
+  return {
+    ...model,
+    groups: {
+      state: [
+        { ...of("open", "Open", null, open, model.open_total), closed: 0 },
+        { ...of("closed", "Closed", null, closed, model.closed_total), closed: model.closed_total },
+      ],
+      milestone: [...milestones]
+        .sort((a, b) => (rank(a) < rank(b) ? -1 : 1))
+        .map(([title, { due, rows }]) =>
+          title === ""
+            ? of("none", "No milestone", null, rows, rows.length)
+            : of("milestone:" + title, title, due, rows, rows.length),
+        ),
+    },
+  };
+}
+
 /** A workspace of two repos: a few open items and one closed, with chats linked to two. */
-export const SOME_WORK: WorkModel = {
+export const SOME_WORK: WorkModel = withGroups({
   rows: [
     workRow(12, {
       title: "Port the picker",
@@ -89,10 +144,10 @@ export const SOME_WORK: WorkModel = {
   open_total: 3,
   closed_total: 1,
   unread: [],
-};
+});
 
 /** 200 open rows of 431, and 200 closed of 250: the model's cap on each state. */
-export const CAPPED_WORK: WorkModel = {
+export const CAPPED_WORK: WorkModel = withGroups({
   rows: [
     ...Array.from({ length: 200 }, (_, at) => workRow(1000 - at)),
     ...Array.from({ length: 200 }, (_, at) => workRow(500 - at, { state: "closed" })),
@@ -100,24 +155,97 @@ export const CAPPED_WORK: WorkModel = {
   open_total: 431,
   closed_total: 250,
   unread: [],
-};
+});
 
 /** A workspace whose only repo the forge has not answered for yet. */
-export const UNREAD_WORK: WorkModel = {
+export const UNREAD_WORK: WorkModel = withGroups({
   rows: [],
   open_total: 0,
   closed_total: 0,
   unread: [API],
-};
+});
 
 /** A workspace whose repos the forge answered for, with no item in any. */
-export const NO_WORK: WorkModel = { rows: [], open_total: 0, closed_total: 0, unread: [] };
+export const NO_WORK: WorkModel = withGroups({
+  rows: [],
+  open_total: 0,
+  closed_total: 0,
+  unread: [],
+});
+
+/**
+ * **A workspace whose items are in milestones** (W7): `1.0`, due first, two of its three items
+ * closed; `1.1` with no due day, one open; and two items in no milestone.
+ */
+export const MILESTONE_WORK: WorkModel = withGroups({
+  rows: [
+    workRow(31, {
+      title: "Ship the board",
+      milestone: { title: "1.0", due: "2026-12-31" },
+      updated_at: "2026-12-04T10:00:00Z",
+    }),
+    workRow(32, { title: "Say the due day", milestone: { title: "1.1", due: null } }),
+    workRow(33, { title: "Sort by number", updated_at: "2026-11-28T10:00:00Z" }),
+    workRow(34, {
+      title: "Draw the progress",
+      state: "closed",
+      milestone: { title: "1.0", due: "2026-12-31" },
+      updated_at: "2026-12-02T10:00:00Z",
+    }),
+    workRow(35, {
+      title: "Count every item",
+      state: "closed",
+      milestone: { title: "1.0", due: "2026-12-31" },
+      updated_at: "2026-11-30T10:00:00Z",
+    }),
+    workRow(36, {
+      title: "Drop the old list",
+      state: "closed",
+      updated_at: "2026-11-25T10:00:00Z",
+    }),
+  ],
+  open_total: 3,
+  closed_total: 3,
+  unread: [],
+});
+
+/**
+ * **A milestone none of whose items is among the rows** (W7): {@link MILESTONE_WORK} with `0.9`,
+ * all twelve of its items closed and older than the latest 200 the model keeps, so its group has
+ * a count and full progress but no row.
+ */
+export const PAST_CAP_MILESTONE_WORK: WorkModel = {
+  ...MILESTONE_WORK,
+  closed_total: MILESTONE_WORK.closed_total + 12,
+  groups: {
+    ...MILESTONE_WORK.groups,
+    milestone: [
+      // The model's order: those due first, then by title (0.9 before 1.1), no milestone last.
+      ...MILESTONE_WORK.groups.milestone.filter((group) => group.due !== null),
+      { key: "milestone:0.9", title: "0.9", due: null, closed: 12, total: 12, rows: [] },
+      ...MILESTONE_WORK.groups.milestone.filter((group) => group.due === null),
+    ],
+  },
+};
+
+/** One issue of GitLab's `team/app`, as the model draws it; `over` changes any field. */
+function gitlabRow(number: number, over: Partial<WorkRow> = {}): WorkRow {
+  return workRow(number, {
+    key: `${APP}#${number}`,
+    repo: APP,
+    forge: "gitlab",
+    visibility: "private",
+    url: `https://gitlab.example.com/team/app/-/issues/${number}`,
+    ...over,
+  });
+}
 
 /**
  * **Each state a linked chat's card shows** (W15, #739), one row each: running, needs you, a pull
- * request open, CI failing on it, and a merge request open on GitLab.
+ * request open and CI failing on it on GitHub; and on GitLab (W17a, #740) the same in GitLab's
+ * words: running, needs you, a merge request open and its pipeline failed.
  */
-export const LIVE_WORK: WorkModel = {
+export const LIVE_WORK: WorkModel = withGroups({
   rows: [
     workRow(21, {
       title: "Speed up the search",
@@ -135,19 +263,51 @@ export const LIVE_WORK: WorkModel = {
       title: "Fix the flaky upload",
       chats: [workChat(24, { name: "Red", branch: "24-ci-failing", request: 42, ci_red: true })],
     }),
-    {
-      ...workRow(5, {
-        key: `${APP}#5`,
-        repo: APP,
-        forge: "gitlab",
-        title: "Rename the settings page",
-        visibility: "private",
-        url: "https://gitlab.example.com/team/app/-/issues/5",
-        chats: [workChat(25, { name: "Merges", branch: "5-merge-request-open", request: 7 })],
-      }),
-    },
+    gitlabRow(5, {
+      title: "Rename the settings page",
+      chats: [workChat(25, { name: "Merges", branch: "5-merge-request-open", request: 7 })],
+    }),
+    gitlabRow(6, {
+      title: "Trim the release notes",
+      chats: [workChat(26, { name: "Writes", branch: "6-running", running: true })],
+    }),
+    gitlabRow(8, {
+      title: "Pick the icon set",
+      chats: [workChat(28, { name: "Waits", branch: "8-needs-you", needs_you: true })],
+    }),
+    gitlabRow(9, {
+      title: "Mend the nightly build",
+      chats: [
+        workChat(29, {
+          name: "Broken",
+          branch: "9-pipeline-failed",
+          request: 11,
+          ci_red: true,
+        }),
+      ],
+    }),
   ],
-  open_total: 5,
+  open_total: 8,
   closed_total: 0,
   unread: [],
+});
+
+/**
+ * **Issue 12 of `acme/api` as the pane reads it** (W12, #738): its description in Markdown, its
+ * labels and milestone, and the repo's open milestones to move it between.
+ */
+export const PICKER_DETAIL: WorkItemDetail = {
+  item: {
+    title: "Port the picker",
+    body: "The picker still draws its own list.\n\n- Keys stay as they are\n- **Search** keeps its place",
+    labels: ["ui", "picker"],
+    milestone: "1.0",
+    assignees: ["dev-one"],
+    url: "https://github.com/acme/api/issues/12",
+  },
+  milestones: [
+    { number: 3, title: "1.0" },
+    { number: 4, title: "1.1" },
+  ],
+  milestones_trouble: null,
 };

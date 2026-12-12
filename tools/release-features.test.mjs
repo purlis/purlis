@@ -70,7 +70,41 @@ test("purlis-core's specta feature ships, so it is neither test-only nor never s
   const manifest = readFileSync(new URL("../crates/purlis-core/Cargo.toml", import.meta.url), "utf8");
   assert.match(manifest, /^specta = \["dep:specta"\]$/m, "the feature is declared, so this pins a real one");
   const app = readFileSync(new URL("../app/src-tauri/Cargo.toml", import.meta.url), "utf8");
-  assert.match(app, /^purlis-core = \{ workspace = true, features = \["specta"\] \}$/m);
+  assert.match(app, /^purlis-core = \{ workspace = true, features = \["specta", "window-press"\] \}$/m);
+});
+
+// `purlis-core`'s `window-press` ships in the app alone: the window's accept press is the one
+// writer of the person's lock acceptances (#9449). So it is in neither list, and no manifest
+// but the app's names it (the Rust test
+// `crates/purlis-core/tests/it/lock_acceptances_are_written_by_the_window_alone.rs` reads every
+// spelling Cargo takes; this pins the line the app ships with).
+test("purlis-core's window-press feature ships, and only the app turns it on", () => {
+  const listed = [...TEST_ONLY, ...NEVER_SHIPPED].filter(
+    ({ crate, feature }) => crate === "purlis-core" && feature === "window-press",
+  );
+  assert.deepEqual(listed, []);
+  const core = readFileSync(new URL("../crates/purlis-core/Cargo.toml", import.meta.url), "utf8");
+  assert.match(core, /^window-press = \[\]$/m, "the feature is declared, so this pins a real one");
+  const root = new URL("../", import.meta.url);
+  const manifests = ["Cargo.toml"];
+  for (const top of ["crates", "app", "operator", "tools"]) {
+    for (const entry of readdirSync(new URL(`${top}/`, root), { recursive: true })) {
+      const path = `${top}/${entry}`.replaceAll("\\", "/");
+      if (path.endsWith("/Cargo.toml") && !/\/(target|node_modules|vendor)\//.test(path)) {
+        manifests.push(path);
+      }
+    }
+  }
+  assert.ok(manifests.includes("app/src-tauri/Cargo.toml"), "the walk reads the app's manifest");
+  assert.ok(manifests.includes("crates/purlis-cli/Cargo.toml"), "the walk reads the CLI's manifest");
+  const naming = manifests
+    .filter((path) => path !== "crates/purlis-core/Cargo.toml")
+    .filter((path) =>
+      readFileSync(new URL(path, root), "utf8")
+        .split("\n")
+        .some((line) => !line.trimStart().startsWith("#") && line.includes("window-press")),
+    );
+  assert.deepEqual(naming, ["app/src-tauri/Cargo.toml"]);
 });
 
 test("a release build without the feature has nothing to name", () => {
@@ -530,13 +564,21 @@ const fakeForgeForCoresTests = [
   "2purlis-core v0.5.2 (/w/crates/purlis-core) (*)",
 ].join("\n");
 
-test("the fake forge is a test-only crate, its canary the core's tests, and publish = false", () => {
-  assert.deepEqual(TEST_ONLY_CRATES, [{ crate: "fake-forge", canary: "purlis-core" }]);
+test("the fake forge and the fixture forge are test-only crates, each with its canary, and publish = false", () => {
+  assert.deepEqual(TEST_ONLY_CRATES, [
+    { crate: "fake-forge", canary: "purlis-core" },
+    { crate: "fixture-forge", canary: "purlis-app" },
+  ]);
   assert.deepEqual(dependents(fakeForgeForCoresTests, "fake-forge"), ["purlis-core"]);
-  const packages = [{ name: "purlis-core", publish: [] }, { name: "fake-forge", publish: [] }];
+  const packages = [
+    { name: "purlis-core", publish: [] },
+    { name: "fake-forge", publish: [] },
+    { name: "fixture-forge", publish: [] },
+  ];
   assert.deepEqual(testOnlyCrateErrors(packages), []);
   assert.deepEqual(testOnlyCrateErrors(packages.map((p) => ({ ...p, publish: null }))), [
     "fake-forge is a test-only crate and could be published: give it publish = false",
+    "fixture-forge is a test-only crate and could be published: give it publish = false",
   ]);
   assert.deepEqual(testOnlyCrateErrors(packages.filter((p) => p.name !== "fake-forge")), [
     "TEST_ONLY_CRATES lists fake-forge, and no package of the workspace is it",

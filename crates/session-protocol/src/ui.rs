@@ -1190,9 +1190,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_limits",
     "pool_limit_check",
     "pool_limit_set",
-    // The file of every pool's code settings written anew where it cannot be read (#9343): a
-    // chat sets no code setting, so only the person's own window resets it.
+    // The file of every pool's code settings written anew where it cannot be read (#9343), and
+    // one pool's code setting set or reset (#9346): a chat sets no code setting, so only the
+    // person's own window changes them.
     "pool_code_reset",
+    "pool_code_set",
     // Signing a profile in on a pool's runner with no terminal (#4042): it runs the runner's
     // own sign-in and passes the person's code to it, so only their own window drives it.
     "pool_sign_in_start",
@@ -1387,6 +1389,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The Work model (W5, #737): its rows carry private repos' item titles and the chats linked
     // to them, for the window's Work view alone. A link is never served it.
     "work_model",
+    // The Work view's detail pane (W12, #738): an item's description as its forge holds it,
+    // and the person's change to it, sent to the forge as them on their press of Save. A link is
+    // never served either.
+    "work_item",
+    "save_work_item",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on
@@ -2147,6 +2154,7 @@ impl Waiting {
                         crate::session::Refusal {
                             code: crate::session::NOT_ALLOWED.into(),
                             why,
+                            data: None,
                         },
                     )));
                 }

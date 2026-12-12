@@ -17,34 +17,49 @@
 //! repo takes after a transfer, starts with no acceptance. Each gap is matched by its identity
 //! ([`Gap`]), never by a name.
 //!
-//! **One writer.** [`Acceptances::accept`] reads, changes and writes the file, and only one does
-//! so at a time *in this process* ([`WRITING`]); nothing locks the file across processes. That
-//! holds while the window's accept press, in the app, is the one writer: no CLI, MCP tool or
-//! link calls [`Acceptances::accept`] or [`Acceptances::withdraw`]
-//! (`tests/it/lock_acceptances_are_written_by_the_window_alone.rs`). A second writing process
-//! would need a file lock first.
+//! **One writer, held by the build** (#9449). Writing an acceptance reads, changes and writes the
+//! file, and only one write runs at a time *in this process* ([`WRITING`]); nothing locks the
+//! file across processes. That holds while the window's accept press, in the app, is the one
+//! writer, and the build keeps it so:
+//! - the writes are private to this module, and its one way out is [`press`], which exists only
+//!   in a build with the `window-press` feature;
+//! - only the app (`app/src-tauri`) turns that feature on. The CLI, which is also the MCP server
+//!   (`purlis mcp`) and the link handler, never does, so the CLI built alone has no [`press`];
+//! - a build of the app beside the CLI in one cargo run (the release desktop build, `cargo
+//!   clippy --workspace`) unifies the feature, so the CLI's purlis-core has [`press`] there: no
+//!   source outside the app names it, nor the path to the file (`Acceptances::file_of` is the
+//!   crate's own).
 //!
-//! A file of another version, of another place or repo id, past its size, not JSON, of an older
-//! gap shape, or that is a link reads as no acceptance, and one the system will not let purlis read is an error its caller reads the
-//! same way: the repo then reads *not locked* where it has an open gap, the safe side, until the
+//! `tests/it/lock_acceptances_are_written_by_the_window_alone.rs` checks the manifests and the
+//! sources.
+//!
+//! A second writing process would need a file lock first. Reading ([`Acceptances::gaps`]) is
+//! free.
+//!
+//! A file of another version, of another place or repo id, with no repo id, past its size, not
+//! JSON, of an older gap shape, or that is a link reads as no acceptance, and one the system will
+//! not let purlis read is an error its caller reads the same way: the repo then reads *not locked* where it has an open gap, the safe side, until the
 //! person accepts again. An accept never writes over a file a newer purlis wrote: it is refused,
 //! and the file is left as it is.
 
 use std::io;
 use std::path::PathBuf;
+#[cfg(any(test, feature = "window-press"))]
 use std::sync::{Mutex, PoisonError};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Gap, stored};
+use super::{Gap, Lock, LockState, stored};
 use crate::work::cache::Place;
 
 /// The folder of [`root`], in a data home.
 pub const DIR: &str = "lock-accepted";
 
-/// The version of the file this store writes and reads.
-const V: u32 = 1;
+/// The version of the file this store writes and reads. 2 since #9449: a gap names the default
+/// branch it covers, the write deploy keys, and the classic list; a version 1 file is of the
+/// older shapes and reads as no acceptance.
+const V: u32 = 2;
 
 /// **Where the acceptances are kept on `machine`**: `lock-accepted` in purlis's data home,
 /// beside the lock cache ([`super::cache::root`]).
@@ -64,12 +79,14 @@ pub struct Accepted {
 struct File {
     v: u32,
     place: Place,
-    /// The forge's own id of the repo the person accepted these for.
+    /// The forge's own id of the repo the person accepted these for. Never defaulted: a file
+    /// that does not name one is no acceptance.
     repo_id: u64,
     accepted: Vec<Accepted>,
 }
 
 /// Only the version of a file, whatever else it holds.
+#[cfg(any(test, feature = "window-press"))]
 #[derive(Deserialize)]
 struct Versioned {
     v: u32,
@@ -77,6 +94,7 @@ struct Versioned {
 
 /// One change of a file at a time in this process: each accept reads, changes and writes. Per
 /// process only: the module's doc says why that is enough.
+#[cfg(any(test, feature = "window-press"))]
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// **The acceptances in `dir`**: nothing is made on disk until the first accept.
@@ -91,9 +109,29 @@ impl Acceptances {
         Acceptances { dir: dir.into() }
     }
 
-    /// The file `place`'s acceptances are kept in.
-    pub fn file_of(&self, place: &Place) -> PathBuf {
+    /// The file `place`'s acceptances are kept in. Private to the crate (#9449): a path to it
+    /// from outside would be a way to write it that skips [`press`].
+    #[cfg(any(test, feature = "window-press"))]
+    pub(crate) fn file_of(&self, place: &Place) -> PathBuf {
         stored::file_of(&self.dir, place)
+    }
+
+    /// **Writes `accepted` as `place`'s acceptances for the repo `repo_id`**, as this build's
+    /// accept would have, for a test of another crate to start from (the app's lock row). Only a
+    /// test turns `test-support` on, so no build that ships has it
+    /// (`tools/release-features.mjs`).
+    #[cfg(feature = "test-support")]
+    pub fn seed(&self, place: &Place, repo_id: u64, accepted: Vec<Accepted>) -> io::Result<()> {
+        stored::write(
+            &self.dir,
+            place,
+            &File {
+                v: V,
+                place: place.clone(),
+                repo_id,
+                accepted,
+            },
+        )
     }
 
     /// **What the person accepted for `place`, the repo the forge identifies as `repo_id`**,
@@ -120,15 +158,10 @@ impl Acceptances {
     /// **Keeps the person's acceptance of `gaps` for `place`, the repo `repo_id`, at `at`**: each
     /// gap not already accepted is added, and one accepted before keeps its first time. A file
     /// held for another repo at the same place is replaced: its acceptances were of a repo that
-    /// is no longer there. Only the window's accept press calls it. A file a newer purlis wrote
+    /// is no longer there. Reached only through [`press::accept`]. A file a newer purlis wrote
     /// is refused and left as it is: its acceptances are not this build's to drop.
-    pub fn accept(
-        &self,
-        place: &Place,
-        repo_id: u64,
-        gaps: &[Gap],
-        at: Timestamp,
-    ) -> io::Result<()> {
+    #[cfg(any(test, feature = "window-press"))]
+    fn accept(&self, place: &Place, repo_id: u64, gaps: &[Gap], at: Timestamp) -> io::Result<()> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(Versioned { v }) = stored::read::<Versioned>(&self.dir, place)?
             && v > V
@@ -163,13 +196,60 @@ impl Acceptances {
         )
     }
 
-    /// **Withdraws every acceptance for `place`**: its gaps read open again.
-    pub fn withdraw(&self, place: &Place) -> io::Result<()> {
+    /// **Withdraws every acceptance for `place`**: its gaps read open again. Reached only through
+    /// [`press::withdraw`].
+    #[cfg(any(test, feature = "window-press"))]
+    fn withdraw(&self, place: &Place) -> io::Result<()> {
         let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         match std::fs::remove_file(self.file_of(place)) {
             Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
             _ => Ok(()),
         }
+    }
+}
+
+/// **The person's acceptances, named as `lock` names their gaps now** (#9449): a gap is matched
+/// by its identity, and its names (a ruleset's, a team's, a user's login) are shown only, so an
+/// acceptance whose gap the lock still reads shows the lock's names, not the ones written when
+/// it was accepted. One the lock no longer reads keeps the file's.
+pub fn named_as_now(accepted: Vec<Accepted>, lock: &Lock) -> Vec<Accepted> {
+    let now: &[Gap] = match &lock.state {
+        LockState::LockedExcept { accepted } => accepted,
+        LockState::NotLocked { accepted, .. } => accepted,
+        LockState::Locked | LockState::CannotRead(_) => &[],
+    };
+    accepted
+        .into_iter()
+        .map(|one| match now.iter().find(|gap| **gap == one.gap) {
+            Some(gap) => Accepted {
+                gap: gap.clone(),
+                at: one.at,
+            },
+            None => one,
+        })
+        .collect()
+}
+
+/// **The one way to write the person's acceptances**: the window's accept press, in the app,
+/// the only build with the `window-press` feature. The module's doc says why there is one.
+#[cfg(feature = "window-press")]
+pub mod press {
+    use super::*;
+
+    /// The person pressed accept on `gaps` of `place`, the repo `repo_id`, at `at`.
+    pub fn accept(
+        store: &Acceptances,
+        place: &Place,
+        repo_id: u64,
+        gaps: &[Gap],
+        at: Timestamp,
+    ) -> io::Result<()> {
+        store.accept(place, repo_id, gaps, at)
+    }
+
+    /// The person withdrew every acceptance of `place`.
+    pub fn withdraw(store: &Acceptances, place: &Place) -> io::Result<()> {
+        store.withdraw(place)
     }
 }
 

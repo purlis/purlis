@@ -28,6 +28,7 @@ fn bot() -> Gap {
         covers: Covers {
             include: vec!["~DEFAULT_BRANCH".to_owned()],
             exclude: vec![],
+            default_branch: Some("main".to_owned()),
         },
         actor: Actor::Integration(Named {
             id: 15368,
@@ -41,6 +42,20 @@ fn nightly() -> Gap {
     Gap::PublishingBranchOutside {
         branch: "nightly".to_owned(),
     }
+}
+
+/// The test-only seed writes what an accept would, so another crate's test reads it back.
+#[test]
+fn a_seeded_file_reads_as_the_acceptances_it_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    let seeded = vec![Accepted {
+        gap: bot(),
+        at: at("2026-12-10T10:00:00Z"),
+    }];
+    store.seed(&api(), API, seeded.clone()).unwrap();
+    assert_eq!(store.read(&api(), API).unwrap(), seeded);
+    assert_eq!(store.read(&api(), API + 1).unwrap(), []);
 }
 
 #[test]
@@ -132,6 +147,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
         repo: "acme/api".to_owned(),
         who_acts: SignIn {
             login: "the-person".to_owned(),
+            id: 1,
         },
         read: Ok(Protection {
             repo_id: API,
@@ -337,4 +353,122 @@ fn a_file_of_the_gap_shape_before_stable_identities_reads_as_no_acceptance() {
         std::fs::write(store.file_of(&api()), serde_json::to_vec(&file).unwrap()).unwrap();
         assert_eq!(store.read(&api(), API).unwrap(), [], "{file}");
     }
+}
+
+/// #9449: a file this store wrote in every way but its repo id is no acceptance. The repo id is
+/// never defaulted: a file that does not say which repo it is for is for none.
+#[test]
+fn a_file_that_lacks_only_its_repo_id_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |json| {
+        json.as_object_mut().unwrap().remove("repo_id");
+    });
+    assert_eq!(store.read(&api(), API).unwrap(), []);
+    assert_eq!(store.read(&api(), 0).unwrap(), []);
+}
+
+/// #9448's file (version 1): a deploy key bypass with no keys, a classic bypass with no list, a
+/// user by a bare text, and covers with no default branch. Under its own version it reads as no
+/// acceptance; claiming this version, its gaps do not parse, which reads the same.
+#[test]
+fn a_file_of_the_gap_shapes_before_9449_reads_as_no_acceptance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    let ruleset = serde_json::json!({
+        "id": {"Id": 101}, "level": "Repository", "target": "Branch", "name": "protected branches",
+    });
+    let old_gaps = [
+        serde_json::json!({"OtherBypassActor": {
+            "ruleset": ruleset,
+            "covers": {"include": ["~DEFAULT_BRANCH"], "exclude": []},
+            "actor": {"DeployKey": null},
+            "mode": "Always",
+        }}),
+        serde_json::json!({"ClassicProtectionBypass": {
+            "branch": "main",
+            "actor": {"User": "user 1"},
+        }}),
+        // Parses under this version's shapes (a covers with no default branch is `None`), so
+        // only the version keeps it from covering the gap it now reads.
+        serde_json::json!({"OtherBypassActor": {
+            "ruleset": ruleset,
+            "covers": {"include": ["~DEFAULT_BRANCH"], "exclude": []},
+            "actor": {"Integration": {"id": 15368, "name": "release-bot"}},
+            "mode": "Always",
+        }}),
+    ];
+    for v in [1, 2] {
+        for gap in &old_gaps {
+            if v == 2 && gap.to_string().contains("release-bot") {
+                continue;
+            }
+            let file = serde_json::json!({
+                "v": v,
+                "place": api(),
+                "repo_id": API,
+                "accepted": [{"gap": gap, "at": "2026-12-10T12:00:00Z"}],
+            });
+            std::fs::write(store.file_of(&api()), serde_json::to_vec(&file).unwrap()).unwrap();
+            assert_eq!(store.read(&api(), API).unwrap(), [], "{file}");
+        }
+    }
+}
+
+/// #9449: names are shown only, so the acceptances are listed with the names the lock reads
+/// now, not the ones written when each was accepted.
+#[test]
+fn acceptances_are_listed_with_the_names_the_lock_reads_now() {
+    let renamed = match bot() {
+        Gap::OtherBypassActor {
+            mut ruleset,
+            covers,
+            mode,
+            ..
+        } => {
+            ruleset.name = "main and releases".to_owned();
+            Gap::OtherBypassActor {
+                ruleset,
+                covers,
+                actor: Actor::Integration(Named {
+                    id: 15368,
+                    name: "release-bot-2".to_owned(),
+                }),
+                mode,
+            }
+        }
+        _ => unreachable!(),
+    };
+    let lock = crate::forge::lock::Lock {
+        repo: "acme/api".to_owned(),
+        who_acts: crate::forge::lock::SignIn {
+            login: "the-person".to_owned(),
+            id: 1,
+        },
+        state: LockState::LockedExcept {
+            accepted: vec![renamed.clone()],
+        },
+    };
+    let written = vec![
+        Accepted {
+            gap: bot(),
+            at: at("2026-12-10T12:00:00Z"),
+        },
+        Accepted {
+            gap: nightly(),
+            at: at("2026-12-11T09:00:00Z"),
+        },
+    ];
+    let listed = named_as_now(written, &lock);
+    assert_eq!(listed[0].at, at("2026-12-10T12:00:00Z"));
+    let Gap::OtherBypassActor { ruleset, actor, .. } = &listed[0].gap else {
+        panic!("{:?}", listed[0].gap);
+    };
+    assert_eq!(ruleset.name, "main and releases");
+    assert!(matches!(actor, Actor::Integration(app) if app.name == "release-bot-2"));
+    assert_eq!(
+        listed[1].gap,
+        nightly(),
+        "one the lock no longer reads keeps the file's"
+    );
 }

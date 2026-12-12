@@ -1,7 +1,18 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ForgeKind, WorkChat, WorkModel, WorkRow, WorkVisibility } from "./bindings";
+import type {
+  ForgeKind,
+  WorkChat,
+  WorkGroup,
+  WorkItemChange,
+  WorkItemFields,
+  WorkMay,
+  WorkMilestoneChoice,
+  WorkModel,
+  WorkRow,
+  WorkVisibility,
+} from "./bindings";
 
 /**
  * **What the Work view says of its model** (W6, #737; `WorkView.tsx`): the rows of one state,
@@ -15,6 +26,51 @@ export type WorkShown = "open" | "closed";
 /** The rows of `shown`'s state, in the model's order (the latest changed first). */
 export function rowsShown(model: WorkModel, shown: WorkShown): WorkRow[] {
   return model.rows.filter((row) => row.state === shown);
+}
+
+/**
+ * **What the view groups the items by** (W7, #737): nothing (the list), their state (the board's
+ * Open and Closed columns) or their milestone (a group per milestone, with its progress). The
+ * groups are the model's (`board.rs`); the view only draws them.
+ */
+export type WorkGroupBy = "none" | "state" | "milestone";
+
+/** The model's groups on `by`: none for the list. */
+export function groupsOf(model: WorkModel, by: WorkGroupBy): WorkGroup[] {
+  if (by === "none") return [];
+  return by === "state" ? model.groups.state : model.groups.milestone;
+}
+
+/** The rows of `group`, in its order. */
+export function groupRows(model: WorkModel, group: WorkGroup): WorkRow[] {
+  const byKey = new Map(model.rows.map((row) => [row.key, row]));
+  return group.rows.flatMap((key) => byKey.get(key) ?? []);
+}
+
+/** A milestone's progress in words: "2 of 3 closed". */
+export function progressSaid(group: WorkGroup): string {
+  return `${group.closed} of ${group.total} closed`;
+}
+
+/** A group's name with its due day where it has one: "1.0, due 2026-12-31". */
+export function groupSaid(group: WorkGroup): string {
+  return group.due === null ? group.title : `${group.title}, due ${group.due}`;
+}
+
+/** **"200 of 431"**, where the model's cap left some of `group`'s items out of its rows. */
+export function groupCappedSaid(group: WorkGroup): string | undefined {
+  return group.rows.length < group.total ? `${group.rows.length} of ${group.total}` : undefined;
+}
+
+/**
+ * **What a group with no row says**: that it holds no item, or, where it holds some but none is
+ * among the rows the model's cap kept (a milestone whose items are all closed and older than the
+ * latest 200), that none of them is shown.
+ */
+export function groupNoneSaid(group: WorkGroup): string {
+  return group.total === 0
+    ? `No items in ${group.title}`
+    : "None of its items is among the latest 200 shown";
 }
 
 /** How many items of `shown`'s state there are, before the model's cap. */
@@ -90,8 +146,10 @@ export type ChatStateShown = "running" | "needs-you" | "request" | "ci-red";
 
 /**
  * **A linked chat's live state, in words** (W15, #739): each state the model says it is in, in
- * the order the card draws them: needs you first, as the one that waits on the person. A request
- * is named in its forge's words: a pull request on GitHub, a merge request on GitLab.
+ * the order the card draws them: needs you first, as the one that waits on the person. Each is
+ * said in its forge's words (W17a, #740): a pull request and its CI on GitHub (`PR #41 open`,
+ * `CI failing`), a merge request by its iid and its pipeline on GitLab (`MR !7 open`,
+ * `Pipeline failed`).
  */
 export function chatStatesSaid(
   chat: WorkChat,
@@ -105,7 +163,8 @@ export function chatStatesSaid(
       state: "request",
       said: forge === "gitlab" ? `MR !${chat.request} open` : `PR #${chat.request} open`,
     });
-  if (chat.ci_red) states.push({ state: "ci-red", said: "CI failing" });
+  if (chat.ci_red)
+    states.push({ state: "ci-red", said: forge === "gitlab" ? "Pipeline failed" : "CI failing" });
   return states;
 }
 
@@ -131,4 +190,68 @@ export function emptySaid(model: WorkModel): { headline: string; body: string } 
     headline: "No issues in this workspace's repos",
     body: "The forge listed none for its repos, or none of its repos is on GitHub or GitLab.",
   };
+}
+
+// ---- The detail pane (W12, #738) ----------------------------------------------------------
+
+/** Whether the person may change anything of an item from its pane: a control offered at all. */
+export function editable(may: WorkMay): boolean {
+  return may.body || may.labels || may.milestone;
+}
+
+/**
+ * **What the pane's edit holds**, as typed: the description, the labels as one line of names
+ * separated by commas, and the milestone chosen (its number, `""` for none, or {@link KEPT} while
+ * the item stays in a milestone the list of open ones does not offer: a closed one, or one past
+ * the pages read).
+ */
+export type WorkDraft = { body: string; labels: string; milestone: string };
+
+/** The milestone choice that keeps the item where it is: one not among the open ones listed. */
+export const KEPT = "kept";
+
+/** The pane's edit as it starts: the item as the forge last answered it. */
+export function draftOf(
+  item: WorkItemFields,
+  milestones: readonly WorkMilestoneChoice[],
+): WorkDraft {
+  const listed = milestones.find((m) => m.title === item.milestone);
+  return {
+    body: item.body,
+    labels: item.labels.join(", "),
+    milestone: item.milestone === null ? "" : listed === undefined ? KEPT : String(listed.number),
+  };
+}
+
+/** Labels typed as one line: each name trimmed, the empty ones dropped, each once. */
+export function labelsTyped(line: string): string[] {
+  const kept: string[] = [];
+  for (const name of line.split(",").map((one) => one.trim()))
+    if (name !== "" && !kept.includes(name)) kept.push(name);
+  return kept;
+}
+
+/**
+ * **The change Save sends**: each field the person changed from `item` and `may` change, and
+ * nothing else; `undefined` where nothing changed, so Save has nothing to send.
+ */
+export function changeOf(
+  draft: WorkDraft,
+  item: WorkItemFields,
+  milestones: readonly WorkMilestoneChoice[],
+  may: WorkMay,
+): WorkItemChange | undefined {
+  const change: WorkItemChange = { body: null, labels: null, milestone: null };
+  if (may.body && draft.body !== item.body) change.body = draft.body;
+  const labels = labelsTyped(draft.labels);
+  if (may.labels && labels.join("\u0000") !== item.labels.join("\u0000")) change.labels = labels;
+  if (
+    may.milestone &&
+    draft.milestone !== draftOf(item, milestones).milestone &&
+    draft.milestone !== KEPT
+  )
+    change.milestone = { number: draft.milestone === "" ? null : Number(draft.milestone) };
+  return change.body === null && change.labels === null && change.milestone === null
+    ? undefined
+    : change;
 }

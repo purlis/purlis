@@ -2206,6 +2206,7 @@ export const commands = {
 	poolLimitCheck: __WINDOW_ONLY_RESULT,
 	poolLimitSet: __WINDOW_ONLY_RESULT,
 	poolCodeReset: __WINDOW_ONLY_RESULT,
+	poolCodeSet: __WINDOW_ONLY_RESULT,
 	poolProfileRemove: __WINDOW_ONLY_RESULT,
 	poolSignInStart: __WINDOW_ONLY_LIMIT_REFUSED,
 	poolSignInNext: __WINDOW_ONLY_RESULT,
@@ -2496,6 +2497,8 @@ export const commands = {
 	/**  The work item the chat in `session` works on, read through its aliases, or `null`. */
 	chatWorkItem: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("chat_work_item", { plane, session })),
 	workModel: __WINDOW_ONLY_RESULT,
+	workItem: __WINDOW_ONLY_RESULT,
+	saveWorkItem: __WINDOW_ONLY_RESULT,
 	/**
 	 *  One memory, for its tab. `null` is a memory that is not there any more — a tab put back at a
 	 *  launch can name one archived since — which the tab draws as a view whose source has gone.
@@ -12044,6 +12047,44 @@ export type PoolCodeFile =
 /**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
 { state: "newer" };
 
+/**  **Where a code setting's value in force comes from** (#9346), as the Code group draws it. */
+export type PoolCodeOrigin = 
+/**  The person set none. */
+"default" | 
+/**  The person set it. */
+"you" | 
+/**  Its value could not be read, so it acts on its safe value. */
+"unread" | 
+/**
+ *  The whole file could not be read, so it acts on its safe value, and the file's own Reset
+ *  writes it anew.
+ */
+"file_unreadable";
+
+/**
+ *  **One of a pool's code settings, as the Code group draws it** (#9346, design §2): set from
+ *  a list of every value it takes, with Reset.
+ */
+export type PoolCodeSettingRow = {
+	/**  Its key in `pool-code.json`: what [`pool_code_set`] takes. */
+	key: string,
+	/**  Its name in plain words. */
+	plain: string,
+	/**  What it does. */
+	help: string,
+	/**  The value in force, as its choices say it. */
+	value: string,
+	/**  purlis's default, as its choices say it. */
+	default_said: string,
+	/**  Every value it takes, in order. */
+	choices: string[],
+	/**
+	 *  Where its value comes from: the window words it, and Reset has something to forget only
+	 *  where the person set it or it could not be read.
+	 */
+	origin: PoolCodeOrigin,
+};
+
 /**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
@@ -12083,6 +12124,11 @@ export type PoolLimitGroup = {
 	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
 	 */
 	code_file: PoolCodeFile | null,
+	/**
+	 *  The Code group's alone: each of the pool's code settings (#9346), before its limits. Empty
+	 *  on every other group.
+	 */
+	settings: PoolCodeSettingRow[],
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */
@@ -17935,7 +17981,12 @@ export type SlowMoment =
  *  How long the core's answers to each command took from `since` to `at` (#7893). The core
  *  writes it; the window only reads it back.
  */
-{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] };
+{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] } | 
+/**
+ *  A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
+ *  view's outcome bar (W8, #737). The core adds this build's release as it writes it.
+ */
+{ kind: "work_start"; ms: number; at: number | null };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
@@ -20258,6 +20309,82 @@ export type WorkChat = {
 	ci_red: boolean,
 };
 
+/**  **One group**: a board's column or a milestone. */
+export type WorkGroup = {
+	/**
+	 *  What tells it apart from the field's other groups: `open`, `closed`, `milestone:<title>`
+	 *  or `none`.
+	 */
+	key: string,
+	/**  Its name as the view draws it: `Open`, a milestone's title, `No milestone`. */
+	title: string,
+	/**
+	 *  A milestone's due day (`YYYY-MM-DD`): the earliest any repo gives a milestone of its
+	 *  title. `null` for a state, or a milestone with no due day.
+	 */
+	due: string | null,
+	/**
+	 *  How many of its items are closed, of the items purlis holds of it (not only those in
+	 *  `rows`).
+	 */
+	closed: number,
+	/**  How many of the items purlis holds are in it, those past the model's cap included. */
+	total: number,
+	/**  The keys of the model's rows in it, in the model's order. */
+	rows: string[],
+};
+
+/**  **The groups of a workspace's items, by each field the view can group by.** */
+export type WorkGroups = {
+	/**  The board: Open, then Closed, both always there. */
+	state: WorkGroup[],
+	/**
+	 *  A group per milestone, the soonest due first and those with no due day after them, by
+	 *  title; then the items in no milestone, where there are any.
+	 */
+	milestone: WorkGroup[],
+};
+
+/**
+ *  **A change the person asked for** ([`save_work_item`]): each field that is set is sent, and
+ *  one left out is left as it is on the forge.
+ */
+export type WorkItemChange = {
+	/**  The whole description afterwards. */
+	body?: string | null,
+	/**  Every label it carries afterwards; an empty list takes them all off. */
+	labels?: string[] | null,
+	/**  The milestone it is in afterwards. */
+	milestone?: WorkMilestoneSet | null,
+};
+
+/**  **What the pane is drawn from** ([`work_item`]). */
+export type WorkItemDetail = {
+	item: WorkItemFields,
+	/**
+	 *  The repo's open milestones, in the forge's order: read only where the person may move
+	 *  the item between them, else empty.
+	 */
+	milestones: WorkMilestoneChoice[],
+	/**
+	 *  Why the milestones could not be read, where they could not: the rest of the pane still
+	 *  draws, and the milestone control is not offered.
+	 */
+	milestones_trouble: string | null,
+};
+
+/**  **An item as the pane draws it**: its own fields as the forge last answered them. */
+export type WorkItemFields = {
+	title: string,
+	/**  Its description, as Markdown: empty where it has none. */
+	body: string,
+	labels: string[],
+	/**  Its milestone's title, where it is in one. */
+	milestone: string | null,
+	assignees: string[],
+	url: string,
+};
+
 /**  What an item is. Requests are not in the item cache yet. */
 export type WorkKind = 
 /**  A GitHub issue or a GitLab issue. */
@@ -20265,10 +20392,38 @@ export type WorkKind =
 /**  A GitLab group's epic. */
 "epic";
 
+/**
+ *  **What the signed-in person may change of an item** (W12, #738): each control of the detail
+ *  pane is drawn only where it is `true`. A display rule, from the rights the fill last read:
+ *  the forge still judges every write.
+ */
+export type WorkMay = {
+	/**  Its description. */
+	body: boolean,
+	/**  Its labels. */
+	labels: boolean,
+	/**  Its milestone. */
+	milestone: boolean,
+};
+
 /**  An item's milestone: its title and due day (`YYYY-MM-DD`). */
 export type WorkMilestone = {
 	title: string,
 	due: string | null,
+};
+
+/**  One milestone the item can be moved into: the number the seam's change names it by. */
+export type WorkMilestoneChoice = {
+	number: number,
+	title: string,
+};
+
+/**
+ *  The milestone an item is put in: `number` as [`WorkMilestoneChoice::number`] names it, or
+ *  none to take it out of its milestone.
+ */
+export type WorkMilestoneSet = {
+	number: number | null,
 };
 
 /**  **The Work model of a workspace**: its rows, in the order the view draws them. */
@@ -20293,6 +20448,11 @@ export type WorkModel = {
 	 *  where this machine has no item cache at all.
 	 */
 	unread: string[],
+	/**
+	 *  **The items grouped by state and by milestone** (W7): what the board and the milestones
+	 *  view draw, each group's counts over every item, the capped ones included.
+	 */
+	groups: WorkGroups,
 };
 
 /**  **One forge item**, with the chats that work on it. */
@@ -20328,6 +20488,8 @@ export type WorkRow = {
 	 *  a chat of another workspace working on the item is listed too.
 	 */
 	chats: WorkChat[],
+	/**  What the signed-in person may change of it from the detail pane (W12, [`may`]). */
+	may: WorkMay,
 };
 
 /**  Whether an item is still open. */
