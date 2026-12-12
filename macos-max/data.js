@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797049891885,
+  "lastUpdate": 1797061112047,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -28012,6 +28012,126 @@ window.BENCHMARK_DATA = {
             "value": 130,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 128, 145, 130, 120, 120, 128, 137, 130, 146 ms; worst 146 ms; commit 8459e4afab2c7fab6edc4fc5862eb8e3ceb5120e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c4fc7a9e85fabeedb372a6a568774642c808f201",
+          "message": "Fixture forge: git http-backend over https with its own CA, for tests only (B1, #9339) (#9495)\n\n* Fixture forge: tests first, behaviours not yet wired (B1, #9339)\n\nRed on purpose: the fixture forge's switches and FetchAddress::fixture's\nchecks are stubs, so each behaviour test fails on its assertion. The next\ncommit wires them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: the crate and the address, tests first (B1, #9339)\n\nThe new files of the red commit before it: behaviours still stubs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: wire its switches and the address's checks (B1, #9339)\n\nFetchAddress::fixture answers only in a test build (crate::fence::FENCED,\nas gitcredential's secure() does) and checks https, a host that is a name,\nno userinfo, no query or fragment, a repository path and one PEM CA.\n\nThe forge refuses an oid, serves a force-pushed-away oid and a sibling\nfork's oid through the parent (each a switch), redirects, sends sideband\ntext, goes silent on a fetch, and answers 429 with Retry-After and 503.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: red again, warning-free, for CI's test run (B1, #9339)\n\nThe first red commit did not compile under -D warnings (an unused function),\nso no test ran. This one stubs the same behaviours and compiles; the next\ncommit restores the implementation.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: the implementation again, and no constant assertion (B1, #9339)\n\nRestores the switches and the address's checks after the red run, and drops\nassert!(FENCED) from the address's tests, which clippy refuses as a\nconstant assertion.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Git guard: a test-only crate is not shipped code (B1, #9339)\n\nevery_git_call_goes_through_the_runner walked crates/fixture-forge, whose\ngit http-backend runs as a CGI program with the environment CGI needs, which\nthe runner does not pass. The guard now skips the crates release-features\nholds out of every shipped build, and fails if one it skips is not held\nthere. git-policy.md says so beside test fixtures.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: the review's fixes (B1, #9339)\n\n- FetchAddress::fixture is compiled under the fenced feature alone, with no\n  bool seam; a test pins the attribute and that only it gives a CA.\n  Forge::address goes: a test builds the address itself.\n- The certificate is valid from a day before now to thirty days after,\n  never ending at a year's turn.\n- The forge listens on IPv6's loopback too, at the same port; Drop never\n  waits on a wake connection; the accept loop polls and cannot spin.\n- The rules fail closed: an undecodable gzip or a cut pkt-line refuses the\n  fetch, and a want that is not a commit is not served.\n- It listens on loopback only (the library panics, the binary exits 2);\n  --refuse takes either case; git is found on the inherited PATH.\n- Tests: the 429 and 503 tests check git saw the status; new tests for the\n  fail-closed reads, a non-commit want, both loopbacks, loopback only, and\n  the binary's flags and JSON line.\n\nThe rest is #9528.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n* Fixture forge: a non-commit want is a blob the client must ask for; fmt (B1, #9339)\n\nThe test asked for the commits' tree, the empty tree, which git holds\nwithout fetching, so no want was sent and the test passed for no reason.\nIt now asks for a blob only the forge holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9J3X9MFJK2RN4VQJTNZR3AJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T06:26:20Z",
+          "tree_id": "4f881f5763fc1145380f1ed3a2ab97ed23cd81e0",
+          "url": "https://github.com/purlis/purlis/commit/c4fc7a9e85fabeedb372a6a568774642c808f201"
+        },
+        "date": 1797061101440,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 43, 39, 41, 40, 41, 39, 57, 45 ms; worst 57 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 45, 44, 42, 46, 45, 44, 42, 46 ms; worst 54 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 51, 48, 52, 66, 52, 47, 51, 52, 51 ms; worst 66 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 49, 50, 58, 47, 51, 50, 49 ms; worst 58 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 41, 43, 40, 37, 54, 39, 41, 37 ms; worst 54 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 317, 310, 310, 310, 312, 324, 307, 300, 313, 327 ms; worst 327 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 43, 48, 42, 68, 47, 62, 41, 66, 43 ms; worst 68 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 122, 146, 137, 134, 125, 125, 105, 128, 131 ms; worst 146 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 40, 38, 37, 39, 41, 43, 44 ms; worst 46 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 40, 38, 40, 40, 41, 38, 38, 42 ms; worst 42 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 45, 43, 44, 42, 45, 45, 42, 42, 45 ms; worst 47 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 60, 35, 41, 44, 37, 43, 39, 42, 44, 42 ms; worst 60 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 35, 44, 41, 42, 39, 46, 39, 39, 59 ms; worst 59 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 273, 261, 259, 266, 260, 258, 267, 262, 265, 255 ms; worst 273 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 48, 42, 41, 42, 42, 37, 43, 43, 46 ms; worst 67 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 125, 136, 123, 123, 125, 128, 125, 126, 131 ms; worst 136 ms; commit c4fc7a9e85fabeedb372a6a568774642c808f201, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
