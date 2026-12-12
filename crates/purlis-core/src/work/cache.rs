@@ -290,7 +290,8 @@ impl Held {
 
     /// **Each milestone's own counts**, as the fill's last read of the repo's milestones said,
     /// in the forge's order; empty before one (#9510). A milestone the read did not list (past
-    /// its pages) is not here: its progress is the items purlis holds of it.
+    /// its pages), or listed with no counts and none held before, is not here: its progress is
+    /// the items purlis holds of it.
     pub fn milestones(&self) -> &[MilestoneCount] {
         &self.milestones
     }
@@ -477,19 +478,30 @@ impl ItemCache {
     }
 
     /// **Keeps each milestone's counts as the forge's milestone read of `place`'s repo
-    /// answered** (`WorkItems::milestone_progress`), in place of those held (#9510). Its items
-    /// and cursor stay.
+    /// answered** (`WorkItems::milestone_progress`), in place of those held (#9510). A milestone
+    /// the read listed with no counts (on GitLab a closed one, one past its cap, or one whose
+    /// own count failed) keeps the counts held of its title, or has none (#9553's review). Its
+    /// items and cursor stay.
     pub fn set_milestones(&self, place: &Place, read: &Milestones) -> io::Result<()> {
-        let counts: Vec<MilestoneCount> = read
-            .listed
-            .iter()
-            .map(|m| MilestoneCount {
-                title: m.title.clone(),
-                open: m.open_issues,
-                closed: m.closed_issues,
-            })
-            .collect();
-        self.change(place, |held| held.milestones = counts)
+        self.change(place, |held| {
+            let counts: Vec<MilestoneCount> = read
+                .listed
+                .iter()
+                .filter_map(|m| match (m.open_issues, m.closed_issues) {
+                    (Some(open), Some(closed)) => Some(MilestoneCount {
+                        title: m.title.clone(),
+                        open,
+                        closed,
+                    }),
+                    _ => held
+                        .milestones
+                        .iter()
+                        .find(|was| was.title == m.title)
+                        .cloned(),
+                })
+                .collect();
+            held.milestones = counts;
+        })
     }
 
     /// Reads what `place` holds, makes `change`, bounds it and writes it whole, one change at a

@@ -19,10 +19,13 @@
 //!   there beside its items, for the Work view's controls (#738), and who can read it.
 //! - **Each milestone's own counts** (#9510): the repo's milestone list
 //!   ([`purlis_core::forge::WorkItems::milestone_progress`], open and closed, at most
-//!   [`MILESTONE_PAGES`] pages), kept beside its items, so a milestone's progress is the forge's
-//!   and not only that of the items the cache holds. It is read in a repo's first round of each
-//!   run, and again in the round after one whose page changed any item, since only then can its
-//!   counts have moved as purlis sees them; that round is paced for it.
+//!   [`MILESTONE_PAGES`](purlis_core::forge::backend::MILESTONE_PAGES) pages; on GitLab only
+//!   the first active ones are counted, one call each), kept beside its items, so a milestone's progress is the forge's and not only that of
+//!   the items the cache holds. A milestone the read did not count keeps the counts held of it.
+//!   It is read in a repo's first round of each run, and again in the round after the one that
+//!   finishes a listing whose pages changed any item, since only then can its counts have moved
+//!   as purlis sees them: never between the pages of a fill that reads on. That round is paced
+//!   for the read's every call ([`milestone_calls`]).
 //! - **Rows left out are said**: a listing's rows that are no item purlis can key
 //!   ([`ItemPage::skipped`]) are counted in the cache, which `purlis doctor`'s `item cache` row
 //!   names, and logged.
@@ -41,7 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::backend::{
-    About, ItemPage, LIST_PAGES, MILESTONE_PAGES, Milestones, Since,
+    About, ItemPage, LIST_PAGES, Milestones, Since, milestone_calls,
 };
 use purlis_core::forge::budget::Time;
 use purlis_core::forge::poll::WatchKey;
@@ -81,6 +84,9 @@ struct State {
     /// The repos whose milestone counts were read in this run, with no page changing an item
     /// since (#9510).
     milestones_read: BTreeSet<WatchKey>,
+    /// The repos a page changed items of while their listing reads on (`ItemPage::more`):
+    /// their milestones are read again once it is done, not at each page (#9553's review).
+    moved: BTreeSet<WatchKey>,
     /// The failure last logged for each repo and each of its reads, so one that repeats is
     /// logged once, and a read that succeeds clears only its own.
     told: BTreeMap<(WatchKey, Topic), String>,
@@ -165,9 +171,13 @@ impl Fill {
         let next = match self.reads.list(key, &caller, since) {
             Ok(page) => {
                 self.took(key, &place, &page);
+                let mut state = lock(&self.state);
                 if !page.items.is_empty() {
+                    state.moved.insert(key.clone());
+                }
+                if !page.more && state.moved.remove(key) {
                     // Its milestones' counts may have moved: read them at the next round.
-                    lock(&self.state).milestones_read.remove(key);
+                    state.milestones_read.remove(key);
                 }
                 if page.more { LIST_PAGES } else { 1 }
             }
@@ -182,7 +192,7 @@ impl Fill {
         let milestones = if state.milestones_read.contains(key) {
             0
         } else {
-            u32::try_from(MILESTONE_PAGES).unwrap_or(u32::MAX)
+            u32::try_from(milestone_calls(key.account.kind)).unwrap_or(u32::MAX)
         };
         u32::try_from(next)
             .unwrap_or(u32::MAX)

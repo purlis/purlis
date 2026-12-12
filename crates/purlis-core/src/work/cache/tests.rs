@@ -489,8 +489,8 @@ fn a_repos_milestone_counts_from_the_forge_survive_its_pages_and_the_next_read_r
         description: String::new(),
         due_on: None,
         state: state.to_owned(),
-        open_issues: open,
-        closed_issues: closed,
+        open_issues: Some(open),
+        closed_issues: Some(closed),
         url: String::new(),
         updated_at: String::new(),
     };
@@ -556,4 +556,41 @@ fn a_repos_milestone_counts_from_the_forge_survive_its_pages_and_the_next_read_r
         "the next read replaces them whole"
     );
     assert_eq!(held.cursor(), Some("c1"));
+}
+
+/// #9553's review: **a milestone the read listed with no counts keeps those held of it**, or has
+/// none: on GitLab a closed milestone, one past the counted ones, or one whose count failed.
+#[test]
+fn a_milestone_listed_with_no_counts_keeps_those_held_of_it_or_has_none() {
+    use crate::forge::backend::{MilestoneProgress, Milestones};
+    let progress = |title: &str, counts: Option<(u64, u64)>| MilestoneProgress {
+        number: 1,
+        title: title.to_owned(),
+        description: String::new(),
+        due_on: None,
+        state: "open".to_owned(),
+        open_issues: counts.map(|(open, _)| open),
+        closed_issues: counts.map(|(_, closed)| closed),
+        url: String::new(),
+        updated_at: String::new(),
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = ItemCache::at(tmp.path());
+    let read = |listed| {
+        cache
+            .set_milestones(&api(), &Milestones { listed, cut: false })
+            .unwrap();
+        ItemCache::at(tmp.path()).read(&api()).unwrap()
+    };
+    read(vec![progress("1.0", Some((4, 380)))]);
+    let held = read(vec![progress("1.0", None), progress("2.0", None)]);
+    assert_eq!(
+        held.milestones(),
+        [MilestoneCount {
+            title: "1.0".to_owned(),
+            open: 4,
+            closed: 380,
+        }],
+        "1.0 keeps what was held, and 2.0, never counted, has no count"
+    );
 }

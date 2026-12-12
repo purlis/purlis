@@ -365,8 +365,8 @@ fn a_repo_s_milestones_are_read_with_their_progress_open_ones_by_default() {
             description: String::new(),
             due_on: Some("2026-12-01T08:00:00Z".into()),
             state: "open".into(),
-            open_issues: 3,
-            closed_issues: 9,
+            open_issues: Some(3),
+            closed_issues: Some(9),
             url: "https://github.com/acme/api/milestone/4".into(),
             updated_at: "2026-11-10T09:00:00Z".into(),
         }]
