@@ -1031,23 +1031,28 @@ pub fn receive(
 /// **Check `repo`'s own work tree out on `branch`, where nothing is checked out there yet**, with
 /// `uncommitted`'s files written over it as uncommitted work: changed files changed, new ones
 /// untracked, deleted ones gone. No attribute from the tree is read, so no filter it names runs.
-/// A repository with a commit checked out is left as it is.
+/// A repository with a commit checked out is left as it is. HEAD names `branch` only once the
+/// tree and the uncommitted work are both written, so a take that dies between the two leaves
+/// HEAD unborn and the next take does both again (#9350).
 pub fn check_out_fresh(
     repo: &Path,
     branch: &str,
     uncommitted: Option<&str>,
 ) -> Result<(), Refused> {
-    let short = branch
-        .strip_prefix(HEADS)
-        .ok_or_else(|| not_allowed(format!("`{branch}` is not a branch to check out")))?;
+    if !branch.starts_with(HEADS) {
+        return Err(not_allowed(format!(
+            "`{branch}` is not a branch to check out"
+        )));
+    }
     let checked_out = run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if checked_out.ok() {
         return Ok(());
     }
     let attr = no_attributes(repo)?;
     let quiet = ["-c", "core.attributesFile=/dev/null", attr.as_str()];
+    let commit = format!("{branch}^{{commit}}");
     let mut args: Vec<&str> = quiet.to_vec();
-    args.extend(["checkout", "--quiet", "--force", "--no-guess", short, "--"]);
+    args.extend(["read-tree", "--reset", "-u", commit.as_str()]);
     let ran = run(repo, &args)?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
@@ -1062,6 +1067,12 @@ pub fn check_out_fresh(
         if !ran.ok() {
             return Err(git_failed("put the uncommitted work back", &ran));
         }
+    }
+    // HEAD is born last (#9350): a take that dies before this leaves it unborn, so the next take
+    // checks the tree out again and puts the uncommitted work back.
+    let ran = run(repo, &["symbolic-ref", "HEAD", branch])?;
+    if !ran.ok() {
+        return Err(git_failed("check the code out", &ran));
     }
     Ok(())
 }

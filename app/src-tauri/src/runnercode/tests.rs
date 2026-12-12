@@ -872,7 +872,9 @@ fn a_take_that_died_before_restore_restores_on_the_next() {
     World::starts_in_app(&world.sessions).expect("the start after the take that died");
 
     assert_eq!(
-        std::fs::read_to_string(there.join("login.rs")).ok().as_deref(),
+        std::fs::read_to_string(there.join("login.rs"))
+            .ok()
+            .as_deref(),
         Some("fn log_in() {}\n"),
         "the snapshot's new file is in the tree"
     );
