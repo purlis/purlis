@@ -15,6 +15,10 @@ use crate::workmodel::{ChatLive, OpenChat};
 #[cfg(unix)]
 mod journey;
 
+/// #740's journey on GitLab's fake (W17a): the same steps, in GitLab's words.
+#[cfg(unix)]
+mod journey_gitlab;
+
 const DEVICE: &str = "01K6H0Z8Y3V1N3G4QK0A9T5B7C";
 /// A chat linked to `acme/api#12`.
 const LINKED: &str = "01K6H10000AAAAAAAAAAAAAAAA";

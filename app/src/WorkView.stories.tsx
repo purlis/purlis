@@ -9,6 +9,8 @@
  *
  * **W15** (#739) adds Start a chat on this, on an open issue's row, and each state a linked chat's
  * card shows: running, needs you, a pull request open, CI failing and a merge request open.
+ * **W17a** (#740) draws each on GitLab too, in GitLab's words: running, needs you, a merge request
+ * open and its pipeline failed.
  *
  * **W7** (#737) adds Group by: the board (Open and Closed side by side) and the milestones, each
  * with its progress and due day.
@@ -328,3 +330,15 @@ export const MilestonePastTheCap: Story = {
     await expect(within(past).queryByText("No items in 0.9")).toBeNull();
   },
 };
+
+/** A linked chat on GitLab whose turn is in flight. */
+export const GitLabChatRunning: Story = cardState("Trim the release notes", ["Running"]);
+
+/** A linked chat on GitLab in the needs-you queue. */
+export const GitLabChatNeedsYou: Story = cardState("Pick the icon set", ["Needs you"]);
+
+/** A linked chat on GitLab whose merge request's pipeline failed: GitLab's words, never CI's. */
+export const GitLabChatPipelineFailed: Story = cardState("Mend the nightly build", [
+  "MR !11 open",
+  "Pipeline failed",
+]);

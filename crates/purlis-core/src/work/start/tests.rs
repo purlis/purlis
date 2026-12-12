@@ -126,6 +126,32 @@ fn on_gitlab_the_closing_line_is_its_default_closing_pattern_for_the_issues_iid(
 }
 
 #[test]
+fn on_gitlab_the_bare_iid_reaches_only_a_merge_request_of_the_issues_own_project() {
+    // GitLab reads `#3` in a merge request's description against the project the request
+    // targets, so the closing is handed only to a request in the issue's own project, where a
+    // bare iid names the issue and no project-qualified reference is needed.
+    let start = plan(&gitlab_issue(3, "Pipeline red")).unwrap();
+    let closing = start.closing(start.branch());
+    assert_eq!(closing.line, "Closes #3");
+    assert!(closing.of(start.repo(), "3-pipeline-red"), "{closing:?}");
+    let elsewhere = |path: &str, host: &str, kind: Kind| Repo {
+        forge: Forge {
+            kind,
+            host: host.into(),
+        },
+        path: path.into(),
+    };
+    for other in [
+        elsewhere("group/widget", "gitlab.com", Kind::GitLab),
+        elsewhere("group/sub/other", "gitlab.com", Kind::GitLab),
+        elsewhere("group/sub/widget", "gitlab.example.com", Kind::GitLab),
+        elsewhere("group/sub/widget", "gitlab.com", Kind::GitHub),
+    ] {
+        assert!(!closing.of(&other, "3-pipeline-red"), "{other:?}");
+    }
+}
+
+#[test]
 fn the_link_is_the_chats_line_in_the_work_link_log() {
     let start = plan(&github_issue(12, "x")).unwrap();
     let chat = "01JABCDEFGHJKMNPQRSTVWXYZ0";
@@ -207,18 +233,34 @@ fn start_as(
     caller: &Caller,
     visibility: &'static str,
 ) -> (Result<Start, Refused>, Vec<Call>, Vec<writelog::Written>) {
+    start_on(
+        caller,
+        visibility,
+        &github_issue(12, "Fix the login page"),
+        Kind::GitHub,
+        "github.com",
+    )
+}
+
+/// [`start_as`], on `item` of a repo on `kind`'s forge at `host`.
+fn start_on(
+    caller: &Caller,
+    visibility: &'static str,
+    item: &WorkItem,
+    kind: Kind,
+    host: &str,
+) -> (Result<Start, Refused>, Vec<Call>, Vec<writelog::Written>) {
     let store = tempfile::tempdir().unwrap();
     let forge = Arc::new(Answers {
         visibility,
         sent: Mutex::new(Vec::new()),
     });
-    let item = github_issue(12, "Fix the login page");
     let backend = Forge {
-        kind: Kind::GitHub,
-        host: "github.com".into(),
+        kind,
+        host: host.into(),
     }
     .backend_over(forge.clone());
-    let begun = writelog::listed_under(store.path(), || begin(caller, &item, backend.as_ref()));
+    let begun = writelog::listed_under(store.path(), || begin(caller, item, backend.as_ref()));
     let sent = forge.sent.lock().unwrap().clone();
     (begun, sent, writelog::entries(store.path()))
 }
@@ -254,5 +296,34 @@ fn a_triggered_start_on_a_private_repo_and_a_persons_on_a_public_one_go_ahead_un
     let (begun, sent, listed) = start_as(&Caller::window(), "public");
     assert!(begun.is_ok());
     assert!(sent.is_empty(), "a person's start asks the forge nothing");
+    assert_eq!(listed, Vec::new());
+}
+
+#[test]
+fn on_gitlab_a_triggered_start_on_a_public_project_is_refused_as_opening_its_merge_request() {
+    let item = gitlab_issue(3, "Pipeline red");
+    let (begun, _, listed) = start_on(
+        &Caller::trigger(),
+        "public",
+        &item,
+        Kind::GitLab,
+        "gitlab.com",
+    );
+    let refused = begun.expect_err("a triggered start on a public project is refused");
+    assert_eq!(refused.to_string(), AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    let line = &listed[0];
+    assert_eq!(line.host, "gitlab.com");
+    assert_eq!(line.repo.as_deref(), Some("group/sub/widget"));
+    assert_eq!(line.method, "POST");
+    assert_eq!(line.outcome, Outcome::Refused);
+    let (begun, _, listed) = start_on(
+        &Caller::trigger(),
+        "private",
+        &item,
+        Kind::GitLab,
+        "gitlab.com",
+    );
+    assert_eq!(begun.unwrap().branch, "3-pipeline-red");
     assert_eq!(listed, Vec::new());
 }

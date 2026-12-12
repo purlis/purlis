@@ -1115,3 +1115,165 @@ fn with_no_item_cache_the_board_has_its_two_empty_columns_and_no_milestone() {
     );
     assert!(model.groups.milestone.is_empty());
 }
+
+// **The card's live state on GitLab** (W17a, #740): the same four states, read from the same
+// sources, for a chat on a GitLab issue: its merge request by its iid, and its pipeline red
+// where GitLab's pipeline status, as the forge cache records it, failed.
+
+/// An open merge request of a folder's branch, `!7`, whose own checks say `checks`.
+fn merge_request(checks: Checks) -> OpenRequest {
+    OpenRequest {
+        number: 7,
+        ..request(checks)
+    }
+}
+
+/// The GitLab row `app#3`, with [`GONE_CHAT`] open in this app on its branch, in state `live`.
+fn gitlab_card(live: ChatLive) -> WorkChat {
+    let f = fixture();
+    let (repos, links) = read(&f.root, &f.cache, &places());
+    let chats = [OpenChat {
+        session: 9,
+        id: GONE_CHAT.to_owned(),
+        name: "Ship the build".to_owned(),
+        branch: Some("3-ship-the-build".to_owned()),
+        folder: None,
+        live,
+    }];
+    let model = model("alpha", &repos, &links, &chats);
+    let row = row(&model, "gitlab:gitlab.example.com/team/app#3");
+    assert_eq!(row.forge, ForgeKind::Gitlab);
+    assert_eq!(row.chats.len(), 1, "{row:?}");
+    row.chats[0].clone()
+}
+
+/// A card's four states: running, needs you, its request, its CI red.
+fn states(card: &WorkChat) -> (bool, bool, Option<u64>, bool) {
+    (card.running, card.needs_you, card.request, card.ci_red)
+}
+
+#[test]
+fn on_gitlab_a_chat_whose_turn_is_in_flight_is_running() {
+    let card = gitlab_card(live(true, false, None));
+    assert_eq!(states(&card), (true, false, None, false));
+}
+
+#[test]
+fn on_gitlab_a_chat_in_the_needs_you_queue_needs_you() {
+    let card = gitlab_card(live(false, true, None));
+    assert_eq!(states(&card), (false, true, None, false));
+}
+
+#[test]
+fn on_gitlab_a_chat_whose_branch_has_an_open_merge_request_shows_it_by_its_iid() {
+    let read = folder(Some(merge_request(Checks::Passing)), None);
+    let card = gitlab_card(live(false, false, Some(&read)));
+    assert_eq!(states(&card), (false, false, Some(7), false));
+}
+
+#[test]
+fn on_gitlab_a_merge_request_whose_pipeline_failed_at_the_tip_is_red() {
+    let ci = RecordedCi {
+        request: Some(7),
+        ..recorded("failed", TIP)
+    };
+    let read = folder(Some(merge_request(Checks::None)), Some(ci));
+    let card = gitlab_card(live(true, false, Some(&read)));
+    assert_eq!(states(&card), (true, false, Some(7), true));
+}
+
+#[test]
+fn on_gitlab_a_failed_pipeline_at_the_tip_with_no_merge_request_is_red() {
+    let ci = RecordedCi {
+        request: None,
+        ..recorded("failed", TIP)
+    };
+    let read = folder(None, Some(ci));
+    let card = gitlab_card(live(false, false, Some(&read)));
+    assert_eq!(states(&card), (false, false, None, true));
+}
+
+#[test]
+fn on_gitlab_a_pipeline_that_failed_at_a_commit_the_branch_has_left_is_not_red() {
+    let ci = RecordedCi {
+        request: Some(7),
+        ..recorded("failed", OLDER)
+    };
+    let read = folder(Some(merge_request(Checks::None)), Some(ci));
+    let card = gitlab_card(live(false, false, Some(&read)));
+    assert_eq!(states(&card), (false, false, Some(7), false));
+}
+
+/// A GitLab whose pipelines list answers one pipeline, `status` at [`TIP`].
+struct Pipelines(&'static str);
+
+impl purlis_core::forge::transport::Transport for Pipelines {
+    fn send(
+        &self,
+        _forge: &purlis_core::forge::Forge,
+        _call: &purlis_core::forge::transport::Call,
+    ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer> {
+        let out = serde_json::json!([{"id": 1, "status": self.0, "sha": TIP}]).to_string();
+        Ok(purlis_core::forge::transport::Reply::of(
+            0,
+            out,
+            String::new(),
+        ))
+    }
+
+    fn check_auth(
+        &self,
+        _forge: &purlis_core::forge::Forge,
+    ) -> Result<(), purlis_core::forge::ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn on_gitlab_only_a_failed_pipeline_is_red_of_every_status_gitlab_names() {
+    // GitLab 19.4's thirteen pipeline statuses (`doc/api/pipelines.md`), read by the GitLab
+    // backend's `ci_at` as the forge cache's refresh reads them, then by the card.
+    let statuses = [
+        "created",
+        "waiting_for_resource",
+        "preparing",
+        "waiting_for_callback",
+        "pending",
+        "running",
+        "success",
+        "failed",
+        "canceling",
+        "canceled",
+        "skipped",
+        "manual",
+        "scheduled",
+    ];
+    for status in statuses {
+        let backend = purlis_core::forge::Forge {
+            kind: purlis_core::forge::Kind::GitLab,
+            host: "gitlab.example.com".into(),
+        }
+        .backend_over(std::sync::Arc::new(Pipelines(status)));
+        let ci = backend
+            .ci_at(
+                &purlis_core::forge::backend::Caller::window().background(),
+                "team/app",
+                "3-ship-the-build",
+            )
+            .unwrap_or_else(|_| panic!("{status}: the pipeline is read"));
+        assert_eq!(ci.at.as_deref(), Some(TIP), "{status}");
+        let recorded = RecordedCi {
+            state: ci.word.clone(),
+            request: Some(7),
+            at: at("2026-12-10T09:00:00Z"),
+            head: ci.at,
+        };
+        let read = folder(Some(merge_request(Checks::None)), Some(recorded));
+        assert_eq!(
+            live(false, false, Some(&read)).ci_red,
+            status == "failed",
+            "{status}, recorded as {:?}",
+            ci.word
+        );
+    }
+}
