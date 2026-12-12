@@ -43,6 +43,11 @@ const QUIET: &str = "quiet";
 /// What the harness leaves on the runner's container once it runs there, and nowhere else.
 const RAN_ON_THE_RUNNER: &str = "/tmp/try-it-ran-in-a-container";
 
+/// DIAGNOSTIC (#8288): where the chat's `gh` and `git` write their stderr on the runner, and the
+/// names (never the values) of the variables its forge programs start with, read when the forge
+/// saw nothing.
+const CHAT_CALLS_SAID: &str = "/tmp/try-it-chat-forge-calls";
+
 /// What the stand-in forge refuses, where it refuses anything.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Refuses {
@@ -168,6 +173,12 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         );
         return None;
     };
+    // DIAGNOSTIC (#8288): the app's tracing, so a forge stream the desktop refused says why.
+    // nextest prints a test's output only when it fails.
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_writer(std::io::stderr)
+        .try_init();
     let docker = purlis_core::dockerpool::Docker::at(
         std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
     );
@@ -269,8 +280,12 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
     // prints is not read, and the stand-in forge says what reached it.
     let chat_calls = if forge.is_some() {
         format!(
-            "[ -e /.dockerenv ] && {{ gh api user >/dev/null 2>&1; \
-             git -C {CLONE} push --dry-run origin HEAD:refs/heads/purlis-chat >/dev/null 2>&1; }}\n"
+            "[ -e /.dockerenv ] && {{ env | cut -d= -f1 | grep -i -E 'proxy|^gh_|^git_|ssl|purlis' \
+             >{CHAT_CALLS_SAID} 2>&1; gh api user >/dev/null 2>>{CHAT_CALLS_SAID}; \
+             echo \"gh: $?\" >>{CHAT_CALLS_SAID}; \
+             GIT_TRACE=1 git -C {CLONE} push --dry-run origin \
+             HEAD:refs/heads/purlis-chat >/dev/null 2>>{CHAT_CALLS_SAID}; \
+             echo \"git: $?\" >>{CHAT_CALLS_SAID}; }}\n"
         )
     } else {
         String::new()
@@ -387,8 +402,10 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         let seen = fake.seen();
         assert!(
             !seen.is_empty(),
-            "the Probe's calls reached the stand-in forge; its lines said {:?}",
-            tried.forge
+            "the Probe's calls reached the stand-in forge; its lines said {:?}; \
+             DIAGNOSTIC (#8288), what the chat's gh and git said on the runner:\n{}",
+            tried.forge,
+            runner.prints(&format!("cat {CHAT_CALLS_SAID} 2>&1 || true"))
         );
         for request in seen.iter() {
             assert!(
