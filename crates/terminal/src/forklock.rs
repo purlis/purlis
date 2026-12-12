@@ -96,11 +96,30 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
 
-/// Starts `command` holding `held`'s lock (stub, #9350).
+/// **Starts `command` holding a copy of `held`**, so an `flock` on it lasts for as long as the
+/// program does, even past this process (#9350): `flock` belongs to the open file description,
+/// and the kernel lets go of it only once its last descriptor closes.
+///
+/// The copy is made without close-on-exec, so it is made and handed over under the write side
+/// of [`FORKING`]: no other thread forks while it exists, and it reaches this program alone. It
+/// is closed here once the program has started. The write side is held for one fork, the
+/// microsecond [`spawn`] takes. The program does not know the descriptor's number, and needs
+/// not: it holds the lock by holding the descriptor open.
 #[cfg(unix)]
-pub fn spawn_holding(command: &mut Command, held: std::os::fd::BorrowedFd<'_>) -> io::Result<Child> {
-    let _ = held;
-    spawn(command)
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the one fork that hands a descriptor on"
+)]
+pub fn spawn_holding(
+    command: &mut Command,
+    held: std::os::fd::BorrowedFd<'_>,
+) -> io::Result<Child> {
+    let _alone = FORKING.write().unwrap_or_else(PoisonError::into_inner);
+    // `dup` leaves the copy without close-on-exec, which is the point.
+    let handed = rustix::io::dup(held)?;
+    let started = command.spawn();
+    drop(handed);
+    started
 }
 
 /// Holds the fork lock as a fork does, for as long as the guard lives: for a test elsewhere

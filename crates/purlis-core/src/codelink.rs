@@ -1129,8 +1129,9 @@ pub fn check_out_fresh(
             "`{branch}` is not a branch to check out"
         )));
     }
-    let _alone = one_check_out_at_a_time(repo)?;
-    let checked_out = run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let alone = one_check_out_at_a_time(repo)?;
+    let git = |args: &[&str]| run_alone(repo, &alone, args);
+    let checked_out = git(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if checked_out.ok() {
         return Ok(());
     }
@@ -1140,7 +1141,7 @@ pub fn check_out_fresh(
     let commit = format!("{branch}^{{commit}}");
     let mut args: Vec<&str> = quiet.to_vec();
     args.extend(["read-tree", "--reset", "-u", commit.as_str()]);
-    let ran = run(repo, &args)?;
+    let ran = git(&args)?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
     }
@@ -1148,18 +1149,19 @@ pub fn check_out_fresh(
     dies_here_in_a_test(repo, DiesAt::BeforeRestore)?;
     if let Some(uncommitted) = uncommitted {
         // The index first names every file of the branch and of the snapshot, in one write, so
-        // each file the restore writes is one the index tracks: a take that dies from here on
-        // leaves none that the next take's `read-tree --reset -u` would not remove (#9350).
+        // each file the restore writes is one the index tracks: a take that dies from here until
+        // the index goes back to the branch leaves none that the next take's `read-tree --reset
+        // -u` would not remove (#9350).
         let mut args: Vec<&str> = quiet.to_vec();
         args.extend(["read-tree", commit.as_str(), uncommitted]);
-        let ran = run(repo, &args)?;
+        let ran = git(&args)?;
         if !ran.ok() {
             return Err(git_failed("put the uncommitted work back", &ran));
         }
         let source = format!("--source={uncommitted}");
         let mut args: Vec<&str> = quiet.to_vec();
         args.extend(["restore", source.as_str(), "--worktree", "--", ":/"]);
-        let ran = run(repo, &args)?;
+        let ran = git(&args)?;
         if !ran.ok() {
             return Err(git_failed("put the uncommitted work back", &ran));
         }
@@ -1169,14 +1171,19 @@ pub fn check_out_fresh(
         // its new files untracked.
         let mut args: Vec<&str> = quiet.to_vec();
         args.extend(["read-tree", commit.as_str()]);
-        let ran = run(repo, &args)?;
+        let ran = git(&args)?;
         if !ran.ok() {
             return Err(git_failed("put the uncommitted work back", &ran));
         }
+        // An index read from a tree knows no file's times: git learns them here, so plumbing a
+        // chat runs sees only the snapshot's changes, as `moving.rs`'s move does.
+        let _ = git(&["update-index", "-q", "--refresh"]);
     }
     // HEAD is born last (#9350): a take that dies before this leaves it unborn, so the next take
-    // checks the tree out again and puts the uncommitted work back.
-    let ran = run(repo, &["symbolic-ref", "HEAD", branch])?;
+    // checks the tree out again and puts the uncommitted work back. One window is left: a take
+    // that dies after the index went back to the branch and before this leaves the snapshot's
+    // new files untracked, and a redo whose snapshot dropped one keeps it (#9533).
+    let ran = git(&["symbolic-ref", "HEAD", branch])?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
     }
@@ -1184,9 +1191,10 @@ pub fn check_out_fresh(
 }
 
 /// **No two check-outs into `repo` at once, in this process or another** (#9350): an `flock` on
-/// its `.git`, which the kernel lets go of when the process holding it dies, so a take killed
-/// with its runner never keeps the next one out. It is what makes [`clear_what_a_killed_git_left`]
-/// safe. No file is made for it.
+/// its `.git`, which the kernel lets go of only once no process holds a descriptor of it. Every
+/// git a check-out runs is handed one ([`run_alone`]), so the lock lasts for as long as this
+/// process or any of those gits lives: a git that outlives a killed `purlis serve` keeps the
+/// next take out until it ends. No file is made for it.
 #[cfg(unix)]
 fn one_check_out_at_a_time(repo: &Path) -> Result<crate::filelock::Held, Refused> {
     let git = std::fs::File::open(repo.join(".git"))
@@ -1203,16 +1211,40 @@ fn one_check_out_at_a_time(_repo: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
+/// [`run`], git holding a copy of the check-out's lock while it runs ([`one_check_out_at_a_time`]).
+#[cfg(unix)]
+fn run_alone(
+    repo: &Path,
+    alone: &crate::filelock::Held,
+    args: &[&str],
+) -> Result<git::Run, Refused> {
+    git::run_untimed_holding(repo, args, alone).map_err(git_missing)
+}
+
+/// [`run`]: off unix there is no lock to hold.
+#[cfg(not(unix))]
+fn run_alone(repo: &Path, _alone: &(), args: &[&str]) -> Result<git::Run, Refused> {
+    run(repo, args)
+}
+
 /// **The lock files a git killed outright leaves in `repo`** (#9350): `index.lock` and
 /// `HEAD.lock`, which would refuse every later check-out. Called only with
-/// [`one_check_out_at_a_time`] held and HEAD unborn: no other take is checking out there, and
-/// no check-out has finished, so no chat has started there; a lock file then is a dead git's.
+/// [`one_check_out_at_a_time`] held and HEAD unborn. Every git a check-out runs holds that lock,
+/// so no git of another take is at work, and a lock file a take's git left is a dead one's. A
+/// chat's own git holds no such lock: HEAD unborn mostly means no check-out finished, so no chat
+/// started there, but a chat's `git checkout --orphan` makes it unborn too, and then a lock file
+/// of that chat's git would be cleared (#9533). A `.git` that is a file, not a folder, holds no
+/// lock files to clear.
 #[cfg(unix)]
 fn clear_what_a_killed_git_left(repo: &Path) -> Result<(), Refused> {
     for name in ["index.lock", "HEAD.lock"] {
         match std::fs::remove_file(repo.join(".git").join(name)) {
             Ok(()) => tracing::info!("purlis: a check-out cleared {name}, left by a git killed"),
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+            Err(why)
+                if matches!(
+                    why.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
             Err(why) => {
                 return Err(Refused::Git(format!(
                     "{name} left by an earlier take could not be cleared: {why}"
