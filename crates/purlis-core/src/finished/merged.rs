@@ -216,6 +216,12 @@ struct Kept {
     answers: std::collections::BTreeMap<CacheKey, (Request, u64)>,
     /// Each bound clone, by workspace and repo: its forge's kind and host, and its path there.
     clones: std::collections::BTreeMap<(String, String), (crate::forge::Kind, String, String)>,
+    /// How many answers have been dropped ([`RequestCache::forget`]): the count a read is
+    /// asked at ([`RequestCache::asking`]).
+    forgets: u64,
+    /// Each key's last drop, as the count of drops then: an answer asked before it is not kept
+    /// ([`RequestCache::keep_asked_at`], #9505).
+    forgotten: std::collections::BTreeMap<CacheKey, u64>,
 }
 
 impl std::fmt::Debug for RequestCache {
@@ -283,7 +289,32 @@ impl RequestCache {
 
     /// **A list change named `key`'s branch** (C3.1): its answer, whatever it was, is dropped.
     pub fn forget(&self, key: &CacheKey) {
-        self.held().answers.remove(key);
+        let mut held = self.held();
+        held.forgets = held.forgets.saturating_add(1);
+        let at = held.forgets;
+        held.forgotten.insert(key.clone(), at);
+        held.answers.remove(key);
+    }
+
+    /// **Where a read of the forge starts** (#9505): handed back to
+    /// [`RequestCache::keep_asked_at`] with its answer, so a read that was out while its branch's
+    /// answer was dropped (a push, a list change naming it) does not keep what it read before.
+    pub fn asking(&self) -> u64 {
+        self.held().forgets
+    }
+
+    /// [`RequestCache::keep`], unless `key`'s answer was dropped since the read started at
+    /// `asked` ([`RequestCache::asking`]): that read may say what was so before the drop.
+    pub fn keep_asked_at(&self, key: CacheKey, asked: u64, answer: Request) {
+        if matches!(answer, Request::Unasked(_)) {
+            return;
+        }
+        let now = self.time.wall();
+        let mut held = self.held();
+        if held.forgotten.get(&key).is_some_and(|at| *at > asked) {
+            return;
+        }
+        held.answers.insert(key, (answer, now));
     }
 
     /// The answer kept for `key`, if one is and it still holds.
@@ -434,9 +465,11 @@ impl<'a> Forges<'a> {
                 if let Some(answer) = cache.answered(ws, repo, branch) {
                     return answer;
                 }
+                // A drop while the read is out wins: what it read may be from before (#9505).
+                let asked = cache.asking();
                 let answer = ask(ws, repo, branch);
                 if let Some(key) = cache.key_of(ws, repo, branch) {
-                    cache.keep(key, answer.clone());
+                    cache.keep_asked_at(key, asked, answer.clone());
                 }
                 answer
             }

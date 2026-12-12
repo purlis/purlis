@@ -34,6 +34,15 @@ export type Exchange = {
   reply: { code: number; out: string; err: string; status: number };
 };
 
+/** A field of a request's body, as a recording spells it: sent as text, or typed. */
+export type Field = { text: [string, string] } | { typed: [string, string] };
+
+/** Any recorded exchange: a write's method and fields, or a GraphQL document, as recorded. */
+export type AnyExchange = {
+  call: { endpoint: unknown; fields: Field[] };
+  reply: { code: number; out: string; err: string; status?: number };
+};
+
 function recorded(path: string): Exchange[] {
   return (JSON.parse(readFileSync(join(recordings, path), "utf8")) as { exchanges: Exchange[] })
     .exchanges;
@@ -83,8 +92,103 @@ export function aGitHubListing(repos: Repo[]): Exchange[] {
   ];
 }
 
+/** GitLab's check of a pasted token on gitlab.com. */
+export function aGitLabTokenCheck(): Exchange[] {
+  return recorded("accounts/gitlab/token_check.json");
+}
+
+/**
+ * **What the Work view's detail pane asks of issue 12 of `acme/api`** (W12, #738), on `forge`:
+ * the item with its description (W11's `read`) and the repo's open milestones, both as the core's
+ * contract recorded them, so the pane reads what the contract case reads.
+ */
+export function anIssuePaneRead(forge: "github" | "gitlab"): AnyExchange[] {
+  return [
+    ...(recorded(`${forge}/read.json`) as unknown as AnyExchange[]),
+    ...(recorded(`${forge}/milestone_progress.json`) as unknown as AnyExchange[]),
+  ];
+}
+
+/** The repo's open milestone `title` as the contract's listing records it. */
+function listedMilestone(forge: "github" | "gitlab", title: string): Record<string, unknown> {
+  const [listing] = recorded(`${forge}/milestone_progress.json`);
+  const found = (JSON.parse(listing.reply.out) as Record<string, unknown>[]).find(
+    (one) => one.title === title,
+  );
+  if (found === undefined) throw new Error(`the contract lists no milestone ${title} on ${forge}`);
+  return found;
+}
+
+/**
+ * **The save of issue 12 of `acme/api` the pane sends** (W12, #738) on `forge`, with only its
+ * description, its labels and its milestone `title` (one of the open ones listed): exactly the
+ * fields the adapters send, in their order, and the forge's answer, which is the contract's
+ * `update` answer with those three changed. On GitLab the milestone's instance-wide id is asked
+ * first, by the number it is listed by.
+ */
+export function anIssueSave(
+  forge: "github" | "gitlab",
+  change: { body: string; labels: string[]; milestone: string },
+): AnyExchange[] {
+  const exchanges = recorded(`${forge}/update.json`) as unknown as AnyExchange[];
+  const write = exchanges[exchanges.length - 1];
+  const milestone = listedMilestone(forge, change.milestone);
+  const answer = JSON.parse(write.reply.out) as Record<string, unknown>;
+  const answered = (fields: Record<string, unknown>) => ({
+    ...write.reply,
+    out: JSON.stringify({
+      ...answer,
+      ...fields,
+      milestone: { ...(answer.milestone as object), ...milestone },
+    }),
+  });
+  if (forge === "github")
+    return [
+      {
+        call: {
+          ...write.call,
+          fields: [
+            { text: ["body", change.body] },
+            ...change.labels.map((label): Field => ({ text: ["labels[]", label] })),
+            { typed: ["milestone", String(milestone.number)] },
+          ],
+        },
+        reply: answered({
+          body: change.body,
+          labels: change.labels.map((name, id) => ({ id, name })),
+        }),
+      },
+    ];
+  const [byNumber] = exchanges;
+  return [
+    {
+      call: {
+        ...byNumber.call,
+        endpoint: {
+          rest: {
+            method: null,
+            path: `projects/acme%2Fapi/milestones?iids%5B%5D=${String(milestone.iid)}`,
+          },
+        },
+      },
+      reply: { ...byNumber.reply, out: JSON.stringify([milestone]) },
+    },
+    {
+      call: {
+        ...write.call,
+        fields: [
+          { text: ["description", change.body] },
+          { text: ["labels", change.labels.join(",")] },
+          { typed: ["milestone_id", String(milestone.id)] },
+        ],
+      },
+      reply: answered({ description: change.body, labels: change.labels }),
+    },
+  ];
+}
+
 /** Has the run's forge answer `exchanges`, each as often as it is asked. */
-export function theForgeAnswers(exchanges: Exchange[]): void {
+export function theForgeAnswers(exchanges: (Exchange | AnyExchange)[]): void {
   writeFileSync(
     THE_RUNS_RECORDED_FORGE,
     JSON.stringify({ source: "a scenario spec's recorded forge", exchanges }),

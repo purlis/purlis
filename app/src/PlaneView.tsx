@@ -778,6 +778,7 @@ import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
 import { carryPaneBand, forgetPaneBand, forgetPaneBands, paneBand } from "./noticeSettle";
 import { useWorkedHere } from "./workedHere";
+import { workChatStarted } from "./workStart";
 import { workViewInFront } from "./mergeFocus";
 import { newTabRows } from "./newTabList";
 import {
@@ -4524,6 +4525,8 @@ export const PlaneView = memo(function PlaneView({
             )
       ).catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (started.status === "error") return refusedWith(started.error);
+      // The Work view's outcome bar (W8): its timer stops at a chat started on an item.
+      if (item !== undefined) workChatStarted(plane, item.workspace);
       const session = started.data.session;
       // `?? []`, as the label's `?? null` below: an older core, or a stand-in, sends none.
       const notes = started.data.notices ?? [];

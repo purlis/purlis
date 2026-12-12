@@ -1,0 +1,330 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a start wrote: `change-starts/<hash>.jsonl` in purlis's data home (#9505).
+//!
+//! A chat started on a work item puts its branch in a change named after it (the app's
+//! `workstart::registered`). The line written here says exactly what that start made: the
+//! change, its one member, and a SHA-256 of the record's bytes as they stood once the start had
+//! written them. It is what lets [`let_go`] tell a start's untouched change from a person's
+//! change of the same shape: only a change a line here names, whose record is still those very
+//! bytes, and which nothing has landed or started landing, goes with its branch.
+//!
+//! **Kept where no chat reaches it** (#9512's review): in the app's own state on this machine,
+//! never in the workspace a chat may write. The sandbox holds [`DIR`] from every chat, reading
+//! and writing, in every spelling of the data home (`sandbox::kept_by_purlis`), so a line here
+//! is evidence that the window's start wrote the change: a chat can neither forge one to have a
+//! person's change deleted, nor read which changes are a start's. A chat that deletes a branch
+//! through purlis reads no line, and keeps the change.
+//!
+//! **Fail safe**: anything that can't be read keeps the record. No data home, a note file or a
+//! log that can't be read, a line of a landing log that isn't JSON, a hold or containment that
+//! refuses: each answers "keep". A change made on another machine, or in a project since moved,
+//! has no line here and is kept.
+
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+use serde_json::{Value, json};
+
+use super::store;
+
+/// The folder of the notes, in a data home.
+pub const DIR: &str = "change-starts";
+
+/// Every key a line carries, and nothing else, in the sorted order it is written in.
+pub const STARTED_FIELDS: [&str; 5] = ["branch", "change", "repo", "sha256", "ts"];
+
+/// One start's change, as the start wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// UTC ISO-8601 seconds.
+    pub ts: String,
+    /// The change's slug.
+    pub change: String,
+    /// Its one member's repo.
+    pub repo: String,
+    /// Its one member's branch.
+    pub branch: String,
+    /// SHA-256 of the record's bytes once the start had written them, in lowercase hex.
+    pub sha256: String,
+}
+
+impl Started {
+    fn to_value(&self) -> Value {
+        json!({
+            "ts": self.ts,
+            "change": self.change,
+            "repo": self.repo,
+            "branch": self.branch,
+            "sha256": self.sha256,
+        })
+    }
+
+    fn of(value: &Value) -> Option<Started> {
+        let line = value.as_object()?;
+        let mut keys: Vec<&str> = line.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        if keys != STARTED_FIELDS {
+            return None;
+        }
+        let text = |key: &str| line.get(key)?.as_str().map(str::to_owned);
+        Some(Started {
+            ts: text("ts")?,
+            change: text("change")?,
+            repo: text("repo")?,
+            branch: text("branch")?,
+            sha256: text("sha256")?,
+        })
+    }
+}
+
+/// The SHA-256 of `text`, in lowercase hex.
+pub fn digest(text: &str) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// **Where the notes are kept on `machine`**: `change-starts` in purlis's data home, beside the
+/// lock's stores ([`crate::forge::lock::accepted::root`]). What the sandbox holds.
+pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
+    crate::sandbox::Homes::charter_data(machine).map(|data| data.join(DIR))
+}
+
+/// The file holding the notes of workspace `ws` of the project at `plane`: named by the
+/// SHA-256 of the project's real path and the workspace, so no name reaches a path.
+fn file_for(plane: &Path, ws: &str) -> Result<PathBuf, String> {
+    let data = crate::appstate::data_home(plane)
+        .ok_or_else(|| "purlis has no usable data folder on this machine".to_owned())?;
+    let real = plane
+        .canonicalize()
+        .map_err(|e| format!("{} could not be resolved: {e}", plane.display()))?;
+    let key = digest(&format!("{}\n{ws}", real.display()));
+    Ok(data.join(DIR).join(format!("{key}.jsonl")))
+}
+
+/// **Records that a start made the change `slug`**, whose one member is `branch` of `repo`, as
+/// its record stands on disk now. Called by the start right after it wrote the record. `Err`
+/// when the record can't be read or the line can't be written: the change is then kept when
+/// its branch goes, as a person's is.
+pub fn record(
+    plane: &Path,
+    ws: &str,
+    slug: &str,
+    repo: &str,
+    branch: &str,
+    now: Timestamp,
+) -> Result<PathBuf, String> {
+    let text = store::raw(plane, ws, slug).map_err(|e| e.to_string())?;
+    let line = Started {
+        ts: now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        change: slug.to_owned(),
+        repo: repo.to_owned(),
+        branch: branch.to_owned(),
+        sha256: digest(&text),
+    };
+    let path = file_for(plane, ws)?;
+    append(&path, &line.to_value())
+        .map_err(|e| format!("what the start of {slug} wrote could not be noted: {e}"))?;
+    Ok(path)
+}
+
+/// Append `row` to `path` as one line, keys sorted: the folder made private, a link at the
+/// file's name refused.
+fn append(path: &Path, row: &Value) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let line = format!("{}\n", crate::pyjson::dumps_sorted(row));
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("a note file has a folder"))?;
+    let mut open = std::fs::OpenOptions::new();
+    open.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        open.mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)?;
+    let mut file = open.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a plain file"));
+    }
+    file.write_all(line.as_bytes())
+}
+
+/// Every line naming the change `slug` in workspace `ws`'s notes, oldest first: none while
+/// there is no note file. `Err` when the file is there and can't be read whole, which the
+/// caller reads as "keep". A line that is not a note is skipped: it vouches for nothing.
+pub fn of(plane: &Path, ws: &str, slug: &str) -> Result<Vec<Started>, String> {
+    let path = file_for(plane, ws)?;
+    let text = match read_no_link(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{} could not be read: {e}", path.display())),
+    };
+    let mut lines: Vec<Started> = text
+        .lines()
+        .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        .filter_map(|value| Started::of(&value))
+        .filter(|line| line.change == slug)
+        .collect();
+    lines.sort_by(|a, b| a.ts.cmp(&b.ts));
+    Ok(lines)
+}
+
+/// `path`'s text, never through a link at its name, and only from a plain file.
+fn read_no_link(path: &Path) -> std::io::Result<String> {
+    use std::io::Read as _;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    }
+    let mut file = open.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("not a plain file"));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// **The change a start wrote, let go of with its branch** (#9505): when `branch` of `repo` is
+/// deleted, the change named `branch` is deleted too, but only when all of these hold:
+///
+/// - a line here says a start made it, with that one member;
+/// - its record on disk is still byte for byte what that start wrote (any edit keeps it);
+/// - no line of the landing log or of pending landings names it, whatever the line's other
+///   fields (`purlis change revert` and an in-flight land read the record), and every one of
+///   those files was read whole.
+///
+/// All of it is read under the `changes/` store's lock ([`crate::held::Store::lock`]), which
+/// purlis's own writers of a record and of a log line take too ([`store::write`],
+/// `store::append_line`), so none of them writes between the reads and the remove. Anything
+/// that can't be read keeps the record: `Ok(None)` when it was kept, `Err` (also kept) when the
+/// store refused. Whether a request is still open for the branch is not asked: that is the
+/// forge's, and a branch purlis deletes has reached its base. `Ok(Some(line))` names what went,
+/// for the removal to show.
+///
+/// Off Unix nothing is let go of: the store's hold and lock are Unix's.
+pub fn let_go(plane: &Path, ws: &str, repo: &str, branch: &str) -> Result<Option<String>, String> {
+    let slug = branch;
+    if !super::record::name_ok(slug) || !store::exists(plane, ws, slug) {
+        return Ok(None);
+    }
+    let notes = of(plane, ws, slug)?;
+    let noted = |text: &str| {
+        let sum = digest(text);
+        notes
+            .iter()
+            .any(|line| line.repo == repo && line.branch == branch && line.sha256 == sum)
+    };
+    if !notes
+        .iter()
+        .any(|line| line.repo == repo && line.branch == branch)
+    {
+        return Ok(None);
+    }
+    let_go_noted(plane, ws, slug, &noted)
+}
+
+#[cfg(unix)]
+fn let_go_noted(
+    plane: &Path,
+    ws: &str,
+    slug: &str,
+    noted: &dyn Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
+    use super::landing::{LOG_DIRNAME, log_dir};
+    use super::pending::PENDING_DIRNAME;
+
+    let path = store::path_for(plane, ws, slug).map_err(|e| e.to_string())?;
+    crate::contain::writable(plane, &path).map_err(|e| e.to_string())?;
+    crate::contain::readable(plane, &log_dir(plane, ws)).map_err(|e| e.to_string())?;
+    let Some(changes) = store::held_changes(plane, ws)? else {
+        return Ok(None);
+    };
+    let _turn = changes.lock()?;
+    let name = format!("{slug}.json");
+    let Some(text) = changes.read_raw(&name)? else {
+        return Ok(None);
+    };
+    if !noted(&text) {
+        return Ok(None);
+    }
+    if named_in_logs(&changes, &[LOG_DIRNAME], slug)?
+        || named_in_logs(&changes, &[LOG_DIRNAME, PENDING_DIRNAME], slug)?
+    {
+        return Ok(None);
+    }
+    // Once more, right before the remove: a hand edit takes no lock.
+    if changes.read_raw(&name)?.as_deref() != Some(text.as_str()) {
+        return Ok(None);
+    }
+    changes
+        .remove(&name)
+        .map_err(|e| format!("could not delete {}: {e}", path.display()))?;
+    let line = format!("Removed the empty change {slug} its start made");
+    tracing::info!("purlis: {line} (workspace {ws})");
+    Ok(Some(line))
+}
+
+#[cfg(not(unix))]
+fn let_go_noted(
+    _plane: &Path,
+    _ws: &str,
+    _slug: &str,
+    _noted: &dyn Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+/// **Whether any `*.jsonl` in the folder `below` the held `changes/` names `slug`**, read
+/// strictly: a line whose `change` is `slug` counts whatever its other fields are. An absent
+/// folder names nothing; a folder, a file or a line that can't be read is an `Err`, never "no".
+#[cfg(unix)]
+fn named_in_logs(changes: &crate::held::Store, below: &[&str], slug: &str) -> Result<bool, String> {
+    let mut held: Option<crate::held::Store> = None;
+    for sub in below {
+        let from = held.as_ref().unwrap_or(changes);
+        match from.sub(sub, false).map_err(String::from)? {
+            Some(next) => held = Some(next),
+            None => return Ok(false),
+        }
+    }
+    let Some(held) = held else {
+        return Err("no log folder was named".to_owned());
+    };
+    let shown = below.join("/");
+    for name in held.files()? {
+        if !(name.ends_with(".jsonl") && name.len() > ".jsonl".len()) {
+            continue;
+        }
+        let text = held
+            .read_log(&name)?
+            .ok_or_else(|| format!("{shown}/{name} went while it was read"))?;
+        for raw in text.lines() {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let value: Value = serde_json::from_str(raw)
+                .map_err(|_| format!("a line of {shown}/{name} is not JSON"))?;
+            if value.get("change").and_then(Value::as_str) == Some(slug) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}

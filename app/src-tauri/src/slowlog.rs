@@ -96,6 +96,9 @@ pub enum SlowMoment {
         since: f64,
         commands: Vec<AnswerSpread>,
     },
+    /// A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
+    /// view's outcome bar (W8, #737). The core adds this build's release as it writes it.
+    WorkStart { ms: u32, at: f64 },
 }
 
 /// A region of the window React rendered in a stalled frame, by name: `ms` with the regions
@@ -386,6 +389,11 @@ impl From<SlowMoment> for Slow {
                 since: at(since),
                 commands: each(commands),
             },
+            SlowMoment::WorkStart { ms, at: when } => Slow::WorkStart {
+                ms,
+                at: at(when),
+                release: purlis_core::adopt::app_version().to_owned(),
+            },
         }
     }
 }
@@ -492,6 +500,7 @@ impl From<Slow> for SlowMoment {
                 since: ms_of(since),
                 commands: each(commands),
             },
+            Slow::WorkStart { ms, at, .. } => SlowMoment::WorkStart { ms, at: ms_of(at) },
         }
     }
 }
@@ -621,10 +630,30 @@ mod tests {
                     p99_ms: 2_400,
                 }],
             },
+            SlowMoment::WorkStart {
+                ms: 42_000,
+                at: 1_793_000_001_333.0,
+            },
         ];
         for one in sent {
             assert_eq!(SlowMoment::from(Slow::from(one.clone())), one);
         }
+    }
+
+    #[test]
+    fn a_work_start_is_written_with_the_release_this_build_is_of() {
+        let slow = Slow::from(SlowMoment::WorkStart {
+            ms: 42_000,
+            at: 1_793_000_000_000.0,
+        });
+        assert_eq!(
+            slow,
+            Slow::WorkStart {
+                ms: 42_000,
+                at: 1_793_000_000_000,
+                release: env!("CARGO_PKG_VERSION").into(),
+            }
+        );
     }
 
     #[test]
