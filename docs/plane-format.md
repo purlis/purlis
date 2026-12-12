@@ -2072,7 +2072,8 @@ and its tab says so (#3787).
   person left open.
 - **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
   first time; an accept for another `repo_id` at the same place replaces the file, since its
-  acceptances were of a repo no longer there; a withdrawal removes the file. **One writer:**
+  acceptances were of a repo no longer there; a withdrawal of a gap removes it, and the file
+  with the last one. **One writer:**
   the store locks the file only within one process, which holds while the window's accept press
   is its one writer. The build holds it (#9449): the writes are private to the store, whose one
   way out, `accepted::press`, exists only with purlis-core's `window-press` feature, which only
@@ -2089,12 +2090,37 @@ and its tab says so (#3787).
 - **Tier:** Machine, device-bound — the person's decision for this machine's reading of the
   lock, which no forge holds, so not rebuildable: deleting it loses the acceptances, and the
   person accepts again. Never synced and never in a plane.
-- **Written by:** `purlis_core::forge::lock::accepted::press::accept` and `withdraw`, from the
-  window's accept press only (G12b).
+- **Written by:** `purlis_core::forge::lock::accepted::press::accept`, `withdraw_gap` and
+  `withdraw`, from the window's accept and withdraw presses only (G12b,
+  `app/src-tauri/src/lockpress.rs`).
 - **Read by:** `purlis_core::forge::lock::accepted::Acceptances::gaps`, for the place and the
   repo id the last read named (`Facts::repo_id`), whose answer `forge::lock::read` takes as the
   accepted gaps. A list of them shows each gap's names as the lock reads them now
   (`accepted::named_as_now`), not as written.
+
+### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
+
+- **Format:** `lock-warned/<hash>.json` in purlis's data home on the machine (G12b, #7208), one
+  file per repo, named as `lock-cache/<hash>.json` names its files. One JSON object: `v` (1),
+  `place`, and `day` (the person's day the window last warned of the repo, `YYYY-MM-DD` in this
+  machine's time zone).
+- **Access:** no chat reads or writes it: the sandbox holds `lock-warned` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could keep the
+  person from being warned; one that read it would learn which repos are open.
+- **Writes:** when the forge route is given to a chat's run for a repo whose lock has a gap the
+  person has not accepted, the chat's pane warns of it unless this file holds today. The day is
+  written only once the person saw the warning: it stayed in sight in a pane for 3 seconds
+  without a break, or the person dismissed it (window-only `lock_warning_shown`; #9506). A route
+  given never writes it, so a chat that closed first, or one a chat started that no one looked
+  at, leaves the warning for the next chat. Each write is whole or not at all (`rewrite::replace`, 0600).
+- **Status:** **internal**. A file past 1 MiB, of another `v`, naming another place, not
+  parsing, or that is a link reads as never warned: one more warning that day, never one fewer.
+- **Tier:** Machine, device-bound, rebuildable — losing it costs a warning given again, nothing
+  else. Never synced and never in a plane.
+- **Written by:** `purlis_core::forge::lock::warned::Warned::shown`, from the window's
+  `lock_warning_shown` (`app/src-tauri/src/lockwarning.rs`).
+- **Read by:** `Warned::warned_on`, when a route is given, which answers whether the repo's
+  warning was already seen today.
 
 ### `change-starts/<hash>.jsonl` — what a start wrote
 

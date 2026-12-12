@@ -339,7 +339,12 @@ struct FakeNotices {
     ok: Mutex<Vec<(u32, String)>>,
     /// Whether the window takes what it is told (false: no pane to say it on).
     refuse: Mutex<bool>,
+    /// Each route given to an open chat: its project, its session and its repos (G12b).
+    given: Mutex<Vec<Given>>,
 }
+
+/// A route given to an open chat: its project, its session and its repos.
+type Given = (PathBuf, u32, Vec<(String, String)>);
 impl Notices for FakeNotices {
     fn sign_in_needed(&self, _: &Path, session: u32, host: &str, state: SignInState) -> bool {
         if *lock(&self.refuse) {
@@ -351,6 +356,10 @@ impl Notices for FakeNotices {
 
     fn sign_in_ok(&self, _: &Path, session: u32, host: &str) {
         lock(&self.ok).push((session, host.to_owned()));
+    }
+
+    fn route_given(&self, project: &Path, session: u32, repos: &[(String, String)]) {
+        lock(&self.given).push((project.to_owned(), session, repos.to_vec()));
     }
 }
 
@@ -917,6 +926,35 @@ fn a_start_that_returns_early_stops_its_route_and_one_that_opens_keeps_it_until_
     assert!(none.params().is_none());
     none.commit(10);
     scene.routes.stop_session(10);
+}
+
+/// G12b (#7208): the window is told a route was given to a chat's run once its chat is open, with
+/// the run's repos, so it can warn of an open lock. Never for a start that returned early, a run
+/// with no route, or a program that ended before its chat opened.
+#[test]
+fn a_route_given_to_an_open_chat_is_told_with_its_repos_and_no_other_start_is() {
+    let scene = Scene::new();
+    {
+        let _early = scene
+            .routes
+            .guard("chat-1", "run-1", Path::new("/p/one"), None);
+    }
+    scene
+        .routes
+        .guard("chat-1", "run-3", Path::new("/p/none"), None)
+        .commit(10);
+    assert!(lock(&scene.notices.given).is_empty());
+
+    let guard = scene
+        .routes
+        .guard("chat-1", "run-2", Path::new("/p/one"), None);
+    let repos = guard.params().expect("a route").repos.clone();
+    assert!(!repos.is_empty());
+    guard.commit(9);
+    assert_eq!(
+        *lock(&scene.notices.given),
+        [(PathBuf::from("/p/one"), 9, repos)]
+    );
 }
 
 #[test]

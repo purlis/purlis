@@ -847,6 +847,7 @@ fn as_glob(pattern: &str) -> String {
 pub mod accepted;
 pub mod cache;
 mod stored;
+pub mod warned;
 
 #[cfg(test)]
 mod tests;

@@ -5,26 +5,32 @@ import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { LockForge, LockRow } from "../bindings";
+import { userEvent } from "@testing-library/user-event";
 import {
+  ACCEPT_GAP,
   FORGE_SAID,
   LOCK_ROWS_SETTING,
   LockRows,
   NO_REPO_YET,
   STATE_SAID,
   STATE_SAYS,
+  WITHDRAW_GAP,
   lockRowsSetting,
   type LockRead,
 } from "./lockRows";
 import {
   BYPASS_SAYS,
+  DEPLOY_KEYS_SAYS,
   GITHUB_RULESET_REFUSED,
   GITLAB_TAGS_REFUSED,
   NO_ACCOUNT_CHOSEN,
   cannotRead,
+  deployKeysAccepted,
   locked,
   lockedExcept,
   lockedExceptAccepted,
   notLocked,
+  notLockedByDeployKeys,
   notLockedPersonBypasses,
   notRead,
 } from "./lockRows.testkit";
@@ -193,5 +199,88 @@ describe("the lock row", () => {
 
     expect(fold("acme/web")).toBeTruthy();
     expect(fold("acme/app")).toBeTruthy();
+  });
+});
+
+/** The Repo locks row as Settings draws it, reading and pressing through the faked core. */
+function Pressable() {
+  const setting = lockRowsSetting(PLANE);
+  return <>{setting.useControl().control(IDS)}</>;
+}
+
+describe("the accept press (G12b)", () => {
+  it("accepts an open gap, the row reads locked with gaps accepted, and Withdraw reverts it", async () => {
+    const asked: { cmd: string; gap: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      const gap = (args as { gap?: unknown } | undefined)?.gap;
+      if (cmd === "lock_shown") return [notLockedByDeployKeys()];
+      asked.push({ cmd, gap });
+      if (cmd === "lock_gap_accept") return [deployKeysAccepted()];
+      if (cmd === "lock_gap_withdraw") return [notLockedByDeployKeys()];
+      return null;
+    });
+    render(<Pressable />);
+
+    const row = await screen.findByTestId("lock-acme/app");
+    const open = within(row).getByRole("list", { name: "Open gaps" });
+    // The deploy-key gap says how many keys today, and that a new one reopens it.
+    expect(
+      within(open).getByText(/\(2 today\).*A new write deploy key reopens this\./),
+    ).toBeTruthy();
+    await userEvent.click(within(open).getByRole("button", { name: ACCEPT_GAP }));
+
+    await waitFor(() => expect(within(row).getByText(STATE_SAID.locked_except)).toBeTruthy());
+    expect(asked).toEqual([
+      {
+        cmd: "lock_gap_accept",
+        gap: {
+          forge: "github",
+          host: "github.com",
+          repo: "acme/app",
+          key: `key:${DEPLOY_KEYS_SAYS}`,
+        },
+      },
+    ]);
+
+    const accepted = within(row).getByRole("list", { name: "Accepted gaps" });
+    await userEvent.click(within(accepted).getByRole("button", { name: WITHDRAW_GAP }));
+    await waitFor(() => expect(within(row).getByText(STATE_SAID.not_locked)).toBeTruthy());
+    expect(asked.map((one) => one.cmd)).toEqual(["lock_gap_accept", "lock_gap_withdraw"]);
+  });
+
+  it("offers no accept for a repo whose id the forge did not give", async () => {
+    mockIPC((cmd) =>
+      cmd === "lock_shown" ? [{ ...notLockedByDeployKeys(), can_accept: false }] : null,
+    );
+    render(<Pressable />);
+
+    const row = await screen.findByTestId("lock-acme/app");
+    expect(within(row).queryByRole("button", { name: ACCEPT_GAP })).toBeNull();
+  });
+
+  it("offers no Withdraw on the person's own bypass, which is accepted by default", async () => {
+    mockIPC((cmd) => (cmd === "lock_shown" ? [notLockedPersonBypasses("github")] : null));
+    render(<Pressable />);
+
+    const row = await screen.findByTestId("lock-acme/app");
+    expect(within(row).getByRole("button", { name: ACCEPT_GAP })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: WITHDRAW_GAP })).toBeNull();
+  });
+
+  it("says the core's refusal in a Notice beside the row, and keeps the row as it was", async () => {
+    const refusal =
+      "This gap has changed since the row was drawn, so nothing was changed. Look at the repo's lock again, then choose.";
+    mockIPC((cmd) => {
+      if (cmd === "lock_shown") return [notLockedByDeployKeys()];
+      if (cmd === "lock_gap_accept") throw refusal;
+      return null;
+    });
+    render(<Pressable />);
+
+    const row = await screen.findByTestId("lock-acme/app");
+    await userEvent.click(within(row).getByRole("button", { name: ACCEPT_GAP }));
+
+    expect(await within(row).findByText(refusal)).toBeTruthy();
+    expect(within(row).getByText(STATE_SAID.not_locked)).toBeTruthy();
   });
 });
