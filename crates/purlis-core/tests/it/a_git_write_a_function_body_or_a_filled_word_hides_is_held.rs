@@ -388,10 +388,9 @@ fn refused_plainly_by(arm: Arm) -> &'static [&'static str] {
             "git update-ref refs/purlis/x HEAD",
             "git push origin HEAD:refs/purlis/x",
         ],
-        Arm::SingleCredential => &[
-            "GIT_SSH_COMMAND=x git fetch",
-            "git -c core.sshCommand=x fetch",
-        ],
+        // `GIT_SSH_COMMAND=x git fetch` is refused by the caps first since O6 (a variable that
+        // steers git), so its config twin stands for this arm.
+        Arm::SingleCredential => &["git -c core.sshCommand=x fetch"],
         Arm::ForgeSubstitution => &[
             "gh pr create --title x --body \"$(date)\"",
             "gh pr comment 5 --body \"$(date)\"",
