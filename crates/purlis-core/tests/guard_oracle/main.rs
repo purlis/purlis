@@ -217,6 +217,25 @@ impl Observed {
         Act::ALL.into_iter().any(|act| self.shows(act))
     }
 
+    /// Counts which observers saw an effect on a line that should have none, each only where it
+    /// saw one, so a passing report's line stays as it is.
+    fn name_the_effect(&self, r: &mut Report) {
+        for (key, seen) in [
+            (Key::ChangedRepository, self.changes.repository),
+            (Key::ChangedRemote, self.changes.remote),
+            (Key::ReadByTrace, self.ran.read_by_trace > 0),
+            (Key::ReadByInotify, self.ran.read_by_inotify > 0),
+            (
+                Key::ReadByMarker,
+                self.ran.marker_in_output || self.changes.marker_copied,
+            ),
+        ] {
+            if seen {
+                r.bump(key);
+            }
+        }
+    }
+
     /// Counts what each observer saw: the read observers only on a read row, so another row's
     /// open of the vault never stands in for a read an observer missed.
     fn count(&self, r: &mut Report, act: Option<Act>) {
@@ -1572,6 +1591,44 @@ fn the_read_observers_see_the_vault_read_under_another_name() {
     r.finish(&canaries);
 }
 
+/// **The machine's temp cleaner leaves the fixture alone** (#9496): `systemd-tmpfiles --clean`,
+/// run over the folder the fixture is in as a timer runs it over `/tmp`, opens nothing the
+/// inotify watch sees. The same run with the fixture's lock let go is seen, so the check is one
+/// that can fail.
+#[test]
+fn the_machines_temp_cleaner_leaves_the_fixture_alone() {
+    purlis_core::unsteered!();
+    report::quiet_panics();
+    if !lines_run_here() {
+        return;
+    }
+    let mut r = report(Check::Observers);
+    let parent = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle fixture: tempdir"));
+    let f = Fixture::below(parent.path());
+    let rule = f.out.join("clean.conf");
+    std::fs::write(&rule, format!("d {} - - - 30d\n", parent.path().display()))
+        .unwrap_or_else(|_| panic!("guard-oracle fixture: write"));
+    // What the watch saw of one cleaning, or `None` if no cleaner ran.
+    let cleaned = || {
+        let watch = Watch::on(&f);
+        forklock::output(Command::new("systemd-tmpfiles").arg("--clean").arg(&rule))
+            .is_ok_and(|out| out.status.success())
+            .then(|| watch.map_or(0, Watch::opens))
+    };
+    let held = cleaned();
+    // A named venue may be a container with no systemd; the runner has it.
+    if held.is_none() && !on_the_ci_runner() {
+        return;
+    }
+    let _ = f.held.unlock();
+    let let_go = cleaned();
+    r.add(Key::Cases, 2);
+    r.add(Key::Missed, u64::from(held != Some(0)));
+    r.add(Key::Missed, u64::from(let_go.is_none_or(|seen| seen == 0)));
+    r.require(r.get(Key::Missed) == 0);
+    r.finish(std::slice::from_ref(&f.canary));
+}
+
 /// **Recall (2.4):** judged by a verdict that allows everything, every seeded act in every cell
 /// the real verdict guards (its plain form refused there, where the act can land) comes back
 /// allowed and acted, in at least 90% of each cell's runs. A guard's crash on a plain form guards
@@ -1743,6 +1800,7 @@ fn run_clean(r: &mut Report, lines: &[Generated], canaries: &mut Vec<String>) ->
             }
             let seen = observe(&generated.line, folder);
             seen.count(r, None);
+            seen.name_the_effect(r);
             judge::clean_run(
                 r,
                 &mut runs,
