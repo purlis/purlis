@@ -173,7 +173,10 @@ pub fn function_body_refusal(cmd: &str) -> Option<String> {
 /// a write where any text of the line sets the environment, an option or an alias.
 fn defines_and_may_write(text: &str, depth: usize) -> (bool, bool) {
     let found = defining_texts(text, depth);
-    (found.defines, found.may_write || (found.reads && found.sets))
+    (
+        found.defines,
+        found.may_write || (found.reads && found.sets),
+    )
 }
 
 /// What the walk finds in a text and the texts in it.
@@ -288,22 +291,29 @@ fn names_a_writer(segment: &shellseg::JoinedSegment) -> bool {
 /// subcommand with the option words it may carry, exactly as written, and whether it takes
 /// operands ([`an_operand`]). Nothing else counts: an allowlist, not a reading of git's options,
 /// so no option that writes a file, runs a program or abbreviates one can slip in.
-const PURE_READS: [(&str, &[&str], bool); 9] = [
-    ("status", &["-s", "--short", "-b", "--branch", "--porcelain"], false),
+const PURE_READS: [(&str, &[&str], bool); 8] = [
+    (
+        "status",
+        &["-s", "--short", "-b", "--branch", "--porcelain"],
+        false,
+    ),
     ("log", &["--oneline", "--stat"], true),
     ("show", &["--oneline", "--stat"], true),
     ("diff", &["--stat", "--cached", "--name-only"], true),
-    ("rev-parse", &["--show-toplevel", "--abbrev-ref", "--git-dir"], true),
+    (
+        "rev-parse",
+        &["--show-toplevel", "--abbrev-ref", "--git-dir"],
+        true,
+    ),
     ("branch", &["--list", "--show-current"], false),
     ("tag", &["--list", "-l"], false),
     ("remote", &["-v"], false),
-    ("stash", &["list"], false),
 ];
 
 /// Whether the segment's program, at `at`, is a git that only reads, written plainly (O5,
 /// round 5): `git` itself (no wrapper, no path), no assignment in front, in no substitution, no
 /// pipe on either side, then a subcommand of [`PURE_READS`] with only its own option words
-/// (`log` also `-<count>`) and plain operands, or `config --get <name>`. A global option, a word
+/// (`log` also `-<count>`) and plain operands, or exactly `config --get <name>` or `stash list`. A global option, a word
 /// the shell fills in, a redirect or any other option is not in the list, so it makes the git a
 /// may-write. An assignment elsewhere on the line is read by [`sets_the_environment`].
 fn a_plain_git_read(segment: &shellseg::JoinedSegment, at: usize) -> bool {
@@ -313,7 +323,9 @@ fn a_plain_git_read(segment: &shellseg::JoinedSegment, at: usize) -> bool {
         || segment.substituted
         || piped(&segment.before)
         || piped(&segment.after)
-        || argv[..at].iter().any(|word| shellwrap::is_env_assignment(word))
+        || argv[..at]
+            .iter()
+            .any(|word| shellwrap::is_env_assignment(word))
     {
         return false;
     }
@@ -321,8 +333,11 @@ fn a_plain_git_read(segment: &shellseg::JoinedSegment, at: usize) -> bool {
     let Some((&sub, rest)) = words.split_first() else {
         return false;
     };
-    if sub == "config" {
-        return matches!(rest, ["--get", name] if a_config_name(name));
+    // Each takes one exact shape: a bare `git stash` pushes a stash, so `list` is required.
+    match sub {
+        "config" => return matches!(rest, ["--get", name] if a_config_name(name)),
+        "stash" => return rest == ["list"],
+        _ => {}
     }
     PURE_READS.iter().any(|&(name, options, operands)| {
         name == sub
@@ -353,15 +368,36 @@ fn an_operand(word: &str) -> bool {
 fn a_config_name(word: &str) -> bool {
     word.starts_with(|c: char| c.is_ascii_alphabetic())
         && word.contains('.')
-        && word.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
 }
 
 /// The builtins that set a variable, an option or an alias, or say how a name is run: what can
 /// change the git a body runs, or its environment, from elsewhere on the line.
 const SETTERS: [&str; 22] = [
-    "export", "declare", "typeset", "local", "readonly", "set", "setopt", "unsetopt", "emulate",
-    "alias", "unalias", "unset", "read", "mapfile", "readarray", "getopts", "printf", "let",
-    "functions", "enable", "hash", "shopt",
+    "export",
+    "declare",
+    "typeset",
+    "local",
+    "readonly",
+    "set",
+    "setopt",
+    "unsetopt",
+    "emulate",
+    "alias",
+    "unalias",
+    "unset",
+    "read",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "printf",
+    "let",
+    "functions",
+    "enable",
+    "hash",
+    "shopt",
 ];
 
 /// Whether a segment sets the environment or how a name runs (O5, round 5): an assignment in
@@ -370,11 +406,12 @@ const SETTERS: [&str; 22] = [
 /// defining line does, no git read on it counts as one.
 fn sets_the_environment(argv: &[String]) -> bool {
     let at = program_at(argv);
-    argv[..at].iter().any(|word| {
-        shellwrap::is_env_assignment(word) || matches!(word.as_str(), "for" | "select")
-    }) || argv
-        .get(at)
-        .is_some_and(|prog| SETTERS.contains(&prog.as_str()) || prog.starts_with("(("))
+    argv[..at]
+        .iter()
+        .any(|word| shellwrap::is_env_assignment(word) || matches!(word.as_str(), "for" | "select"))
+        || argv
+            .get(at)
+            .is_some_and(|prog| SETTERS.contains(&prog.as_str()) || prog.starts_with("(("))
         || argv.iter().any(|word| word.contains("${"))
 }
 
