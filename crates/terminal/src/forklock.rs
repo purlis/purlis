@@ -96,6 +96,13 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
 
+/// Starts `command` holding `held`'s lock (stub, #9350).
+#[cfg(unix)]
+pub fn spawn_holding(command: &mut Command, held: std::os::fd::BorrowedFd<'_>) -> io::Result<Child> {
+    let _ = held;
+    spawn(command)
+}
+
 /// Holds the fork lock as a fork does, for as long as the guard lives: for a test elsewhere
 /// that asks what waits for one (`purlis_core`'s executor makes its pair under the write side).
 #[cfg(feature = "test-support")]
@@ -329,5 +336,33 @@ mod tests {
             status(&mut failing).expect("the program runs").code(),
             Some(9)
         );
+    }
+
+    /// **A program started holding a lock keeps it for as long as it lives** (#9350): its starter
+    /// closes the file without letting go, as a process that dies does, and the lock is still
+    /// held until the program ends, then free.
+    #[test]
+    fn a_program_started_holding_a_lock_keeps_it_after_its_starter_closes_the_file() {
+        use std::os::fd::AsFd as _;
+
+        let _alone = alone();
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("held");
+        std::fs::write(&path, "").expect("the file");
+        let starter = std::fs::File::open(&path).expect("opened");
+        starter.lock().expect("locked");
+        let mut sleeper = Command::new("/bin/sleep");
+        sleeper.arg("30");
+        let mut child = spawn_holding(&mut sleeper, starter.as_fd()).expect("a program starts");
+        drop(starter);
+
+        let other = std::fs::File::open(&path).expect("opened again");
+        assert!(
+            matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)),
+            "the program holds the lock its starter took"
+        );
+        child.kill().expect("the program is stopped");
+        child.wait().expect("and reaped");
+        other.try_lock().expect("free once the program has ended");
     }
 }

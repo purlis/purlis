@@ -1119,6 +1119,7 @@ fn a_redo_removes_the_new_files_of_a_take_that_died_and_no_other_untracked_file(
     assert!(status.contains("?? mine.txt"), "{status}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_stale_index_lock_or_head_lock_of_a_killed_git_is_cleared_while_head_is_unborn() {
     let world = World::new();
@@ -1178,6 +1179,45 @@ fn a_lock_file_is_cleared_only_once_no_other_take_holds_the_repository() {
     });
     assert!(!runner.join(".git/index.lock").exists());
     assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+}
+
+#[test]
+fn after_a_take_the_index_knows_each_files_times_so_plumbing_sees_only_the_snapshots_changes() {
+    let world = World::new();
+    commit(&world.desktop, "keep.txt", "kept as it is\n");
+    std::fs::write(world.desktop.join("fix.txt"), "fixed better\n").unwrap();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    send_fix_checked_out(&world).expect("taken");
+
+    // Asked before anything refreshes the index, as a chat's own tooling may ask it.
+    let changed = git(&world.runner_repo(), &["diff-files", "--name-only"]);
+    assert_eq!(changed, "fix.txt", "only what the snapshot changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repository_whose_git_is_a_file_is_checked_out_with_nothing_to_clear() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    let elsewhere = world.top.join("runner/elsewhere.git");
+    git(
+        &world.top,
+        &[
+            "init",
+            "-q",
+            "-b",
+            UNBORN,
+            "--separate-git-dir",
+            elsewhere.to_str().unwrap(),
+            runner.to_str().unwrap(),
+        ],
+    );
+    assert!(runner.join(".git").is_file());
+
+    send_fix_checked_out(&world).expect("checked out");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    assert!(runner.join("new.txt").is_file());
 }
 
 #[test]
