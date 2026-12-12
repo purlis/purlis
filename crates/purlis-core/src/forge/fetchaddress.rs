@@ -7,17 +7,14 @@
 //! production path adds a CA. The one extra CA is the fixture forge's (`crates/fixture-forge`),
 //! a `git http-backend` behind https with a CA of its own that tests stand up on this machine's
 //! loopback. Its address, the only [`FetchAddress`] that carries a CA, is built by
-//! [`FetchAddress::fixture`], which answers only in a test build: as [`super::gitcredential`]'s
-//! plain-HTTP allowance does, it holds [`crate::fence::FENCED`], which only a test build turns on.
-//! A build a person runs refuses it whatever it is given.
+//! `FetchAddress::fixture`, which is compiled under the `fenced` feature alone: the feature only
+//! a test build turns on ([`crate::fence`]), which `tools/release-features.mjs` fails a shipping
+//! build for resolving. A build a person runs cannot name it.
 //!
 //! What every address holds, whoever builds it: `https`, a host that is a name and never an IP
 //! literal, no user or password in it, no query and no fragment, and a path to a repository.
 
 use std::fmt;
-
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject as _;
 
 /// A forge repository's address that has passed the checks this module names, with the CA that
 /// may vouch for it where it is the fixture forge's.
@@ -31,9 +28,6 @@ pub struct FetchAddress {
 /// Why an address was not made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Refused {
-    /// The build is not a test build, and only a test may name the fixture forge.
-    #[error("only a test build reaches the fixture forge")]
-    NotATestBuild,
     /// The text is not a URL.
     #[error("not an address: {0}")]
     NotAnAddress(String),
@@ -58,9 +52,24 @@ pub enum Refused {
 }
 
 impl FetchAddress {
-    /// The fixture forge's address at `url`, vouched for by `ca_pem`: in a test build only.
+    /// The fixture forge's address at `url`, vouched for by `ca_pem`: in a fenced (test) build
+    /// only.
+    #[cfg(feature = "fenced")]
     pub fn fixture(url: &str, ca_pem: &str) -> Result<FetchAddress, Refused> {
-        fixture_in(crate::fence::FENCED, url, ca_pem)
+        use rustls::pki_types::CertificateDer;
+        use rustls::pki_types::pem::PemObject as _;
+
+        let url = checked(url)?;
+        if CertificateDer::pem_slice_iter(ca_pem.as_bytes())
+            .collect::<Result<Vec<_>, _>>()
+            .map_or(true, |certs| certs.len() != 1)
+        {
+            return Err(Refused::NotACertificate);
+        }
+        Ok(FetchAddress {
+            url,
+            ca: Some(ca_pem.to_string()),
+        })
     }
 
     /// The address, as git is given it.
@@ -89,25 +98,10 @@ impl fmt::Debug for FetchAddress {
     }
 }
 
-/// [`FetchAddress::fixture`] as a build that is, or is not, a test build answers it.
-fn fixture_in(test_build: bool, url: &str, ca_pem: &str) -> Result<FetchAddress, Refused> {
-    if !test_build {
-        return Err(Refused::NotATestBuild);
-    }
-    let url = checked(url)?;
-    if CertificateDer::pem_slice_iter(ca_pem.as_bytes())
-        .collect::<Result<Vec<_>, _>>()
-        .map_or(true, |certs| certs.len() != 1)
-    {
-        return Err(Refused::NotACertificate);
-    }
-    Ok(FetchAddress {
-        url,
-        ca: Some(ca_pem.to_string()),
-    })
-}
-
-/// `text` as a URL that holds what every [`FetchAddress`] holds.
+/// `text` as a URL that holds what every [`FetchAddress`] holds. Only the fixture's constructor
+/// asks it until the forge fetch's own constructor lands (G2), so a build without `fenced` has
+/// no caller.
+#[cfg_attr(not(feature = "fenced"), expect(dead_code))]
 fn checked(text: &str) -> Result<url::Url, Refused> {
     let url = url::Url::parse(text).map_err(|why| Refused::NotAnAddress(why.to_string()))?;
     if url.scheme() != "https" {

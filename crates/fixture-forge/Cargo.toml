@@ -21,6 +21,9 @@ purlis-core.workspace = true
 # tree and no licence to review.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+# A certificate's validity as rcgen takes it (`OffsetDateTime`): the version rcgen builds on, so
+# it adds no crate to the tree.
+time = { version = "0.3", default-features = false, features = ["std"] }
 # A request's head, parsed by the standard parser rather than by hand. The version purlis-core takes.
 httparse = "1"
 # A request body git gzipped, read for its wants. The version purlis-core takes.

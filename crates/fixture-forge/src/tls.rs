@@ -4,7 +4,7 @@
 //! The forge's own CA, made fresh for each forge, and the certificate it serves under.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use rcgen::{
     BasicConstraints, CertificateParams, CertifiedIssuer, DnType, ExtendedKeyUsagePurpose, IsCa,
@@ -20,20 +20,10 @@ pub(crate) struct Tls {
     pub(crate) server: Arc<ServerConfig>,
 }
 
-/// A fresh CA and a certificate for `names`, valid from a year before this year to a year after
-/// it: no longer than the 825 days some TLS stacks accept for a server's certificate.
+/// A fresh CA and a certificate for `names`, each valid from a day before now to thirty days
+/// after it ([`validity`]).
 pub(crate) fn make(names: &[String]) -> Tls {
-    let year = i32::try_from(
-        1970 + SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs())
-            / 31_556_952,
-    )
-    .unwrap_or(2026);
-    let (from, to) = (
-        rcgen::date_time_ymd(year - 1, 1, 1),
-        rcgen::date_time_ymd(year + 1, 1, 1),
-    );
+    let (from, to) = validity(SystemTime::now());
 
     let ca_key = KeyPair::generate().expect("a key for the CA");
     let mut ca = CertificateParams::new(Vec::<String>::new()).expect("the CA's parameters");
@@ -77,9 +67,45 @@ pub(crate) fn make(names: &[String]) -> Tls {
     }
 }
 
+/// When a certificate made at `now` is valid: from a day before it, for clocks a little apart,
+/// to thirty days after it, well inside the 825 days some TLS stacks allow a server's certificate,
+/// and longer than any forge a test stands up lives.
+fn validity(now: SystemTime) -> (time::OffsetDateTime, time::OffsetDateTime) {
+    let now = time::OffsetDateTime::from(now);
+    (
+        now - time::Duration::days(1),
+        now + time::Duration::days(30),
+    )
+}
+
 /// The `ring` provider, as purlis-core's `tlsroute` takes it: rustls 0.23.48 deprecates it for
 /// having no post-quantum key exchange, and a test's forge has no need of one.
 #[expect(deprecated)]
 pub fn ring_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use super::validity;
+
+    #[test]
+    fn a_certificate_is_valid_around_now_whenever_now_is_even_at_a_year_s_turn() {
+        // 2027-12-31T23:30:00Z, and an hour later in 2028: a year counted in average-length years
+        // from 1970 runs 1h33m behind the calendar here, and ended a certificate at midnight.
+        for at in [1_830_295_800, 1_830_299_400, 1_798_761_600] {
+            let now = UNIX_EPOCH + Duration::from_secs(at);
+            let (from, to) = validity(now);
+            let now = time::OffsetDateTime::from(now);
+            assert!(from < now && now < to, "{from} .. {to} holds {now}");
+            assert!(to - now >= time::Duration::days(29), "it lasts the test");
+        }
+        let (from, to) = validity(SystemTime::now());
+        assert!(
+            to - from <= time::Duration::days(825),
+            "within what TLS stacks allow"
+        );
+    }
 }

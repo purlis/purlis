@@ -26,21 +26,20 @@ impl Request {
             .map(|(_, v)| v.as_str())
     }
 
-    /// The body as git meant it, ungzipped where it was sent gzipped.
-    pub(crate) fn plain_body(&self) -> Vec<u8> {
-        if self
-            .header("content-encoding")
-            .is_some_and(|v| v.eq_ignore_ascii_case("gzip"))
-        {
-            let mut plain = Vec::new();
-            if flate2::read::GzDecoder::new(&self.body[..])
-                .read_to_end(&mut plain)
-                .is_ok()
-            {
-                return plain;
-            }
+    /// The body as git meant it, ungzipped where it was sent gzipped; `None` where it says it
+    /// is gzipped and is not.
+    pub(crate) fn plain_body(&self) -> Option<Vec<u8>> {
+        let Some(encoding) = self.header("content-encoding") else {
+            return Some(self.body.clone());
+        };
+        if !encoding.eq_ignore_ascii_case("gzip") {
+            return None;
         }
-        self.body.clone()
+        let mut plain = Vec::new();
+        flate2::read::GzDecoder::new(&self.body[..])
+            .read_to_end(&mut plain)
+            .ok()?;
+        Some(plain)
     }
 }
 
@@ -162,7 +161,7 @@ pub(crate) fn backend(
     backend
         .arg("http-backend")
         .env_clear()
-        .env("PATH", crate::git::PATH)
+        .env("PATH", crate::git::path())
         .env("HOME", root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

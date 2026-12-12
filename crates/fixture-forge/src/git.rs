@@ -6,8 +6,11 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Where the forge looks for `git`.
-pub(crate) const PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
+/// Where the forge looks for `git`: this process's own `PATH`, as the test that started it has
+/// it, so the git a test runs and the forge's are one.
+pub(crate) fn path() -> std::ffi::OsString {
+    std::env::var_os("PATH").unwrap_or_default()
+}
 
 /// What a git run printed, and whether it ended well.
 pub(crate) struct Ran {
@@ -24,7 +27,7 @@ pub(crate) fn run(git_dir: &Path, alternates: &str, args: &[&str]) -> Ran {
         .arg(git_dir)
         .args(args)
         .env_clear()
-        .env("PATH", PATH)
+        .env("PATH", path())
         .env("HOME", git_dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

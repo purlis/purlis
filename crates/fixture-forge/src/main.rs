@@ -4,7 +4,7 @@
 //! The fixture forge as a process, for a rig whose runner container reaches it over the network:
 //!
 //! ```text
-//! fixture-forge --root <folder of bare repositories> [--listen <address:port>] [--name <host>]...
+//! fixture-forge --root <folder of bare repositories> [--listen <loopback address:port>] [--name <host>]...
 //!     [--refuse <oid>]... [--serve-force-pushed-away] [--serve-forks-through-parent <parent.git>=<fork.git>]...
 //!     [--redirect] [--sideband <text>] [--silent] [--limited <seconds>] [--unavailable]
 //! ```
@@ -35,10 +35,15 @@ fn main() {
                 options.listen = value(&mut args, &flag)
                     .parse()
                     .unwrap_or_else(|_| fail("--listen takes an address and port"));
+                if !options.listen.ip().is_loopback() {
+                    fail("--listen takes a loopback address only, such as 127.0.0.1:8443");
+                }
             }
             "--name" => names.push(value(&mut args, &flag)),
             "--refuse" => {
-                switches.refused.insert(value(&mut args, &flag));
+                switches
+                    .refused
+                    .insert(value(&mut args, &flag).to_ascii_lowercase());
             }
             "--serve-force-pushed-away" => switches.serves_force_pushed_away = true,
             "--serve-forks-through-parent" => {

@@ -7,9 +7,9 @@
 //! Every forge fetch test stands one up instead of reaching github.com or gitlab.com, which never
 //! gate CI. It serves the bare repositories under its root over HTTP/1.1 and TLS, under a
 //! certificate for `localhost` (or the names it is given) signed by a CA made fresh for it. Only
-//! a client given that CA trusts it: a test reaches it through [`Forge::address`], the checked
-//! address [`purlis_core::forge::fetchaddress::FetchAddress::fixture`] makes, which only a test
-//! build answers.
+//! a client given that CA trusts it. A test makes its checked address with
+//! `FetchAddress::fixture(&forge.url(&repository), forge.ca_pem())`, which only a fenced (test)
+//! build of purlis-core can name: this crate does not turn `fenced` on for anyone.
 //!
 //! What a real forge was seen to do is a switch ([`Switches`]): refuse an oid, serve an oid
 //! force-pushed away, serve a sibling fork's oid through the parent, redirect, send sideband
@@ -29,14 +29,12 @@ pub use tls::ring_provider;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufReader;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
-
-use purlis_core::forge::fetchaddress::FetchAddress;
 
 /// How the forge answers, beside serving what its branches reach. Each switch is off by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -96,9 +94,12 @@ struct Shared {
 pub struct Forge {
     shared: Arc<Shared>,
     listening: SocketAddr,
+    ca_pem: String,
     ca_file: PathBuf,
+    /// Where the CA's file is, kept for as long as the forge.
     _state: tempfile::TempDir,
-    _root: Option<tempfile::TempDir>,
+    /// The folder of repositories, where the forge made it ([`Forge::start`]).
+    own_root: Option<tempfile::TempDir>,
     accepting: Option<JoinHandle<()>>,
 }
 
@@ -116,14 +117,19 @@ impl Forge {
     pub fn start() -> Forge {
         let root = tempfile::tempdir().expect("a folder for the forge's repositories");
         let mut forge = Forge::serving(root.path(), &Options::default());
-        forge._root = Some(root);
+        forge.own_root = Some(root);
         forge
     }
 
-    /// A forge serving the bare repositories under `root` as `options` says.
+    /// A forge serving the bare repositories under `root` as `options` says. It listens on a
+    /// loopback address only, and panics on any other.
     pub fn serving(root: &Path, options: &Options) -> Forge {
-        let listener = TcpListener::bind(options.listen).expect("an address to listen on");
-        let listening = listener.local_addr().expect("the address listened on");
+        assert!(
+            options.listen.ip().is_loopback(),
+            "the fixture forge listens on this machine's loopback only, not {}",
+            options.listen
+        );
+        let (listeners, listening) = listen(options.listen);
         let tls = tls::make(&options.names);
         let state = tempfile::tempdir().expect("a folder for the forge's CA");
         let ca_file = state.path().join("ca.pem");
@@ -140,24 +146,15 @@ impl Forge {
         });
         let accepting = {
             let shared = shared.clone();
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    if shared.stop.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if let Ok(stream) = stream {
-                        let shared = shared.clone();
-                        std::thread::spawn(move || serve(stream, &shared));
-                    }
-                }
-            })
+            std::thread::spawn(move || accept(&listeners, &shared))
         };
         Forge {
             shared,
             listening,
+            ca_pem: tls.ca_pem,
             ca_file,
             _state: state,
-            _root: None,
+            own_root: None,
             accepting: Some(accepting),
         }
     }
@@ -173,8 +170,8 @@ impl Forge {
     }
 
     /// Its CA's certificate, PEM.
-    pub fn ca_pem(&self) -> String {
-        std::fs::read_to_string(&self.ca_file).expect("the CA's file")
+    pub fn ca_pem(&self) -> &str {
+        &self.ca_pem
     }
 
     /// A file holding its CA's certificate, for git's `http.sslCAInfo`.
@@ -230,12 +227,6 @@ impl Forge {
         format!("{}/{}", self.shared.base, repository.name)
     }
 
-    /// `repository`'s checked address, carrying this forge's CA: in a test build only.
-    pub fn address(&self, repository: &Repository) -> FetchAddress {
-        FetchAddress::fixture(&self.url(repository), &self.ca_pem())
-            .expect("the fixture forge's address, which only a test build makes")
-    }
-
     /// Changes how the forge answers from the next request on.
     pub fn switch(&self, change: impl FnOnce(&mut Switches)) {
         change(&mut self.shared.switches.lock().expect("the switches"));
@@ -249,9 +240,8 @@ impl Forge {
 
 impl Drop for Forge {
     fn drop(&mut self) {
+        // The accepting thread never blocks: it sees `stop` within one poll.
         self.shared.stop.store(true, Ordering::SeqCst);
-        // The accepting thread waits in `accept`: a connection of our own wakes it to see `stop`.
-        let _ = TcpStream::connect(self.listening);
         if let Some(accepting) = self.accepting.take() {
             let _ = accepting.join();
         }
@@ -360,8 +350,17 @@ fn answer(shared: &Shared, switches: &Switches, request: &http::Request) -> Opti
     if fetch && switches.silent {
         return None;
     }
+    // A fetch whose wants cannot be read is refused, never served: the forge's rules decide
+    // each want, so one it cannot see is one it has not allowed.
     let wants = if fetch {
-        pktline::wants(&request.plain_body())
+        match request.plain_body().as_deref().and_then(pktline::wants) {
+            Some(wants) => wants,
+            None => {
+                return Some(git_error(
+                    "fixture forge: the fetch's wants could not be read",
+                ));
+            }
+        }
     } else {
         Vec::new()
     };
@@ -386,14 +385,7 @@ fn answer(shared: &Shared, switches: &Switches, request: &http::Request) -> Opti
         .iter()
         .find(|oid| !serves(&repository, &alternates, oid, switches))
     {
-        return Some(http::Answer {
-            status: "200 OK".to_string(),
-            headers: vec![(
-                "Content-Type".to_string(),
-                "application/x-git-upload-pack-result".to_string(),
-            )],
-            body: pktline::not_our_ref(oid),
-        });
+        return Some(git_error(&format!("upload-pack: not our ref {oid}")));
     }
     let mut answer = http::backend(&shared.root, request, path, query, &alternates);
     if let (true, Some(text)) = (fetch, &switches.sideband) {
@@ -402,10 +394,28 @@ fn answer(shared: &Shared, switches: &Switches, request: &http::Request) -> Opti
     Some(answer)
 }
 
-/// Whether the forge serves `oid` from `repository` under `switches`: what a branch reaches
-/// always, an oid it does not hold at all as upload-pack answers it.
+/// A fetch's answer that is git's `ERR` packet saying `why`, which git prints as
+/// `remote error: <why>`.
+fn git_error(why: &str) -> http::Answer {
+    http::Answer {
+        status: "200 OK".to_string(),
+        headers: vec![(
+            "Content-Type".to_string(),
+            "application/x-git-upload-pack-result".to_string(),
+        )],
+        body: pktline::error(why),
+    }
+}
+
+/// Whether the forge serves `oid` from `repository` under `switches`: a commit a branch reaches
+/// always; one only its own store holds, or only a fork's, as the switches say; and nothing
+/// else, a tree, a blob or an oid it does not hold.
 fn serves(repository: &Path, alternates: &str, oid: &str, switches: &Switches) -> bool {
-    if switches.refused.contains(oid) {
+    if switches
+        .refused
+        .iter()
+        .any(|refused| refused.eq_ignore_ascii_case(oid))
+    {
         return false;
     }
     let reached = git::run(
@@ -429,5 +439,49 @@ fn serves(repository: &Path, alternates: &str, oid: &str, switches: &Switches) -
     if git::run(repository, alternates, &["cat-file", "-e", &commit]).ok {
         return switches.serves_forks_through_parent;
     }
-    true
+    false
+}
+
+/// Listeners on `on`, and where `on` is IPv4's loopback, on IPv6's too at the same port: a URL
+/// names `localhost`, which a client may resolve to either. Where this machine has no IPv6
+/// loopback, IPv4's alone.
+fn listen(on: SocketAddr) -> (Vec<TcpListener>, SocketAddr) {
+    for _ in 0..32 {
+        let first = TcpListener::bind(on).expect("an address to listen on");
+        let at = first.local_addr().expect("the address listened on");
+        if on.ip() != IpAddr::V4(Ipv4Addr::LOCALHOST) {
+            return (vec![first], at);
+        }
+        match TcpListener::bind((Ipv6Addr::LOCALHOST, at.port())) {
+            Ok(second) => return (vec![first, second], at),
+            // That port is taken on IPv6's loopback: try another, where the port was ours to pick.
+            Err(why) if why.kind() == std::io::ErrorKind::AddrInUse && on.port() == 0 => {}
+            Err(_) => return (vec![first], at),
+        }
+    }
+    panic!("no port free on both loopbacks after 32 tries");
+}
+
+/// Takes each connection on `listeners` until the forge stops, polling, so a stop is seen
+/// within one poll and a listener's lasting error never spins.
+fn accept(listeners: &[TcpListener], shared: &Arc<Shared>) {
+    for listener in listeners {
+        listener
+            .set_nonblocking(true)
+            .expect("a listener that does not block");
+    }
+    while !shared.stop.load(Ordering::SeqCst) {
+        let mut took = false;
+        for listener in listeners {
+            if let Ok((stream, _)) = listener.accept() {
+                took = true;
+                let _ = stream.set_nonblocking(false);
+                let shared = shared.clone();
+                std::thread::spawn(move || serve(stream, &shared));
+            }
+        }
+        if !took {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }

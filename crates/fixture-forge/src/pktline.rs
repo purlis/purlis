@@ -28,18 +28,28 @@ fn frames(bytes: &[u8]) -> Vec<(usize, usize)> {
 }
 
 /// Every oid a fetch request asks for: its `want <oid>` lines, in protocol v0 and v2 alike.
-pub(crate) fn wants(request: &[u8]) -> Vec<String> {
-    frames(request)
-        .into_iter()
-        .filter_map(|(start, end)| request.get(start + 4..end))
-        .filter_map(|payload| payload.strip_prefix(b"want "))
-        .filter_map(|rest| {
-            let oid = rest.get(..40)?;
-            oid.iter()
-                .all(u8::is_ascii_hexdigit)
-                .then(|| String::from_utf8_lossy(oid).into_owned())
-        })
-        .collect()
+/// `None` where the request is not pkt-lines from end to end, or a `want` line holds no oid: a
+/// request the forge cannot read whole is one whose wants it cannot know.
+pub(crate) fn wants(request: &[u8]) -> Option<Vec<String>> {
+    let frames = frames(request);
+    if frames.last().map_or(0, |&(_, end)| end) != request.len() {
+        return None;
+    }
+    let mut wants = Vec::new();
+    for (start, end) in frames {
+        let Some(rest) = request
+            .get(start + 4..end)
+            .and_then(|payload| payload.strip_prefix(b"want "))
+        else {
+            continue;
+        };
+        let oid = rest.get(..40)?;
+        if !oid.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        wants.push(String::from_utf8_lossy(oid).to_ascii_lowercase());
+    }
+    Some(wants)
 }
 
 /// One packet holding `payload`.
@@ -49,9 +59,9 @@ pub(crate) fn packet(payload: &[u8]) -> Vec<u8> {
     framed
 }
 
-/// The answer an upload-pack gives a want it does not serve.
-pub(crate) fn not_our_ref(oid: &str) -> Vec<u8> {
-    packet(format!("ERR upload-pack: not our ref {oid}\n").as_bytes())
+/// git's `ERR` packet saying `why`: what an upload-pack answers a want it does not serve.
+pub(crate) fn error(why: &str) -> Vec<u8> {
+    packet(format!("ERR {why}\n").as_bytes())
 }
 
 /// `answer` with `text` sent on sideband 2, where a client prints it as `remote: <text>`, just
@@ -83,9 +93,20 @@ mod tests {
         v2.extend(b"0001");
         v2.extend(packet(format!("want {oid}\n").as_bytes()));
         v2.extend(b"0000");
-        assert_eq!(wants(&v2), vec![oid.clone()]);
+        assert_eq!(wants(&v2), Some(vec![oid.clone()]));
         let v0 = packet(format!("want {oid} multi_ack side-band-64k\n").as_bytes());
-        assert_eq!(wants(&v0), vec![oid]);
+        assert_eq!(wants(&v0), Some(vec![oid]));
+    }
+
+    #[test]
+    fn a_request_that_is_not_pkt_lines_to_its_end_has_no_wants_to_read() {
+        let oid = "a".repeat(40);
+        let mut cut = packet(format!("want {oid}\n").as_bytes());
+        cut.truncate(cut.len() - 3);
+        assert_eq!(wants(&cut), None, "a frame cut short");
+        assert_eq!(wants(b"not pkt-lines at all"), None);
+        assert_eq!(wants(&packet(b"want nothing-like-an-oid\n")), None);
+        assert_eq!(wants(b"0000"), Some(Vec::new()), "a flush asks for nothing");
     }
 
     #[test]
