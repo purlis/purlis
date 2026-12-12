@@ -100,8 +100,10 @@ export type ChatStateShown = "running" | "needs-you" | "request" | "ci-red";
 
 /**
  * **A linked chat's live state, in words** (W15, #739): each state the model says it is in, in
- * the order the card draws them: needs you first, as the one that waits on the person. A request
- * is named in its forge's words: a pull request on GitHub, a merge request on GitLab.
+ * the order the card draws them: needs you first, as the one that waits on the person. Each is
+ * said in its forge's words (W17a, #740): a pull request and its CI on GitHub (`PR #41 open`,
+ * `CI failing`), a merge request by its iid and its pipeline on GitLab (`MR !7 open`,
+ * `Pipeline failed`).
  */
 export function chatStatesSaid(
   chat: WorkChat,
@@ -115,7 +117,8 @@ export function chatStatesSaid(
       state: "request",
       said: forge === "gitlab" ? `MR !${chat.request} open` : `PR #${chat.request} open`,
     });
-  if (chat.ci_red) states.push({ state: "ci-red", said: "CI failing" });
+  if (chat.ci_red)
+    states.push({ state: "ci-red", said: forge === "gitlab" ? "Pipeline failed" : "CI failing" });
   return states;
 }
 

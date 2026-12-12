@@ -72,7 +72,8 @@ export function forgetWorkShown(): void {
  * **Start a chat on this** (W15, #739), on an open issue's row, opens the new-chat picker for that
  * item: the chat starts on a branch named after the issue, linked to it (`start_chat_on_item`).
  * Each linked chat's card shows its live state, as the model says it: running, needs you, its
- * request open and its CI failing.
+ * request open and its CI failing, each in its forge's words (`chatStatesSaid`): a pull request
+ * and CI on GitHub, a merge request and its pipeline on GitLab (W17a, #740).
  *
  * **A row opens its item's detail pane** (W12, #738; `WorkItemPane`): the item read from its forge
  * (`work_item`), with its description, and the person's change to it saved there on their press
