@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797043157629,
+  "lastUpdate": 1797043585836,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -75936,6 +75936,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4374905,
             "unit": "ms",
             "extra": "median of 5 runs: 100.999, 101.371, 101.437, 101.701, 102.457 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ccf8c76741c368af073e357a6e28b1c8bf6c7bfe",
+          "message": "Work view: group by state (the board) or milestone, with progress (W7) (#9519)\n\n* Work view: group by state (the board) or milestone (with progress), from one Rust mechanism (W7, part of #737)\n\nThe grouping is board::group over the model's cached items, so the board and the\nmilestones view are one mechanism; a group's counts include items past W6's cap.\nThe named test, the_board_rebuilds_to_the_same_state_and_writes_no_file, was red\nagainst an empty stub and is green. The Group by choice is kept per workspace like\nthe open/closed one. Stories Board and Milestones; no baselines committed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KBFFJ0GRYW9T9ZZ11RYJAB\nPurlis-Persona: steward\n\n* Work view: a milestone the cap left out says none of its items is shown; progress counts the items purlis holds (W7 review)\n\nA milestone group with items but no row (all closed and past the latest 200)\nsaid \"No items in <title>\". It now says none of its items is among the\nlatest 200 shown, with a story (MilestonePastTheCap) and a workRows test.\nThe board.rs docs and the changelog say progress is of the items purlis\nholds, not the forge's whole milestone; bindings regenerated.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KH7QSA3V4WTE2ZM61RXM50\nPurlis-Persona: steward\n\n* Work view: story baselines for Group by (Board, Milestones, MilestonePastTheCap) from #9513's stories run\n\n72 new pictures, and 216 redrawn for the nine stories that now show the Group\nby control (each differs only in its top 50 rows).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KH7QSA3V4WTE2ZM61RXM50\nPurlis-Persona: steward\n\n* Work view: story baselines for GitLab's chat states under Group by, from #9519's stories run\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9KST2FQ7N0GF24F5J1WVPKB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T02:02:04Z",
+          "tree_id": "f58acd4bd2d0eb3596dbdf3e7fc680a4dd855f5f",
+          "url": "https://github.com/purlis/purlis/commit/ccf8c76741c368af073e357a6e28b1c8bf6c7bfe"
+        },
+        "date": 1797043573831,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4450205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.434, 0.443, 0.445, 0.446, 0.449 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.394071,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.292, 16.356, 16.394, 16.428, 16.808 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.42633599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.992, 101.242, 101.426, 102.139, 102.602 ms"
           }
         ]
       }
