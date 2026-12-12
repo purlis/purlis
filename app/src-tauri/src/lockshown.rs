@@ -32,7 +32,9 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use purlis_core::forge::lock::{self, Actor, BypassMode, Enforcement, Facts, Gap, LockState};
+use purlis_core::forge::lock::{
+    self, Actor, BypassMode, ClassicList, Enforcement, Facts, Gap, LockState,
+};
 use purlis_core::forge::lock::{ProtectedRef, Residual, RulesetRef};
 use purlis_core::forge::lock::{accepted::Acceptances, cache::LastRead, cache::LockCache};
 use purlis_core::forge::{Account, Caller, Kind};
@@ -76,7 +78,7 @@ pub(crate) struct Stores {
 }
 
 /// The forge a row is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum LockForge {
     GitHub,
@@ -106,6 +108,14 @@ pub struct LockGap {
     pub says: String,
     /// Accepted, by default or by the person; an open gap otherwise.
     pub accepted: bool,
+    /// Accepted by default ([`Gap::accepted_by_default`]): the person neither accepts nor
+    /// withdraws it.
+    pub by_default: bool,
+    /// **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
+    /// window's accept or withdraw names the very gap it drew, and a gap that changed since
+    /// (another deploy key, a widened ruleset) is another key, which the press refuses. Empty
+    /// where the gap has no key ([`gap_key`] is none): no press names it.
+    pub key: String,
 }
 
 /// **One repo's lock row.**
@@ -130,6 +140,9 @@ pub struct LockRow {
     pub why: Option<String>,
     /// When the forge was read, RFC 3339; none where it is not read.
     pub read_at: Option<String>,
+    /// Whether the person can accept a gap of it or withdraw one (G12b): only where the forge's
+    /// own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
+    pub can_accept: bool,
 }
 
 /// **`lock_shown`** (G12a, #7208): a lock row for each repo a chat of project `plane` works in.
@@ -142,22 +155,30 @@ pub async fn lock_shown(
 ) -> Result<Vec<LockRow>, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("lock_shown", "reading the repos' locks", move || {
-        let machine = purlis_core::sandbox::Machine::this();
-        let (Some(config), Some(cache), Some(accepted)) = (
-            purlis_core::machine::config_root(),
-            lock::cache::root(&machine),
-            lock::accepted::root(&machine),
-        ) else {
-            return Err("purlis cannot find its data folder on this machine.".to_owned());
-        };
-        let served = confirmed_for_the_project(&root, config);
-        let stores = Stores {
-            cache: LockCache::at(cache),
-            accepted: Acceptances::at(accepted),
-        };
+        let (served, stores) = of_the_project(&root)?;
         Ok(rows(&served, &stores, &OfTheForge, Timestamp::now()))
     })
     .await
+}
+
+/// **The repos confirmed for a clone of the project at `root`, and this machine's lock stores**:
+/// what the row, the press and the warning each read.
+pub(crate) fn of_the_project(root: &std::path::Path) -> Result<(Vec<Served>, Stores), String> {
+    let machine = purlis_core::sandbox::Machine::this();
+    let (Some(config), Some(cache), Some(accepted)) = (
+        purlis_core::machine::config_root(),
+        lock::cache::root(&machine),
+        lock::accepted::root(&machine),
+    ) else {
+        return Err("purlis cannot find its data folder on this machine.".to_owned());
+    };
+    Ok((
+        confirmed_for_the_project(root, config),
+        Stores {
+            cache: LockCache::at(cache),
+            accepted: Acceptances::at(accepted),
+        },
+    ))
 }
 
 /// The repos confirmed for a clone of `project`, each with the account that serves it.
@@ -235,6 +256,21 @@ fn row(
     reads: &dyn LockReads,
     now: Timestamp,
 ) -> LockRow {
+    let (last, lock) = read_lock(served, account, place, stores, reads, now);
+    shown(served, account, &last, &lock)
+}
+
+/// **One repo's lock now**: its last read (from the cache while fresh, else read through `reads`
+/// at `now` and kept), and the lock state of it with the gaps the person accepted for that very
+/// repo. What the row draws and what a press checks against ([`crate::lockpress`]).
+pub(crate) fn read_lock(
+    served: &Served,
+    account: &Account,
+    place: &Place,
+    stores: &Stores,
+    reads: &dyn LockReads,
+    now: Timestamp,
+) -> (LastRead, lock::Lock) {
     let last = match stores.cache.read(place) {
         Ok(Some(last)) if fresh(&last, account, now) => last,
         held => {
@@ -261,7 +297,23 @@ fn row(
         }),
         None => Vec::new(),
     };
-    shown(served, account, &last, &lock::read(&last.facts, &accepted))
+    let lock = lock::read(&last.facts, &accepted);
+    (last, lock)
+}
+
+/// **The key of `gap`** ([`LockGap::key`]): the SHA-256 of its identity as serde writes it, the
+/// same identity an acceptance is matched by, in lower-case hex. None where serde cannot write
+/// it: two such gaps would otherwise share the key of nothing, and a press on one could name
+/// the other.
+pub(crate) fn gap_key(gap: &Gap) -> Option<String> {
+    use sha2::Digest as _;
+    let identity = serde_json::to_vec(gap).ok()?;
+    Some(
+        sha2::Sha256::digest(&identity)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
 }
 
 /// Whether `last` still answers for `account` at `now`: read as the sign-in that serves it now,
@@ -280,14 +332,14 @@ fn fresh(last: &LastRead, account: &Account, now: Timestamp) -> bool {
     !age.is_negative() && age.unsigned_abs() < lasts
 }
 
-fn place_of(served: &Served) -> Result<Place, String> {
+pub(crate) fn place_of(served: &Served) -> Result<Place, String> {
     match served.kind {
         Kind::GitHub => Place::github(&served.host, &served.path),
         Kind::GitLab => Place::gitlab(&served.host, &served.path),
     }
 }
 
-fn forge_of(kind: Kind) -> LockForge {
+pub(crate) fn forge_of(kind: Kind) -> LockForge {
     match kind {
         Kind::GitHub => LockForge::GitHub,
         Kind::GitLab => LockForge::GitLab,
@@ -307,6 +359,7 @@ fn not_read(served: &Served, why: String) -> LockRow {
         residuals: Vec::new(),
         why: Some(why),
         read_at: None,
+        can_accept: false,
     }
 }
 
@@ -349,8 +402,11 @@ fn shown(served: &Served, account: &Account, last: &LastRead, lock: &lock::Lock)
         move |one: &Gap| LockGap {
             says: gap_words(kind, one),
             accepted,
+            by_default: one.accepted_by_default(),
+            key: gap_key(one).unwrap_or_default(),
         }
     };
+    let readable = !matches!(lock.state, LockState::CannotRead(_));
     let (state, gaps, why, person_can_bypass) = match &lock.state {
         LockState::Locked => (LockShownState::Locked, Vec::new(), None, false),
         LockState::LockedExcept { accepted } => (
@@ -395,6 +451,7 @@ fn shown(served: &Served, account: &Account, last: &LastRead, lock: &lock::Lock)
             .collect(),
         why,
         read_at: Some(last.read_at.to_string()),
+        can_accept: readable && last.facts.repo_id().is_some(),
     }
 }
 
@@ -449,18 +506,20 @@ fn named_words(noun: &str, shown_as: &str, name: &str) -> String {
 /// `user 42`, `team 7`, `group 7`, `app 15368` or `role 5`, so the noun is never said twice.
 pub(crate) fn actor_words(kind: Kind, actor: &Actor) -> String {
     match (kind, actor) {
-        (_, Actor::User(login)) => match only_id(login, "user") {
+        (_, Actor::User(user)) => match only_id(&user.name, "user") {
             Some(id) => format!("the user with id {id}"),
-            None => login.clone(),
+            None => user.name.clone(),
         },
         (Kind::GitHub, Actor::Team(team)) => named_words("team", "team", &team.name),
         (Kind::GitLab, Actor::Team(group)) => named_words("group", "group", &group.name),
         (_, Actor::Integration(app)) => named_words("app", "app", &app.name),
-        (Kind::GitHub, Actor::DeployKey(_)) => {
-            "every deploy key of this repo (including ones added later)".to_owned()
-        }
-        (Kind::GitLab, Actor::DeployKey(Some(id))) => format!("the deploy key with id {id}"),
-        (Kind::GitLab, Actor::DeployKey(None)) => "a deploy key".to_owned(),
+        (_, Actor::DeployKey(id)) => format!("the deploy key with id {id}"),
+        // The keys that could write when the lock was read: a key added since is not among
+        // them, so the gap opens again ([`after_actor`]).
+        (_, Actor::EveryDeployKey(ids)) => match ids.len() {
+            0 => "every write deploy key of this repo (none today)".to_owned(),
+            n => format!("every write deploy key of this repo ({n} today)"),
+        },
         (_, Actor::OrganizationAdmin) => "an organization admin".to_owned(),
         // GitHub names a repository role by its id, and no mapping of ids to names is in its
         // documented API: the id is said as it is. Classic protection names `admin`.
@@ -472,6 +531,23 @@ pub(crate) fn actor_words(kind: Kind, actor: &Actor) -> String {
         (Kind::GitLab, Actor::RepositoryRole(role)) => {
             format!("everyone with at least the {} role", capital(role))
         }
+    }
+}
+
+/// What follows a sentence naming `actor`: for every deploy key, that a new one reopens the gap.
+fn after_actor(actor: &Actor) -> &'static str {
+    match actor {
+        Actor::EveryDeployKey(_) => " A new write deploy key reopens this.",
+        _ => "",
+    }
+}
+
+/// The list of classic branch protection a bypass is on.
+fn classic_list_words(list: ClassicList) -> &'static str {
+    match list {
+        ClassicList::PullRequestAllowance => "as one allowed to skip its required pull requests",
+        ClassicList::PushRestriction => "as one allowed to push to it",
+        ClassicList::AdminsNotEnforced => "as an admin, since it is not enforced for admins",
     }
 }
 
@@ -526,15 +602,17 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
             mode,
             ..
         } => format!(
-            "{} can bypass {} {}.",
+            "{} can bypass {} {}.{}",
             capital(&actor_words(kind, actor)),
             rule_words(kind, ruleset),
             mode_words(kind, *mode),
+            after_actor(actor),
         ),
         Gap::ExemptBypass { ruleset, actor, .. } => format!(
-            "{} is exempt from {}: no rule applies to it, and nothing is recorded.",
+            "{} is exempt from {}: no rule applies to it, and nothing is recorded.{}",
             capital(&actor_words(kind, actor)),
             rule_words(kind, ruleset),
+            after_actor(actor),
         ),
         Gap::DefaultBranchNotLocked { branch, .. } => {
             format!("No active {rule} protects the default branch, {branch}.")
@@ -543,9 +621,15 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
             format!("No active {rule} protects {branch}, which publishes.")
         }
         Gap::TagsNotLocked => format!("No active {rule} protects every tag."),
-        Gap::ClassicProtectionBypass { branch, actor, .. } => format!(
-            "{} can bypass the branch protection of {branch}.",
+        Gap::ClassicProtectionBypass {
+            branch,
+            list,
+            actor,
+        } => format!(
+            "{} can bypass the branch protection of {branch}, {}.{}",
             capital(&actor_words(kind, actor)),
+            classic_list_words(*list),
+            after_actor(actor),
         ),
         Gap::OrganizationRulesetUnread { ruleset, .. } => format!(
             "The organization's {rule} {} applies here, and purlis cannot see who may bypass it.",
@@ -612,7 +696,7 @@ fn capital(words: &str) -> String {
 }
 
 /// **The forge's own reader**, over this process's transports.
-struct OfTheForge;
+pub(crate) struct OfTheForge;
 
 impl LockReads for OfTheForge {
     fn facts(&self, served: &Served, caller: &Caller) -> Facts {

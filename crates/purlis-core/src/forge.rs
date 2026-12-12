@@ -51,6 +51,7 @@ pub mod createdbranches;
 pub mod credential;
 pub mod device;
 pub mod etag;
+pub mod fetchaddress;
 #[cfg(unix)]
 pub mod forwarding;
 pub mod gitcredential;

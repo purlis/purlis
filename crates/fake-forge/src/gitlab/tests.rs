@@ -1205,6 +1205,48 @@ fn get_issues_filters_by_state_labels_milestone_and_search_newest_first() {
 }
 
 #[test]
+fn get_issues_updated_after_lists_those_changed_on_or_after_it_as_the_item_fill_asks() {
+    let fx = Fx::new();
+    fx.open_issue("First", &json!({}));
+    fx.tick();
+    fx.open_issue("Second", &json!({}));
+    fx.tick();
+    fx.open_issue("Third", &json!({}));
+    let asked = |after: &str| {
+        fx.get(&format!(
+            "issues?state=all&order_by=updated_at&sort=asc&scope=all&updated_after={after}\
+             &per_page=100&page=1"
+        ))
+    };
+
+    // The fake's clock starts at 2026-01-01T00:00:00Z, and each tick is a second.
+    assert_eq!(iids(&asked("2025-10-03T00%3A00%3A00Z").body), [1, 2, 3]);
+    assert_eq!(iids(&asked("2026-01-01T00%3A00%3A01Z").body), [2, 3]);
+    assert_eq!(
+        iids(&asked("2026-01-01T00%3A00%3A01.000Z").body),
+        [2, 3],
+        "GitLab's own milliseconds read the same"
+    );
+    assert_eq!(
+        iids(&asked("2026-01-01T00%3A00%3A01.5Z").body),
+        [3],
+        "an issue changed before the half second is before it"
+    );
+    assert_eq!(
+        iids(&asked("2026-01-01T00%3A00%3A03Z").body),
+        Vec::<u64>::new()
+    );
+    fx.no_unknown();
+
+    let unread = asked("yesterday");
+    assert_eq!(
+        unread.status, 404,
+        "a time the fake cannot read is not modelled"
+    );
+    assert_eq!(fx.forge.unknown().len(), 1, "{:?}", fx.forge.unknown());
+}
+
+#[test]
 fn get_issues_pages_a_hundred_at_a_time_as_purlis_reads_them() {
     let fx = Fx::new();
     for n in 0..101 {

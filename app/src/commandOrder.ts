@@ -130,9 +130,19 @@ export const LANES = {
   /**
    * This machine's lock stores (G12a, #7208): each repo's last lock read, which the read keeps
    * again when it is stale, and the gaps the person accepted, which only the window's accept
-   * press will change (G12b).
+   * press and its withdrawal change (G12b), and the day each repo's lock warning was seen, which
+   * the window keeps once it drew the warning in sight or the person dismissed it (#9506).
    */
-  lock: { reads: ["lockShown"], changes: [] },
+  lock: {
+    reads: ["lockShown"],
+    changes: ["lockGapAccept", "lockGapWithdraw", "lockWarningShown"],
+  },
+  /**
+   * A work item on its forge (W12, #738): the detail pane's read of an issue, and the person's
+   * save to it. A read asked after a save waits for it, so the pane never draws the item as it was
+   * before the save it just made. No file of the project's: the forge holds it.
+   */
+  workItem: { reads: ["workItem"], changes: ["saveWorkItem"] },
   /** This machine's store: the person's pins in a project, by its path. */
   pins: {
     reads: ["planePins", "chatsRunOn", "projectChatsRunOn"],

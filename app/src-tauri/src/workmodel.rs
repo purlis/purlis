@@ -30,6 +30,13 @@
 //!   glance and its needs-you queue for the chat, and the sweeper's last reading of the folder
 //!   the chat works in (the RequestCache's open request of its branch, and the CI the forge
 //!   cache recorded for it), as the Repos view reads them. No poll of its own.
+//! - **What the person may change of each item** (W12, #738; [`may`]): from the rights the fill's
+//!   read of the repo answered ([`purlis_core::work::cache::Rights`]), so the detail pane hides a
+//!   control the person has no rights for rather than greying it. Rights not yet read are no
+//!   rights: nothing is offered on a guess.
+//!
+//! - **Grouped by one field** (W7, [`board`]): the board (by state) and the milestones view (by
+//!   milestone, with its progress) are both [`board::group`] over the same items.
 //!
 //! A chat never reaches it: it is a window command, and the sandbox holds the cache's folder.
 
@@ -40,12 +47,16 @@ use std::path::{Path, PathBuf};
 use purlis_core::forge::backend::Visibility;
 use purlis_core::reposmodel::{Checks, NeedsRead};
 use purlis_core::sweep::ListedFolder;
-use purlis_core::work::cache::{Cached, Held, ItemCache, Place};
+use purlis_core::work::cache::{Cached, Held, ItemCache, Place, Rights};
 use purlis_core::work::log::Fold;
 use purlis_core::work::{State, TrackerKey};
 
 use crate::changes::ForgeKind;
 use crate::planes::{PlaneId, Planes};
+
+pub(crate) mod board;
+
+use board::WorkGroups;
 
 /// The most rows of each state the model answers (W6's cap): this many open, and this many
 /// closed.
@@ -68,6 +79,9 @@ pub(crate) struct WorkModel {
     /// have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
     /// where this machine has no item cache at all.
     pub unread: Vec<String>,
+    /// **The items grouped by state and by milestone** (W7): what the board and the milestones
+    /// view draw, each group's counts over every item, the capped ones included.
+    pub groups: WorkGroups,
 }
 
 /// **One forge item**, with the chats that work on it.
@@ -98,6 +112,47 @@ pub(crate) struct WorkRow {
     /// The chats whose work link names it, through its aliases, **from every workspace's log**:
     /// a chat of another workspace working on the item is listed too.
     pub chats: Vec<WorkChat>,
+    /// What the signed-in person may change of it from the detail pane (W12, [`may`]).
+    pub may: WorkMay,
+}
+
+/// **What the signed-in person may change of an item** (W12, #738): each control of the detail
+/// pane is drawn only where it is `true`. A display rule, from the rights the fill last read:
+/// the forge still judges every write.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub(crate) struct WorkMay {
+    /// Its description.
+    pub body: bool,
+    /// Its labels.
+    pub labels: bool,
+    /// Its milestone.
+    pub milestone: bool,
+}
+
+/// **What the person may change of a `kind` item on `forge`, with `rights` on its repo** (W12):
+///
+/// - **labels and milestone** take triage rights: GitHub's Triage role and above, GitLab's
+///   Reporter and above (`Rights::triage`). Push rights carry them on both forges.
+/// - **the description** takes GitHub's Write role (`Rights::push`): its Triage role edits no
+///   one's issue but its own author's, which the cache does not know. On GitLab a Reporter edits
+///   an issue's description, so triage rights carry it there.
+/// - **An epic is changed by nothing here**: the seam's update is an issue's.
+/// - **Rights not read yet, or not said, are none** (`None`): a control offered on a guess is
+///   one a person may press and be refused.
+pub(crate) fn may(rights: Option<Rights>, forge: ForgeKind, kind: WorkKind) -> WorkMay {
+    let Some(rights) = rights.filter(|_| kind == WorkKind::Issue) else {
+        return WorkMay::default();
+    };
+    let push = rights.push == Some(true);
+    let triage = push || rights.triage == Some(true);
+    WorkMay {
+        body: match forge {
+            ForgeKind::Github => push,
+            ForgeKind::Gitlab => triage,
+        },
+        labels: triage,
+        milestone: triage,
+    }
 }
 
 /// Whether an item is still open.
@@ -250,25 +305,28 @@ pub(crate) fn model(
     chats: &[OpenChat],
 ) -> WorkModel {
     let held: BTreeSet<TrackerKey> = links.items_of(ws).into_iter().collect();
-    let mut items: Vec<(&Place, Option<Visibility>, &Cached, ForgeKind)> = repos
+    let mut items: Vec<(&Place, &Held, &Cached, ForgeKind)> = repos
         .iter()
         .flat_map(|(place, cached)| {
-            cached.items().iter().filter_map(move |item| {
-                Some((place, cached.visibility(), item, forge_of(&item.key)?))
-            })
+            cached
+                .items()
+                .iter()
+                .filter_map(move |item| Some((place, cached, item, forge_of(&item.key)?)))
         })
         .collect();
     items.sort_by(|(_, _, a, _), (_, _, b, _)| drawn_before(a, b));
+    let all: Vec<&Cached> = items.iter().map(|(_, _, item, _)| *item).collect();
     let (mut open_total, mut closed_total) = (0_u32, 0_u32);
     let mut rows = Vec::new();
-    for (place, visibility, item, forge) in items {
+    for (place, cached, item, forge) in items {
         let total = match item.state {
             State::Open => &mut open_total,
             State::Closed => &mut closed_total,
         };
         *total = total.saturating_add(1);
         if usize::try_from(*total).is_ok_and(|n| n <= MOST_ROWS) {
-            let mut row = row(place, visibility, item, forge);
+            let mut row = row(place, cached.visibility(), item, forge);
+            row.may = may(cached.rights(), forge, row.kind);
             row.linked = held.contains(&links.resolve(&item.key));
             row.chats = links
                 .chats_on(&item.key)
@@ -279,7 +337,6 @@ pub(crate) fn model(
         }
     }
     WorkModel {
-        rows,
         open_total,
         closed_total,
         unread: repos
@@ -287,6 +344,8 @@ pub(crate) fn model(
             .filter(|(_, held)| never_read(held))
             .map(|(place, _)| place.as_str().to_owned())
             .collect(),
+        groups: board::groups(&all, &rows.iter().map(|row| row.key.as_str()).collect()),
+        rows,
     }
 }
 
@@ -355,6 +414,7 @@ fn row(place: &Place, visibility: Option<Visibility>, item: &Cached, forge: Forg
         url: item.url.clone(),
         linked: false,
         chats: Vec::new(),
+        may: WorkMay::default(),
     }
 }
 
@@ -410,7 +470,7 @@ pub(crate) fn read(
 
 /// **The repos workspace `ws` has a clone of**, as each clone's `origin` names it: three git
 /// starts per clone. A clone with no forge the plane knows is left out.
-fn places_of(root: &Path, ws: &str) -> Result<BTreeSet<Place>, String> {
+pub(crate) fn places_of(root: &Path, ws: &str) -> Result<BTreeSet<Place>, String> {
     let clones = purlis_core::repos::clones(root, ws).map_err(|why| why.to_string())?;
     Ok(clones
         .repos
@@ -485,6 +545,7 @@ pub(crate) fn answer(
                 .iter()
                 .map(|place| place.as_str().to_owned())
                 .collect(),
+            groups: board::groups(&[], &BTreeSet::new()),
         });
     };
     let (repos, links) = read(root, cache, &places);

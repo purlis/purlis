@@ -733,10 +733,21 @@ fn every_harness_denies_a_chat_reading_or_writing_the_forge_item_cache() {
 /// chat that wrote either could accept a gap for the person or show a repo locked that is not;
 /// one that read either would learn which ways past the lock the person left open. Both are held
 /// from every chat, reading and writing, in what every harness is compiled, on both systems.
+/// G12b (#7208, #9506): so is the day each repo's lock warning was seen. A chat that wrote it could
+/// keep the person from being warned; one that read it would learn which repos are open.
 #[test]
 fn a_lock_acceptance_never_reaches_a_chat() {
     every_harness_denies_reading_and_writing(crate::forge::lock::accepted::root);
     every_harness_denies_reading_and_writing(crate::forge::lock::cache::root);
+    every_harness_denies_reading_and_writing(crate::forge::lock::warned::root);
+}
+
+/// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
+/// branch. A chat that wrote one could have a person's change deleted; one that read them would
+/// learn which changes are a start's. Held from every chat, reading and writing, on both systems.
+#[test]
+fn a_start_s_note_never_reaches_a_chat() {
+    every_harness_denies_reading_and_writing(crate::change::started::root);
 }
 
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
