@@ -337,12 +337,12 @@ fn loosened(repo: &Path) {
         let moved = repo.with_file_name("moved.pack");
         std::fs::rename(&pack, &moved).unwrap();
         std::fs::remove_file(pack.with_extension("idx")).unwrap();
-        let unpacked = std::process::Command::new("git")
+        let mut unpacking = std::process::Command::new("git");
+        unpacking
             .args(["unpack-objects", "-q"])
             .current_dir(repo)
-            .stdin(std::fs::File::open(&moved).unwrap())
-            .status()
-            .unwrap();
+            .stdin(std::fs::File::open(&moved).unwrap());
+        let unpacked = crate::forklock::status(&mut unpacking).unwrap();
         assert!(unpacked.success());
         std::fs::remove_file(&moved).unwrap();
     }
