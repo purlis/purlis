@@ -262,3 +262,31 @@ fn a_read_s_word_is_kept_and_a_missing_one_is_unknown_never_clean() {
         "the word moves nothing of when the open answer was read"
     );
 }
+
+/// **An answer asked across a forget is not kept** (#9505): a fresh run's `by_head` in flight
+/// while a push drops the branch's answer would otherwise keep what it read before the push
+/// ("no request") for a day. The run is still answered; only the keeping is refused, so the next
+/// fresh run asks again.
+#[test]
+fn an_answer_asked_while_its_branch_was_forgotten_is_answered_and_not_kept() {
+    let (cache, _clock) = cache_with(&[]);
+    let key = CacheKey::new(Kind::GitHub, "github.com", "acme/api", "lane");
+    let ask = |_: &str, _: &str, _: &str| {
+        // The push lands while the read is out.
+        cache.forget(&key);
+        Request::None
+    };
+    let forges = Forges::cached(&ask, &cache);
+    assert_eq!(forges.ask("alpha", "api", "lane"), Request::None);
+    assert_eq!(
+        cache.answer(&key),
+        None,
+        "the read from before the push is not kept"
+    );
+
+    // A read with no forget across it is kept as before.
+    let ask = |_: &str, _: &str, _: &str| Request::None;
+    let forges = Forges::cached(&ask, &cache);
+    assert_eq!(forges.ask("alpha", "api", "lane"), Request::None);
+    assert_eq!(cache.answer(&key), Some(Request::None));
+}

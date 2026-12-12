@@ -178,6 +178,97 @@ fn a_started_branch_is_registered_in_a_change_named_after_it_whose_push_closes_t
     );
 }
 
+/// **The start notes what it wrote** (#9505): the change's one member and a hash of the
+/// record's bytes, so the change goes with its branch only while it is still exactly that.
+#[test]
+fn a_start_notes_exactly_what_it_wrote() {
+    use purlis_core::change::{started, store};
+    let f = fixture();
+    register(&f, BRANCH).unwrap();
+    let lines = started::of(&f.root, "alpha", BRANCH).unwrap();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    assert_eq!((line.repo.as_str(), line.branch.as_str()), ("api", BRANCH));
+    assert_eq!(
+        line.sha256,
+        started::digest(&store::raw(&f.root, "alpha", BRANCH).unwrap())
+    );
+}
+
+/// A change the person made that already holds the branch is answered, and no start's note
+/// is written for it: it is never let go of with the branch.
+#[test]
+fn a_hand_made_change_the_start_answers_gets_no_start_note() {
+    let f = fixture();
+    let mut by_hand = purlis_core::change::Record::new(
+        BRANCH,
+        "the person's own change",
+        "Person",
+        "2026-12-10T09:00:00+00:00",
+    );
+    by_hand.members.push(purlis_core::change::Member {
+        repo: "api".into(),
+        branch: BRANCH.into(),
+        needs: Vec::new(),
+    });
+    purlis_core::change::store::write(&f.root, "alpha", &by_hand).unwrap();
+    assert_eq!(register(&f, BRANCH), Ok(BRANCH.to_owned()));
+    assert_eq!(
+        purlis_core::change::started::of(&f.root, "alpha", BRANCH).unwrap(),
+        Vec::new()
+    );
+}
+
+/// **From the window's own start to the branch's delete** (#9512's review): the change
+/// `registered` made, and noted in the app's own state, goes when the one delete function
+/// deletes its branch, and the removal says so.
+#[test]
+fn the_change_a_start_registered_goes_when_the_one_delete_function_deletes_its_branch() {
+    use purlis_core::worktree::standing::{self, Dropped};
+    let f = fixture();
+    let clone = f.root.join("workspaces/alpha/api");
+    git(
+        &clone,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "First",
+        ],
+    );
+    git(&clone, &["branch", BRANCH]);
+    git(
+        &clone,
+        &["config", &format!("branch.{BRANCH}.charterBase"), "main"],
+    );
+    let mut rev = std::process::Command::new("git");
+    rev.current_dir(&clone).args(["rev-parse", BRANCH]);
+    let tip = purlis_core::forklock::output(&mut rev).expect("git runs");
+    let tip = String::from_utf8(tip.stdout).unwrap().trim().to_owned();
+    register(&f, BRANCH).unwrap();
+
+    let id = ulid::Ulid::from_parts(1_780_000_000_000, 7);
+    assert_eq!(
+        standing::drop_carried(&f.root, "alpha", "api", BRANCH, &tip, id),
+        Dropped::Deleted
+    );
+
+    assert!(
+        !purlis_core::change::store::exists(&f.root, "alpha", BRANCH),
+        "{:?}",
+        changes(&f)
+    );
+    assert_eq!(
+        standing::take_let_go(),
+        Some(format!("Removed the empty change {BRANCH} its start made"))
+    );
+}
+
 #[test]
 fn registering_the_same_branch_again_answers_its_change_and_writes_no_second() {
     let f = fixture();
@@ -204,6 +295,30 @@ fn a_hand_made_change_that_holds_the_started_branch_is_answered_and_not_duplicat
     purlis_core::change::store::write(&f.root, "alpha", &by_hand).unwrap();
     assert_eq!(register(&f, BRANCH), Ok("login".to_owned()));
     assert_eq!(changes(&f), vec![by_hand]);
+}
+
+#[test]
+fn a_persons_change_of_the_branchs_name_without_the_repo_is_refused_and_never_joined() {
+    // Joined, the person's change's Push and Land would carry the issue's branch too (#9505).
+    let f = fixture();
+    let mut theirs = purlis_core::change::Record::new(
+        BRANCH,
+        "the person's own change",
+        "Person",
+        "2026-12-10T09:00:00+00:00",
+    );
+    theirs.members.push(purlis_core::change::Member {
+        repo: "web".into(),
+        branch: "redesign".into(),
+        needs: Vec::new(),
+    });
+    purlis_core::change::store::write(&f.root, "alpha", &theirs).unwrap();
+    let refused = register(&f, BRANCH).unwrap_err();
+    assert_eq!(
+        refused,
+        format!("a change named {BRANCH} is already there without api on that branch")
+    );
+    assert_eq!(changes(&f), vec![theirs]);
 }
 
 #[test]
