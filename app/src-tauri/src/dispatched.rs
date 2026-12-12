@@ -2313,8 +2313,12 @@ fn noted(held: &Held, key: String, kind: purlis_core::inboxupdates::Kind, task: 
     });
 }
 
-/// Told each Update a task's question makes (#4556, #4557), with its project's root: the app
-/// keeps it ([`keep_update`]).
+/// The event a project's windows are sent once an update the app made itself is kept (#9491), so
+/// an Inbox open in any of them reads it. It carries the project.
+pub const UPDATE_KEPT: &str = "inbox-update-kept";
+
+/// Told each Update a task's question (#4556, #4557) or a pressed merge (#9463) makes, with its
+/// project's root: the app keeps it ([`keep_update`]).
 pub type UpdateTeller =
     Arc<dyn Fn(&std::path::Path, purlis_core::inboxupdates::Update) + Send + Sync>;
 
@@ -2324,7 +2328,7 @@ pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Up
     if let Some(store) = purlis_core::inboxupdates::Store::here()
         && let Err(why) = store.note(root, vec![update], now)
     {
-        tracing::warn!("purlis: a question's Update was not kept ({why})");
+        tracing::warn!("purlis: an Inbox update was not kept ({why})");
     }
 }
 

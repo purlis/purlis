@@ -1742,8 +1742,8 @@ impl Asker {
         let kind = self.kind();
         let answer = self.sent(caller, call, doing)?;
         if !answer.ok() {
-            return Err(ForgeError::of(
-                answer.failure(),
+            return Err(ForgeError::answered(
+                &answer,
                 format!("{doing} failed: {}", answer.said(kind)),
             ));
         }
@@ -1820,8 +1820,8 @@ impl Asker {
             if missing(&answer) {
                 return Ok(None);
             }
-            return Err(ForgeError::of(
-                answer.failure(),
+            return Err(ForgeError::answered(
+                &answer,
                 format!(
                     "{what_failed} failed ({path}): {}",
                     answer.said(self.kind())

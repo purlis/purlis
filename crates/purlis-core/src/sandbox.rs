@@ -3071,6 +3071,8 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // them, so none accepts a way past the lock for the person, shows a repo locked that is not,
     // or keeps the person from being warned, and none reads them, so none learns which ways the
     // person left open.
+    // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
+    // by, so no chat writes it and takes its own request off it.
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
     // chat reaches it.
@@ -3080,6 +3082,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::work::cache::DIR,
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
+            crate::mergequeued::DIR,
             crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
         ] {

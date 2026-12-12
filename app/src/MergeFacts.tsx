@@ -20,6 +20,13 @@ const RULESET_SAID: Record<RulesetShown, (base: string, why: string | null) => s
       : `purlis could not tell whether the repo's lock covers ${base}: ${why.replace(/[.\s]+$/u, "")}.`,
 };
 
+/**
+ * **The repo's lock changed while the ask waited** (#9491): the base may be covered as before, so
+ * the ruleset sentence reads the same, and this says why Merge is asked again and where to look.
+ */
+export const LOCK_CHANGED =
+  "The repo's lock changed since this was first asked. See Settings › Project › Repo locks.";
+
 /** **What the person has seen of the head** (T1-41; R-122, R-123), as the core says it. A merge
  *  takes two presses whichever it is (Q268): this says what the second is asked over. The
  *  approving reviewer's login (Q277) comes after purlis's own words, as plain text. */
@@ -60,6 +67,7 @@ export function MergeFacts({ facts }: { facts: MergeShown }) {
     <span className="merge-facts">
       {`Into ${facts.base}, opened by ${facts.author}. Checks ${facts.checks} as of ${clock(facts.read_at)}. `}
       <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
+      {facts.lock_changed && ` ${LOCK_CHANGED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && ` ${NOT_PUSHED_HERE}`}
       {" Title, as the chat may have written it: "}

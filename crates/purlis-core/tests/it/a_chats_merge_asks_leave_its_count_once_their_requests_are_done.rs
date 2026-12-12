@@ -95,14 +95,14 @@ fn at_the_cap_then_watched(kind: Kind, exchanges: Vec<Value>) -> (Vec<Watched>, 
         mergehold::AT_MOST_PER_CHAT
     );
     let found = holds.watch(
-        &|key| {
+        &|_, key| {
             if key.number == 12 {
                 mergehold::landed(backend.as_ref(), "acme/api", key)
             } else {
                 Some(Landing::Open)
             }
         },
-        &|key| Some((key.clone(), facts())),
+        &|_, key| Some((key.clone(), facts())),
     );
     let unspent = transport.unspent().len();
     (found, holds, unspent)

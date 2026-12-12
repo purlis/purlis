@@ -54,6 +54,12 @@ pub struct Facts {
     /// The rulesets and protection, or why they could not be read (no admin, a missing scope, the
     /// forge did not answer).
     pub read: Result<Protection, String>,
+    /// **Whether `read`'s failure may pass by itself** ([`ForgeError::passing`], #9491): the
+    /// forge did not answer, or failed on its own side. Never set where the lock was read.
+    ///
+    /// [`ForgeError::passing`]: crate::forge::ForgeError::passing
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passing: bool,
 }
 
 impl Facts {

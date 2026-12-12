@@ -22,6 +22,7 @@ import {
   type ChildAgent,
   type ChatNoticed,
   type ModeDiffers,
+  type RepoLockUnread,
   type RepoUnlocked,
   type SignInNeeded,
   type HowFailed,
@@ -158,6 +159,8 @@ export type Noticed = {
   readonly mode: ModeDiffers | null;
   readonly signIn: readonly SignInNeeded[];
   readonly unlocked: readonly RepoUnlocked[];
+  /** The repos its route was given whose lock was not read, each with why (#9507). */
+  readonly lockUnread: readonly RepoLockUnread[];
 };
 
 /** One task that came to nothing, as its asking chat's item is told it (`Need`'s
@@ -970,7 +973,15 @@ export function unlockedOf(states: ChatStates, session: number): readonly RepoUn
   return states.noticed?.[session]?.unlocked ?? NO_UNLOCKED;
 }
 
-const sameUnlocked = (a: readonly RepoUnlocked[], b: readonly RepoUnlocked[]) =>
+const NO_LOCK_UNREAD: readonly RepoLockUnread[] = [];
+
+/** **The repos chat `session`'s route was given whose lock was not read** (#9507), each with
+ *  why. Empty when none. */
+export function lockUnreadOf(states: ChatStates, session: number): readonly RepoLockUnread[] {
+  return states.noticed?.[session]?.lockUnread ?? NO_LOCK_UNREAD;
+}
+
+const sameUnlocked = <T>(a: readonly T[], b: readonly T[]) =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
 
 const sameSignIns = (a: readonly SignInNeeded[], b: readonly SignInNeeded[]) =>
@@ -997,6 +1008,8 @@ export function noticed(states: ChatStates, told: ChatNoticed): ChatStates {
     signIn: told.sign_in ?? NO_SIGN_INS,
     // A core older than G12b tells no locks.
     unlocked: told.unlocked ?? NO_UNLOCKED,
+    // A core older than #9507 tells no lock not read.
+    lockUnread: told.lock_unread ?? NO_LOCK_UNREAD,
   };
   if (
     was !== undefined &&
@@ -1004,7 +1017,8 @@ export function noticed(states: ChatStates, told: ChatNoticed): ChatStates {
     was.leftWork === now.leftWork &&
     sameMode(was.mode, now.mode) &&
     sameSignIns(was.signIn, now.signIn) &&
-    sameUnlocked(was.unlocked, now.unlocked)
+    sameUnlocked(was.unlocked, now.unlocked) &&
+    sameUnlocked(was.lockUnread, now.lockUnread)
   )
     return states;
   return { ...states, noticed: { ...states.noticed, [told.session]: now } };
