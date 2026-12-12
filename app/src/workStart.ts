@@ -9,12 +9,18 @@ import { commands, type PlaneId } from "./bindings";
  * (`start_chat_on_item` answered with the chat).
  *
  * Written as a `work_start` line of the slow log (`slow.jsonl`, `purlis_core::slowlog`), under
- * that log's rules: on this machine only, never sent, and never a chat's content. The line says
- * how long and when, and the core adds the release; never which item, workspace or project.
- * `tools/work-start-bar.mjs` reads the median of each release from it.
+ * that log's rules: on this machine, never sent by purlis, and never a chat's content. Copy
+ * diagnostics copies the log's newest entries, these among them, into a report that leaves the
+ * machine only where the person pastes it (`diagnostics.ts`), and a chat on this machine can read
+ * the file (#9523). The line says how long and when, and the core adds the release; never which
+ * item, workspace or project. `tools/work-start-bar.mjs` reads the median of each release from
+ * it, a start over 30 min counted apart.
  *
  * An opening is counted once, by its first chat. One that ends with no chat started writes
- * nothing, and the next opening starts the timer again.
+ * nothing, and the next opening starts the timer again, as does the window focused again or the
+ * view's project back in front (`WorkView.tsx`, #9523): time away from the window is not time
+ * spent choosing. A refused start stops nothing. The view has no triaged state, so the bar counts
+ * a start on any open item.
  */
 
 /** When each workspace's Work view was last opened, by the monotonic clock, until a chat starts. */

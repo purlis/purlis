@@ -108,7 +108,7 @@ const START_OPTIONS = {
 /** What the core answers a save: the item saved, or the words of its refusal. */
 type Saves = (change: unknown) => WorkItemFields | { refused: string };
 
-function core(model: WorkModel = SOME_WORK, saves?: Saves) {
+function core(model: WorkModel = SOME_WORK, saves?: Saves, refuseStarts = false) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
     (cmd, args) => {
@@ -154,6 +154,8 @@ function core(model: WorkModel = SOME_WORK, saves?: Saves) {
           sessions: [],
           contributed: [],
         };
+      if (refuseStarts && cmd === "start_chat_on_item")
+        throw { words: "The pool is at its limit.", limit: null };
       if (cmd === "start_chat_on_item" || cmd === "start_chat")
         return { session: 9, label: null, notices: [], agents_md: [] };
       return null;
@@ -394,6 +396,17 @@ describe("the Work view", () => {
     expect(workStarts(asked)).toEqual([
       { kind: "work_start", ms: expect.any(Number), at: expect.any(Number) },
     ]);
+  });
+
+  it("records nothing for a start on an item the core refused", async () => {
+    const { asked } = core(SOME_WORK, undefined, true);
+    render(<App />);
+    await opened();
+
+    await startOnItem14();
+    await waitFor(() => expect(asked.some((one) => one.cmd === "start_chat_on_item")).toBe(true));
+    await screen.findByText(/The pool is at its limit/);
+    expect(workStarts(asked)).toEqual([]);
   });
 
   it("records nothing for a chat started outside it, though it was opened before", async () => {
