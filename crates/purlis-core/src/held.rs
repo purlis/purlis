@@ -245,6 +245,27 @@ impl Store {
         store: &str,
         make: bool,
     ) -> Result<Option<Self>, String> {
+        Self::open_as(root, place, store, make, FlockOperation::LockExclusive)
+    }
+
+    /// [`Store::open`] for a tool that only reads, never makes the store, and holds its lock
+    /// shared (#9518): another reader there, another chat's among them, never waits for it, nor
+    /// it for that one.
+    pub(crate) fn open_to_read(
+        root: &std::path::Path,
+        place: &Place,
+        store: &str,
+    ) -> Result<Option<Self>, String> {
+        Self::open_as(root, place, store, false, FlockOperation::LockShared)
+    }
+
+    fn open_as(
+        root: &std::path::Path,
+        place: &Place,
+        store: &str,
+        make: bool,
+        lock: FlockOperation,
+    ) -> Result<Option<Self>, String> {
         let wanted = if make { Make::Store } else { Make::Nothing };
         let Some(held) = Self::hold(root, place, store, wanted, Who::Chat)? else {
             if let Place::Workspace(ws) = place
@@ -256,7 +277,7 @@ impl Store {
         };
         // Best effort, as `rewrite::Lock` is: released when the descriptor closes.
         let mut held = held;
-        held.kept = rustix::fs::flock(&held.fd, FlockOperation::LockExclusive).is_ok();
+        held.kept = rustix::fs::flock(&held.fd, lock).is_ok();
         held.refuse_anything_odd()?;
         Ok(Some(held))
     }

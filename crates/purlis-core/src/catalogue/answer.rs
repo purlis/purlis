@@ -195,8 +195,8 @@ fn data(
             if only.is_some_and(|slug| !crate::change::name_ok(slug)) {
                 return Err(ErrorKind::Refused);
             }
-            let store =
-                Store::open(root, place, crate::change::store::DIRNAME, false).map_err(failed)?;
+            let store = Store::open_to_read(root, place, crate::change::store::DIRNAME)
+                .map_err(failed)?;
             let mut changes = Vec::new();
             let mut unreadable = Vec::new();
             for read in tools::change_records(store.as_ref()).map_err(failed)? {
