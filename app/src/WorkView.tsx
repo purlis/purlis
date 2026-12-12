@@ -4,11 +4,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ListTodo, TriangleAlert } from "lucide-react";
-import { commands, type PlaneId, type WorkModel } from "./bindings";
+import { commands, type PlaneId, type WorkGroup, type WorkModel, type WorkRow } from "./bindings";
 import { WorkItemPane, type ItemSaid } from "./WorkItemPane";
 import { Badge } from "./ui/badge/Badge";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
+import { ProgressBar } from "./ui/meter/Meter";
 import { Pending } from "./ui/pending/Pending";
 import { Segment, SegmentedControl } from "./ui/choice/Radio";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
@@ -20,13 +21,20 @@ import {
   chatShows,
   chatStatesSaid,
   emptySaid,
+  groupCappedSaid,
+  groupNoneSaid,
+  groupRows,
+  groupSaid,
+  groupsOf,
   keySaid,
   milestoneSaid,
+  progressSaid,
   rowsShown,
   startable,
   unreadSaid,
   updatedSaid,
   visibilitySaid,
+  type WorkGroupBy,
   type WorkShown,
 } from "./workRows";
 
@@ -54,9 +62,21 @@ export function shownIn(plane: PlaneId, workspace: string): WorkShown {
   return SHOWN.get(shownKey(plane, workspace)) ?? "open";
 }
 
-/** Forgets every workspace's choice: for tests, which share the module. */
+/**
+ * **What the person last grouped each workspace's items by** (W7), kept as the open/closed choice
+ * is: for as long as the window is, so a tab switched away from and back keeps it.
+ */
+const GROUPED = new Map<string, WorkGroupBy>();
+
+/** What the Work view of `workspace` grouped its items by last in this window: the list at first. */
+export function groupedIn(plane: PlaneId, workspace: string): WorkGroupBy {
+  return GROUPED.get(shownKey(plane, workspace)) ?? "none";
+}
+
+/** Forgets every workspace's choices: for tests, which share the module. */
 export function forgetWorkShown(): void {
   SHOWN.clear();
+  GROUPED.clear();
 }
 
 /**
@@ -97,6 +117,7 @@ export function WorkView({
 }) {
   const [said, setSaid] = useState<WorkSaid>();
   const [shown, setShown] = useState<WorkShown>(() => shownIn(plane, workspace));
+  const [groupBy, setGroupBy] = useState<WorkGroupBy>(() => groupedIn(plane, workspace));
   const [again, setAgain] = useState(0);
   const [opened, setOpened] = useState<string>();
   // The pane's answer, with the ask it answers: one for another ask reads as not yet answered.
@@ -166,6 +187,11 @@ export function WorkView({
         SHOWN.set(shownKey(plane, workspace), to);
         setShown(to);
       }}
+      groupBy={groupBy}
+      onGroupBy={(to) => {
+        GROUPED.set(shownKey(plane, workspace), to);
+        setGroupBy(to);
+      }}
       onOpen={(key) => setOpened(key)}
       onShowChat={onShowChat}
       onStartChat={onStartChat}
@@ -207,6 +233,8 @@ export function WorkList({
   said,
   shown,
   onShown,
+  groupBy = "none",
+  onGroupBy = () => undefined,
   onOpen,
   onShowChat,
   onStartChat,
@@ -217,6 +245,9 @@ export function WorkList({
   said: WorkSaid;
   shown: WorkShown;
   onShown: (shown: WorkShown) => void;
+  /** What the items are grouped by (W7): the list, the board or the milestones. */
+  groupBy?: WorkGroupBy;
+  onGroupBy?: (by: WorkGroupBy) => void;
   /** Open the detail pane of the item `key` (W12). */
   onOpen: (key: string) => void;
   /** Bring the chat in `session` to the front. */
@@ -246,30 +277,22 @@ export function WorkList({
       <EmptyState mark={ListTodo} headline={empty.headline} body={empty.body} testid="work-empty" />
     );
   }
-  const rows = rowsShown(model, shown);
-  const capped = cappedSaid(model, shown);
   const unread = unreadSaid(model.unread);
+  const actions = { onOpen, onShowChat, onStartChat };
   return (
     <>
       <div className="vault-tools work-tools">
         <SegmentedControl
           size="sm"
-          aria-label="Show the items that are"
-          value={shown}
-          onChange={(to) => onShown(to === "closed" ? "closed" : "open")}
+          aria-label="Group by"
+          value={groupBy}
+          onChange={(to) => onGroupBy(to === "state" || to === "milestone" ? to : "none")}
         >
-          <Segment value="open" count={model.open_total}>
-            Open
-          </Segment>
-          <Segment value="closed" count={model.closed_total}>
-            Closed
-          </Segment>
+          <Segment value="none">List</Segment>
+          <Segment value="state">Board</Segment>
+          <Segment value="milestone">Milestones</Segment>
         </SegmentedControl>
-        {capped !== undefined && (
-          <span className="ui-text-secondary" data-testid="work-capped">
-            {`Showing ${capped}, the latest changed first`}
-          </span>
-        )}
+        {groupBy === "none" && <ShownChoice model={model} shown={shown} onShown={onShown} />}
       </div>
       {unread !== undefined && (
         <p className="none" data-testid="work-unread">
@@ -277,95 +300,220 @@ export function WorkList({
         </p>
       )}
       <div className="work-split">
-        {rows.length === 0 ? (
-          <EmptyState
-            variant="panel"
-            headline={shown === "open" ? "No open items" : "No closed items"}
-            testid="work-none-shown"
+        {groupBy === "none" ? (
+          <WorkTable
+            label={`Work in ${workspace}`}
+            rows={rowsShown(model, shown)}
+            none={shown === "open" ? "No open items" : "No closed items"}
+            {...actions}
           />
         ) : (
-          <Table aria-label={`Work in ${workspace}`} className="work-list">
-            <TableHeader>
-              <TableColumn isRowHeader>Title</TableColumn>
-              <TableColumn>Item</TableColumn>
-              <TableColumn>State</TableColumn>
-              <TableColumn>Labels</TableColumn>
-              <TableColumn>Milestone</TableColumn>
-              <TableColumn>Assignees</TableColumn>
-              <TableColumn>Chats</TableColumn>
-              <TableColumn>Updated</TableColumn>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row) => (
-                <TableRow
-                  key={row.key}
-                  id={row.key}
-                  textValue={row.title}
-                  data-testid={`work-${keySaid(row)}`}
-                  onAction={() => onOpen(row.key)}
-                >
-                  <TableCell>{row.title}</TableCell>
-                  <TableCell textValue={keySaid(row)}>
-                    <span className="work-item">
-                      {keySaid(row)}
-                      <Badge data-visibility={row.visibility ?? "unknown"}>
-                        {visibilitySaid(row.visibility)}
-                      </Badge>
-                    </span>
-                  </TableCell>
-                  <TableCell>{row.kind === "epic" ? `${row.state} epic` : row.state}</TableCell>
-                  <TableCell>{row.labels.join(", ")}</TableCell>
-                  <TableCell>{milestoneSaid(row)}</TableCell>
-                  <TableCell>{row.assignees.join(", ")}</TableCell>
-                  <TableCell textValue={row.chats.map(chatSaid).join(", ")}>
-                    <span className="work-chats">
-                      {row.chats.map((chat) => (
-                        <span key={chat.id} className="work-chat">
-                          {chatShows(chat) ? (
-                            <Button
-                              size="sm"
-                              variant="quiet-link"
-                              aria-label={`Show the chat ${chatSaid(chat)}`}
-                              onPress={() => onShowChat(chat.session)}
-                            >
-                              {chatSaid(chat)}
-                            </Button>
-                          ) : (
-                            <span className="ui-text-secondary">{chatSaid(chat)}</span>
-                          )}
-                          {chatStatesSaid(chat, row.forge).map(({ state, said }) => (
-                            <Badge
-                              key={state}
-                              data-chat-state={state}
-                              variant={
-                                state === "needs-you" || state === "ci-red" ? "waiting" : "neutral"
-                              }
-                            >
-                              {said}
-                            </Badge>
-                          ))}
-                        </span>
-                      ))}
-                      {onStartChat !== undefined && startable(row) && (
-                        <Button
-                          size="sm"
-                          variant="quiet-link"
-                          aria-label={`Start a chat on this: ${keySaid(row)}`}
-                          onPress={() => onStartChat(row.key)}
-                        >
-                          Start a chat on this
-                        </Button>
-                      )}
-                    </span>
-                  </TableCell>
-                  <TableCell>{updatedSaid(row.updated_at)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <div
+            className={groupBy === "state" ? "work-groups work-board" : "work-groups"}
+            data-testid={`work-by-${groupBy}`}
+          >
+            {groupsOf(model, groupBy).map((group) => (
+              <WorkGroupSection
+                key={group.key}
+                workspace={workspace}
+                group={group}
+                rows={groupRows(model, group)}
+                progress={groupBy === "milestone"}
+                {...actions}
+              />
+            ))}
+          </div>
         )}
         {detail}
       </div>
     </>
+  );
+}
+
+/** **Open or closed**, for the list: each with its count, and how many of how many it shows. */
+function ShownChoice({
+  model,
+  shown,
+  onShown,
+}: {
+  model: WorkModel;
+  shown: WorkShown;
+  onShown: (shown: WorkShown) => void;
+}) {
+  const capped = cappedSaid(model, shown);
+  return (
+    <>
+      <SegmentedControl
+        size="sm"
+        aria-label="Show the items that are"
+        value={shown}
+        onChange={(to) => onShown(to === "closed" ? "closed" : "open")}
+      >
+        <Segment value="open" count={model.open_total}>
+          Open
+        </Segment>
+        <Segment value="closed" count={model.closed_total}>
+          Closed
+        </Segment>
+      </SegmentedControl>
+      {capped !== undefined && (
+        <span className="ui-text-secondary" data-testid="work-capped">
+          {`Showing ${capped}, the latest changed first`}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** What a row's controls do: the same in the list and in every group. */
+interface RowActions {
+  onOpen: (key: string) => void;
+  onShowChat: (session: number) => void;
+  onStartChat?: (key: string) => void;
+}
+
+/**
+ * **One group** (W7): a board's column or a milestone, named with its count (and a milestone's due
+ * day), a milestone with its progress, closed of all its items, and its rows.
+ */
+function WorkGroupSection({
+  workspace,
+  group,
+  rows,
+  progress,
+  ...actions
+}: RowActions & {
+  workspace: string;
+  group: WorkGroup;
+  rows: WorkRow[];
+  /** Draw its progress: a milestone's. */
+  progress: boolean;
+}) {
+  const named = groupSaid(group);
+  const capped = groupCappedSaid(group);
+  return (
+    <section className="work-group" aria-label={named} data-testid={`work-group-${group.key}`}>
+      <div className="work-group-head">
+        <h3 className="work-group-title">{named}</h3>
+        <Badge>{group.total}</Badge>
+        {capped !== undefined && (
+          <span className="ui-text-secondary">{`Showing ${capped}, the latest changed first`}</span>
+        )}
+      </div>
+      {progress && (
+        <ProgressBar
+          className="work-group-progress"
+          label={`Progress of ${group.title}`}
+          value={group.closed}
+          maxValue={Math.max(group.total, 1)}
+          valueLabel={progressSaid(group)}
+        />
+      )}
+      <WorkTable
+        label={`${named} in ${workspace}`}
+        rows={rows}
+        none={groupNoneSaid(group)}
+        {...actions}
+      />
+    </section>
+  );
+}
+
+/** **The rows as a table**: the list's, and each group's. */
+function WorkTable({
+  label,
+  rows,
+  none,
+  onOpen,
+  onShowChat,
+  onStartChat,
+}: RowActions & {
+  label: string;
+  rows: WorkRow[];
+  /** What is said where there is no row. */
+  none: string;
+}) {
+  if (rows.length === 0)
+    return <EmptyState variant="panel" headline={none} testid="work-none-shown" />;
+  return (
+    <Table aria-label={label} className="work-list">
+      <TableHeader>
+        <TableColumn isRowHeader>Title</TableColumn>
+        <TableColumn>Item</TableColumn>
+        <TableColumn>State</TableColumn>
+        <TableColumn>Labels</TableColumn>
+        <TableColumn>Milestone</TableColumn>
+        <TableColumn>Assignees</TableColumn>
+        <TableColumn>Chats</TableColumn>
+        <TableColumn>Updated</TableColumn>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => (
+          <TableRow
+            key={row.key}
+            id={row.key}
+            textValue={row.title}
+            data-testid={`work-${keySaid(row)}`}
+            onAction={() => onOpen(row.key)}
+          >
+            <TableCell>{row.title}</TableCell>
+            <TableCell textValue={keySaid(row)}>
+              <span className="work-item">
+                {keySaid(row)}
+                <Badge data-visibility={row.visibility ?? "unknown"}>
+                  {visibilitySaid(row.visibility)}
+                </Badge>
+              </span>
+            </TableCell>
+            <TableCell>{row.kind === "epic" ? `${row.state} epic` : row.state}</TableCell>
+            <TableCell>{row.labels.join(", ")}</TableCell>
+            <TableCell>{milestoneSaid(row)}</TableCell>
+            <TableCell>{row.assignees.join(", ")}</TableCell>
+            <TableCell textValue={row.chats.map(chatSaid).join(", ")}>
+              <span className="work-chats">
+                {row.chats.map((chat) => (
+                  <span key={chat.id} className="work-chat">
+                    {chatShows(chat) ? (
+                      <Button
+                        size="sm"
+                        variant="quiet-link"
+                        aria-label={`Show the chat ${chatSaid(chat)}`}
+                        onPress={() => onShowChat(chat.session)}
+                      >
+                        {chatSaid(chat)}
+                      </Button>
+                    ) : (
+                      <span className="ui-text-secondary">{chatSaid(chat)}</span>
+                    )}
+                    {chatStatesSaid(chat, row.forge).map(({ state, said }) => (
+                      <Badge
+                        key={state}
+                        data-chat-state={state}
+                        variant={
+                          state === "needs-you" || state === "ci-red" ? "waiting" : "neutral"
+                        }
+                      >
+                        {said}
+                      </Badge>
+                    ))}
+                  </span>
+                ))}
+                {onStartChat !== undefined && startable(row) && (
+                  <Button
+                    size="sm"
+                    variant="quiet-link"
+                    aria-label={`Start a chat on this: ${keySaid(row)}`}
+                    onPress={() => onStartChat(row.key)}
+                  >
+                    Start a chat on this
+                  </Button>
+                )}
+              </span>
+            </TableCell>
+            <TableCell>{updatedSaid(row.updated_at)}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
