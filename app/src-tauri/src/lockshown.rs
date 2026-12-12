@@ -319,15 +319,17 @@ fn kept_of(
         .collect()
 }
 
+/// One repo's read in flight, and the last read made in this process.
+type Slot = Arc<Mutex<Option<LastRead>>>;
+
 /// **The read of each repo's lock in flight in this process** (#9507), by its cache file: held
 /// while the forge is read, so a second look at the same repo waits for that read instead of
 /// making its own, and then answers with it. Each slot keeps the last read made here, so the
 /// wait answers even where the cache could not keep it.
-static READING: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<Option<LastRead>>>>>> =
-    LazyLock::new(Mutex::default);
+static READING: LazyLock<Mutex<HashMap<PathBuf, Slot>>> = LazyLock::new(Mutex::default);
 
 /// The slot of the repo whose cache file is `file`.
-fn reading(file: PathBuf) -> Arc<Mutex<Option<LastRead>>> {
+fn reading(file: PathBuf) -> Slot {
     READING
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
