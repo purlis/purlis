@@ -878,13 +878,14 @@ fn a_take_that_died_before_restore_restores_on_the_next() {
         !there.join("login.rs").exists(),
         "the take died before its restore"
     );
+    let mut head = Command::new("git");
+    head.arg("-C")
+        .arg(&there)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
     assert!(
-        !Command::new("git")
-            .arg("-C")
-            .arg(&there)
-            .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-            .status()
-            .unwrap()
+        !purlis_core::forklock::output(&mut head)
+            .expect("git runs")
+            .status
             .success(),
         "a take that died leaves HEAD unborn"
     );
