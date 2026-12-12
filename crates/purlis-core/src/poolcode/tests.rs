@@ -1,12 +1,25 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! The rules of `pool-code.json` (D3, design §2). It ships with no key (P1), so these tests read
-//! it with keys of their own, shaped as the keys to come are: one number whose safe value is its
-//! default, and one choice whose safe value is not.
+//! The rules of `pool-code.json` (D3, design §2), and its keys (#9346). The rules are read with
+//! keys of their own, shaped as the keys are: one number whose safe value is its default, and one
+//! choice whose safe value is not.
 
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+
+/// Why `key` has no measured record, where it has none (R-036).
+fn no_record(key: &Key) -> Option<String> {
+    let crate::poollimits::Measurement {
+        on,
+        found,
+        chosen_because,
+    } = key.measured;
+    [on, found, chosen_because]
+        .iter()
+        .any(|said| said.trim().is_empty())
+        .then(|| format!("{} has no measured record", key.name))
+}
 
 /// A number from 1 to 10, default 3; fewer tries protects nothing, so its safe value is 3.
 const TRIES: Key = Key {
@@ -581,6 +594,11 @@ fn every_key_accepts_its_default_and_its_safe_value() {
         assert!((key.accepts)(&(key.safe)()), "{}'s safe value", key.name);
         let choices = (key.choices)();
         assert!(choices.contains(&(key.default)()), "{}'s choices", key.name);
+        assert!(
+            choices.contains(&(key.safe)()),
+            "{}'s choices hold its safe value",
+            key.name
+        );
         for choice in choices {
             assert!((key.accepts)(&choice), "{}: {choice}", key.name);
         }
@@ -738,7 +756,11 @@ fn the_in_force_view_lists_every_code_setting_then_both_code_limits_with_their_o
         view.values,
         [
             a_setting(&TRIES, "7", "set by you"),
-            a_setting(&SOURCE, "link", "could not be read, so its safe value"),
+            a_setting(
+                &SOURCE,
+                "link",
+                "could not be read, so purlis uses its safe value"
+            ),
             a_limit(LimitId::CodeSize, 2048, "set by you"),
             a_limit(LimitId::CodeSendTime, 10, "the default"),
         ]
@@ -750,11 +772,15 @@ fn the_in_force_view_lists_every_code_setting_then_both_code_limits_with_their_o
     assert_eq!(
         view.values[..2],
         [
-            a_setting(&TRIES, "3", "the file could not be read, so its safe value"),
+            a_setting(
+                &TRIES,
+                "3",
+                "the file could not be read, so purlis uses its safe value"
+            ),
             a_setting(
                 &SOURCE,
                 "link",
-                "the file could not be read, so its safe value"
+                "the file could not be read, so purlis uses its safe value"
             ),
         ],
         "the limits are not in the file, and are read as ever"

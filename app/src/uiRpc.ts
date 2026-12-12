@@ -12047,6 +12047,20 @@ export type PoolCodeFile =
 /**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
 { state: "newer" };
 
+/**  **Where a code setting's value in force comes from** (#9346), as the Code group draws it. */
+export type PoolCodeOrigin = 
+/**  The person set none. */
+"default" | 
+/**  The person set it. */
+"you" | 
+/**  Its value could not be read, so it acts on its safe value. */
+"unread" | 
+/**
+ *  The whole file could not be read, so it acts on its safe value, and the file's own Reset
+ *  writes it anew.
+ */
+"file_unreadable";
+
 /**
  *  **One of a pool's code settings, as the Code group draws it** (#9346, design §2): set from
  *  a list of every value it takes, with Reset.
@@ -12064,15 +12078,11 @@ export type PoolCodeSettingRow = {
 	default_said: string,
 	/**  Every value it takes, in order. */
 	choices: string[],
-	/**  Whether the person set it. */
-	set: boolean,
-	/**  Where its value comes from, in words. */
-	from: string,
 	/**
-	 *  Whether Reset has anything to forget: a value the person set, or one that could not be
-	 *  read. Never where the whole file could not be read, which the file's own Reset writes anew.
+	 *  Where its value comes from: the window words it, and Reset has something to forget only
+	 *  where the person set it or it could not be read.
 	 */
-	resettable: boolean,
+	origin: PoolCodeOrigin,
 };
 
 /**

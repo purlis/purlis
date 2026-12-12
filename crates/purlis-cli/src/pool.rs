@@ -344,6 +344,8 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             }
             Ok(0)
         }
+        // Once a key is read clap hands `--help` on with the rest, so it is answered here.
+        PoolCommand::Code { rest, .. } if asks_help(rest) => code_help(),
         // Refused before a word of it is read: a chat sets no code setting, and proposes none
         // (D3 of code to runners, #9343).
         PoolCommand::Code { reset, rest, .. } if in_a_chat && (*reset || !rest.is_empty()) => {
@@ -473,7 +475,7 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
         // Whatever follows the pool's name changes its code settings.
-        PoolCommand::Code { reset, rest, .. } => *reset || !rest.is_empty(),
+        PoolCommand::Code { reset, rest, .. } => !asks_help(rest) && (*reset || !rest.is_empty()),
         PoolCommand::Limits { .. }
         | PoolCommand::Setup { .. }
         | PoolCommand::Doctor { .. }
@@ -793,6 +795,22 @@ fn saved_said(
         limit.plain,
         limit.takes_effect.said()
     )
+}
+
+/// Whether `rest`, what follows a pool's name, asks for `purlis pool code`'s help.
+fn asks_help(rest: &[String]) -> bool {
+    rest.iter().any(|word| word == "--help" || word == "-h")
+}
+
+/// **`purlis pool code`'s help**, as clap says it for `purlis pool code --help`.
+fn code_help() -> Result<u8, String> {
+    use clap::CommandFactory;
+    if let Err(help) =
+        crate::Cli::command().try_get_matches_from(["purlis", "pool", "code", "--help"])
+    {
+        help.print().map_err(|why| why.to_string())?;
+    }
+    Ok(0)
 }
 
 /// **`purlis pool code <pool>`, `<pool> <key> <value>`, `<pool> <key> --reset` and `<pool>

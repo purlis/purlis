@@ -839,7 +839,7 @@ fn a_pools_page_says_which_limit_the_file_got_wrong() {
         held: serde_json::json!("lots"),
         why: "Most a profile may send: size is a whole number".to_owned(),
     }];
-    let shown = limits_shown(&Chosen::default(), &refused, true, &[], None);
+    let shown = limits_shown(&Chosen::default(), &refused, true, &[], None, &[]);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -866,7 +866,7 @@ fn a_pools_page_shows_what_the_team_set() {
     let chosen = Chosen::default()
         .under_team(Some(&team))
         .with(LimitId::SignInWait, Some(100));
-    let shown = limits_shown(&chosen, &[], false, &[], None);
+    let shown = limits_shown(&chosen, &[], false, &[], None, &[]);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -901,7 +901,7 @@ fn a_pools_page_says_what_its_runners_memory_holds_of_a_profile() {
         .with(LimitId::Memory, Some(1024))
         .on_a_runner_of(1024)
         .with(LimitId::ProfileSize, Some(1000));
-    let shown = limits_shown(&chosen, &[], true, &[], None);
+    let shown = limits_shown(&chosen, &[], true, &[], None, &[]);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -923,6 +923,7 @@ fn a_pools_page_says_what_its_runners_memory_holds_of_a_profile() {
         true,
         &[],
         None,
+        &[],
     );
     assert!(
         roomy
@@ -959,7 +960,7 @@ fn the_windows_check_refuses_as_the_file_does() {
 fn a_pools_page_lists_every_limit_once_with_what_the_person_set() {
     use purlis_core::poollimits::{Chosen, LimitId, all};
     let chosen = Chosen::default().with(LimitId::ProfileFiles, Some(9000));
-    let shown = limits_shown(&chosen, &[], true, &[], None);
+    let shown = limits_shown(&chosen, &[], true, &[], None, &[]);
     let rows: Vec<&PoolLimitRow> = shown
         .groups
         .iter()
@@ -1009,7 +1010,7 @@ fn a_sign_in_that_ran_out_offers_double_and_the_page_leaves_out_the_vouch_wait()
     assert_eq!(refused.pool, "ran-out-signing-in");
     assert_eq!(refused.hits[0].limit, LimitId::SignInWait);
 
-    let page = limits_shown(&Chosen::default(), &[], true, &[], None);
+    let page = limits_shown(&Chosen::default(), &[], true, &[], None, &[]);
     let keys: Vec<&str> = page
         .groups
         .iter()
@@ -1156,10 +1157,10 @@ fn only_a_docker_pools_page_lists_the_limits_shaping_its_runner_and_what_waits()
             .map(|row| row.key.clone())
             .collect()
     };
-    let cluster = limits_shown(&Chosen::default(), &[], false, &[], None);
+    let cluster = limits_shown(&Chosen::default(), &[], false, &[], None, &[]);
     assert!(!keys(&cluster).contains(&"memory".to_owned()));
     assert!(cluster.waiting.is_empty());
-    let docker = limits_shown(&Chosen::default(), &[], true, &[LimitId::Memory], None);
+    let docker = limits_shown(&Chosen::default(), &[], true, &[LimitId::Memory], None, &[]);
     assert!(keys(&docker).contains(&"memory".to_owned()));
     assert_eq!(docker.waiting, vec!["Memory".to_owned()]);
     let runner = docker
@@ -1405,7 +1406,7 @@ fn the_code_group_says_what_became_of_the_file_of_code_settings() {
     use purlis_core::poollimits::{Chosen, Group};
     let said = |file: &File| -> Vec<(String, Option<PoolCodeFile>)> {
         let code_file = code_file_said(file);
-        limits_shown(&Chosen::default(), &[], true, &[], code_file.as_ref())
+        limits_shown(&Chosen::default(), &[], true, &[], code_file.as_ref(), &[])
             .groups
             .into_iter()
             .map(|group| (group.label, group.code_file))
@@ -1476,47 +1477,62 @@ fn the_code_group_shows_each_code_setting_with_its_choices_and_its_origin() {
         (
             on_default.value.as_str(),
             on_default.default_said.as_str(),
-            on_default.set,
-            on_default.from.as_str(),
-            on_default.resettable
+            on_default.origin
         ),
-        ("3", "3", false, "the default", false)
+        ("3", "3", PoolCodeOrigin::Default)
     );
 
     put(r#"{"version": 1, "pools": {"builds": {"codeTries": 5}}}"#);
     let set = tries();
-    assert_eq!(
-        (
-            set.value.as_str(),
-            set.set,
-            set.from.as_str(),
-            set.resettable
-        ),
-        ("5", true, "set by you", true)
-    );
+    assert_eq!((set.value.as_str(), set.origin), ("5", PoolCodeOrigin::You));
 
     put(r#"{"version": 1, "pools": {"builds": {"codeTries": 70}}}"#);
     let bad = tries();
     assert_eq!(
-        (
-            bad.value.as_str(),
-            bad.set,
-            bad.from.as_str(),
-            bad.resettable
-        ),
-        ("3", false, "could not be read, so its safe value", true)
+        (bad.value.as_str(), bad.origin),
+        ("3", PoolCodeOrigin::Unread)
     );
 
     put("not json");
     let unreadable = tries();
     assert_eq!(
-        (
-            unreadable.value.as_str(),
-            unreadable.from.as_str(),
-            unreadable.resettable
-        ),
-        ("3", "the file could not be read, so its safe value", false)
+        (unreadable.value.as_str(), unreadable.origin),
+        ("3", PoolCodeOrigin::FileUnreadable)
     );
+}
+
+/// #9346: the pool's limits page carries its code settings on the Code group, and on no other.
+#[test]
+fn the_pools_limits_page_carries_its_code_settings_on_the_code_group() {
+    let config = tempfile::tempdir().unwrap();
+    purlis_core::runners::record_pool(
+        config.path(),
+        &purlis_core::runners::Pool::new(
+            "builds",
+            purlis_core::dockerpool::Image::pinned(
+                "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            purlis_core::runners::Set::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    code_setting_set_on(config.path(), "builds", "codeTries", Some("4")).unwrap();
+    let page = pool_limits_on(config.path(), "builds").unwrap();
+    let code = purlis_core::poollimits::Group::Code.plain();
+    for group in &page.groups {
+        let keys: Vec<(&str, &str)> = group
+            .settings
+            .iter()
+            .map(|row| (row.key.as_str(), row.value.as_str()))
+            .collect();
+        if group.label == code {
+            assert_eq!(keys, vec![("codeTries", "4")], "{group:?}");
+        } else {
+            assert!(keys.is_empty(), "{group:?}");
+        }
+    }
 }
 
 /// #9346 (R-035): the Code group's control sets a code setting and returns it to its default, in

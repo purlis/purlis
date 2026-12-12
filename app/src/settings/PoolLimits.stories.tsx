@@ -10,7 +10,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { PoolCodeFile, PoolCodeSettingRow, PoolLimitRow, PoolLimitsPage } from "../bindings";
+import type {
+  PoolCodeFile,
+  PoolCodeOrigin,
+  PoolCodeSettingRow,
+  PoolLimitRow,
+  PoolLimitsPage,
+} from "../bindings";
 import { askLimits } from "../pools";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { PoolLimits } from "./PoolLimits";
@@ -112,24 +118,22 @@ interface CodeGroup {
 /** `codeTries` as the core hands it (#9346): `set` holds what the person set of it. */
 const tries = (set: Readonly<Record<string, number>>, code: CodeGroup): PoolCodeSettingRow => {
   const mine = set.codeTries;
-  const from =
+  const origin: PoolCodeOrigin =
     code.file?.state === "unreadable"
-      ? "the file could not be read, so its safe value"
+      ? "file_unreadable"
       : code.triesUnread === true
-        ? "could not be read, so its safe value"
+        ? "unread"
         : mine === undefined
-          ? "the default"
-          : "set by you";
+          ? "default"
+          : "you";
   return {
     key: "codeTries",
     plain: "Most tries of a code send",
-    help: "How many times purlis sends a chat's code to this pool's runner before it gives up, when the link drops during a send. Each try waits for the link to be back first, and every try fits within Longest code send.",
-    value: String(from === "set by you" ? mine : 3),
+    help: "How many times purlis sends a chat's code to this pool's runner before it gives up, when the link drops during a send. Each try waits for the link to be back first. All the tries together, waits included, fit within Longest code send.",
+    value: String(origin === "you" ? mine : 3),
     default_said: "3",
     choices: Array.from({ length: 10 }, (_, at) => String(at + 1)),
-    set: from === "set by you",
-    from,
-    resettable: from === "set by you" || from === "could not be read, so its safe value",
+    origin,
   };
 };
 
@@ -509,8 +513,8 @@ export const CodeRefusedValue: Story = {
 };
 
 /**
- * **The file of code settings cannot be read, with Reset** (#9343): said in the Code group, and
- * Reset writes it anew, after which nothing is said.
+ * **The file of code settings cannot be read, with Reset** (#9343): said in the Code group, its
+ * settings out of reach, and Reset writes it anew, after which nothing is said.
  */
 export const CodeFileUnreadable: Story = {
   parameters: {
@@ -524,6 +528,11 @@ export const CodeFileUnreadable: Story = {
   play: async ({ canvas, userEvent }) => {
     const code = await openCode(canvas);
     await within(code).findByText(/purlis could not read pool-code.json/);
+    // The file's own Reset writes it anew, so no code setting can be picked until then (#9346).
+    await expect(theTries(code)).toBeDisabled();
+    await within(code).findByText(
+      "Default 3. The file of code settings could not be read, so purlis uses 3.",
+    );
     const reset = within(code).getByRole("button", { name: "Reset code settings" });
     reset.focus();
     await untilFocused(() => reset, "the file's Reset");
@@ -663,9 +672,9 @@ export const CodeTriesCouldNotBeRead: Story = {
     const code = await openCode(canvas);
     await expect(theTries(code)).toHaveTextContent("3");
     await expect(theTries(code)).toHaveAccessibleDescription(
-      /could not be read, so its safe value/,
+      /Its value could not be read, so purlis uses 3\./,
     );
-    await within(code).findByText("Default 3; could not be read, so its safe value.");
+    await within(code).findByText("Default 3. Its value could not be read, so purlis uses 3.");
     await expect(
       within(code).getByRole("button", {
         name: "Reset to 3: Most tries of a code send on pool builds",

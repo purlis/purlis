@@ -239,7 +239,10 @@ fn pool_code_refuses_what_it_cannot_set_and_writes_nothing() {
         (&["builds", "noSuchKey", "3"][..], "codeTries"),
         (&["builds", "codeSize", "3"][..], "purlis pool limit"),
         (&["builds", "codeTries", "5", "--reset"][..], "--reset"),
-        (&["builds", "codeTries", "5", "6"][..], "codeTries"),
+        (
+            &["builds", "codeTries", "5", "6"][..],
+            "takes a pool's name",
+        ),
         (&["elsewhere", "codeTries", "5"][..], "no pool named"),
     ] {
         let args: Vec<&str> = ["pool", "code"].iter().chain(args).copied().collect();
@@ -293,15 +296,20 @@ fn pool_code_key_reset_returns_that_key_to_its_default() {
     assert!(line_of(config, "codeTries").contains("the default"));
 }
 
-/// `--help` after the pool's name is help, in a chat and outside one, and the usage names one
-/// pool.
+/// `--help` after the pool's name, or after a key, is help, in a chat and outside one, and the
+/// usage names one pool.
 #[test]
 fn pool_code_help_is_help_in_a_chat_and_outside_one() {
     let machine = a_machine();
     let config = machine.path();
     let chat = a_chat(config);
-    for env in [&[][..], &chat.env[..]] {
-        let out = purlis(config, &["pool", "code", "builds", "--help"], env);
+    let asks: [&[&str]; 2] = [&["builds", "--help"], &["builds", "codeTries", "--help"]];
+    for (env, words) in [&[][..], &chat.env[..]]
+        .into_iter()
+        .flat_map(|env| asks.map(|words| (env, words)))
+    {
+        let args: Vec<&str> = ["pool", "code"].iter().chain(words).copied().collect();
+        let out = purlis(config, &args, env);
         assert!(out.status.success(), "{}", said(&out));
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(stdout.contains("Usage:"), "{}", said(&out));
@@ -385,6 +393,7 @@ fn in_a_chat_pool_code_refuses_a_key_and_value() {
 fn in_a_chat_pool_code_refuses_reset() {
     in_a_chat_the_form_is_refused(&["builds", "--reset"]);
     in_a_chat_the_form_is_refused(&["--reset", "builds"]);
+    in_a_chat_the_form_is_refused(&["builds", "codeTries", "--reset"]);
 }
 
 #[test]

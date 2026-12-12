@@ -1341,13 +1341,24 @@ pub struct PoolCodeSettingRow {
     pub default_said: String,
     /// Every value it takes, in order.
     pub choices: Vec<String>,
-    /// Whether the person set it.
-    pub set: bool,
-    /// Where its value comes from, in words.
-    pub from: String,
-    /// Whether Reset has anything to forget: a value the person set, or one that could not be
-    /// read. Never where the whole file could not be read, which the file's own Reset writes anew.
-    pub resettable: bool,
+    /// Where its value comes from: the window words it, and Reset has something to forget only
+    /// where the person set it or it could not be read.
+    pub origin: PoolCodeOrigin,
+}
+
+/// **Where a code setting's value in force comes from** (#9346), as the Code group draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolCodeOrigin {
+    /// The person set none.
+    Default,
+    /// The person set it.
+    You,
+    /// Its value could not be read, so it acts on its safe value.
+    Unread,
+    /// The whole file could not be read, so it acts on its safe value, and the file's own Reset
+    /// writes it anew.
+    FileUnreadable,
 }
 
 /// Each of pool `pool`'s code settings as the Code group draws it, from `codes`.
@@ -1366,9 +1377,12 @@ fn code_settings_shown(
                 value: said(&in_force.value),
                 default_said: said(&(key.default)()),
                 choices: (key.choices)().iter().map(said).collect(),
-                set: in_force.from == Source::Person,
-                from: in_force.from.said().to_owned(),
-                resettable: matches!(in_force.from, Source::Person | Source::CouldNotBeRead(_)),
+                origin: match in_force.from {
+                    Source::Default => PoolCodeOrigin::Default,
+                    Source::Person => PoolCodeOrigin::You,
+                    Source::CouldNotBeRead(_) => PoolCodeOrigin::Unread,
+                    Source::FileUnreadable => PoolCodeOrigin::FileUnreadable,
+                },
             })
         })
         .collect()
@@ -1409,13 +1423,14 @@ pub struct PoolLimitsPage {
 
 /// What the page draws of the values `chosen`: a limit shaping a runner only on a pool whose runner
 /// this machine makes (`docker`), the limits in `waiting`, and on the Code group what became of
-/// the file of code settings, `code_file`.
+/// the file of code settings, `code_file`, and the pool's code settings, `settings`.
 fn limits_shown(
     chosen: &purlis_core::poollimits::Chosen,
     refused: &[purlis_core::poollimits::RefusedValue],
     docker: bool,
     waiting: &[purlis_core::poollimits::LimitId],
     code_file: Option<&PoolCodeFile>,
+    settings: &[PoolCodeSettingRow],
 ) -> PoolLimitsPage {
     use purlis_core::poollimits::{Group, Limit, all};
     let number = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
@@ -1459,7 +1474,11 @@ fn limits_shown(
                 applies: same.then(|| first.takes_effect.said().to_owned()),
                 limits: held.iter().map(|limit| row(limit, !same)).collect(),
                 code_file: (group == Group::Code).then(|| code_file.cloned()).flatten(),
-                settings: Vec::new(),
+                settings: if group == Group::Code {
+                    settings.to_vec()
+                } else {
+                    Vec::new()
+                },
             })
         })
         .collect();
@@ -1491,28 +1510,25 @@ fn limit_named(key: &str) -> Result<&'static purlis_core::poollimits::Limit, Str
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_limits(pool: String) -> Result<PoolLimitsPage, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let config = config_root()?;
-        let said = |why: purlis_core::runners::Refused| why.to_string();
-        let held = purlis_core::runners::limits_held_of(&config, &pool).map_err(said)?;
-        let waiting = purlis_core::runners::changes_waiting(&config, &pool).map_err(said)?;
-        let codes = purlis_core::poolcode::read(&config);
-        let code_file = code_file_said(&codes.file);
-        let mut page = limits_shown(
-            &held.chosen,
-            &held.refused,
-            held.docker,
-            &waiting,
-            code_file.as_ref(),
-        );
-        let code = purlis_core::poollimits::Group::Code.plain();
-        if let Some(group) = page.groups.iter_mut().find(|group| group.label == code) {
-            group.settings = code_settings_shown(&codes, &pool);
-        }
-        Ok(page)
-    })
-    .await
-    .map_err(|why| format!("the limits were not read: {why}"))?
+    tauri::async_runtime::spawn_blocking(move || pool_limits_on(&config_root()?, &pool))
+        .await
+        .map_err(|why| format!("the limits were not read: {why}"))?
+}
+
+/// Pool `pool`'s limits page, with its code settings, from the config home `config`.
+fn pool_limits_on(config: &std::path::Path, pool: &str) -> Result<PoolLimitsPage, String> {
+    let said = |why: purlis_core::runners::Refused| why.to_string();
+    let held = purlis_core::runners::limits_held_of(config, pool).map_err(said)?;
+    let waiting = purlis_core::runners::changes_waiting(config, pool).map_err(said)?;
+    let codes = purlis_core::poolcode::read(config);
+    Ok(limits_shown(
+        &held.chosen,
+        &held.refused,
+        held.docker,
+        &waiting,
+        code_file_said(&codes.file).as_ref(),
+        &code_settings_shown(&codes, pool),
+    ))
 }
 
 /// **Writes the file of every pool's code settings anew, where it cannot be read** (#9343, D3):

@@ -68,29 +68,26 @@ pub struct Key {
 pub const KEYS: &[Key] = &[CODE_TRIES];
 
 /// **`codeTries`: the most tries of a code send** (D8 of the code-to-runners design, #9346): how
-/// many times a chat's code is sent to the pool's runner before the send fails, every try within
-/// Longest code send. Its safe value is its default, since fewer tries protects nothing.
+/// many times a chat's code is sent to the pool's runner before the send fails. All the tries
+/// together, waits included, fit within Longest code send. Its safe value is its default, since fewer tries protects nothing.
 pub const CODE_TRIES: Key = Key {
     name: "codeTries",
     plain: "Most tries of a code send",
     help: "How many times purlis sends a chat's code to this pool's runner before it gives up, \
-           when the link drops during a send. Each try waits for the link to be back first, and \
-           every try fits within Longest code send.",
+           when the link drops during a send. Each try waits for the link to be back first. All \
+           the tries together, waits included, fit within Longest code send.",
     takes: "a whole number from 1 to 10",
     default: || Value::from(3),
     safe: || Value::from(3),
     accepts: |value| value.as_u64().is_some_and(|n| (1..=10).contains(&n)),
     choices: || (1..=10).map(Value::from).collect(),
     measured: crate::poollimits::Measurement {
-        on: "the drop that started the code-to-runners effort on 2026-12-09 (#9337), and the \
-             link cut mid-send by D0's fault harness (#9344)",
-        found: "a link that drops mid-send is back within one wait, so a send fails only where \
-                it drops again on every try; Longest code send, not the count, bounds how long \
-                the tries take together",
-        chosen_because: "three tries ride out a link that drops twice in one send, and since \
-                         Longest code send bounds them all, a fourth would add waiting to a \
-                         link that is not coming back; to be measured again from P0b's \
-                         reproductions (D14)",
+        on: "not measured: the drop that started the code-to-runners effort on 2026-12-09 \
+             (#9337) was seen once, not timed",
+        found: "none yet; P0b's reproductions and measurements (#9340, #9341) give the number",
+        chosen_because: "stated, not measured: three tries ride out a link that drops twice in \
+                         one send, and all tries together, waits included, fit within Longest \
+                         code send",
     },
 };
 
@@ -139,8 +136,8 @@ impl Source {
         match self {
             Source::Default => "the default",
             Source::Person => "set by you",
-            Source::CouldNotBeRead(_) => "could not be read, so its safe value",
-            Source::FileUnreadable => "the file could not be read, so its safe value",
+            Source::CouldNotBeRead(_) => "could not be read, so purlis uses its safe value",
+            Source::FileUnreadable => "the file could not be read, so purlis uses its safe value",
         }
     }
 }
@@ -670,7 +667,7 @@ fn written(pool: &str, done: Result<(), Changed>) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(Changed::Unreadable(why)) => Err(format!(
             "purlis could not read {FILE}: {why}, so nothing was changed. `purlis pool code {pool} \
-             --reset` writes it anew, every pool on its defaults, as Reset on the Pool page does"
+             --reset` writes it anew, every pool on its defaults, as Reset on the Pool page does."
         )),
         Err(Changed::Io(why)) => Err(why.to_string()),
     }
@@ -683,20 +680,6 @@ pub fn said(value: &Value) -> String {
         Value::String(said) => said.clone(),
         other => other.to_string(),
     }
-}
-
-/// Why `key` has no measured record, where it has none (R-036).
-#[cfg(test)]
-fn no_record(key: &Key) -> Option<String> {
-    let crate::poollimits::Measurement {
-        on,
-        found,
-        chosen_because,
-    } = key.measured;
-    [on, found, chosen_because]
-        .iter()
-        .any(|said| said.trim().is_empty())
-        .then(|| format!("{} has no measured record", key.name))
 }
 
 #[cfg(test)]
