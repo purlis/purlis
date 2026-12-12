@@ -64,7 +64,58 @@ impl GitLab {
     /// none for a merge request, and one with no pipeline at all has no CI. A tag's pipeline
     /// counts as a sign, which waits where it need not: the listing does not tell a tag from a
     /// branch, and waiting is the side to be wrong on.
+    ///
+    /// Another ref's pipeline says only that the repository has a pipeline file somewhere: it
+    /// is no sign for a request whose head and target both lack the project's pipeline file,
+    /// for which GitLab makes no pipeline at all (a branch that adds the file, as the live
+    /// fixture's `charter/save` does, beside a request off a `main` without one, #8842). That
+    /// is read only where the project's record names its pipeline file in this repository;
+    /// one that names none of it, a file kept in another project or at a URL, or Auto DevOps
+    /// on, keeps the sign.
     fn pipelines_expected(
+        &self,
+        caller: &Caller,
+        path: &str,
+        settings: &Value,
+        record: &Value,
+    ) -> Result<Option<String>, ForgeError> {
+        let Some(sign) = self.pipeline_elsewhere(caller, path, record)? else {
+            return Ok(None);
+        };
+        let Some(file) = own_pipeline_file(settings) else {
+            return Ok(Some(sign));
+        };
+        let head = record["sha"].as_str().unwrap_or_default();
+        let target = record["target_branch"].as_str().unwrap_or_default();
+        for at in [head, target] {
+            if self.holds_file(caller, path, &file, at)? {
+                return Ok(Some(sign));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `path` holds `file` at `at` (a commit or a branch): a `404` is no such file.
+    fn holds_file(
+        &self,
+        caller: &Caller,
+        path: &str,
+        file: &str,
+        at: &str,
+    ) -> Result<bool, ForgeError> {
+        let api = format!(
+            "projects/{}/repository/files/{}?ref={}",
+            quote(path),
+            quote(file),
+            quote(at)
+        );
+        let doing = format!("reading whether {path} holds {file} at {at}");
+        Ok(self.0.found(caller, &api, &doing, no_file)?.is_some())
+    }
+
+    /// The sign [`Self::pipelines_expected`] starts from: a pipeline among the repository's
+    /// twenty newest that ran for a ref other than the request's target branch.
+    fn pipeline_elsewhere(
         &self,
         caller: &Caller,
         path: &str,
@@ -97,6 +148,30 @@ impl GitLab {
                 )
             }))
     }
+}
+
+/// The project's pipeline file in its own repository, as its record names it: `ci_config_path`,
+/// where `null` or `""` is `.gitlab-ci.yml`. `None` where the record cannot say: no
+/// `ci_config_path` key (it is never guessed), a file in another project (`file@group/project`)
+/// or at a URL, or Auto DevOps on, whose pipeline needs no file.
+fn own_pipeline_file(settings: &Value) -> Option<String> {
+    if settings["auto_devops_enabled"].as_bool() == Some(true) {
+        return None;
+    }
+    match settings.get("ci_config_path")? {
+        Value::Null => Some(crate::heldact::GITLAB_DEFAULT.to_owned()),
+        Value::String(file) if file.is_empty() => Some(crate::heldact::GITLAB_DEFAULT.to_owned()),
+        Value::String(file) if !file.contains('@') && !file.contains("://") => Some(file.clone()),
+        _ => None,
+    }
+}
+
+/// Whether GitLab answered that no file is at that path and ref: a `404`, by its status where
+/// the transport saw one, else by `glab`'s `(HTTP 404)` or GitLab's `404 File Not Found`.
+fn no_file(answer: &Reply) -> bool {
+    answer.status == Some(404)
+        || answer.both().contains("(HTTP 404)")
+        || answer.both().to_lowercase().contains("404 file not found")
 }
 
 fn set_to_merge_later(record: &Value) -> bool {
@@ -1121,7 +1196,7 @@ impl Requests for GitLab {
                 // A pipeline GitLab skipped at this head is its own word that none will run.
                 Gated::NoneRan if skipped => {}
                 Gated::NoneRan => {
-                    let expected = self.pipelines_expected(caller, path, &record);
+                    let expected = self.pipelines_expected(caller, path, &settings, &record);
                     if let Some(waits) = none_will_run(expected) {
                         return Ok(waits);
                     }
