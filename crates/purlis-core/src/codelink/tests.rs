@@ -381,6 +381,21 @@ fn only_the_base_commits_whose_objects_are_short_are_named() {
     assert_eq!(objects_short(&runner, &[whole, main.clone()]), vec![main]);
 }
 
+/// **A base whose every commit is whole on its own is not refused** (#9345, review of #9532):
+/// where the walk over all of them failed and each commit's own passes, no commit is short, so
+/// nothing is refused as one that holds "0 commits"; a short one is refused naming it.
+#[test]
+fn a_base_with_no_commit_short_is_not_refused_and_a_short_one_is_named() {
+    assert_eq!(objects_refused(Vec::new()), Ok(()));
+    assert_eq!(
+        objects_refused(vec!["1".repeat(40)]),
+        Err(Refused::MissingBase {
+            reason: Base::Objects,
+            oids: vec!["1".repeat(40)],
+        })
+    );
+}
+
 /// **A missing base's sentence names a few commits, never all** (#9345, review of #9526): a
 /// person reads it in the step's line; the data carries every one.
 #[test]

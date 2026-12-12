@@ -989,9 +989,20 @@ pub(crate) fn base_held(repo: &Path, path: &Path) -> Result<(), Refused> {
             oids: lacks,
         });
     }
+    objects_refused(objects_short(repo, &needs))
+}
+
+/// The refusal of a base whose commits are all held, `short` naming those whose own objects are
+/// not.
+fn objects_refused(short: Vec<String>) -> Result<(), Refused> {
+    // The walk over all of them failed and each commit's own passed: none is short, so nothing
+    // is refused as one that holds "0 commits" (review of #9532).
+    if short.is_empty() {
+        return Ok(());
+    }
     Err(Refused::MissingBase {
         reason: Base::Objects,
-        oids: objects_short(repo, &needs),
+        oids: short,
     })
 }
 
