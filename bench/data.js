@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797063550950,
+  "lastUpdate": 1797086897406,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76230,6 +76230,48 @@ window.BENCHMARK_DATA = {
             "value": 101.35665449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.564, 101.126, 101.357, 101.575, 101.996 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7c8f1618ec52d37f36c1faea9444ad9f2ddb6929",
+          "message": "Tests: the closed-chat fixture can no longer age out under the 30-day sweep (#9540)\n\nchatcard::fixtures::tidy_the_changelog ended at a fixed 2026-11-12T11:00Z. A\nlaunch sweeps closed-chat records that ended retention::KEEP_FOR (30 days)\nbefore the real clock's now, so from 2026-12-12 11:00 UTC two planes tests\nlost the record and failed everywhere. Its times, and the two overrides in\nchatcard's tests, are now relative to the wall clock.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9N2XN3SQSPCVZJ5N9QT2XMG\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T13:57:45Z",
+          "tree_id": "538ef204ff3fa8aba20f187cb7d1827fe9389e82",
+          "url": "https://github.com/purlis/purlis/commit/7c8f1618ec52d37f36c1faea9444ad9f2ddb6929"
+        },
+        "date": 1797086888229,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.68773,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.683, 0.688, 0.690, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.608648000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.444, 16.605, 16.609, 16.612, 16.728 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.44789599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.791, 102.220, 102.448, 102.485, 102.576 ms"
           }
         ]
       }
