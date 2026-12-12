@@ -105,6 +105,11 @@ pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
 fn file_for(plane: &Path, ws: &str) -> Result<PathBuf, String> {
     let data = crate::appstate::data_home(plane)
         .ok_or_else(|| "purlis has no usable data folder on this machine".to_owned())?;
+    file_in(&data, plane, ws)
+}
+
+/// [`file_for`] in the data home `data`.
+fn file_in(data: &Path, plane: &Path, ws: &str) -> Result<PathBuf, String> {
     let real = plane
         .canonicalize()
         .map_err(|e| format!("{} could not be resolved: {e}", plane.display()))?;
@@ -135,8 +140,8 @@ impl Drop for Turn {
 /// opened: a sandboxed chat's own `purlis change`): the caller then takes its turn on
 /// `changes/`, which [`let_go`] takes as well. A link, a folder or anything else that is no
 /// plain file with one name at the lock's name is refused, never followed. Each drop back to
-/// `changes/` is logged in one line, so the app's own (no data home, EACCES, EMFILE, ENOSPC)
-/// is seen.
+/// `changes/` is logged in one line, so the app's own (EACCES, EMFILE, ENOSPC) is seen as a
+/// warning; no data home, a sandboxed chat's usual case, is logged at debug.
 #[cfg(unix)]
 pub(super) fn turn(plane: &Path, ws: &str) -> Result<Option<Turn>, String> {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
@@ -146,7 +151,16 @@ pub(super) fn turn(plane: &Path, ws: &str) -> Result<Option<Turn>, String> {
         );
         Ok(None)
     };
-    let path = match file_for(plane, ws) {
+    // No data home is the expected case of a sandboxed chat's own `purlis change`, not a fault
+    // of the app's: logged at debug, so it doesn't fill a chat's log with warnings.
+    let Some(data) = crate::appstate::data_home(plane) else {
+        tracing::debug!(
+            "purlis: the turn on workspace {ws}'s changes is taken on changes/ instead: \
+             purlis has no usable data folder on this machine"
+        );
+        return Ok(None);
+    };
+    let path = match file_in(&data, plane, ws) {
         Ok(note) => note.with_extension("lock"),
         Err(e) => return out_of_reach(&e),
     };
