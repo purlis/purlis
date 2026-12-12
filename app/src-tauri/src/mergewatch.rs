@@ -207,6 +207,33 @@ impl MergeWatches {
         }
     }
 
+    /// **The folders of clone `repo` of `ws` in the project at `plane` that are on `branch`**,
+    /// as its sweeper's last listing named them (#9505): what a Push hands a fresh read of.
+    pub(crate) fn folders_on(
+        &self,
+        plane: &Path,
+        ws: &str,
+        repo: &str,
+        branch: &str,
+    ) -> Vec<purlis_core::sweep::Folder> {
+        let at = CloneAt {
+            plane: plane.to_path_buf(),
+            ws: ws.to_owned(),
+            repo: repo.to_owned(),
+        };
+        lock(&self.inner)
+            .folders
+            .get(&at)
+            .map(|listed| {
+                listed
+                    .iter()
+                    .filter(|one| !one.gone && one.branch.as_deref() == Some(branch))
+                    .map(|one| one.folder.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Watch clone `at`, where it resolves to an account's repo.
     pub(crate) fn watch_clone(&self, at: CloneAt) {
         let mut inner = lock(&self.inner);

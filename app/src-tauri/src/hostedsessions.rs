@@ -2206,10 +2206,18 @@ pub struct HostLink {
     pools_in: Option<PathBuf>,
     /// The runner this link reached, as `<pool>/<runner>`, as its host said it (1.48, #3417).
     reached: Option<String>,
+    /// **How that runner stands, as its pool's connector reads it** (D2c of #9337): what a send
+    /// whose link ended under it asks first. None asks nothing, as a link of no pool's does.
+    stands: Option<RunnerStands>,
     /// The name the window keeps for the runner it reaches, `<pool>` or `<pool>/<runner>`
     /// ([`Connection::link_name`]), whose kinds each transfer's line names (#9338).
     named: Option<String>,
 }
+
+/// **How a pool's runner stands, as its connector reads it** (`docker inspect`'s `State`,
+/// [`purlis_core::dockerpool::stopped`]): `None` where it runs, or the connector cannot say.
+pub(crate) type RunnerStands =
+    Arc<dyn Fn() -> Option<purlis_core::dockerpool::Stopped> + Send + Sync>;
 
 /// A link nobody holds any more is closed: one that opened after nobody waited for it, among
 /// them.
@@ -2825,6 +2833,7 @@ impl HostLink {
             pool: relaying.map(str::to_owned),
             pools_in: None,
             reached,
+            stands: None,
             named: None,
         })
     }
@@ -2847,6 +2856,31 @@ impl HostLink {
     pub(crate) fn holding_bundles_to(mut self, most: u64) -> HostLink {
         self.most_bundle_bytes = most;
         self
+    }
+
+    /// **This link, asking `stands` how its runner stands where a send ends under it** (D2c of
+    /// #9337): the test world's connector now, the pool's once D2c asks it.
+    #[cfg(test)]
+    pub(crate) fn asking_the_connector(mut self, stands: RunnerStands) -> HostLink {
+        self.stands = Some(stands);
+        self
+    }
+
+    /// **How the runner this link reaches stands, as its connector reads it**: asked first where
+    /// a send did not land, before anything else is said of it.
+    /// Today the answer is only logged; D2c of #9337 ends the send on it.
+    fn asks_how_the_runner_stands(&self) {
+        let Some(stands) = &self.stands else {
+            return;
+        };
+        if let Some(stopped) = stands() {
+            tracing::info!(
+                "purlis: the runner {} stopped under a send: exit {:?}, out of memory: {}",
+                self.reached.as_deref().unwrap_or("of this link"),
+                stopped.exit_code,
+                stopped.oom_killed
+            );
+        }
     }
 
     /// **Whether this link ended**, or the window ended it ([`Self::end`]): no program's end is
@@ -3332,13 +3366,19 @@ impl HostLink {
         let (project, repo) = (project.to_owned(), repo.to_owned());
         let held = self.held_for_a_start(bundle)?;
         let given = held.given;
-        self.send_in_its_step(step, bundle, held, move |client, transfer| {
+        let sent = self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
                     .take_code_held(&project, &repo, transfer, refs, checkout, given)
                     .await
             })
-        })
+        });
+        // Any end but the person's Cancel: its link ended, its relay had no answer (a refusal,
+        // `not_answered`), or the runner refused it, any of which a runner that stopped makes.
+        if sent.as_ref().is_err_and(|not_sent| !not_sent.cancelled) {
+            self.asks_how_the_runner_stands();
+        }
+        sent
     }
 
     /// **One send, timed as `step`** (#3070): how much of it has gone on the start's step line as
@@ -5285,6 +5325,12 @@ impl HostedSessions {
         let (link, project) = self.link()?;
         self.sends_the_code(&link, &project)?;
         Ok((link, project))
+    }
+
+    /// [`Self::link`], for the tests that ask the runner over it (#9344).
+    #[cfg(test)]
+    pub(crate) fn link_in_a_test(&self) -> Result<(Arc<HostLink>, String), String> {
+        self.link()
     }
 
     /// [`Self::link_of_a_start`], for the tests of what a start sends (#4569).
