@@ -70,6 +70,14 @@ impl Reads for FillOverTheFake {
     ) -> Result<ItemPage, ForgeError> {
         gitlab(&self.0).list(caller, &key.path, since)
     }
+
+    fn milestones(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<purlis_core::forge::backend::Milestones, ForgeError> {
+        gitlab(&self.0).milestone_progress(caller, &key.path, true)
+    }
 }
 
 fn gitlab(over: &Arc<OverTheFake>) -> Box<dyn ForgeBackend> {

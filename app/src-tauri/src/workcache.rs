@@ -17,6 +17,12 @@
 //! - **The person's rights** (c9, c12): a repo's first round in each run also reads the repo
 //!   itself ([`purlis_core::forge::Repos::about`]), as the person, and keeps what they may do
 //!   there beside its items, for the Work view's controls (#738), and who can read it.
+//! - **Each milestone's own counts** (#9510): the repo's milestone list
+//!   ([`purlis_core::forge::WorkItems::milestone_progress`], open and closed, at most
+//!   [`MILESTONE_PAGES`] pages), kept beside its items, so a milestone's progress is the forge's
+//!   and not only that of the items the cache holds. It is read in a repo's first round of each
+//!   run, and again in the round after one whose page changed any item, since only then can its
+//!   counts have moved as purlis sees them; that round is paced for it.
 //! - **Rows left out are said**: a listing's rows that are no item purlis can key
 //!   ([`ItemPage::skipped`]) are counted in the cache, which `purlis doctor`'s `item cache` row
 //!   names, and logged.
@@ -34,7 +40,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use purlis_core::forge::backend::{About, ItemPage, LIST_PAGES, Since};
+use purlis_core::forge::backend::{
+    About, ItemPage, LIST_PAGES, MILESTONE_PAGES, Milestones, Since,
+};
 use purlis_core::forge::budget::Time;
 use purlis_core::forge::poll::WatchKey;
 use purlis_core::forge::{Caller, ForgeError, Kind, RepoRecord};
@@ -54,6 +62,8 @@ pub(crate) trait Reads: Send + Sync {
         caller: &Caller,
         since: Since<'_>,
     ) -> Result<ItemPage, ForgeError>;
+    /// Its milestones, open and closed, with their counts: `WorkItems::milestone_progress`.
+    fn milestones(&self, key: &WatchKey, caller: &Caller) -> Result<Milestones, ForgeError>;
 }
 
 /// **The item cache's fill**: one per app, heard by every merge watch.
@@ -68,6 +78,9 @@ pub(crate) struct Fill {
 struct State {
     /// The repos whose rights were read in this run.
     rights_read: BTreeSet<WatchKey>,
+    /// The repos whose milestone counts were read in this run, with no page changing an item
+    /// since (#9510).
+    milestones_read: BTreeSet<WatchKey>,
     /// The failure last logged for each repo and each of its reads, so one that repeats is
     /// logged once, and a read that succeeds clears only its own.
     told: BTreeMap<(WatchKey, Topic), String>,
@@ -81,6 +94,8 @@ enum Topic {
     Rights,
     /// The cache read, the listing and its keeping: the items.
     Items,
+    /// The milestone read and its keeping: their counts.
+    Milestones,
 }
 
 impl Fill {
@@ -114,8 +129,9 @@ impl Fill {
         })
     }
 
-    /// **One round of `key`'s repo**: its rights, once a run, and a page of its items from the
-    /// cursor the cache holds. Answers the most reads the repo's next round may make.
+    /// **One round of `key`'s repo**: its rights, once a run, its milestones' counts where they
+    /// are due, and a page of its items from the cursor the cache holds. Answers the most reads
+    /// the repo's next round may make.
     pub(crate) fn round(&self, key: &WatchKey) -> u32 {
         let Some(place) = place_of(key) else {
             return 0;
@@ -137,6 +153,9 @@ impl Fill {
         if !lock(&self.state).rights_read.contains(key) {
             self.read_rights(key, &caller, &place);
         }
+        if !lock(&self.state).milestones_read.contains(key) {
+            self.read_milestones(key, &caller, &place);
+        }
         let since = match held.cursor() {
             Some(cursor) => Since::Cursor(cursor),
             None => Since::First {
@@ -146,6 +165,10 @@ impl Fill {
         let next = match self.reads.list(key, &caller, since) {
             Ok(page) => {
                 self.took(key, &place, &page);
+                if !page.items.is_empty() {
+                    // Its milestones' counts may have moved: read them at the next round.
+                    lock(&self.state).milestones_read.remove(key);
+                }
                 if page.more { LIST_PAGES } else { 1 }
             }
             Err(why) => {
@@ -154,10 +177,40 @@ impl Fill {
                 1
             }
         };
-        let rights = u32::from(!lock(&self.state).rights_read.contains(key));
+        let state = lock(&self.state);
+        let rights = u32::from(!state.rights_read.contains(key));
+        let milestones = if state.milestones_read.contains(key) {
+            0
+        } else {
+            u32::try_from(MILESTONE_PAGES).unwrap_or(u32::MAX)
+        };
         u32::try_from(next)
             .unwrap_or(u32::MAX)
             .saturating_add(rights)
+            .saturating_add(milestones)
+    }
+
+    /// Reads the counts of `key`'s repo's milestones and keeps them beside its items.
+    fn read_milestones(&self, key: &WatchKey, caller: &Caller, place: &Place) {
+        match self.reads.milestones(key, caller) {
+            Ok(read) => match self.cache.set_milestones(place, &read) {
+                Ok(()) => {
+                    let mut state = lock(&self.state);
+                    state.milestones_read.insert(key.clone());
+                    state.told.remove(&(key.clone(), Topic::Milestones));
+                }
+                Err(why) => self.tell(
+                    key,
+                    Topic::Milestones,
+                    format!("its milestones' counts were not kept: {why}"),
+                ),
+            },
+            Err(why) => self.tell(
+                key,
+                Topic::Milestones,
+                format!("its milestones' counts were not read: {why}"),
+            ),
+        }
     }
 
     /// Reads the person's rights on `key`'s repo and keeps them beside its items.
@@ -266,6 +319,10 @@ impl Reads for OfTheForge {
         since: Since<'_>,
     ) -> Result<ItemPage, ForgeError> {
         Self::backend(key).list(caller, &key.path, since)
+    }
+
+    fn milestones(&self, key: &WatchKey, caller: &Caller) -> Result<Milestones, ForgeError> {
+        Self::backend(key).milestone_progress(caller, &key.path, true)
     }
 }
 

@@ -1100,6 +1100,131 @@ fn a_milestones_progress_counts_the_items_the_cap_left_out() {
     assert_eq!(milestone.due, None, "a milestone with no due day says none");
 }
 
+/// The counts the forge's milestone list said, as the fill keeps them.
+fn milestone_counts(listed: &[(&str, u64, u64)]) -> purlis_core::forge::backend::Milestones {
+    purlis_core::forge::backend::Milestones {
+        listed: listed
+            .iter()
+            .map(
+                |(title, open, closed)| purlis_core::forge::backend::MilestoneProgress {
+                    number: 1,
+                    title: (*title).to_owned(),
+                    description: String::new(),
+                    due_on: None,
+                    state: "open".to_owned(),
+                    open_issues: *open,
+                    closed_issues: *closed,
+                    url: String::new(),
+                    updated_at: String::new(),
+                },
+            )
+            .collect(),
+        cut: false,
+    }
+}
+
+/// #9510: **a milestone's progress is the forge's own count** where its repo's milestone list
+/// named it, those items purlis does not hold included, and the items purlis holds in a repo
+/// whose list did not: `1.0` is 2 open and 40 closed on `api`, and holds one closed item on
+/// `app`, so 41 of 43, though purlis holds 3 of its items. It names both repos it spans.
+#[test]
+fn a_milestones_progress_is_the_forges_own_count_and_it_names_the_repos_it_spans() {
+    let f = grouped_fixture();
+    f.cache
+        .set_milestones(&api(), &milestone_counts(&[("1.0", 2, 40), ("0.9", 1, 0)]))
+        .unwrap();
+    let model = model_of(&f);
+    let one = model
+        .groups
+        .milestone
+        .iter()
+        .find(|group| group.key == "milestone:1.0")
+        .unwrap();
+    assert_eq!(
+        (one.closed, one.total, one.held),
+        (41, 43, 3),
+        "the forge's counts on api, the items held on app"
+    );
+    assert_eq!(
+        one.repos,
+        [
+            "github:github.com/acme/api",
+            "gitlab:gitlab.example.com/team/app"
+        ],
+        "a title shared across repos names each"
+    );
+    let groups = &model.groups.milestone;
+    let none = groups.iter().find(|group| group.key == "none").unwrap();
+    assert!(none.repos.is_empty(), "no milestone spans no repo");
+    assert!(
+        model
+            .groups
+            .state
+            .iter()
+            .all(|group| group.repos.is_empty()),
+        "nor does a state"
+    );
+    let open = model.groups.state.iter().find(|g| g.key == "open").unwrap();
+    assert_eq!(
+        (open.total, open.held),
+        (5, 5),
+        "a state counts the items purlis holds"
+    );
+}
+
+/// #9510: **milestones with open items come first**: a finished milestone due before them (`0.8`,
+/// every item closed) no longer sits above the current one, but after every open one; and one the
+/// forge counts as finished goes with it, whatever purlis holds.
+#[test]
+fn milestones_with_open_items_come_before_the_finished_ones() {
+    let f = grouped_fixture();
+    f.cache
+        .upsert(
+            &api(),
+            &[
+                in_milestone(
+                    "github:github.com/acme/api#18",
+                    State::Closed,
+                    "2026-10-01T10:00:00Z",
+                    "0.8",
+                    Some(jiff::civil::date(2026, 10, 31)),
+                ),
+                in_milestone(
+                    "github:github.com/acme/api#19",
+                    State::Open,
+                    "2026-10-01T10:00:00Z",
+                    "0.7",
+                    Some(jiff::civil::date(2026, 9, 30)),
+                ),
+                in_milestone(
+                    "github:github.com/acme/api#20",
+                    State::Closed,
+                    "2026-10-01T10:00:00Z",
+                    "later",
+                    None,
+                ),
+            ],
+            None,
+        )
+        .unwrap();
+    // The forge says 0.7's one open item has since closed.
+    f.cache
+        .set_milestones(&api(), &milestone_counts(&[("0.7", 0, 1)]))
+        .unwrap();
+    let model = model_of(&f);
+    let order: Vec<&str> = model
+        .groups
+        .milestone
+        .iter()
+        .map(|group| group.title.as_str())
+        .collect();
+    assert_eq!(
+        order,
+        ["0.9", "1.0", "0.7", "0.8", "later", "No milestone"],
+        "open ones by due day, then finished ones by due day, then no milestone"
+    );
+}
+
 /// With no item cache on this machine there is nothing to group, but the board still has its two
 /// columns, so the view never draws a board with none.
 #[test]

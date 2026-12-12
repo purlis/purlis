@@ -5872,6 +5872,11 @@ nav.piece-files-head {
   max-inline-size: 32rem;
 }
 
+/* The repos a milestone shared by title spans (#9510). */
+.work-group-repos {
+  margin: 0;
+}
+
 /* The list, and beside it the opened item's detail pane (W12, #738). */
 .work-split {
   display: flex;

@@ -23870,12 +23870,21 @@ export type WorkGroup = {
 	 */
 	due: string | null,
 	/**
-	 *  How many of its items are closed, of the items purlis holds of it (not only those in
-	 *  `rows`).
+	 *  How many of its items are closed: for a milestone, as the forge counts them in each repo
+	 *  whose milestone list named it, and of the items purlis holds elsewhere; for a state, of
+	 *  the items purlis holds.
 	 */
 	closed: number,
-	/**  How many of the items purlis holds are in it, those past the model's cap included. */
+	/**  How many items are in it, counted as `closed` is. */
 	total: number,
+	/**  How many of the items purlis holds are in it, those past the model's cap included. */
+	held: number,
+	/**
+	 *  The repos a milestone's items purlis holds are in, as their keys begin
+	 *  (`github:github.com/acme/api`), in order: more than one where a title is shared across
+	 *  repos. Empty for a state, and for the items in no milestone.
+	 */
+	repos: string[],
 	/**  The keys of the model's rows in it, in the model's order. */
 	rows: string[],
 };
@@ -23885,8 +23894,9 @@ export type WorkGroups = {
 	/**  The board: Open, then Closed, both always there. */
 	state: WorkGroup[],
 	/**
-	 *  A group per milestone, the soonest due first and those with no due day after them, by
-	 *  title; then the items in no milestone, where there are any.
+	 *  A group per milestone: those with open items first, then the finished ones, each the
+	 *  soonest due first and those with no due day after them, by title; then the items in no
+	 *  milestone, where there are any.
 	 */
 	milestone: WorkGroup[],
 };
