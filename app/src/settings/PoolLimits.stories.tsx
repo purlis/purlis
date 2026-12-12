@@ -10,7 +10,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { PoolCodeFile, PoolLimitRow, PoolLimitsPage } from "../bindings";
+import type {
+  PoolCodeFile,
+  PoolCodeOrigin,
+  PoolCodeSettingRow,
+  PoolLimitRow,
+  PoolLimitsPage,
+} from "../bindings";
 import { askLimits } from "../pools";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { PoolLimits } from "./PoolLimits";
@@ -52,6 +58,7 @@ const LIMITS = (
         help: "What purlis sends to the runner.",
         applies: NEXT,
         code_file: null,
+        settings: [],
         limits: [row("codeSize", "Largest code sent to a runner", "MiB", 1024)].map(held),
       },
       {
@@ -59,6 +66,7 @@ const LIMITS = (
         help: "Profiles going to the runner and signing in there.",
         applies: NEXT,
         code_file: null,
+        settings: [],
         limits: [
           row("profileSize", "Most a profile may send: size", "MiB", 128),
           row("profileFiles", "Most a profile may send: files", "files", 8192),
@@ -69,6 +77,7 @@ const LIMITS = (
         help: "What the runner is made with.",
         applies: "Applies when this runner is next replaced.",
         code_file: null,
+        settings: [],
         limits: [row("memory", "Memory", "MiB", 4096)].map(held),
       },
       {
@@ -77,6 +86,7 @@ const LIMITS = (
         help: "A group whose limits apply at different times.",
         applies: null,
         code_file: null,
+        settings: [],
         limits: [
           row("soon", "One that applies soon", "s", 60, { applies: NEXT }),
           row("later", "One that applies later", "MiB", 512, {
@@ -99,10 +109,40 @@ const LIMITS = (
 interface CodeGroup {
   file: PoolCodeFile | null;
   refused?: string;
+  /** `codeTries` in the pool's entry is a value it does not take (#9346). */
+  triesUnread?: boolean;
+  /** Why a code setting's save is refused, where it is (#9346). */
+  refuseSet?: string;
 }
 
+/** `codeTries` as the core hands it (#9346): `set` holds what the person set of it. */
+const tries = (set: Readonly<Record<string, number>>, code: CodeGroup): PoolCodeSettingRow => {
+  const mine = set.codeTries;
+  const origin: PoolCodeOrigin =
+    code.file?.state === "unreadable"
+      ? "file_unreadable"
+      : code.triesUnread === true
+        ? "unread"
+        : mine === undefined
+          ? "default"
+          : "you";
+  return {
+    key: "codeTries",
+    plain: "Most tries of a code send",
+    help: "How many times purlis sends a chat's code to this pool's runner before it gives up, when the link drops during a send. Each try waits for the link to be back first. All the tries together, waits included, fit within Longest code send.",
+    value: String(origin === "you" ? mine : 3),
+    default_said: "3",
+    choices: Array.from({ length: 10 }, (_, at) => String(at + 1)),
+    origin,
+  };
+};
+
 /** `page` with its Code group as `code` says, where a story names one. */
-const withCode = (page: PoolLimitsPage, code: CodeGroup | undefined): PoolLimitsPage =>
+const withCode = (
+  page: PoolLimitsPage,
+  code: CodeGroup | undefined,
+  set: Readonly<Record<string, number>>,
+): PoolLimitsPage =>
   code === undefined
     ? page
     : {
@@ -113,6 +153,7 @@ const withCode = (page: PoolLimitsPage, code: CodeGroup | undefined): PoolLimits
             : {
                 ...group,
                 code_file: code.file,
+                settings: [tries(set, code)],
                 limits: [
                   ...group.limits,
                   row("codeSendTime", "Longest code send", "minutes", 10, {
@@ -140,11 +181,19 @@ function theCore(
       code.file = null;
       return null;
     }
+    if (cmd === "pool_code_set" && code !== undefined) {
+      const { typed } = (args ?? {}) as { typed: string | null };
+      if (code.refuseSet !== undefined) throw code.refuseSet;
+      code.triesUnread = false;
+      if (typed === null) Reflect.deleteProperty(set, "codeTries");
+      else set.codeTries = Number(typed);
+      return null;
+    }
     const asked = (args ?? {}) as { key: string; typed: string; value: number | null };
     if (cmd === "pool_limits") {
       if (unread === "never") return new Promise(() => undefined);
       if (unread !== undefined) throw unread;
-      const page = withCode(LIMITS(set, waiting), code);
+      const page = withCode(LIMITS(set, waiting), code, set);
       return refusedInFile === undefined && teamHighest === undefined
         ? page
         : {
@@ -464,8 +513,8 @@ export const CodeRefusedValue: Story = {
 };
 
 /**
- * **The file of code settings cannot be read, with Reset** (#9343): said in the Code group, and
- * Reset writes it anew, after which nothing is said.
+ * **The file of code settings cannot be read, with Reset** (#9343): said in the Code group, its
+ * settings out of reach, and Reset writes it anew, after which nothing is said.
  */
 export const CodeFileUnreadable: Story = {
   parameters: {
@@ -479,6 +528,11 @@ export const CodeFileUnreadable: Story = {
   play: async ({ canvas, userEvent }) => {
     const code = await openCode(canvas);
     await within(code).findByText(/purlis could not read pool-code.json/);
+    // The file's own Reset writes it anew, so no code setting can be picked until then (#9346).
+    await expect(theTries(code)).toBeDisabled();
+    await within(code).findByText(
+      "Default 3. The file of code settings could not be read, so purlis uses 3.",
+    );
     const reset = within(code).getByRole("button", { name: "Reset code settings" });
     reset.focus();
     await untilFocused(() => reset, "the file's Reset");
@@ -523,5 +577,130 @@ export const CodeFileNewer: Story = {
     expectFocusInSight();
     await userEvent.tab();
     expectFocusInSight();
+  },
+};
+
+/** The select's list has gone, given as long as WebKit takes to draw its next frame in a busy run,
+ *  so a picture taken after the story is of the row and not of a list still closing. */
+const listClosed = () =>
+  waitFor(() => expect(within(document.body).queryByRole("listbox")).toBeNull(), {
+    timeout: 3_000,
+  });
+
+/** The Code group's `codeTries` select (#9346): named by what it holds, then by its own name. */
+const theTries = (code: HTMLElement) =>
+  within(code).getByRole("button", { name: /Most tries of a code send$/ });
+
+/**
+ * **Most tries of a code send, on its default** (#9346): its select holds 3, it says what it does,
+ * and its Reset is off; Tab lands on it with its ring in sight.
+ */
+export const CodeTriesDefault: Story = {
+  parameters: { code: { file: null } },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    const select = theTries(code);
+    await expect(select).toHaveTextContent("3");
+    await expect(select).toHaveAccessibleDescription(/Longest code send/);
+    await expect(
+      within(code).getByRole("button", {
+        name: "Reset to 3: Most tries of a code send on pool builds",
+      }),
+    ).toBeDisabled();
+    await expect(within(code).queryByText("You set this")).toBeNull();
+    select.focus();
+    await untilFocused(() => select, "the tries' select");
+    expectFocusInSight();
+    await userEvent.tab();
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **Most tries of a code send, picked from the keyboard** (#9346): the list opens on its filter,
+ * 5 is picked and saved, marked as the person's, and its Reset returns it to 3.
+ */
+export const CodeTriesPicked: Story = {
+  parameters: { code: { file: null } },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    theTries(code).focus();
+    await untilFocused(() => theTries(code), "the tries' select");
+    await userEvent.keyboard("{Enter}");
+    const filter = await within(document.body).findByRole("textbox", { name: "Filter" });
+    await untilFocused(() => filter, "the list's filter takes the keyboard");
+    await userEvent.keyboard("5");
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await listClosed();
+    await waitFor(() => expect(theTries(code)).toHaveTextContent("5"));
+    await within(code).findByText("You set this");
+    const reset = within(code).getByRole("button", {
+      name: "Reset to 3: Most tries of a code send on pool builds",
+    });
+    await waitFor(() => expect(reset).toBeEnabled());
+    reset.focus();
+    await untilFocused(() => reset, "its Reset");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(theTries(code)).toHaveTextContent("3"));
+    await expect(within(code).queryByText("You set this")).toBeNull();
+  },
+};
+
+/** **Most tries of a code send, set** (#9346): it holds the person's value, marked, Reset on. */
+export const CodeTriesSet: Story = {
+  parameters: { code: { file: null }, set: { codeTries: 7 } },
+  play: async ({ canvas }) => {
+    const code = await openCode(canvas);
+    await expect(theTries(code)).toHaveTextContent("7");
+    await expect(theTries(code)).toHaveAccessibleDescription(/set by you/);
+    await within(code).findByText("You set this");
+    await expect(
+      within(code).getByRole("button", {
+        name: "Reset to 3: Most tries of a code send on pool builds",
+      }),
+    ).toBeEnabled();
+  },
+};
+
+/**
+ * **Most tries of a code send, a value that could not be read** (#9346): it acts on its safe
+ * value, 3, says so, and Reset is on to forget what the file holds.
+ */
+export const CodeTriesCouldNotBeRead: Story = {
+  parameters: { code: { file: null, triesUnread: true } },
+  play: async ({ canvas }) => {
+    const code = await openCode(canvas);
+    await expect(theTries(code)).toHaveTextContent("3");
+    await expect(theTries(code)).toHaveAccessibleDescription(
+      /Its value could not be read, so purlis uses 3\./,
+    );
+    await within(code).findByText("Default 3. Its value could not be read, so purlis uses 3.");
+    await expect(
+      within(code).getByRole("button", {
+        name: "Reset to 3: Most tries of a code send on pool builds",
+      }),
+    ).toBeEnabled();
+  },
+};
+
+/** **A save of Most tries of a code send refused** (#9346): why, in the core's words, under it. */
+export const CodeTriesSaveRefused: Story = {
+  parameters: {
+    code: {
+      file: null,
+      refuseSet:
+        "purlis could not read pool-code.json: it is not as purlis writes it, so nothing was changed.",
+    },
+  },
+  play: async ({ canvas, userEvent }) => {
+    const code = await openCode(canvas);
+    theTries(code).focus();
+    await untilFocused(() => theTries(code), "the tries' select");
+    await userEvent.keyboard("{Enter}");
+    await within(document.body).findByRole("textbox", { name: "Filter" });
+    await userEvent.keyboard("8{ArrowDown}{Enter}");
+    await listClosed();
+    await within(code).findByText(/so nothing was changed/);
+    await expect(theTries(code)).toHaveTextContent("3");
   },
 };
