@@ -13,8 +13,10 @@ import { ProgressBar } from "./ui/meter/Meter";
 import { Pending } from "./ui/pending/Pending";
 import { Segment, SegmentedControl } from "./ui/choice/Radio";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
+import { useOnShownAgain } from "./projectShown";
 import { useWhileShown } from "./whileShown";
 import { useWindowFocused } from "./windowFocused";
+import { workOpened } from "./workStart";
 import {
   cappedSaid,
   chatSaid,
@@ -125,6 +127,10 @@ export function WorkView({
   const [itemAgain, setItemAgain] = useState(0);
   const focused = useWindowFocused();
   useWhileShown(WORK_READ_AGAIN_MS, () => setAgain((was) => was + 1));
+  // The outcome bar's timer (W8): from this tab drawn, or its project back in front, to a chat
+  // started on an item.
+  useEffect(() => workOpened(plane, workspace), [plane, workspace]);
+  useOnShownAgain(() => workOpened(plane, workspace));
   // **One ask at a time**: returning to the window says so three ways at once (shown again, the
   // focus, the watcher's sweep), and each ask starts git three times per clone. A reason to ask
   // that comes while one is in flight is answered by it; the minute's ask catches anything later.

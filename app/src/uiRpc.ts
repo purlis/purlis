@@ -17937,7 +17937,12 @@ export type SlowMoment =
  *  How long the core's answers to each command took from `since` to `at` (#7893). The core
  *  writes it; the window only reads it back.
  */
-{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] };
+{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] } | 
+/**
+ *  A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
+ *  view's outcome bar (W8, #737). The core adds this build's release as it writes it.
+ */
+{ kind: "work_start"; ms: number; at: number | null };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
