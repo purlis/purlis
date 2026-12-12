@@ -14,6 +14,7 @@ const told = (...sign_in: ChatNoticed["sign_in"]): ChatNoticed => ({
   left_work: null,
   mode: null,
   sign_in,
+  unlocked: [],
 });
 
 describe("a forge sign-in a chat needs", () => {

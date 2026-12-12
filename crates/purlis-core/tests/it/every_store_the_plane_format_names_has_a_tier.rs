@@ -749,4 +749,9 @@ fn the_lock_stores_have_the_tiers_the_lock_issue_gives_them() {
         ["Machine", "device-bound"],
         "an acceptance is the person's decision, not derived, so not rebuildable"
     );
+    assert_eq!(
+        tier_of(purlis_core::forge::lock::warned::DIR),
+        ["Machine", "device-bound", "rebuildable"],
+        "losing a day warned costs one more warning, nothing else"
+    );
 }

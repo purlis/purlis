@@ -121,6 +121,7 @@ import { ChatShownState } from "./ChatRows";
 import { ChatPersonaState } from "./ChatPersonaState";
 import { BlockedMarker } from "./BlockedMarker";
 import { SandboxMark } from "./SandboxMark";
+import { LockOpenMark } from "./LockOpenNotice";
 import { PolicyMark } from "./PolicyMark";
 import { useHeldPolicy } from "./projectPolicy";
 import { PaneFoot, PaneFootEnd, PaneFootSeparator, PaneFootStart } from "./ui/pane-foot/PaneFoot";
@@ -585,6 +586,9 @@ export function PaneFrame({
               {/* **The project's policy** (Q308a, instruction 45): its template and the families
               it sets apart, said whole on its title; a narrow pane drops it first. */}
               {line.has("policy") && <PolicyMark plane={plane} />}
+              {/* **A repo of its route not fully locked** (G12b): said for as long as the chat is
+              open, beside the policy it is held to; a narrow pane drops it with the policy. */}
+              {head && line.has("policy") && <LockOpenMark session={session} />}
               {/* **harness · workspace on a pane with no foot** (spec #5191): a shell's and a
               one-job program's keep their heads. */}
               {line.has("where") && saysWhere(head, harness) && (
