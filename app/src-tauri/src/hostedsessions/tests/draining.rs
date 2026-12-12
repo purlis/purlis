@@ -338,6 +338,7 @@ impl<H: session::Host> session::Host for RefusesItsPrograms<H> {
             return Err(session::Refusal {
                 code: code.into(),
                 why: "this runner does not say".into(),
+                data: None,
             });
         }
         self.inner.call(command, peer).await

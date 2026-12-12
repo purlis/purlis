@@ -56,6 +56,7 @@ impl Host for Logged {
                     .map_err(|e| Refusal {
                         code: "failed".into(),
                         why: e.to_string(),
+                        data: None,
                     })?;
                 feed.push(Bytes::from_static(b"ls\r\n")).unwrap();
                 self.feeds.lock().unwrap().push(feed);
@@ -70,6 +71,7 @@ impl Host for Logged {
             _ => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
                 why: "no such chat".into(),
+                data: None,
             }),
         }
     }

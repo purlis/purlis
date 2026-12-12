@@ -712,9 +712,30 @@ use crate::view::{Limits, Views};
 /// [`StartProgram::probe_clone`] names. It is judged by its exit code alone ([`crate::probe`]),
 /// and what the runner held for its route ends with it. A host before 1.108 cannot read the
 /// kind, so a window sends a Probe only to a host of [`crate::probe::PROBES_FORGE`] or later.
+///
+/// 1.109 has a refusal carry its numbers and ids as data ([`Refusal::data`], #9345, D1 of
+/// #9337), and splits [`NOT_STARTED`] where a program can tell its causes apart: a runner's host
+/// refuses a send of code [`NO_ROOM`], [`CAME_SHORT`], [`OUT_OF_TIME`] or [`MISSING_BASE`], and a
+/// relaying host refuses a command for a link that is down and being linked again
+/// [`NOT_LINKED`], and for one that stopped [`LINK_STOPPED`], naming why in its data
+/// ([`RefusalReason`]). A host says each only to a link of 1.109 or later
+/// ([`KNOWS_TYPED_REFUSALS`], [`Refusal::said_to`]), and [`NOT_STARTED`] with no data to an
+/// older one, as before: a window before 1.109 is never told a code it would read as "may have
+/// started", and a relay before 1.109 still says [`NOT_STARTED`], which a window takes at its
+/// word, as before. A field a host before 1.109 does not know it drops, as any. `heads_held`
+/// also answers what the runner can do ([`Answer::Code`]'s `abilities`), so the window learns
+/// it from the answer it already asks for.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 108,
+    minor: 109,
+};
+
+/// The version that first says the typed refusals of 1.109 ([`NO_ROOM`], [`CAME_SHORT`],
+/// [`OUT_OF_TIME`], [`MISSING_BASE`], [`NOT_LINKED`], [`LINK_STOPPED`]) and a refusal's data
+/// (#9345): a link before is told [`NOT_STARTED`] in their place, with no data.
+pub const KNOWS_TYPED_REFUSALS: Version = Version {
+    major: 1,
+    minor: 109,
 };
 
 /// The version whose host reads a start's forge route ([`StartProgram::forge`], #8734): a host
@@ -1175,6 +1196,49 @@ pub const PROFILE_CHANGED: &str = "profile_changed";
 /// it handed on, whatever the command; the other host's own refusal is passed on as it said it.
 pub const NOT_ANSWERED: &str = "not_answered";
 
+/// A runner's host has no room for a send of code (1.109, #9345): what it would keep of it is
+/// more than its disk has free. Its data says how many bytes the send needs and how many are
+/// free ([`RefusalData::needs`], [`RefusalData::free`]), where it could measure them. Nothing was
+/// taken, and sending it again finds no more room.
+pub const NO_ROOM: &str = "no_room";
+
+/// A send of code ended short of the length its client named (1.109, #9345,
+/// [`CodeHeld::bytes`]): its stream ended first, as one the window gave up on does. Nothing was
+/// taken.
+pub const CAME_SHORT: &str = "came_short";
+
+/// A transfer of code ran past the time it was held to (1.109, #9345, [`CodeHeld::within_secs`]),
+/// and was given up. Nothing was taken.
+pub const OUT_OF_TIME: &str = "out_of_time";
+
+/// A based send of code names a base the runner does not hold (1.109, #9345): a commit its
+/// bundle needs is not there, or one is and the objects under it are not
+/// ([`RefusalData::reason`], [`RefusalReason::Prerequisite`] or [`RefusalReason::Objects`]), told by
+/// the commits it names ([`RefusalData::oids`]). The one refusal a send made again whole mends.
+pub const MISSING_BASE: &str = "missing_base";
+
+/// A relaying host's link to the other host is down, and it is linking again (1.109, #9345):
+/// nothing was sent on. A link that stopped is [`LINK_STOPPED`].
+pub const NOT_LINKED: &str = "not_linked";
+
+/// A relaying host's link to the other host stopped, and is not linked again on its own (1.109,
+/// #9345): nothing was sent on. Its data names why ([`RefusalData::reason`]): the runner is
+/// gone, its machine presented another host key, or its machine refused
+/// ([`RefusalReason::Gone`], [`RefusalReason::HostKeyChanged`], [`RefusalReason::Refused`]). A key
+/// that changed keeps its own [`KEY_CHANGED`].
+pub const LINK_STOPPED: &str = "link_stopped";
+
+/// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
+/// told [`NOT_STARTED`] in their place.
+pub const TYPED_REFUSALS: &[&str] = &[
+    NO_ROOM,
+    CAME_SHORT,
+    OUT_OF_TIME,
+    MISSING_BASE,
+    NOT_LINKED,
+    LINK_STOPPED,
+];
+
 /// Every refusal code this version says. A later minor may add one; a client treats one it
 /// does not know as a refusal and shows its `why`.
 pub const REFUSALS: &[&str] = &[
@@ -1199,6 +1263,12 @@ pub const REFUSALS: &[&str] = &[
     PROGRAMS_NOT_KNOWN,
     PROFILE_CHANGED,
     NOT_ANSWERED,
+    NO_ROOM,
+    CAME_SHORT,
+    OUT_OF_TIME,
+    MISSING_BASE,
+    NOT_LINKED,
+    LINK_STOPPED,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -3036,7 +3106,13 @@ pub enum Answer {
     TakenBack { confinements: Vec<String> },
     /// The refs a transfer of code left (1.34): [`Command::TakeCode`] and
     /// [`Command::GiveCode`]; and those a repository holds (1.100): [`Command::HeadsHeld`].
-    Code { heads: Vec<CodeRef> },
+    Code {
+        heads: Vec<CodeRef>,
+        /// What the host can do with code (1.109, #9345): answered to `heads_held` alone, and
+        /// only to a link of [`KNOWS_TYPED_REFUSALS`] or later ([`Answer::said_to`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        abilities: Vec<Ability>,
+    },
     /// Where a conversation is kept, as its harness's declaration says it (1.44):
     /// [`Command::GiveConversation`].
     Conversation { file: String },
@@ -3376,6 +3452,123 @@ pub struct Attached {
 pub struct Refusal {
     pub code: String,
     pub why: String,
+    /// **Its numbers and ids, for a program** (1.109, #9345): what its sentence says of them,
+    /// read by code and never from the sentence. Absent where it has none. A window before 1.109
+    /// ignores it and shows `why`; a relay before 1.109 drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<RefusalData>>,
+}
+
+impl Answer {
+    /// **This answer, as a link of `version` is told it** (1.109, #9345): a link before
+    /// [`KNOWS_TYPED_REFUSALS`] is told no ability, whoever said them, so a relay of this build
+    /// tells an older window what a relay before 1.109 would have, which drops the field.
+    #[must_use]
+    pub fn said_to(self, version: Version) -> Answer {
+        match self {
+            Answer::Code { heads, .. } if version < KNOWS_TYPED_REFUSALS => Answer::Code {
+                heads,
+                abilities: Vec::new(),
+            },
+            answer => answer,
+        }
+    }
+}
+
+impl Refusal {
+    /// **This refusal, as a link of `version` is told it** (1.109, #9345): a code of
+    /// [`TYPED_REFUSALS`] is [`NOT_STARTED`] to a link before [`KNOWS_TYPED_REFUSALS`], as it
+    /// was before, and its data goes. Its sentence stays.
+    #[must_use]
+    pub fn said_to(self, version: Version) -> Refusal {
+        if version >= KNOWS_TYPED_REFUSALS {
+            return self;
+        }
+        let code = if TYPED_REFUSALS.contains(&self.code.as_str()) {
+            NOT_STARTED.to_owned()
+        } else {
+            self.code
+        };
+        Refusal {
+            code,
+            why: self.why,
+            data: None,
+        }
+    }
+
+    /// Its data, or none.
+    pub fn data(&self) -> RefusalData {
+        self.data.as_deref().cloned().unwrap_or_default()
+    }
+}
+
+/// **A refusal's numbers and ids** (1.109, #9345, [`Refusal::data`]): each one its code names,
+/// the rest absent. A later minor may add some, which an older reader ignores.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusalData {
+    /// How many bytes it needs ([`NO_ROOM`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<u64>,
+    /// How many bytes are free ([`NO_ROOM`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<u64>,
+    /// Why, as a word ([`MISSING_BASE`], [`LINK_STOPPED`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<RefusalReason>,
+    /// The commits it is about ([`MISSING_BASE`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oids: Vec<String>,
+}
+
+impl RefusalData {
+    /// This data in a refusal: none where it holds nothing.
+    pub fn held(self) -> Option<Box<RefusalData>> {
+        (self != RefusalData::default()).then(|| Box::new(self))
+    }
+}
+
+/// **Why a refusal of 1.109 was said, as a word** ([`RefusalData::reason`], #9345).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalReason {
+    /// [`LINK_STOPPED`]: the runner is gone for good, removed outside purlis.
+    Gone,
+    /// [`LINK_STOPPED`]: the runner's machine presented another host key, CA or engine than the
+    /// one trusted.
+    HostKeyChanged,
+    /// [`LINK_STOPPED`]: the runner's machine answers and refuses.
+    Refused,
+    /// [`MISSING_BASE`]: a commit the bundle needs is not held.
+    Prerequisite,
+    /// [`MISSING_BASE`]: the commits the bundle needs are held, the objects under them are not.
+    Objects,
+    /// A word of a later minor this one does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// **What a runner's host can do with code**, as `heads_held` answers it (1.109, #9345,
+/// [`Answer::Code`]): the window learns it from the answer it already asks for. A link before
+/// 1.109 is told none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ability {
+    /// It refuses a send of code with the typed refusals of 1.109 ([`KNOWS_TYPED_REFUSALS`]).
+    TypedRefusals,
+    /// An ability of a later minor this one does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What this build's host can do with code ([`Ability`]), as its `heads_held` answers it.
+pub const ABILITIES: &[Ability] = &[Ability::TypedRefusals];
+
+/// **What a host holds of a repository, and what it can do** (`heads_held`, 1.100 and 1.109):
+/// [`Client::heads_held`]'s answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeadsHeld {
+    pub heads: Vec<CodeRef>,
+    pub abilities: Vec<Ability>,
 }
 
 /// What the host pushes to a client that subscribed.
@@ -4075,6 +4268,7 @@ pub trait Host: Send + Sync + 'static {
             Err(Refusal {
                 code: UNKNOWN_COMMAND.into(),
                 why: "this host keeps no events".into(),
+                data: None,
             })
         }
     }
@@ -4166,12 +4360,14 @@ async fn answer<H: Host>(
             Next::Finished(Finished::Answered(frame)) => Some(frame),
             Next::Finished(Finished::Subscribed(id, Ok(receiver))) => {
                 events = Some(receiver);
-                Some(reply(id, Ok(Answer::Subscribed)))
+                Some(reply(id, Ok(Answer::Subscribed), peer.version()))
             }
-            Next::Finished(Finished::Subscribed(id, Err(refusal))) => Some(reply(id, Err(refusal))),
+            Next::Finished(Finished::Subscribed(id, Err(refusal))) => {
+                Some(reply(id, Err(refusal), peer.version()))
+            }
             Next::Finished(Finished::Unsubscribed(id)) => {
                 events = None;
-                Some(reply(id, Ok(Answer::Done)))
+                Some(reply(id, Ok(Answer::Done), peer.version()))
             }
             Next::Frame(None) => return Ok(()),
             Next::Frame(Some(frame)) => {
@@ -4219,7 +4415,7 @@ async fn answer<H: Host>(
 /// Carry out one call: the grants' check first ([`refused`]), then the host.
 async fn carry_out<H: Host>(id: u64, command: Command, host: &H, peer: &Peer) -> Finished {
     if let Some(refusal) = refused(&command, peer, host).await {
-        return Finished::Answered(reply(id, Err(refusal)));
+        return Finished::Answered(reply(id, Err(refusal), peer.version()));
     }
     match command {
         // The link holds the subscription, so its loop takes these two up when they finish.
@@ -4240,7 +4436,7 @@ async fn carry_out<H: Host>(id: u64, command: Command, host: &H, peer: &Peer) ->
                 Answer::ProgramStarted { program, .. } => Answer::Started { chat: program },
                 other => other,
             });
-            Finished::Answered(reply(id, answer))
+            Finished::Answered(reply(id, answer, peer.version()))
         }
         Command::Attach { chat } => {
             let attach = Command::AttachView {
@@ -4257,25 +4453,27 @@ async fn carry_out<H: Host>(id: u64, command: Command, host: &H, peer: &Peer) ->
                 }),
                 other => other,
             });
-            Finished::Answered(reply(id, answer))
+            Finished::Answered(reply(id, answer, peer.version()))
         }
         Command::Detach { chat, view } => {
             let detach = Command::DetachView {
                 program: chat,
                 view,
             };
-            Finished::Answered(reply(id, host.call(detach, peer).await))
+            Finished::Answered(reply(id, host.call(detach, peer).await, peer.version()))
         }
-        command => Finished::Answered(reply(id, host.call(command, peer).await)),
+        command => Finished::Answered(reply(id, host.call(command, peer).await, peer.version())),
     }
 }
 
-fn reply(re: u64, answer: Result<Answer, Refusal>) -> Frame {
+/// The frame that answers call `re` on a link of `to`: an answer and a refusal as that link is
+/// told them ([`Answer::said_to`], [`Refusal::said_to`], #9345).
+fn reply(re: u64, answer: Result<Answer, Refusal>, to: Version) -> Frame {
     Frame::Reply(Reply {
         re,
         outcome: match answer {
-            Ok(answer) => Outcome::Ok(answer),
-            Err(refusal) => Outcome::Refused(refusal),
+            Ok(answer) => Outcome::Ok(answer.said_to(to)),
+            Err(refusal) => Outcome::Refused(refusal.said_to(to)),
         },
     })
 }
@@ -4515,12 +4713,14 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "re-arming the kill switch is done in purlis's window only; a `{scope}` link may \
                  stop every agent, never re-arm"
             ),
+            data: None,
         });
     }
     if !scope.may(command.power()) {
         return Some(Refusal {
             code: NOT_ALLOWED.into(),
             why: format!("a `{scope}` link may not `{word}`"),
+            data: None,
         });
     }
     let a_browser = match command {
@@ -4536,6 +4736,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "a kept login is opened and kept from purlis's window on its own device only, \
                  and this link is `{scope}`"
             ),
+            data: None,
         });
     }
     // A note kept for the window is the window's alone, as taking programs back is (1.39).
@@ -4548,6 +4749,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
             why: format!(
                 "a program's note is kept for purlis's window only, and this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if matches!(
@@ -4564,6 +4766,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "DevTools are opened and watched from purlis's window on its own device only, and \
                  this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if a_browser && !scope.may(Power::Browser) {
@@ -4573,6 +4776,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "a browser is started and watched from purlis's window only, and this link is \
                  `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4585,6 +4789,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "a start the window composed is taken from purlis's window, or its host's relay, \
                  only, and this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4600,6 +4805,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "a chat's harness on this host is started by its names, composed here with this \
                  machine's own sandbox, and never from a launch a `{scope}` link hands it"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4612,6 +4818,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "a chat's confinement is named to purlis's window, or its host's relay, only, and \
                  this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4624,6 +4831,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "what the person allowed of a persona's tools is named by purlis's window, or \
                  its host's relay, only, and this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4636,6 +4844,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "the settings a chat's profile was last kept with are named by purlis's window, \
                  or its host's relay, only, and this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4648,6 +4857,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "whether the plane's skills reach a chat is named by purlis's window, or its \
                  host's relay, only, and this link is `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::StartProgram(start) = command
@@ -4660,6 +4870,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "a chat is started without the sandbox only from purlis's window, and this link \
                  is `{scope}`"
             ),
+            data: None,
         });
     }
     if let Command::Answer { chat, ask, .. } = command
@@ -4672,6 +4883,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
                 "this ask elicits a secret, which is answered in purlis's window only, and \
                  this link is `{scope}`"
             ),
+            data: None,
         });
     }
     None
@@ -4711,14 +4923,17 @@ fn unreadable_call(frame: &[u8]) -> Option<Frame> {
         Some(word) if COMMANDS.contains(&word) => Refusal {
             code: MALFORMED.into(),
             why: format!("a `{word}` command this host cannot read"),
+            data: None,
         },
         Some(word) => Refusal {
             code: UNKNOWN_COMMAND.into(),
             why: format!("this host does not know the command `{word}`"),
+            data: None,
         },
         None => Refusal {
             code: MALFORMED.into(),
             why: "a call that names no command".into(),
+            data: None,
         },
     };
     Some(Frame::Reply(Reply {
@@ -5389,7 +5604,8 @@ impl Client {
 
     /// **The branches and snapshots the host holds of `repo` in `project`** (1.100, #7866): none
     /// where it holds no such repository yet.
-    pub async fn heads_held(&self, project: &str, repo: &str) -> Result<Vec<CodeRef>, CallError> {
+    /// And what it can do with code (1.109, #9345).
+    pub async fn heads_held(&self, project: &str, repo: &str) -> Result<HeadsHeld, CallError> {
         match self
             .call(Command::HeadsHeld {
                 project: project.to_owned(),
@@ -5397,7 +5613,7 @@ impl Client {
             })
             .await?
         {
-            Answer::Code { heads } => Ok(heads),
+            Answer::Code { heads, abilities } => Ok(HeadsHeld { heads, abilities }),
             other => Err(unexpected(&other)),
         }
     }
@@ -5524,7 +5740,7 @@ impl Client {
 
     async fn code(&self, command: Command) -> Result<Vec<CodeRef>, CallError> {
         match self.call(command).await? {
-            Answer::Code { heads } => Ok(heads),
+            Answer::Code { heads, .. } => Ok(heads),
             other => Err(unexpected(&other)),
         }
     }

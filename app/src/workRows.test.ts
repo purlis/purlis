@@ -13,6 +13,7 @@ import {
   chatShows,
   chatStatesSaid,
   emptySaid,
+  groupNoneSaid,
   keySaid,
   milestoneSaid,
   repoSaid,
@@ -28,6 +29,7 @@ import {
   MAY_NOTHING,
   MAY_TRIAGE,
   NO_WORK,
+  PAST_CAP_MILESTONE_WORK,
   PICKER_DETAIL,
   SOME_WORK,
   UNREAD_WORK,
@@ -189,5 +191,68 @@ describe("the detail pane's change (W12, #738)", () => {
   it("offers the pane's controls only where some right allows one", () => {
     expect(editable(MAY_NOTHING)).toBe(false);
     expect(editable(MAY_TRIAGE)).toBe(true);
+  });
+});
+
+describe("a group with no row (W7, #737)", () => {
+  const milestone = (key: string) => {
+    const group = PAST_CAP_MILESTONE_WORK.groups.milestone.find((each) => each.key === key);
+    if (group === undefined) throw new Error(`no group ${key}`);
+    return group;
+  };
+
+  it("says none of its items is shown, not that it has none, where the cap left them all out", () => {
+    const past = milestone("milestone:0.9");
+    expect(past.rows).toEqual([]);
+    expect(past.total).toBe(12);
+    expect(groupNoneSaid(past)).toBe("None of its items is among the latest 200 shown");
+  });
+
+  it("says it has no item where it holds none", () => {
+    const empty = { ...milestone("milestone:0.9"), closed: 0, total: 0 };
+    expect(groupNoneSaid(empty)).toBe("No items in 0.9");
+  });
+});
+
+describe("A linked chat's live state on GitLab, in GitLab's words (W17a, #740)", () => {
+  it("says a chat on GitLab is running", () => {
+    expect(chatStatesSaid(workChat(1, { running: true }), "gitlab")).toEqual([
+      { state: "running", said: "Running" },
+    ]);
+  });
+
+  it("says a chat on GitLab needs you", () => {
+    expect(chatStatesSaid(workChat(1, { needs_you: true }), "gitlab")).toEqual([
+      { state: "needs-you", said: "Needs you" },
+    ]);
+  });
+
+  it("names its merge request by its iid, never a pull request", () => {
+    expect(chatStatesSaid(workChat(1, { request: 11 }), "gitlab")).toEqual([
+      { state: "request", said: "MR !11 open" },
+    ]);
+  });
+
+  it("says its pipeline failed, never that CI is failing", () => {
+    expect(chatStatesSaid(workChat(1, { request: 11, ci_red: true }), "gitlab")).toEqual([
+      { state: "request", said: "MR !11 open" },
+      { state: "ci-red", said: "Pipeline failed" },
+    ]);
+  });
+
+  it("says a failed pipeline on a branch with no merge request open", () => {
+    expect(chatStatesSaid(workChat(1, { ci_red: true }), "gitlab")).toEqual([
+      { state: "ci-red", said: "Pipeline failed" },
+    ]);
+  });
+
+  it("says every state, needs you first", () => {
+    const all = workChat(1, { running: true, needs_you: true, request: 11, ci_red: true });
+    expect(chatStatesSaid(all, "gitlab").map(({ said }) => said)).toEqual([
+      "Needs you",
+      "Running",
+      "MR !11 open",
+      "Pipeline failed",
+    ]);
   });
 });

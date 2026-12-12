@@ -697,6 +697,7 @@ impl session::Host for SaysItWasNotAsked {
             return Err(session::Refusal {
                 code: session::PROGRAMS_NOT_KNOWN.into(),
                 why: "not asked".into(),
+                data: None,
             });
         }
         self.0.call(command, peer).await

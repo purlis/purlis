@@ -9,8 +9,8 @@
 //! - Merge requests: create, read, list, update, `merge`, `pipelines`, `approvals` (with
 //!   `approve`, `unapprove` and `approval_state`) and `notes`, each numbered by an `iid` of the
 //!   project's own, apart from the pipelines' `iid`s.
-//! - Issues: create, read, list (by `state`, `labels`, `milestone` and `search`, newest first or
-//!   as `order_by` and `sort` ask), update (title, description, labels, `add_labels`,
+//! - Issues: create, read, list (by `state`, `labels`, `milestone`, `search` and `updated_after`,
+//!   newest first or as `order_by` and `sort` ask), update (title, description, labels, `add_labels`,
 //!   `remove_labels`, `milestone_id`, `assignee_ids` and `state_event` `close` or `reopen`) and
 //!   `notes`, numbered by an `iid` of their own. An issue's write that names a label the project
 //!   lacks makes it, as GitLab does. **Close on merge:** a merge into `main` (the default branch)
@@ -1116,6 +1116,14 @@ impl FakeForge {
         let p = &req.params;
         let state = p.one_of("state", &["opened", "closed", "all"]);
         let filter = IssueFilter::read(p);
+        // A time the fake cannot read is refused, so the answer is the unknown-path rule's.
+        let after = p.str("updated_after").and_then(|text| {
+            let read = UpdatedAfter::read(&text);
+            if read.is_none() {
+                p.refused.borrow_mut().push(format!("updated_after={text}"));
+            }
+            read
+        });
         let by_update = p
             .one_of("order_by", &["created_at", "updated_at"])
             .is_some_and(|o| o == "updated_at");
@@ -1133,6 +1141,7 @@ impl FakeForge {
                     .as_deref()
                     .is_none_or(|s| s == "all" || s == i.state())
                     && filter.takes(project, i)
+                    && after.as_ref().is_none_or(|after| after.takes(i.updated_at))
             })
             .collect();
         if by_update {
@@ -1924,6 +1933,47 @@ fn notes_in_order(req: &Req, mut notes: Vec<Value>) -> Reply {
 }
 
 /// The filters an issue listing and `issues_statistics` share.
+/// An issue list's `updated_after`: the issues changed on or after it. The fake reads the UTC
+/// shape the item fill sends (`2026-01-01T00:00:00Z`), with or without a fraction of a second
+/// (GitLab writes its own times to the millisecond), and a time in any other shape is not
+/// modelled. The fake's clock moves by whole seconds, so a change at a second is before any
+/// fraction past it.
+struct UpdatedAfter {
+    /// The second, as [`crate::github::model::stamp`] writes one, but its `Z`
+    /// (`…T00:00:01`).
+    second: String,
+    /// Some fraction of a second past it.
+    past: bool,
+}
+
+impl UpdatedAfter {
+    fn read(text: &str) -> Option<Self> {
+        let (second, rest) = (text.get(..19)?, text.get(19..)?);
+        let past = match rest.strip_prefix('.') {
+            None if rest == "Z" => false,
+            None => return None,
+            Some(fraction) => {
+                let digits = fraction.strip_suffix('Z')?;
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                digits.bytes().any(|b| b != b'0')
+            }
+        };
+        crate::github::iso_time(&format!("{second}Z"))?;
+        Some(Self {
+            second: second.to_owned(),
+            past,
+        })
+    }
+
+    fn takes(&self, updated: Duration) -> bool {
+        let at = crate::github::model::stamp(updated);
+        let at = at.trim_end_matches('Z');
+        at > self.second.as_str() || (at == self.second && !self.past)
+    }
+}
+
 struct IssueFilter {
     /// Every label named, or `None` (no label) or `Any` (some label).
     labels: Option<Vec<String>>,

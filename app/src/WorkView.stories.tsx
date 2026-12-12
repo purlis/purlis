@@ -9,6 +9,11 @@
  *
  * **W15** (#739) adds Start a chat on this, on an open issue's row, and each state a linked chat's
  * card shows: running, needs you, a pull request open, CI failing and a merge request open.
+ * **W17a** (#740) draws each on GitLab too, in GitLab's words: running, needs you, a merge request
+ * open and its pipeline failed.
+ *
+ * **W7** (#737) adds Group by: the board (Open and Closed side by side) and the milestones, each
+ * with its progress and due day.
  */
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -16,13 +21,23 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { expectFocusInSight, tabInto, untilFocused } from "./stories.testkit";
 import { WorkList, type WorkSaid } from "./WorkView";
 import type { WorkModel } from "./bindings";
-import type { WorkShown } from "./workRows";
-import { CAPPED_WORK, LIVE_WORK, NO_WORK, SOME_WORK, UNREAD_WORK } from "./workRows.fixtures";
+import type { WorkGroupBy, WorkShown } from "./workRows";
+import {
+  CAPPED_WORK,
+  LIVE_WORK,
+  MILESTONE_WORK,
+  NO_WORK,
+  PAST_CAP_MILESTONE_WORK,
+  SOME_WORK,
+  UNREAD_WORK,
+  withGroups,
+} from "./workRows.fixtures";
 
 /** The view as its tab draws it, holding which list is shown so the keyboard can change it. */
 function Stage({
   said,
   first = "open",
+  firstGroup = "none",
   onOpen,
   onShowChat,
   onStartChat,
@@ -30,12 +45,14 @@ function Stage({
 }: {
   said: WorkSaid;
   first?: WorkShown;
+  firstGroup?: WorkGroupBy;
   onOpen: (url: string) => void;
   onShowChat: (session: number) => void;
   onStartChat: (key: string) => void;
   onAgain: () => void;
 }) {
   const [shown, setShown] = useState<WorkShown>(first);
+  const [groupBy, setGroupBy] = useState<WorkGroupBy>(firstGroup);
   return (
     <section className="view-pane view-alone" aria-label="Work · alpha">
       <div className="view-body">
@@ -44,6 +61,8 @@ function Stage({
           said={said}
           shown={shown}
           onShown={setShown}
+          groupBy={groupBy}
+          onGroupBy={setGroupBy}
           onOpen={onOpen}
           onShowChat={onShowChat}
           onStartChat={onStartChat}
@@ -199,7 +218,7 @@ export const StartAChat: Story = {
 /** The one row of {@link LIVE_WORK} titled `title`, as a model of its own. */
 function oneRow(title: string): WorkModel {
   const rows = LIVE_WORK.rows.filter((row) => row.title === title);
-  return { rows, open_total: rows.length, closed_total: 0, unread: [] };
+  return withGroups({ rows, open_total: rows.length, closed_total: 0, unread: [] });
 }
 
 /** A story of one card state: the row titled `title`, whose chat shows `said`. */
@@ -235,3 +254,91 @@ export const ChatCiFailing: Story = cardState("Fix the flaky upload", [
 
 /** A linked chat on GitLab, whose branch has a merge request open: said in GitLab's words. */
 export const ChatMergeRequestOpen: Story = cardState("Rename the settings page", ["MR !7 open"]);
+
+/**
+ * **Grouped by state: the board** (W7), reached from the list with the arrow keys on Group by:
+ * Open and Closed side by side, each with its count and its rows.
+ */
+export const Board: Story = {
+  args: { said: { read: MILESTONE_WORK } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const list = canvas.getByRole("radio", { name: "List" });
+    await tabInto(() => list);
+    await untilFocused(() => list, "List");
+    expectFocusInSight();
+    await userEvent.keyboard("{ArrowRight}");
+    const board = canvas.getByRole("radio", { name: "Board" });
+    await untilFocused(() => board, "Board");
+    await waitFor(() => expect(board).toBeChecked());
+    const open = canvas.getByRole("region", { name: "Open" });
+    const closed = canvas.getByRole("region", { name: "Closed" });
+    await expect(within(open).getByText("Ship the board")).toBeVisible();
+    await expect(within(closed).getByText("Drop the old list")).toBeVisible();
+    await expect(within(open).queryByText("Drop the old list")).toBeNull();
+    // The list's open/closed choice is not drawn: the board shows both.
+    await expect(canvas.queryByRole("radio", { name: /^Open/ })).toBeNull();
+  },
+};
+
+/**
+ * **Grouped by milestone** (W7): a group per milestone, the soonest due first, each with its due
+ * day and its progress (closed of all its items), then the items in no milestone. Tab reaches the
+ * first milestone's first row.
+ */
+export const Milestones: Story = {
+  args: { said: { read: MILESTONE_WORK }, firstGroup: "milestone" },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const due = canvas.getByRole("region", { name: "1.0, due 2026-12-31" });
+    await expect(within(due).getByRole("progressbar", { name: "Progress of 1.0" })).toHaveAttribute(
+      "aria-valuetext",
+      "2 of 3 closed",
+    );
+    await expect(canvas.getByRole("region", { name: "1.1" })).toBeVisible();
+    await expect(canvas.getByRole("region", { name: "No milestone" })).toBeVisible();
+    const regions = within(canvas.getByTestId("work-by-milestone"))
+      .getAllByRole("region")
+      .map((region) => region.getAttribute("aria-label"));
+    await expect(regions).toEqual(["1.0, due 2026-12-31", "1.1", "No milestone"]);
+
+    const first = () => within(due).getAllByRole("row")[1];
+    await tabInto(() => first());
+    await untilFocused(() => first(), "the first row of 1.0");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(args.onOpen).toHaveBeenCalledWith("github:github.com/acme/api#31"));
+  },
+};
+
+/**
+ * **A milestone none of whose items is shown** (W7): `0.9`'s twelve items are all closed and older
+ * than the latest 200 the model keeps, so its group has its count and full progress, and says none
+ * of its items is among those shown, never that it has none.
+ */
+export const MilestonePastTheCap: Story = {
+  args: { said: { read: PAST_CAP_MILESTONE_WORK }, firstGroup: "milestone" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const past = canvas.getByRole("region", { name: "0.9" });
+    await expect(
+      within(past).getByRole("progressbar", { name: "Progress of 0.9" }),
+    ).toHaveAttribute("aria-valuetext", "12 of 12 closed");
+    await expect(
+      within(past).getByText("None of its items is among the latest 200 shown"),
+    ).toBeVisible();
+    await expect(within(past).queryByText("No items in 0.9")).toBeNull();
+  },
+};
+
+/** A linked chat on GitLab whose turn is in flight. */
+export const GitLabChatRunning: Story = cardState("Trim the release notes", ["Running"]);
+
+/** A linked chat on GitLab in the needs-you queue. */
+export const GitLabChatNeedsYou: Story = cardState("Pick the icon set", ["Needs you"]);
+
+/** A linked chat on GitLab whose merge request's pipeline failed: GitLab's words, never CI's. */
+export const GitLabChatPipelineFailed: Story = cardState("Mend the nightly build", [
+  "MR !11 open",
+  "Pipeline failed",
+]);

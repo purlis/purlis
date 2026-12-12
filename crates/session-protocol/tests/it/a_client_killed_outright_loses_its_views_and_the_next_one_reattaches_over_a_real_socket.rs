@@ -56,6 +56,7 @@ impl Host for Ticking {
                     .map_err(|e| Refusal {
                         code: "view".into(),
                         why: e.to_string(),
+                        data: None,
                     })?;
                 Ok(Answer::Attached(Attached {
                     view: view.0,
@@ -72,6 +73,7 @@ impl Host for Ticking {
             _ => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
                 why: "no such program".into(),
+                data: None,
             }),
         }
     }

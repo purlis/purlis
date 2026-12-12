@@ -13,7 +13,14 @@ import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetShown } from "./test-shown";
 import { stripNamed } from "./test-strips";
 import { cellsOf, findGrid } from "./ui/table/table.testkit";
-import { CAPPED_WORK, LIVE_WORK, MAY_NOTHING, PICKER_DETAIL, SOME_WORK } from "./workRows.fixtures";
+import {
+  CAPPED_WORK,
+  LIVE_WORK,
+  MAY_NOTHING,
+  MILESTONE_WORK,
+  PICKER_DETAIL,
+  SOME_WORK,
+} from "./workRows.fixtures";
 import { forgetWorkShown } from "./WorkView";
 
 /**
@@ -147,7 +154,7 @@ function core(model: WorkModel = SOME_WORK, saves?: Saves) {
           sessions: [],
           contributed: [],
         };
-      if (cmd === "start_chat_on_item")
+      if (cmd === "start_chat_on_item" || cmd === "start_chat")
         return { session: 9, label: null, notices: [], agents_md: [] };
       return null;
     },
@@ -250,6 +257,53 @@ describe("the Work view", () => {
     expect(titles(again)).toEqual(["Drop the old setting"]);
   });
 
+  it("groups the items by state into the board, and by milestone with each one's progress", async () => {
+    core(MILESTONE_WORK);
+    render(<App />);
+    await opened();
+
+    await userEvent.click(screen.getByRole("radio", { name: "Board" }));
+    const open = await screen.findByRole("region", { name: "Open" });
+    expect(titles(within(open).getByRole("grid"))).toEqual([
+      "Ship the board",
+      "Say the due day",
+      "Sort by number",
+    ]);
+    const closed = screen.getByRole("region", { name: "Closed" });
+    expect(titles(within(closed).getByRole("grid"))).toEqual([
+      "Draw the progress",
+      "Count every item",
+      "Drop the old list",
+    ]);
+
+    await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
+    const due = await screen.findByRole("region", { name: "1.0, due 2026-12-31" });
+    expect(within(due).getByRole("progressbar", { name: "Progress of 1.0" })).toHaveAttribute(
+      "aria-valuetext",
+      "2 of 3 closed",
+    );
+    expect(
+      within(screen.getByTestId("work-by-milestone"))
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-label")),
+    ).toEqual(["1.0, due 2026-12-31", "1.1", "No milestone"]);
+  });
+
+  it("keeps the grouping chosen across a switch to another tab and back", async () => {
+    core(MILESTONE_WORK);
+    render(<App />);
+    await opened();
+    await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
+    await screen.findByRole("region", { name: "1.1" });
+
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
+    await waitFor(() => expect(selected()).toContain("Port the picker"));
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Work · alpha/ }));
+
+    await screen.findByRole("region", { name: "1.1" });
+    expect(screen.getByRole("radio", { name: "Milestones" })).toBeChecked();
+  });
+
   it("says 200 of N for each state past the model's cap", async () => {
     core(CAPPED_WORK);
     render(<App />);
@@ -321,6 +375,32 @@ describe("the Work view", () => {
     expect(asked.filter((one) => one.cmd === "start_chat")).toEqual([]);
   });
 
+  it("records the time from its tab being drawn to the chat started on an item, once an opening", async () => {
+    const { asked } = core();
+    render(<App />);
+    await opened();
+    expect(workStarts(asked)).toEqual([]);
+
+    await startOnItem14();
+    await waitFor(() => expect(workStarts(asked)).toHaveLength(1));
+    // How long and when, and nothing else: no item, no workspace, no chat.
+    expect(workStarts(asked)).toEqual([
+      { kind: "work_start", ms: expect.any(Number), at: expect.any(Number) },
+    ]);
+  });
+
+  it("records nothing for a chat started outside it, though it was opened before", async () => {
+    const { asked } = core();
+    render(<App />);
+    await opened();
+
+    await userEvent.click(screen.getAllByRole("button", { name: "New chat" })[0]);
+    await userEvent.click(await screen.findByRole("button", { name: "Start chat" }));
+    await waitFor(() => expect(asked.some((one) => one.cmd === "start_chat")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Start chat" })).toBeNull());
+    expect(workStarts(asked)).toEqual([]);
+  });
+
   it("offers the start on open issues only: never on a closed item", async () => {
     core();
     render(<App />);
@@ -348,7 +428,37 @@ describe("the Work view", () => {
     expect(states("work-acme/api#24")).toEqual(["PR #42 open", "CI failing"]);
     expect(states("work-team/app#5")).toEqual(["MR !7 open"]);
   });
+
+  it("says a GitLab chat's live state in GitLab's words (W17a, #740)", async () => {
+    core(LIVE_WORK);
+    render(<App />);
+    await opened();
+
+    const states = (testid: string) =>
+      Array.from(
+        screen.getByTestId(testid).querySelectorAll("[data-chat-state]"),
+        (badge) => badge.textContent,
+      );
+    expect(states("work-team/app#6")).toEqual(["Running"]);
+    expect(states("work-team/app#8")).toEqual(["Needs you"]);
+    expect(states("work-team/app#5")).toEqual(["MR !7 open"]);
+    expect(states("work-team/app#9")).toEqual(["MR !11 open", "Pipeline failed"]);
+    expect(screen.getByTestId("work-team/app#9")).not.toHaveTextContent(/PR #|CI failing/);
+  });
 });
+
+/** The Work view's outcome bar's samples the window sent to the slow log (W8). */
+const workStarts = (asked: readonly { cmd: string; args: unknown }[]) =>
+  asked
+    .filter((one) => one.cmd === "record_slow")
+    .map((one) => (one.args as { moment: { kind: string } }).moment)
+    .filter((moment) => moment.kind === "work_start");
+
+/** Starts a chat on issue 14 from its row, through the picker. */
+async function startOnItem14(): Promise<void> {
+  await userEvent.click(screen.getByRole("button", { name: "Start a chat on this: acme/api#14" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Start chat" }));
+}
 
 /** Opens issue 12's detail pane, and waits for its description, read from the forge. */
 async function paneOf12(table: HTMLElement): Promise<HTMLElement> {

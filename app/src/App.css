@@ -5836,6 +5836,44 @@ nav.piece-files-head {
   align-items: center;
 }
 
+/* The items grouped by one field (W7, #737): the milestones one under another, the board's
+   columns side by side, each wrapping under the other where the view is narrow. */
+.work-split > .work-groups {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-inline-size: 0;
+}
+
+.work-split > .work-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 32rem), 1fr));
+  align-items: start;
+}
+
+.work-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.work-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.work-group-title {
+  margin: 0;
+}
+
+.work-group-progress {
+  max-inline-size: 32rem;
+}
+
 /* The list, and beside it the opened item's detail pane (W12, #738). */
 .work-split {
   display: flex;

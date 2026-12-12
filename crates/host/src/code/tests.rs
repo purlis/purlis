@@ -13,6 +13,7 @@ use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::hostlink::{self, Handshake, Identity, LinkKey, Liveness, Pinned};
 use purlis_session_protocol::link::{self, Acceptor, Link};
 use purlis_session_protocol::session::{CallError, Client, CodeRef};
+use purlis_session_protocol::version::{Speaks, Version};
 use purlis_session_protocol::view::{Opened, Viewer};
 use purlis_terminal::session::Spec;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
@@ -60,6 +61,8 @@ struct Recorded {
     /// Each file read for the window (1.90): the project, the chat's folder, the path as
     /// printed, the reach and where from.
     files_read: Arc<Mutex<Vec<FileAsked>>>,
+    /// What its take refuses, where a test makes it refuse (#9345).
+    take_refuses: Arc<Mutex<Option<Refusal>>>,
 }
 
 /// One file read for the window, as the runner's binary was handed it.
@@ -91,6 +94,7 @@ impl Code for Recorded {
             return Err(Refusal {
                 code: session::NOT_STARTED.into(),
                 why: "the runner could not note when its first program started".into(),
+                data: None,
             });
         }
         Ok(())
@@ -104,6 +108,9 @@ impl Code for Recorded {
         refs: &[CodeRef],
         _checkout: Option<&str>,
     ) -> Result<Vec<CodeRef>, Refusal> {
+        if let Some(refusal) = self.take_refuses.lock().unwrap().clone() {
+            return Err(refusal);
+        }
         let bytes = bundle.map(|path| std::fs::read(path).unwrap());
         self.taken.lock().unwrap().push((
             project.to_path_buf(),
@@ -539,6 +546,7 @@ async fn a_send_that_comes_short_of_the_length_its_client_named_takes_nothing() 
 
     let refusal = answered.unwrap_err();
     let refusal = refusal.refusal().expect("the host refused it");
+    assert_eq!(refusal.code, session::CAME_SHORT, "{refusal:?}");
     assert!(refusal.why.contains("4 of its 9 bytes"), "{}", refusal.why);
     assert!(runner.recorded.taken.lock().unwrap().is_empty());
 }
@@ -599,8 +607,172 @@ async fn a_send_out_of_the_time_its_client_gave_takes_nothing() {
     .expect("answered")
     .unwrap_err();
     let refusal = refused.refusal().expect("the host refused it");
+    assert_eq!(refusal.code, session::OUT_OF_TIME, "{refusal:?}");
     assert!(refusal.why.contains("took longer"), "{}", refusal.why);
     assert!(runner.recorded.taken.lock().unwrap().is_empty());
+}
+
+/// **A runner short of room for a send refuses it `no_room`, saying what it needs and has**
+/// (#9345, D8.4 of #9337): measured before a byte is kept, so nothing is read or taken, and the
+/// numbers travel as data, never only in the sentence.
+#[tokio::test]
+async fn a_runner_short_of_room_for_a_send_refuses_it_no_room_with_what_it_needs_and_has() {
+    let mut runner = a_runner();
+    runner.host = runner
+        .host
+        .clone()
+        .measuring_free_space_with(Arc::new(|_: &Path| Some(5)));
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+
+    let refused = tokio::time::timeout(
+        PATIENCE,
+        client.take_code_held(
+            PROJECT,
+            REPO,
+            7,
+            vec![fix()],
+            None,
+            Some(session::CodeHeld {
+                most_bytes: 1024,
+                within_secs: 60,
+                bytes: Some(9),
+            }),
+        ),
+    )
+    .await
+    .expect("answered")
+    .unwrap_err();
+
+    let refusal = refused.refusal().expect("the host refused it");
+    assert_eq!(refusal.code, session::NO_ROOM, "{refusal:?}");
+    let data = refusal.data();
+    assert_eq!((data.needs, data.free), (Some(9), Some(5)), "{refusal:?}");
+    assert!(runner.recorded.taken.lock().unwrap().is_empty());
+}
+
+/// **A send the runner has room for is taken as before** (#9345): room is refused only where
+/// the bytes named are more than are free.
+#[tokio::test]
+async fn a_send_the_runner_has_room_for_is_taken() {
+    let mut runner = a_runner();
+    runner.host = runner
+        .host
+        .clone()
+        .measuring_free_space_with(Arc::new(|_: &Path| Some(4)));
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let asked = client.take_code_held(
+        PROJECT,
+        REPO,
+        7,
+        vec![fix()],
+        None,
+        Some(session::CodeHeld {
+            most_bytes: 1024,
+            within_secs: 60,
+            bytes: Some(4),
+        }),
+    );
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"four").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    answered.expect("taken");
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
+}
+
+/// **A base the runner lacks reaches the window `missing_base`, with its reason and commits**
+/// (#9345): the binary's refusal crosses the relay with its data whole, so the window reads
+/// which commits by code.
+#[tokio::test]
+async fn a_base_the_runner_lacks_reaches_the_window_missing_base_with_its_commits() {
+    let runner = a_runner();
+    *runner.recorded.take_refuses.lock().unwrap() = Some(Refusal {
+        code: session::MISSING_BASE.into(),
+        why: "the runner does not hold a commit the bundle needs".into(),
+        data: session::RefusalData {
+            reason: Some(session::RefusalReason::Prerequisite),
+            oids: vec![fix().oid],
+            ..session::RefusalData::default()
+        }
+        .held(),
+    });
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+
+    let refused = take(&client, &mut streams, b"a bundle").await.unwrap_err();
+
+    let refusal = refused.refusal().expect("the host refused it");
+    assert_eq!(refusal.code, session::MISSING_BASE, "{refusal:?}");
+    let data = refusal.data();
+    assert_eq!(data.reason, Some(session::RefusalReason::Prerequisite));
+    assert_eq!(data.oids, vec![fix().oid]);
+}
+
+/// A link to `host` admitted as `scope`, offering only `version` (#9345): an older peer.
+async fn as_scope_speaking(scope: Scope, host: impl session::Host, version: Version) -> Link {
+    let (a, b) = duplex(256 * 1024);
+    let (client, served) = tokio::join!(
+        link::connect(a, Speaks::new([version]), scope, HELD.of(scope)),
+        link::serve_any(b, session::speaks(), &HELD)
+    );
+    tokio::spawn(session::serve(served.unwrap(), host, None));
+    client.unwrap()
+}
+
+/// The version before the typed refusals (#9345).
+const BEFORE_TYPED_REFUSALS: Version = Version {
+    major: 1,
+    minor: 108,
+};
+
+/// **A runner says today's `not_started` to an older peer** (#9345, D8.7 of #9337): a send that
+/// came short is `came_short` to a link of 1.109, and `not_started` with no data, in the same
+/// sentence, to one before; and its `heads_held` names no ability to one before.
+#[tokio::test]
+async fn a_runner_says_todays_not_started_and_no_abilities_to_an_older_peer() {
+    let runner = a_runner();
+    let link = as_scope_speaking(Scope::LocalUi, runner.host.clone(), BEFORE_TYPED_REFUSALS).await;
+    let (client, mut streams, _events) = Client::new(link);
+    client.hold_project(PROJECT, "").await.unwrap();
+    let asked = client.take_code_held(
+        PROJECT,
+        REPO,
+        7,
+        vec![fix()],
+        None,
+        Some(session::CodeHeld {
+            most_bytes: 1024,
+            within_secs: 60,
+            bytes: Some(9),
+        }),
+    );
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"four").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    let refusal = answered.unwrap_err();
+    let refusal = refusal.refusal().expect("the host refused it");
+    assert_eq!(refusal.code, session::NOT_STARTED, "{refusal:?}");
+    assert_eq!(refusal.data, None, "{refusal:?}");
+    assert!(refusal.why.contains("4 of its 9 bytes"), "{}", refusal.why);
+
+    let held = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, REPO))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(held.abilities.is_empty(), "{held:?}");
 }
 
 #[tokio::test]
@@ -844,7 +1016,8 @@ async fn the_window_hears_the_heads_a_runner_holds_of_a_repository_and_no_other_
     let heads = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, "workspaces/app/web"))
         .await
         .unwrap()
-        .unwrap();
+        .unwrap()
+        .heads;
     assert_eq!(
         heads,
         vec![CodeRef {
@@ -870,6 +1043,24 @@ async fn the_window_hears_the_heads_a_runner_holds_of_a_repository_and_no_other_
         assert_eq!(refusal.code, session::NOT_ALLOWED, "{scope:?}");
     }
     assert_eq!(runner.recorded.heads_asked.lock().unwrap().len(), 1);
+}
+
+/// **`heads_held` also answers what the runner can do** (#9345, D10.6 of #9337): through the
+/// relay, the window hears the runner's abilities with its heads, from which it learns what it
+/// can do.
+#[tokio::test]
+async fn heads_held_answers_the_runners_abilities() {
+    let runner = a_runner();
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+
+    let held = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, REPO))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(held.abilities, vec![session::Ability::TypedRefusals]);
+    assert_eq!(held.abilities, session::ABILITIES);
 }
 
 /// **A program its host can't mark the start of is not started** (#4933): the start is refused

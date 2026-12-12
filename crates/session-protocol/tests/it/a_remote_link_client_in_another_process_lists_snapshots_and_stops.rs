@@ -55,6 +55,7 @@ impl Host for OneChat {
                     .map_err(|e| Refusal {
                         code: "view".into(),
                         why: e.to_string(),
+                        data: None,
                     })?;
                 feed.push(Bytes::from_static(b"!")).unwrap();
                 self.feeds.lock().unwrap().push(feed);
