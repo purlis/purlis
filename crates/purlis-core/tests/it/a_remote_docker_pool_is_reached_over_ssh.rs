@@ -22,121 +22,11 @@ use std::time::{Duration, Instant};
 use purlis_core::dockerpool::Docker;
 use purlis_core::runners::Remote;
 use purlis_core::sshroute::connect::{self, Finding};
-use purlis_core::sshroute::{self, EnginePin, HostKey, Pin, Route, forward, pool};
+use purlis_core::sshroute::{self, EnginePin, Route, forward, pool};
 
-struct Fixture {
-    route: Route,
-    sshd: String,
-    dind: String,
-    ssh: PathBuf,
-    docker: Docker,
-    folders: tempfile::TempDir,
-}
-
-impl Fixture {
-    fn engine_links(&self) -> PathBuf {
-        self.folders.path().join("l")
-    }
-
-    fn settings_in(&self) -> PathBuf {
-        self.folders.path().join("s")
-    }
-}
-
-/// The fixture, or a SKIP line on a laptop and a failure where `PURLIS_PARITY` is set (#7188).
-fn fixture() -> Option<Fixture> {
-    crate::support::real_infra::fixture_or_skip(
-        "Docker on another machine, over SSH",
-        "tests/remote-docker/up.sh",
-        fixture_set_by_up(),
-    )
-}
-
-fn fixture_set_by_up() -> Option<Fixture> {
-    let route = std::env::var("REMOTE_DOCKER_TEST_ROUTE").ok()?;
-    let sshd = std::env::var("REMOTE_DOCKER_TEST_SSHD").ok()?;
-    let dind = std::env::var("REMOTE_DOCKER_TEST_DIND").ok()?;
-    // A short folder: a socket's path is held to 103 bytes.
-    let folders = tempfile::Builder::new()
-        .prefix("rd")
-        .tempdir_in("/tmp")
-        .expect("a folder");
-    Some(Fixture {
-        route: Route::parse(&route).expect("a route"),
-        sshd,
-        dind,
-        ssh: sshroute::ssh_here().expect("the system's ssh"),
-        docker: Docker::at(std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()))
-            .with_settings_in(folders.path().join("s")),
-        folders,
-    })
-}
-
-/// What `docker exec <container> sh -c <script>` printed, on this machine's own Docker.
-fn exec_in(container: &str, script: &str) -> String {
-    let out = purlis_core::forklock::output(
-        std::process::Command::new("docker").args(["exec", container, "sh", "-c", script]),
-    )
-    .expect("docker runs");
-    assert!(out.status.success(), "{script}: {out:?}");
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
-
-/// The sshd's host key, as its file holds it.
-fn sshd_key(fixture: &Fixture) -> HostKey {
-    HostKey::parse(&exec_in(
-        &fixture.sshd,
-        "cat /etc/ssh/ssh_host_ed25519_key.pub",
-    ))
-    .expect("the sshd's key")
-}
-
-/// The machine met, its socket found and its engine read through a forward: Trust this machine.
-fn trusted(fixture: &Fixture, pool: &str) -> Remote {
-    let key = connect::meet(
-        &fixture.ssh,
-        &fixture.route,
-        &connect::resolve(&fixture.ssh, &fixture.route).expect("resolved"),
-        &fixture.settings_in(),
-    )
-    .expect("met");
-    let found = connect::probe(
-        &fixture.ssh,
-        &fixture.route,
-        pool,
-        &key,
-        &fixture.settings_in(),
-        "pool",
-    )
-    .expect("its socket is found");
-    let opening = forward::Opening {
-        ssh: &fixture.ssh,
-        route: &found,
-        pool,
-        key: &key,
-        engine_links: &fixture.engine_links(),
-        settings_in: &fixture.settings_in(),
-    };
-    let engine = connect::engine_pin(&fixture.docker, &opening).expect("its engine answers");
-    Remote {
-        route: found,
-        pin: Pin {
-            host_key: key,
-            engine,
-        },
-    }
-}
-
-fn through(fixture: &Fixture, pool: &str, remote: &Remote) -> Result<Docker, Finding> {
-    pool::docker_through(
-        &fixture.docker,
-        &fixture.ssh,
-        pool,
-        remote,
-        &fixture.engine_links(),
-        &fixture.settings_in(),
-    )
-}
+use crate::support::remote_docker::{
+    Fixture, exec_in, fixture, fixture_or_fail_in_ci, sshd_key, through, trusted,
+};
 
 #[test]
 fn a_machine_is_met_by_the_key_its_sshd_holds_and_trusted_with_its_engine() {
@@ -762,29 +652,6 @@ fn a_pool_whose_engine_changed_is_trusted_again_with_the_engine_there_now() {
 // browser steps) are not run here and not asserted; they are the app crate's own steps. The fixture's sshd answers 40 ms ± 10 ms late (`up.sh`, netem), and
 // the table is printed and, on CI, written to the job's summary: it is the baseline of
 // `docs/research/2026-11-remote-start-baseline.md`.
-
-/// The fixture, or nothing where this machine has none. **Where `PURLIS_PARITY` is set a missing
-/// fixture fails the test** (below says which jobs set it): a
-/// parity job that ran nothing and passed would say nothing was checked. `ci.yml` sets
-/// `PURLIS_PARITY` in its `parity` and `remote-parity` jobs; only `remote-parity` selects this
-/// module and starts the fixture. The general test job has `CI` set and no fixture, so it is
-/// `PURLIS_PARITY` that says the fixture is promised.
-fn fixture_or_fail_in_ci(needs: &[&str]) -> Option<Fixture> {
-    let missing: Vec<&str> = needs
-        .iter()
-        .copied()
-        .filter(|name| std::env::var_os(name).is_none())
-        .collect();
-    if !missing.is_empty() {
-        assert!(
-            std::env::var_os("PURLIS_PARITY").is_none(),
-            "the remote parity fixture is missing in the parity job: {} not set",
-            missing.join(", ")
-        );
-        return None;
-    }
-    fixture()
-}
 
 /// One step line: its name, the step it is inside (if any), its outcome and milliseconds.
 struct StepLine {
