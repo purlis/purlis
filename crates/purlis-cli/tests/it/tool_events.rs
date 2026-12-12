@@ -169,7 +169,9 @@ fn spooled_beside(path: &std::path::Path) -> Vec<ToolCall> {
 
 #[test]
 fn a_refused_tool_call_tells_the_host_what_was_refused_and_by_which_rule() {
-    let input = serde_json::json!({"command": "GIT_CONFIG_COUNT=1 git commit -m x"});
+    // A hook skip written plainly: since O6 a line that sets `GIT_CONFIG_COUNT` is refused by
+    // the caps first, under another rule.
+    let input = serde_json::json!({"command": "git commit --no-verify -m x"});
     let (code, said, heard) = hook(
         "pretooluse",
         &serde_json::json!({
@@ -232,7 +234,7 @@ fn a_tool_call_the_host_is_too_slow_to_take_is_in_the_spool_when_the_hook_answer
         &serde_json::json!({
             "tool_name": "Bash",
             "tool_use_id": "toolu_8",
-            "tool_input": {"command": "GIT_CONFIG_COUNT=1 git commit -m x"},
+            "tool_input": {"command": "git commit --no-verify -m x"},
             "cwd": "/tmp",
         }),
         &[],
@@ -410,7 +412,7 @@ fn a_tool_call_no_host_takes_is_spooled_and_the_harness_gets_the_same_answer() {
         &serde_json::json!({
             "tool_name": "Bash",
             "tool_use_id": "toolu_5",
-            "tool_input": {"command": "GIT_CONFIG_COUNT=1 git commit -m x"},
+            "tool_input": {"command": "git commit --no-verify -m x"},
             "cwd": "/tmp",
         }),
     );
@@ -484,7 +486,7 @@ fn a_tool_hook_answers_only_once_the_host_has_recorded_its_call() {
         serde_json::json!({
             "tool_name": "Bash",
             "tool_use_id": "t",
-            "tool_input": {"command": "GIT_CONFIG_COUNT=1 git commit -m x"},
+            "tool_input": {"command": "git commit --no-verify -m x"},
             "cwd": "/tmp",
         })
         .to_string()
