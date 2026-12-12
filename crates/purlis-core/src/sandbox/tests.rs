@@ -742,6 +742,14 @@ fn a_lock_acceptance_never_reaches_a_chat() {
     every_harness_denies_reading_and_writing(crate::forge::lock::warned::root);
 }
 
+/// #9491: the requests that wait in a merge queue are what a chat's retarget is refused by. A
+/// chat that wrote the list could take its own request off it and move its base while it is
+/// queued. Held from every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue() {
+    every_harness_denies_reading_and_writing(crate::mergequeued::root);
+}
+
 /// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
 /// branch. A chat that wrote one could have a person's change deleted; one that read them would
 /// learn which changes are a start's. Held from every chat, reading and writing, on both systems.

@@ -283,6 +283,13 @@ impl Reply {
         }
     }
 
+    /// **Whether this refusal may pass by itself** (#9491): the rate limit, a timeout the forge
+    /// said (408, 429), or a failure on the forge's own side (a 5xx).
+    pub fn passing(&self) -> bool {
+        matches!(self.status, Some(408 | 429 | 500..=599))
+            || matches!(self.failure(), Failure::RateLimited { .. })
+    }
+
     /// Whether the forge answered the request, rather than refusing it.
     pub fn ok(&self) -> bool {
         self.code == 0

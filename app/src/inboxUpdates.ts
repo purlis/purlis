@@ -23,7 +23,8 @@
  * **Some the app keeps itself**, with no source the window derives them from: a task's question
  * that closed or could not be routed (#4556, #4557), and a merge the person pressed that is not
  * the merge they were asked about (#9463). The list is read again each time a merge press comes
- * back ({@link onMergePressed}), so such an update shows as its ask's row goes.
+ * back ({@link onMergePressed}), so such an update shows as its ask's row goes, and in every
+ * window of the project each time the app kept one ({@link INBOX_UPDATE_KEPT}, #9491).
  *
  * **Kept a day on this machine, never in a project** (`note_inbox_updates`, I-8): the window
  * notes what it derived, by a key of its source's own, and the core keeps it in purlis's data
@@ -38,6 +39,7 @@
  * bulk ({@link useInboxUpdates}).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "./here";
 import { onMergePressed } from "./asks";
 import { awaySaid } from "./AwayRefusals";
 import { arrivedTitle, CANT_REPORT_WORDS } from "./actionResult";
@@ -65,6 +67,9 @@ export const seenAt = () => Date.now();
 
 /** Seconds since 1970, as an update keeps its time. */
 export const secondsOf = (ms: number) => Math.floor(ms / 1000);
+
+/** The event the core sends a project's windows once it kept an update of its own (#9491). */
+export const INBOX_UPDATE_KEPT = "inbox-update-kept";
 
 /** How long an update is kept: a day (I-6), as the core keeps it. */
 export const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
@@ -493,6 +498,27 @@ export function useInboxUpdates(plane: PlaneId, derived: readonly UpdateNoted[])
       }),
     [plane, ask],
   );
+
+  // **So does every window of the project** (#9491): the press was in one, and each that shows the
+  // Inbox hears that the app kept an update.
+  useEffect(() => {
+    let gone = false;
+    let stop: (() => void) | undefined;
+    void listen<PlaneId>(INBOX_UPDATE_KEPT, (event) => {
+      if (event.payload === plane) ask(plane, () => commands.inboxUpdates(plane));
+    })
+      .then((unlisten) => {
+        if (gone) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {
+        // No window to listen in: a unit test, or a webview being torn down.
+      });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [plane, ask]);
 
   useEffect(() => {
     const fresh = derived.filter((one) => !noted.current.has(one.key));

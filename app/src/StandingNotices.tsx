@@ -17,6 +17,7 @@ import { SandboxChangedNotice, type useOlderSandbox } from "./SandboxChanged";
 import { SandboxOffer } from "./SandboxOffer";
 import { RunnerGoneNotice } from "./RunnerGoneNotice";
 import { FreshRunnerKeptNotice } from "./FreshRunnerKeptNotice";
+import { QueuedMergeUnreadNotice } from "./QueuedMergeUnreadNotice";
 import { RunnerKeyChangedNotice } from "./RunnerKeyChangedNotice";
 import { RunnerLinkDownNotice } from "./RunnerLinkDownNotice";
 import { ProjectExpectsNotice } from "./ProjectExpectsNotice";
@@ -315,6 +316,8 @@ export const StandingNotices = memo(function StandingNotices({
       {/* **A task's runner kept, since its work is not all here** (#4569): never silent, with
           Fetch again and Discard. */}
       <FreshRunnerKeptNotice plane={plane} />
+      {/* **A queued request the forge no longer says of** (#9491): named, with Stop waiting. */}
+      <QueuedMergeUnreadNotice plane={plane} />
       {/* **The project expects something this machine has not allowed** (ADR 0093): asked
           once, up front, where the declaration is read, never first by a tool that failed. */}
       <ProjectExpectsNotice

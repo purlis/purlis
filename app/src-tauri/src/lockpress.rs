@@ -9,6 +9,10 @@
 //! (`Press`, `pressed`, `pressed_now`) is private to this file (#9506): no other file of the app
 //! can write an acceptance by calling it with a key it made.
 //!
+//! **Withdraw all** (#9507, [`lock_acceptances_withdraw_all`]) takes every acceptance kept for a
+//! repo away, those whose gap the lock no longer reads included ([`crate::lockshown::LockRow::kept`]).
+//! It only ever reopens: nothing is accepted by it, so it needs no read of the lock first.
+//!
 //! A press names the gap by the key the row drew ([`crate::lockshown::gap_key`]), and the lock is
 //! read again first, as the lock row reads it (the cache while fresh, else the forge): a gap that is no longer open (or no longer accepted),
 //! or that changed since it was drawn (another write deploy key, a widened ruleset), has another
@@ -31,6 +35,14 @@ pub struct LockGapPressed {
     pub host: String,
     pub repo: String,
     pub key: String,
+}
+
+/// **Which repo Withdraw all names**: the repo as its row names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct LockRepoPressed {
+    pub forge: LockForge,
+    pub host: String,
+    pub repo: String,
 }
 
 /// What the person pressed.
@@ -92,6 +104,56 @@ pub async fn lock_gap_withdraw(
     .await?;
     told_on_the_panes(&held, &rows);
     Ok(rows)
+}
+
+/// **Withdraw all** (#9507): the person withdraws every acceptance kept for a repo, those whose
+/// gap the lock no longer reads included. Window-only. Answers every row again.
+#[tauri::command]
+#[specta::specta]
+pub async fn lock_acceptances_withdraw_all(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    repo: LockRepoPressed,
+) -> Result<Vec<LockRow>, String> {
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
+    let rows = crate::answer(
+        "lock_acceptances_withdraw_all",
+        "withdrawing every acceptance of a repo's lock",
+        move || {
+            let (served, stores) = lockshown::of_the_project(&root)?;
+            withdrawn_all(&served, &stores, &repo)?;
+            Ok(lockshown::rows(
+                &served,
+                &stores,
+                &OfTheForge,
+                Timestamp::now(),
+            ))
+        },
+    )
+    .await?;
+    told_on_the_panes(&held, &rows);
+    Ok(rows)
+}
+
+/// **Withdraw all itself**: every acceptance kept for `repo`, one of `served`, taken out of
+/// `stores`. Refused where the repo is not served to a chat of the project.
+fn withdrawn_all(served: &[Served], stores: &Stores, repo: &LockRepoPressed) -> Result<(), String> {
+    let Some(one) = served.iter().find(|one| {
+        one.account.is_ok()
+            && lockshown::forge_of(one.kind) == repo.forge
+            && one.host.eq_ignore_ascii_case(&repo.host)
+            && one.path == repo.repo
+    }) else {
+        return Err(NOT_SERVED.to_owned());
+    };
+    let place = lockshown::place_of(one)?;
+    accepted::press::withdraw_all(&stores.accepted, &place).map_err(|why| {
+        format!(
+            "purlis could not withdraw your acceptances for this repo: {}.",
+            why.to_string().trim_end_matches('.')
+        )
+    })
 }
 
 /// The press on the project at `root`, now, and every row read again after it.

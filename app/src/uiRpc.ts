@@ -549,6 +549,12 @@ export const commands = {
 	viewHeldMerge: __WINDOW_ONLY_RESULT,
 	mergeHeldRequest: __WINDOW_ONLY_RESULT,
 	dontMergeHeldRequest: __WINDOW_ONLY_RESULT,
+	/**
+	 *  The queued requests of `plane` the forge does not say of now: what the window's Notice starts
+	 *  from.
+	 */
+	queuedMergesUnread: (plane: PlaneId) => typedError<QueuedUnread[], string>(__TAURI_INVOKE("queued_merges_unread", { plane })),
+	stopWaitingForQueuedMerge: __WINDOW_ONLY_RESULT,
 	heldActsWaiting: __WINDOW_ONLY_RESULT,
 	pressHeldAct: __WINDOW_ONLY_RESULT,
 	dontHeldAct: __WINDOW_ONLY_RESULT,
@@ -1042,6 +1048,7 @@ export const commands = {
 	lockShown: __WINDOW_ONLY_RESULT,
 	lockGapAccept: __WINDOW_ONLY_RESULT,
 	lockGapWithdraw: __WINDOW_ONLY_RESULT,
+	lockAcceptancesWithdrawAll: __WINDOW_ONLY_RESULT,
 	lockWarningShown: __WINDOW_ONLY_RESULT,
 	gitlabAccessRemove: __WINDOW_ONLY_RESULT,
 	forgePkceSignIn: __WINDOW_ONLY_RESULT,
@@ -5324,6 +5331,12 @@ export type ChatNoticed = {
 	 *  warning of a repo is a Notice. Empty until one is found.
 	 */
 	unlocked: RepoUnlocked[],
+	/**
+	 *  The repos its route was given whose lock was not read (#9507), in key order, each with
+	 *  why: its pane head says 'Lock not read', so silence never reads as locked. Empty until
+	 *  one is found.
+	 */
+	lock_unread: RepoLockUnread[],
 };
 
 /**  A chat on a device, as its row names it. */
@@ -9473,6 +9486,32 @@ export type LockGapPressed = {
 	key: string,
 };
 
+/**
+ *  **One acceptance the person keeps for a repo** (#9507), whether or not the lock reads its gap
+ *  now.
+ */
+export type LockKept = {
+	/**
+	 *  The gap, in plain words: by the names the forge gives now where the lock still reads it,
+	 *  else by the ones kept when it was accepted.
+	 */
+	says: string,
+	/**  When the person accepted it, RFC 3339. */
+	at: string,
+	/**
+	 *  Whether the lock reads its gap now. One it no longer reads (a ruleset changed, a deploy
+	 *  key went) holds nothing open, and stays kept until the person withdraws it.
+	 */
+	current: boolean,
+};
+
+/**  **Which repo Withdraw all names**: the repo as its row names it. */
+export type LockRepoPressed = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+};
+
 /**  **One repo's lock row.** */
 export type LockRow = {
 	forge: LockForge,
@@ -9505,6 +9544,12 @@ export type LockRow = {
 	 *  own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
 	 */
 	can_accept: boolean,
+	/**
+	 *  **Every acceptance the person keeps for this repo** (#9507), oldest first, those whose
+	 *  gap the lock no longer reads included: what Withdraw all takes away. Empty where the
+	 *  forge's id of the repo was not read, since an acceptance is kept for that id.
+	 */
+	kept: LockKept[],
 };
 
 /**  A repo's lock state, as the row names it. */
@@ -9890,6 +9935,11 @@ export type MergeShown = {
 	 *  it could not read, written out inertly. None for a ruleset that is known.
 	 */
 	ruleset_why: string | null,
+	/**
+	 *  **The repo's lock has other gaps than the first read this ask showed** (#9491): the base
+	 *  may be covered as before, so the row says the lock changed and where to see how.
+	 */
+	lock_changed: boolean,
 	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
@@ -13696,6 +13746,23 @@ export type QuestionStep = {
 	what: string | null,
 };
 
+/**  A plane's queued requests the forge does not say of, as they are now. */
+export type QueuedMergesUnread = {
+	plane: PlaneId,
+	unread: QueuedUnread[],
+};
+
+/**
+ *  **A request purlis last saw in a merge queue, which the forge no longer says of** (#9491): a
+ *  chat's retarget of it is refused until the forge does, or the person lets it go.
+ */
+export type QueuedUnread = {
+	/**  The forge's host, with its port where it is not 443. */
+	host: string,
+	repo: string,
+	number: number,
+};
+
 /**
  *  **What Quiet held, told when it ends** (ADR 0121 decision 13): when it was, and the asks
  *  that came in it that still wait. The window counts with them the updates of the same span
@@ -14175,6 +14242,15 @@ export type RepoInForce = {
 export type RepoListing = {
 	repos: ListedRepo[],
 	reaches: RepoReach[],
+};
+
+/**  **One repo of a chat's route whose lock was not read** (#9507), and why. */
+export type RepoLockUnread = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**  Why it was not read, as the lock row says it. */
+	why: string,
 };
 
 /**  One account the list asked as, or a host with no account. */
