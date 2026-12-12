@@ -11,6 +11,8 @@
 //!   again and a link it makes for a window that comes after is down too, until
 //!   [`Faults::links_again`] brings up a new link, which the relay carries over to and tells the
 //!   window `link_back`; [`Faults::still_linking_because`] tells the relay why meanwhile;
+//! - [`Faults::stops`] ends every link now as one that stopped: the runner gone, its machine's
+//!   host key changed, or its machine refusing, as a kept link tells the relay (#9345);
 //! - [`Faults::runner_stops`] ends the link as a runner that stopped would, and the window's
 //!   send asks the connector ([`Faults::connector`]) how it stands, as Docker's `inspect` says
 //!   it ([`purlis_core::dockerpool::stopped`]);
@@ -35,7 +37,9 @@ use std::time::Duration;
 use purlis_host::{Hosting, Relay};
 use purlis_session_protocol::hostlink::{Down, Linked, Links};
 use purlis_session_protocol::link::{self, ProvenDevice};
-use purlis_session_protocol::session::{self, Answer, Command, Peer, Pushed, Refusal, Since};
+use purlis_session_protocol::session::{
+    self, Answer, Command, Peer, Pushed, Refusal, RefusalReason, Since,
+};
 use purlis_session_protocol::version::{Speaks, Version};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc};
@@ -88,6 +92,8 @@ const NO_CUT: u64 = u64::MAX;
 struct Downed {
     is: bool,
     because: Option<String>,
+    /// How they stopped, where they did ([`Faults::stops`]): what a link made meanwhile is told.
+    stopped: Option<Down>,
 }
 
 /// One window's links to the runner, as the relay keeps them: where it is told of each, and what
@@ -156,14 +162,21 @@ impl Faults {
     async fn links_or_says_down(&self, at: usize) {
         let down = {
             let down = self.down.lock().unwrap();
-            down.is.then(|| down.because.clone())
+            down.is.then(|| {
+                down.stopped.clone().unwrap_or_else(|| {
+                    Down::because(
+                        down.because
+                            .as_deref()
+                            .unwrap_or("the runner's link was cut"),
+                    )
+                })
+            })
         };
-        let Some(because) = down else {
+        let Some(down) = down else {
             return self.link_up(at).await;
         };
         let told = self.kept.lock().unwrap()[at].told.clone();
-        let because = because.unwrap_or_else(|| "the runner's link was cut".to_owned());
-        let _ = told.send(Linked::Down(Down::because(&because))).await;
+        let _ = told.send(Linked::Down(down)).await;
     }
 
     /// A new link from the relay to the runner for the window's link `at`, through a line this
@@ -218,6 +231,24 @@ impl Faults {
             .collect();
         for told in told {
             let _ = told.send(Linked::Down(Down::because(why))).await;
+        }
+    }
+
+    /// **The runner's links stop now, as `down` says** (#9345): ended, and the relay told so as a
+    /// kept link tells it, and a link it makes meanwhile is told the same, until
+    /// [`Faults::links_again`].
+    pub(super) async fn stops(&self, down: Down) {
+        self.down.lock().unwrap().stopped = Some(down.clone());
+        self.cuts_the_link();
+        let told: Vec<_> = self
+            .kept
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|kept| kept.told.clone())
+            .collect();
+        for told in told {
+            let _ = told.send(Linked::Down(down.clone())).await;
         }
     }
 
@@ -457,6 +488,173 @@ async fn a_link_cut_part_way_links_again_and_the_next_send_lands_whole() {
     assert_eq!(world.taken.bundles(), 1, "the runner took the code once");
 }
 
+/// **The relay's refusal of the window's `heads_held` of `web`**, its code and data as the
+/// window's link was told them (#9345).
+fn refused_heads_held(world: &World) -> Refusal {
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    link.call_refused_within(
+        Command::HeadsHeld {
+            project,
+            repo: "workspaces/app/web".to_owned(),
+        },
+        Duration::from_secs(30),
+    )
+    .expect_err("refused")
+}
+
+/// A link that stopped, as a kept link tells the relay: `how` sets which way.
+fn stopped(how: impl FnOnce(&mut Down)) -> Down {
+    let mut down = Down::because("the runner's link stopped");
+    how(&mut down);
+    down
+}
+
+/// **A link that is down and being linked again is refused `not_linked`** (#9345, D8.5 of
+/// #9337): read by its code, with no data, and nothing waits for `link_down` to tell it apart.
+#[tokio::test(start_paused = true)]
+async fn a_link_that_is_down_and_being_linked_again_is_refused_not_linked() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world.faults.cuts_the_link();
+    world
+        .faults
+        .still_linking_because("the runner's machine did not answer")
+        .await;
+
+    let refused = world.on_the_window(refused_heads_held).await.unwrap();
+
+    assert_eq!(refused.code, session::NOT_LINKED, "{refused:?}");
+    assert_eq!(refused.data, None, "{refused:?}");
+    assert_eq!(world.taken.heads_asked(), 0, "nothing reached the runner");
+}
+
+/// **A runner gone is refused `link_stopped`, its reason `gone`** (#9345).
+#[tokio::test(start_paused = true)]
+async fn a_runner_gone_is_refused_link_stopped_gone() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world.faults.stops(stopped(|down| down.gone = true)).await;
+
+    let refused = world.on_the_window(refused_heads_held).await.unwrap();
+
+    assert_eq!(refused.code, session::LINK_STOPPED, "{refused:?}");
+    assert_eq!(refused.data().reason, Some(RefusalReason::Gone));
+}
+
+/// **A machine whose host key changed is refused `link_stopped`, its reason
+/// `host_key_changed`** (#9345).
+#[tokio::test(start_paused = true)]
+async fn a_machine_whose_host_key_changed_is_refused_link_stopped_host_key_changed() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world
+        .faults
+        .stops(stopped(|down| down.host_key_changed = true))
+        .await;
+
+    let refused = world.on_the_window(refused_heads_held).await.unwrap();
+
+    assert_eq!(refused.code, session::LINK_STOPPED, "{refused:?}");
+    assert_eq!(refused.data().reason, Some(RefusalReason::HostKeyChanged));
+}
+
+/// **A machine that refuses is refused `link_stopped`, its reason `refused`** (#9345).
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_refuses_is_refused_link_stopped_refused() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world
+        .faults
+        .stops(stopped(|down| down.refused = true))
+        .await;
+
+    let refused = world.on_the_window(refused_heads_held).await.unwrap();
+
+    assert_eq!(refused.code, session::LINK_STOPPED, "{refused:?}");
+    assert_eq!(refused.data().reason, Some(RefusalReason::Refused));
+}
+
+/// **A relay before 1.109 keeps today's reading of its refusals** (#9345, D8.11 of #9337): to a
+/// window whose link to it speaks 1.108, a link that is down and one that stopped are both
+/// `not_started` with no data, which that window takes at its word, as before.
+#[tokio::test(start_paused = true)]
+async fn a_relay_before_typed_refusals_says_a_link_down_or_stopped_was_not_started() {
+    let world = World::speaking(Versions {
+        relay: BEFORE_TYPED_REFUSALS,
+        ..Versions::default()
+    })
+    .await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    world.faults.cuts_the_link();
+    world
+        .faults
+        .still_linking_because("the runner's machine did not answer")
+        .await;
+
+    let down = world.on_the_window(refused_heads_held).await.unwrap();
+    assert_eq!(down.code, session::NOT_STARTED, "{down:?}");
+    assert_eq!(down.data, None, "{down:?}");
+
+    world.faults.stops(stopped(|down| down.gone = true)).await;
+    let gone = world.on_the_window(refused_heads_held).await.unwrap();
+    assert_eq!(gone.code, session::NOT_STARTED, "{gone:?}");
+    assert_eq!(gone.data, None, "{gone:?}");
+}
+
+/// The version before the typed refusals and `heads_held`'s abilities (1.109, #9345).
+const BEFORE_TYPED_REFUSALS: Version = Version {
+    major: 1,
+    minor: 108,
+};
+
+/// **`heads_held` answers the runner's abilities to the window, and a relay before 1.109 none**
+/// (#9345, D10.6 of #9337): what the window learns what the runner can do from.
+#[tokio::test(start_paused = true)]
+async fn the_window_learns_the_runners_abilities_from_heads_held_and_none_through_an_older_relay() {
+    fn abilities(world: &World) -> Vec<session::Ability> {
+        let (link, project) = world.sessions.link_in_a_test().expect("held");
+        link.heads_held(&project, "workspaces/app/web")
+            .expect("answered")
+            .expect("a host of 1.100 or later")
+            .abilities
+    }
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    assert_eq!(
+        world.on_the_window(abilities).await.unwrap(),
+        [session::Ability::TypedRefusals]
+    );
+
+    let older = World::speaking(Versions {
+        relay: BEFORE_TYPED_REFUSALS,
+        ..Versions::default()
+    })
+    .await;
+    older
+        .on_the_window(|world| world.sessions.hold().expect("held"))
+        .await
+        .unwrap();
+    assert!(older.on_the_window(abilities).await.unwrap().is_empty());
+}
+
 /// **The relay held linking again, then `link_back`** (#9344): while no link is up the window's
 /// send is refused as one nothing was started for, in the relay's words with the last reason it
 /// was told; once a new link is up the window's send lands.
@@ -483,7 +681,7 @@ async fn a_relay_linking_again_refuses_until_link_back_and_then_answers() {
         "{said}"
     );
     assert!(
-        said.ends_with(&format!("({})", session::NOT_STARTED)),
+        said.ends_with(&format!("({})", session::NOT_LINKED)),
         "{said}"
     );
     assert_eq!(world.taken.bundles(), 0);

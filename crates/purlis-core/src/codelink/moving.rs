@@ -509,6 +509,7 @@ fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(
             )));
         }
     }
+    super::base_held(repo, path)?;
     let path = path
         .to_str()
         .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;

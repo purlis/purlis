@@ -459,6 +459,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "point_kubectl",
             "policy_log",
             "pool_code_reset",
+            "pool_code_set",
             "pool_held_runners",
             "pool_named_by",
             "pool_setup",
