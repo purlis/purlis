@@ -532,3 +532,39 @@ mod over_connections {
         }
     }
 }
+
+/// **One narrow seat per chat** (#9561, after #9567's review): a chat's past-wait builds share
+/// its age, so without this one settle could hand one chat every narrow seat and leave another
+/// chat, past its wait too, waiting. A chat already building narrow is skipped while it does.
+#[test]
+fn past_their_wait_each_chat_takes_one_narrow_seat_at_most() {
+    let mut pool = Pool::new(Shape { slots: 2, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    for lease in 3..=5 {
+        pool.ask(lease, chat(3), Label::ABuild, start);
+    }
+    let later = start + Duration::from_secs(1);
+    pool.ask(6, chat(4), Label::ABuild, later);
+    let told = pool.tick(later + WAITS_AT_MOST);
+    let overflowed: Vec<u64> = told
+        .iter()
+        .filter(|told| matches!(told.said, Said::Overflow { .. }))
+        .map(|told| told.lease)
+        .collect();
+    assert_eq!(overflowed, vec![3, 6], "one seat each for chats 3 and 4");
+    assert_eq!(pool.counts().overflow, 2);
+    // Chat 3's narrow build ends. Going narrow met its wait, so its other builds wait from
+    // then and none goes narrow now: the seat stays free.
+    let after = pool.gone(3, later + WAITS_AT_MOST + Duration::from_secs(5));
+    for lease in [4, 5] {
+        assert!(
+            said_to(&after, lease)
+                .iter()
+                .all(|said| !matches!(said, Said::Overflow { .. })),
+            "{lease}"
+        );
+    }
+    assert_eq!(pool.counts().overflow, 1);
+}

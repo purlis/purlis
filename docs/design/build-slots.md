@@ -155,12 +155,14 @@ make -- -j8`. Its label is "a build".
     anyone narrow, so a chat past its wait takes a free slot like any other.
   - **Going narrow meets the chat's wait**, as a grant does: its next build waits from then, not
     from its first request, so a chat that keeps asking is not sent narrow for ever.
-  - **At most N builds run narrow at once, machine-wide.** A chat past its wait while N
+  - **At most N builds run narrow at once, machine-wide, one per chat.** A chat past its wait while N
     already do keeps waiting, oldest first, and goes narrow when one of them ends or is
     granted a slot when one frees, whichever comes first. **This is where the limit gives**:
     on a day when queues pass 20 minutes, up to 2N builds run, N of them 2 wide. The load then
-    stays below (N × K) + (N × 2), at most 1½ T, for every build the host holds. Past that, a
-    chat's wait can pass 20 minutes.
+    stays below (N × K) + (N × min(2, K)) for every build the host holds: 1½ T from 4 cores up,
+    and at most 2 T below that (4 on 2 cores, 5 on 3). Past that, a chat's wait can pass 20
+    minutes. A chat already building narrow is skipped for a seat, so one chat's builds, which
+    share its age, never take every seat.
 - **The host bounds what it holds:**
   - 64 waiting connections per chat (a quarter of the machine's) and 256 on the machine. A
     chat's 9th build waits like its 2nd. Past either bound, the request is refused and the

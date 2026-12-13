@@ -95,7 +95,9 @@ impl Shape {
     }
 
     /// **How many builds run past their wait at once, machine-wide**: as many as there are
-    /// slots. With them, the load stays below `slots × width + slots × narrow`, 1½ the cores.
+    /// slots, one per chat. With them, the builds the host holds run at most
+    /// `slots × width + slots × narrow` wide: 1½ the cores from 4 cores up (18 on 12), and
+    /// below 4 cores at most twice the cores (2 on 1, 4 on 2, 5 on 3).
     pub fn most_overflowing(self) -> usize {
         self.slots
     }
@@ -498,25 +500,40 @@ impl Pool {
             });
             self.met(waiter.owner, now);
         }
-        // Past their wait, oldest chat first: built narrow at once, while fewer than
-        // `most_overflowing` do. The rest keep waiting, and their places.
+        // Past their wait, oldest chat first, one per chat: built narrow at once, while fewer
+        // than `most_overflowing` do. The rest keep waiting, and their places.
         let room = self
             .shape
             .most_overflowing()
             .saturating_sub(self.overflow.len());
-        let mut past: Vec<(Instant, usize, u64)> = self
+        let mut past: Vec<(Instant, usize, u64, Owner)> = self
             .waiting
             .iter()
             .enumerate()
-            .map(|(at, waiter)| (self.since(waiter.owner, now), at, waiter.lease))
-            .filter(|(since, _, _)| now.saturating_duration_since(*since) >= WAITS_AT_MOST)
+            .map(|(at, waiter)| {
+                (
+                    self.since(waiter.owner, now),
+                    at,
+                    waiter.lease,
+                    waiter.owner,
+                )
+            })
+            .filter(|(since, ..)| now.saturating_duration_since(*since) >= WAITS_AT_MOST)
             .collect();
-        past.sort();
-        let going: Vec<u64> = past
-            .into_iter()
-            .take(room)
-            .map(|(_, _, lease)| lease)
-            .collect();
+        past.sort_by_key(|(since, at, ..)| (*since, *at));
+        // One narrow seat per chat: a chat's past-wait builds share its age, so without this
+        // one chat could take every seat while another, past its wait too, kept waiting.
+        let mut seated: Vec<Owner> = self.overflow.values().map(|(owner, _)| *owner).collect();
+        let mut going: Vec<u64> = Vec::new();
+        for (_, _, lease, owner) in past {
+            if going.len() >= room {
+                break;
+            }
+            if !seated.contains(&owner) {
+                seated.push(owner);
+                going.push(lease);
+            }
+        }
         let mut narrowed: Vec<Owner> = Vec::new();
         for lease in going {
             let Some(at) = self.waiting.iter().position(|waiter| waiter.lease == lease) else {
