@@ -26,6 +26,9 @@
 //!   **how many rows the
 //!   forge listed that are no item purlis can key** ([`Held::skipped`]), which `purlis doctor`
 //!   names.
+//! - **Each milestone's own counts, as the forge's milestone list said** ([`Held::milestones`],
+//!   #9510): how many of its items are open and closed on the forge, so a long-running
+//!   milestone's progress is the forge's, not only that of the items purlis holds.
 //! - **Whole or not at all**: each write is a temp file renamed over the old one
 //!   ([`crate::rewrite::replace`]).
 //! - **Bounded**: at most [`MOST_ITEMS`] items a repo. Past it, the closed items changed
@@ -44,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{Kind, Milestone, State, Tracker, TrackerKey, WorkItem};
-use crate::forge::backend::{About, Visibility};
+use crate::forge::backend::{About, Milestones, Visibility};
 
 /// The folder of [`root`], in a data home.
 pub const DIR: &str = "item-cache";
@@ -196,6 +199,16 @@ impl Rights {
     }
 }
 
+/// **A milestone's own counts**, as the forge's milestone list said (#9510): how many of its
+/// items are open and closed on the forge, those purlis does not hold included. GitHub counts
+/// its pull requests among them; GitLab its issues alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MilestoneCount {
+    pub title: String,
+    pub open: u64,
+    pub closed: u64,
+}
+
 /// The file, as written.
 #[derive(Debug, Serialize, Deserialize)]
 struct File {
@@ -213,6 +226,9 @@ struct File {
     skipped: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     read_at: Option<Timestamp>,
+    /// Each milestone's counts, as the forge's last milestone read said; absent before one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    milestones: Vec<MilestoneCount>,
     #[serde(default)]
     items: Vec<Cached>,
 }
@@ -231,6 +247,7 @@ pub struct Held {
     visibility: Option<Visibility>,
     skipped: u64,
     read_at: Option<Timestamp>,
+    milestones: Vec<MilestoneCount>,
 }
 
 impl Held {
@@ -269,6 +286,14 @@ impl Held {
     /// `None` before the first. What the Work view says its items are as of, offline included.
     pub fn read_at(&self) -> Option<Timestamp> {
         self.read_at
+    }
+
+    /// **Each milestone's own counts**, as the fill's last read of the repo's milestones said,
+    /// in the forge's order; empty before one (#9510). A milestone the read did not list (past
+    /// its pages), or listed with no counts and none held before, is not here: its progress is
+    /// the items purlis holds of it.
+    pub fn milestones(&self) -> &[MilestoneCount] {
+        &self.milestones
     }
 }
 
@@ -350,6 +375,7 @@ impl ItemCache {
             visibility: file.visibility.as_deref().and_then(Visibility::parse),
             skipped: file.skipped,
             read_at: file.read_at,
+            milestones: file.milestones,
         }
     }
 
@@ -451,6 +477,33 @@ impl ItemCache {
         })
     }
 
+    /// **Keeps each milestone's counts as the forge's milestone read of `place`'s repo
+    /// answered** (`WorkItems::milestone_progress`), in place of those held (#9510). A milestone
+    /// the read listed with no counts (on GitLab a closed one, one past its cap, or one whose
+    /// own count failed) keeps the counts held of its title, or has none (#9553's review). Its
+    /// items and cursor stay.
+    pub fn set_milestones(&self, place: &Place, read: &Milestones) -> io::Result<()> {
+        self.change(place, |held| {
+            let counts: Vec<MilestoneCount> = read
+                .listed
+                .iter()
+                .filter_map(|m| match (m.open_issues, m.closed_issues) {
+                    (Some(open), Some(closed)) => Some(MilestoneCount {
+                        title: m.title.clone(),
+                        open,
+                        closed,
+                    }),
+                    _ => held
+                        .milestones
+                        .iter()
+                        .find(|was| was.title == m.title)
+                        .cloned(),
+                })
+                .collect();
+            held.milestones = counts;
+        })
+    }
+
     /// Reads what `place` holds, makes `change`, bounds it and writes it whole, one change at a
     /// time in this process.
     fn change(&self, place: &Place, change: impl FnOnce(&mut Held)) -> io::Result<()> {
@@ -466,6 +519,7 @@ impl ItemCache {
             visibility: held.visibility.map(|v| v.word().to_owned()),
             skipped: held.skipped,
             read_at: held.read_at,
+            milestones: held.milestones,
             items: held.items,
         };
         self.write(place, &file)

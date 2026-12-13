@@ -749,14 +749,23 @@ impl GitLab {
 
     /// The milestones of `repo` with their progress: the active ones, or with `all` every one,
     /// at most [`MILESTONE_PAGES`](crate::forge::backend::MILESTONE_PAGES) pages of them.
-    /// GitLab's milestone carries no issue counts, so each one listed is asked its project's
-    /// issue statistics by its title: one more call per milestone (#6476).
+    /// GitLab's milestone carries no issue counts, so a milestone is asked its project's issue
+    /// statistics by its title, one more call each (#6476): only the first
+    /// [`MILESTONE_COUNTS`](crate::forge::backend::MILESTONE_COUNTS) active ones, so a read makes
+    /// at most [`milestone_calls`](crate::forge::backend::milestone_calls) calls. A closed
+    /// milestone, one past those, or one whose own count failed is listed with no counts
+    /// rather than failing the read (#9553's review).
+    ///
+    /// The project's own milestones only, as [`GitLab::milestone_id`] sets an issue's by: a
+    /// group's milestone, which `include_ancestors` would add, has an iid of the group's, which
+    /// no issue of the project is set to by.
     pub(crate) fn milestone_progress(
         &self,
         caller: &Caller,
         repo: &str,
         all: bool,
     ) -> Result<crate::forge::backend::Milestones, ForgeError> {
+        use crate::forge::backend::{MILESTONE_COUNTS, MILESTONE_PAGES};
         let project = Self::repo_of(repo);
         let base = if all {
             format!("{project}/milestones")
@@ -766,7 +775,7 @@ impl GitLab {
         let doing = format!("listing the milestones of {repo}");
         let mut listed = Vec::new();
         let mut cut = true;
-        for page in 1..=crate::forge::backend::MILESTONE_PAGES {
+        for page in 1..=MILESTONE_PAGES {
             let joint = if base.contains('?') { '&' } else { '?' };
             let call = Call::get(
                 format!("{base}{joint}per_page=100&page={page}"),
@@ -780,36 +789,43 @@ impl GitLab {
                 break;
             }
         }
-        listed
+        let mut counted = 0;
+        let listed = listed
             .into_iter()
             .map(|m| {
-                let counts: Statistics = self.typed(
-                    caller,
-                    &Call::get(
-                        format!("{project}/issues_statistics?milestone={}", quote(&m.title)),
-                        LIST_TIMEOUT,
-                    ),
-                    &format!("counting the issues of milestone {} of {repo}", m.title),
-                )?;
-                let counts = counts.statistics.counts;
-                Ok(crate::forge::backend::MilestoneProgress {
+                let active = m.state == "active";
+                let counts = if active && counted < MILESTONE_COUNTS {
+                    counted += 1;
+                    self.typed::<Statistics>(
+                        caller,
+                        &Call::get(
+                            format!("{project}/issues_statistics?milestone={}", quote(&m.title)),
+                            LIST_TIMEOUT,
+                        ),
+                        &format!("counting the issues of milestone {} of {repo}", m.title),
+                    )
+                    .inspect_err(|why| {
+                        tracing::debug!("purlis: a milestone's issues were not counted: {why}")
+                    })
+                    .ok()
+                    .map(|answer| answer.statistics.counts)
+                } else {
+                    None
+                };
+                crate::forge::backend::MilestoneProgress {
                     number: m.iid,
-                    state: if m.state == "active" {
-                        "open".into()
-                    } else {
-                        m.state
-                    },
+                    state: if active { "open".into() } else { m.state },
                     title: m.title,
                     description: m.description.unwrap_or_default(),
                     due_on: m.due_date,
-                    open_issues: counts.opened,
-                    closed_issues: counts.closed,
+                    open_issues: counts.as_ref().map(|c| c.opened),
+                    closed_issues: counts.as_ref().map(|c| c.closed),
                     url: m.web_url,
                     updated_at: m.updated_at,
-                })
+                }
             })
-            .collect::<Result<_, _>>()
-            .map(|listed| crate::forge::backend::Milestones { listed, cut })
+            .collect();
+        Ok(crate::forge::backend::Milestones { listed, cut })
     }
 
     pub(crate) fn create_milestone(

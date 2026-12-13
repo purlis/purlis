@@ -1867,8 +1867,8 @@ mod cases {
         assert_eq!(
             shown,
             [
-                (4, "M4", "open", Some(due), 3, 9),
-                (5, "M5", "open", None, 1, 0),
+                (4, "M4", "open", Some(due), Some(3), Some(9)),
+                (5, "M5", "open", None, Some(1), Some(0)),
             ]
         );
         assert_eq!(read[0].description, "");

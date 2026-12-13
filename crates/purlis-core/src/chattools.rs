@@ -1743,18 +1743,20 @@ pub fn forge_milestones(
     }
     let mut lines = vec![format!("{path}: {} milestones", listed.len())];
     for m in &listed {
-        let open = m["open_issues"].as_u64().unwrap_or(0);
-        let closed = m["closed_issues"].as_u64().unwrap_or(0);
+        let progress = match (m["open_issues"].as_u64(), m["closed_issues"].as_u64()) {
+            (Some(open), Some(closed)) => format!("{closed}/{} closed", open + closed),
+            // The forge was not asked its counts, or did not answer them.
+            _ => "not counted".to_owned(),
+        };
         let due = m["due_on"].as_str().map_or_else(
             || "no due date".to_owned(),
             // The date of an RFC 3339 time, cut on a character whatever the forge wrote.
             |d| format!("due {}", d.chars().take(10).collect::<String>()),
         );
         lines.push(format!(
-            "#{} {} · {closed}/{} closed · {due} · {} · {}",
+            "#{} {} · {progress} · {due} · {} · {}",
             m["number"],
             crate::shown::line(m["title"].as_str().unwrap_or_default()),
-            open + closed,
             m["state"].as_str().unwrap_or_default(),
             m["url"].as_str().unwrap_or_default(),
         ));

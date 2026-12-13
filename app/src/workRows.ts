@@ -41,9 +41,13 @@ export function groupsOf(model: WorkModel, by: WorkGroupBy): WorkGroup[] {
   return by === "state" ? model.groups.state : model.groups.milestone;
 }
 
-/** The rows of `group`, in its order. */
-export function groupRows(model: WorkModel, group: WorkGroup): WorkRow[] {
-  const byKey = new Map(model.rows.map((row) => [row.key, row]));
+/** **The model's rows by key**: built once per model, and read by each of its groups. */
+export function rowsByKey(model: WorkModel): ReadonlyMap<string, WorkRow> {
+  return new Map(model.rows.map((row) => [row.key, row]));
+}
+
+/** The rows of `group`, in its order, from the model's rows by key ({@link rowsByKey}). */
+export function groupRows(byKey: ReadonlyMap<string, WorkRow>, group: WorkGroup): WorkRow[] {
   return group.rows.flatMap((key) => byKey.get(key) ?? []);
 }
 
@@ -52,14 +56,39 @@ export function progressSaid(group: WorkGroup): string {
   return `${group.closed} of ${group.total} closed`;
 }
 
+/** **A group's count, said** where its badge draws a bare number: "3 items", "1 item". */
+export function groupCountSaid(group: WorkGroup): string {
+  return group.total === 1 ? "1 item" : `${group.total} items`;
+}
+
+/** A repo as the person names it, from its place: `github:github.com/acme/api` is `acme/api`. */
+function repoNamed(place: string): string {
+  const at = place.indexOf("/", place.indexOf(":") + 1);
+  return at < 0 ? place : place.slice(at + 1);
+}
+
+/**
+ * **The repos a milestone spans**, where its title is shared by more than one and their
+ * milestones are drawn as one group: "In acme/api and team/app". None for a group in one repo.
+ */
+export function groupReposSaid(group: WorkGroup): string | undefined {
+  if (group.repos.length < 2) return undefined;
+  const names = group.repos.map(repoNamed);
+  const last = names.pop();
+  return `In ${names.join(", ")} and ${last}`;
+}
+
 /** A group's name with its due day where it has one: "1.0, due 2026-12-31". */
 export function groupSaid(group: WorkGroup): string {
   return group.due === null ? group.title : `${group.title}, due ${group.due}`;
 }
 
-/** **"200 of 431"**, where the model's cap left some of `group`'s items out of its rows. */
+/**
+ * **"200 of 431"**, where the model's cap left some of the items purlis holds of `group` out of its
+ * rows. Items the forge counts that purlis does not hold are not rows it could show.
+ */
 export function groupCappedSaid(group: WorkGroup): string | undefined {
-  return group.rows.length < group.total ? `${group.rows.length} of ${group.total}` : undefined;
+  return group.rows.length < group.held ? `${group.rows.length} of ${group.held}` : undefined;
 }
 
 /**
@@ -68,7 +97,7 @@ export function groupCappedSaid(group: WorkGroup): string | undefined {
  * latest 200), that none of them is shown.
  */
 export function groupNoneSaid(group: WorkGroup): string {
-  return group.total === 0
+  return group.held === 0
     ? `No items in ${group.title}`
     : "None of its items is among the latest 200 shown";
 }
