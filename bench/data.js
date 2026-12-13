@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797198698922,
+  "lastUpdate": 1797199769404,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77112,6 +77112,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3322285,
             "unit": "ms",
             "extra": "median of 5 runs: 100.974, 101.165, 101.332, 101.565, 101.862 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e6f42b7e80ea4e2f18818219c9f075c8588262bf",
+          "message": "Bump the actions group across 1 directory with 2 updates (#9238)\n\nBumps the actions group with 2 updates in the / directory: [actions/setup-node](https://github.com/actions/setup-node) and [taiki-e/install-action](https://github.com/taiki-e/install-action).\n\n\nUpdates `actions/setup-node` from 7.1.0 to 7.2.0\n- [Release notes](https://github.com/actions/setup-node/releases)\n- [Commits](https://github.com/actions/setup-node/compare/949feb2413d6458794dcd2491c4babbbce0c15c1...8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)\n\nUpdates `taiki-e/install-action` from 2.90.11 to 2.90.16\n- [Release notes](https://github.com/taiki-e/install-action/releases)\n- [Changelog](https://github.com/taiki-e/install-action/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/taiki-e/install-action/compare/073e1fd0bc889c9aee68dbaaa927cde1b5653a83...ba5e746c23a7afe3397118297613968c6e2d46e6)\n\n---\nupdated-dependencies:\n- dependency-name: actions/setup-node\n  dependency-version: 7.2.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n  dependency-group: actions\n- dependency-name: taiki-e/install-action\n  dependency-version: 2.90.13\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-13T20:47:26Z",
+          "tree_id": "71a9178bbec2a6dc70d39b93c804ac0395047beb",
+          "url": "https://github.com/purlis/purlis/commit/e6f42b7e80ea4e2f18818219c9f075c8588262bf"
+        },
+        "date": 1797199752853,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7033745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.698, 0.703, 0.717, 0.725 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.586062,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.487, 16.506, 16.586, 16.653, 16.726 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.93655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.139, 101.915, 101.937, 102.127, 102.503 ms"
           }
         ]
       }
