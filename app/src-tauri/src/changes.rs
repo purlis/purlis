@@ -538,7 +538,15 @@ fn real<T>(config: Option<&Path>, then: impl FnOnce(&Reach) -> T) -> T {
     let device = purlis_core::machine::log_name(config, &purlis_core::dispatch::host());
     then(&Reach {
         backend_of: &|repo: &Repo| repo.backend(),
-        route: &|https: &str| https.to_owned(),
+        route: &|https: &str| {
+            // A scenario run's served forge takes the push (#9501); every other build pushes
+            // to the URL as printed.
+            #[cfg(feature = "e2e")]
+            if let Some(served) = crate::e2eforge::push_route(https) {
+                return served;
+            }
+            https.to_owned()
+        },
         device: &device,
     })
 }

@@ -114,6 +114,12 @@ fn stand_in_from(var: impl Fn(&str) -> Option<String>) -> Option<StandIn> {
     })
 }
 
+/// Where the window's push to `url` goes: the served forge, while the run serves one
+/// ([`StandIn::push_route`]).
+pub(crate) fn push_route(url: &str) -> Option<String> {
+    stand_in()?.push_route(url)
+}
+
 /// **The run's stand-in forge**: the server its served-forge file names while it names one,
 /// else the recording.
 #[derive(Clone)]
@@ -130,6 +136,16 @@ impl StandIn {
             stand_in: self.clone(),
             tokens,
         })
+    }
+
+    /// **Where a push to `url` goes while a forge is served**: `https://<host>/<path>` at the
+    /// server's `<root>/<host>/<path>`, as it serves it; `None` while none is served, or for a URL
+    /// that is not `https`. A route, not the run's git config: a push refuses a clone whose git
+    /// config rewrites where pushes go (`url.<base>.pushInsteadOf`), as it should.
+    pub(crate) fn push_route(&self, url: &str) -> Option<String> {
+        let rest = url.strip_prefix("https://")?;
+        let root = self.served_root()?;
+        Some(format!("{}/{rest}", root.trim_end_matches('/')))
     }
 
     /// The served forge's root, while its file names one.
@@ -310,6 +326,19 @@ mod tests {
             "a served forge that does not answer is not answered by the recording"
         );
 
+        assert_eq!(
+            stand_in
+                .push_route("https://github.com/acme/app.git")
+                .as_deref(),
+            Some("http://127.0.0.1:9/github.com/acme/app.git"),
+            "a push goes to the served forge"
+        );
+        assert_eq!(
+            stand_in.push_route("git@github.com:acme/app.git"),
+            None,
+            "only an https URL is routed"
+        );
+
         std::fs::remove_file(&served).expect("the server ended");
         assert!(
             forge
@@ -322,6 +351,20 @@ mod tests {
             stand_in_from(|name| (name == SERVED_FORGE).then(|| "x".to_owned())).is_none(),
             "a run with no recording has no stand-in at all"
         );
+    }
+
+    #[test]
+    fn a_push_is_routed_nowhere_while_no_forge_is_served() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let recorded = dir.path().join("forge.json");
+        let served = dir.path().join("served.json");
+        let stand_in = stand_in_from(|name| match name {
+            RECORDED_FORGE => Some(recorded.display().to_string()),
+            SERVED_FORGE => Some(served.display().to_string()),
+            _ => None,
+        })
+        .expect("named");
+        assert_eq!(stand_in.push_route("https://github.com/acme/app.git"), None);
     }
 
     #[test]

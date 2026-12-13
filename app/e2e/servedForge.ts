@@ -11,8 +11,9 @@ import { built, THE_RUNS_SERVED_FORGE, THE_RUNS_TREE } from "./harness.js";
  * by `fake-harness --serve-forge`, which the scenario jobs already build beside the app.
  *
  * While a spec serves it, the `e2e` build sends the window's forge calls to it
- * (`SERVED_FORGE` in `src-tauri/src/e2eforge.rs`), and the window's pushes reach it through the
- * run's git config ({@link gitConfigForServed}). Unlike a recording it keeps state as a forge does: a push
+ * (`SERVED_FORGE` in `src-tauri/src/e2eforge.rs`), and the window's pushes too (its push route,
+ * `push_route` there). Never through the run's git config: a push refuses a clone whose config
+ * rewrites where pushes go. Unlike a recording it keeps state as a forge does: a push
  * opens a request, its CI runs as the spec scripted it, and a merge closes the issue it names.
  * It serves `acme/app` on github.com (and `group/proj` on gitlab.com), its bare repo holding one
  * commit on `main`.
@@ -37,23 +38,6 @@ export type ServedForge = {
 /** The URL `path` of `host` is served at under `root`: its `https://` spelled `<root>/`. */
 export function servedAt(root: string, host: string, path: string): string {
   return `${root.replace(/\/$/, "")}/${host}/${path.replace(/^\//, "")}`;
-}
-
-/**
- * **The run's git config lines that send pushes to github.com and gitlab.com to the server at
- * `root`**: appended to `THE_RUNS_GIT_CONFIG` for the spec's length, and taken out after.
- *
- * `pushInsteadOf`, never `insteadOf`: `git remote get-url origin`, which purlis reads to know a
- * clone's forge, answers with `insteadOf` applied, and a clone whose origin read as the server's
- * loopback address was on no forge the plane knows, so nothing of it was watched (#9582's first
- * run). A push is rewritten and the origin is left as the person wrote it.
- */
-export function gitConfigForServed(root: string): string {
-  const base = root.replace(/\/$/, "");
-  return ["github.com", "gitlab.com"]
-    .flatMap((host) => [`[url "${base}/${host}/"]`, `\tpushInsteadOf = https://${host}/`])
-    .concat("")
-    .join("\n");
 }
 
 async function asked(url: string, method: string, body?: unknown): Promise<unknown> {

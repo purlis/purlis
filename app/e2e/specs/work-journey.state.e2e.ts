@@ -15,11 +15,11 @@ import {
 import { join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { theProjectsFoldersAreAccepted } from "../acting.js";
-import { READY, THE_RUNS_GIT_CONFIG, THE_RUNS_GIT_IDENTITY, THE_RUNS_TREE } from "../harness.js";
+import { READY, THE_RUNS_GIT_IDENTITY, THE_RUNS_TREE } from "../harness.js";
 import { pickAndStart } from "../opening.js";
 import { focusWorkspace, runFromThePalette } from "../reach.js";
 import { runningIn } from "../running.js";
-import { gitConfigForServed, type ServedForge, serveTheForge } from "../servedForge.js";
+import { type ServedForge, serveTheForge } from "../servedForge.js";
 import { bringChatForward, endChatById } from "../started.js";
 import {
   aProjectOfItsOwn,
@@ -50,7 +50,7 @@ import {
  * whose reads fill the Work view's items, watches only a clone with one (`mergewatch.rs`).
  *
  * Nothing is left behind: the chat ended, the sign-in signed out and the accounts files put back,
- * the run's git config put back, the server ended (the window's calls go back to the recording)
+ * the server ended (the window's calls go back to the recording)
  * and the project of its own closed.
  */
 
@@ -200,16 +200,13 @@ describe("an issue started in the Work view is pushed with Closes and merged (#7
   let folder = "";
   let session = 0;
   let request = 0;
-  let gitConfigWas = "";
   let accountsWere = new Map<string, string | undefined>();
 
   before(async () => {
     first = (await ask<string[]>("open_planes"))[0];
     accountsWere = theAccountsFiles();
-    gitConfigWas = readFileSync(THE_RUNS_GIT_CONFIG, "utf8");
     const served = await serveTheForge();
     forge = served;
-    writeFileSync(THE_RUNS_GIT_CONFIG, gitConfigWas + gitConfigForServed(served.root));
     const issue = (await served.github("POST", "issues", { title: TITLE })) as { number: number };
     number = issue.number;
     branch = `${number}-fix-the-login-page`;
@@ -255,7 +252,6 @@ describe("an issue started in the Work view is pushed with Closes and merged (#7
         await ask("forge_sign_out", { id: account.id });
     });
     await step(() => theAccountsFilesAsTheyWere(accountsWere));
-    await step(() => writeFileSync(THE_RUNS_GIT_CONFIG, gitConfigWas));
     await step(() => forge?.stop());
     await step(closeTheProjectsOfItsOwn);
     await step(async () => {
