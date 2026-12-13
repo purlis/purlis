@@ -69,9 +69,11 @@ fn a_background_command_holding_its_output_file_is_still_running_until_it_ends()
         .append(true)
         .open(&file)
         .expect("opened");
+    // `exec`: one process on every shell, so the child alone holds the file. Linux's `sh`
+    // forks `sleep` below itself, which would hold it below the child too.
     let mut command = std::process::Command::new("/bin/sh");
     command
-        .args(["-c", "sleep 30"])
+        .args(["-c", "exec sleep 30"])
         .stdout(out)
         .stderr(std::process::Stdio::null());
     let mut child = crate::forklock::spawn(&mut command).expect("a command starts");
