@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797201164211,
+  "lastUpdate": 1797202650567,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -30768,6 +30768,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 141, 118, 122, 127, 130, 125, 141, 126, 120, 139 ms; worst 141 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e8fe998194b04ca95f915abe06f521218737e255",
+          "message": "Quiet notes: a command still running is looked at until it ends; the roster lists only what changed (#9570) (#9589)\n\n* Quiet notices and the roster: tests for a running command and a roster of what changed (red; #9570)\n\nA quiet note on a task whose background command still holds its output file open says the\ncommand is still running; a turn's roster lists only the tasks that changed since the last\nturn. Stubs keep the old behaviour so these fail on their assertions.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHJGWSTK13PKTDBNZ5MB17\nPurlis-Persona: steward\n\n* Quiet notices name a running command; each turn lists only the tasks that changed (#9570)\n\n- A task waiting on a background command of its own, quiet for 20 minutes, was always noted\n  as 'the command may have ended without waking it'. The app now asks lsof which processes\n  hold that command's output file open, and where one runs below the task's program (its\n  parents read in-process, the program itself not counted) the note says the command is still\n  running, naming its program from purlis's fixed list. Any doubt keeps the old note.\n- A turn's roster of open tasks lists only the tasks whose state, prompt, long-running mark,\n  program or restart changed since the last turn, and how many others are as they were. A\n  start briefing (each SessionStart, a compaction's included) clears what was told, so the\n  next turn lists them all.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHJGWSTK13PKTDBNZ5MB17\nPurlis-Persona: steward\n\n* Running-command test: one process on every shell (#9570)\n\nLinux's sh forks sleep below itself, so the test's command was two processes, and the one below\nthe child held the file too. exec makes it one on every platform.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHJGWSTK13PKTDBNZ5MB17\nPurlis-Persona: steward\n\n* Quiet notes and the roster: tests for a stalled running command, a change past the cap and a lost delivery (red; #9570)\n\nThe tests the review of #9581 asked for, against #9581's behaviour: a\nstill-running stretch is noted once and never looked at again, the roster\nis cut to its cap before it is compared, the none-changed line drops\n\"and N more\", and what a turn is told advances whether or not its answer\nwas delivered. The next commit fixes each.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QYK218AM28SCD9ZWN2W2XS\nPurlis-Persona: steward\n\n* Quiet notes: a command still running is looked at until it ends; the roster compares before it cuts and is told once delivered (#9570)\n\n- A task waiting on a background command still running is asked about\n  again at each look: once nothing holds the command's output, it is\n  noted as having no output after all, and a command still running two\n  hours after the task was last heard from is noted again as possibly\n  stuck (Note::RunningLong). The app asks the operating system only when\n  the watch needs it (Watch::asks_whether_running), outside its lock.\n- The roster is compared with what the chat was told before it is cut to\n  MOST_ROWS, so a change past the cap is listed at a later turn, and the\n  none-changed line keeps \"and N more\".\n- Working::roster_since no longer moves Told: the app keeps what a turn\n  was told (Told::roster_delivered) only where its hook has not hung up,\n  so a timed-out turn's change is listed again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QYK218AM28SCD9ZWN2W2XS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T20:52:24Z",
+          "tree_id": "57bd7a6bc364f5a051f41a4d57b03de33556edd5",
+          "url": "https://github.com/purlis/purlis/commit/e8fe998194b04ca95f915abe06f521218737e255"
+        },
+        "date": 1797202634535,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 43, 42, 43, 40, 42, 43, 42, 41, 38 ms; worst 49 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 71, 43, 43, 45, 46, 45, 44, 43, 44, 44 ms; worst 71 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 67, 52, 51, 51, 53, 51, 52, 51, 52 ms; worst 67 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 63, 48, 55, 50, 49, 51, 46, 51, 47, 51 ms; worst 63 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 40, 49, 49, 44, 33, 48, 43, 40, 41 ms; worst 49 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 313, 318, 317, 310, 331, 311, 310, 314, 312, 324 ms; worst 331 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 53, 39, 41, 38, 50, 49, 56, 46, 48 ms; worst 56 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 135,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 154, 135, 131, 126, 153, 135, 148, 129, 129 ms; worst 154 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 41, 55, 37, 37, 41, 38, 39 ms; worst 55 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 39, 38, 38, 40, 39, 38, 38, 40 ms; worst 40 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 40, 43, 44, 43, 41, 43, 41, 44 ms; worst 47 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 40, 41, 43, 43, 41, 40, 42, 43, 42 ms; worst 58 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 36, 50, 43, 42, 37, 44, 36, 45, 38 ms; worst 50 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 267,
+            "unit": "ms",
+            "extra": "median of 10 switches: 273, 266, 258, 286, 268, 262, 272, 270, 254, 265 ms; worst 286 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 47, 51, 51, 72, 51, 59, 48, 61, 43 ms; worst 72 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 118, 119, 140, 128, 128, 127, 122, 116, 136 ms; worst 140 ms; commit e8fe998194b04ca95f915abe06f521218737e255, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
