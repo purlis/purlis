@@ -3,6 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -198,6 +199,9 @@ describe("an issue started in the Work view is pushed with Closes and merged (#7
     // Signed in before the project opens: the merge watch resolves a clone's account once.
     await ask("forge_sign_in_with_token", { kind: "github", host: "github.com", token: TOKEN });
     plane = aProjectOfItsOwn(9501, (root) => {
+      // The run's profile, as its own project has it: the reporting harness, which tells its
+      // turn's start and its Stop.
+      copyFileSync(join(first, "charter.local.toml"), join(root, "charter.local.toml"));
       const ws = join(root, "workspaces", "alpha");
       mkdirSync(ws, { recursive: true });
       const clone = join(ws, "app");
