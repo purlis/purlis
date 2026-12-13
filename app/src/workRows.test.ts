@@ -13,10 +13,15 @@ import {
   chatShows,
   chatStatesSaid,
   emptySaid,
+  groupCappedSaid,
+  groupCountSaid,
   groupNoneSaid,
+  groupReposSaid,
+  groupRows,
   keySaid,
   milestoneSaid,
   repoSaid,
+  rowsByKey,
   rowsShown,
   startable,
   unreadSaid,
@@ -25,6 +30,7 @@ import {
 } from "./workRows";
 import {
   CAPPED_WORK,
+  MILESTONE_WORK,
   MAY_ALL,
   MAY_NOTHING,
   MAY_TRIAGE,
@@ -209,8 +215,57 @@ describe("a group with no row (W7, #737)", () => {
   });
 
   it("says it has no item where it holds none", () => {
-    const empty = { ...milestone("milestone:0.9"), closed: 0, total: 0 };
+    const empty = { ...milestone("milestone:0.9"), closed: 0, total: 0, held: 0 };
     expect(groupNoneSaid(empty)).toBe("No items in 0.9");
+  });
+
+  it("says none of its items is shown where the forge counts items purlis holds none of", () => {
+    const counted = { ...milestone("milestone:0.9"), closed: 380, total: 384 };
+    expect(groupNoneSaid(counted)).toBe("None of its items is among the latest 200 shown");
+  });
+});
+
+describe("a group's counts and repos (#9510)", () => {
+  const milestone = (key: string) => {
+    const group = MILESTONE_WORK.groups.milestone.find((each) => each.key === key);
+    if (group === undefined) throw new Error(`no group ${key}`);
+    return group;
+  };
+
+  it("says its count in words, for the badge's bare number", () => {
+    expect(groupCountSaid(milestone("milestone:1.0"))).toBe("3 items");
+    expect(groupCountSaid(milestone("milestone:1.1"))).toBe("1 item");
+  });
+
+  it("names the repos a milestone shared by title spans, and none for one repo", () => {
+    expect(groupReposSaid(milestone("milestone:1.0"))).toBe("In acme/api and team/app");
+    expect(groupReposSaid(milestone("milestone:1.1"))).toBeUndefined();
+    expect(
+      groupReposSaid({
+        ...milestone("milestone:1.0"),
+        repos: [
+          "github:github.com/acme/api",
+          "github:github.com/acme/web",
+          "github:github.com/acme/app",
+        ],
+      }),
+    ).toBe("In acme/api, acme/web and acme/app");
+  });
+
+  it("says the cap left rows out only of the items purlis holds, not of the forge's count", () => {
+    const counted = { ...milestone("milestone:1.0"), closed: 40, total: 43 };
+    expect(groupCappedSaid(counted)).toBeUndefined();
+    expect(groupCappedSaid({ ...counted, held: 205 })).toBe("3 of 205");
+  });
+
+  it("reads each group's rows from one map of the model's rows", () => {
+    const byKey = rowsByKey(MILESTONE_WORK);
+    expect(byKey.size).toBe(MILESTONE_WORK.rows.length);
+    expect(groupRows(byKey, milestone("milestone:1.0")).map((row) => row.title)).toEqual([
+      "Ship the board",
+      "Draw the progress",
+      "Count every item",
+    ]);
   });
 });
 

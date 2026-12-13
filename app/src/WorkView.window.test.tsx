@@ -265,13 +265,13 @@ describe("the Work view", () => {
     await opened();
 
     await userEvent.click(screen.getByRole("radio", { name: "Board" }));
-    const open = await screen.findByRole("region", { name: "Open" });
+    const open = await screen.findByRole("group", { name: "Open" });
     expect(titles(within(open).getByRole("grid"))).toEqual([
       "Ship the board",
       "Say the due day",
       "Sort by number",
     ]);
-    const closed = screen.getByRole("region", { name: "Closed" });
+    const closed = screen.getByRole("group", { name: "Closed" });
     expect(titles(within(closed).getByRole("grid"))).toEqual([
       "Draw the progress",
       "Count every item",
@@ -279,16 +279,23 @@ describe("the Work view", () => {
     ]);
 
     await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
-    const due = await screen.findByRole("region", { name: "1.0, due 2026-12-31" });
-    expect(within(due).getByRole("progressbar", { name: "Progress of 1.0" })).toHaveAttribute(
+    const due = await screen.findByRole("group", { name: "1.0, due 2026-12-31" });
+    expect(within(due).getByRole("meter", { name: "Progress of 1.0" })).toHaveAttribute(
       "aria-valuetext",
       "2 of 3 closed",
     );
+    expect(within(due).getByText("3 items")).toBeInTheDocument();
+    expect(within(due).getByText("In acme/api and team/app")).toBeInTheDocument();
+    const groups = within(screen.getByTestId("work-by-milestone"));
+    expect(groups.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "1.0, due 2026-12-31",
+      "1.1",
+      "No milestone",
+    ]);
     expect(
-      within(screen.getByTestId("work-by-milestone"))
-        .getAllByRole("region")
-        .map((region) => region.getAttribute("aria-label")),
-    ).toEqual(["1.0, due 2026-12-31", "1.1", "No milestone"]);
+      groups.queryAllByRole("region"),
+      "one landmark per milestone is noise: the groups are no landmarks",
+    ).toEqual([]);
   });
 
   it("keeps the grouping chosen across a switch to another tab and back", async () => {
@@ -296,13 +303,13 @@ describe("the Work view", () => {
     render(<App />);
     await opened();
     await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
-    await screen.findByRole("region", { name: "1.1" });
+    await screen.findByRole("group", { name: "1.1" });
 
     await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
     await waitFor(() => expect(selected()).toContain("Port the picker"));
     await userEvent.click(within(strip()).getByRole("tab", { name: /Work · alpha/ }));
 
-    await screen.findByRole("region", { name: "1.1" });
+    await screen.findByRole("group", { name: "1.1" });
     expect(screen.getByRole("radio", { name: "Milestones" })).toBeChecked();
   });
 

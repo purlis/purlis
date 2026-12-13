@@ -12,10 +12,13 @@
 //! - **One call on GitHub, more on GitLab**
 //!   ([`crate::forge::backend::WorkItems::milestone_progress`]): a GitHub milestone carries its
 //!   issue counts, so a read is one call per page of a hundred. A GitLab milestone has none, so
-//!   this catalogue is a GitLab caller that also asks one `issues_statistics` call per
-//!   milestone listed (#6476). A page subscribed to the answer asks again every
-//!   [`FRESH_SECONDS`], so a GitLab project with ten open milestones costs eleven calls a
-//!   minute while the page is open; a chat's MCP call asks once.
+//!   this catalogue is a GitLab caller that also asks one `issues_statistics` call per active
+//!   milestone listed (#6476), for the first
+//!   [`MILESTONE_COUNTS`](crate::forge::backend::MILESTONE_COUNTS) of them; a closed one, one
+//!   past those, or one whose count failed answers null counts (#9553's review). A page
+//!   subscribed to the answer asks again every [`FRESH_SECONDS`], so a GitLab project with ten
+//!   open milestones costs eleven calls a minute while the page is open, and never more than
+//!   [`milestone_calls`](crate::forge::backend::milestone_calls); a chat's MCP call asks once.
 //! - **As whoever asks** ([`Reach::caller`]): a page as the person in the window, in the
 //!   background (`Caller::window().background()`), which [`crate::forge::route`] sends on their
 //!   sign-in, else their `gh` or `glab` login; a chat's MCP call as that chat (`Caller::mcp`),
@@ -39,7 +42,7 @@ pub const NAME: &str = "forge_milestones";
 
 /// How long an answer stays good: a page subscribed to it is asked again after this, and
 /// never sooner, so a live page asks its forge about once a minute: one call a page on
-/// GitHub, and one more per milestone on GitLab.
+/// GitHub, and one more per counted milestone on GitLab.
 pub const FRESH_SECONDS: u64 = 60;
 
 /// Who asks the forge, and how a repo's backend is made.
@@ -275,8 +278,16 @@ pub fn result() -> Value {
                 "description": "When it is due (RFC 3339), or null.",
             },
             "state": string("open or closed."),
-            "open_issues": integer("How many of its issues are open."),
-            "closed_issues": integer("How many of its issues are closed."),
+            "open_issues": {
+                "type": ["integer", "null"],
+                "description": "How many of its issues are open, or null where the forge was \
+                                not asked (on GitLab a closed milestone, or one past the first \
+                                20 active ones) or did not answer.",
+            },
+            "closed_issues": {
+                "type": ["integer", "null"],
+                "description": "How many of its issues are closed, or null as open_issues is.",
+            },
             "url": string("Its page on GitHub."),
             "updated_at": string("When it last changed (RFC 3339)."),
         }))),
