@@ -66,8 +66,6 @@
 //! this file is stage 1 unchanged: the lexer now reads its three tables off a `Cfg` so the two
 //! `shlex` configurations the oracle uses are one state machine rather than two.
 
-use std::rc::Rc;
-
 use crate::guardcaps::MAX_NESTING;
 use crate::memstore::is_python_space;
 
@@ -1714,12 +1712,9 @@ pub struct Reading {
 /// of a segment made by one walk, so each own reading is paired with its own segment's outward
 /// one by the segment itself, never by position (#7092). A line that will not lex is read as
 /// [`segment_argv`] reads it, a logical line at a time, by the same walk.
-///
-/// Shared, not copied: a hit on a large text kept from before is the same readings, and a copy
-/// of them for each asker cost a whole verdict more than the walk it saved (#9594).
-pub fn segment_readings(cmd: &str) -> Rc<[Reading]> {
+pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     if cmd.len() < LARGE_READING {
-        return read_segments(cmd).into();
+        return read_segments(cmd);
     }
     // One hook reads a large body again and again: the floor, the merge reading, and the hold
     // each walk the same text, and the walk is the cost of it (#7245). A reading is a pure
@@ -1730,7 +1725,7 @@ pub fn segment_readings(cmd: &str) -> Rc<[Reading]> {
         kept.borrow()
             .iter()
             .find(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, unread, cased, readings)| (*unread, *cased, Rc::clone(readings)))
+            .map(|(_, _, unread, cased, readings)| (*unread, *cased, readings.clone()))
     }) {
         report(unread);
         if cased {
@@ -1739,13 +1734,12 @@ pub fn segment_readings(cmd: &str) -> Rc<[Reading]> {
         return readings;
     }
     let ((readings, unread), cased) = case_read_within(|| unread_within(|| read_segments(cmd)));
-    let readings: Rc<[Reading]> = readings.into();
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= LARGE_READINGS_KEPT {
             kept.remove(0);
         }
-        kept.push((cmd.to_owned(), reading, unread, cased, Rc::clone(&readings)));
+        kept.push((cmd.to_owned(), reading, unread, cased, readings.clone()));
     });
     readings
 }
@@ -1764,7 +1758,7 @@ type KeptReading = (
     (bool, bool, bool),
     Option<Unread>,
     bool,
-    Rc<[Reading]>,
+    Vec<Reading>,
 );
 
 std::thread_local! {
@@ -2728,8 +2722,8 @@ mod tests {
         let _: Option<()> = on_either_reading(|| {
             seen.push(
                 segment_readings(cmd)
-                    .iter()
-                    .map(|r| r.outward.clone())
+                    .into_iter()
+                    .map(|r| r.outward)
                     .collect(),
             );
             None

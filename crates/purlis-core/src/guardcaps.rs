@@ -1551,7 +1551,7 @@ fn scripts_within(argv: &[String]) -> Vec<String> {
 /// (`-m 'call `f()` first'`), and a word the walk could not measure is read.
 fn substitutions_within(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for reading in shellseg::segment_readings(text).iter() {
+    for reading in shellseg::segment_readings(text) {
         for (k, word) in reading.own.iter().enumerate() {
             let source = reading.own_source.get(k).map_or("", String::as_str);
             let expands = |spelled: &str| {

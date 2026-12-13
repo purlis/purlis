@@ -2780,6 +2780,34 @@ fn command_lines(lines: &[&str]) -> Vec<CommandLine> {
 }
 
 fn layout_of(cmd: &str) -> Vec<LayoutLine> {
+    // A text with no `<<`, or with no line after its first, holds no heredoc body: every line
+    // is a command line, and the walk below would answer just that. It read every opener
+    // and every substitution of such a line to find so, and the guards ask it of each
+    // substitution's text too, which was over a third of a whole verdict on a long line of
+    // them, past the hook's budget each night (`stress.yml`).
+    if !cmd.contains("<<") || !cmd.contains('\n') {
+        return cmd.split('\n').map(command_line).collect();
+    }
+    walked_layout_of(cmd)
+}
+
+/// A line of command text in [`layout_of`]'s answer, which no reading of a body changes.
+fn command_line(text: &str) -> LayoutLine {
+    LayoutLine {
+        text: text.to_owned(),
+        body: false,
+        drop: false,
+        executed: false,
+        fed: false,
+        expands: false,
+        foreign: false,
+        hedge: false,
+        shell: false,
+    }
+}
+
+/// [`layout_of`], read by walking each logical command and its heredocs.
+fn walked_layout_of(cmd: &str) -> Vec<LayoutLine> {
     let lines: Vec<&str> = cmd.split('\n').collect();
     let n = lines.len();
     let mut layout: Vec<LayoutLine> = Vec::new();
@@ -3305,9 +3333,17 @@ fn bodies_line_by_line(cmd: &str) -> Vec<(String, bool)> {
     while k < lines.len() {
         let line = Line::of(lines[k]);
         let mut next = k + 1;
+        // Where the line's first `$(`, backtick or `<(` ends: an opener stands after one of them
+        // exactly when it starts there or later. Found once for the line, not in a copy of all
+        // before each opener, which was a square of a line of many openers.
+        let chars = line.chars();
+        let first_opened = (0..chars.len()).find_map(|i| match chars[i] {
+            '`' => Some(i + 1),
+            '$' | '<' if chars.get(i + 1) == Some(&'(') => Some(i + 2),
+            _ => None,
+        });
         for opener in heredoc_openers(&line) {
-            let before = line.slice(0, opener.start);
-            if !(before.contains("$(") || before.contains('`') || before.contains("<(")) {
+            if !first_opened.is_some_and(|end| end <= opener.start) {
                 continue;
             }
             let h = &opener.header;
@@ -3870,9 +3906,9 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
     // A program that is one variable alone is read as `program` only where the line names it
     // outside the names of its assignments (`GIT_DIR=x $CARGO build` names no git).
     let names_it = names_outside_assignments(text, program);
-    for reading in shellseg::segment_readings(text).iter() {
+    for reading in shellseg::segment_readings(text) {
         let Some(built) =
-            built_program(reading, program).filter(|b| b.may_be && (names_it || !b.one_variable))
+            built_program(&reading, program).filter(|b| b.may_be && (names_it || !b.one_variable))
         else {
             continue;
         };
@@ -4639,6 +4675,120 @@ mod tests {
                 "the first text is no longer kept"
             );
             assert_eq!(through_the_memo(&first), fresh(&first));
+        }
+    }
+
+    mod a_text_that_holds_no_body {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// Texts of the pieces a layout reads: openers, quotes, substitutions, pipes, comments
+        /// and continuations, with and without newlines.
+        fn texts() -> impl Strategy<Value = String> {
+            proptest::collection::vec(
+                proptest::sample::select(vec![
+                    "<<", "<<-", "<<<", "'E'", "E", "\"", "'", "$(", ")", "`", "|", "&&", ";",
+                    "\\", "#", " ", "\n", "cat", "sh -c", "bash", "x", "case", "esac", "in",
+                ]),
+                0..24,
+            )
+            .prop_map(|pieces| pieces.concat())
+        }
+
+        proptest! {
+            /// A text with no `<<`, or all on one line, is laid out without the walk,
+            /// and the answer is the walk's own.
+            #[test]
+            fn is_laid_out_as_the_walk_lays_it_out(text in texts()) {
+                let shortcut = !text.contains("<<") || !text.contains('\n');
+                prop_assume!(shortcut);
+                prop_assert_eq!(layout_of(&text), walked_layout_of(&text));
+            }
+        }
+
+        #[test]
+        fn a_long_line_of_substitutions_of_openers_is_laid_out_as_the_walk_lays_it_out() {
+            for text in [
+                format!("coproc N {}", "$(a<<A)".repeat(200)),
+                format!("2 {}", "$(a<<A) ".repeat(200)),
+                format!("env -S \"x{}\"", "$(a<<A)".repeat(200)),
+                "echo a\necho b \\\nc | sh\n".to_owned(),
+            ] {
+                assert_eq!(layout_of(&text), walked_layout_of(&text), "{text}");
+            }
+        }
+    }
+
+    mod the_bodies_read_line_by_line {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// [`bodies_line_by_line`] as it read before: each opener's line before it copied and
+        /// searched.
+        fn as_copied(cmd: &str) -> Vec<(String, bool)> {
+            if !cmd.contains("<<")
+                || !(pipes_into_a_shell(cmd) || hands_a_substitution_to_a_shell(cmd))
+            {
+                return Vec::new();
+            }
+            let lines: Vec<&str> = cmd.split('\n').collect();
+            let mut out = Vec::new();
+            let mut k = 0;
+            while k < lines.len() {
+                let line = Line::of(lines[k]);
+                let mut next = k + 1;
+                for opener in heredoc_openers(&line) {
+                    let before = line.slice(0, opener.start);
+                    if !(before.contains("$(") || before.contains('`') || before.contains("<(")) {
+                        continue;
+                    }
+                    let h = &opener.header;
+                    let (len, _) =
+                        body_extent(&lines[next.min(lines.len())..], &h.delim, h.expands, h.dash);
+                    out.push((lines[next..next + len].join("\n"), h.expands));
+                    next = (next + len + 1).min(lines.len());
+                }
+                k = next;
+            }
+            out
+        }
+
+        fn texts() -> impl Strategy<Value = String> {
+            proptest::collection::vec(
+                proptest::sample::select(vec![
+                    "<<",
+                    "<<'E'",
+                    "<<E",
+                    "<(",
+                    "$(",
+                    "(",
+                    ")",
+                    "`",
+                    "$",
+                    "<",
+                    "\"",
+                    "'",
+                    "|",
+                    " sh",
+                    "bash -c ",
+                    "cat",
+                    "\n",
+                    "E\n",
+                    "git add -A",
+                    " ",
+                ]),
+                0..24,
+            )
+            .prop_map(|pieces| pieces.concat())
+        }
+
+        proptest! {
+            /// The first substitution opener of a line is found once, and each heredoc opener
+            /// after it is read as before.
+            #[test]
+            fn are_the_bodies_read_by_copying_the_line_before_each_opener(text in texts()) {
+                prop_assert_eq!(bodies_line_by_line(&text), as_copied(&text));
+            }
         }
     }
 }

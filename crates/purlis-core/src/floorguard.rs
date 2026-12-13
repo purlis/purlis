@@ -1406,8 +1406,8 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     let mut filled = None;
     // Each segment's words read once, exactly, with its redirections taken out (#7423).
     let mut exact_segments: Vec<exact::Segment> = Vec::new();
-    let readings: std::rc::Rc<[shellseg::Reading]> = if reading_a_hedge() {
-        std::rc::Rc::from([])
+    let readings: Vec<shellseg::Reading> = if reading_a_hedge() {
+        Vec::new()
     } else {
         read_once.unwrap_or_else(|| shellseg::segment_readings(&lines))
     };
@@ -1548,10 +1548,10 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // words past their redirections, and the call from its program on.
     if runs != lines {
         for reading in shellseg::segment_readings(&runs)
-            .iter()
+            .into_iter()
             .filter(|_| !reading_a_hedge())
         {
-            exact_segments.push(exact::of_reading(reading));
+            exact_segments.push(exact::of_reading(&reading));
         }
     }
     let read: std::collections::HashSet<&[String]> = segments.iter().map(Vec::as_slice).collect();
