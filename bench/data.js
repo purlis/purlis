@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797146098310,
+  "lastUpdate": 1797196056178,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76860,6 +76860,48 @@ window.BENCHMARK_DATA = {
             "value": 101.740614,
             "unit": "ms",
             "extra": "median of 5 runs: 101.134, 101.317, 101.741, 102.004, 102.297 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "325b51339a0a93ebc244d9c8434566b2a501822e",
+          "message": "Merge guard: read a brace as zsh does, without reading a data program's words for BRACE_CCL (#9562) (#9590)\n\n* Merge guard: a brace in quotes in a forge api call is literal text (#9562)\n\napi_reason held any gh/glab api argument that opened with a {a,b} brace, reading\nwords whose quotes the lexer had already removed, so a quoted --jq object filter\nwas refused as a possible merge. The same case is held by shell_filled_api_reason,\nwhich reads each word as the lexer spelled it and keeps only the braces outside\nquotes and escapes; a word nothing measured is still held by opaque(). The check\nin api_reason is removed. Adds the guard oracle's whole-list marker.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBQ2MX49MGC95VC7JQ05P2\nPurlis-Persona: steward\n\n* Guard oracle: drop #9562's whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBQ2MX49MGC95VC7JQ05P2\nPurlis-Persona: steward\n\n* Merge guard: read a brace expansion from its outermost brace (#9562)\n\nA brace nested in another, or one holding a brace with no comma, was read\nwhere its innermost comma-holding brace starts, or not at all. It is now read\nby depth from the outermost brace, so one that opens a word or a flag is held\nin the forge api reading and in every other caller of the brace check.\n\nAdds the guard oracle's whole-list marker: this touches reader paths.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PXY7JNMYH9S49HB9BBPAR0\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PXY7JNMYH9S49HB9BBPAR0\nPurlis-Persona: steward\n\n* Merge guard: read a brace as zsh does, quoted range dots and BRACE_CCL (#9562)\n\nzsh reads a .. inside an unquoted brace as a range even where the dots are\nquoted, escaped or given by a double-quoted expansion, so the reader keeps\nquoted dots in its unquoted reading (merge::quoted_for_braces), in filled_in\nand placed::fill_of. A quoted comma or brace stays literal text.\n\nA line that may turn zsh's BRACE_CCL on (names it in any spelling, or sets zsh\noptions from words it builds) reads every brace that holds anything as an\nexpansion, at its level and every level nested in it.\n\nThe marker: this touches reader paths, so tools/guard-oracle/whole-list.toml\nmakes the run draw the guard oracle's whole list; the next commit removes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QMBY47YP8XXGSESB89HGDH\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QMBY47YP8XXGSESB89HGDH\nPurlis-Persona: steward\n\n* Merge guard: a data program's words never turn BRACE_CCL on (#9562)\n\nThe BRACE_CCL line check read the whole line with its quotes removed, so a\nbody, message or filter handed to gh, glab, git, jq or echo that only\nmentions an option's setter turned the mode on, and every {owner}-style\nplaceholder in a forge API write then read as an expansion. Those words are\nnow blanked before the check, except where the line may run text in the\nshell itself or make the program something else (eval, source, alias, a\nfunction, a built or quoted command word, ...), where it is read whole as\nbefore. A setter's own word is still read wherever its argument comes from.\n\nAdds the whole-list marker for the guard oracle's run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9R0RVE0C5CWZS4AY071PH93\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9R0RVE0C5CWZS4AY071PH93\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T20:07:05Z",
+          "tree_id": "1ef1940ae04a904392b2f713d3bc79518041e39c",
+          "url": "https://github.com/purlis/purlis/commit/325b51339a0a93ebc244d9c8434566b2a501822e"
+        },
+        "date": 1797196039623,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.377564,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.366, 0.369, 0.378, 0.378, 0.379 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5062255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.389, 16.431, 16.506, 16.549, 16.573 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.05813500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.048, 101.065, 102.058, 102.387, 102.457 ms"
           }
         ]
       }
