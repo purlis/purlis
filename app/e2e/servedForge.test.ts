@@ -48,13 +48,13 @@ describe("the run's served forge", () => {
     );
   });
 
-  it("sends git's github.com and gitlab.com to the server, and nothing else", () => {
+  it("sends pushes to github.com and gitlab.com to the server, and leaves the origin read alone", () => {
     expect(gitConfigForServed("http://127.0.0.1:9/")).toBe(
       [
         '[url "http://127.0.0.1:9/github.com/"]',
-        "\tinsteadOf = https://github.com/",
+        "\tpushInsteadOf = https://github.com/",
         '[url "http://127.0.0.1:9/gitlab.com/"]',
-        "\tinsteadOf = https://gitlab.com/",
+        "\tpushInsteadOf = https://gitlab.com/",
         "",
       ].join("\n"),
     );

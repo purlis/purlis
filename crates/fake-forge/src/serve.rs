@@ -6,7 +6,7 @@
 //!
 //! A forge's address is spelled as a path: `http://127.0.0.1:<port>/<host>/<path>` is asked of
 //! the fake as `https://<host>/<path>`, so one server answers `api.github.com`, `github.com`'s
-//! git and `gitlab.com` alike, and git reaches it with one `url.<server>/github.com/.insteadOf`.
+//! git and `gitlab.com` alike, and a push reaches it with one `url.<server>/github.com/.pushInsteadOf`.
 //!
 //! **The control surface**, under `/_fake/`, is what a spec does that no client of a forge does:
 //!

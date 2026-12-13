@@ -225,6 +225,7 @@ export const RUST_READERS = [
   "e2e/fence.test.ts",
   "e2e/gitAnswer.test.ts",
   "e2e/recordedForge.test.ts",
+  "e2e/servedForge.test.ts",
   "e2e/standInForge.test.ts",
   "e2e/upgrade.test.ts",
   "src/LoopPauseAsk.window.test.tsx",
