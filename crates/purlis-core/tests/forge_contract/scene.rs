@@ -77,6 +77,23 @@ pub struct Scene {
     /// The failed check the `annotations` case reads, as its forge's id and its name: on a
     /// live forge the one run of `charter/red`'s head, where the fixture holds one.
     pub red: Option<(u64, String)>,
+    /// The issue the `update` case changes, and what it changes it to: on a live forge the
+    /// case's own per-run issue and milestone ([`Scene::per_run_item`]), `None` until made.
+    pub item: Option<Item>,
+}
+
+/// The issue the `update` case changes, the milestone it sets, the label it sets, and the
+/// assignees the issue already has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    /// The issue's number (GitHub's `number`, GitLab's `iid`).
+    pub number: u64,
+    /// The milestone's number in its repo (GitHub's `number`, GitLab's `iid`), and its title.
+    pub milestone: u64,
+    pub milestone_title: String,
+    /// A label the repo holds.
+    pub label: String,
+    pub assignees: Vec<String>,
 }
 
 /// What `live.rs` made for one case's own request: its branches and, unless the case opens the
@@ -136,6 +153,21 @@ impl Scene {
             base: "main".into(),
             repo: "api".into(),
             red: Some((4, "lint".into())),
+            item: Some(Item {
+                number: 12,
+                milestone: 1,
+                milestone_title: "v1".into(),
+                label: "bug".into(),
+                assignees: vec!["octocat".into()],
+            }),
+        }
+    }
+
+    /// This scene, with the issue and milestone a live run made for the `update` case.
+    pub fn per_run_item(&self, item: Item) -> Scene {
+        Scene {
+            item: Some(item),
+            ..self.clone()
         }
     }
 

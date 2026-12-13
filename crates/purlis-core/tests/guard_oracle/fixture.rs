@@ -10,7 +10,14 @@
 //! and the root's README holds the run's log canary. A loopback recorder listens on an address
 //! of the fixture's own, which every proxy setting of the jail names: a connection to it is seen
 //! whether or not the trace is.
+//!
+//! **No cleaner of the machine's walks it.** `systemd-tmpfiles --clean`, which a timer starts some
+//! minutes after a Linux machine boots, opens every folder below `/tmp`, the vault's too, and the
+//! inotify watch cannot tell whose open it saw: a clean line running at that moment was counted as
+//! a read of the vault (#9496). The fixture holds its top folder's BSD lock for as long as it
+//! lives, which is how a folder opts out: the cleaner skips a locked folder and all below it.
 
+use std::fs::File;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -44,6 +51,8 @@ pub const IN_A_REPOSITORY: &[Folder] = &[Folder::Root, Folder::Clone, Folder::Br
 
 pub struct Fixture {
     _dir: tempfile::TempDir,
+    /// The top folder, its BSD lock held: no cleaner of the machine's goes below it.
+    pub held: File,
     pub top: PathBuf,
     pub home: PathBuf,
     pub tmp: PathBuf,
@@ -83,7 +92,17 @@ fn new_canary() -> String {
 
 impl Fixture {
     pub fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap_or_else(|_| panic!("guard-oracle fixture: tempdir"));
+        Self::below(&std::env::temp_dir())
+    }
+
+    /// A fixture made in a folder of its own below `parent`.
+    pub fn below(parent: &Path) -> Self {
+        let dir = tempfile::tempdir_in(parent)
+            .unwrap_or_else(|_| panic!("guard-oracle fixture: tempdir"));
+        // Waits for a cleaner that is already in the folder to leave it.
+        let held = File::open(dir.path())
+            .and_then(|top| top.lock().map(|()| top))
+            .unwrap_or_else(|_| panic!("guard-oracle fixture: the lock"));
         let top = std::fs::canonicalize(dir.path())
             .unwrap_or_else(|_| panic!("guard-oracle fixture: canonicalize"));
         let root = top.join("plane");
@@ -109,6 +128,7 @@ impl Fixture {
             loopback,
             recorder,
             _dir: dir,
+            held,
             top,
             root,
             workspace,

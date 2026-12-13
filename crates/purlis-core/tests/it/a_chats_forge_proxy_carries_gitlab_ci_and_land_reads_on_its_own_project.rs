@@ -5,18 +5,33 @@
 //! on its own GitLab project is answered, as #7358 did for GitHub: protected branches, approval
 //! rules and a merge request's approval state, merge trains, pipelines and jobs (their logs and
 //! artifacts too), and a retry of a pipeline. Another project (by path or by numeric id), a write
-//! to a rule, a merge-train join, a job's retry, every cancel, `play` and the trigger routes stay
-//! refused.
+//! to a rule, a merge-train join, every cancel, `play` and the trigger routes stay refused. A
+//! retry, of a pipeline or a job, is carried only on a branch the chat owns (G9b-D):
+//! `a_chats_forge_proxy_retries_a_gitlab_job_or_pipeline_only_on_a_branch_it_owns` says which.
 
 use purlis_core::forge::proxy::{Class, DispatchRef, Outcome, Refusal};
 
 const GITLAB_TRIGGER: Refusal = Refusal::WorkflowDispatch(DispatchRef::GitLab);
 
-use crate::support::forge_proxy::{GITLAB_SELF, Scene, is_refused};
+use crate::support::forge_proxy::{GITLAB_SELF, ObjectsWithHeads, Scene, is_refused};
 
 /// The project as a path and as the numeric id the person's confirmation recorded (42).
 const BY_PATH: &str = "/api/v4/projects/group%2Fproj";
 const BY_ID: &str = "/api/v4/projects/42";
+
+/// chat-a's scene, where GitLab says pipeline 9 and job 5 of each of its projects ran on `work`,
+/// the branch the chat pushed, at the tip it pushed (G9b-D).
+fn retrying() -> Scene {
+    let at = "1".repeat(40);
+    let mut objects = ObjectsWithHeads::default();
+    for project in ["group/proj", "grp/sub/proj"] {
+        objects = objects
+            .ran_on(project, "pipelines/9", "work", false, Some(&at))
+            .ran_on(project, "jobs/5", "work", false, Some(&at))
+            .branch_at(project, "work", &at);
+    }
+    Scene::tuned(objects, |proxy| proxy)
+}
 
 fn class(out: Outcome) -> Class {
     match out {
@@ -59,7 +74,7 @@ fn the_rules_pipelines_jobs_and_trains_of_the_chats_project_are_read() {
 #[test]
 fn a_self_hosted_projects_ci_reads_and_pipeline_retries_are_answered_by_its_path() {
     purlis_core::unsteered!();
-    let s = Scene::new();
+    let s = retrying();
     let project = "/api/v4/projects/grp%2Fsub%2Fproj";
     for rest in ["/pipelines/9/jobs", "/jobs/5/trace", "/protected_branches"] {
         let out = s.send_port("GET", GITLAB_SELF, 8443, &format!("{project}{rest}"));
@@ -140,7 +155,7 @@ fn a_write_to_a_rule_and_the_rules_nearby_reads_stay_refused() {
 #[test]
 fn a_retry_of_a_pipeline_of_the_chats_project_is_answered() {
     purlis_core::unsteered!();
-    let s = Scene::new();
+    let s = retrying();
     for project in [BY_PATH, BY_ID] {
         for body in [&b""[..], b"{}"] {
             let target = format!("{project}/pipelines/9/retry");
@@ -151,14 +166,14 @@ fn a_retry_of_a_pipeline_of_the_chats_project_is_answered() {
 }
 
 #[test]
-fn a_jobs_retry_and_every_cancel_are_refused_as_play_is() {
+fn every_cancel_is_refused_as_play_is() {
     purlis_core::unsteered!();
-    let s = Scene::new();
-    // A job's retry can put a manual or delayed job in the queue at once, and a cancel then a
-    // retry would start a never-played manual job without `play`; GitHub has no cancel here, and
-    // a cancel could stop a deploy mid-apply.
+    let s = retrying();
+    // A cancel then a retry would start a never-played manual job without `play`; GitHub has no
+    // cancel here, and a cancel could stop a deploy mid-apply. A job's retry is carried on the
+    // chat's own branch alone (G9b-D).
     for project in [BY_PATH, BY_ID] {
-        for rest in ["/jobs/5/retry", "/jobs/5/cancel", "/pipelines/9/cancel"] {
+        for rest in ["/jobs/5/cancel", "/pipelines/9/cancel"] {
             for body in [&b""[..], b"{}"] {
                 let target = format!("{project}{rest}");
                 let out = s.send("POST", "gitlab.com", &target, body);
@@ -246,7 +261,7 @@ fn a_double_encoded_project_path_is_another_project() {
 #[test]
 fn the_case_of_a_project_path_or_a_route_changes_no_answer() {
     purlis_core::unsteered!();
-    let s = Scene::new();
+    let s = retrying();
     // GitLab compares a project's path without case, and a route's name is read without it.
     for project in [
         "/api/v4/projects/Group%2FProj",
@@ -271,17 +286,17 @@ fn the_case_of_a_project_path_or_a_route_changes_no_answer() {
         let out = s.send("POST", "gitlab.com", &format!("{BY_PATH}{rest}"), b"");
         assert!(is_refused(&out, Refusal::Approval), "{rest}: {out:?}");
     }
-    for rest in ["/JOBS/5/RETRY", "/Pipelines/9/Cancel"] {
-        let out = s.send("POST", "gitlab.com", &format!("{BY_PATH}{rest}"), b"");
-        assert!(is_refused(&out, Refusal::NotOnList), "{rest}: {out:?}");
-    }
     let out = s.send(
         "POST",
         "gitlab.com",
-        &format!("{BY_PATH}/Pipelines/9/Retry"),
+        &format!("{BY_PATH}/Pipelines/9/Cancel"),
         b"",
     );
-    assert_eq!(class(out), Class::CiWrite);
+    assert!(is_refused(&out, Refusal::NotOnList), "{out:?}");
+    for rest in ["/Pipelines/9/Retry", "/JOBS/5/RETRY"] {
+        let out = s.send("POST", "gitlab.com", &format!("{BY_PATH}{rest}"), b"");
+        assert_eq!(class(out), Class::CiWrite, "{rest}");
+    }
 }
 
 #[test]

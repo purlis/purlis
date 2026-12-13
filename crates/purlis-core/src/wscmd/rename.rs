@@ -323,7 +323,7 @@ impl Move {
 /// never a key the record holds (`reopen::ViewOnDisk::held`).
 fn spelling(view: &str, workspace: &str) -> Option<(String, bool)> {
     match view {
-        "workspace-settings" | "changes" | "repo-instructions" => {
+        "workspace-settings" | "changes" | "repo-instructions" | "work" => {
             Some((workspace.to_owned(), true))
         }
         "todo" | "piece-files" | "piece-file" | "piece-diff" => Some((workspace.to_owned(), false)),
@@ -356,6 +356,7 @@ fn title_of(view: &str, workspace: &str) -> Option<String> {
         // "Settings", as at every other level, with the workspace it is at (D-1192-1).
         "workspace-settings" => "Settings",
         "changes" => "Changes",
+        "work" => "Work",
         "repo-instructions" => "Memory from the repo",
         "memory-archive" => "Archived memory",
         _ => return None,

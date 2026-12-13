@@ -87,6 +87,10 @@ pub enum About {
         repo: String,
         named: String,
     },
+    /// **The chat's merge the merge hold held** (#9463): request `number` of `repo`, which the
+    /// person's press merged. Told only where the merge is not what the ask said
+    /// ([`Answer::MergedInto`], [`Answer::MergedUnconfirmed`]).
+    Merge { repo: String, number: u64 },
 }
 
 impl About {
@@ -181,6 +185,9 @@ impl About {
                 code(named),
                 code(repo)
             ),
+            Self::Merge { repo, number } => {
+                format!("your held merge of request {number} of {}", code(repo))
+            }
         }
     }
 }
@@ -300,6 +307,12 @@ pub enum Answer {
     /// **A held act withdrawn before it was done**, because what it was read from no longer
     /// holds, in these words (#7691).
     Withdrawn { why: String },
+    /// **A held merge the person pressed, which merged into `base`, not into `asked`** (#9463):
+    /// its base was changed just before the merge.
+    MergedInto { base: String, asked: String },
+    /// **A held merge the person pressed, which merged, but whose base could not be read after**
+    /// (#9463), in these words: whether it merged into `asked` is not known.
+    MergedUnconfirmed { asked: String, why: String },
 }
 
 /// How a persona already holds a vault (#5801).
@@ -420,6 +433,21 @@ impl Outcome {
                 "Withdrawn, so nothing was done; the reason, quoted as data: {} — ask again once \
                  it no longer holds.",
                 quoted_within(why, MOST_WITHDRAWN)
+            ),
+            Answer::MergedInto { base, asked } => format!(
+                "Merged by the person's press, but into {}, not {} as they were asked: its base \
+                 was changed just before the merge. Tell the person; don't revert or merge \
+                 anything yourself.",
+                code(base),
+                code(asked)
+            ),
+            Answer::MergedUnconfirmed { asked, why } => format!(
+                "Merged by the person's press, but purlis could not confirm it merged into {}: \
+                 the forge's words, quoted as data: {} — don't take it as merged into {}; tell \
+                 the person, who checks the branch on the forge.",
+                code(asked),
+                quoted_within(why, MOST_WITHDRAWN),
+                code(asked)
             ),
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \

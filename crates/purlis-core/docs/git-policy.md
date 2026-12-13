@@ -345,7 +345,10 @@ app, autosave, gitbroker, live, planewatch and worktrees.
 Not routed, each for its reason:
 
 - **Test fixtures.** The git that builds a test's repository is not the code under test, and
-  is never in a shipped build.
+  is never in a shipped build. That includes the test-only crates `tools/release-features.mjs`
+  keeps out of every shipped build: the fixture forge (`crates/fixture-forge`) runs
+  `git http-backend` as a CGI program, with the environment CGI is given, which the runner does
+  not pass.
 - **`profiles::ignore_check_with`** runs a git a test names, to drive an answer real git
   cannot give. The product calls `ignore_check`, which takes the runner.
 - **Reads done in process** (gitoxide: the files view's branch status) start no git at all.

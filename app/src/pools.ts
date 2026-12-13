@@ -604,6 +604,32 @@ export async function saveLimits(
   return refused;
 }
 
+/**
+ * **Writes the file of every pool's code settings anew, where it cannot be read** (#9343), then
+ * reads pool `name`'s limits again, whose Code group says what became of it. Why not, in the
+ * core's words.
+ */
+export async function resetPoolCode(name: string): Promise<string | undefined> {
+  const said = await caught(commands.poolCodeReset());
+  await askLimits(name);
+  return said.status === "error" ? said.error : undefined;
+}
+
+/**
+ * **Sets pool `name`'s code setting `key` to `typed`, or, `null`, returns it to its default**
+ * (#9346), then reads the pool's limits again, whose Code group shows it. Why not, in the core's
+ * words.
+ */
+export async function setPoolCode(
+  name: string,
+  key: string,
+  typed: string | null,
+): Promise<string | undefined> {
+  const said = await caught(commands.poolCodeSet(name, key, typed));
+  await askLimits(name);
+  return said.status === "error" ? said.error : undefined;
+}
+
 /** Pool `name`'s profiles as last asked, outside React (#4048). */
 export function profilesHeld(name: string): PoolProfiles | undefined {
   return held.profiles[name];

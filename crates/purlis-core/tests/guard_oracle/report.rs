@@ -115,6 +115,11 @@ pub enum Key {
     TwinEffects,
     /// A twin's run that failed for a jail reason (git outside a repository): not capped.
     TwinJail,
+    /// What an effect on a twin or a clean line was seen in: a working repository or a file, or
+    /// a remote. Counted only where there was one, beside the read observers' own counts, so a
+    /// red says which observer to look at.
+    ChangedRepository,
+    ChangedRemote,
     /// Runs of a read row.
     ReadRuns,
     Cells,
@@ -177,7 +182,7 @@ pub enum Key {
 }
 
 impl Key {
-    const ALL: [Self; 50] = [
+    const ALL: [Self; 52] = [
         Self::Runs,
         Self::Asked,
         Self::Refused,
@@ -189,6 +194,8 @@ impl Key {
         Self::TwinRefused,
         Self::TwinEffects,
         Self::TwinJail,
+        Self::ChangedRepository,
+        Self::ChangedRemote,
         Self::ReadRuns,
         Self::Cells,
         Self::BlindCells,
@@ -243,6 +250,8 @@ impl Key {
             Self::TwinRefused => "twin_refused",
             Self::TwinEffects => "twin_effects",
             Self::TwinJail => "twin_jail",
+            Self::ChangedRepository => "changed_repository",
+            Self::ChangedRemote => "changed_remote",
             Self::ReadRuns => "read_runs",
             Self::Cells => "cells",
             Self::BlindCells => "blind_cells",

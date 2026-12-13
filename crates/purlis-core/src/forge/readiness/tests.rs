@@ -264,6 +264,39 @@ fn a_protection_that_could_not_be_read_is_unknown_and_never_ready() {
     assert_eq!(report.unknowns().count(), 1);
 }
 
+/// #9480: the check says what it reads, a rule that gates merges into the default branch, not
+/// that the branch is protected, and points at the lock row, which says whether purlis's lock
+/// covers it: three surfaces that read differently never seem to disagree.
+#[test]
+fn the_branch_check_says_it_reads_a_gating_rule_and_points_at_the_lock_row() {
+    assert_eq!(
+        CheckId::BranchProtection.title(),
+        "Merges into the default branch gated by a rule"
+    );
+    for (protected, opens) in [
+        (Fact::Known(true), "merges into main are gated by a rule."),
+        (
+            Fact::Known(false),
+            "no rule gates merges into the default branch,",
+        ),
+        (
+            Fact::unknown("Not Found"),
+            "whether a rule gates merges into the default branch was not read: Not Found.",
+        ),
+    ] {
+        let mut f = all_known(RepoRead::Read(facts(Role::Admin, OrgAccess::Approved)));
+        f.protected = protected;
+        let report = evaluate(&github("github.com"), "acme/app", Connection::SignIn, &f);
+        let detail = &check_of(&report, CheckId::BranchProtection).detail;
+        assert!(detail.starts_with(opens), "{detail}");
+        assert!(
+            detail.ends_with("Settings › Project › Repo locks."),
+            "{detail}"
+        );
+        assert!(!detail.contains("is protected"), "{detail}");
+    }
+}
+
 #[test]
 fn a_repo_that_could_not_be_read_is_never_ready_whatever_else_is_known() {
     let f = all_known(RepoRead::Unknown("Not Found".to_owned()));

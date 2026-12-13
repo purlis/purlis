@@ -67,6 +67,7 @@ fn a_harness_denial_tells_the_app_its_reason_as_written_on_a_line_of_its_own() {
     let reasons = Mutex::new(reasons);
     let _reading = listener.hear(Hearing {
         serve: purlis_core::hookwire::serve::refusing(),
+        build_slot: purlis_core::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| purlis_core::secrets::brokered::not_answered(writer)),
         each: Box::new(|_| Ok(())),
         answer: Box::new(|_, _| panic!("no ask")),

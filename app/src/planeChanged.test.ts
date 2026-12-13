@@ -12,6 +12,7 @@ import {
   skillsIn,
   skillSetsOfChats,
   todosIn,
+  workIn,
   CURATIONS,
   GIT,
   INSTRUCTIONS,
@@ -160,6 +161,26 @@ describe("whether a change concerns one view tab", () => {
     expect(concernsAView(told([change("todos", { workspace: "alpha" })]), alpha)).toBe(true);
     expect(concernsAView(told([change("todos", { workspace: "beta" })]), alpha)).toBe(false);
     expect(concernsAView(told([change("memory", { workspace: "alpha" })]), alpha)).toBe(false);
+  });
+
+  it("asks a Work view again for a link log, its folder or a clone, and no other write (W6)", () => {
+    const alpha = workIn("alpha");
+    const at = (path: string, workspace: string | null = "alpha") =>
+      concernsAView(told([change("workspace", { workspace, path })]), alpha);
+    expect(at("workspaces/alpha/work/01K6H0Z8Y3V1N3G4QK0A9T5B7C.jsonl")).toBe(true);
+    // Another workspace's log: the model folds every workspace's, aliases included.
+    expect(at("workspaces/beta/work/01K6H0Z8Y3V1N3G4QK0A9T5B7C.jsonl", "beta")).toBe(true);
+    expect(at("workspaces/alpha/workspace.json")).toBe(true);
+    expect(at("workspaces/alpha")).toBe(true);
+    expect(at("workspaces/alpha/api")).toBe(true);
+    expect(at("workspaces", null)).toBe(true);
+    expect(at("workspaces/beta/workspace.json", "beta")).toBe(false);
+    expect(at("workspaces/alpha/.worktrees/api/x/src/main.rs")).toBe(false);
+    expect(at("workspaces/alpha/api/src/main.rs")).toBe(false);
+    for (const kind of ["memory", "todos", "sessions", "artifacts"] as const) {
+      const path = `workspaces/alpha/${kind}/x.md`;
+      expect(concernsAView(told([change(kind, { workspace: "alpha", path })]), alpha)).toBe(false);
+    }
   });
 
   it("reads a memory's or todo's tab again when its workspace's own folder goes", () => {

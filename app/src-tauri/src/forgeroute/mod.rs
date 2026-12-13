@@ -394,6 +394,12 @@ pub trait Notices: Send + Sync {
     /// A credential for `host` was given to chat `session` of `project`: a Notice told for that
     /// host no longer stands.
     fn sign_in_ok(&self, project: &Path, session: u32, host: &str);
+
+    /// **The route was given to chat `session` of `project`** for `repos`, each `(host, path)`
+    /// (G12b, #7208): the app reads each repo's lock and warns of one with a gap the person has
+    /// not accepted ([`crate::lockwarning`]). Told once the chat is open, never before; the chat
+    /// goes on whatever the lock reads. Nothing by default.
+    fn route_given(&self, _project: &Path, _session: u32, _repos: &[(String, String)]) {}
 }
 
 pub struct NoNotices;
@@ -422,9 +428,10 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
     fn forget(&self, _session: u32) {}
-    /// **Whether a merge ask of project `project` waits on request `number` of `repo` on the
-    /// forge at `host` and `port`** (#9444): asked before the route carries a chat's retarget of
-    /// it. No where the project holds no merges.
+    /// **What waits, in project `project`, of the merge of request `number` of `repo` on the
+    /// forge at `host` and `port`** (#9444): a merge ask, or the request in a merge queue
+    /// (#9491). Asked before the route carries a chat's retarget of it. Nothing where the
+    /// project holds no merges.
     fn merge_waits(
         &self,
         _project: &Path,
@@ -432,8 +439,8 @@ pub trait HeldSinks: Send + Sync {
         _port: u16,
         _repo: &str,
         _number: u64,
-    ) -> bool {
-        false
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
+        None
     }
     /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
     /// whether the person's Accept reached it, from the records its hook's answer is made from,
@@ -1014,6 +1021,7 @@ impl ForgeRoutes {
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             let listed_project = project.clone();
+            let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
@@ -1044,6 +1052,14 @@ impl ForgeRoutes {
                         .into_iter()
                         .map(str::to_owned)
                         .collect()
+                }))
+                // The CI storage host the project names for a GitLab instance
+                // (`[gitlab_ci_storage]`, G9b-I), read as `[policy]` is at each redirect, so one
+                // the project drops is not followed again in a running chat.
+                .with_gitlab_ci_storage(Arc::new(move |host, port| {
+                    let named =
+                        purlis_core::enforcement::gitlab_ci_storage_in_force(&storage_project);
+                    purlis_core::enforcement::ci_storage_for(&named, host, port)
                 }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);
@@ -1394,11 +1410,14 @@ impl ForgeRoutes {
             self.forget_told(&ended);
         }
         if let Some(mut live) = gone {
+            // The listener goes first, so no new request reaches the proxy once the chat is
+            // retired; one already in flight is refused after it, and adds nothing to the
+            // forge-write log's count (#9411).
+            drop(live.bound.take());
             live.proxy.retire(&ChatId::new(run));
             if let Some(gate) = &self.seams.gate {
                 gate.leave(run);
             }
-            drop(live.bound.take());
             let _ = std::fs::remove_dir_all(&live.dir);
         }
     }
@@ -1995,6 +2014,20 @@ impl RouteGuard<'_> {
         // Its program ended before this commit: the route goes now, not at the app's exit.
         if ended {
             self.routes.stop(&self.run);
+            return;
+        }
+        // **The route is given to the chat's run** (G12b): its repos' locks are looked at, and an
+        // open one warned of, off this start.
+        let project = self
+            .routes
+            .live()
+            .get(&self.run)
+            .map(|live| live.project.clone());
+        if let (Some(project), Some(params)) = (project, self.params.as_ref()) {
+            self.routes
+                .seams
+                .notices
+                .route_given(&project, session, &params.repos);
         }
     }
 }
@@ -2151,6 +2184,13 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::RetargetWhileAsked => {
             "a merge ask waits on the request, so its base is not changed from a chat"
         }
+        Refusal::RetargetWhileQueued => {
+            "the request is in a merge queue, so its base is not changed from a chat"
+        }
+        Refusal::RetargetWhileQueueUnread => {
+            "the request was last seen in a merge queue and the forge does not say whether it is \
+             still there, so its base is not changed from a chat"
+        }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
         }
@@ -2215,6 +2255,15 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::WorkflowDispatch(_) => {
             "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
+        }
+        Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::Unread) => {
+            "GitLab did not say which branch of the chat's project the job or pipeline ran on"
+        }
+        Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::NotTheOwnedCommit) => {
+            "a job or pipeline is retried from a chat only at the commit the chat owns on its branch, never an earlier one"
+        }
+        Refusal::CiRetry(_) => {
+            "a job or pipeline is retried from a chat only on a branch the chat owns, never the default, a protected one, a tag or a merge request's ref"
         }
     }
 }

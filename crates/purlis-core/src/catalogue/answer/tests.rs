@@ -227,6 +227,25 @@ fn change_status_answers_each_change_record_as_data() {
     assert_eq!(bad.outcome, Err(ErrorKind::Refused));
 }
 
+/// It only reads, so it holds `changes/` shared (#9518): another reader there, another chat's
+/// `change_status` among them, never waits for it, nor it for that one.
+#[test]
+fn change_status_reads_beside_another_reader_of_the_changes() {
+    let p = project();
+    let changes = p.path().join("workspaces/alpha/changes");
+    std::fs::create_dir_all(&changes).unwrap();
+    let another = std::fs::File::open(&changes).unwrap();
+    another.lock_shared().unwrap();
+    let root = p.path().to_path_buf();
+    let (said, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || said.send(data(&root, "change_status", json!({}))));
+    let answer = answer.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(
+        answer.expect("it waits for no reader"),
+        json!({ "changes": [], "unreadable": [] })
+    );
+}
+
 #[test]
 fn a_parameter_the_query_does_not_take_or_out_of_its_type_is_refused() {
     let p = project();

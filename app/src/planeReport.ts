@@ -69,6 +69,9 @@ export type PlaneReport = {
   /** How much the sandbox of the chat in front holds (#2071), as its tab says it: what the
    *  title bar shows while this project is in front. `null` where no chat is in front. */
   sandbox?: SandboxSaid | null;
+  /** Whether a Work view is drawn in its tab in front (W6, #737): what the window tells the
+   *  forge poller while this project is in front (`mergeFocus.ts`). */
+  workView?: boolean;
   /** Where this project's unsaved work sits (charter-app#302), once read. */
   saving?: PlaneSaving;
   /** Whether a read of {@link saving} has answered, however it answered (#5325). */

@@ -101,6 +101,33 @@ pub enum Refused {
     /// git did not do what was asked.
     #[error("{0}")]
     Git(String),
+    /// **A bundle's base is not held** (#9345): a commit it was cut against is not here, or one
+    /// is and an object of its tree is not, as git's exit status says; never read from git's
+    /// words. The one refusal a send made again whole mends.
+    #[error("{}", missing_base_said(*reason, oids))]
+    MissingBase { reason: Base, oids: Vec<String> },
+}
+
+/// **What of a bundle's base is not held** ([`Refused::MissingBase`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base {
+    /// A commit the bundle names as its prerequisite.
+    Prerequisite,
+    /// An object of a prerequisite commit's tree, the commit itself held.
+    Objects,
+}
+
+fn missing_base_said(reason: Base, oids: &[String]) -> String {
+    let named = oids.join(", ");
+    match reason {
+        Base::Prerequisite => format!(
+            "the runner does not hold {named}, which the bundle needs, so nothing was taken"
+        ),
+        Base::Objects => format!(
+            "the runner holds {named} without all of its files, which the bundle needs, so \
+             nothing was taken"
+        ),
+    }
 }
 
 fn not_allowed(why: impl Into<String>) -> Refused {
@@ -896,6 +923,63 @@ fn holds_commit(repo: &Path, oid: &str) -> bool {
     run(repo, &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_ok_and(|ran| ran.ok())
 }
 
+/// **The commits a bundle at `path` needs, its prerequisites** (#9345): read from the bundle's own
+/// header, as git's bundle format writes it (a `-` line each, before the blank line that ends
+/// it), never from what git says of it. Only full commit names are read.
+fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
+    use std::io::BufRead;
+    let unread = |why: std::io::Error| Refused::Git(format!("the bundle could not be read: {why}"));
+    let mut lines =
+        std::io::BufReader::new(std::fs::File::open(path).map_err(unread)?).split(b'\n');
+    let mut needs = Vec::new();
+    while let Some(line) = lines.next().transpose().map_err(unread)? {
+        if line.is_empty() {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix(b"-") {
+            let oid = rest.split(|byte| *byte == b' ').next().unwrap_or_default();
+            let oid = String::from_utf8_lossy(oid).into_owned();
+            if an_oid(&oid) {
+                needs.push(oid);
+            }
+        }
+    }
+    Ok(needs)
+}
+
+/// **Whether `repo` holds the base a bundle at `path` was cut against** (#9345, D8.8 of #9337):
+/// each prerequisite commit, and every object of its tree, which git takes a bundle without and
+/// then cannot check out. Each is git's exit status alone. Refused
+/// [`Refused::MissingBase`] where not, naming the commits.
+pub(crate) fn base_held(repo: &Path, path: &Path) -> Result<(), Refused> {
+    let needs = prerequisites_of(path)?;
+    let lacks: Vec<String> = needs
+        .iter()
+        .filter(|oid| !holds_commit(repo, oid))
+        .cloned()
+        .collect();
+    if !lacks.is_empty() {
+        return Err(Refused::MissingBase {
+            reason: Base::Prerequisite,
+            oids: lacks,
+        });
+    }
+    if needs.is_empty() {
+        return Ok(());
+    }
+    // Every object each prerequisite's tree names, and none of its history: what a bundle's
+    // deltas may stand on.
+    let mut args = vec!["rev-list", "--objects", "--no-walk", "--quiet"];
+    args.extend(needs.iter().map(String::as_str));
+    if run(repo, &args)?.ok() {
+        return Ok(());
+    }
+    Err(Refused::MissingBase {
+        reason: Base::Objects,
+        oids: needs,
+    })
+}
+
 /// The refs a bundle at `path` carries, as `repo`'s git reads them.
 fn heads_of(repo: &Path, path: &Path) -> Result<Vec<Ref>, Refused> {
     let path = path
@@ -976,6 +1060,7 @@ pub fn receive(
                     )));
                 }
             }
+            base_held(repo, path)?;
             let path = path
                 .to_str()
                 .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
@@ -1031,27 +1116,34 @@ pub fn receive(
 /// **Check `repo`'s own work tree out on `branch`, where nothing is checked out there yet**, with
 /// `uncommitted`'s files written over it as uncommitted work: changed files changed, new ones
 /// untracked, deleted ones gone. No attribute from the tree is read, so no filter it names runs.
-/// A repository with a commit checked out is left as it is.
+/// A repository with a commit checked out is left as it is. HEAD names `branch` only once the
+/// tree and the uncommitted work are both written, so a take that dies between the two leaves
+/// HEAD unborn and the next take does both again (#9350).
 pub fn check_out_fresh(
     repo: &Path,
     branch: &str,
     uncommitted: Option<&str>,
 ) -> Result<(), Refused> {
-    let short = branch
-        .strip_prefix(HEADS)
-        .ok_or_else(|| not_allowed(format!("`{branch}` is not a branch to check out")))?;
+    if !branch.starts_with(HEADS) {
+        return Err(not_allowed(format!(
+            "`{branch}` is not a branch to check out"
+        )));
+    }
     let checked_out = run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if checked_out.ok() {
         return Ok(());
     }
     let attr = no_attributes(repo)?;
     let quiet = ["-c", "core.attributesFile=/dev/null", attr.as_str()];
+    let commit = format!("{branch}^{{commit}}");
     let mut args: Vec<&str> = quiet.to_vec();
-    args.extend(["checkout", "--quiet", "--force", "--no-guess", short, "--"]);
+    args.extend(["read-tree", "--reset", "-u", commit.as_str()]);
     let ran = run(repo, &args)?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
     }
+    #[cfg(any(test, feature = "test-support"))]
+    dies_here_in_a_test(repo)?;
     if let Some(uncommitted) = uncommitted {
         let source = format!("--source={uncommitted}");
         let mut args: Vec<&str> = quiet.to_vec();
@@ -1061,7 +1153,45 @@ pub fn check_out_fresh(
             return Err(git_failed("put the uncommitted work back", &ran));
         }
     }
+    // HEAD is born last (#9350): a take that dies before this leaves it unborn, so the next take
+    // checks the tree out again and puts the uncommitted work back.
+    let ran = run(repo, &["symbolic-ref", "HEAD", branch])?;
+    if !ran.ok() {
+        return Err(git_failed("check the code out", &ran));
+    }
     Ok(())
+}
+
+/// The repositories whose next take dies between writing its tree and putting the uncommitted
+/// work back ([`a_take_dies_before_its_restore_in_a_test`]).
+#[cfg(any(test, feature = "test-support"))]
+static DIES_BEFORE_RESTORE: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// **For tests only**: the next take into `repo` dies once its tree is written and before the
+/// uncommitted work is put back (#9350), leaving `repo` as a runner killed there leaves it. By
+/// path, so a test's take on a thread of the host's own is reached and no other test's is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn a_take_dies_before_its_restore_in_a_test(repo: &Path) {
+    DIES_BEFORE_RESTORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(repo.to_path_buf());
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn dies_here_in_a_test(repo: &Path) -> Result<(), Refused> {
+    let mut dying = DIES_BEFORE_RESTORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let here = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    match dying.iter().position(|one| *one == here || one == repo) {
+        Some(at) => {
+            dying.remove(at);
+            Err(Refused::Git("the take died before its restore".into()))
+        }
+        None => Ok(()),
+    }
 }
 
 /// The branches checked out in `repo`'s work trees, by their full names.
@@ -1653,10 +1783,24 @@ fn code_refused(why: Refused) -> purlis_host::protocol::session::Refusal {
     let code = match &why {
         Refused::NotAllowed(_) => session::NOT_ALLOWED,
         Refused::Git(_) => session::NOT_STARTED,
+        Refused::MissingBase { .. } => session::MISSING_BASE,
+    };
+    let data = match &why {
+        Refused::MissingBase { reason, oids } => session::RefusalData {
+            reason: Some(match reason {
+                Base::Prerequisite => session::RefusalReason::Prerequisite,
+                Base::Objects => session::RefusalReason::Objects,
+            }),
+            oids: oids.clone(),
+            ..session::RefusalData::default()
+        }
+        .held(),
+        _ => None,
     };
     session::Refusal {
         code: code.into(),
         why: why.to_string(),
+        data,
     }
 }
 
@@ -1851,6 +1995,7 @@ impl purlis_host::Code for Moves {
             purlis_host::protocol::session::Refusal {
                 code: purlis_host::protocol::session::NOT_STARTED.into(),
                 why,
+                data: None,
             }
         })?;
         let _ = self.first.set(std::time::SystemTime::now());
@@ -2010,6 +2155,7 @@ fn conversation_refused(
     session::Refusal {
         code: code.into(),
         why: why.to_string(),
+        data: None,
     }
 }
 
@@ -2021,6 +2167,7 @@ fn moves_scratch() -> Result<tempfile::TempDir, purlis_host::protocol::session::
         .map_err(|why| purlis_host::protocol::session::Refusal {
             code: purlis_host::protocol::session::NOT_STARTED.into(),
             why: format!("there is no room to move the work: {why}"),
+            data: None,
         })
 }
 

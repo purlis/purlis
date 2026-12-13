@@ -157,10 +157,10 @@ declare namespace PurlisPage {
           due_on: string | null;
           /** open or closed. */
           state: string;
-          /** How many of its issues are open. */
-          open_issues: number;
-          /** How many of its issues are closed. */
-          closed_issues: number;
+          /** How many of its issues are open, or null where the forge was not asked (on GitLab a closed milestone, or one past the first 20 active ones) or did not answer. */
+          open_issues: number | null;
+          /** How many of its issues are closed, or null as open_issues is. */
+          closed_issues: number | null;
           /** Its page on GitHub. */
           url: string;
           /** When it last changed (RFC 3339). */

@@ -88,6 +88,7 @@ impl Host for Runner {
                     .map_err(|why| Refusal {
                         code: session::NOT_STARTED.into(),
                         why: why.to_string(),
+                        data: None,
                     })?;
                 Ok(Answer::Attached(Attached {
                     view: view.0,

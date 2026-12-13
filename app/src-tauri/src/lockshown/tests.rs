@@ -7,13 +7,16 @@
 use std::sync::Mutex;
 
 use purlis_core::forge::lock::{
-    Bypass, Covers, Level, Named, Protection, RefRules, Ruleset, RulesetId, SignIn, Target,
-    accepted::Accepted, cache::LastRead,
+    Bypass, ClassicList, Covers, Level, Named, Protection, RefRules, Ruleset, RulesetId, SignIn,
+    Target, accepted::Accepted, cache::LastRead,
 };
 
 use super::*;
 
 const PERSON: &str = "the-person";
+
+/// The forge's id of the person's sign-in, by which a bypass list names the person.
+const PERSON_ID: u64 = 1000001;
 
 /// The forge's id of the stand-in repo.
 const REPO_ID: u64 = 4242;
@@ -81,11 +84,9 @@ fn stores(dir: &tempfile::TempDir) -> Stores {
 }
 
 /// **The person's acceptance of `gaps` for `place`, the repo `repo_id`**, as the store keeps it,
-/// written as a file: the window's accept press is the store's one writer, and a test is none
-/// (`lock_acceptances_are_written_by_the_window_alone`).
+/// seeded through the store's test-only writer: the window's accept press is the store's one
+/// writer, and a test is none (`lock_acceptances_are_written_by_the_window_alone`).
 fn seed_accepted(stores: &Stores, place: &Place, repo_id: u64, gaps: &[Gap]) {
-    let file = stores.accepted.file_of(place);
-    std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
     let accepted: Vec<Accepted> = gaps
         .iter()
         .map(|gap| Accepted {
@@ -93,13 +94,10 @@ fn seed_accepted(stores: &Stores, place: &Place, repo_id: u64, gaps: &[Gap]) {
             at: now(),
         })
         .collect();
-    let json = serde_json::json!({
-        "v": 1,
-        "place": place,
-        "repo_id": repo_id,
-        "accepted": accepted,
-    });
-    std::fs::write(&file, serde_json::to_vec(&json).expect("json")).expect("written");
+    stores
+        .accepted
+        .seed(place, repo_id, accepted)
+        .expect("seeded");
     assert_eq!(
         stores.accepted.gaps(place, repo_id).expect("read"),
         gaps,
@@ -149,8 +147,10 @@ fn facts_of(served: &Served, read: Result<Protection, String>) -> Facts {
         repo: served.path.clone(),
         who_acts: SignIn {
             login: PERSON.to_owned(),
+            id: PERSON_ID,
         },
         read,
+        passing: false,
     }
 }
 
@@ -162,7 +162,7 @@ fn locked(served: &Served) -> Facts {
 /// The person may bypass, by merging: locked except that, accepted by default.
 fn the_person_bypasses(served: &Served) -> Facts {
     let person = Bypass {
-        actor: Actor::User(PERSON.to_owned()),
+        actor: Actor::User(named(PERSON_ID, PERSON)),
         mode: BypassMode::PullRequest,
     };
     facts_of(served, Ok(protected(vec![person], Some(true))))
@@ -289,6 +289,8 @@ fn a_repo_with_an_open_gap_reads_not_locked_in_its_forges_words() {
             [LockGap {
                 says: format!("No active {noun} protects every tag."),
                 accepted: false,
+                by_default: false,
+                key: gap_key(&Gap::TagsNotLocked).expect("a key"),
             }]
         );
     }
@@ -598,7 +600,7 @@ fn an_acceptance_kept_for_another_repo_at_the_same_path_is_not_this_repos() {
 fn a_repo_with_an_open_gap_and_the_persons_bypass_says_the_person_can_bypass() {
     let row = one_row(Kind::GitHub, |one| {
         let person = Bypass {
-            actor: Actor::User(PERSON.to_owned()),
+            actor: Actor::User(named(PERSON_ID, PERSON)),
             mode: BypassMode::Always,
         };
         let mut protection = protected(vec![person], Some(true));
@@ -627,6 +629,7 @@ fn covers() -> Covers {
     Covers {
         include: vec!["~DEFAULT_BRANCH".to_owned()],
         exclude: vec![],
+        default_branch: Some("main".to_owned()),
     }
 }
 
@@ -659,11 +662,11 @@ fn each_actor_on_github_is_said_once_with_its_noun() {
     let said = |actor| bypass_said(Kind::GitHub, actor);
     for (actor, words) in [
         (
-            Actor::User("user 42".to_owned()),
+            Actor::User(named(42, "user 42")),
             "The user with id 42 can bypass the ruleset guard at any time.",
         ),
         (
-            Actor::User("a-login".to_owned()),
+            Actor::User(named(43, "a-login")),
             "A-login can bypass the ruleset guard at any time.",
         ),
         (
@@ -683,9 +686,14 @@ fn each_actor_on_github_is_said_once_with_its_noun() {
             "The app a-bot can bypass the ruleset guard at any time.",
         ),
         (
-            Actor::DeployKey(None),
-            "Every deploy key of this repo (including ones added later) can bypass the ruleset \
-             guard at any time.",
+            Actor::EveryDeployKey(vec![3, 5]),
+            "Every write deploy key of this repo (2 today) can bypass the ruleset guard at any \
+             time. A new write deploy key reopens this.",
+        ),
+        (
+            Actor::EveryDeployKey(vec![]),
+            "Every write deploy key of this repo (none today) can bypass the ruleset guard at \
+             any time. A new write deploy key reopens this.",
         ),
         (
             Actor::OrganizationAdmin,
@@ -710,7 +718,7 @@ fn each_actor_on_gitlab_is_said_once_with_its_noun_and_the_rule_by_its_name_alon
     let said = |actor| bypass_said(Kind::GitLab, actor);
     for (actor, words) in [
         (
-            Actor::User("user 42".to_owned()),
+            Actor::User(named(42, "user 42")),
             "The user with id 42 can bypass the protected branch main at any time.",
         ),
         (
@@ -722,7 +730,7 @@ fn each_actor_on_gitlab_is_said_once_with_its_noun_and_the_rule_by_its_name_alon
             "The group Release crew can bypass the protected branch main at any time.",
         ),
         (
-            Actor::DeployKey(Some(3)),
+            Actor::DeployKey(3),
             "The deploy key with id 3 can bypass the protected branch main at any time.",
         ),
         (
@@ -772,4 +780,201 @@ fn a_rule_is_named_once_on_each_forge() {
         off,
         "The ruleset guard is set to evaluate only, so every tag is not protected."
     );
+}
+
+#[test]
+fn a_classic_protection_bypass_names_the_list_it_is_on() {
+    let said = |list, actor| {
+        gap_words(
+            Kind::GitHub,
+            &Gap::ClassicProtectionBypass {
+                branch: "main".to_owned(),
+                list,
+                actor,
+            },
+        )
+    };
+    assert_eq!(
+        said(
+            ClassicList::PullRequestAllowance,
+            Actor::Team(named(7, "release-crew"))
+        ),
+        "The team release-crew can bypass the branch protection of main, as one allowed to skip \
+         its required pull requests."
+    );
+    assert_eq!(
+        said(
+            ClassicList::PushRestriction,
+            Actor::User(named(43, "a-login"))
+        ),
+        "A-login can bypass the branch protection of main, as one allowed to push to it."
+    );
+    assert_eq!(
+        said(
+            ClassicList::AdminsNotEnforced,
+            Actor::RepositoryRole("admin".to_owned())
+        ),
+        "Everyone with the admin role can bypass the branch protection of main, as an admin, \
+         since it is not enforced for admins."
+    );
+}
+
+#[test]
+fn an_accepted_gap_is_shown_by_the_names_the_forge_gives_now() {
+    let crew = |name: &str| Bypass {
+        actor: Actor::Team(named(7, name)),
+        mode: BypassMode::Always,
+    };
+    let renamed =
+        move |one: &Served| facts_of(one, Ok(protected(vec![crew("release-crew")], Some(false))));
+    let dir = tempfile::tempdir().expect("a folder");
+    let stores = stores(&dir);
+    let repo = served(Kind::GitHub, "acme/app");
+    // Accepted while the team and the rulesets had other names: the same gaps by identity.
+    let mut before = protected(vec![crew("old-crew")], Some(false));
+    for ruleset in &mut before.rulesets {
+        ruleset.name = format!("old-{}", ruleset.name);
+    }
+    let then = lock::read(&facts_of(&repo, Ok(before)), &[]);
+    let LockState::NotLocked { open, .. } = then.state else {
+        panic!("{then:?}");
+    };
+    seed_accepted(&stores, &place_of(&repo).expect("a place"), REPO_ID, &open);
+
+    let row = rows(&[repo], &stores, &Answers::with(renamed), now()).remove(0);
+
+    assert_eq!(row.state, LockShownState::LockedExcept, "{row:?}");
+    let said: Vec<&str> = row.gaps.iter().map(|gap| gap.says.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "The team release-crew can bypass the ruleset branches at any time.",
+            "The team release-crew can bypass the ruleset tags at any time.",
+        ],
+    );
+}
+
+/// **One lock read per repo when chats start at once** (#9507): after a restart, N chats on one
+/// repo each look at its lock on a thread of their own, and a stale cache is read from the forge
+/// once; the others wait for that read and answer with it.
+#[test]
+fn chats_looking_at_once_read_a_stale_repos_lock_once() {
+    const CHATS: usize = 8;
+    let dir = tempfile::tempdir().expect("a folder");
+    let answers = Answers::with(|one| {
+        std::thread::sleep(Duration::from_millis(200));
+        locked(one)
+    });
+    let at_once = std::sync::Barrier::new(CHATS);
+    let rows: Vec<LockRow> = std::thread::scope(|scope| {
+        let looking: Vec<_> = (0..CHATS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let stores = stores(&dir);
+                    at_once.wait();
+                    rows(
+                        &[served(Kind::GitHub, "acme/app")],
+                        &stores,
+                        &answers,
+                        now(),
+                    )
+                    .remove(0)
+                })
+            })
+            .collect();
+        looking
+            .into_iter()
+            .map(|one| one.join().expect("looked"))
+            .collect()
+    });
+    assert_eq!(answers.asked(), ["acme/app"], "the forge was read once");
+    assert!(rows.iter().all(|row| row == &rows[0]), "{rows:?}");
+    assert_eq!(rows[0].state, LockShownState::Locked);
+}
+
+/// One repo's read in flight holds back no other repo's.
+#[test]
+fn a_read_in_flight_holds_back_no_other_repo() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (started, wait) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let started = Mutex::new(started);
+    let answers = Answers::with(move |one| {
+        if one.path == "acme/slow" {
+            lock_held(&started).send(()).expect("told");
+            lock_held(&released).recv().expect("released");
+        }
+        locked(one)
+    });
+    std::thread::scope(|scope| {
+        let slow = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/slow")],
+                &stores(&dir),
+                &answers,
+                now(),
+            )
+        });
+        wait.recv().expect("the slow read started");
+        let other = rows(
+            &[served(Kind::GitHub, "acme/app")],
+            &stores(&dir),
+            &answers,
+            now(),
+        );
+        assert_eq!(other[0].state, LockShownState::Locked);
+        release.send(()).expect("released");
+        slow.join().expect("read");
+    });
+}
+
+/// **A look that waited answers with the read it waited for, however its clock reads**
+/// (#9507): a chat whose `now` was taken a moment before the reading chat's finds that read
+/// later than its own `now`, and still answers with it instead of reading the forge again.
+#[test]
+fn a_look_that_waited_answers_with_a_read_made_after_its_own_now() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (started, wait) = std::sync::mpsc::channel::<()>();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let started = Mutex::new(Some(started));
+    let released = Mutex::new(released);
+    let answers = Answers::with(move |one| {
+        if let Some(started) = lock_held(&started).take() {
+            started.send(()).expect("told");
+            lock_held(&released).recv().expect("released");
+        }
+        locked(one)
+    });
+    let later: Timestamp = "2026-12-10T12:00:01Z".parse().expect("a time");
+    let rows: Vec<LockRow> = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/app")],
+                &stores(&dir),
+                &answers,
+                later,
+            )
+            .remove(0)
+        });
+        wait.recv().expect("the read started");
+        let waiting = scope.spawn(|| {
+            rows(
+                &[served(Kind::GitHub, "acme/app")],
+                &stores(&dir),
+                &answers,
+                now(),
+            )
+            .remove(0)
+        });
+        // Let the waiting look reach the read in flight before it ends.
+        std::thread::sleep(Duration::from_millis(300));
+        release.send(()).expect("released");
+        [reading, waiting]
+            .into_iter()
+            .map(|one| one.join().expect("looked"))
+            .collect()
+    });
+    assert_eq!(answers.asked(), ["acme/app"], "the forge was read once");
+    assert_eq!(rows[0], rows[1]);
 }

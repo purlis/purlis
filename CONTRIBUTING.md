@@ -241,6 +241,35 @@ one slow opening doesn't move it and two do; the list in brackets is every openi
 first. If something else was busy, rerun the loop. Only these lines count: the run can exit non-zero for its other
 bars. If a harness prints no such line, read its `l10-<harness>.log`.
 
+#### Reporting the Work view's outcome bar
+
+FW-9's outcome bar is the median time from opening the Work view to a chat started on one of its
+items, measured while the maintainer runs the version as their daily app (#737). On that machine,
+from the repository root, on macOS:
+
+```sh
+node tools/work-start-bar.mjs ~/Library/Logs/dev.purlis.app/slow.jsonl X.Y.Z
+```
+
+On Linux the log is `~/.local/share/dev.purlis.app/logs/slow.jsonl`.
+
+It prints one line, for the checklist's "Outcome bars" field, in place of the form's FW-9
+example:
+
+```text
+FW-9: median N s from opening the Work view to a started chat (X.Y.Z, N starts)
+```
+
+A start over 30 min, such as one after the window sat with the Work view in front, is left out
+of the median and counted apart (`; N over 30 min left out`). The timer starts again when the
+window is focused again or the view's project comes back in front. The view has no triaged
+state, so the bar counts a start on any open item.
+
+The times are in that machine's slow log, which says no item and no chat. purlis never sends
+it, but Copy diagnostics copies its newest entries, these among them, for the person to paste.
+Dev builds of X.Y.Z count towards it. Where no chat was started from the Work view, the line says the bar was not
+measured, and the feature is "built", not "done".
+
 ## 5. Quality and design expectations
 
 We value maintainable solutions over unnecessary complexity. Please aim for:

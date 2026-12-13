@@ -47,6 +47,14 @@ pub struct ChatNoticed {
     /// in host order: each a standing fault its pane says in a Notice with a way into Settings ›
     /// You › Accounts. Empty until one is found.
     pub sign_in: Vec<SignInNeeded>,
+    /// The repos its route was given whose lock has a gap the person has not accepted (G12b,
+    /// #7208), in key order: its pane head says so while the chat is open, and the day's first
+    /// warning of a repo is a Notice. Empty until one is found.
+    pub unlocked: Vec<crate::lockwarning::RepoUnlocked>,
+    /// The repos its route was given whose lock was not read (#9507), in key order, each with
+    /// why: its pane head says 'Lock not read', so silence never reads as locked. Empty until
+    /// one is found.
+    pub lock_unread: Vec<crate::lockwarning::RepoLockUnread>,
 }
 
 /// **A chat's forge route had no usable sign-in**: the host, and whether there never was one
@@ -97,6 +105,10 @@ struct Said {
     mode: Option<ModeDiffers>,
     /// Each host's sign-in that is missing or ended, so one host's fix takes down only its own.
     sign_in: BTreeMap<String, SignInNeeded>,
+    /// Each repo of its route whose lock is open, by [`crate::lockwarning::key_of`].
+    unlocked: BTreeMap<String, crate::lockwarning::RepoUnlocked>,
+    /// Each repo of its route whose lock was not read, by [`crate::lockwarning::key_of`].
+    lock_unread: BTreeMap<String, crate::lockwarning::RepoLockUnread>,
 }
 
 /// How long a turn's timer sleeps at most before it looks at the clock again: the machine's
@@ -269,6 +281,80 @@ impl Noticed {
         });
     }
 
+    /// **Chat `chat`'s route was given `found`**, its repos whose lock is open (G12b): what it was
+    /// told of an earlier run's is replaced, but **a Notice it was given stays** (#9506): a
+    /// restart of its run on the same session is given the route again after the day's warning
+    /// was seen, and its pane keeps the Notice until the chat closes or the repo reads locked.
+    pub fn lock_open(&self, chat: u32, found: Vec<crate::lockwarning::RepoUnlocked>) {
+        self.tell_if_changed(chat, |said| {
+            said.unlocked = found
+                .into_iter()
+                .map(|mut one| {
+                    let key = one.key();
+                    one.warn |= said.unlocked.get(&key).is_some_and(|was| was.warn);
+                    (key, one)
+                })
+                .collect();
+        });
+    }
+
+    /// **Chat `chat`'s route was given repos whose lock was not read** (#9507): what it was told
+    /// of an earlier run's is replaced.
+    pub fn lock_unread(&self, chat: u32, unread: Vec<crate::lockwarning::RepoLockUnread>) {
+        self.tell_if_changed(chat, |said| {
+            said.lock_unread = unread.into_iter().map(|one| (one.key(), one)).collect();
+        });
+    }
+
+    /// **A repo's lock reads `row` now** (after an accept or a withdrawal): every chat told of
+    /// it sees its open gaps as they are, and one whose repo is no longer open has it taken
+    /// down. A chat told its lock was not read (#9507) is told what it reads now: not read still,
+    /// with why, or open (on its pane head, never as a Notice), or nothing where it is locked. A
+    /// chat that was never told of it is told nothing: the warning comes with a route.
+    pub fn lock_now(&self, row: &crate::lockshown::LockRow) {
+        use crate::lockshown::LockShownState;
+        let key = crate::lockwarning::key_of(row.forge, &row.host, &row.repo);
+        let told: Vec<u32> = held_lock(&self.said)
+            .iter()
+            .filter(|(_, said)| {
+                said.unlocked.contains_key(&key) || said.lock_unread.contains_key(&key)
+            })
+            .map(|(chat, _)| *chat)
+            .collect();
+        for chat in told {
+            self.tell_if_changed(chat, |said| {
+                let was_open = said.unlocked.remove(&key);
+                said.lock_unread.remove(&key);
+                match row.state {
+                    LockShownState::CannotRead | LockShownState::NotRead => {
+                        said.lock_unread
+                            .insert(key.clone(), crate::lockwarning::RepoLockUnread::of(row));
+                    }
+                    LockShownState::NotLocked => {
+                        said.unlocked.insert(
+                            key.clone(),
+                            crate::lockwarning::RepoUnlocked {
+                                forge: row.forge,
+                                host: row.host.clone(),
+                                repo: row.repo.clone(),
+                                open: row
+                                    .gaps
+                                    .iter()
+                                    .filter(|gap| !gap.accepted)
+                                    .cloned()
+                                    .collect(),
+                                can_accept: row.can_accept,
+                                // A Notice comes only with a route: one the chat holds stays.
+                                warn: was_open.is_some_and(|was| was.warn),
+                            },
+                        );
+                    }
+                    LockShownState::Locked | LockShownState::LockedExcept => {}
+                }
+            });
+        }
+    }
+
     /// **"It's fine"**: chat `chat` is not stuck until it changes state.
     pub fn fine(&self, chat: u32) {
         held_lock(&self.watch).fine(chat);
@@ -307,6 +393,8 @@ impl Noticed {
             left_work: said.left_work,
             mode: said.mode.clone(),
             sign_in: said.sign_in.values().cloned().collect(),
+            unlocked: said.unlocked.values().cloned().collect(),
+            lock_unread: said.lock_unread.values().cloned().collect(),
         }
     }
 

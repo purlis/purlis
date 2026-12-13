@@ -75,7 +75,7 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
         return have.clone();
     }
     match link.heads_held(project, rel) {
-        Ok(Some(heads)) => heads.into_iter().map(|one| one.oid).collect(),
+        Ok(Some(held)) => held.heads.into_iter().map(|one| one.oid).collect(),
         Ok(None) => Vec::new(),
         Err(why) => {
             tracing::info!(
@@ -106,6 +106,127 @@ fn whole_if_refused<T>(
         }),
         answered => answered,
     }
+}
+
+/// **What kind of pool and runner a transfer goes to**, as the window's line for it names them
+/// (#9338, D9.1, D9.2 of the code-to-runners effort): only this desktop knows them, from the
+/// runners it keeps, so its line is what tells a send that died on a fresh runner from one on a
+/// kept or a successor runner, and on which kind of pool. Never the pool's or the runner's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bound {
+    /// `docker` (this machine's), `remote-docker`, `cluster`; `none` on a link to no pool, and
+    /// `unknown` where the pool is not found among those this machine keeps.
+    pub(crate) pool: &'static str,
+    /// `fresh` (a chat's own), `successor` (made after an update beside the runner it replaces,
+    /// #2749), or `kept`; `none` on a link to no pool, and `unknown` where no runner of its name
+    /// is kept.
+    pub(crate) runner: &'static str,
+}
+
+/// [`Bound`] for a link the window keeps under `named` (`<pool>`, or `<pool>/<runner>`), whose
+/// host said it is `reached` (its runner's name in the pool), from one reading of the runners
+/// kept in `pools_in`: `unknown` for both where there is none, it cannot be read or it keeps no
+/// such pool, and `unknown` for the runner where it keeps no runner of the name.
+pub(crate) fn bound_of(
+    pools_in: Option<&Path>,
+    named: Option<&str>,
+    reached: Option<&str>,
+) -> Bound {
+    let Some(named) = named else {
+        return Bound {
+            pool: "none",
+            runner: "none",
+        };
+    };
+    let (pool, runner) = named.split_once('/').unwrap_or((named, named));
+    let runner = reached.unwrap_or(runner);
+    let Some(bearing) =
+        pools_in.and_then(|config| purlis_core::runners::bearing(config, pool, runner).ok())
+    else {
+        return Bound {
+            pool: "unknown",
+            runner: "unknown",
+        };
+    };
+    if bearing.pool == "unknown" {
+        return Bound {
+            pool: "unknown",
+            runner: "unknown",
+        };
+    }
+    Bound {
+        pool: bearing.pool,
+        // A chat's own runner by its name in the pool, never the pool's own name: a pool may be
+        // named anything, `fresh-` too.
+        runner: if runner != pool && runner.starts_with("fresh-") {
+            "fresh"
+        } else if !bearing.kept {
+            "unknown"
+        } else if bearing.successor {
+            "successor"
+        } else {
+            "kept"
+        },
+    }
+}
+
+/// **This app run's id in its transfer lines** (#9338): drawn once, at random, because a
+/// transfer's number starts again at each run and on each desktop, so the number alone does not
+/// tell two runs' transfers apart.
+fn run_id() -> u64 {
+    static RUN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *RUN.get_or_init(|| {
+        let mut bytes = [0u8; 8];
+        // Without the system's randomness the run is still told by its time.
+        if getrandom::fill(&mut bytes).is_err() {
+            bytes = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| {
+                    since.as_secs().rotate_left(32) ^ u64::from(since.subsec_nanos())
+                })
+                .to_le_bytes();
+        }
+        u64::from_le_bytes(bytes)
+    })
+}
+
+/// **Whether this app run has moved code to or from `runner` before** (#9338), and notes that it
+/// has now: what tells a successor or a runner made again, empty, from one kept and used all
+/// along, whose kind alone reads the same. Sends and fetches alike; it starts empty at each run.
+fn transferred_before(runner: &str) -> bool {
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut seen = SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    !seen.insert(runner.to_owned())
+}
+
+/// **What a link's transfers are told apart by** in [`said_starting`]: the runner and the key its
+/// host proved (`<pool>/<runner>@<key>`), so a runner made again under its name counts anew; else
+/// the name the link keeps.
+pub(crate) fn transferred_with<'a>(
+    reached: Option<&'a str>,
+    named: Option<&'a str>,
+    pool: Option<&'a str>,
+) -> &'a str {
+    reached.or(named).or(pool).unwrap_or("")
+}
+
+/// **The window's line for transfer `transfer`, as it starts** (#9338): where it goes, by kind,
+/// under the number the runner's host and the relay name it by, with this run's id and whether
+/// this run moved code with `runner` (its key, never logged) before.
+pub(crate) fn said_starting(transfer: u64, bound: Bound, runner: &str) {
+    tracing::info!(
+        target: purlis_host::CODE_TRANSFER_LOG,
+        transfer,
+        // A letter first, so no run of its digits ever reads as a card number to the redactor.
+        run = format_args!("r{:016x}", run_id()),
+        pool_kind = bound.pool,
+        runner_kind = bound.runner,
+        transferred_before = transferred_before(runner),
+        "purlis: this window started a code transfer"
+    );
 }
 
 fn scratch() -> Result<tempfile::TempDir, String> {
@@ -828,9 +949,19 @@ fn proved_recently(
     look: impl FnOnce() -> Vec<String>,
     again: impl FnOnce() -> Vec<String>,
 ) -> Vec<String> {
-    let began = std::time::Instant::now();
+    proved_recently_by(std::time::Instant::now, long, look, again)
+}
+
+/// [`proved_recently`], by the clock `now`: a test's, which a look moves on as it likes.
+fn proved_recently_by(
+    now: impl Fn() -> std::time::Instant,
+    long: std::time::Duration,
+    look: impl FnOnce() -> Vec<String>,
+    again: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
+    let began = now();
     let missing = look();
-    if missing.is_empty() && began.elapsed() > long {
+    if missing.is_empty() && now().duration_since(began) > long {
         again()
     } else {
         missing
