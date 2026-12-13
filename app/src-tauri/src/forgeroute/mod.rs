@@ -1410,11 +1410,14 @@ impl ForgeRoutes {
             self.forget_told(&ended);
         }
         if let Some(mut live) = gone {
+            // The listener goes first, so no new request reaches the proxy once the chat is
+            // retired; one already in flight is refused after it, and adds nothing to the
+            // forge-write log's count (#9411).
+            drop(live.bound.take());
             live.proxy.retire(&ChatId::new(run));
             if let Some(gate) = &self.seams.gate {
                 gate.leave(run);
             }
-            drop(live.bound.take());
             let _ = std::fs::remove_dir_all(&live.dir);
         }
     }
