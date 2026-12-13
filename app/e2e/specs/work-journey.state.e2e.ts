@@ -351,7 +351,8 @@ describe("an issue started in the Work view is pushed with Closes and merged (#7
     const issue = (await forge?.github("GET", `issues/${number}`)) as { state: string };
     expect(issue.state).toBe("closed");
     await theWorkView();
-    await $('//*[@role="radio"][contains(normalize-space(), "Closed")]').click();
+    // The segment's words are its label's; the radio inside it is drawn without any.
+    await $('[aria-label="Show the items that are"]').$("label*=Closed").click();
     const row = await $(`[data-testid="work-acme/app#${number}"]`);
     await browser.waitUntil(
       async () => (await row.isExisting()) && (await row.getText()).includes("closed"),
