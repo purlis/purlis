@@ -44,6 +44,62 @@ pub(crate) fn in_memory<H: session::Host + Clone>(
     (connection, link)
 }
 
+/// **[`in_memory`], through a host that answers as `speaks`, on a runtime the test does not own**
+/// (#9344): the window's own link and each project link it dials, a relay of an older version
+/// among them, each project link made through `made` before the window holds it. `runtime` may
+/// be a test's own, its clock paused, whose links this opens from a blocking thread.
+pub(crate) fn in_memory_through<H: session::Host + Clone>(
+    hosting: H,
+    speaks: purlis_session_protocol::version::Speaks,
+    made: impl Fn(HostLink) -> HostLink + Send + Sync + 'static,
+    runtime: &tokio::runtime::Handle,
+) -> Arc<Connection> {
+    let link = Arc::new(
+        runtime
+            .block_on({
+                let (hosting, speaks) = (hosting.clone(), speaks.clone());
+                async move {
+                    let client = a_bare_link_answered_as(hosting, speaks).await?;
+                    HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+                }
+            })
+            .expect("the window speaks to the host"),
+    );
+    let handle = runtime.clone();
+    let made = Arc::new(made);
+    let dial: Dial = Arc::new(move |within, naming| {
+        let (hosting, speaks, made) = (hosting.clone(), speaks.clone(), Arc::clone(&made));
+        open_within(&handle, within, async move {
+            let client = a_bare_link_answered_as(hosting, speaks).await?;
+            let link =
+                HostLink::over_named(client, tokio::runtime::Handle::current(), || {}, naming)
+                    .await?;
+            Ok(made(link))
+        })
+    });
+    let connection = Arc::new(Connection::default());
+    connection.ready(link, dial);
+    connection
+}
+
+/// The link [`in_memory_through`] speaks over: the window speaking this build's versions, the
+/// host answering as `speaks`.
+async fn a_bare_link_answered_as<H: session::Host>(
+    hosting: H,
+    speaks: purlis_session_protocol::version::Speaks,
+) -> Result<Link, String> {
+    let (windows_end, hosts_end) = tokio::io::duplex(1 << 20);
+    a_bare_link_speaking(
+        windows_end,
+        hosts_end,
+        hosting,
+        || {},
+        session::speaks(),
+        speaks,
+    )
+    .await
+}
+
 /// [`in_memory`], whose links to a pool's runner reach `runner` (#2050): as a window whose host
 /// relays them, seen apart from the relay, which `purlis-host`'s tests hold to its rules.
 pub(crate) fn in_memory_with_a_runner<H: session::Host + Clone, R: session::Host + Clone>(
@@ -258,16 +314,26 @@ async fn a_bare_link_over_then<H: session::Host>(
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
 ) -> Result<Link, String> {
-    a_bare_link_speaking(windows_end, hosts_end, hosting, closed, session::speaks()).await
+    a_bare_link_speaking(
+        windows_end,
+        hosts_end,
+        hosting,
+        closed,
+        session::speaks(),
+        session::speaks(),
+    )
+    .await
 }
 
-/// [`a_bare_link_over_then`], the window speaking `speaks`: an older window's link.
+/// [`a_bare_link_over_then`], the window speaking `speaks` and the host answering as `answers`:
+/// an older window's link, or one to an older host.
 async fn a_bare_link_speaking<H: session::Host>(
     windows_end: tokio::io::DuplexStream,
     hosts_end: tokio::io::DuplexStream,
     hosting: H,
     closed: impl FnOnce() + Send + 'static,
     speaks: purlis_session_protocol::version::Speaks,
+    answers: purlis_session_protocol::version::Speaks,
 ) -> Result<Link, String> {
     use purlis_session_protocol::auth::{Credentials, Scope};
     use purlis_session_protocol::link;
@@ -277,7 +343,7 @@ async fn a_bare_link_speaking<H: session::Host>(
 
     let (client, served) = tokio::join!(
         link::connect(windows_end, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
-        link::serve_any(hosts_end, session::speaks(), &HELD)
+        link::serve_any(hosts_end, answers, &HELD)
     );
     let served = served.map_err(|why| why.to_string())?;
     tokio::spawn(async move {
@@ -3470,6 +3536,7 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Holds<H
                 return Err(session::Refusal {
                     code: session::NOT_ALLOWED.into(),
                     why: NOT_THERE.into(),
+                    data: None,
                 });
             }
         }
@@ -3778,6 +3845,7 @@ impl session::Host for RefusesNames {
             return Err(session::Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "another window's link holds this name now".into(),
+                data: None,
             });
         }
         self.0.call(command, peer).await
@@ -5038,6 +5106,7 @@ fn refused_as(code: &str) -> Result<Answer, session::Refusal> {
     Err(session::Refusal {
         code: code.into(),
         why: "said".into(),
+        data: None,
     })
 }
 
@@ -5190,6 +5259,7 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for Says<H>
             (session::Command::ProgramsOf { .. }, Listing::Refused) => Err(session::Refusal {
                 code: "unknown".into(),
                 why: "this host does not say".into(),
+                data: None,
             }),
             (command, _) => self.inner.call(command, peer).await,
         }
@@ -5493,6 +5563,7 @@ fn a_link_to_an_older_host_lists_not_all_it_holds() {
                 Hosting::running_with(ComposesNothing, StandIns::default()),
                 || {},
                 older,
+                session::speaks(),
             )
             .await?;
             HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
@@ -5537,4 +5608,279 @@ fn a_start_carrying_a_forge_route_to_a_host_before_1_107_is_told_unread() {
     assert!(ignores_its_forge_route(older, true));
     assert!(!ignores_its_forge_route(older, false), "nothing carried");
     assert!(!ignores_its_forge_route(now, true));
+}
+
+// ---- a Probe on a pool's runner (#8288, PR 2) ----
+
+/// Composes each start by recording it and running a stand-in, or refuses it with `refuses`.
+struct RecordsStarts {
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+    refuses: Option<String>,
+}
+
+impl purlis_host::Compose for RecordsStarts {
+    fn compose(
+        &self,
+        starting: &purlis_host::ToCompose<'_>,
+    ) -> Result<purlis_core::session::Spec, String> {
+        self.starts.lock().unwrap().push(starting.start.clone());
+        match &self.refuses {
+            Some(why) => Err(why.clone()),
+            None => Ok(purlis_core::session::Spec::new("/bin/true", starting.size)),
+        }
+    }
+}
+
+/// A window's project in a host whose Probes are stand-ins.
+struct ProbeWorld {
+    sessions: HostedSessions,
+    runs: StandIns,
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+    _runtime: tokio::runtime::Runtime,
+    _dir: tempfile::TempDir,
+}
+
+fn a_probe_world(refuses: Option<&str>) -> ProbeWorld {
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    a_probe_world_composing(
+        RecordsStarts {
+            starts: Arc::clone(&starts),
+            refuses: refuses.map(str::to_owned),
+        },
+        starts,
+    )
+}
+
+fn a_probe_world_composing(
+    composes: impl purlis_host::Compose + 'static,
+    starts: Arc<Mutex<Vec<session::StartProgram>>>,
+) -> ProbeWorld {
+    let runtime = a_runtime();
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(composes, runs.clone());
+    let (connection, _link) = in_memory(hosting, &runtime);
+    let (dir, root) = a_project();
+    ProbeWorld {
+        sessions: HostedSessions::new(connection, &root),
+        runs,
+        starts,
+        _runtime: runtime,
+        _dir: dir,
+    }
+}
+
+fn a_probe_to_run() -> crate::host::ProbeRun {
+    crate::host::ProbeRun {
+        pool: "dev-box".to_owned(),
+        workspace: "work".to_owned(),
+        clone: "purlis".to_owned(),
+        profile: "claude".to_owned(),
+        chat: "01J9CHAT0000000000000000001".to_owned(),
+        run: "01J9RUN00000000000000000001".to_owned(),
+        forge: purlis_session_protocol::forge::Forwarded {
+            sentinel: "sentinel".to_owned(),
+            ca: "PEM".to_owned(),
+            hosts: vec!["github.com".to_owned()],
+            repos: vec![purlis_session_protocol::forge::Repo {
+                host: "github.com".to_owned(),
+                owner: "purlis".to_owned(),
+                name: "purlis".to_owned(),
+                kind: purlis_session_protocol::forge::RepoKind::GitHub,
+            }],
+        },
+    }
+}
+
+/// Runs `probe` on `world`, and ends the program it starts with `exit` once it is running.
+fn run_a_probe_that_ends(
+    world: &ProbeWorld,
+    probe: &crate::host::ProbeRun,
+    exit: Exit,
+) -> Result<crate::host::ProbeOutcome, String> {
+    std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(probe, &Arc::default()));
+        until("the probe starts", || !world.runs.ran().is_empty());
+        world.runs.last().ends(exit);
+        running.join().expect("it ran")
+    })
+}
+
+/// **A Probe is started by its names and read by its exit alone** (#8288, PR 2): the runner is
+/// sent its profile, its workspace, its clone and the route for the one repository, and what the
+/// window reads is how it ended, never anything it printed.
+#[test]
+fn a_probe_is_started_by_its_names_and_read_by_its_exit() {
+    use crate::host::ProbeOutcome::Ended;
+    use purlis_session_protocol::probe::Reading::{
+        DidNotFinish, GhFailed, NotSetUp, Passed, PushFailed,
+    };
+    for (exit, reading) in [
+        (Exit::Code(0), Passed),
+        (Exit::Code(10), GhFailed),
+        (Exit::Code(20), PushFailed),
+        (Exit::Code(30), NotSetUp),
+        (Exit::Code(137), DidNotFinish),
+        (Exit::Signal("SIGKILL".to_owned()), DidNotFinish),
+    ] {
+        let world = a_probe_world(None);
+        let probe = a_probe_to_run();
+
+        let outcome = run_a_probe_that_ends(&world, &probe, exit.clone());
+
+        assert_eq!(outcome, Ok(Ended(reading)), "{exit:?}");
+        let starts = world.starts.lock().unwrap();
+        assert_eq!(starts.len(), 1);
+        let start = &starts[0];
+        assert_eq!(start.kind, session::ProgramKind::Probe);
+        assert_eq!(start.probe_clone.as_deref(), Some("purlis"));
+        assert_eq!(start.profile.as_deref(), Some("claude"));
+        assert_eq!(start.workspace.as_deref(), Some("work"));
+        assert_eq!(start.program.as_deref(), Some(probe.chat.as_str()));
+        assert_eq!(start.run.as_deref(), Some(probe.run.as_str()));
+        assert_eq!(start.forge.as_ref(), Some(&probe.forge));
+        assert!(!start.without_sandbox, "never without the sandbox");
+    }
+}
+
+/// **A start the runner refuses is said in its words, and nothing runs** (#8288, PR 2).
+#[test]
+fn a_probe_the_runner_refuses_says_why_and_nothing_runs() {
+    let world = a_probe_world(Some(
+        "a forge check proves the forge sign-in of the desktop",
+    ));
+
+    let outcome = world.sessions.run_probe(&a_probe_to_run(), &Arc::default());
+
+    let why = outcome.expect_err("refused");
+    assert!(why.contains("proves the forge sign-in"), "{why}");
+    assert!(world.runs.ran().is_empty(), "nothing started");
+}
+
+/// **A cancel stops the Probe's program and is no failure** (#8288, PR 2).
+#[test]
+fn a_cancel_stops_a_running_probe_and_reads_as_cancelled() {
+    let world = a_probe_world(None);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let outcome = std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(&a_probe_to_run(), &cancel));
+        until("the probe starts", || !world.runs.ran().is_empty());
+        cancel.store(true, Ordering::SeqCst);
+        running.join().expect("it ran")
+    });
+
+    assert_eq!(outcome, Ok(crate::host::ProbeOutcome::Cancelled));
+    until("its program is stopped", || {
+        world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe is sent only to a host that reads one** (#8288, PR 2): a host before 1.108 cannot
+/// read its kind.
+#[test]
+fn a_probe_is_sent_only_to_a_host_of_1_108_or_later() {
+    use purlis_session_protocol::version::Version;
+    let before = Version {
+        major: 1,
+        minor: 107,
+    };
+
+    assert!(!takes_a_probe(before));
+    assert!(takes_a_probe(purlis_session_protocol::probe::PROBES_FORGE));
+    assert!(takes_a_probe(session::VERSION));
+}
+
+/// Composes a start only once it is let go, as a runner that keeps its link and answers late.
+struct StallsStarts {
+    asked: Arc<std::sync::atomic::AtomicBool>,
+    let_go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl purlis_host::Compose for StallsStarts {
+    fn compose(
+        &self,
+        starting: &purlis_host::ToCompose<'_>,
+    ) -> Result<purlis_core::session::Spec, String> {
+        self.asked.store(true, Ordering::SeqCst);
+        let _ = self.let_go.lock().unwrap().recv();
+        Ok(purlis_core::session::Spec::new("/bin/true", starting.size))
+    }
+}
+
+/// **Cancel ends a Probe's start the runner has not answered** (#8288, PR 2): the wait for the
+/// runner ends at once as a chat's does, and a Probe that comes up after is stopped.
+#[test]
+fn a_cancel_ends_the_wait_for_a_probe_the_runner_has_not_started() {
+    let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (let_go, waits) = std::sync::mpsc::channel();
+    let world = a_probe_world_composing(
+        StallsStarts {
+            asked: Arc::clone(&asked),
+            let_go: Mutex::new(waits),
+        },
+        Arc::new(Mutex::new(Vec::new())),
+    );
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let began = Instant::now();
+    let outcome = std::thread::scope(|scope| {
+        let running = scope.spawn(|| world.sessions.run_probe(&a_probe_to_run(), &cancel));
+        until("the runner is asked to start it", || {
+            asked.load(Ordering::SeqCst)
+        });
+        cancel.store(true, Ordering::SeqCst);
+        running.join().expect("it ran")
+    });
+
+    assert_eq!(outcome, Ok(crate::host::ProbeOutcome::Cancelled));
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "it waited for the runner"
+    );
+    // The runner answers after: what came up is stopped, and no chat holds it.
+    drop(let_go);
+    until("its program is stopped", || {
+        !world.runs.ran().is_empty() && world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe that ended is closed on the runner** (#8288, PR 2): it is no chat, so nothing else
+/// takes it off the runner, and its record and its number would stay.
+#[test]
+fn a_probe_that_ended_is_closed_on_the_runner() {
+    let world = a_probe_world(None);
+
+    let outcome = run_a_probe_that_ends(&world, &a_probe_to_run(), Exit::Code(0));
+
+    assert_eq!(
+        outcome,
+        Ok(crate::host::ProbeOutcome::Ended(
+            purlis_session_protocol::probe::Reading::Passed
+        ))
+    );
+    until("it is closed on the runner", || {
+        world.runs.last().seen().stopped
+    });
+}
+
+/// **A Probe that runs past its limit is stopped and read as not finished** (#8288, PR 2).
+#[test]
+fn a_probe_that_runs_past_its_limit_is_stopped_and_did_not_finish() {
+    let world = a_probe_world(None);
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let outcome =
+        world
+            .sessions
+            .a_probe_run(&a_probe_to_run(), &cancel, Duration::from_millis(300));
+
+    assert_eq!(
+        outcome,
+        Ok(crate::host::ProbeOutcome::Ended(
+            purlis_session_protocol::probe::Reading::DidNotFinish
+        ))
+    );
+    until("its program is stopped", || {
+        world.runs.last().seen().stopped
+    });
 }

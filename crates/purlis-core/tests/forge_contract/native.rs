@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use purlis_core::forge::Kind;
+use purlis_core::forge::backend::Transports;
 use purlis_core::forge::http::{ApiRoot, TokenSource};
 use purlis_core::forge::recorded::Exchange;
 use purlis_core::forge::route::{HostScope, Resolver, SignIn};
@@ -266,6 +267,29 @@ pub fn account(kind: Kind, host: &str) -> Account {
 /// `recording`. `host` is the instance the account is on: github.com, gitlab.com, or a
 /// self-managed GitLab, whose API root differs and whose capabilities charter has not asked.
 pub fn over(kind: &str, host: &str, recording: &str) -> Over {
+    let (resolver, caller, check) = served(kind, host, recording);
+    let kind = Kind::parse(kind).expect("a forge kind");
+    let mut forge = Forge::default_of(kind);
+    forge.host = host.to_string();
+    Over {
+        backend: forge.backend_for(resolver),
+        caller,
+        host: host.to_string(),
+        scene: super::Scene::recorded(kind),
+        check,
+        sweep: Box::new(|_| Ok(Vec::new())),
+        peek: Box::new(|_| Err("a recording has no forge to read".into())),
+        _finally: None,
+    }
+}
+
+/// The native transports of `kind` on `host`, signed in, against a server answering
+/// `recording`; the caller to ask as; and the check that every recorded exchange was asked for.
+pub fn served(
+    kind: &str,
+    host: &str,
+    recording: &str,
+) -> (Arc<dyn Transports>, Caller, Box<dyn Fn()>) {
     let kind = Kind::parse(kind).expect("a forge kind");
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -303,17 +327,9 @@ pub fn over(kind: &str, host: &str, recording: &str) -> Over {
                 imported_from_cli: false,
             },
         );
-    let mut forge = Forge::default_of(kind);
-    forge.host = host.to_string();
-    let backend = forge.backend_for(Arc::new(resolver));
-    Over {
-        backend,
-        caller: Caller::window().as_account(account(kind, host)),
-        host: host.to_string(),
-        scene: super::Scene::recorded(kind),
-        check: Box::new(move || rt.block_on(server.verify())),
-        sweep: Box::new(|_| Ok(Vec::new())),
-        peek: Box::new(|_| Err("a recording has no forge to read".into())),
-        _finally: None,
-    }
+    (
+        Arc::new(resolver),
+        Caller::window().as_account(account(kind, host)),
+        Box::new(move || rt.block_on(server.verify())),
+    )
 }

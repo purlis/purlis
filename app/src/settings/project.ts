@@ -56,6 +56,7 @@ import type {
   SettingsGroup,
 } from "./groups";
 import { EXTENSIONS_LINK, linkToGroup, settingsPlace } from "./links";
+import { lockRowsSetting } from "./lockRows";
 import { profilePage } from "./profileAddress";
 import { askIconThemes, iconsControl, iconsHeld, iconsNotes } from "./iconsPick";
 import { discoverRow } from "./discover";
@@ -830,6 +831,19 @@ function declaredGroups(
       settings: forgeSettings,
       ...(sharedOk ? { collection: forgesCollection(read.shared, forgeSettings) } : {}),
     },
+    // The lock row per repo (G12a, #7208): how each repo a chat works in is protected. It reads
+    // the core on its own, as the Chats group does.
+    ...(read.plane !== undefined
+      ? [
+          {
+            id: "project.lock",
+            label: "Repo locks",
+            help: "Whether each repo's forge stops a chat that acts with your sign-in from changing its protected branches and tags.",
+            also: ["lock", "ruleset", "protected branch", "protected tag", "bypass"],
+            settings: [lockRowsSetting(read.plane)],
+          },
+        ]
+      : []),
     {
       id: "project.extensions",
       label: "Extensions",

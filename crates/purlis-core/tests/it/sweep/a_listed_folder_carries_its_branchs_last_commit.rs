@@ -4,8 +4,9 @@
 //! **A listed folder carries its branch's last commit** (#8995): the run's listing tells each
 //! folder on a branch with the commit the branch is at in the repo's clone, its subject and its
 //! committer's time, read from the clone's files ([`purlis_core::glrefresh::last_commit_of`]),
-//! so the Repos view's row shows it. A folder on no branch carries none, nor one gone, which has
-//! no row.
+//! so the Repos view's row shows it. A folder on no branch carries the commit its `HEAD` names
+//! (#9112); one gone has no row, so none. A clone that borrows its objects reads none and says
+//! so (#9112, D41).
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::sweep::{Heard, ListedFolder, Mode};
@@ -68,11 +69,13 @@ fn a_listed_folder_carries_its_branchs_last_commit() {
         "the committer's time"
     );
     assert_eq!(of("loose").branch, None);
-    assert_eq!(
-        of("loose").last_commit,
-        None,
-        "a folder on no branch carries none"
-    );
+    let head = of("loose")
+        .last_commit
+        .clone()
+        .expect("a folder on no branch carries the commit its HEAD names");
+    assert_eq!(head.sha, shown(&detached, "%H"));
+    assert_eq!(head.subject, shown(&detached, "%s"));
+    assert!(!of("loose").borrows_objects && !of("lane").borrows_objects);
     assert!(of("gone").gone, "the control: git lists it gone");
     assert_eq!(of("gone").last_commit, None, "a folder gone is not read");
 
@@ -107,5 +110,39 @@ fn a_listed_folder_carries_its_branchs_last_commit() {
             .map(|commit| commit.sha.as_str()),
         Some(commit.sha.as_str()),
         "the clone's commit, not the one the folder's .git points at"
+    );
+
+    // A clone that borrows its objects (#9112, D41): once the commits are packed, none is read
+    // from it, a folder's or a detached one's, and each row says so; a folder gone has no row.
+    let clone = purlis_core::worktree::clone_folder(&f.plane, "alpha", "api").unwrap();
+    support::git(&clone, &["repack", "-a", "-d", "-q"]);
+    support::git(&clone, &["prune-packed"]);
+    std::fs::write(
+        clone.join(".git/objects/info/alternates"),
+        format!("{}\n", f.plane.join("elsewhere").display()),
+    )
+    .unwrap();
+    let (_, heard) = heard_with(
+        &f.plane,
+        every(&["alpha"]),
+        Mode::Propose,
+        &OpenChats::nobody,
+    );
+    let folders = listed(&heard);
+    for piece in ["lane", "loose"] {
+        let one = folders
+            .iter()
+            .find(|listed| listed.folder.piece == piece)
+            .unwrap_or_else(|| panic!("{piece} is listed"));
+        assert_eq!(
+            one.last_commit, None,
+            "{piece}: borrowed objects are not read"
+        );
+        assert!(one.borrows_objects, "{piece}: the row says why");
+    }
+    let gone = folders.iter().find(|listed| listed.folder.piece == "gone");
+    assert!(
+        gone.is_some_and(|one| !one.borrows_objects),
+        "a folder gone says nothing"
     );
 }

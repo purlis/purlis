@@ -44,6 +44,7 @@ fn facts() -> Facts {
             failed: Vec::new(),
         },
         ruleset: Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at: 40,
@@ -325,7 +326,8 @@ fn an_enqueue_through_the_github_backend_on_a_repo_with_no_queue_makes_no_merge_
 }
 
 /// The recorded enqueue, read as the press asks it: how the request lands (once, by the press)
-/// and then the enqueue's own read of its node id, so the probe is recorded twice.
+/// and then the enqueue's own read of its node id, so the probe is recorded twice; and the read
+/// of its base just before the enqueue (#9444), into `main` as the ask was.
 fn recorded_enqueue() -> Arc<Recorded> {
     let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/forge_contract/github/enqueue_at.json");
@@ -337,6 +339,14 @@ fn recorded_enqueue() -> Arc<Recorded> {
         .unwrap()
         .clone();
     exchanges.insert(0, exchanges[0].clone());
+    exchanges.push(json!({
+        "call": {"endpoint": {"rest": {"method": null, "path": "repos/acme/api/pulls/12"}},
+                 "fields": []},
+        "reply": {"code": 0, "err": "", "out": json!({
+            "number": 12, "title": "Add the parser", "user": {"login": "octo"},
+            "head": {"sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e"},
+            "base": {"ref": "main", "repo": {"allow_merge_commit": true}}}).to_string()}
+    }));
     let text =
         json!({"source": "the forge contract's recording of enqueue_at", "exchanges": exchanges});
     Arc::new(Recorded::parse(&text.to_string()).unwrap())
@@ -583,11 +593,10 @@ fn the_watch_skips_a_row_whose_press_is_at_the_forge() {
     asked_once_more(&holds, &key_at(HEAD));
     let mut watched = None;
     let (first, listed) = failing_press_with(&holds, |holds| {
-        watched = Some(
-            holds.watch(&|_| Some(purlis_core::forge::pr::Landing::Merged), &|_| {
-                panic!("a performing row is not read")
-            }),
-        );
+        watched = Some(holds.watch(
+            &|_, _| Some(purlis_core::forge::pr::Landing::Merged),
+            &|_, _| panic!("a performing row is not read"),
+        ));
     });
     assert_eq!(watched, Some(Vec::new()), "the watch said nothing of it");
     assert!(matches!(first, Err(NotMerged::Forge(_))), "{first:?}");
@@ -684,11 +693,11 @@ fn a_press_that_starts_after_the_watch_looked_is_not_settled_by_the_watch() {
         asked_once_more(&holds, &key_at(HEAD));
         let pressing = Mutex::new(None);
         let watched = holds.watch(
-            &|_| {
+            &|_, _| {
                 *pressing.lock().unwrap() = Some(press_held_at_the_forge(&holds));
                 Some(landing)
             },
-            &|_| None,
+            &|_, _| None,
         );
         let listed = holds.every().len();
         let (release, press) = pressing.into_inner().unwrap().expect("pressed");
@@ -708,7 +717,9 @@ fn a_press_coming_back_leaves_a_later_press_of_the_same_key_marked() {
     raised_as(&holds, LandAs::Enqueue, HEAD);
     asked_once_more(&holds, &key_at(HEAD));
     let (release_first, first) = press_held_at_the_forge(&holds);
-    holds.forget(4);
+    // The chat's try again at another head retires it, and one more at the first head raises it
+    // again (a chat that closes no longer takes a pressing ask away: #9463).
+    raised_as(&holds, LandAs::Enqueue, MOVED);
     raised_as(&holds, LandAs::Enqueue, HEAD);
     asked_once_more(&holds, &key_at(HEAD));
     // The second press fails fast if it is let through, so it is held on a thread too.
@@ -773,6 +784,49 @@ fn a_press_against_a_running_one_names_both_acts() {
                 ),
             ],
             "{act:?}"
+        );
+    }
+}
+
+/// #9463: a chat that ends while a press of its ask is at the forge leaves the ask listed until
+/// the press returns, so whatever asks whether a merge ask waits on the request (the forge
+/// route's refusal of a retarget) still sees it for the whole press. The press's return takes
+/// it away, whatever it answers, and a later ask of another chat is left as it is.
+#[test]
+fn a_pressing_ask_stays_listed_until_its_press_returns_though_its_chat_ends() {
+    purlis_core::unsteered!();
+    for released in [true, false] {
+        let holds = Arc::new(Holds::default());
+        raised_as(&holds, LandAs::Enqueue, HEAD);
+        asked_once_more(&holds, &key_at(HEAD));
+        holds.raise_as(5, key_at(MOVED), facts(), LandAs::Merge, 1_000);
+        let (release, press) = press_held_at_the_forge(&holds);
+
+        holds.forget(4);
+
+        let sessions = |holds: &Holds| {
+            holds
+                .every()
+                .iter()
+                .map(|one| one.session)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sessions(&holds),
+            vec![4, 5],
+            "released {released}: the pressing ask is still listed"
+        );
+        if released {
+            release.send(()).unwrap();
+            assert_eq!(press.join().unwrap(), Ok(()));
+        } else {
+            drop(release);
+            assert!(press.join().is_err(), "the press ended with no answer");
+        }
+        assert_eq!(
+            sessions(&holds),
+            vec![5],
+            "released {released}: its press returned, so its closed chat's ask went"
         );
     }
 }

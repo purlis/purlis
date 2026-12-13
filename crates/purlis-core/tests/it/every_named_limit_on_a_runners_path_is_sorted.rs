@@ -37,6 +37,7 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/clusterpool",
     "crates/purlis-core/src/runners.rs",
     "crates/purlis-core/src/forge/forwarding.rs",
+    "crates/purlis-core/src/poolcode.rs",
     "crates/purlis-core/src/pools.rs",
     "crates/purlis-core/src/boundedrun.rs",
     "crates/purlis-core/src/profilestore/onrunner.rs",
@@ -73,6 +74,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "A_CLOSE_WAITS_AT_MOST",
         Internal,
         "how long the window's thread waits for a close's answer, whose rest is heard off it (#6227)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "A_PROBE_LOOKS_EVERY",
+        Internal,
+        "how often a forge check's wait looks whether the person cancelled it (#8288)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "A_PROBE_RUNS_AT_MOST",
+        Internal,
+        "how long a forge check runs before it is stopped as not finished: its two calls take seconds (#8288)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -287,6 +300,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "CAPABILITIES_MOST_AHEAD",
         Security,
         "bounds what signed or untrusted input can claim",
+    ),
+    (
+        "crates/purlis-core/src/poolcode.rs",
+        "VERSION",
+        Internal,
+        "what the format or a tool holds",
+    ),
+    (
+        "crates/purlis-core/src/poolcode.rs",
+        "AT_MOST",
+        Internal,
+        "the most purlis reads or writes of its own file of each pool's code settings (#9342)",
     ),
     (
         "crates/purlis-core/src/pools.rs",

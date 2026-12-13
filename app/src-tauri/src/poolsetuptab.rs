@@ -2123,6 +2123,10 @@ pub struct PoolSetupTried {
     /// **The link's round trip** (#6272, ADR 0123 §6), measured once a chat started on a pool on
     /// another machine: `about` is `link`. None for a pool on this machine.
     pub link: Option<PoolSetupCheck>,
+    /// **The forge lines** (#8288, ADR 0128): `gh` and `git push`, each as a Probe on the pool's
+    /// runner proved it by its exit, or `skip` with the reason it was not checked. Empty where
+    /// Try it stopped before its chat started.
+    pub forge: Vec<PoolSetupCheck>,
     /// The workspace its chat started in, where it got that far: where Open a chat opens.
     pub workspace: Option<String>,
 }
@@ -2307,6 +2311,7 @@ fn failed(why: String, step: Option<purlis_core::poolsetup::StepId>) -> PoolSetu
         }),
         cancelled: false,
         link: None,
+        forge: Vec::new(),
         workspace: None,
     }
 }
@@ -2371,6 +2376,7 @@ const CANCELLED: PoolSetupTried = PoolSetupTried {
     failed: None,
     cancelled: true,
     link: None,
+    forge: Vec::new(),
     workspace: None,
 };
 
@@ -2540,7 +2546,7 @@ fn try_on(
         profile: Some(profile.clone()),
         persona: None,
         name: name.clone(),
-        cwd: Some(cwd),
+        cwd: Some(cwd.clone()),
         resume: None,
         show_footer: false,
         resuming: None,
@@ -2565,7 +2571,7 @@ fn try_on(
         name,
         resume: ready.session.clone(),
         active: false,
-        profile: Some(profile),
+        profile: Some(profile.clone()),
         persona: None,
         show_footer: false,
         pinned: false,
@@ -2632,20 +2638,265 @@ fn try_on(
         Some(NotStarted::Cancelled) if backstop.ran_out() => return Ok(ran_out()),
         Some(NotStarted::Cancelled) => return Ok(CANCELLED),
         Some(NotStarted::Failed(why)) => return Ok(failed(why, None)),
+        // The limit ran out as the chat closed: said, not read as the person's Cancel.
+        None if backstop.ran_out() => return Ok(ran_out()),
         None => {}
     }
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    poolsetup::tried(config, pool, at).map_err(|why| {
-        format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
-    })?;
+    // The chat's own limit is spent with the chat: the forge check keeps one of its own, so that
+    // a runner that stalls there never reads as the person's Cancel.
+    drop(backstop);
+    // With its chat closed, a Probe on the same runner proves gh and git push by their exits
+    // (#8288). What it finds is said beside the chat's proof: it never undoes it. A cancel during
+    // it keeps nothing, as a cancel anywhere in Try it does, so the proof is recorded after it.
+    let forge = forge_proved(
+        held,
+        config,
+        &ForgeTry {
+            pool,
+            workspace: &workspace,
+            workspace_dir: &cwd,
+            profile: &profile,
+        },
+        trying_now,
+    );
+    let Some(forge) = tried_unless_cancelled(forge, trying_now, || {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        poolsetup::tried(config, pool, at).map_err(|why| {
+            format!("A chat started on {pool}, and purlis couldn't keep that it did: {why}")
+        })
+    })?
+    else {
+        return Ok(CANCELLED);
+    };
     Ok(PoolSetupTried {
         failed: None,
         cancelled: false,
         link: link_measured(config, docker, pool),
+        forge,
         workspace: Some(workspace),
     })
+}
+
+/// **Records the pool as tried, unless the person cancelled** (#8288): a Cancel that lands as the
+/// Probe ends, or after it, keeps nothing, as a Cancel anywhere in Try it does. None where it
+/// did not record.
+#[cfg(unix)]
+fn tried_unless_cancelled(
+    forge: Option<Vec<PoolSetupCheck>>,
+    trying_now: &Trying,
+    record: impl FnOnce() -> Result<(), String>,
+) -> Result<Option<Vec<PoolSetupCheck>>, String> {
+    let Some(forge) = forge else {
+        return Ok(None);
+    };
+    if trying_now.cancelled() {
+        return Ok(None);
+    }
+    record()?;
+    Ok(Some(forge))
+}
+
+/// What Try it's forge lines are proved on.
+#[cfg(unix)]
+#[cfg_attr(not(feature = "forge-wiring"), allow(dead_code))]
+struct ForgeTry<'a> {
+    pool: &'a str,
+    workspace: &'a str,
+    workspace_dir: &'a std::path::Path,
+    profile: &'a str,
+}
+
+/// One forge line: `gh` or `git push`, with `verdict` `ok`, `missing` or `skip`.
+#[cfg(unix)]
+fn forge_line(verdict: &str, title: &str, more: Option<&str>) -> PoolSetupCheck {
+    PoolSetupCheck {
+        about: "identity".to_owned(),
+        verdict: verdict.to_owned(),
+        title: title.to_owned(),
+        more: more.map(str::to_owned),
+        took_ms: None,
+        waiting_on: None,
+    }
+}
+
+/// **Both forge lines unchecked, for `why`** (#8288): what the person reads where a Probe was not
+/// run or did not say. A line that was not checked is never an `ok`.
+#[cfg(unix)]
+pub(crate) fn forge_lines_unchecked(why: &str) -> Vec<PoolSetupCheck> {
+    vec![
+        forge_line("skip", "gh wasn't checked", Some(why)),
+        forge_line("skip", "git push wasn't checked", Some(why)),
+    ]
+}
+
+/// **Try it's forge lines, read from a Probe's exit** (#8288, ADR 0128): `gh` and the dry-run
+/// `git push`, each `ok`, `missing` or `skip`. Nothing the Probe printed is read (ADR 0076).
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn forge_lines_of(probed: &crate::forgeroute::probe::Probed) -> Option<Vec<PoolSetupCheck>> {
+    use crate::forgeroute::probe::{NotChecked, Probed};
+    use purlis_session_protocol::probe::{Line, Reading};
+    Some(match probed {
+        Probed::Cancelled => return None,
+        Probed::Read { reading, repo } => {
+            let line = |name: &str, line: Line, ok: String, missing: String, more: &str| match line
+            {
+                Line::Passed => forge_line("ok", &ok, None),
+                Line::Failed => forge_line("missing", &missing, Some(more)),
+                Line::NotChecked => forge_line(
+                    "skip",
+                    &format!("{name} wasn't checked"),
+                    Some("The check before it failed."),
+                ),
+            };
+            vec![
+                line(
+                    "gh",
+                    reading.gh(),
+                    "gh works as your sign-in".to_owned(),
+                    "gh failed on the pool's runner".to_owned(),
+                    "gh couldn't reach the forge with this sign-in from there. Check the Forge \
+                     sign-in step and that the forge answers from the runner, then try again.",
+                ),
+                line(
+                    "git push",
+                    reading.push(),
+                    format!("git push to {repo} works (a dry run, nothing pushed)"),
+                    format!("git push to {repo} failed on the pool's runner"),
+                    "git couldn't push to this repository from there. Check that your sign-in may \
+                     push to it and that the forge answers from the runner, then try again.",
+                ),
+            ]
+        }
+        Probed::NotChecked(NotChecked::NoClone) => forge_lines_unchecked(
+            "No clone in this workspace is on a forge purlis serves, so there was nothing to push to.",
+        ),
+        Probed::NotChecked(NotChecked::TokenConnection) => {
+            forge_lines_unchecked(POOL_ON_A_TOKEN_CONNECTION)
+        }
+        Probed::NotChecked(NotChecked::HostBefore) => forge_lines_unchecked(RUNNER_BEFORE_PROBES),
+        Probed::NotChecked(NotChecked::Refused(why)) => forge_lines_unchecked(why),
+        Probed::NotChecked(NotChecked::NoRoute) => forge_lines_unchecked(
+            "purlis couldn't make a route for this repository just now, so nothing was checked. \
+             Check that your forge answers and the repository is one you signed in for, then try \
+             again.",
+        ),
+        // `gh` ran and passed before the check could not go on, and the push was never tried.
+        Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp)) => vec![
+            forge_line("ok", "gh works as your sign-in", None),
+            forge_line(
+                "skip",
+                "git push wasn't checked",
+                Some("The runner couldn't set the push up, so it proved nothing. Try again."),
+            ),
+        ],
+        Probed::NotChecked(NotChecked::Reading(_)) => {
+            forge_lines_unchecked(THE_CHECK_DID_NOT_FINISH)
+        }
+    })
+}
+
+/// What Try it says where the pool's runner is not paired with this machine (#8288, N5).
+#[cfg(unix)]
+pub(crate) const POOL_ON_A_TOKEN_CONNECTION: &str = "This pool's runner uses its own token connection, so gh and git push there don't use your \
+     sign-in. Try it checks them where your sign-in reaches the runner.";
+
+/// What Try it says where the runner's purlis is before the one that runs a Probe (#8288, N5).
+#[cfg(all(unix, feature = "forge-wiring"))]
+const RUNNER_BEFORE_PROBES: &str = "The runner's purlis is older than the one that checks gh and git push. Update the runner, \
+     then try again.";
+
+/// **Runs the Probe and says its two lines** (#8288): none where the person cancelled it.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn forge_proved(
+    held: &std::sync::Arc<crate::planes::Held>,
+    config: &std::path::Path,
+    of: &ForgeTry<'_>,
+    trying_now: &Trying,
+) -> Option<Vec<PoolSetupCheck>> {
+    let ask = crate::forgeroute::probe::ProbeAsk {
+        project: held.root(),
+        pool: of.pool,
+        workspace: of.workspace,
+        workspace_dir: of.workspace_dir,
+        profile: of.profile,
+    };
+    proved_within(FORGE_CHECK_WITHIN, &trying_now.1, |cancel| {
+        crate::forgeroute::probe::probe_a_pool_runner(config, &ask, |probe| {
+            held.chats().sessions().run_probe(probe, cancel)
+        })
+    })
+}
+
+/// **The longest Try it waits on its forge check**, its start included: past the longest a Probe
+/// runs, and short of a try nobody can end.
+#[cfg(all(unix, feature = "forge-wiring"))]
+const FORGE_CHECK_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// How often the forge check's wait looks whether the person cancelled Try it.
+#[cfg(all(unix, feature = "forge-wiring"))]
+const FORGE_CHECK_LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// **Runs the forge check under a cancel of its own** (#8288), which the person's Cancel sets,
+/// and so does `within` running out. Only the person's keeps nothing: a check that ran out of
+/// time says it didn't finish, and the chat's proof is kept. None where the person cancelled.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn proved_within(
+    within: std::time::Duration,
+    person: &Cancel,
+    check: impl FnOnce(&Cancel) -> crate::forgeroute::probe::Probed,
+) -> Option<Vec<PoolSetupCheck>> {
+    use std::sync::atomic::Ordering;
+    let cancel = Cancel::default();
+    let ran_out = std::sync::atomic::AtomicBool::new(false);
+    let probed = std::thread::scope(|scope| {
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        let (cancel, ran_out) = (&cancel, &ran_out);
+        scope.spawn(move || {
+            let began = std::time::Instant::now();
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                ended.recv_timeout(FORGE_CHECK_LOOKS_EVERY)
+            {
+                if person.load(Ordering::SeqCst) {
+                    cancel.store(true, Ordering::SeqCst);
+                    return;
+                }
+                if began.elapsed() >= within {
+                    ran_out.store(true, Ordering::SeqCst);
+                    cancel.store(true, Ordering::SeqCst);
+                    return;
+                }
+            }
+        });
+        let probed = check(cancel);
+        // The watching thread hears the end of the check as the channel closes, a panic too.
+        drop(done);
+        probed
+    });
+    // Out of time with nothing read, whatever the wait it ran out in came back as: that answer is
+    // of the cancel this set, not of anything the person or the runner said.
+    let out_of_time = ran_out.load(Ordering::SeqCst) && !person.load(Ordering::SeqCst);
+    if out_of_time && !matches!(probed, crate::forgeroute::probe::Probed::Read { .. }) {
+        return Some(forge_lines_unchecked(THE_CHECK_DID_NOT_FINISH));
+    }
+    forge_lines_of(&probed)
+}
+
+/// What Try it says where the forge check did not finish on the runner (#8288).
+#[cfg(all(unix, feature = "forge-wiring"))]
+const THE_CHECK_DID_NOT_FINISH: &str =
+    "The check didn't finish on the runner, so it proved nothing. Try again.";
+
+/// Without the forge routes, gh and git push there are the runner's own (#8288, N5).
+#[cfg(all(unix, not(feature = "forge-wiring")))]
+fn forge_proved(
+    _held: &std::sync::Arc<crate::planes::Held>,
+    _config: &std::path::Path,
+    _of: &ForgeTry<'_>,
+    _trying_now: &Trying,
+) -> Option<Vec<PoolSetupCheck>> {
+    Some(forge_lines_unchecked(POOL_ON_A_TOKEN_CONNECTION))
 }
 
 /// **Try it's line for the link** (#6272, ADR 0123 §6): the round trip to the machine of pool
@@ -2766,6 +3017,79 @@ mod tests {
     use crate::dockerpools::RunnerImageOffered;
     use crate::skillrun::Watched;
     use purlis_core::poolsetup::StepId;
+
+    /// **Try it's forge lines are read from a Probe's exit and nothing else** (#8288, ADR 0076):
+    /// a pass is two `ok` lines, a failed gh leaves push unchecked, and a Probe that did not say
+    /// is never an `ok`.
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn try_its_forge_lines_say_only_what_the_probes_exit_proved() {
+        use crate::forgeroute::probe::{NotChecked, Probed};
+        use purlis_session_protocol::probe::Reading;
+        let read = |reading| Probed::Read {
+            reading,
+            repo: "acme/app".to_owned(),
+        };
+        let verdicts = |probed: &Probed| -> Vec<String> {
+            super::forge_lines_of(probed)
+                .expect("lines")
+                .into_iter()
+                .map(|line| line.verdict)
+                .collect()
+        };
+
+        assert_eq!(verdicts(&read(Reading::Passed)), ["ok", "ok"]);
+        assert_eq!(verdicts(&read(Reading::GhFailed)), ["missing", "skip"]);
+        assert_eq!(verdicts(&read(Reading::PushFailed)), ["ok", "missing"]);
+        for not in [
+            NotChecked::NoClone,
+            NotChecked::TokenConnection,
+            NotChecked::NoRoute,
+            NotChecked::HostBefore,
+            NotChecked::Refused("no".to_owned()),
+            NotChecked::Reading(Reading::DidNotFinish),
+        ] {
+            assert_eq!(
+                verdicts(&Probed::NotChecked(not.clone())),
+                ["skip", "skip"],
+                "{not:?}"
+            );
+        }
+        // The check could not go on after gh passed: gh is said, the push is not.
+        assert_eq!(
+            verdicts(&Probed::NotChecked(NotChecked::Reading(Reading::NotSetUp))),
+            ["ok", "skip"]
+        );
+        assert!(super::forge_lines_of(&Probed::Cancelled).is_none());
+    }
+
+    /// **A pool on a token connection, or a runner before 1.108, says so** (#8288, N5).
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn a_pool_on_a_token_connection_or_an_older_runner_says_why_nothing_was_checked() {
+        use crate::forgeroute::probe::{NotChecked, Probed};
+        let why = |not| {
+            super::forge_lines_of(&Probed::NotChecked(not)).expect("lines")[0]
+                .more
+                .clone()
+                .unwrap_or_default()
+        };
+
+        assert!(why(NotChecked::TokenConnection).contains("token connection"));
+        for said in [
+            why(NotChecked::TokenConnection),
+            why(NotChecked::HostBefore),
+            why(NotChecked::NoRoute),
+        ] {
+            assert!(
+                !said.contains("desktop"),
+                "this machine, not this desktop: {said}"
+            );
+        }
+        assert!(why(NotChecked::HostBefore).contains("Update the runner"));
+        assert!(!why(NotChecked::NoRoute).contains("token connection"));
+        assert!(why(NotChecked::NoRoute).contains("couldn't make a route"));
+    }
 
     /// #8650: Replace the runner is offered where the pool is of purlis's own image and this
     /// version's runner image is known; otherwise the step says why in a sentence.
@@ -2900,6 +3224,144 @@ mod tests {
             Err(NotStarted::Failed(why)) => why,
             other => panic!("it didn't fail: {other:?}"),
         }
+    }
+
+    /// **A Cancel that lands as the Probe ends keeps nothing** (#8288): the pool is not recorded
+    /// as tried, and the window is told it was cancelled, as for a cancel anywhere in Try it.
+    #[test]
+    fn a_cancel_that_lands_as_the_probe_ends_does_not_record_the_pool_as_tried() {
+        let trying = super::Trying::on("cancel-racing-the-probe").unwrap();
+        let recorded = std::cell::Cell::new(false);
+        let forge = || {
+            Some(vec![super::forge_line(
+                "ok",
+                "gh works as your sign-in",
+                None,
+            )])
+        };
+
+        // The cancel is pressed while the Probe's end is already on its way back.
+        trying.1.store(true, std::sync::atomic::Ordering::SeqCst);
+        let kept = super::tried_unless_cancelled(forge(), &trying, || {
+            recorded.set(true);
+            Ok(())
+        });
+
+        assert!(matches!(kept, Ok(None)), "{kept:?}");
+        assert!(
+            !recorded.get(),
+            "a cancelled try recorded the pool as tried"
+        );
+    }
+
+    /// And a try that is not cancelled records it, with the lines it read.
+    #[test]
+    fn a_try_that_is_not_cancelled_records_the_pool_as_tried_with_its_forge_lines() {
+        let trying = super::Trying::on("probe-ended-in-peace").unwrap();
+        let recorded = std::cell::Cell::new(false);
+
+        let kept = super::tried_unless_cancelled(
+            Some(vec![super::forge_line(
+                "ok",
+                "gh works as your sign-in",
+                None,
+            )]),
+            &trying,
+            || {
+                recorded.set(true);
+                Ok(())
+            },
+        );
+
+        assert_eq!(
+            kept.map(|lines| lines.map(|lines| lines.len())),
+            Ok(Some(1))
+        );
+        assert!(recorded.get());
+    }
+
+    /// A forge check that stalls until its cancel is set, as one whose runner never answers.
+    #[cfg(feature = "forge-wiring")]
+    fn stalls(cancel: &super::Cancel) -> crate::forgeroute::probe::Probed {
+        let began = std::time::Instant::now();
+        while !cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "its cancel was never set"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        crate::forgeroute::probe::Probed::Cancelled
+    }
+
+    /// **A forge check that stalls says it didn't finish, and the pool is still recorded as
+    /// tried** (#8288): the chat's proof stands, and nothing reads as the person's Cancel.
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn a_forge_check_that_stalls_says_it_did_not_finish_and_keeps_the_chats_proof() {
+        let trying = super::Trying::on("forge-check-stalls").unwrap();
+        let recorded = std::cell::Cell::new(false);
+
+        let lines = super::proved_within(Duration::from_millis(200), &trying.1, stalls);
+        let kept = super::tried_unless_cancelled(lines, &trying, || {
+            recorded.set(true);
+            Ok(())
+        });
+
+        let kept = kept.expect("recorded").expect("not read as cancelled");
+        assert!(recorded.get(), "the pool is recorded as tried");
+        assert_eq!(
+            kept.iter().map(|line| &*line.verdict).collect::<Vec<_>>(),
+            ["skip", "skip"]
+        );
+        assert!(
+            kept[0]
+                .more
+                .as_deref()
+                .is_some_and(|why| why.contains("didn't finish")),
+            "{kept:?}"
+        );
+        assert!(!trying.cancelled(), "the person pressed nothing");
+    }
+
+    /// **Out of time in a wait before the Probe's start, it says the same** (#8288): that wait
+    /// comes back as a refusal in the cancel's words, which neither the person nor the runner said.
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn a_forge_check_out_of_time_with_a_refusal_says_it_did_not_finish() {
+        use crate::forgeroute::probe::{NotChecked, Probed};
+        let trying = super::Trying::on("forge-check-refused-late").unwrap();
+
+        let lines = super::proved_within(Duration::from_millis(200), &trying.1, |cancel| {
+            stalls(cancel);
+            Probed::NotChecked(NotChecked::Refused(
+                "the person cancelled this start".to_owned(),
+            ))
+        })
+        .expect("not read as cancelled");
+
+        for line in &lines {
+            assert!(
+                line.more
+                    .as_deref()
+                    .is_some_and(|why| why.contains("didn't finish")),
+                "{lines:?}"
+            );
+        }
+    }
+
+    /// And the person's Cancel during a stalled check still keeps nothing.
+    #[cfg(feature = "forge-wiring")]
+    #[test]
+    fn a_cancel_during_a_stalled_forge_check_keeps_nothing() {
+        let trying = super::Trying::on("forge-check-cancelled").unwrap();
+
+        let lines = super::proved_within(Duration::from_secs(60), &trying.1, |cancel| {
+            trying.1.store(true, std::sync::atomic::Ordering::SeqCst);
+            stalls(cancel)
+        });
+
+        assert!(lines.is_none(), "{lines:?}");
     }
 
     #[test]

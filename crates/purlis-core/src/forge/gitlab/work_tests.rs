@@ -144,6 +144,73 @@ fn issues_are_listed_page_by_page_and_written_with_their_fields_as_literals() {
 }
 
 #[test]
+fn an_edit_with_no_milestone_sends_milestone_id_0() {
+    let (gitlab, recorded) = over(json!([rest(
+        Some("PUT"),
+        "projects/acme%2Fapi/issues/8",
+        json!([{"typed": ["milestone_id", "0"]}]),
+        issue(8, "t")
+    )]));
+    gitlab
+        .update_issue(
+            &me(),
+            "acme/api",
+            8,
+            &IssueEdit {
+                milestone_id: Some(None),
+                ..IssueEdit::default()
+            },
+        )
+        .unwrap();
+    spent(&recorded);
+}
+
+#[test]
+fn a_change_that_names_nothing_reads_the_issue_and_sends_no_put() {
+    let mut answer = issue(8, "t");
+    answer["references"] = json!({"full": "acme/api#8"});
+    let (gitlab, recorded) = over(json!([rest(
+        None,
+        "projects/acme%2Fapi/issues/8",
+        json!([]),
+        answer
+    )]));
+    let item = crate::forge::backend::WorkItems::update(
+        &gitlab,
+        &me(),
+        "acme/api",
+        8,
+        &crate::forge::backend::ItemChange::default(),
+    )
+    .unwrap();
+    assert_eq!(item.title, "t");
+    spent(&recorded);
+}
+
+#[test]
+fn a_milestone_is_found_by_its_iid_and_one_the_repo_does_not_list_is_not_found() {
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?iids%5B%5D=2",
+            json!([]),
+            json!([{"id": 502, "iid": 2, "title": "v2", "state": "active"}])
+        ),
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?iids%5B%5D=4",
+            json!([]),
+            json!([])
+        ),
+    ]));
+    assert_eq!(gitlab.milestone_id(&me(), "acme/api", 2, "t"), Ok(502));
+    let missing = gitlab.milestone_id(&me(), "acme/api", 4, "t").unwrap_err();
+    assert_eq!(missing.failure(), &crate::forge::Failure::NotFound);
+    assert!(missing.to_string().contains("no milestone 4"), "{missing}");
+    spent(&recorded);
+}
+
+#[test]
 fn a_label_with_a_comma_is_refused_before_anything_is_sent() {
     let (gitlab, recorded) = over(json!([]));
     let refused = gitlab.create_issue(
@@ -543,4 +610,522 @@ fn a_repos_pipelines_are_read_at_a_ref() {
         (77, "success")
     );
     spent(&recorded);
+}
+
+/// A milestone of `acme/api` as GitLab lists it.
+fn milestone(iid: u64, title: &str, state: &str, due: Option<&str>) -> Value {
+    json!({"id": 4000 + iid, "iid": iid, "project_id": 3, "title": title,
+           "description": null, "due_date": due, "start_date": null, "state": state,
+           "updated_at": "2026-11-10T09:00:00.000Z", "created_at": "2026-10-01T09:00:00.000Z",
+           "expired": false, "web_url": format!("https://gitlab.com/acme/api/-/milestones/{iid}")})
+}
+
+/// The issue statistics GitLab answers for milestone `title` of `acme/api`.
+fn statistics(title: &str, opened: u64, closed: u64) -> Value {
+    rest(
+        None,
+        &format!(
+            "projects/acme%2Fapi/issues_statistics?milestone={}",
+            crate::forge::quote(title)
+        ),
+        json!([]),
+        json!({"statistics": {"counts": {"all": opened + closed, "closed": closed, "opened": opened}}}),
+    )
+}
+
+#[test]
+fn a_projects_milestones_are_read_with_their_progress_active_ones_by_default() {
+    use crate::forge::backend::MilestoneProgress;
+    let mut closed = milestone(1, "M1", "closed", None);
+    closed["description"] = json!("The first.");
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1",
+            json!([]),
+            json!([milestone(4, "M4", "active", Some("2026-12-01"))])
+        ),
+        statistics("M4", 3, 9),
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?per_page=100&page=1",
+            json!([]),
+            json!([closed])
+        ),
+        // A closed milestone is not counted: no `issues_statistics` call is made for it.
+    ]));
+    let open = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    assert!(!open.cut);
+    assert_eq!(
+        open.listed,
+        vec![MilestoneProgress {
+            number: 4,
+            title: "M4".into(),
+            description: String::new(),
+            due_on: Some("2026-12-01".into()),
+            state: "open".into(),
+            open_issues: Some(3),
+            closed_issues: Some(9),
+            url: "https://gitlab.com/acme/api/-/milestones/4".into(),
+            updated_at: "2026-11-10T09:00:00.000Z".into(),
+        }]
+    );
+    let all = gitlab.milestone_progress(&me(), "acme/api", true).unwrap();
+    let first = &all.listed[0];
+    assert_eq!(
+        (
+            first.description.as_str(),
+            first.due_on.as_deref(),
+            first.state.as_str(),
+            first.open_issues,
+            first.closed_issues
+        ),
+        ("The first.", None, "closed", None, None)
+    );
+    spent(&recorded);
+}
+
+/// #9553's review: past the first [`MILESTONE_COUNTS`] active milestones, none is counted, so a
+/// read makes at most [`milestone_calls`] calls.
+///
+/// [`MILESTONE_COUNTS`]: crate::forge::backend::MILESTONE_COUNTS
+/// [`milestone_calls`]: crate::forge::backend::milestone_calls
+#[test]
+fn a_projects_milestones_are_read_a_few_pages_at_most_and_say_when_more_were_left() {
+    use crate::forge::backend::{MILESTONE_COUNTS, milestone_calls};
+    let mut exchanges = Vec::new();
+    for page in 1..=3u64 {
+        let listed: Vec<Value> = (0..100)
+            .map(|i| {
+                milestone(
+                    page * 100 + i,
+                    &format!("M{}", page * 100 + i),
+                    "active",
+                    None,
+                )
+            })
+            .collect();
+        exchanges.push(rest(
+            None,
+            &format!("projects/acme%2Fapi/milestones?state=active&per_page=100&page={page}"),
+            json!([]),
+            Value::Array(listed),
+        ));
+    }
+    let counted = u64::try_from(MILESTONE_COUNTS).unwrap();
+    for i in 0..counted {
+        exchanges.push(statistics(&format!("M{}", 100 + i), 1, 0));
+    }
+    assert!(exchanges.len() <= milestone_calls(crate::forge::Kind::GitLab));
+    let (gitlab, recorded) = over(Value::Array(exchanges));
+    let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    assert_eq!(read.listed.len(), 300);
+    assert!(read.cut, "a full last page may have more after it");
+    let counts: Vec<_> = read.listed.iter().map(|m| m.open_issues).collect();
+    assert_eq!(counts[..MILESTONE_COUNTS], vec![Some(1); MILESTONE_COUNTS]);
+    assert!(
+        counts[MILESTONE_COUNTS..].iter().all(Option::is_none),
+        "past the first counted, none is"
+    );
+    // No page past the third was asked for: the recording holds none, and every one was spent.
+    spent(&recorded);
+}
+
+#[test]
+fn a_milestones_counts_are_asked_by_its_title_written_as_one_value() {
+    let title = "v2.0 & beyond/next";
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1",
+            json!([]),
+            json!([milestone(7, title, "active", None)])
+        ),
+        rest(
+            None,
+            "projects/acme%2Fapi/issues_statistics?milestone=v2.0%20%26%20beyond%2Fnext",
+            json!([]),
+            json!({"statistics": {"counts": {"all": 5, "closed": 1, "opened": 4}}})
+        ),
+    ]));
+    let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    assert_eq!(read.listed[0].title, title);
+    assert_eq!(
+        (read.listed[0].open_issues, read.listed[0].closed_issues),
+        (Some(4), Some(1))
+    );
+    spent(&recorded);
+}
+
+/// #9553's review: **a milestone whose own count fails has none**, and the read goes on: the
+/// others keep theirs.
+#[test]
+fn a_milestone_whose_count_fails_has_none_and_the_rest_are_counted() {
+    let mut failed = statistics("M1", 0, 0);
+    failed["reply"] = json!({"code": 1, "out": "{\"message\":\"500 Internal Server Error\"}",
+                                 "err": "glab: 500 Internal Server Error (HTTP 500)",
+                                 "status": 500});
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1",
+            json!([]),
+            json!([
+                milestone(1, "M1", "active", None),
+                milestone(2, "M2", "active", None)
+            ])
+        ),
+        failed,
+        statistics("M2", 2, 5),
+    ]));
+    let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    let counts: Vec<_> = read
+        .listed
+        .iter()
+        .map(|m| (m.title.as_str(), m.open_issues, m.closed_issues))
+        .collect();
+    assert_eq!(counts, [("M1", None, None), ("M2", Some(2), Some(5))]);
+    spent(&recorded);
+}
+
+/// Issue `iid` of `acme/api` in `state` (`opened` or `closed`), last changed at `at`, as the
+/// issues listing answers it.
+fn changed(iid: u64, state: &str, at: &str) -> Value {
+    let mut row = issue(iid, &format!("#{iid}"));
+    row["state"] = json!(state);
+    row["updated_at"] = json!(at);
+    row["references"] = json!({"full": format!("acme/api#{iid}")});
+    row["assignees"] = json!([]);
+    row
+}
+
+/// The listing page `GET projects/acme%2Fapi/issues` answers for `state` from `after`.
+fn listing(state: &str, after: Option<&str>, page: u32, rows: Vec<Value>) -> Value {
+    let after = after
+        .map(|at| format!("&updated_after={}", crate::forge::quote(at)))
+        .unwrap_or_default();
+    rest(
+        None,
+        &format!(
+            "projects/acme%2Fapi/issues?state={state}&order_by=updated_at&sort=asc&scope=all{after}&per_page=100&page={page}"
+        ),
+        json!([]),
+        Value::Array(rows),
+    )
+}
+
+/// `count` open items numbered from `first`, all changed at the one millisecond `at`.
+fn at_once(first: u64, count: u64, at: &str) -> Vec<Value> {
+    (first..first + count)
+        .map(|n| changed(n, "opened", at))
+        .collect()
+}
+
+/// A full page: a hundred items numbered from `first`, in `state`, changed a minute apart
+/// from `start`, each at its own millisecond.
+fn hundred(first: u64, state: &str, start: &str) -> Vec<Value> {
+    let start: jiff::Timestamp = start.parse().unwrap();
+    (0..100)
+        .map(|i| {
+            let at = start + jiff::SignedDuration::from_mins(i);
+            changed(first + i as u64, state, &at.to_string())
+        })
+        .collect()
+}
+
+fn numbers(page: &ItemPage) -> Vec<u64> {
+    page.items
+        .iter()
+        .map(|item| {
+            let (_, n) = item.key.as_str().rsplit_once('#').unwrap();
+            n.parse().unwrap()
+        })
+        .collect()
+}
+
+fn listed(gitlab: &GitLab, since: Since<'_>) -> ItemPage {
+    use crate::forge::WorkItems;
+    WorkItems::list(gitlab, &me(), "acme/api", since).unwrap()
+}
+
+fn first_fill() -> Since<'static> {
+    Since::First {
+        now: "2026-12-09T00:00:00Z".parse().unwrap(),
+    }
+}
+
+/// Ruling P5 on GitLab: a first fill reads the open issues changed before the cut-off, then
+/// everything changed since it, to the millisecond GitLab says, and stops after five pages,
+/// saying there is more, with a cursor to go on from.
+#[test]
+fn a_first_fill_reads_open_items_then_what_changed_since_its_cut_off_and_stops_at_its_bound() {
+    let cutoff = "2026-09-10T00:00:00Z";
+    let (gitlab, recorded) = over(json!([
+        listing(
+            "opened",
+            None,
+            1,
+            hundred(1, "opened", "2026-01-01T00:00:00.250Z")
+        ),
+        listing(
+            "opened",
+            Some("2026-01-01T01:39:00.25Z"),
+            1,
+            vec![
+                changed(100, "opened", "2026-01-01T01:39:00.250Z"),
+                changed(200, "opened", "2026-09-20T00:00:00.125Z"),
+            ]
+        ),
+        listing(
+            "all",
+            Some(cutoff),
+            1,
+            hundred(1000, "closed", "2026-09-10T00:00:00.5Z")
+        ),
+        listing(
+            "all",
+            Some("2026-09-10T01:39:00.5Z"),
+            1,
+            hundred(1099, "closed", "2026-09-10T01:39:00.5Z")
+        ),
+        listing(
+            "all",
+            Some("2026-09-10T03:18:00.5Z"),
+            1,
+            hundred(1198, "closed", "2026-09-10T03:18:00.5Z")
+        ),
+    ]));
+    let page = listed(&gitlab, first_fill());
+    spent(&recorded);
+    assert!(page.more, "five full pages leave more to read");
+    assert_eq!(page.cursor, "2026-09-10T04:57:00.5Z");
+    let read = numbers(&page);
+    // Each item once, though a page starts on the item the page before ended on; the open item
+    // changed after the cut-off is read with what changed since.
+    assert_eq!(read.len(), 100 + 298);
+    assert_eq!(read[99..101], [100, 1000]);
+    assert!(
+        !read.contains(&200),
+        "not yet: it changed after the cut-off"
+    );
+    assert_eq!(
+        page.items[0].updated_at.to_string(),
+        "2026-01-01T00:00:00.25Z"
+    );
+    // The fill goes on from that cursor, and reads only what changed since.
+    let (gitlab, recorded) = over(json!([listing(
+        "all",
+        Some("2026-09-10T04:57:00.5Z"),
+        1,
+        vec![
+            changed(1297, "closed", "2026-09-10T04:57:00.500Z"),
+            changed(200, "opened", "2026-09-20T00:00:00.125Z"),
+        ]
+    )]));
+    let rest = listed(&gitlab, Since::Cursor(&page.cursor));
+    spent(&recorded);
+    assert_eq!(
+        (numbers(&rest), rest.cursor.as_str(), rest.more),
+        (vec![1297, 200], "2026-09-20T00:00:00.125Z", false)
+    );
+}
+
+/// A later poll asks only for what changed since its cursor, open and closed alike, with each
+/// item's labels, milestone and assignees; a poll that finds nothing keeps its cursor.
+#[test]
+fn a_later_poll_reads_only_what_changed_since_its_cursor() {
+    let since = "2026-12-01T00:00:00Z";
+    let mut seven = changed(7, "closed", "2026-12-02T10:00:00.001Z");
+    seven["milestone"] = json!({"id": 51, "iid": 4, "title": "M4", "state": "active",
+                                "due_date": "2026-12-01"});
+    seven["assignees"] = json!([{"username": "octocat"}]);
+    let (gitlab, recorded) = over(json!([
+        listing(
+            "all",
+            Some(since),
+            1,
+            vec![seven, changed(3, "opened", "2026-12-03T11:30:00.999Z")]
+        ),
+        listing("all", Some("2026-12-03T11:30:00.999Z"), 1, vec![]),
+    ]));
+    let page = listed(&gitlab, Since::Cursor(since));
+    assert_eq!(numbers(&page), [7, 3]);
+    let seven = &page.items[0];
+    assert_eq!(seven.state, crate::work::State::Closed);
+    assert_eq!(seven.labels, ["bug"]);
+    assert_eq!(seven.assignees, ["octocat"]);
+    assert_eq!(
+        seven.milestone.as_ref().map(|m| (m.title.as_str(), m.due)),
+        Some(("M4", Some(jiff::civil::date(2026, 12, 1))))
+    );
+    assert_eq!(seven.url, "https://gitlab.com/acme/api/-/issues/7");
+    assert_eq!(
+        (page.cursor.as_str(), page.more),
+        ("2026-12-03T11:30:00.999Z", false)
+    );
+    let quiet = listed(&gitlab, Since::Cursor(&page.cursor));
+    assert_eq!(
+        (quiet.items.len(), quiet.cursor.as_str(), quiet.more),
+        (0, "2026-12-03T11:30:00.999Z", false)
+    );
+    spent(&recorded);
+    let refused =
+        crate::forge::WorkItems::list(&gitlab, &me(), "acme/api", Since::Cursor("not a cursor"))
+            .unwrap_err();
+    assert!(
+        refused.to_string().contains("no cursor purlis wrote"),
+        "{refused}"
+    );
+}
+
+/// A hundred items or more that GitLab changed at the one millisecond fill a page and spill
+/// into the next: a call whose pages run out between the two goes on at that time's second
+/// page, not at its first again.
+#[test]
+fn a_cut_inside_a_crowded_millisecond_goes_on_at_its_next_page() {
+    let at = "2026-12-01T12:00:00.042Z";
+    let mut pages = vec![];
+    let mut from = "2026-12-01T00:00:00Z".to_string();
+    for n in 0..4u64 {
+        let mut rows = hundred(1 + 100 * n, "opened", &from);
+        if n == 3 {
+            rows[99] = changed(400, "opened", at);
+        }
+        let next = rows[99]["updated_at"].as_str().unwrap().to_string();
+        let next: jiff::Timestamp = next.parse().unwrap();
+        pages.push(listing("all", Some(&from), 1, rows));
+        from = next.to_string();
+    }
+    let mut crowded = vec![changed(400, "opened", at)];
+    crowded.extend(at_once(1000, 99, at));
+    pages.push(listing("all", Some(at), 1, crowded));
+    let (gitlab, recorded) = over(Value::Array(pages));
+    let page = listed(&gitlab, Since::Cursor("2026-12-01T00:00:00Z"));
+    spent(&recorded);
+    assert!(page.more);
+    assert_eq!(page.cursor, format!("{at} p2"));
+    let (gitlab, recorded) = over(json!([listing("all", Some(at), 2, at_once(1099, 30, at))]));
+    let rest = listed(&gitlab, Since::Cursor(&page.cursor));
+    spent(&recorded);
+    assert_eq!(numbers(&rest), (1099..1129).collect::<Vec<_>>());
+    assert_eq!((rest.cursor.as_str(), rest.more), (at, false));
+}
+
+/// #9387's review, the GitLab twin of GitHub's test through the shared walk: a first fill cut
+/// among the open items inside a crowded millisecond (`open <from> <cut-off> p<n>`) goes on at
+/// page `n` of it, and once the open items run out, reads everything since the cut-off from
+/// its own first page: the open walk's page is never carried across the switch to `all`.
+#[test]
+fn an_open_cursor_with_a_page_resumes_there_and_reads_all_from_its_first_page() {
+    let from = "2025-01-01T08:15:00.042Z";
+    let cutoff = "2026-09-10T00:00:00Z";
+    let (gitlab, recorded) = over(json!([
+        // Page 3 of the open items changed at that millisecond: the rest of them, then one
+        // changed after the cut-off, where the open walk ends.
+        listing(
+            "opened",
+            Some(from),
+            3,
+            vec![
+                changed(301, "opened", from),
+                changed(302, "opened", "2026-01-01T00:00:00.000Z"),
+                changed(303, "opened", "2026-10-01T00:00:00.000Z"),
+            ]
+        ),
+        // Everything changed since the cut-off, from page 1.
+        listing(
+            "all",
+            Some(cutoff),
+            1,
+            vec![changed(303, "opened", "2026-10-01T00:00:00.000Z")]
+        ),
+    ]));
+    let cursor = format!("open {from} {cutoff} p3");
+    let page = listed(&gitlab, Since::Cursor(&cursor));
+    spent(&recorded);
+    assert_eq!(
+        (numbers(&page), page.cursor.as_str(), page.more),
+        (vec![301, 302, 303], "2026-10-01T00:00:00Z", false)
+    );
+}
+
+/// Five hundred items or more changed at one millisecond fill every page a call may ask: the
+/// next call reads on from the page after them, among the open items of a first fill too, so
+/// the listing moves and ends rather than reading the same five pages for ever.
+#[test]
+fn five_hundred_items_at_one_millisecond_are_read_across_calls() {
+    let at = "2026-12-01T12:00:00.042Z";
+    let pages: Vec<Value> = (0..5u32)
+        .map(|p| {
+            listing(
+                "all",
+                Some(at),
+                p + 1,
+                at_once(1 + 100 * u64::from(p), 100, at),
+            )
+        })
+        .collect();
+    let (gitlab, recorded) = over(Value::Array(pages));
+    let page = listed(&gitlab, Since::Cursor(at));
+    spent(&recorded);
+    assert_eq!(numbers(&page), (1..=500).collect::<Vec<_>>());
+    assert_eq!(
+        (page.cursor.as_str(), page.more),
+        (&*format!("{at} p6"), true)
+    );
+    let (gitlab, recorded) = over(json!([listing("all", Some(at), 6, at_once(501, 20, at))]));
+    let rest = listed(&gitlab, Since::Cursor(&page.cursor));
+    spent(&recorded);
+    assert_eq!(
+        (rest.items.len(), rest.cursor.as_str(), rest.more),
+        (20, at, false)
+    );
+    // Among a first fill's open items, cut at that time, the cursor keeps the page as well.
+    let at = "2026-03-01T12:00:00.042Z";
+    let pages: Vec<Value> = (0..5u32)
+        .map(|p| {
+            let after = (p > 0).then_some(at);
+            let page = if p == 0 { 1 } else { p };
+            let mut rows = at_once(1 + 100 * u64::from(p), 100, at);
+            if p == 1 {
+                rows[0] = changed(100, "opened", at);
+            }
+            listing("opened", after, page, rows)
+        })
+        .collect();
+    let (gitlab, recorded) = over(Value::Array(pages));
+    let page = listed(&gitlab, first_fill());
+    spent(&recorded);
+    assert_eq!(
+        (page.cursor.as_str(), page.more),
+        (&*format!("open {at} 2026-09-10T00:00:00Z p5"), true)
+    );
+}
+
+/// A row purlis cannot key is left out and counted, and the rest of the listing is read; a row
+/// with no time it changed fails the listing, which could not say where to go on from.
+#[test]
+fn a_row_with_no_reference_to_key_it_by_is_skipped_and_counted() {
+    let since = "2026-12-01T00:00:00Z";
+    let mut odd = changed(4, "opened", "2026-12-01T08:00:00.000Z");
+    odd["references"] = json!(null);
+    let (gitlab, recorded) = over(json!([listing(
+        "all",
+        Some(since),
+        1,
+        vec![odd, changed(5, "opened", "2026-12-01T09:00:00.000Z")]
+    )]));
+    let page = listed(&gitlab, Since::Cursor(since));
+    spent(&recorded);
+    assert_eq!((numbers(&page), page.skipped), (vec![5], 1));
+    assert_eq!(page.cursor, "2026-12-01T09:00:00Z");
+    let mut timeless = changed(6, "opened", "2026-12-01T08:00:00.000Z");
+    timeless["updated_at"] = json!(null);
+    let (gitlab, _) = over(json!([listing("all", Some(since), 1, vec![timeless])]));
+    let refused = crate::forge::WorkItems::list(&gitlab, &me(), "acme/api", Since::Cursor(since))
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("no time it changed"),
+        "{refused}"
+    );
 }

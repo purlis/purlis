@@ -120,6 +120,7 @@ fn folder_readings() -> &'static str {
         piece: piece.to_owned(),
     };
     let listed = |piece: &str| ListedFolder {
+        borrows_objects: false,
         folder: folder(piece),
         branch: Some(piece.to_owned()),
         path: plane.path().join(piece),

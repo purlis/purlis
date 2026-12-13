@@ -504,6 +504,9 @@ pub struct HookChannels {
     /// What each channel records its chats' turns with, where it records them: a runner's host
     /// (#5427). The window records the turns of the chats it runs itself.
     records_turns: Option<Reader>,
+    /// The machine's build slots, one pool for every project this host holds (#9561).
+    #[cfg(unix)]
+    build_slots: crate::buildslots::Slots,
 }
 
 impl HookChannels {
@@ -514,6 +517,8 @@ impl HookChannels {
             spools_after: A_SPOOL_IS_LOOKED_AT_AFTER,
             carries_messages: false,
             records_turns: None,
+            #[cfg(unix)]
+            build_slots: crate::buildslots::Slots::of_this_machine(),
         }
     }
 
@@ -628,6 +633,9 @@ impl purlis_host::Hear for HookChannels {
         if cfg!(target_os = "macos") {
             relaying.handing_slots_to(&crate::hookwire::serve::beside(&socket));
         }
+        // Its chats' builds take slots in the host's one pool (#9561).
+        #[cfg(unix)]
+        relaying.slotting_builds_in(self.build_slots.clone());
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
         Ok(Some(Arc::new(HookChannel {
             socket,
@@ -805,6 +813,7 @@ impl purlis_host::Channel for HookChannel {
             return Err(session::Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "this host records no turns of its chats, so it has none to undo".into(),
+                data: None,
             });
         };
         turns.undo(&self.board.board(), turn)

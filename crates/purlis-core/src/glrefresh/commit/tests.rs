@@ -65,6 +65,8 @@ fn at() -> jiff::Timestamp {
     jiff::Timestamp::from_second(AT).unwrap()
 }
 
+mod hand_packed;
+
 #[test]
 fn a_branchs_last_commit_is_read_from_its_loose_object() {
     let (_dir, clone) = a_clone();
@@ -465,5 +467,242 @@ fn a_pack_or_alternates_that_appears_within_a_pass_is_not_read_in_it() {
         pass.last_commit("two"),
         None,
         "an alternates file that appeared within the pass"
+    );
+}
+
+/// Packs everything git can pack, as a gc does, with deltas up to `depth` deep.
+fn packed_with_depth(clone: &Path, depth: u32) {
+    let depth = format!("--depth={depth}");
+    let window = "--window=50";
+    for args in [
+        &["repack", "-a", "-d", "-f", "-q", &depth, window][..],
+        &["prune-packed"],
+    ] {
+        let done = crate::testgit::run(clone, args);
+        assert!(done.ok(), "git {args:?}: {done:?}");
+    }
+}
+
+/// How many deltas deep the packed object `id` is, as the store says.
+fn deltas_of(clone: &Path, id: &gix::ObjectId) -> u32 {
+    let store = gix::odb::at(clone.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
+    match store.try_header(id).unwrap().expect("a packed object") {
+        gix::odb::find::Header::Packed(outcome) => outcome.num_deltas,
+        other => panic!("not packed: {other:?}"),
+    }
+}
+
+/// A message that deltas well against its neighbours: twelve lines, the first `n` of them
+/// marked, so each message is one mark from the next and `pack-objects` chains them.
+fn like_its_siblings(n: usize) -> String {
+    let lines: String = (0..12)
+        .map(|line| {
+            let mark = if line < n { 'Y' } else { 'X' };
+            format!(
+                "Line {line} {mark} {}\n",
+                "of the shared story, told again ".repeat(3)
+            )
+        })
+        .collect();
+    format!("Sibling\n\n{lines}")
+}
+
+/// **A packed commit's delta chain is bounded in depth** (#9112): `pack-objects` chains a commit
+/// against another, up to `pack.depth`; a chain past the asked depth is not rebuilt, and the
+/// row shows no commit.
+#[test]
+fn a_packed_commit_whose_delta_chain_is_too_deep_is_not_read() {
+    let (_dir, clone) = a_clone();
+    let ids: Vec<_> = (0..12)
+        .map(|n| committed(&clone, &format!("b{n}"), &like_its_siblings(n)))
+        .collect();
+    packed_with_depth(&clone, 20);
+    let (deepest, depth) = ids
+        .iter()
+        .map(|id| (id, deltas_of(&clone, id)))
+        .max_by_key(|(_, depth)| *depth)
+        .unwrap();
+    assert!(
+        depth >= 3,
+        "git chained them ({depth} deep): {:?}",
+        ids.iter()
+            .map(|id| deltas_of(&clone, id))
+            .collect::<Vec<_>>()
+    );
+    let at = ids.iter().position(|id| id == deepest).unwrap();
+    let branch = format!("b{at}");
+
+    assert!(
+        Commits::of(&clone, MOST)
+            .chain_at_most(depth)
+            .last_commit(&branch)
+            .is_some(),
+        "the control: a chain of exactly the depth"
+    );
+    assert_eq!(
+        Commits::of(&clone, MOST)
+            .chain_at_most(depth - 1)
+            .last_commit(&branch),
+        None,
+        "a chain one deeper than asked"
+    );
+}
+
+/// **A packed commit's delta bases are bounded in bytes** (#9112): `most` bounds the one buffer
+/// the commit is rebuilt in, its base among it, so a small commit on a large base is not read.
+#[test]
+fn a_packed_commit_rebuilt_from_a_base_over_the_bound_is_not_read() {
+    let (_dir, clone) = a_clone();
+    // A large commit, and a small one that is a part of it: git packs the small as a delta of
+    // the large, which is the base.
+    let long = "a long shared message body that deltas well\n".repeat(500);
+    let _big = committed(&clone, "big", &long);
+    let small = committed(&clone, "small", &long[..900]);
+    packed_with_depth(&clone, 10);
+    assert!(
+        deltas_of(&clone, &small) >= 1,
+        "the small commit is a delta"
+    );
+    let most = 4 * 1024;
+
+    assert!(
+        Commits::of(&clone, 64 * 1024)
+            .last_commit("small")
+            .is_some(),
+        "the control: with room for the base"
+    );
+    assert_eq!(
+        Commits::of(&clone, most).last_commit("small"),
+        None,
+        "a base of 22 KB under a bound of 4 KB"
+    );
+}
+
+/// **A detached folder's commit is read by the sha its HEAD names** (#9112), with the reader's
+/// own limits, and only a whole lower-case sha is a sha.
+#[test]
+fn a_commit_is_read_by_the_sha_a_detached_head_names() {
+    let (_dir, clone) = a_clone();
+    let id = committed(&clone, "lane", "Where HEAD is\n");
+    let commits = Commits::of(&clone, MOST);
+
+    assert_eq!(
+        commits.commit(&id.to_string()),
+        Some(Commit {
+            sha: id.to_string(),
+            subject: "Where HEAD is".to_owned(),
+            at: at(),
+        })
+    );
+    for not_a_sha in [
+        "",
+        "lane",
+        &id.to_string()[..39],
+        &id.to_string().to_uppercase(),
+        &format!("{id}0"),
+        "refs/heads/lane",
+    ] {
+        assert_eq!(commits.commit(not_a_sha), None, "{not_a_sha:?}");
+    }
+    assert_eq!(
+        Commits::of(&clone, 8).commit(&id.to_string()),
+        None,
+        "the same bound"
+    );
+    // A SHA-256-long id, the commit's own file put where git would keep one so named: the clone
+    // is SHA-1, so it is no sha here, though gitoxide parses one where it is built for SHA-256.
+    let long = format!("{id}{}", "0".repeat(24));
+    let at_long = clone.join(".git/objects").join(&long[..2]).join(&long[2..]);
+    std::fs::create_dir_all(at_long.parent().unwrap()).unwrap();
+    std::fs::copy(loose_path(&clone, &id), &at_long).unwrap();
+    assert_eq!(commits.commit(&long), None, "64 hex digits");
+
+    // Packed, through the same store.
+    packed_with_depth(&clone, 10);
+    assert!(!loose_path(&clone, &id).exists(), "the commit is packed");
+    assert!(Commits::of(&clone, MOST).commit(&id.to_string()).is_some());
+}
+
+/// **A clone that borrows its objects says so** (#9112, D41): a commit that is not among its own
+/// loose objects is not read, and the answer says it borrows. Only an alternates file that is
+/// there says it, a link among them.
+#[test]
+fn a_clone_that_borrows_its_objects_says_so() {
+    let (_dir, clone) = a_clone();
+    let id = committed(&clone, "lane", "Own\n");
+    packed_with_depth(&clone, 10);
+    assert!(!loose_path(&clone, &id).exists(), "the commit is packed");
+    assert!(
+        Commits::of(&clone, MOST).last_commit_or_why("lane").is_ok(),
+        "the control: its own pack is read"
+    );
+
+    let alternates = clone.join(".git/objects/info/alternates");
+    std::fs::write(&alternates, "/somewhere/else/objects\n").unwrap();
+    let commits = Commits::of(&clone, MOST);
+    assert_eq!(
+        commits.last_commit_or_why("lane"),
+        Err(Unread::Borrows),
+        "a file"
+    );
+    assert_eq!(
+        commits.commit_or_why(&id.to_string()),
+        Err(Unread::Borrows),
+        "detached"
+    );
+
+    std::fs::remove_file(&alternates).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/nowhere", &alternates).unwrap();
+        assert_eq!(
+            Commits::of(&clone, MOST).last_commit_or_why("lane"),
+            Err(Unread::Borrows),
+            "a link"
+        );
+    }
+}
+
+/// **Only the alternates guard says a clone borrows** (#9112, D41): in a clone that borrows,
+/// its own loose commit refused for its own reason (over the bound), a ref that names nothing,
+/// and a sha that is not one are unread for that reason, never "borrows objects".
+#[test]
+fn a_commit_refused_for_its_own_reason_in_a_borrowing_clone_does_not_say_it_borrows() {
+    let (_dir, clone) = a_clone();
+    let id = committed(
+        &clone,
+        "big",
+        &"An own loose commit, over the bound\n".repeat(64),
+    );
+    std::fs::write(
+        clone.join(".git/objects/info/alternates"),
+        "/somewhere/else/objects\n",
+    )
+    .unwrap();
+    assert!(
+        Commits::of(&clone, MOST).last_commit("big").is_some(),
+        "the control: its own loose commit is read under a bound it fits"
+    );
+
+    let commits = Commits::of(&clone, 256);
+    assert_eq!(
+        commits.last_commit_or_why("big"),
+        Err(Unread::Other),
+        "over the bound"
+    );
+    assert_eq!(
+        commits.commit_or_why(&id.to_string()),
+        Err(Unread::Other),
+        "detached, over the bound"
+    );
+    assert_eq!(
+        commits.last_commit_or_why("none"),
+        Err(Unread::Other),
+        "no such branch"
+    );
+    assert_eq!(
+        commits.commit_or_why("lane"),
+        Err(Unread::Other),
+        "not a sha"
     );
 }

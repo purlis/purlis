@@ -757,14 +757,15 @@ mod child {
                 .backend()
                 .top_level(&Caller::command(), &repo, Some("feature/x"))
                 .unwrap(),
-            ["Cargo.toml", "README.md", ""]
+            // The calls are Python's; the names come back in byte order (#8842).
+            ["", "Cargo.toml", "README.md"]
         );
         assert_eq!(
             forge
                 .backend()
                 .top_level(&Caller::command(), &repo, Some(""))
                 .unwrap(),
-            ["Cargo.toml", "README.md", ""],
+            ["", "Cargo.toml", "README.md"],
             "an empty ref is no ref"
         );
         let bare = at("acme/wid get", "", None);
@@ -848,7 +849,10 @@ mod child {
             )
             .unwrap();
         assert_eq!(names.len(), 102);
-        assert_eq!(names[100..], ["last", ""]);
+        // Both pages' names, in byte order (#8842): the nameless entry, the second page's
+        // `last`, then the first page's.
+        assert_eq!(names[..2], ["", "last"]);
+        assert_eq!(names[100..], ["r98", "r99"]);
 
         assert_eq!(
             forge

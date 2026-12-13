@@ -295,9 +295,9 @@ pub fn add_over(
         fields.push(Field::text("usage_type", GITLAB_SIGNING_ONLY));
     }
     let call = Call::write(Method::Post, own_keys(forge.kind), fields);
-    let reply = transport
-        .send(forge, &call)
-        .map_err(|no| unanswered(forge, no.said()))?;
+    let reply =
+        super::writelog::send_listed(transport, forge, &call, super::writelog::WINDOW, None)
+            .map_err(|no| unanswered(forge, no.said()))?;
     if !reply.ok() {
         // GitLab answers a key it has already with 400 "has already been taken": the one it has.
         if forge.kind == Kind::GitLab && reply.said(forge.kind).contains("has already been taken") {
@@ -329,9 +329,9 @@ pub fn remove_over(transport: &dyn Transport, forge: &Forge, id: u64) -> Result<
         format!("{}/{id}", own_keys(forge.kind)),
         Vec::new(),
     );
-    let reply = transport
-        .send(forge, &call)
-        .map_err(|no| unanswered(forge, no.said()))?;
+    let reply =
+        super::writelog::send_listed(transport, forge, &call, super::writelog::WINDOW, None)
+            .map_err(|no| unanswered(forge, no.said()))?;
     if reply.ok() {
         Ok(())
     } else {

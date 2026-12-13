@@ -1621,6 +1621,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
                 failed: Vec::new(),
             },
             ruleset: purlis_core::mergehold::Ruleset::Protects,
+            gaps: String::new(),
             approved_by: None,
             squash: false,
             read_at: 40,
@@ -1632,6 +1633,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         look: purlis_core::mergehold::Look::NotViewed { since: None },
         pushed_here: false,
         performing: None,
+        first_gaps: String::new(),
     }
 }
 
@@ -1682,6 +1684,8 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 checks: "PASSED".to_owned(),
                 read_at: 40,
                 ruleset: RulesetShown::Protects,
+                ruleset_why: None,
+                lock_changed: false,
                 look: LookShown::NotViewed,
                 approved_by: None,
                 since_viewed: None,
@@ -1800,6 +1804,7 @@ fn every_command_an_ask_is_answered_by_is_the_window_s_alone() {
         "keep_asked_workspace",
         "merge_held_request",
         "dont_merge_held_request",
+        "stop_waiting_for_queued_merge",
         "asks_waiting",
     ] {
         assert!(

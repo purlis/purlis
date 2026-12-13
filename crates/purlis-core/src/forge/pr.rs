@@ -597,9 +597,17 @@ pub(super) const GITHUB_METHODS: [(&str, &str); 3] = [
     ("squashMergeAllowed", "SQUASH"),
 ];
 
-/// GitHub's refusals that mean "nothing to wait for": a PR that could merge now (`clean`), or
-/// one whose only checks are not required (`unstable`), cannot be put on auto-merge.
-pub(super) const GITHUB_NOTHING_TO_WAIT_FOR: [&str; 2] = ["clean status", "unstable status"];
+/// GitHub's refusals that mean "nothing to wait for": a PR that could merge now (`clean`), one
+/// whose only checks are not required (`unstable`), or one into a base no branch protection
+/// rule or ruleset protects, so nothing could hold it back, cannot be put on auto-merge. GitHub
+/// documents auto-merge as waiting for "the required reviews" and "required status checks";
+/// github.com answered the third, "Pull request Protected branch rules not configured for this
+/// branch", to the forge-live run of 2026-12-09.
+pub(super) const GITHUB_NOTHING_TO_WAIT_FOR: [&str; 3] = [
+    "clean status",
+    "unstable status",
+    "Protected branch rules not configured",
+];
 
 /// GitHub's refusal of `enablePullRequestAutoMerge` in a repo that has no auto-merge: its
 /// setting is off, or its plan has none.

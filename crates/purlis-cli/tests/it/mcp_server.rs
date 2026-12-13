@@ -939,6 +939,7 @@ mod the_server_says_it {
         let held = Mutex::new(held);
         let reading = listener.hear(Hearing {
             serve: purlis_core::hookwire::serve::refusing(),
+            build_slot: purlis_core::buildslots::unpooled(),
             secret_exec: Box::new(|_, _, writer| {
                 purlis_core::secrets::brokered::not_answered(writer)
             }),

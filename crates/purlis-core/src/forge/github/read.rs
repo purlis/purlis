@@ -51,6 +51,7 @@ pub(super) fn item_of(issue: Issue, doing: &str) -> Result<WorkItem, ForgeError>
     let mut item = WorkItem::new(key, ItemKind::Issue, issue.title);
     item.forge_ref = Some(ForgeRef(issue.node_id));
     item.url = issue.html_url;
+    item.body = issue.body.unwrap_or_default();
     item.issue_type = issue.issue_type.map(|t| t.name);
     item.state = State::of_forge(&issue.state);
     if item.state == State::Closed {

@@ -888,7 +888,7 @@ mod prs {
         scene.glab_api(
             "projects/acme%2Fplat%2Fwidget",
             0,
-            &format!(r#"{{"merge_method": "rebase_merge", "squash_option": "{squash_option}"}}"#),
+            &format!(r#"{{"merge_method": "rebase_merge", "squash_option": "{squash_option}", "merge_trains_enabled": false}}"#),
             "",
         );
     }

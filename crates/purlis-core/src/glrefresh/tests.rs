@@ -89,6 +89,24 @@ fn a_branch_is_the_ref_name_with_its_slashes_kept() {
 }
 
 #[test]
+fn branch_on_names_a_branch_and_never_a_detached_heads_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path();
+    std::fs::create_dir_all(tree.join(".git")).unwrap();
+    std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/release/1.2\n").unwrap();
+    assert_eq!(branch_on(tree).as_deref(), Some("release/1.2"));
+
+    std::fs::write(tree.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
+    assert_eq!(branch_on(tree), None, "a detached HEAD is on no branch");
+
+    std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/\n").unwrap();
+    assert_eq!(branch_on(tree), None, "a ref pointing at no branch");
+
+    std::fs::remove_file(tree.join(".git/HEAD")).unwrap();
+    assert_eq!(branch_on(tree), None);
+}
+
+#[test]
 fn a_linked_worktrees_branch_is_read_through_its_gitdir_file() {
     let dir = tempfile::tempdir().unwrap();
     let real = dir.path().join("store/worktrees/piece");

@@ -139,6 +139,45 @@ async fn pool_setup_standing_asked() -> Result<crate::poolsetuptab::PoolSetupSta
     }
 }
 
+/// A clone of `acme/api` on GitHub in workspace `alpha` of the project the app holds as
+/// `plane`, made once and uncounted, for `work_model` to name by its `origin`.
+fn a_clone_in_alpha(app: &tauri::AppHandle<MockRuntime>, plane: &PlaneId) -> std::path::PathBuf {
+    let root = app
+        .state::<Planes>()
+        .held(plane)
+        .expect("held")
+        .root()
+        .to_path_buf();
+    let clone = root.join("workspaces/alpha/api");
+    if !clone.join(".git").exists() {
+        std::fs::create_dir_all(&clone).expect("the clone's folder");
+        for args in [
+            &["init", "--quiet", "--initial-branch=main"][..],
+            &["remote", "add", "origin", "https://github.com/acme/api.git"],
+        ] {
+            let mut git = std::process::Command::new("git");
+            git.current_dir(&clone)
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1");
+            let done = purlis_core::forklock::output(&mut git).expect("git runs");
+            assert!(done.status.success(), "git {args:?}: {done:?}");
+        }
+    }
+    root
+}
+
+/// `work_model` as [`MEASURED`] asks it, of workspace `alpha` of the project at `root`, with an
+/// empty item cache of the test's own: the command's own cache is this machine's, outside the
+/// test fence, as `pool_setup_standing`'s home is.
+async fn work_model_asked(root: std::path::PathBuf) -> Result<crate::workmodel::WorkModel, String> {
+    let cache = tempfile::tempdir().expect("an item cache");
+    crate::answer("work_model", "reading the workspace's work", move || {
+        let cache = purlis_core::work::cache::ItemCache::at(cache.path());
+        crate::workmodel::answer(&root, "alpha", Some(&cache), &[])
+    })
+    .await
+}
+
 /// One read, asked of the project `plane` the app `app` holds, and what it cost.
 type Ask = fn(&tauri::AppHandle<MockRuntime>, &PlaneId) -> Tally;
 
@@ -281,6 +320,12 @@ const MEASURED: &[(&str, Ask)] = &[
             "no-such-row".to_owned(),
         ))
     }),
+    // The Work model of `alpha` (W5), with one clone made before the count: it asks git for
+    // the clone's `origin`.
+    ("work_model", |app, plane| {
+        let root = a_clone_in_alpha(app, plane);
+        counted(work_model_asked(root))
+    }),
     // The window's focus, told to the merge watches (C2): it reads nothing of the project.
     ("merge_watch_focus", |app, _| {
         counted(crate::mergewatch::merge_watch_focus(
@@ -319,6 +364,14 @@ const CEILINGS: &[(&str, [Starts; 2])] = &[
     (
         "dispatch_away",
         [Starts { cold: 3, warm: 3 }, Starts { cold: 0, warm: 0 }],
+    ),
+    // The Work model (W5): 3 starts for each clone of the workspace, one here, to name the repo
+    // it is of (`Repo::of_clone`): the hardened runner's `rev-parse --git-dir` and listing of the
+    // clone's config, then `remote get-url origin`. The cache and the link logs are read as
+    // files. Recorded 2026-12-10.
+    (
+        "work_model",
+        [Starts { cold: 3, warm: 3 }, Starts { cold: 3, warm: 3 }],
     ),
 ];
 

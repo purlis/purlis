@@ -1,0 +1,52 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, issues: Update an issue",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": "PATCH",
+            "path": "repos/acme/api/issues/12"
+          }
+        },
+        "fields": [
+          {
+            "text": [
+              "title",
+              "Port the picker to React"
+            ]
+          },
+          {
+            "text": [
+              "body",
+              "Port the picker to React.\n\nKeys stay as they are."
+            ]
+          },
+          {
+            "text": [
+              "state",
+              "closed"
+            ]
+          },
+          {
+            "text": [
+              "labels[]",
+              "bug"
+            ]
+          },
+          {
+            "typed": [
+              "milestone",
+              "1"
+            ]
+          }
+        ]
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\": 1012, \"node_id\": \"I_kwDOAcme12\", \"number\": 12, \"title\": \"Port the picker to React\", \"body\": \"Port the picker to React.\\n\\nKeys stay as they are.\", \"state\": \"closed\", \"state_reason\": \"completed\", \"html_url\": \"https://github.com/acme/api/issues/12\", \"labels\": [{\"name\": \"bug\"}], \"assignees\": [{\"login\": \"octocat\"}], \"milestone\": {\"number\": 1, \"node_id\": \"MI_kwDOAcme1\", \"title\": \"v1\", \"state\": \"open\", \"due_on\": \"2026-10-31T07:00:00Z\"}}",
+        "err": ""
+      }
+    }
+  ]
+}

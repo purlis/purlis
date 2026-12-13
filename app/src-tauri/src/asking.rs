@@ -264,8 +264,15 @@ pub struct MergeShown {
     pub checks: String,
     /// When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02".
     pub read_at: u32,
-    /// Whether a ruleset protects the base, as purlis read it.
+    /// Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
+    /// it (G6b).
     pub ruleset: RulesetShown,
+    /// **Where it is unknown, why, in the lock's own words** (#9480): purlis's sentence of what
+    /// it could not read, written out inertly. None for a ruleset that is known.
+    pub ruleset_why: Option<String>,
+    /// **The repo's lock has other gaps than the first read this ask showed** (#9491): the base
+    /// may be covered as before, so the row says the lock changed and where to see how.
+    pub lock_changed: bool,
     /// What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
     /// forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
     pub look: LookShown,
@@ -332,15 +339,17 @@ impl From<RulesetShown> for purlis_core::mergehold::Seen {
 
 impl MergeShown {
     /// What a merge row shows of `facts`, read for a request into `base`, with what the person
-    /// has seen of its head (`look`) and whether its chat pushed it.
+    /// has seen of its head (`look`), whether its chat pushed it, and whether the repo's lock
+    /// changed while it waited.
     pub fn of(
         facts: &purlis_core::mergehold::Facts,
         base: &str,
         look: purlis_core::mergehold::Look,
         pushed_here: bool,
         act: purlis_core::mergehold::LandAs,
+        lock_changed: bool,
     ) -> Self {
-        use purlis_core::mergehold::Look;
+        use purlis_core::mergehold::{Look, Ruleset};
         let (look, approved_by, since_viewed) = match look {
             Look::Viewed => (LookShown::Viewed, None, None),
             Look::Approved { by } => (LookShown::Approved, Some(said_inertly(&by)), None),
@@ -353,6 +362,11 @@ impl MergeShown {
             checks: facts.checks.ci.word().to_owned(),
             read_at: u32::try_from(facts.read_at).unwrap_or(u32::MAX),
             ruleset: facts.ruleset.seen().into(),
+            ruleset_why: match &facts.ruleset {
+                Ruleset::Unknown(why) | Ruleset::NotYet(why) => Some(said_inertly(why)),
+                Ruleset::Protects | Ruleset::None => None,
+            },
+            lock_changed,
             look,
             approved_by,
             since_viewed,
@@ -2239,6 +2253,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
                 waits.look.clone(),
                 waits.pushed_here,
                 waits.act,
+                waits.lock_changed(),
             ),
             performing: waits.performing.map(|running| {
                 match running.act {

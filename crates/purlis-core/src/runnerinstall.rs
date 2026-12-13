@@ -191,7 +191,7 @@ pub fn asset_name(version: &str, target: Target) -> String {
 /// build (`<version>-dev.<run>`), on the one `dev` release whose tag moves with every build
 /// (`crate::updates::DEV_TAG`). Its signature is beside it, with `.sig` (`release-manifest`'s
 /// `sign-runner-binary`). The asset's name carries its version, so the address of one dev
-/// build's asset never names another's, and the `dev` release keeps the last five dev builds'
+/// build's asset never names another's, and the `dev` release keeps the last 20 dev builds'
 /// runner assets (`tools/dev-runner-assets.mjs`), not only the newest: a desktop a few dev
 /// builds behind still finds its own version's there.
 #[must_use]

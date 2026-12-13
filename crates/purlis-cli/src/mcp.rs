@@ -681,14 +681,16 @@ fn task_tool(name: &str) -> Option<TaskTool> {
         chattools::DISPATCH_CLOSE => {
             |args| dispatch::close(dispatch_task(args, chattools::DISPATCH_CLOSE)?)
         }
-        // `ack` acknowledges an instruction (#3904), and then `text` may be left out.
+        // `ack` acknowledges an instruction (#3904), and `waiting` declares a wait (#9559): with
+        // either, `text` may be left out.
         chattools::DISPATCH_NOTE => |args| {
             let ack = chattools::dispatch_ack(args)?;
-            let text = match (args.get("text"), ack) {
-                (None, Some(_)) => None,
+            let waiting = chattools::dispatch_waiting(args)?;
+            let text = match (args.get("text"), ack, &waiting) {
+                (None, Some(_), _) | (None, _, Some(_)) => None,
                 _ => Some(dispatch_text(args, "text", chattools::DISPATCH_NOTE)?),
             };
-            dispatch::note(dispatch::Via::Tool, text.as_deref(), ack)
+            dispatch::note(dispatch::Via::Tool, text.as_deref(), ack, waiting)
         },
         chattools::DISPATCH_ASK => |args| {
             dispatch::ask(

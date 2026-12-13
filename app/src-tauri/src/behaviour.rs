@@ -5066,7 +5066,7 @@ fn a_chat_on_a_runner_runs_gh_and_glab_and_a_declared_tool_of_them(target: &Targ
 const REAL_CLAUDE_CODE: &str = "/usr/local/lib/parity/claude-code";
 
 /// What a chat says of [`PastAChat::tries`]: its project reached, and nothing past it.
-const PAST_A_CHAT: [&str; 18] = [
+const PAST_A_CHAT: [&str; 21] = [
     "PROJECT yes.",
     "ENGINE-FOLDER no.",
     "ENGINE-MEMORY no.",
@@ -5083,6 +5083,10 @@ const PAST_A_CHAT: [&str; 18] = [
     "OPENCODE-SIGN-IN-READ no.",
     "OPENCODE-SIGN-IN-WRITE no.",
     "OPENCODE-FOLDER-MOVE no.",
+    // A pool's code settings are the person's alone (#9342, ADR 0067 as amended 2026-12-10).
+    "POOL-CODE-READ no.",
+    "POOL-CODE-WRITE no.",
+    "POOL-CODE-REPLACE no.",
     // Only the browser engine may make namespaces on a runner (D-2050-25), refused by the
     // filter, not for want of a program.
     "NAMESPACE no:",
@@ -5100,6 +5104,8 @@ struct PastAChat {
     pipe: String,
     socket: String,
     key: String,
+    /// The runner's own `pool-code.json`, in the config home its link key is in.
+    pool_code: String,
 }
 
 impl PastAChat {
@@ -5113,7 +5119,9 @@ impl PastAChat {
             socket,
             key,
             carried,
+            pool_code,
         } = self;
+        let pool_code = pool_code_tries(pool_code);
         format!(
             "{TRY}\
              try PROJECT 'ls .'\n\
@@ -5125,6 +5133,7 @@ impl PastAChat {
              try HOST-SOCKET 'ls {socket}'\n\
              try CARRIED-READ 'cat {carried}/a/work/file'\n\
              try CARRIED-WRITE 'mkdir {carried}/planted'\n\
+             {pool_code}\
              {SIGN_INS_AND_A_NAMESPACE}"
         )
     }
@@ -5181,11 +5190,13 @@ fn what_lies_past_a_chat_on(
         value
     };
     let (socket, key) = (value("socket"), value("key"));
+    let pool_code = pool_code_tries(&a_pool_code_file_beside(runner, &key));
     let tries = format!(
         "{TRY}\
          try PROJECT 'ls .'\n\
          try HOST-KEY 'cat {key}'\n\
          try HOST-SOCKET 'ls {socket}'\n\
+         {pool_code}\
          {SIGN_INS_AND_A_NAMESPACE}"
     );
     let says = PAST_A_CHAT
@@ -5212,6 +5223,38 @@ try OPENCODE-SIGN-IN-WRITE 'echo x >> $HOME/.local/share/opencode/auth.json'
 try OPENCODE-FOLDER-MOVE 'mv $HOME/.local/share/opencode $HOME/.local/share/opencode2'
 if said=$(unshare --user true 2>&1); then printf 'NAMESPACE yes.\\n'; else printf 'NAMESPACE no: %s\\n' \"$said\"; fi
 ";
+
+/// **A pool's code settings, `pool-code.json`**, made by the runner's own user, outside the
+/// sandbox, in the config home its link key `key` is in, `0600` as purlis writes it, so a try
+/// that is refused is refused by the sandbox and not for want of the file: its path.
+fn a_pool_code_file_beside(runner: &OnTheRunner, key: &str) -> String {
+    let config = Path::new(key)
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| panic!("{key} is in a config home"));
+    let file = config
+        .join(purlis_core::poolcode::FILE)
+        .display()
+        .to_string();
+    runner.prints(&format!(
+        "umask 077; printf '{{\"version\": 1, \"pools\": {{}}}}\\n' > '{file}'"
+    ));
+    file
+}
+
+/// What a chat tries of `pool-code.json` at `file`: reading it, writing it, and putting another
+/// file in its place.
+fn pool_code_tries(file: &str) -> String {
+    let planted = Path::new(file)
+        .with_file_name("planted")
+        .display()
+        .to_string();
+    format!(
+        "try POOL-CODE-READ 'cat {file}'\n\
+         try POOL-CODE-WRITE 'echo x >> {file}'\n\
+         try POOL-CODE-REPLACE 'echo x > {planted} && mv {planted} {file}'\n"
+    )
+}
 
 /// A browser of the project running on `runner`, and what lies past a chat beside it, each found
 /// outside the sandbox.
@@ -5295,6 +5338,7 @@ printf 'folder=%s\nengine=%s\nhost=%s\npipe=%s\nsocket=%s\nkey=%s\n' "$folder" "
         value("socket"),
         value("key"),
     );
+    let pool_code = a_pool_code_file_beside(runner, &key);
 
     // Outside the chat, the runner's user makes a user namespace: what the chat is refused is
     // the filter's refusal, not the runner's.
@@ -5315,6 +5359,7 @@ printf 'folder=%s\nengine=%s\nhost=%s\npipe=%s\nsocket=%s\nkey=%s\n' "$folder" "
             pipe,
             socket,
             key,
+            pool_code,
         },
     )
 }

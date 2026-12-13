@@ -52,6 +52,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // `eval --` and a shell's option values are read past to what runs (#9256).
+            "eval -- and shells with option values on every line",
+            Box::new(|b| {
+                fill(
+                    &format!(
+                        "{}ls\n",
+                        "eval -- bash -o pipefail -c ".repeat(MAX_LAYERS / 3)
+                    ),
+                    b,
+                )
+            }),
+        ),
+        (
             // busybox and `coproc` are read through to what they run (#1325).
             "busybox and coproc in front of every command",
             Box::new(|b| {
@@ -736,6 +749,52 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("2 {}", fill("$(a<<A) ", b))),
         ),
         (
+            // Options a wrapper's grammar cannot place, each holding a substitution: the
+            // command was placed again at each substitution, each placing read every option
+            // before it, and each option reported all the words after it (#9240: 4.3 s at 8 KB
+            // and over two minutes at 64 KB in release).
+            "options holding substitutions behind a wrapper",
+            Box::new(|b| format!("env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // And with no substitution: each option still reported all the words after it
+            // (#9240: 7.9 s at 64 KB in release).
+            "options no grammar places behind a wrapper",
+            Box::new(|b| format!("sudo {}", fill("-x ", b))),
+        ),
+        (
+            // Those options behind a coprocess and behind a runner that reads every word, where
+            // they were placed whole at each substitution all the same (#9255: 14 s and 31 s at
+            // 64 KB in release).
+            "options holding substitutions behind a coprocess",
+            Box::new(|b| format!("coproc env {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            "options holding substitutions behind a runner",
+            Box::new(|b| format!("parallel {}", fill("-x$(a<<A) ", b))),
+        ),
+        (
+            // One word of substitutions where `env -S` splits it, or in an option of `env`'s:
+            // both were kept whole, so each substitution copied and read all before it (#9204:
+            // 15 s at 64 KB in a debug build, and 1.1 s in a release one).
+            "substitutions in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions in one option of env's",
+            Box::new(|b| format!("env -x{}", fill("$(a<<A)", b))),
+        ),
+        (
+            // And quoted, or with quotes and backslashes among them: kept whole, those were
+            // still read at each substitution (#9219: 1.7 s at 64 KB in a release build).
+            "substitutions in one quoted word that env -S splits",
+            Box::new(|b| format!("env -S \"x{}\"", fill("$(a<<A)", b))),
+        ),
+        (
+            "substitutions between quotes and backslashes in one word that env -S splits",
+            Box::new(|b| format!("env -S x{}", fill("$(a<<A)\"\"\\a", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
@@ -760,6 +819,27 @@ fn shapes(deep: usize) -> Vec<Shape> {
                     format!("cat <<'E{k}' | bash\nls # \\\n{inner} \\\nE{k}")
                 });
                 fill(&format!("G=git\n{unit}\n"), b)
+            }),
+        ),
+        // A string in double quotes handed to a runner is read again with its escaped openers
+        // unescaped, and an unquoted backtick's body again as a text of its own (#9265).
+        (
+            "escaped substitutions in strings handed to a runner",
+            Box::new(|b| fill("sh -c \"echo \\\"\\$(git status)\\\" \\`ls\\`\"; ", b)),
+        ),
+        (
+            "quoted substitutions in backtick bodies",
+            Box::new(|b| fill("echo `echo \"$(git status)\"`; ", b)),
+        ),
+        (
+            // A script a heredoc in a quoted substitution feeds a shell is read once a level,
+            // inside the substitution's body, not again as the outer text's script (#9265).
+            "heredocs fed to shells in quoted substitutions, nested",
+            Box::new(move |b| {
+                let unit = (0..deep).fold("git status".to_string(), |inner, k| {
+                    format!("echo \"$(bash <<'E{k}'\n{inner}\nE{k}\n)\"")
+                });
+                fill(&format!("{unit}\n"), b)
             }),
         ),
     ]
@@ -910,9 +990,53 @@ fn family_time(root: &Path, which: usize, cmd: &str) -> Duration {
     })
 }
 
+/// Makes one `#[test]` a family, each timing the family it names, and [`TIMED_ONE_A_TEST`], the
+/// names in the order given, from the one list: a name cannot be listed without its test, nor a
+/// test written without its name.
+macro_rules! one_linear_time_test_a_family {
+    ($($test:ident => $family:literal,)*) => {
+        /// The families the tests below time, in [`families`]' order: one test a family, so they
+        /// run in parallel and each stays well inside the module's `slow-timeout`, where one test
+        /// of them all took 483 s of its 900 on a runner (#9271).
+        const TIMED_ONE_A_TEST: &[&str] = &[$($family),*];
+
+        $(
+            #[test]
+            fn $test() {
+                purlis_core::unsteered!();
+                the_family_reads_every_hostile_shape_in_time_proportional_to_its_length($family);
+            }
+        )*
+    };
+}
+
 #[test]
-fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length() {
+fn every_guard_family_has_a_linear_time_test_of_its_own() {
     purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let names: Vec<&str> = families(dir.path()).iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, TIMED_ONE_A_TEST);
+}
+
+one_linear_time_test_a_family! {
+    the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the leak guard",
+    the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length => "the line with its defaults taken",
+    the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the one-credential guard",
+    the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the project-root guards",
+    the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length => "the release floor",
+    the_substitution_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the substitution guards",
+    the_handoff_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the handoff guard",
+    the_consent_spelling_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the consent-spelling guard",
+    the_hook_skip_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the hook-skip guard",
+    the_project_lock_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-lock guard",
+    the_clone_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the clone update guard",
+    the_project_root_update_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the project-root update guard",
+}
+
+/// The family named `family` of [`families`] reads every hostile shape in time proportional to
+/// its length: each of the two steps within [`FAMILY_ALLOWANCE`], and the two together within
+/// [`FAMILY_SPAN_ALLOWANCE`].
+fn the_family_reads_every_hostile_shape_in_time_proportional_to_its_length(named: &str) {
     let dir = tempfile::tempdir().expect("a directory");
     let root = dir.path();
     // A project root with a git directory and a chat folder in it, so the project-lock guard
@@ -923,6 +1047,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
     // the project's and the clone update guard reads it (qw349).
     std::fs::create_dir_all(root.join("workspaces/x/repo/.git")).expect("the clone");
     let names: Vec<&str> = families(root).iter().map(|(name, _)| *name).collect();
+    assert!(names.contains(&named), "no family is named {named}");
     // At the nesting cap: the deepest a command any guard reads may go. Two pairs of sizes: the
     // square of a line read in a fraction of a millisecond at 16 KB hides under the allowance,
     // and shows at four times that (#7709, round 4). Each shape's commands are made here: a
@@ -935,7 +1060,7 @@ fn every_guard_family_reads_a_hostile_command_in_time_proportional_to_its_length
         // Inside the caps, so it is the guards that are measured.
         assert_eq!(guardcaps::refusal(&sizes[2]), None, "{shape}");
         let mut wrong = Vec::new();
-        for (which, family) in names.iter().enumerate() {
+        for (which, family) in names.iter().enumerate().filter(|(_, name)| **name == named) {
             // The project-root and hook-skip guards read this one faster than linearly on main
             // as well (b013530d94, in release: about 18 ms at 16 KB and 179 ms at 64 KB, and 14
             // ms and 155 ms, the same as here), so it is #7838's to fix, not #7709's. Every
@@ -1952,6 +2077,105 @@ fn the_leak_guard_follows_a_long_run_of_relocations_in_time_proportional_to_its_
             t_large < t_small * 10 + Duration::from_millis(100),
             "the leak guard on a run of relocations, {shape}: 16 KB took {t_small:?}, 64 KB \
              took {t_large:?}"
+        );
+    }
+}
+
+/// What `env -S` unpacks is put in front of the words after it in time proportional to both:
+/// each unpacked word was put in its place one at a time, moving the words already there, so a
+/// long packed string in front of a long tail cost their product (#9258: 0.23 s at 20 KB and
+/// 5 s at 120 KB for the whole verdict, in a debug build). Asked of the reading of a wrapper
+/// alone, which every guard that names a program shares, so that it costs milliseconds here
+/// rather than a whole verdict's seconds; in each spelling of the flag, and inside `env -S`
+/// itself. At 128 KB and 512 KB, past the caps a hook holds a command to, because this one
+/// reading is quick: the square took 0.3 s at 128 KB in a debug build, where the 100 ms the
+/// ratio allows for the clock would hide it at 16 KB.
+#[test]
+fn what_env_s_unpacks_is_placed_in_front_of_a_long_tail_in_time_proportional_to_both() {
+    purlis_core::unsteered!();
+    for (shape, flag) in [
+        ("env -S", vec!["-S"]),
+        ("env --split-string", vec!["--split-string"]),
+        ("env -iS", vec!["-iS"]),
+        ("env -S inside env -S", vec!["-S"]),
+    ] {
+        let words = |bytes: usize| -> Vec<String> {
+            let half = bytes / 2;
+            let mut packed = fill("a ", half);
+            if shape == "env -S inside env -S" {
+                packed = format!("env -S '{packed}'");
+            }
+            let mut toks = vec!["env".to_string()];
+            toks.extend(flag.iter().map(|f| f.to_string()));
+            toks.push(packed);
+            toks.extend(std::iter::repeat_n("b".to_string(), half / 2));
+            toks
+        };
+        let time = |bytes: usize| {
+            let toks = words(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let it = purlis_core::shellwrap::split_env_chdir(&toks);
+                    let took = began.elapsed();
+                    assert_eq!(it.prog, "a", "{shape}");
+                    took
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(128 * 1024), time(512 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape} before a long tail: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
+        );
+    }
+}
+
+/// The reading of a `case` every guard shares (#9267) is linear in the line: whether a `case`
+/// or an `esac` stands where a command starts is kept as each word comes, never asked of the
+/// words before it, so a long run of keywords before a long run of `case` costs their sum.
+/// Asked of the segmenter alone, at 128 KB and 512 KB, in each shape the reading walks: a run
+/// of headers, a run of arms, and `case` nested in its arms. And on a text that does not lex,
+/// read a line at a time: whether the text holds a `<<` is asked of it once, not once a line
+/// (#9282, which took 9 s at 127 KB).
+#[test]
+fn a_case_is_read_in_time_proportional_to_its_length() {
+    purlis_core::unsteered!();
+    for (shape, line) in [
+        (
+            "keywords before a run of case",
+            (|bytes: usize| format!("{}{}", fill("then ", bytes / 2), fill("case ", bytes / 2)))
+                as fn(usize) -> String,
+        ),
+        ("a run of arms", |bytes: usize| {
+            format!("case x in {}esac", fill("a|b) c d;; ", bytes))
+        }),
+        ("case nested in its arms", |bytes: usize| {
+            let n = bytes / 30;
+            format!("{}true{}", "case x in (x) ".repeat(n), ";; esac".repeat(n))
+        }),
+        ("many short lines that do not lex", |bytes: usize| {
+            format!("{}echo '", fill("ls a\n", bytes))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let text = line(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let segments = purlis_core::shellseg::segment_argv(&text);
+                    let took = began.elapsed();
+                    assert!(!segments.is_empty(), "{shape}");
+                    took
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(128 * 1024), time(512 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape}: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
         );
     }
 }

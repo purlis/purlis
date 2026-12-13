@@ -17,6 +17,9 @@ pub struct Row {
     /// The branch, with `refs/heads/` removed. `None` when detached or bare.
     pub branch: Option<String>,
     pub detached: bool,
+    /// The commit `HEAD` is at (`HEAD <sha>`), as git writes it; empty for a bare repository
+    /// and for a branch not yet born. Kept as text: a caller reads it only as a whole sha.
+    pub head: Option<String>,
     /// The reason git gives, or an empty string when it gives none. `None` when the tree is
     /// really there.
     ///
@@ -46,6 +49,7 @@ pub fn parse(text: &str) -> Vec<Row> {
                 path: PathBuf::from(value),
                 branch: None,
                 detached: false,
+                head: None,
                 prunable: None,
                 locked: None,
                 bare: false,
@@ -57,6 +61,7 @@ pub fn parse(text: &str) -> Vec<Row> {
             // Only the prefix is stripped: a branch name legitimately holds slashes, so
             // splitting on the last one would drop everything before it.
             "branch" => row.branch = Some(value.trim_start_matches("refs/heads/").to_string()),
+            "HEAD" => row.head = Some(value.to_string()),
             "detached" => row.detached = true,
             "bare" => row.bare = true,
             "prunable" => row.prunable = Some(value.to_string()),

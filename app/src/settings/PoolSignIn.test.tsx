@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -9,6 +9,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolProfileRow, PoolSignInStep } from "../bindings";
 import { namedWithoutItsWords } from "../a11y.testkit";
 import { askProfiles } from "../pools";
+import { UpdatesHere, type Updates, type UpdateState } from "../Updates";
 import { PoolProfiles } from "./PoolProfiles";
 import { PROFILE_SIGN_IN, PROFILE_SIGN_OUT, type ProfileSignInAsk } from "./links";
 import type { Printer } from "./SignInTerminal";
@@ -149,8 +150,8 @@ afterEach(() => {
 
 const calls = (cmd: string) => asked.filter((one) => one.cmd === cmd).map((one) => one.args);
 
-async function strip(plane?: string) {
-  render(<PoolProfiles pool="builds" plane={plane} />);
+async function strip(plane?: string, wrapper?: (props: { children: ReactNode }) => ReactNode) {
+  render(<PoolProfiles pool="builds" plane={plane} />, { wrapper });
   await userEvent.click(
     await screen.findByRole("button", { name: "Sign in: work on pool builds" }),
   );
@@ -648,6 +649,61 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
     expect(within(opened).queryByRole("button", { name: "Replace the runner…" })).toBeNull();
     expect(within(opened).getByText("purlis profile sign-in work --pool builds")).toBeVisible();
     expect(calls("pool_setup_move_runner")).toEqual([]);
+  });
+
+  const NEWER =
+    "runner builds-462f87f1 runs purlis 0.5.2-dev.2780, and this desktop runs 0.5.2-dev.2719. The runner's purlis is the newer one, so purlis signs nothing in or out there itself. Update purlis, or sign in with Open in terminal.";
+
+  /** The window's updates, as `App.tsx` provides them, with `state` and what Show was asked. */
+  function withUpdates(state: UpdateState) {
+    const shown = vi.fn();
+    const updates: Updates = {
+      state,
+      channel: "dev",
+      check: () => {},
+      install: () => {},
+      choose: () => {},
+      restart: () => {},
+      shown: 0,
+      show: shown,
+    };
+    return {
+      shown,
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <UpdatesHere.Provider value={updates}>{children}</UpdatesHere.Provider>
+      ),
+    };
+  }
+
+  it("offers Update purlis where the runner is newer and an update is waiting, and never asks to replace it (#8711)", async () => {
+    startRefused = { words: NEWER, limit: null, runner_ahead: { pool: "builds" } };
+    const { shown, wrapper } = withUpdates({
+      kind: "offered",
+      offer: { version: "0.5.2-dev.2780", current: "0.5.2-dev.2719", channel: "dev", notes: "" },
+    });
+    const opened = await strip(undefined, wrapper);
+
+    expect(await within(opened).findByRole("alert")).toHaveTextContent(NEWER);
+    const update = await within(opened).findByRole("button", { name: "Update purlis…" });
+    expect(calls("pool_setup_runner_update")).toEqual([]);
+    expect(within(opened).queryByRole("button", { name: "Replace the runner…" })).toBeNull();
+    expect(within(opened).queryByRole("button", { name: "Try again" })).toBeNull();
+
+    await userEvent.click(update);
+    expect(shown).toHaveBeenCalledOnce();
+    expect(calls("pool_sign_in_start")).toHaveLength(1);
+  });
+
+  it("offers neither Update purlis nor Replace the runner where the runner is newer and no update is waiting (#8711)", async () => {
+    startRefused = { words: NEWER, limit: null, runner_ahead: { pool: "builds" } };
+    const { wrapper } = withUpdates({ kind: "quiet" });
+    const opened = await strip(undefined, wrapper);
+
+    expect(await within(opened).findByRole("alert")).toHaveTextContent(NEWER);
+    expect(within(opened).getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(within(opened).queryByRole("button", { name: "Update purlis…" })).toBeNull();
+    expect(within(opened).queryByRole("button", { name: "Replace the runner…" })).toBeNull();
+    expect(calls("pool_setup_runner_update")).toEqual([]);
   });
 
   it("asks nothing of the runner's version for a refusal of another cause (#8650)", async () => {

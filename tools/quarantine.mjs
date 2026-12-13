@@ -5,7 +5,8 @@
 // times in seven days, and every runner skips them except in the nightly run.
 //
 //   node tools/quarantine.mjs nextest   the filterset the `rust` job's nextest run adds
-//   node tools/quarantine.mjs check     refuses an entry without a ticket or a date
+//   node tools/quarantine.mjs check     refuses an entry without a ticket or a date, one
+//                                       naming the guard oracle, or a nextest id of another shape
 //
 // The id of an entry is the id the flake was annotated with (`tools/flake-annotation.mjs`), so
 // ci-health can copy a flake into the list: nextest's is `<binary id> <test name>`, vitest's is
@@ -48,7 +49,28 @@ export function parseQuarantine(text) {
   return entries;
 }
 
-/** What is wrong with `entries`, one sentence each: a test without its ticket or its date, or twice. */
+/**
+ * Whether `id` could name a test of the guard oracle's target (`purlis-core::guard_oracle`, plan
+ * 2.7, O4), which is never quarantined. Its red is a guard letting a line through or refusing a
+ * clean one, and a quarantined oracle would be skipped by every run but the nightly, which gates
+ * nothing: the gate would be off with nothing said. Any id that holds its name is refused,
+ * wherever the name falls, so no spelling of the id reaches the oracle past this check.
+ */
+export const namesTheOracle = (id) => typeof id === "string" && id.includes("guard_oracle");
+
+/**
+ * The one shape a nextest id may have: a binary id (a crate, and a target after `::`), a space,
+ * and a test's path. Nothing else reaches the filterset, which takes the id's parts as they are.
+ */
+const NEXTEST_ID = /^[A-Za-z0-9_-]+(::[A-Za-z0-9_-]+)? [A-Za-z0-9_:]+$/;
+
+/** The sentence a nextest id of another shape is refused with. */
+const notANextestId = (id) => `"${id}" is not a binary id and a test's name (\`<crate>[::<target>] <test path>\`)`;
+
+/**
+ * What is wrong with `entries`, one sentence each: a test without its ticket or its date, twice,
+ * or one of the guard oracle's.
+ */
 export function problemsWith(entries) {
   const problems = [];
   const seen = new Set();
@@ -57,6 +79,10 @@ export function problemsWith(entries) {
     if (typeof entry.id !== "string" || entry.id === "") problems.push(`${name} has no id`);
     else if (seen.has(entry.id)) problems.push(`${name} is listed twice`);
     else seen.add(entry.id);
+    if (namesTheOracle(entry.id)) problems.push(`${name} is the guard oracle's: it is never quarantined (fix the guard or the oracle)`);
+    else if (typeof entry.id === "string" && entry.id !== "" && runnerOf(entry.id) === "nextest" && !NEXTEST_ID.test(entry.id)) {
+      problems.push(notANextestId(entry.id));
+    }
     if (!Number.isInteger(entry.ticket) || entry.ticket <= 0) problems.push(`${name} has no ticket: name the issue that fixes it`);
     if (typeof entry.added !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(entry.added) || Number.isNaN(Date.parse(entry.added))) {
       problems.push(`${name} has no date: write the day it was added as yyyy-mm-dd`);
@@ -105,9 +131,13 @@ export function skippedIds(runner, env = process.env) {
  * nothing is skipped. A test is named by its binary id and its name, exactly.
  */
 export function nextestFilter(env = process.env) {
-  const named = skippedIds("nextest", env).map((id) => {
+  const skipped = skippedIds("nextest", env);
+  // A run never skips the oracle, even from a list the check would refuse.
+  const oracle = skipped.find(namesTheOracle);
+  if (oracle !== undefined) throw new Error(`"${oracle}" is the guard oracle's: it is never quarantined`);
+  const named = skipped.map((id) => {
+    if (!NEXTEST_ID.test(id)) throw new Error(notANextestId(id));
     const at = id.indexOf(" ");
-    if (at < 0) throw new Error(`the nextest id "${id}" is a binary id, a space and a test's name`);
     return `(binary_id(=${id.slice(0, at)}) & test(=${id.slice(at + 1)}))`;
   });
   return named.length === 0 ? "all()" : `not (${named.join(" | ")})`;

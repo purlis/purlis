@@ -438,6 +438,7 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
         piece: piece.to_owned(),
     };
     let listed = |piece: &str| ListedFolder {
+        borrows_objects: false,
         folder: folder(piece),
         branch: Some(piece.to_owned()),
         path: std::path::PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
@@ -529,6 +530,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
         at,
         repos: vec!["api".to_owned()],
         folders: vec![ListedFolder {
+            borrows_objects: false,
             folder: folder(ws),
             branch: Some("lane".to_owned()),
             path: std::path::PathBuf::from(format!("/{ws}/.worktrees/api/lane")),
@@ -650,6 +652,7 @@ fn a_row_s_words_state_the_limits_its_sweeper_was_built_with() {
                 at,
                 repos: vec!["api".to_owned()],
                 folders: vec![ListedFolder {
+                    borrows_objects: false,
                     folder: folder.clone(),
                     branch: Some("quiet".to_owned()),
                     path: PathBuf::from("/plane/.worktrees/api/quiet"),
@@ -970,6 +973,7 @@ fn a_row_s_needs_come_from_what_its_sweeper_read_and_the_badge_counts_them() {
         piece: piece.to_owned(),
     };
     let listed = |piece: &str| ListedFolder {
+        borrows_objects: false,
         folder: folder(piece),
         branch: Some(piece.to_owned()),
         path: PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
@@ -1086,6 +1090,7 @@ fn the_needs_reader_finds_a_recorded_failure_and_a_missing_layer() {
     )
     .unwrap();
     let listed = |piece: &str, path: &Path| ListedFolder {
+        borrows_objects: false,
         folder: Folder {
             ws: "alpha".to_owned(),
             repo: "api".to_owned(),
@@ -1202,6 +1207,7 @@ fn a_clone_reached_through_a_link_out_of_its_workspace_gives_no_tip() {
     let project = a_project_of(&[("api", &["lane"])]);
     let lane = project.folder("api", "lane");
     let listed = [ListedFolder {
+        borrows_objects: false,
         folder: Folder {
             ws: "alpha".to_owned(),
             repo: "api".to_owned(),
@@ -1273,6 +1279,7 @@ fn a_row_shows_its_listed_commit_only_where_its_checks_are_judged_at_it() {
         piece: piece.to_owned(),
     };
     let listed = |piece: &str, last_commit: Commit| ListedFolder {
+        borrows_objects: false,
         folder: folder(piece),
         branch: Some(piece.to_owned()),
         path: project.folder("api", piece),
@@ -1338,6 +1345,91 @@ fn a_row_shows_its_listed_commit_only_where_its_checks_are_judged_at_it() {
     );
 }
 
+/// **A folder on no branch shows the commit its HEAD names, and a clone that borrows its objects
+/// says why a row shows none** (#9112, D41): a detached folder has no branch to judge checks at,
+/// so the commit its listing read is shown as read; a folder whose clone borrows objects carries
+/// the reason, and one whose commit was read does not.
+#[test]
+fn a_detached_row_shows_its_head_s_commit_and_a_borrowed_clone_says_why_none() {
+    use purlis_core::reposmodel::{Commit, ReasonKind};
+    use purlis_core::sweep::sweeper::{Answer, Listing, Seen};
+    use purlis_core::sweep::{Folder, Kept, ListedFolder};
+    let at = jiff::Timestamp::from_second(1_764_000_000).unwrap();
+    let commit = Commit {
+        sha: "1111111111111111111111111111111111111111".to_owned(),
+        subject: "Where HEAD is".to_owned(),
+        at,
+    };
+    let folder = |piece: &str| Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: piece.to_owned(),
+    };
+    let listed =
+        |piece: &str, branch: Option<&str>, last_commit: Option<Commit>, borrows| ListedFolder {
+            borrows_objects: borrows,
+            folder: folder(piece),
+            branch: branch.map(str::to_owned),
+            path: std::path::PathBuf::from(format!("/plane/.worktrees/api/{piece}")),
+            gone: false,
+            last_commit,
+        };
+    let folders = vec![
+        listed("loose", None, Some(commit.clone()), false),
+        listed("lent", Some("lent"), None, true),
+        listed("plain", Some("plain"), None, false),
+    ];
+    let unfinished = Answer {
+        answer: Err(Kept::Not(purlis_core::finished::NotFinished::Ahead)),
+        at,
+        stale: false,
+    };
+    let seen = Seen {
+        workspaces: vec!["alpha".to_owned()],
+        listings: [(
+            "alpha".to_owned(),
+            Listing {
+                at,
+                repos: vec!["api".to_owned()],
+                folders: folders.clone(),
+            },
+        )]
+        .into(),
+        answers: folders
+            .iter()
+            .map(|one| (one.folder.clone(), unfinished.clone()))
+            .collect(),
+        ..Seen::default()
+    };
+
+    let model = super::assembled_with(Some(&seen), &super::Measured::default());
+
+    let rows = &model.workspaces[0].repos[0].folders;
+    let row = |piece: &str| {
+        rows.iter()
+            .find(|row| row.piece.as_deref() == Some(piece))
+            .unwrap()
+    };
+    let says = |piece: &str| {
+        row(piece)
+            .reasons
+            .iter()
+            .any(|one| one.kind == ReasonKind::NoCommit)
+    };
+    assert_eq!(
+        row("loose").last_commit,
+        Some(commit),
+        "no branch, no checks to judge"
+    );
+    assert!(!says("loose"));
+    assert!(says("lent"), "the clone borrows its objects");
+    assert_eq!(row("lent").last_commit, None);
+    assert!(
+        !says("plain"),
+        "no commit, and nothing said about the clone"
+    );
+}
+
 /// **The sweeper's status adds each folder's open request from the RequestCache** (M2, R-287,
 /// D28.32): beside what the reader found of a folder, its branch's open request as the cache
 /// keeps it, with how it merges; a folder whose branch has none, or a detached one, gets none.
@@ -1399,6 +1491,7 @@ fn the_sweepers_status_adds_the_open_request_the_cache_keeps() {
         cache,
     };
     let listed = |piece: &str, branch: Option<&str>| ListedFolder {
+        borrows_objects: false,
         folder: Folder {
             ws: "alpha".to_owned(),
             repo: "api".to_owned(),
@@ -1470,6 +1563,7 @@ fn a_change_s_branch_carries_land_the_change_and_another_carries_merge() {
         piece: piece.to_owned(),
     };
     let listed = |piece: &str, branch: &str| ListedFolder {
+        borrows_objects: false,
         folder: folder(piece),
         branch: Some(branch.to_owned()),
         path: plane.join(format!(".worktrees/api/{piece}")),

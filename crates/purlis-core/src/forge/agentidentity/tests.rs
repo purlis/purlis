@@ -1012,7 +1012,7 @@ fn a_start_with_the_class_on_a_github_remote_and_no_identity_says_the_ways_out()
     }
     clone_with_remotes(&root, "svc", &["https://github.com/acme/svc.git"]);
     let forges = hosts_of_the_project(&root);
-    let said = credentials_note(true, &[], &forges, Some("dev")).expect("it says");
+    let said = credentials_note(true, &[], &forges).expect("it says");
     assert!(said.contains("Settings › Agent identity"), "{said}");
     assert!(said.contains("credentials class is off"), "{said}");
 }
@@ -1033,7 +1033,7 @@ fn the_credentials_note_is_said_only_where_it_is_true() {
         kind: None,
     }];
     let note = |holds, routes: &[(bool, String)], forges: &[HostFound]| {
-        credentials_note(holds, routes, forges, Some("dev"))
+        credentials_note(holds, routes, forges)
     };
     let mint = [(false, "github.com".to_owned())];
     assert_eq!(note(false, &[], &github), None, "class off");
@@ -1047,7 +1047,7 @@ fn the_credentials_note_is_said_only_where_it_is_true() {
         "{gitlab_said}"
     );
     assert!(
-        gitlab_said.contains("purlis gitlab access gitlab.com --persona dev"),
+        gitlab_said.contains("For GitLab, sign in under Settings › Accounts."),
         "{gitlab_said}"
     );
 }
@@ -1068,20 +1068,20 @@ fn a_gitlab_host_is_served_only_by_a_glab_route_to_that_host() {
             kind: Some(Kind::GitLab),
         },
     ];
-    let note = |routes: &[(bool, String)]| credentials_note(true, routes, &both, Some("dev"));
+    let note = |routes: &[(bool, String)]| credentials_note(true, routes, &both);
     let mint = (false, "github.com".to_owned());
     let glab = (true, "git.acme.internal".to_owned());
     // A GitHub mint serves GitHub and says only the GitLab way.
     let said = note(std::slice::from_ref(&mint)).expect("gitlab is unserved");
     assert!(!said.contains("Agent identity"), "{said}");
     assert!(
-        said.contains("purlis gitlab access git.acme.internal --persona dev"),
+        said.contains("For GitLab, sign in under Settings › Accounts."),
         "{said}"
     );
     // A glab tool on the right host serves GitLab and says only the GitHub way.
     let said = note(std::slice::from_ref(&glab)).expect("github is unserved");
     assert!(said.contains("Agent identity"), "{said}");
-    assert!(!said.contains("gitlab access"), "{said}");
+    assert!(!said.contains("For GitLab"), "{said}");
     // Both: nothing to say.
     assert_eq!(note(&[mint.clone(), glab]), None);
     // A glab tool on another host serves nothing here, and the sentence names the mismatch.
@@ -1166,7 +1166,6 @@ fn a_chat_that_cannot_use_the_persons_login_is_pointed_to_the_sign_in_and_no_flo
             host: "github.com".to_owned(),
             kind: Some(Kind::GitHub),
         }],
-        Some("dev"),
     )
     .expect("a note");
     assert!(note.contains("sign in under Settings › Accounts"), "{note}");

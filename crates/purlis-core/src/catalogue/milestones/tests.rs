@@ -161,32 +161,124 @@ fn a_named_repo_is_read_and_all_asks_for_the_closed_ones_too() {
     );
 }
 
+/// A transport that answers a GitLab project's milestone list and each milestone's issue
+/// statistics, and keeps the paths it was asked.
+struct GitLab {
+    asked: Mutex<Vec<String>>,
+}
+
+impl Transport for GitLab {
+    fn send(&self, _forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        let path = call.path().to_owned();
+        self.asked.lock().unwrap().push(path.clone());
+        let body = if path.contains("/issues_statistics?") {
+            json!({ "statistics": { "counts": { "all": 4, "opened": 1, "closed": 3 } } })
+        } else {
+            json!([{
+                "iid": 7, "title": "M7", "description": "Ship it.", "due_date": "2026-12-31",
+                "state": "active", "web_url": "https://gitlab.com/acme/lab/-/milestones/7",
+                "updated_at": "2026-11-10T09:00:00Z"
+            }])
+        };
+        Ok(Reply::of(0, body.to_string(), String::new()))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_gitlab_clone_s_milestones_are_read_with_their_issue_counts() {
+    let dir = project(&[("lab", "https://gitlab.com/acme/lab.git")]);
+    let transport = Arc::new(GitLab {
+        asked: Mutex::new(Vec::new()),
+    });
+    let backend_of = {
+        let transport = transport.clone();
+        move |repo: &Repo| repo.forge.backend_over(transport.clone())
+    };
+    let data = read(
+        dir.path(),
+        "alpha",
+        json!({}).as_object().unwrap(),
+        &Reach {
+            caller: Caller::window().background(),
+            backend_of: &backend_of,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        data,
+        json!({
+            "repo": "lab",
+            "path": "acme/lab",
+            "state": "open",
+            "cut": false,
+            "milestones": [{
+                "number": 7, "title": "M7", "description": "Ship it.", "due_on": "2026-12-31",
+                "state": "open", "open_issues": 1, "closed_issues": 3,
+                "url": "https://gitlab.com/acme/lab/-/milestones/7",
+                "updated_at": "2026-11-10T09:00:00Z"
+            }]
+        })
+    );
+    assert_eq!(
+        transport.asked.lock().unwrap().clone(),
+        vec![
+            "projects/acme%2Flab/milestones?state=active&per_page=100&page=1".to_owned(),
+            "projects/acme%2Flab/issues_statistics?milestone=M7".to_owned(),
+        ],
+        "one call for the page, and one per milestone for its counts"
+    );
+}
+
+#[test]
+fn a_gitlab_clone_s_failures_name_gitlab_and_its_cli() {
+    let dir = project(&[("lab", "https://gitlab.com/acme/lab.git")]);
+    for (reply, said) in [
+        (
+            Ok(refusal(401, &[])),
+            "purlis has no GitLab login to read the milestones of acme/lab. Sign in to GitLab \
+             in purlis, or run `glab auth login`.",
+        ),
+        (
+            Err(NoAnswer::Missing("no network".into())),
+            "purlis could not reach GitLab for the milestones of acme/lab. It asks again in a \
+             minute.",
+        ),
+        (
+            Ok(refusal(404, &[])),
+            "GitLab does not show acme/lab to this login, so purlis cannot read its milestones.",
+        ),
+    ] {
+        let failed = ask(dir.path(), json!({}), &answering(reply)).unwrap_err();
+        assert_eq!(failed.kind, ErrorKind::Failed);
+        assert_eq!(failed.message, said);
+    }
+}
+
 /// Asks that are refused before the forge is asked, with the sentence each answers.
 #[test]
 fn a_repo_the_workspace_does_not_hold_is_refused_and_the_forge_never_asked() {
     let dir = project(&[
         ("api", "https://github.com/acme/api.git"),
         ("web", "https://github.com/acme/web.git"),
-        ("lab", "https://gitlab.com/acme/lab.git"),
         ("notes", ""),
     ]);
     let transport = answering(Ok(listed()));
     for (args, said) in [
         (
             json!({ "repo": "other/repo" }),
-            "other/repo is not a repo of this workspace. Name one of api, lab, notes, web.",
+            "other/repo is not a repo of this workspace. Name one of api, notes, web.",
         ),
         (
             json!({}),
-            "This workspace has 4 repos. Name the one to show with repo: api, lab, notes, web.",
-        ),
-        (
-            json!({ "repo": "lab" }),
-            "lab is on GitLab, and purlis reads milestones from GitHub only.",
+            "This workspace has 3 repos. Name the one to show with repo: api, notes, web.",
         ),
         (
             json!({ "repo": "notes" }),
-            "notes has no origin on a GitHub host this project declares, so it has no \
+            "notes has no origin on a forge host this project declares, so it has no \
              milestones purlis can read.",
         ),
         (

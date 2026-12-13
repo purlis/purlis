@@ -17,6 +17,7 @@
 use purlis_core::forge::backend::Visibility;
 use purlis_core::forge::pr::HeadAt;
 use purlis_core::forge::{ForgeRef, Kind, RepoRecord};
+use serde_json::Value;
 
 /// The head every recording's request is at.
 pub const SHA: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
@@ -62,6 +63,11 @@ pub struct Scene {
     pub created: Option<(u64, String)>,
     /// Whether `main` lands through a merge queue or train.
     pub queue: bool,
+    /// Whether the forge tells the account the cases run as whether `main` has a queue. GitLab's
+    /// free tier has no merge train, and its project answer to a Developer names no
+    /// `merge_trains_enabled`, so `lands_through_queue` on its live fixture cannot prove there is
+    /// none and refuses, as it must (`docs/forges.md`).
+    pub queue_named: bool,
     /// The branch the scene's request lands in: `main`, or on a live forge a case's own
     /// per-run base ([`Scene::per_run`]).
     pub base: String,
@@ -71,6 +77,23 @@ pub struct Scene {
     /// The failed check the `annotations` case reads, as its forge's id and its name: on a
     /// live forge the one run of `charter/red`'s head, where the fixture holds one.
     pub red: Option<(u64, String)>,
+    /// The issue the `update` case changes, and what it changes it to: on a live forge the
+    /// case's own per-run issue and milestone ([`Scene::per_run_item`]), `None` until made.
+    pub item: Option<Item>,
+}
+
+/// The issue the `update` case changes, the milestone it sets, the label it sets, and the
+/// assignees the issue already has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    /// The issue's number (GitHub's `number`, GitLab's `iid`).
+    pub number: u64,
+    /// The milestone's number in its repo (GitHub's `number`, GitLab's `iid`), and its title.
+    pub milestone: u64,
+    pub milestone_title: String,
+    /// A label the repo holds.
+    pub label: String,
+    pub assignees: Vec<String>,
 }
 
 /// What `live.rs` made for one case's own request: its branches and, unless the case opens the
@@ -126,9 +149,25 @@ impl Scene {
                 .into(),
             )),
             queue: true,
+            queue_named: true,
             base: "main".into(),
             repo: "api".into(),
             red: Some((4, "lint".into())),
+            item: Some(Item {
+                number: 12,
+                milestone: 1,
+                milestone_title: "v1".into(),
+                label: "bug".into(),
+                assignees: vec!["octocat".into()],
+            }),
+        }
+    }
+
+    /// This scene, with the issue and milestone a live run made for the `update` case.
+    pub fn per_run_item(&self, item: Item) -> Scene {
+        Scene {
+            item: Some(item),
+            ..self.clone()
         }
     }
 
@@ -209,17 +248,36 @@ impl Scene {
         }
     }
 
-    /// The page of issue `number` of `api`.
+    /// The REST path the harness reads request `number` of the target repo back by: GitHub's
+    /// pull request, GitLab's merge request, the project's path escaped as one segment.
+    pub fn request_api(&self, number: u64) -> String {
+        match self.kind {
+            Kind::GitHub => format!("repos/{}/pulls/{number}", self.target()),
+            Kind::GitLab => format!(
+                "projects/{}/merge_requests/{number}",
+                self.target().replace('/', "%2F")
+            ),
+        }
+    }
+
+    /// The branch a request the harness read back asks to merge into, in the forge's own field.
+    pub fn request_base(&self, read: &Value) -> Option<String> {
+        match self.kind {
+            Kind::GitHub => read["base"]["ref"].as_str(),
+            Kind::GitLab => read["target_branch"].as_str(),
+        }
+        .map(String::from)
+    }
+
+    /// The page of issue `number` of `api`, as the forge names it: GitHub's `/issues/N`, and
+    /// GitLab's `/-/work_items/N`, which gitlab.com gives an issue's `web_url` since issues
+    /// became work items (the GitLab live run of 2026-12-08).
     pub fn issue_url(&self, number: u64) -> String {
-        let sep = match self.kind {
-            Kind::GitHub => "",
-            Kind::GitLab => "-/",
+        let page = match self.kind {
+            Kind::GitHub => "issues",
+            Kind::GitLab => "-/work_items",
         };
-        format!(
-            "https://{}/{}/{sep}issues/{number}",
-            self.host,
-            self.path("api")
-        )
+        format!("https://{}/{}/{page}/{number}", self.host, self.path("api"))
     }
 
     /// The tracker key of issue `number` of `api`.

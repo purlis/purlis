@@ -1529,6 +1529,7 @@ impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
         &self,
         _: purlis_core::forge::proxy::Kind,
         _: &str,
+        _: u16,
         id: &str,
     ) -> Option<purlis_core::forge::proxy::Node> {
         (id == "PR_1").then(|| purlis_core::forge::proxy::Node::new("acme/app", "PullRequest"))
@@ -1538,6 +1539,7 @@ impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
         &self,
         _: purlis_core::forge::proxy::Kind,
         _: &str,
+        _: u16,
         pull: purlis_core::forge::proxy::PullRef<'_>,
     ) -> Option<purlis_core::forge::proxy::PullHead> {
         use purlis_core::forge::proxy::PullRef;

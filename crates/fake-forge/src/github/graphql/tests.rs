@@ -1576,3 +1576,132 @@ fn gh_2_106s_pr_status_reads_its_bases_protection_rule_and_its_checks_counts() {
     // The fake records no review request, so none is requested of the viewer.
     assert_eq!(body["data"]["reviewRequested"]["totalCount"], 0, "{body:#}");
 }
+
+// ---- closing references and the viewer's permission (#739) ----
+
+#[test]
+fn closing_issues_references_lists_the_issues_a_pull_to_the_default_branch_closes() {
+    let fx = Fx::new();
+    fx.open_issue("One");
+    fx.open_issue("Two");
+    fx.branch("fix", "fix.txt", "fixed\n");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "Fix", "head": "fix", "base": "main",
+                "body": "Fixes #2, closes acme/app#1 and closes #2 again. See #3; closes #99"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+    fx.set("release", &fx.forge.tip("main").unwrap());
+    fx.branch("other", "other.txt", "other\n");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "Other", "head": "other", "base": "release", "body": "Closes #1"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+
+    let data = fx.data(
+        "{ repository(owner: \"acme\", name: \"app\") {
+             to_main: pullRequest(number: 3) {
+               closingIssuesReferences(first: 10) { totalCount nodes { number state url } }
+               linked: closingIssuesReferences(first: 10, userLinkedOnly: true) { totalCount }
+             }
+             to_release: pullRequest(number: 4) {
+               closingIssuesReferences(first: 10) { totalCount }
+             }
+         } }",
+        &json!({}),
+    );
+    let repo = &data["repository"];
+    assert_eq!(
+        repo["to_main"]["closingIssuesReferences"],
+        json!({"totalCount": 2, "nodes": [
+            {"number": 2, "state": "OPEN", "url": "https://github.com/acme/app/issues/2"},
+            {"number": 1, "state": "OPEN", "url": "https://github.com/acme/app/issues/1"},
+        ]}),
+        "issues only, once each, in the order the body names them; #3 is a pull request and #99 \
+         is nothing"
+    );
+    assert_eq!(
+        repo["to_main"]["linked"]["totalCount"], 0,
+        "nothing links by hand"
+    );
+    assert_eq!(
+        repo["to_release"]["closingIssuesReferences"]["totalCount"], 0,
+        "GitHub ignores the keywords in a pull request to another branch"
+    );
+    fx.no_unknown();
+}
+
+#[test]
+fn closed_by_pull_requests_references_lists_the_pulls_whose_bodies_close_the_issue() {
+    let fx = Fx::new();
+    fx.open_issue("The bug");
+    fx.branch("open", "open.txt", "open\n");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "Open", "head": "open", "base": "main", "body": "Fixes #1"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+    fx.branch("merged", "merged.txt", "merged\n");
+    let made = fx.call(
+        "POST",
+        "pulls",
+        &json!({"title": "Merged", "head": "merged", "base": "main", "body": "Closes #1"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.body);
+    let merged = fx.call("PUT", "pulls/3/merge", &json!({}));
+    assert_eq!(merged.status, 200, "{}", merged.body);
+
+    let data = fx.data(
+        "{ repository(owner: \"acme\", name: \"app\") { issue(number: 1) {
+             state stateReason
+             open: closedByPullRequestsReferences(first: 10) { nodes { number state } }
+             all: closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
+               nodes { number state }
+             }
+             linked: closedByPullRequestsReferences(first: 10, userLinkedOnly: true) {
+               totalCount
+             }
+         } } }",
+        &json!({}),
+    );
+    let issue = &data["repository"]["issue"];
+    assert_eq!(issue["state"], "CLOSED", "the merge closed it");
+    assert_eq!(issue["stateReason"], "COMPLETED");
+    assert_eq!(
+        issue["open"]["nodes"],
+        json!([{"number": 2, "state": "OPEN"}])
+    );
+    assert_eq!(
+        issue["all"]["nodes"],
+        json!([{"number": 2, "state": "OPEN"}, {"number": 3, "state": "MERGED"}])
+    );
+    assert_eq!(issue["linked"]["totalCount"], 0);
+    fx.no_unknown();
+}
+
+#[test]
+fn viewer_permission_reads_the_permission_a_test_sets() {
+    let fx = Fx::new();
+    let read = || {
+        fx.data(
+            "{ repository(owner: \"acme\", name: \"app\") { viewerPermission } }",
+            &json!({}),
+        )["repository"]["viewerPermission"]
+            .clone()
+    };
+    assert_eq!(read(), "ADMIN", "octocat owns the repo");
+    for (name, graphql) in [
+        ("pull", "READ"),
+        ("triage", "TRIAGE"),
+        ("push", "WRITE"),
+        ("maintain", "MAINTAIN"),
+        ("admin", "ADMIN"),
+    ] {
+        fx.forge.set_permission(name);
+        assert_eq!(read(), graphql, "{name}");
+    }
+}

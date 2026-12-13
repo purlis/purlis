@@ -1,0 +1,73 @@
+{
+  "source": "Hand-written from GitLab's documented shape (GitLab 19.4 REST API docs, gitlab-org/gitlab 19-4-stable-ee, doc/api: users.md Get the current user; projects.md Get a single project (default_branch, permissions); protected_branches.md List protected branches; protected_tags.md List protected tags), not recorded from gitlab.com: the GitLab fixture is not a chat's to read, and G10's probe (docs/research/gitlab-ci-route.md, Appendix A) is what settles these shapes against it. Stand-ins throughout: the project acme/app, the sign-in octo-person (id 1000001), no e-mail address. A paid tier's rules: the sign-in by its user id may push and create tags, and only Admins may unprotect.",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "user"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":1000001,\"username\":\"octo-person\",\"name\":\"Octo Person\",\"state\":\"active\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapp"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"permissions\":{\"project_access\":{\"access_level\":30,\"notification_level\":3},\"group_access\":null}}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapp/protected_branches?per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\":1,\"name\":\"main\",\"push_access_levels\":[{\"id\":2,\"access_level\":40,\"access_level_description\":\"Octo Person\",\"user_id\":1000001,\"group_id\":null,\"deploy_key_id\":null}],\"merge_access_levels\":[{\"id\":1,\"access_level\":0,\"access_level_description\":\"No one\",\"user_id\":null,\"group_id\":null,\"deploy_key_id\":null}],\"allow_force_push\":false,\"code_owner_approval_required\":false,\"unprotect_access_levels\":[{\"id\":1,\"access_level\":60,\"access_level_description\":\"Admins\",\"user_id\":null,\"group_id\":null,\"deploy_key_id\":null}]}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapp/protected_tags?per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"name\":\"*\",\"create_access_levels\":[{\"id\":2,\"access_level\":40,\"access_level_description\":\"Octo Person\",\"user_id\":1000001,\"group_id\":null,\"deploy_key_id\":null}],\"unprotect_access_levels\":[{\"id\":1,\"access_level\":60,\"access_level_description\":\"Admins\",\"user_id\":null,\"group_id\":null,\"deploy_key_id\":null}]}]",
+        "err": "",
+        "status": 200
+      }
+    }
+  ]
+}

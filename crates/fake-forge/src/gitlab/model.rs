@@ -88,6 +88,27 @@ pub(crate) struct Note {
     pub(crate) at: Duration,
 }
 
+/// A note (a comment) as GitLab renders one, on a merge request or an issue.
+pub(crate) fn note_json(note: &Note, noteable_id: u64, noteable_type: &str, iid: u64) -> Value {
+    json!({
+        "id": note.id,
+        "type": Value::Null,
+        "body": note.body,
+        "attachment": Value::Null,
+        "author": user(),
+        "created_at": stamp(note.at),
+        "updated_at": stamp(note.at),
+        "system": false,
+        "noteable_id": noteable_id,
+        "noteable_type": noteable_type,
+        "noteable_iid": iid,
+        "project_id": PROJECT_ID,
+        "resolvable": false,
+        "confidential": false,
+        "internal": false,
+    })
+}
+
 /// **`merge_status`, `checking` until computed**, as GitHub's `mergeable` is null until computed
 /// (#8829): the target and source tips it is about, when a read first asked about that pair, and
 /// whether it merges cleanly, which a read once the clock has moved past that first read gets.
@@ -225,23 +246,7 @@ impl Mr {
     }
 
     pub(crate) fn note_json(&self, note: &Note) -> Value {
-        json!({
-            "id": note.id,
-            "type": Value::Null,
-            "body": note.body,
-            "attachment": Value::Null,
-            "author": user(),
-            "created_at": stamp(note.at),
-            "updated_at": stamp(note.at),
-            "system": false,
-            "noteable_id": self.id(),
-            "noteable_type": "MergeRequest",
-            "noteable_iid": self.iid,
-            "project_id": PROJECT_ID,
-            "resolvable": false,
-            "confidential": false,
-            "internal": false,
-        })
+        note_json(note, self.id(), "MergeRequest", self.iid)
     }
 
     /// `merge_requests/{iid}/approvals`, as the free tier answers it: none required.
@@ -276,6 +281,101 @@ impl Mr {
             "merge_request_approvers_available": false,
             "multiple_approval_rules_available": false,
             "invalid_approvers_rules": [],
+        })
+    }
+}
+
+/// An issue of `group/proj`, numbered by an `iid` of its own kind, apart from the merge
+/// requests' and the pipelines'.
+pub(crate) struct Issue {
+    pub(crate) iid: u64,
+    pub(crate) title: String,
+    pub(crate) description: Option<String>,
+    /// `opened` or `closed`: an issue has no `merged`.
+    pub(crate) closed: bool,
+    pub(crate) labels: Vec<String>,
+    /// Its milestone's `id`, where it has one.
+    pub(crate) milestone: Option<u64>,
+    /// Whether tanuki, the one user, is assigned.
+    pub(crate) assigned: bool,
+    pub(crate) created_at: Duration,
+    pub(crate) updated_at: Duration,
+    pub(crate) closed_at: Option<Duration>,
+    pub(crate) notes: Vec<Note>,
+}
+
+impl Issue {
+    pub(crate) fn id(&self) -> u64 {
+        5_000 + self.iid
+    }
+
+    pub(crate) fn state(&self) -> &'static str {
+        if self.closed { "closed" } else { "opened" }
+    }
+
+    /// Closes it now, as tanuki: `false` where it was already closed.
+    pub(crate) fn close(&mut self, now: Duration) -> bool {
+        if self.closed {
+            return false;
+        }
+        self.closed = true;
+        self.closed_at = Some(now);
+        self.updated_at = now;
+        true
+    }
+
+    pub(crate) fn note_json(&self, note: &Note) -> Value {
+        note_json(note, self.id(), "Issue", self.iid)
+    }
+}
+
+/// A label of the project: GitLab keeps a label as a record of its own, which an issue or a
+/// merge request names.
+pub(crate) struct Label {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) color: String,
+    pub(crate) description: Option<String>,
+}
+
+/// The colour GitLab gives a label that an issue's write made with no colour asked. Unverified
+/// (A7c): GitLab's `Label::DEFAULT_COLOR`, as this fake's author reads GitLab's source.
+pub(crate) const LABEL_COLOR: &str = "#6699cc";
+
+/// A milestone of the project. GitLab's project milestone endpoints name it by `id`; it also
+/// counts an `iid` of its own.
+pub(crate) struct Milestone {
+    pub(crate) id: u64,
+    pub(crate) iid: u64,
+    pub(crate) title: String,
+    pub(crate) description: Option<String>,
+    /// `active` or `closed`.
+    pub(crate) closed: bool,
+    /// `YYYY-MM-DD`, as GitLab takes and writes them.
+    pub(crate) due_date: Option<String>,
+    pub(crate) start_date: Option<String>,
+    pub(crate) created_at: Duration,
+    pub(crate) updated_at: Duration,
+}
+
+impl Milestone {
+    pub(crate) fn json(&self, now: Duration) -> Value {
+        // `YYYY-MM-DD` dates compare as text, and the clock's date is its stamp's first ten.
+        let today = stamp(now);
+        let today = &today[..10];
+        json!({
+            "id": self.id,
+            "iid": self.iid,
+            "project_id": PROJECT_ID,
+            "title": self.title,
+            "description": self.description,
+            "state": if self.closed { "closed" } else { "active" },
+            "created_at": stamp(self.created_at),
+            "updated_at": stamp(self.updated_at),
+            "due_date": self.due_date,
+            "start_date": self.start_date,
+            "expired": self.due_date.as_deref().is_some_and(|d| d < today),
+            "web_url": format!("{WEB}/-/milestones/{}", self.iid),
         })
     }
 }
@@ -351,6 +451,10 @@ pub(crate) struct Project {
     pub(crate) pipelines: BTreeMap<u64, Pipeline>,
     pub(crate) jobs: BTreeMap<u64, Job>,
     pub(crate) protected: Vec<Protected>,
+    pub(crate) issues: BTreeMap<u64, Issue>,
+    pub(crate) labels: Vec<Label>,
+    /// By `id`, which GitLab's project milestone endpoints name.
+    pub(crate) milestones: BTreeMap<u64, Milestone>,
     /// The user's role in the project.
     pub(crate) access_level: u64,
     next_pipeline_iid: u64,
@@ -371,6 +475,9 @@ impl Default for Project {
                 merge: MAINTAINER,
                 allow_force_push: false,
             }],
+            issues: BTreeMap::new(),
+            labels: Vec::new(),
+            milestones: BTreeMap::new(),
             access_level: MAINTAINER,
             next_pipeline_iid: 1,
             next_id: 100,
@@ -383,6 +490,137 @@ impl Project {
     pub(crate) fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+
+    pub(crate) fn next_issue_iid(&self) -> u64 {
+        self.issues.keys().next_back().map_or(1, |n| n + 1)
+    }
+
+    pub(crate) fn next_milestone_iid(&self) -> u64 {
+        self.milestones
+            .values()
+            .map(|m| m.iid)
+            .max()
+            .map_or(1, |n| n + 1)
+    }
+
+    /// The milestone titled `title`.
+    pub(crate) fn milestone_titled(&self, title: &str) -> Option<&Milestone> {
+        self.milestones.values().find(|m| m.title == title)
+    }
+
+    /// Makes a label for each of `names` the project does not have yet, as GitLab does when an
+    /// issue's write names one.
+    pub(crate) fn ensure_labels(&mut self, names: &[String]) {
+        for name in names {
+            if !self.labels.iter().any(|l| l.name == *name) {
+                let id = self.id();
+                self.labels.push(Label {
+                    id,
+                    name: name.clone(),
+                    color: LABEL_COLOR.to_owned(),
+                    description: None,
+                });
+            }
+        }
+    }
+
+    /// A label as GitLab's `labels` render it; `with_counts` adds its open and closed issues and
+    /// its open merge requests.
+    pub(crate) fn label_json(&self, label: &Label, with_counts: bool) -> Value {
+        let mut json = json!({
+            "id": label.id,
+            "name": label.name,
+            "color": label.color,
+            "text_color": "#FFFFFF",
+            "description": label.description,
+            "description_html": label.description.as_deref().unwrap_or_default(),
+            "subscribed": false,
+            "priority": Value::Null,
+            "is_project_label": true,
+        });
+        if with_counts {
+            let issues = |closed: bool| {
+                self.issues
+                    .values()
+                    .filter(|i| i.closed == closed && i.labels.contains(&label.name))
+                    .count()
+            };
+            let mrs = self
+                .mrs
+                .values()
+                .filter(|m| m.state == MrState::Opened && m.labels.contains(&label.name))
+                .count();
+            json["open_issues_count"] = json!(issues(false));
+            json["closed_issues_count"] = json!(issues(true));
+            json["open_merge_requests_count"] = json!(mrs);
+        }
+        json
+    }
+
+    /// An issue as GitLab's lists render it.
+    pub(crate) fn issue_json(&self, issue: &Issue, now: Duration) -> Value {
+        let reference = format!("#{}", issue.iid);
+        let at = |t: Option<Duration>| t.map_or(Value::Null, |t| json!(stamp(t)));
+        let assignees: Vec<Value> = if issue.assigned {
+            vec![user()]
+        } else {
+            Vec::new()
+        };
+        let milestone = issue
+            .milestone
+            .and_then(|id| self.milestones.get(&id))
+            .map_or(Value::Null, |m| m.json(now));
+        let mut json = json!({
+            "id": issue.id(),
+            "iid": issue.iid,
+            "project_id": PROJECT_ID,
+            "title": issue.title,
+            "description": issue.description,
+            "state": issue.state(),
+            "created_at": stamp(issue.created_at),
+            "updated_at": stamp(issue.updated_at),
+            "closed_at": at(issue.closed_at),
+            "closed_by": if issue.closed { user() } else { Value::Null },
+            "labels": issue.labels,
+            "milestone": milestone,
+            "assignees": assignees,
+            "assignee": assignees.first().cloned().unwrap_or(Value::Null),
+            "author": user(),
+        });
+        let rest = json!({
+            "type": "ISSUE",
+            "issue_type": "issue",
+            "user_notes_count": issue.notes.len(),
+            "merge_requests_count": 0,
+            "upvotes": 0,
+            "downvotes": 0,
+            "due_date": Value::Null,
+            "confidential": false,
+            "discussion_locked": Value::Null,
+            "web_url": format!("{WEB}/-/work_items/{}", issue.iid),
+            "time_stats": {
+                "time_estimate": 0,
+                "total_time_spent": 0,
+                "human_time_estimate": Value::Null,
+                "human_total_time_spent": Value::Null,
+            },
+            "task_completion_status": {"count": 0, "completed_count": 0},
+            "blocking_issues_count": 0,
+            "has_tasks": false,
+            "references": {
+                "short": reference,
+                "relative": reference,
+                "full": format!("{PATH}{reference}"),
+            },
+            "severity": "UNKNOWN",
+            "moved_to_id": Value::Null,
+            "service_desk_reply_to": Value::Null,
+        });
+        if let (Some(json), Value::Object(rest)) = (json.as_object_mut(), rest) {
+            json.extend(rest);
+        }
+        json
     }
 
     pub(crate) fn next_mr_iid(&self) -> u64 {

@@ -1,0 +1,56 @@
+{
+  "source": "`user` and `repos/purlis/purlis` recorded from github.com on 2026-12-10 (gh api, GitHub REST API version 2022-11-28) and trimmed to the fields the lock reads (login, id and type; id, full_name, default_branch, visibility and permissions), no e-mail address, and the login and id replaced by a stand-in (octo-person, 1000001), and the repository's id a stand-in (2000001). The refused list is hand-written from GitHub's documented 403 for a token without the permission, docs.github.com/en/rest/repos/rules.",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "user"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"login\":\"octo-person\",\"id\":1000001,\"type\":\"User\"}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":2000001,\"full_name\":\"purlis/purlis\",\"default_branch\":\"main\",\"visibility\":\"public\",\"permissions\":{\"admin\":true,\"maintain\":true,\"push\":true,\"triage\":true,\"pull\":true}}",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/purlis/purlis/rulesets?includes_parents=true&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\":\"Resource not accessible by personal access token\",\"documentation_url\":\"https://docs.github.com/rest/repos/rules#get-all-repository-rulesets\",\"status\":\"403\"}",
+        "err": "gh: Resource not accessible by personal access token (HTTP 403)",
+        "status": 403
+      }
+    }
+  ]
+}

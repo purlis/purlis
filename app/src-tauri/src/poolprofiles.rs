@@ -1120,12 +1120,19 @@ pub struct LimitRefused {
     /// (`pool_setup_runner_update`). Only where this machine found it so ([`runner_behind`]),
     /// never read from words. Absent for every other refusal.
     #[specta(optional)]
-    pub runner_behind: Option<Box<RunnerBehind>>,
+    pub runner_behind: Option<Box<RunnerOnAnotherVersion>>,
+    /// **The pool a sign-in was to run on, where its runner runs a newer purlis than this
+    /// desktop** (#8711): nothing started, and replacing the runner would take it back, so the
+    /// window offers to update purlis where an update is waiting. Only where this machine found
+    /// it so ([`runner_ahead`]), never read from words. Absent for every other refusal.
+    #[specta(optional)]
+    pub runner_ahead: Option<Box<RunnerOnAnotherVersion>>,
 }
 
-/// **A sign-in's pool whose runner runs an older purlis than this desktop** (#8650).
+/// **A sign-in's pool whose runner runs another purlis than this desktop**: an older one
+/// (#8650) or a newer one (#8711).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct RunnerBehind {
+pub struct RunnerOnAnotherVersion {
     pub pool: String,
 }
 
@@ -1150,6 +1157,7 @@ impl From<String> for LimitRefused {
             pool_unavailable: None,
             secret_ask: None,
             runner_behind: None,
+            runner_ahead: None,
         }
     }
 }
@@ -1161,6 +1169,8 @@ enum Marked {
     Unavailable,
     /// Its runner runs an older purlis than this desktop ([`runner_behind`]).
     RunnerBehind,
+    /// Its runner runs a newer purlis than this desktop ([`runner_ahead`]).
+    RunnerAhead,
 }
 
 std::thread_local! {
@@ -1193,6 +1203,13 @@ pub(crate) fn unavailable(pool: &str, why: String) -> String {
 /// the runner beside this refusal alone.
 pub(crate) fn runner_behind(pool: &str, why: String) -> String {
     marked(pool, why, Marked::RunnerBehind)
+}
+
+/// **`why`, a sign-in's refusal because pool `pool`'s runner runs a newer purlis than this
+/// desktop** (#8711), kept as [`runner_behind`] keeps its own, so the window offers to update
+/// purlis beside this refusal alone.
+pub(crate) fn runner_ahead(pool: &str, why: String) -> String {
+    marked(pool, why, Marked::RunnerAhead)
 }
 
 /// **A start's refusal because pool `pool`'s runner was not reached** (#4536): said in purlis's
@@ -1236,9 +1253,10 @@ pub(crate) fn offering_limits<T>(
                 .filter(|(_, _, why)| *why == cause)
                 .map(|(pool, _, _)| pool.clone())
         };
-        let (pool_unavailable, runner_behind) = (
+        let (pool_unavailable, runner_behind, runner_ahead) = (
             pool_of(Marked::Unavailable),
-            pool_of(Marked::RunnerBehind).map(|pool| Box::new(RunnerBehind { pool })),
+            pool_of(Marked::RunnerBehind).map(|pool| Box::new(RunnerOnAnotherVersion { pool })),
+            pool_of(Marked::RunnerAhead).map(|pool| Box::new(RunnerOnAnotherVersion { pool })),
         );
         let secret_ask = asked
             .filter(|asked| words.contains(asked.said.as_str()))
@@ -1256,6 +1274,7 @@ pub(crate) fn offering_limits<T>(
             pool_unavailable,
             secret_ask,
             runner_behind,
+            runner_ahead,
         }
     })
 }
@@ -1298,6 +1317,97 @@ pub struct PoolLimitGroup {
     /// When a change applies, where that's the same for all of its limits.
     pub applies: Option<String>,
     pub limits: Vec<PoolLimitRow>,
+    /// The Code group's alone: the file of every pool's code settings, where it is not as this
+    /// purlis writes it (#9343). `null` where it reads it, and on every other group.
+    pub code_file: Option<PoolCodeFile>,
+    /// The Code group's alone: each of the pool's code settings (#9346), before its limits. Empty
+    /// on every other group.
+    pub settings: Vec<PoolCodeSettingRow>,
+}
+
+/// **One of a pool's code settings, as the Code group draws it** (#9346, design §2): set from
+/// a list of every value it takes, with Reset.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolCodeSettingRow {
+    /// Its key in `pool-code.json`: what [`pool_code_set`] takes.
+    pub key: String,
+    /// Its name in plain words.
+    pub plain: String,
+    /// What it does.
+    pub help: String,
+    /// The value in force, as its choices say it.
+    pub value: String,
+    /// purlis's default, as its choices say it.
+    pub default_said: String,
+    /// Every value it takes, in order.
+    pub choices: Vec<String>,
+    /// Where its value comes from: the window words it, and Reset has something to forget only
+    /// where the person set it or it could not be read.
+    pub origin: PoolCodeOrigin,
+}
+
+/// **Where a code setting's value in force comes from** (#9346), as the Code group draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolCodeOrigin {
+    /// The person set none.
+    Default,
+    /// The person set it.
+    You,
+    /// Its value could not be read, so it acts on its safe value.
+    Unread,
+    /// The whole file could not be read, so it acts on its safe value, and the file's own Reset
+    /// writes it anew.
+    FileUnreadable,
+}
+
+/// Each of pool `pool`'s code settings as the Code group draws it, from `codes`.
+fn code_settings_shown(
+    codes: &purlis_core::poolcode::PoolCodes,
+    pool: &str,
+) -> Vec<PoolCodeSettingRow> {
+    use purlis_core::poolcode::{KEYS, Source, said};
+    KEYS.iter()
+        .filter_map(|key| {
+            let in_force = codes.in_force(pool, key.name)?;
+            Some(PoolCodeSettingRow {
+                key: key.name.to_owned(),
+                plain: key.plain.to_owned(),
+                help: key.help.to_owned(),
+                value: said(&in_force.value),
+                default_said: said(&(key.default)()),
+                choices: (key.choices)().iter().map(said).collect(),
+                origin: match in_force.from {
+                    Source::Default => PoolCodeOrigin::Default,
+                    Source::Person => PoolCodeOrigin::You,
+                    Source::CouldNotBeRead(_) => PoolCodeOrigin::Unread,
+                    Source::FileUnreadable => PoolCodeOrigin::FileUnreadable,
+                },
+            })
+        })
+        .collect()
+}
+
+/// **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum PoolCodeFile {
+    /// It could not be read, so every pool's code settings are on their safe values: Reset
+    /// writes it anew ([`pool_code_reset`]).
+    Unreadable { why: String },
+    /// A newer purlis wrote it: this one reads the settings it knows, and never resets it.
+    Newer,
+}
+
+/// What the Code group says of the file of code settings, `file`: nothing where this purlis
+/// reads it all.
+fn code_file_said(file: &purlis_core::poolcode::File) -> Option<PoolCodeFile> {
+    use purlis_core::poolcode::File;
+    match file {
+        File::Absent | File::Read => None,
+        File::Unreadable(why) => Some(PoolCodeFile::Unreadable { why: why.clone() }),
+        File::Newer { .. } => Some(PoolCodeFile::Newer),
+    }
 }
 
 /// **A pool's limits, as its page draws them** (#4285): whatever the core's list holds, by group,
@@ -1312,12 +1422,15 @@ pub struct PoolLimitsPage {
 }
 
 /// What the page draws of the values `chosen`: a limit shaping a runner only on a pool whose runner
-/// this machine makes (`docker`), and the limits in `waiting`.
+/// this machine makes (`docker`), the limits in `waiting`, and on the Code group what became of
+/// the file of code settings, `code_file`, and the pool's code settings, `settings`.
 fn limits_shown(
     chosen: &purlis_core::poollimits::Chosen,
     refused: &[purlis_core::poollimits::RefusedValue],
     docker: bool,
     waiting: &[purlis_core::poollimits::LimitId],
+    code_file: Option<&PoolCodeFile>,
+    settings: &[PoolCodeSettingRow],
 ) -> PoolLimitsPage {
     use purlis_core::poollimits::{Group, Limit, all};
     let number = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
@@ -1360,6 +1473,12 @@ fn limits_shown(
                 help: group.help().to_owned(),
                 applies: same.then(|| first.takes_effect.said().to_owned()),
                 limits: held.iter().map(|limit| row(limit, !same)).collect(),
+                code_file: (group == Group::Code).then(|| code_file.cloned()).flatten(),
+                settings: if group == Group::Code {
+                    settings.to_vec()
+                } else {
+                    Vec::new()
+                },
             })
         })
         .collect();
@@ -1391,20 +1510,64 @@ fn limit_named(key: &str) -> Result<&'static purlis_core::poollimits::Limit, Str
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_limits(pool: String) -> Result<PoolLimitsPage, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let config = config_root()?;
-        let said = |why: purlis_core::runners::Refused| why.to_string();
-        let held = purlis_core::runners::limits_held_of(&config, &pool).map_err(said)?;
-        let waiting = purlis_core::runners::changes_waiting(&config, &pool).map_err(said)?;
-        Ok(limits_shown(
-            &held.chosen,
-            &held.refused,
-            held.docker,
-            &waiting,
-        ))
+    tauri::async_runtime::spawn_blocking(move || pool_limits_on(&config_root()?, &pool))
+        .await
+        .map_err(|why| format!("the limits were not read: {why}"))?
+}
+
+/// Pool `pool`'s limits page, with its code settings, from the config home `config`.
+fn pool_limits_on(config: &std::path::Path, pool: &str) -> Result<PoolLimitsPage, String> {
+    let said = |why: purlis_core::runners::Refused| why.to_string();
+    let held = purlis_core::runners::limits_held_of(config, pool).map_err(said)?;
+    let waiting = purlis_core::runners::changes_waiting(config, pool).map_err(said)?;
+    let codes = purlis_core::poolcode::read(config);
+    Ok(limits_shown(
+        &held.chosen,
+        &held.refused,
+        held.docker,
+        &waiting,
+        code_file_said(&codes.file).as_ref(),
+        &code_settings_shown(&codes, pool),
+    ))
+}
+
+/// **Writes the file of every pool's code settings anew, where it cannot be read** (#9343, D3):
+/// the Code group's Reset, the person's own press in their window. A file a newer purlis wrote is
+/// never reset.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_code_reset() -> Result<(), String> {
+    crate::answer(
+        "pool_code_reset",
+        "resetting the code settings",
+        move || purlis_core::poolcode::reset(&config_root()?).map(|_| ()),
+    )
+    .await
+}
+
+/// **Sets pool `pool`'s code setting `key` to the value `typed`, or, `null`, returns it to its
+/// default** (#9346): the Code group's control, the person's own press in their window. A chat
+/// sets no code setting and has no way to this.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_code_set(pool: String, key: String, typed: Option<String>) -> Result<(), String> {
+    crate::answer("pool_code_set", "saving the code setting", move || {
+        code_setting_set_on(&config_root()?, &pool, &key, typed.as_deref())
     })
     .await
-    .map_err(|why| format!("the limits were not read: {why}"))?
+}
+
+/// [`pool_code_set`] on the config home `config`.
+fn code_setting_set_on(
+    config: &Path,
+    pool: &str,
+    key: &str,
+    typed: Option<&str>,
+) -> Result<(), String> {
+    match typed {
+        Some(typed) => purlis_core::poolcode::set(config, pool, key, typed),
+        None => purlis_core::poolcode::reset_key(config, pool, key),
+    }
 }
 
 /// **The value in the words `typed` for limit `key`, or why they aren't one it can be** (#4285):
@@ -2609,17 +2772,23 @@ fn this_desktops_cluster_runner(
     ) {
         Ok(theirs) if theirs == ours => return Ok(()),
         Ok(theirs) => {
-            format!("pool {pool}'s runner runs purlis {theirs}, and this desktop runs {ours}")
+            let why =
+                format!("pool {pool}'s runner runs purlis {theirs}, and this desktop runs {ours}");
+            return Err(another_cluster_version(pool, &why, &theirs, ours));
         }
         Err(why) => format!(
             "pool {pool}'s runner's version could not be read, so it may not run this desktop's \
              {ours}: {why}"
         ),
     };
-    Err(format!(
-        "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, \
-         or once the runner runs this desktop's version."
-    ))
+    Err(another_version(pool, &why, None, ours))
+}
+
+/// **[`another_version`] for a pool on a cluster** (#8711): only a newer runner is marked, since
+/// Replace the runner is a container pool's act (#8650).
+fn another_cluster_version(pool: &str, why: &str, theirs: &str, ours: &str) -> String {
+    let newer = purlis_core::runnerimage::behind(ours, theirs);
+    another_version(pool, why, newer.then_some(theirs), ours)
 }
 
 /// **Pool `pool`'s runner, where it runs this desktop's purlis**: one that runs another holds no
@@ -2631,19 +2800,38 @@ fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runner
     let Some(why) = crate::runnerlinks::behind(&machine, &runner) else {
         return Ok(runner);
     };
-    let refused = format!(
-        "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, or \
-         once the runner runs this desktop's version."
-    );
-    // Only an older one is offered Replace the runner: the follow would take a newer one back (#8650).
-    let older = crate::runnerlinks::version_of(&machine, &runner).is_ok_and(|theirs| {
-        purlis_core::runnerimage::behind(&theirs, crate::runnerlinks::desktop_version())
-    });
-    Err(if older {
-        runner_behind(pool, refused)
-    } else {
-        refused
-    })
+    let theirs = crate::runnerlinks::version_of(&machine, &runner).ok();
+    Err(another_version(
+        pool,
+        &why,
+        theirs.as_deref(),
+        crate::runnerlinks::desktop_version(),
+    ))
+}
+
+/// **A sign-in's refusal on pool `pool`, whose runner runs `theirs`, where this desktop runs
+/// `ours`**, as `why` says (#8650, #8711). Only an older runner is offered Replace the runner:
+/// the follow would take a newer one back. A newer one is this desktop's to catch up with, so it
+/// is offered Update purlis; one whose version could not be read is offered neither.
+fn another_version(pool: &str, why: &str, theirs: Option<&str>, ours: &str) -> String {
+    use purlis_core::runnerimage::behind;
+    let older = || {
+        format!(
+            "{why}, so purlis signs nothing in or out there itself. Sign in with Open in terminal, \
+             or once the runner runs this desktop's version."
+        )
+    };
+    match theirs {
+        Some(theirs) if behind(theirs, ours) => runner_behind(pool, older()),
+        Some(theirs) if behind(ours, theirs) => runner_ahead(
+            pool,
+            format!(
+                "{why}. The runner's purlis is the newer one, so purlis signs nothing in or out \
+                 there itself. Update purlis, or sign in with Open in terminal."
+            ),
+        ),
+        _ => older(),
+    }
 }
 
 /// **Cancels sign-in `flow`**: what drives its login is ended, and with its input the login

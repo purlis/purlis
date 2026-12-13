@@ -286,7 +286,8 @@ impl Normaliser {
 }
 
 /// `text` with each whole-word, case-insensitive `needle` replaced: a name that only contains it
-/// (`acmecorp`, `my-acme`) is another name.
+/// (`acmecorp`, `my-acme`) is another name. A percent escape just before it (`live%2F4242`, as a
+/// `Link` header's URL spells a branch) ends the word before, as the `/` it stands for would.
 fn replace_word(text: &str, needle: &str, with: &str) -> String {
     if needle.is_empty() {
         return text.to_owned();
@@ -294,11 +295,17 @@ fn replace_word(text: &str, needle: &str, with: &str) -> String {
     let part = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
     let (lower, find) = (text.to_ascii_lowercase(), needle.to_ascii_lowercase());
     let bytes = text.as_bytes();
+    let escape_before = |start: usize| {
+        start >= 3
+            && bytes[start - 3] == b'%'
+            && bytes[start - 2].is_ascii_hexdigit()
+            && bytes[start - 1].is_ascii_hexdigit()
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(i) = lower[at..].find(&find) {
         let (start, end) = (at + i, at + i + find.len());
-        let before = start == 0 || !part(bytes[start - 1]);
+        let before = start == 0 || !part(bytes[start - 1]) || escape_before(start);
         let after = end == bytes.len() || !part(bytes[end]);
         out.push_str(&text[at..start]);
         out.push_str(if before && after {

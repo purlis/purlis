@@ -272,8 +272,15 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         path: Some(listed.path.display().to_string()),
         title: folder_title(),
         state: reposmodel::state(&facts),
-        // Every reason it is kept for, in window words (F2.1, R-297).
-        reasons: reposmodel::reasons::said(&facts, &say.limits, &say.now),
+        // Every reason it is kept for, in window words (F2.1, R-297), and where its clone
+        // borrows objects and so no commit was read, why it shows none (#9112, D41).
+        reasons: {
+            let mut reasons = reposmodel::reasons::said(&facts, &say.limits, &say.now);
+            if listed.borrows_objects {
+                reasons.push(reposmodel::reasons::no_commit());
+            }
+            reasons
+        },
         size: if listed.gone {
             Size::NoFolder
         } else {
@@ -287,9 +294,12 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         owner: None,
         // As the sweep's listing read it from the clone's files (#8995), shown only where it is
         // the tip the needs pass judged its checks at, so the commit a row shows, and Merge
-        // when checks pass is pinned to, is the one its checks are about.
+        // when checks pass is pinned to, is the one its checks are about. A folder on no branch
+        // has no checks, so its commit, the one its HEAD names (#9112), is shown as read.
         last_commit: listed.last_commit.clone().filter(|commit| {
-            seen.needs.get(folder).and_then(|read| read.tip.as_deref()) == Some(commit.sha.as_str())
+            listed.branch.is_none()
+                || seen.needs.get(folder).and_then(|read| read.tip.as_deref())
+                    == Some(commit.sha.as_str())
         }),
         request: None,
         ahead: None,

@@ -1059,6 +1059,11 @@ pub fn record_pool_locked(
              otherwise"
         )));
     }
+    // An entry its name has already is forgotten, so the pool starts from defaults whatever left
+    // it (#9342, D3); one that stays is never a reason to stop the add.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
+    }
     held.pools.push(pool.clone());
     write(config_root, &held)
 }
@@ -1614,6 +1619,11 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
         if let Err(why) = write_not_warmed(config_root, &cold) {
             tracing::warn!("purlis: pool {name} is still named as not warmed: {why}");
         }
+    }
+    // Its code settings go with it, so a pool added again under the name starts from defaults
+    // (#9342, D3). Kept, they are on a name no pool has: never a reason to stop a removal.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: pool {name}'s code settings are kept: {why}");
     }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
@@ -3142,6 +3152,47 @@ pub fn cluster_pools(config_root: &Path) -> Result<Vec<ClusterPool>, Refused> {
     Ok(load(config_root)?.clusters)
 }
 
+/// **What one reading of the file says of a pool and one of its runners** (#9338): the words a
+/// code transfer's line gives them, read once per transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bearing {
+    /// `cluster`, `remote-docker` or `docker`; `unknown` where no pool of the name is kept.
+    pub pool: &'static str,
+    /// Whether a runner of the name is kept, of any kind.
+    pub kept: bool,
+    /// Whether a runner of the name is kept as one made beside the pool's runner after an
+    /// update ([`Kept::of`] set).
+    pub successor: bool,
+}
+
+/// [`Bearing`] of `pool` and `runner` under `config_root`, from one reading of the file;
+/// refused where it cannot be read.
+pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, Refused> {
+    let held = load(config_root)?;
+    let kind = if held.clusters.iter().any(|kept| kept.name() == pool) {
+        "cluster"
+    } else {
+        match held.pools.iter().find(|kept| kept.name() == pool) {
+            Some(kept) if kept.on_another_machine() => "remote-docker",
+            Some(_) => "docker",
+            None => "unknown",
+        }
+    };
+    Ok(Bearing {
+        pool: kind,
+        kept: held.runners.iter().any(|kept| kept.name() == runner)
+            || held
+                .cluster_runners
+                .iter()
+                .chain(&held.fresh_runners)
+                .any(|kept| kept.name == runner),
+        successor: held
+            .runners
+            .iter()
+            .any(|kept| kept.name() == runner && kept.of.is_some()),
+    })
+}
+
 /// The cluster pools' runners kept under `config_root` (#3292).
 pub fn cluster_runners(config_root: &Path) -> Result<Vec<ClusterKept>, Refused> {
     Ok(load(config_root)?.cluster_runners)
@@ -3347,6 +3398,11 @@ pub fn record_cluster_pool_locked(
             "a pool or a runner named {name} is on this machine already; name the pool \
              otherwise"
         )));
+    }
+    // An entry its name has already is forgotten, so the pool starts from defaults whatever left
+    // it (#9342, D3); one that stays is never a reason to stop the add.
+    if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
     }
     held.clusters.push(pool.clone());
     write(config_root, &held)

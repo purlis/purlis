@@ -518,6 +518,7 @@ impl ProjectContext {
         &self,
         served: &Served,
         quarantine: Option<&Quarantine>,
+        session: Option<u32>,
     ) -> Result<(Box<dyn purlis_core::heldact::HeldForge>, ForgeAccount), String> {
         let account = served.account.clone();
         let forge = Forge {
@@ -533,7 +534,9 @@ impl ProjectContext {
             config_root: self.config_root.clone(),
             account: account.clone(),
         });
-        Ok((held_forge(forge, person, files, workflow), account))
+        // The chat's id as its forge calls name it (`Caller::chat`), for the forge-write log.
+        let chat = session.map(|session| session.to_string());
+        Ok((held_forge(forge, person, files, workflow, chat), account))
     }
 
     /// The forge's REST API as `account`, its token checked.
@@ -603,7 +606,7 @@ pub fn branch_tip_as_the_person(
             "{repo_path} is not the repo this ask was raised for, so no branch of it is recorded"
         ));
     }
-    let (forge, _) = context.forge_of(&served, None)?;
+    let (forge, _) = context.forge_of(&served, None, None)?;
     match forge.branch_tip(&repo, &base)? {
         Some(tip) => Ok(tip.as_str().to_owned()),
         None => Err(format!(
@@ -637,7 +640,7 @@ impl HeldContext for ProjectContext {
         }
         let served = self.served(repo)?;
         let quarantine = self.quarantines.of(session, repo.as_str());
-        let (forge, account) = self.forge_of(&served, quarantine.as_deref())?;
+        let (forge, account) = self.forge_of(&served, quarantine.as_deref(), Some(session))?;
         let trees: Arc<dyn Trees> = match &quarantine {
             // The ask and the press read the default branch's tip again: where main moved since
             // the push was read, that commit is fetched with the route's own credential (#8243).
@@ -683,7 +686,7 @@ impl HeldContext for ProjectContext {
             request: request.clone(),
             cwd: cwd.display().to_string(),
         };
-        match crate::mergeholds::asked(&self.held, &ask) {
+        match crate::mergeholds::handed(&self.held, &ask) {
             purlis_core::hookwire::Answer::MergeHeld { .. } => purlis_core::heldact::said::asked(
                 &purlis_core::heldact::Requested::Merge(request.clone()),
             ),
@@ -861,7 +864,7 @@ impl PushGate for CiPushGate {
         };
         let url = format!("https://{}/{}.git", served.repo.host, served.repo.path);
         let sources = |budget: std::time::Duration| -> Result<Sources, String> {
-            let (forge, _) = self.context.forge_of(&served, None)?;
+            let (forge, _) = self.context.forge_of(&served, None, None)?;
             // Each push fetches what changed since the last into the repo's own cache, all its
             // fetches within one deadline (inside the listener's connection total).
             let from = purlis_core::heldact::FromForge {
@@ -1303,6 +1306,28 @@ pub(crate) fn context_in(
     context
 }
 
+/// **What waits of the merge of request `number` of `repo` on the forge at `host` and `port`, in
+/// the project at `project`** (#9444): [`AppHeldSinks::merge_waits`], read from the window's
+/// [`crate::planes::Planes`]. Where the project is not open, only a request kept as in a merge
+/// queue waits (#9491). The journey test of
+/// the route's retarget refusal drives this, through a route and the plane's own merge holds
+/// (#9463).
+pub(crate) fn merge_waits_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    number: u64,
+) -> Option<purlis_core::forge::proxy::MergeWaits> {
+    match planes.held_at(project) {
+        Some(held) => held.merge_holds().waits_on(host, port, repo, number),
+        None => planes.queued_merges().and_then(|store| {
+            crate::mergeholds::kept_queued(store, project, host, port, repo, number)
+        }),
+    }
+}
+
 impl HeldSinks for AppHeldSinks {
     fn sink(&self, project: &Path, sessions: Arc<dyn SessionOfRun>) -> Option<Box<dyn HeldSink>> {
         let (held, _) = self.context_of(project, sessions)?;
@@ -1324,6 +1349,25 @@ impl HeldSinks for AppHeldSinks {
             Some(held) => held.chats().route_floors(chat, chain),
             None => purlis_core::forge::mergestance::ChatFloors::fixed(chain),
         }
+    }
+
+    fn merge_waits(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        number: u64,
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
+        use tauri::Manager as _;
+        merge_waits_in(
+            &self.app.state::<crate::planes::Planes>(),
+            project,
+            host,
+            port,
+            repo,
+            number,
+        )
     }
 
     fn push_gate(
@@ -1401,6 +1445,37 @@ impl Notices for AppNotices {
     fn sign_in_ok(&self, project: &Path, session: u32, host: &str) {
         if let Some(held) = self.open_at(project) {
             held.noticed().sign_in_ok(session, host);
+        }
+    }
+
+    /// **G12b**: the run's repos' locks are read off the start's thread, and the chat's pane is
+    /// told of each that is open, with `warn` where the day's warning of it was not yet seen, and
+    /// of each whose lock was not read (#9507).
+    /// Nothing is kept here: only the window, once the person saw the warning, uses up the day
+    /// (`lockwarning::lock_warning_shown`). The chat goes on.
+    fn route_given(&self, project: &Path, session: u32, repos: &[(String, String)]) {
+        let Some(held) = self.open_at(project) else {
+            return;
+        };
+        let project = project.to_owned();
+        let repos = repos.to_vec();
+        let spawned = std::thread::Builder::new()
+            .name("purlis-lock-warning".to_owned())
+            .spawn(move || {
+                let found = crate::lockwarning::look(&project, &repos, crate::lockwarning::today());
+                // A chat that closed while its locks were read is told nothing.
+                if held
+                    .chats()
+                    .open_now()
+                    .iter()
+                    .any(|open| open.session == session)
+                {
+                    held.noticed().lock_unread(session, found.unread);
+                    held.noticed().lock_open(session, found.unlocked);
+                }
+            });
+        if let Err(why) = spawned {
+            tracing::warn!("purlis: a chat's repos' locks were not read ({why})");
         }
     }
 }

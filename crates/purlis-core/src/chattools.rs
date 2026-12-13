@@ -1323,7 +1323,9 @@ pub static TOOLS: [Tool; 33] = [
         description: "From a dispatched task: send the chat that asked a progress note. It \
                       reads it on its next turn, and nothing waits on it. With `ack`, it \
                       acknowledges that instruction (a follow-up's number) of the asking \
-                      chat's, and `text` may be left out.",
+                      chat's, and `text` may be left out. With `waiting` and `until`, it says \
+                      what this task waits on and for how long, such as a CI run: no quiet \
+                      note is made of it before then, and `text` may be left out.",
         schema: || {
             json!({
                 "type": "object",
@@ -1336,6 +1338,16 @@ pub static TOOLS: [Tool; 33] = [
                         "type": "integer",
                         "description": "The number of an instruction of the asking chat's \
                                         this task has taken in.",
+                    },
+                    "waiting": {
+                        "type": "string",
+                        "description": "What this task waits on, on one line, such as `ci \
+                                        run 12345`. Given with `until`.",
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "For how long, as a whole number of s, m or h, such \
+                                        as `45m` (at most 2h). Given with `waiting`.",
                     },
                 },
                 "additionalProperties": false,
@@ -1743,25 +1755,28 @@ pub fn forge_milestones(
     }
     let mut lines = vec![format!("{path}: {} milestones", listed.len())];
     for m in &listed {
-        let open = m["open_issues"].as_u64().unwrap_or(0);
-        let closed = m["closed_issues"].as_u64().unwrap_or(0);
+        let progress = match (m["open_issues"].as_u64(), m["closed_issues"].as_u64()) {
+            (Some(open), Some(closed)) => format!("{closed}/{} closed", open + closed),
+            // The forge was not asked its counts, or did not answer them.
+            _ => "not counted".to_owned(),
+        };
         let due = m["due_on"].as_str().map_or_else(
             || "no due date".to_owned(),
             // The date of an RFC 3339 time, cut on a character whatever the forge wrote.
             |d| format!("due {}", d.chars().take(10).collect::<String>()),
         );
         lines.push(format!(
-            "#{} {} · {closed}/{} closed · {due} · {} · {}",
+            "#{} {} · {progress} · {due} · {} · {}",
             m["number"],
             crate::shown::line(m["title"].as_str().unwrap_or_default()),
-            open + closed,
             m["state"].as_str().unwrap_or_default(),
             m["url"].as_str().unwrap_or_default(),
         ));
     }
     if data["cut"] == true {
         lines.push(format!(
-            "GitHub lists more milestones of {path} than these: purlis reads the first {} at most.",
+            "The forge lists more milestones of {path} than these: purlis reads the first {} at \
+             most.",
             listed.len()
         ));
     }
@@ -1996,6 +2011,26 @@ pub fn dispatch_ack(args: &Map<String, Value>) -> Result<Option<u32>, String> {
             .map(Some)
             .ok_or_else(|| "`ack` is an instruction's number".to_owned()),
         Some(_) => Err("`ack` is an instruction's number".to_owned()),
+    }
+}
+
+/// **The wait `dispatch_note` declares, where it declares one** (#9559): `waiting` and `until`,
+/// both or neither.
+pub fn dispatch_waiting(
+    args: &Map<String, Value>,
+) -> Result<Option<crate::silence::Waiting>, String> {
+    let field = |key: &str| match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.as_str())),
+        Some(_) => Err(format!("{DISPATCH_NOTE}'s `{key}` is text")),
+    };
+    match (field("waiting")?, field("until")?) {
+        (Some(on), Some(until)) => crate::silence::Waiting::given(on, until).map(Some),
+        (None, None) => Ok(None),
+        _ => Err(format!(
+            "{DISPATCH_NOTE}'s `waiting` and `until` go together: what this task waits on, and \
+             for how long. Nothing was sent."
+        )),
     }
 }
 

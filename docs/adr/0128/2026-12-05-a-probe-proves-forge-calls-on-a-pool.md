@@ -21,9 +21,13 @@ probe can reach the desktop's route only through that link.
    `git push --dry-run` of the commit the clone its start names is at, to
    `refs/heads/purlis-try-it` on the one repository its route records. The probe pushes to the
    route's own repository and ignores the clone's hooks and remote settings: it pushes from a
-   bare repository of its own that borrows the clone's objects. It exits `0` where both pass,
-   `10` where `gh` fails, and `20` where the push fails (`purlis_session_protocol::probe`, shared
-   by the runner and the desktop). Nothing it prints is
+   bare repository of its own that borrows the clone's objects, and ignores every git config but
+   its own, the global and the system ones included. It exits `0` where both pass, `10` where `gh`
+   fails, `20` where the push fails and `30` where it could not be set up (the clone cannot be read
+   or has no commit, a temporary folder, a bare repository or the borrowed objects), which proves
+   nothing of the forge. Any other exit, and
+   any signal, is read as "did not finish": never a pass, and never a failure of the forge
+   (`purlis_session_protocol::probe`, shared by the runner and the desktop). Nothing it prints is
    kept or read. Its outcome is its program's end (`Pushed::Ended`), which already reaches the
    desktop over the link. It is armed with nothing of a harness: no hooks, no skills, no first
    message, no settings. A shell on the pool wired to the route was rejected: it would wire the
@@ -45,9 +49,12 @@ probe can reach the desktop's route only through that link.
 3. **The probe's route belongs to its own run, and is released when the probe ends.** The runner's
    host ends a Probe's confinement as its program ends, before anyone is told it ended, and the
    doors held with it go: no forge stream can be opened for it afterwards. It ends it once its
-   own state is let go of, as a confinement tells the host what it reached as it ends. A chat's confinement
-   still stays until the chat is closed. On the desktop (pull request 2), the guard of the
-   probe's run is let go of when it ends, when its start is refused and when it is cancelled.
+   own state is let go of, as a confinement tells the host what it reached as it ends. A chat's
+   confinement still stays until the chat is closed. On the desktop, the route is the guard of the
+   probe's run, held while `run_probe` waits, and let go of when the probe ends, when its start is
+   refused and when it is cancelled. It serves the one repository the probe names and no other
+   the project records. A Probe is no chat: it is not in the open-chat listing, it is not work in
+   its project (so it makes no clone busy), and it blocks no forgetting of a profile.
 4. **Session protocol 1.108, and an answer for older hosts.** `ProgramKind::Probe` and
    `StartProgram::probe_clone` are new in 1.108 (`PROBES_FORGE`). A host before cannot read the
    kind, so a desktop sends a Probe only to a host at or past it, and says itself that the
@@ -56,7 +63,8 @@ probe can reach the desktop's route only through that link.
 ## Phasing
 
 Pull request 1 (#8288) is the protocol and the runner. Pull request 2 is the desktop's Try it:
-the guard of the probe's run, the Probe on the pool's first clone with a forge remote, its exit
-read as two lines (gh, push), and what a pool still on a token connection or a host before 1.108
-says. Pull request 3 runs the probe on a real Docker pool against a stand-in forge, and closes
-#8288 and #8734.
+the route of the probe's run, the Probe on the first clone of Try it's workspace that a forge
+serves, its exit read as two lines (gh, push), and what a pool still on a token connection, or a
+host before 1.108, says. Try it's own Cancel stops it; a check that runs out of time says it did
+not finish, and the chat's proof is kept. A Probe is dealt no chat number. Pull request 3 runs
+the probe on a real Docker pool against a stand-in forge, and closes #8288 and #8734.

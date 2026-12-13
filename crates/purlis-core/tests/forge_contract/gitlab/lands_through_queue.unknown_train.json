@@ -1,0 +1,37 @@
+{
+  "source": "GitLab 19.4 REST API docs, projects.md: Get a single project (merge_trains_enabled is Premium and Ultimate, and left out of the answer for a token that cannot read the project's settings); metadata.md: Get the metadata of a GitLab instance (gitlab.com is the Enterprise Edition)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\": 3}",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "metadata"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"version\": \"19.4.0-ee\", \"revision\": \"6d1c0b3a\", \"kas\": {\"enabled\": true}, \"enterprise\": true}",
+        "err": ""
+      }
+    }
+  ]
+}

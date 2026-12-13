@@ -233,7 +233,9 @@ pub trait Repos {
     /// Strict.
     fn reachable(&self, caller: &Caller, owner: &Owner) -> Result<Vec<RepoRecord>, ForgeError>;
 
-    /// The top-level file names of `repo` at `git_ref`, or its default branch. Strict.
+    /// The top-level file names of `repo` at `git_ref`, or its default branch, in byte order of
+    /// their names, whichever order the forge lists them in: GitHub's tree is sorted, GitLab's
+    /// lists folders first. Strict.
     fn top_level(
         &self,
         caller: &Caller,
@@ -479,6 +481,11 @@ pub struct About {
     /// Whether the account may push to the repo: GitHub's `permissions.push`, a GitLab access
     /// level of Developer or above. `None` where the answer does not say.
     pub can_push: Option<bool>,
+    /// Whether the account may triage the repo's issues (labels, assignees, milestones, close
+    /// and reopen): GitHub's `permissions.triage`, a GitLab access level of Reporter or above.
+    /// `None` where the answer does not say. The item cache keeps it beside the repo's items,
+    /// so the Work view hides what the person may not do (#738).
+    pub can_triage: Option<bool>,
     /// Whether opening one of the repo's uploads needs a sign-in that can read the repo:
     /// GitLab's `enforce_auth_checks_on_uploads`. `None` where the forge does not say, and
     /// always on GitHub, which keeps no uploads of a repo's own (#2026).
@@ -593,6 +600,25 @@ pub trait WorkItems {
         new: &NewWorkItem,
     ) -> Result<crate::work::WorkItem, ForgeError>;
 
+    /// Change issue `number` of the repo at `path` (GitLab's `iid`), as `caller`: each field
+    /// `change` names, and nothing else (W11, #738). The answer is the issue as the forge's
+    /// write answers it, mapped as [`WorkItems::create`] maps its answer, with its body and
+    /// assignees: its own fields, no relation or board. A milestone is named by the number
+    /// [`WorkItems::milestone_progress`] lists it by. Strict. On GitHub a change that takes
+    /// every label off is two calls, so its label clear can fail alone, after the rest of the
+    /// change was made.
+    ///
+    /// It is a forge write through the route, with the caller's identity: the transport's
+    /// record of it (`netlog`, `forge/http.rs`) is where the forge-write log (W9, ruling P3)
+    /// will keep it, as it will every other write here.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError>;
+
     /// The issues of the repo at `path` that match `words`, open and closed alike, at most
     /// `limit` of them, in the forge's own order: what may already cover an issue about to be
     /// filed (`purlis report`, #806). Never a pull or merge request. Each is mapped as
@@ -617,24 +643,88 @@ pub trait WorkItems {
 
     /// The milestones of the repo at `path`, as `caller`, each with how many of its issues are
     /// open and closed: the open ones, or with `all` the closed ones too, in the forge's own
-    /// order, at most [`MILESTONE_PAGES`] pages of them. A page's `purlis.forge_milestones`
-    /// (#6233). Strict. A forge purlis does not read them from yet answers that it cannot.
+    /// order, at most [`MILESTONE_PAGES`] pages of them, in at most
+    /// [`milestone_calls`]`(kind)` calls. A page's `purlis.forge_milestones` (#6233). Strict
+    /// about the list; a milestone whose counts the forge did not answer (GitLab: a closed
+    /// one, one past [`MILESTONE_COUNTS`], or one whose own count failed) has none.
     fn milestone_progress(
+        &self,
+        caller: &Caller,
+        path: &str,
+        all: bool,
+    ) -> Result<Milestones, ForgeError>;
+
+    /// **The items of the repo at `path` that the item cache takes** (FW-7, #735), as
+    /// `caller`, at most [`LIST_PAGES`] pages of them, each in the cache's shape: its issues,
+    /// never a pull or merge request. [`Since::First`] is the first fill, bounded by ruling P5:
+    /// every open item, and the closed ones changed in the last [`FIRST_FILL_DAYS`] days.
+    /// [`Since::Cursor`] is a later poll: what changed since an earlier page's cursor. An item
+    /// may come again in a later page; the cache keeps the newer. A forge purlis does not list
+    /// them on says so. Strict.
+    fn list(
         &self,
         _caller: &Caller,
         path: &str,
-        _all: bool,
-    ) -> Result<Milestones, ForgeError> {
-        // GitLab's milestones are read by #6476; until then it answers this.
+        _since: Since<'_>,
+    ) -> Result<ItemPage, ForgeError> {
         Err(ForgeError::new(format!(
-            "purlis does not read the milestones of {path} on this forge yet"
+            "purlis does not list the items of {path} on this forge yet"
         )))
     }
+}
+
+/// The most pages of a repo's items [`WorkItems::list`] reads in one call, a hundred to a page:
+/// a poll asks a few requests, and a first fill that needs more says so and goes on at its
+/// next poll (ruling P5, 2026-12-09).
+pub const LIST_PAGES: usize = 5;
+
+/// How far back a first fill reads closed items, in days (ruling P5, 2026-12-09).
+pub const FIRST_FILL_DAYS: i64 = 90;
+
+/// Where a [`WorkItems::list`] starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since<'a> {
+    /// The first fill: every open item, and the closed ones changed in the [`FIRST_FILL_DAYS`]
+    /// days before `now`.
+    First { now: jiff::Timestamp },
+    /// A later poll, or the rest of a first fill: from an earlier [`ItemPage`]'s cursor.
+    Cursor(&'a str),
+}
+
+/// What one [`WorkItems::list`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemPage {
+    pub items: Vec<crate::work::cache::Cached>,
+    /// Where the next call starts ([`Since::Cursor`]): the forge's own, which the cache keeps
+    /// beside the items. Only the backend that wrote it reads it.
+    pub cursor: String,
+    /// Whether the forge holds more than these pages had room for: the next call, from
+    /// `cursor`, reads on at once rather than at the next poll.
+    pub more: bool,
+    /// How many rows the forge answered that are no item purlis can key, and were left out
+    /// rather than failing the whole listing.
+    pub skipped: usize,
 }
 
 /// The most pages of milestones [`WorkItems::milestone_progress`] reads: a page that asks
 /// once a minute asks a few requests at most, never a thousand (#6233).
 pub const MILESTONE_PAGES: usize = 3;
+
+/// The most milestones of a repo whose issues [`WorkItems::milestone_progress`] counts where the
+/// forge's list carries no counts (GitLab, one `issues_statistics` call each): the first active
+/// ones in the forge's order. A closed milestone, or one past these, is listed with no counts
+/// (#9553's review).
+pub const MILESTONE_COUNTS: usize = 20;
+
+/// **The most calls one [`WorkItems::milestone_progress`] makes on a forge of `kind`**: what a
+/// caller that paces its reads counts for it. GitHub's list carries the counts; GitLab's asks
+/// each counted milestone once more.
+pub const fn milestone_calls(kind: Kind) -> usize {
+    match kind {
+        Kind::GitHub => MILESTONE_PAGES,
+        Kind::GitLab => MILESTONE_PAGES + MILESTONE_COUNTS,
+    }
+}
 
 /// A repo's milestones, as many as [`MILESTONE_PAGES`] pages hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -656,8 +746,10 @@ pub struct MilestoneProgress {
     pub due_on: Option<String>,
     /// `open` or `closed`.
     pub state: String,
-    pub open_issues: u64,
-    pub closed_issues: u64,
+    /// How many of its issues are open, and closed: both `None` where the forge was not asked
+    /// or did not answer ([`WorkItems::milestone_progress`]).
+    pub open_issues: Option<u64>,
+    pub closed_issues: Option<u64>,
     /// Its page.
     pub url: String,
     /// When it last changed, as the forge wrote it (RFC 3339).
@@ -672,6 +764,22 @@ pub struct NewWorkItem {
     /// The workspace whose FI6 layer-2 label the issue carries, when that label is on for the
     /// repo, spelled by [`workspace_label`].
     pub workspace_label: Option<String>,
+}
+
+/// A change to an issue, in the neutral model ([`WorkItems::update`]): each field that is
+/// `Some` is set, and a `None` one is left as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemChange {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    /// Open or close it.
+    pub state: Option<crate::work::State>,
+    /// Every label it carries afterwards, as the tracker spells them; an empty list takes
+    /// every label off.
+    pub labels: Option<Vec<String>>,
+    /// The milestone it is in afterwards, by the number [`MilestoneProgress::number`] gives
+    /// it; `Some(None)` takes it out of its milestone.
+    pub milestone: Option<Option<u64>>,
 }
 
 /// **A branch's last CI word and the commit it is about** ([`Requests::ci_at`], #8855).
@@ -807,14 +915,21 @@ pub trait Requests {
 
     /// **Whether a ruleset protects `branch`** of the repo at `path` (R-146, Q127): GitHub's
     /// rules for the branch, which its rulesets give it, and GitLab's protected branch of that
-    /// name, its way of protecting one. A merge ask reads it as the window, with the app's own
-    /// login ([`crate::mergehold::read`]). Strict.
+    /// name, its way of protecting one. Project readiness reads it
+    /// ([`crate::forge::readiness`]); a merge ask reads the lock instead ([`Requests::lock_facts`]).
+    /// Strict.
     fn ruleset_protects(
         &self,
         caller: &Caller,
         path: &str,
         branch: &str,
     ) -> Result<bool, ForgeError>;
+
+    /// **The lock facts of the repo at `path`** (G6b, #7207), as [`Forge::lock_facts_for`] reads
+    /// them, with `publishing` as the branches that publish. A merge ask reads it as the window
+    /// and shows what [`super::lock::covers_branch`] says of its base, so the ask and the lock
+    /// row read one answer ([`crate::mergehold::read`]). A read that fails is in the facts.
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts;
 
     /// The description `pr` holds, whole: GitHub's `body`, GitLab's `description`. A request
     /// with none is the empty string (ADR 0060: `charter change push` splices its block in).
@@ -1275,6 +1390,50 @@ impl Forge {
         }
     }
 
+    /// **The lock facts of `repo`** (`owner/name`; G6a, #7207): what this forge recorded about
+    /// its rulesets and protection, as the sign-in `caller` resolves to reads them, for
+    /// [`super::lock::read`]. `publishing` names the branches that publish. A read that fails is
+    /// in [`super::lock::Facts::read`], so it reads as cannot read, never as locked. On GitLab
+    /// the rules are its protected branches and tags (G11, #7214).
+    pub fn lock_facts_for(
+        &self,
+        transports: Arc<dyn Transports>,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        let asker = Asker {
+            forge: self.clone(),
+            transports: Arc::new(Kept::over(transports, PROBE_KEPT_FOR)),
+        };
+        match self.kind {
+            Kind::GitHub => super::github::lock::facts(&asker, caller, repo, publishing),
+            Kind::GitLab => super::gitlab::lock::facts(&asker, caller, repo, publishing),
+        }
+    }
+
+    /// As [`Forge::lock_facts_for`], over the transports this process has, as
+    /// [`Forge::backend`]'s: the window's lock row (G12a, #7208) reads with these.
+    pub fn lock_facts(
+        &self,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        self.lock_facts_for(self.process_transports(), caller, repo, publishing)
+    }
+
+    /// As [`Forge::lock_facts_for`], every request sent through `transport`.
+    pub fn lock_facts_over(
+        &self,
+        transport: Arc<dyn Transport>,
+        caller: &Caller,
+        repo: &str,
+        publishing: &[String],
+    ) -> super::lock::Facts {
+        self.lock_facts_for(Arc::new(Fixed(transport)), caller, repo, publishing)
+    }
+
     /// Refuse unless this forge can be asked as someone: its CLI installed and logged in.
     pub fn check_auth(&self) -> Result<(), ForgeError> {
         Cli::default().check_auth(self)
@@ -1510,6 +1669,35 @@ pub(super) fn malformed(
     ))
 }
 
+/// Why a write nobody at the keyboard asked for is refused on a public repo (#741, X39): the
+/// seam's words, which the caller is told and the forge-write log keeps.
+pub const AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO: &str = "purlis does not write to a public repo on its own: nobody at the keyboard asked for this, and everyone can read what it would post";
+
+/// **The one check of an automatic write to a public repo** (#741, X39): `call`, asked of
+/// `forge` by a [`Surface::Trigger`] (nobody at the keyboard), is refused when the repo is
+/// [`Visibility::Public`], and listed in the forge-write log as refused. `visibility` is asked
+/// only of a trigger's write, so no other caller pays for the read. A backend's comment asks it,
+/// and so does a start of work a trigger asked for ([`crate::work::start`]), before anything of
+/// the start is made.
+pub(crate) fn no_automatic_write_on_a_public_repo(
+    caller: &Caller,
+    forge: &Forge,
+    call: &Call,
+    visibility: impl FnOnce() -> Result<Visibility, ForgeError>,
+) -> Result<(), ForgeError> {
+    if caller.surface() != Surface::Trigger {
+        return Ok(());
+    }
+    if visibility()? == Visibility::Public {
+        super::writelog::refused(caller, forge, call, AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO);
+        return Err(ForgeError::of(
+            super::Failure::Forbidden,
+            AN_AUTOMATIC_WRITE_ON_A_PUBLIC_REPO.to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// A forge and the transports its requests take: what both backends are built on.
 pub(super) struct Asker {
     pub(super) forge: Forge,
@@ -1523,12 +1711,27 @@ impl Asker {
 
     /// Send `call` for `caller`, through the transport resolved for it. A caller refused any
     /// credential has no answer, in the resolver's words.
+    ///
+    /// Every write is listed in the forge-write log here, whichever transport carried it, with
+    /// what came of it ([`super::writelog`], #741); a read is not.
     pub(super) fn send(&self, caller: &Caller, call: &Call) -> Result<Reply, NoAnswer> {
-        let transport = self
-            .transports
-            .for_caller(caller)
-            .map_err(|refused| NoAnswer::Refused(refused.to_string()))?;
-        transport.send(&self.forge, call)
+        let answer = match self.transports.for_caller(caller) {
+            Ok(transport) => transport.send(&self.forge, call),
+            Err(refused) => Err(NoAnswer::Refused(refused.to_string())),
+        };
+        super::writelog::sent(caller, &self.forge, call, &answer);
+        answer
+    }
+
+    /// **The one check of an automatic write to a public repo** (#741, X39), on this forge:
+    /// [`no_automatic_write_on_a_public_repo`].
+    pub(super) fn no_automatic_write_on_a_public_repo(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        visibility: impl FnOnce() -> Result<Visibility, ForgeError>,
+    ) -> Result<(), ForgeError> {
+        no_automatic_write_on_a_public_repo(caller, &self.forge, call, visibility)
     }
 
     /// Send `call` and hand back the forge's reply as it came, its status and headers with it,
@@ -1559,8 +1762,8 @@ impl Asker {
         let kind = self.kind();
         let answer = self.sent(caller, call, doing)?;
         if !answer.ok() {
-            return Err(ForgeError::of(
-                answer.failure(),
+            return Err(ForgeError::answered(
+                &answer,
                 format!("{doing} failed: {}", answer.said(kind)),
             ));
         }
@@ -1637,8 +1840,8 @@ impl Asker {
             if missing(&answer) {
                 return Ok(None);
             }
-            return Err(ForgeError::of(
-                answer.failure(),
+            return Err(ForgeError::answered(
+                &answer,
                 format!(
                     "{what_failed} failed ({path}): {}",
                     answer.said(self.kind())

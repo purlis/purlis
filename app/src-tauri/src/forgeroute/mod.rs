@@ -80,6 +80,7 @@ use purlis_core::secrets::keyring::Secret;
 pub mod forwarded;
 pub mod objects;
 pub mod pairings;
+pub mod probe;
 pub mod prod;
 
 #[cfg(test)]
@@ -198,6 +199,11 @@ pub trait Recorded: Send + Sync {
     /// leaves a repo in. None by default: nothing is served, so nothing holds a restart
     /// ([`ForgeRoutes::guard_again`]).
     fn serving(&self, _project: &Path) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    /// `(host, path, clone)` of each repo [`Self::serving`] names, with the clone of `project` it
+    /// is confirmed for: where a Probe pushes from (#8288). None by default.
+    fn serving_clones(&self, _project: &Path) -> Vec<(String, String, PathBuf)> {
         Vec::new()
     }
     /// `host` is [`forge_host`]'s.
@@ -388,6 +394,12 @@ pub trait Notices: Send + Sync {
     /// A credential for `host` was given to chat `session` of `project`: a Notice told for that
     /// host no longer stands.
     fn sign_in_ok(&self, project: &Path, session: u32, host: &str);
+
+    /// **The route was given to chat `session` of `project`** for `repos`, each `(host, path)`
+    /// (G12b, #7208): the app reads each repo's lock and warns of one with a gap the person has
+    /// not accepted ([`crate::lockwarning`]). Told once the chat is open, never before; the chat
+    /// goes on whatever the lock reads. Nothing by default.
+    fn route_given(&self, _project: &Path, _session: u32, _repos: &[(String, String)]) {}
 }
 
 pub struct NoNotices;
@@ -416,6 +428,20 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
     fn forget(&self, _session: u32) {}
+    /// **What waits, in project `project`, of the merge of request `number` of `repo` on the
+    /// forge at `host` and `port`** (#9444): a merge ask, or the request in a merge queue
+    /// (#9491). Asked before the route carries a chat's retarget of it. Nothing where the
+    /// project holds no merges.
+    fn merge_waits(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _number: u64,
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
+        None
+    }
     /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
     /// whether the person's Accept reached it, from the records its hook's answer is made from,
     /// with `chain` its chain floor as the route is made. Where the app holds no such record,
@@ -816,6 +842,15 @@ pub struct ForgeRoutes {
     freeing: Mutex<()>,
 }
 
+/// **Where a Probe pushes from, and to** ([`ForgeRoutes::probe_target`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeTarget {
+    /// The clone, a folder below the workspace, relative to it.
+    pub clone: String,
+    /// The repository its route is made for, `(host, path)`.
+    pub repo: (String, String),
+}
+
 /// How a start ended: it made a route (or had nothing to proxy), or the run was another owner's.
 enum Started {
     Route(Option<RouteParams>),
@@ -882,6 +917,20 @@ impl ForgeRoutes {
         peer: Option<RunnerPeer>,
         chain: Option<&str>,
     ) -> io::Result<Started> {
+        self.start_scoped(chat, run, project, peer, chain, None)
+    }
+
+    /// [`Self::start_for`], with the route made for `only`, one repository as `(host, path)`,
+    /// where a Probe names one (#8288).
+    fn start_scoped(
+        &self,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        peer: Option<RunnerPeer>,
+        chain: Option<&str>,
+        only: Option<&(String, String)>,
+    ) -> io::Result<Started> {
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
@@ -895,7 +944,14 @@ impl ForgeRoutes {
         // start lock: it asks the forge about every repo (seconds each), and chats put back after
         // a relaunch must not wait for one another's reads (#8406). It reads only the record and
         // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
-        let repos = self.unpinned(project, pin.as_ref());
+        let mut repos = self.unpinned(project, pin.as_ref());
+        // **A Probe's route serves the one repository it proves** (#8288): no other the project
+        // records is reached through it.
+        if let Some((host, path)) = only {
+            repos.retain(|repo| {
+                repo.host().eq_ignore_ascii_case(host) && repo.path().eq_ignore_ascii_case(path)
+            });
+        }
         // One check-to-insert at a time: the check below and the insert at the end are atomic
         // against another start, so two peers asking for one run cannot both pass the check.
         // Two starts of one run each read first, so the one that takes the lock last wins with
@@ -965,6 +1021,7 @@ impl ForgeRoutes {
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             let listed_project = project.clone();
+            let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
             // A branch is this chat's to move only from the tip it last put there, read from the
             // app's record at each update: a push of another chat through the route moves it, so
@@ -996,6 +1053,14 @@ impl ForgeRoutes {
                         .map(str::to_owned)
                         .collect()
                 }))
+                // The CI storage host the project names for a GitLab instance
+                // (`[gitlab_ci_storage]`, G9b-I), read as `[policy]` is at each redirect, so one
+                // the project drops is not followed again in a running chat.
+                .with_gitlab_ci_storage(Arc::new(move |host, port| {
+                    let named =
+                        purlis_core::enforcement::gitlab_ci_storage_in_force(&storage_project);
+                    purlis_core::enforcement::ci_storage_for(&named, host, port)
+                }))
                 .with_created(Box::new(move |created| {
                     recorded.record_created(&project, &chat, created);
                 }))
@@ -1019,6 +1084,15 @@ impl ForgeRoutes {
                 owner_of: Box::new(move |host, repo_id, branch| {
                     owners.branch_owner(host, repo_id, branch)
                 }),
+            }));
+        }
+        // A request a merge ask waits on is not retargeted from a chat (#9444): the press merges
+        // into the base the ask was raised at, and no forge's merge call can be held to one.
+        {
+            let held = self.seams.held.clone();
+            let project = project.to_owned();
+            proxy = proxy.with_waiting_merges(Arc::new(move |host, port, repo, number| {
+                held.merge_waits(&project, host, port, repo, number)
             }));
         }
         // Held acts (ADR 0128 D8) are asked by the proxy itself, through the project's own
@@ -1336,11 +1410,14 @@ impl ForgeRoutes {
             self.forget_told(&ended);
         }
         if let Some(mut live) = gone {
+            // The listener goes first, so no new request reaches the proxy once the chat is
+            // retired; one already in flight is refused after it, and adds nothing to the
+            // forge-write log's count (#9411).
+            drop(live.bound.take());
             live.proxy.retire(&ChatId::new(run));
             if let Some(gate) = &self.seams.gate {
                 gate.leave(run);
             }
-            drop(live.bound.take());
             let _ = std::fs::remove_dir_all(&live.dir);
         }
     }
@@ -1501,7 +1578,7 @@ impl ForgeRoutes {
     /// starting again replaces its own route). Its route stops with [`Self::stop`] or
     /// [`Self::stop_peer`].
     pub fn for_runner(&self, peer: &RunnerPeer, chat: &str, run: &str) -> RunnerForward {
-        self.for_runner_of(peer, chat, run, ProjectOf::ThePairing)
+        self.for_runner_of(peer, chat, run, ProjectOf::Pairing)
     }
 
     /// [`Self::for_runner`], the project taken as `of` says.
@@ -1517,13 +1594,14 @@ impl ForgeRoutes {
             Err(NotServed::Refused) => return RunnerForward::Refused,
             Err(NotServed::Pinned) => return RunnerForward::Pinned,
         };
-        match self.start_for(
+        match self.start_scoped(
             chat,
             run,
             &project,
             Some(peer.clone()),
             // A runner's chat carries no record of its chain here, so its merges are held.
             Some(&purlis_core::enforcement::Resolved::strict().spelled()),
+            of.only(),
         ) {
             Ok(Started::Route(Some(params))) => RunnerForward::Desktop(params),
             Ok(Started::Taken) => RunnerForward::Refused,
@@ -1548,12 +1626,12 @@ impl ForgeRoutes {
             return Err(NotServed::Refused);
         }
         let project = match of {
-            ProjectOf::ThePairing => self
+            ProjectOf::Pairing => self
                 .seams
                 .runner_link
                 .project_of(peer, chat, run)
                 .ok_or(NotServed::Refused)?,
-            ProjectOf::TheStart(project) => project.to_path_buf(),
+            ProjectOf::Start(project) | ProjectOf::Probe(project, _) => project.to_path_buf(),
         };
         let pin = (self.seams.pin)(&project);
         if !self.seams.recorded.repos(&project).is_empty()
@@ -1579,7 +1657,7 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
-        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::ThePairing)
+        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::Pairing)
     }
 
     /// **A chat this desktop starts on a pool's own runner** (#8734, C; ADR 0128 D9 as amended
@@ -1595,7 +1673,46 @@ impl ForgeRoutes {
         project: &Path,
         sandbox: RunnerSandbox,
     ) -> Result<Option<RouteGuard<'_>>, String> {
-        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+        self.guard_runner_of(peer, chat, run, sandbox, ProjectOf::Start(project))
+    }
+
+    /// **A Probe on a pool's own runner** (#8288, PR 2): the route of the project this desktop
+    /// started it for, made for the one repository `repo` (`host`, `path`) it pushes to, and held
+    /// as a chat's is: dropped, it ends the route, so a Probe's route goes when the Probe ends,
+    /// when its start is refused and when it is cancelled. `None` where the project records no
+    /// such repository, or the runner takes the token connections: it would prove nothing of the
+    /// desktop's sign-in. The probe is always run in the sandbox.
+    pub fn guard_probe_pool_runner(
+        &self,
+        peer: &RunnerPeer,
+        chat: &str,
+        run: &str,
+        project: &Path,
+        repo: &(String, String),
+    ) -> Result<Option<RouteGuard<'_>>, String> {
+        self.guard_runner_of(
+            peer,
+            chat,
+            run,
+            RunnerSandbox::On,
+            ProjectOf::Probe(project, repo),
+        )
+    }
+
+    /// **The clone a Probe pushes from, and the repository it proves** (#8288, PR 2): the first,
+    /// by path, of the project's served repos' clones that stands strictly inside `workspace`.
+    /// Its path is relative to `workspace`, as a Probe's start names it.
+    pub fn probe_target(&self, project: &Path, workspace: &Path) -> Option<ProbeTarget> {
+        let mut clones = self.seams.recorded.serving_clones(project);
+        clones.sort_by(|a, b| a.2.cmp(&b.2));
+        clones.into_iter().find_map(|(host, path, clone)| {
+            let relative = clone.strip_prefix(workspace).ok()?;
+            let named = relative.to_str().filter(|named| !named.is_empty())?;
+            Some(ProbeTarget {
+                clone: named.to_owned(),
+                repo: (host, path),
+            })
+        })
     }
 
     fn guard_runner_of(
@@ -1640,7 +1757,7 @@ impl ForgeRoutes {
         run: &str,
         sandbox: RunnerSandbox,
     ) -> Option<RouteGuard<'_>> {
-        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::ThePairing)
+        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::Pairing)
     }
 
     /// **A chat on a pool's own runner put back from the session host** (#8734, C):
@@ -1653,7 +1770,7 @@ impl ForgeRoutes {
         project: &Path,
         sandbox: RunnerSandbox,
     ) -> Option<RouteGuard<'_>> {
-        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::TheStart(project))
+        self.guard_runner_reattached_of(peer, chat, run, sandbox, ProjectOf::Start(project))
     }
 
     fn guard_runner_reattached_of(
@@ -1897,6 +2014,20 @@ impl RouteGuard<'_> {
         // Its program ended before this commit: the route goes now, not at the app's exit.
         if ended {
             self.routes.stop(&self.run);
+            return;
+        }
+        // **The route is given to the chat's run** (G12b): its repos' locks are looked at, and an
+        // open one warned of, off this start.
+        let project = self
+            .routes
+            .live()
+            .get(&self.run)
+            .map(|live| live.project.clone());
+        if let (Some(project), Some(params)) = (project, self.params.as_ref()) {
+            self.routes
+                .seams
+                .notices
+                .route_given(&project, session, &params.repos);
         }
     }
 }
@@ -2050,6 +2181,16 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::QuickAction => "the text holds a quick action",
         Refusal::LabelById => "labels were named by id",
         Refusal::MilestoneNotCarried => "the milestone is not one of the same repo's",
+        Refusal::RetargetWhileAsked => {
+            "a merge ask waits on the request, so its base is not changed from a chat"
+        }
+        Refusal::RetargetWhileQueued => {
+            "the request is in a merge queue, so its base is not changed from a chat"
+        }
+        Refusal::RetargetWhileQueueUnread => {
+            "the request was last seen in a merge queue and the forge does not say whether it is \
+             still there, so its base is not changed from a chat"
+        }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
         }
@@ -2114,6 +2255,15 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::WorkflowDispatch(_) => {
             "a workflow runs from a chat only on a branch the chat owns, never the default, a protected one, a fork's, a tag or a commit"
+        }
+        Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::Unread) => {
+            "GitLab did not say which branch of the chat's project the job or pipeline ran on"
+        }
+        Refusal::CiRetry(purlis_core::forge::proxy::RetryRef::NotTheOwnedCommit) => {
+            "a job or pipeline is retried from a chat only at the commit the chat owns on its branch, never an earlier one"
+        }
+        Refusal::CiRetry(_) => {
+            "a job or pipeline is retried from a chat only on a branch the chat owns, never the default, a protected one, a tag or a merge request's ref"
         }
     }
 }
@@ -2580,6 +2730,25 @@ pub fn guard_pool_runner(
     })
 }
 
+/// A Probe on a pool's own runner (`forgeprobe.rs`, #8288): its route, made for the one repository
+/// it pushes to ([`ForgeRoutes::guard_probe_pool_runner`]).
+pub fn guard_probe_pool_runner(
+    peer: &RunnerPeer,
+    chat: &str,
+    run: &str,
+    project: &Path,
+    repo: &(String, String),
+) -> Result<Option<RouteGuard<'static>>, String> {
+    routes().map_or(Ok(None), |routes| {
+        routes.guard_probe_pool_runner(peer, chat, run, project, repo)
+    })
+}
+
+/// The clone a Probe pushes from, and the repository it proves ([`ForgeRoutes::probe_target`]).
+pub fn probe_target(project: &Path, workspace: &Path) -> Option<ProbeTarget> {
+    routes()?.probe_target(project, workspace)
+}
+
 /// A chat on its pool's own runner put back from the session host (`chats.rs`, #8734, C)
 /// ([`ForgeRoutes::guard_pool_runner_reattached`]).
 pub fn guard_pool_runner_reattached(
@@ -2597,8 +2766,21 @@ pub fn guard_pool_runner_reattached(
 /// one this desktop started it for, and never a word of the runner's.
 #[derive(Debug, Clone, Copy)]
 enum ProjectOf<'a> {
-    ThePairing,
-    TheStart(&'a Path),
+    Pairing,
+    Start(&'a Path),
+    /// A Probe's (#8288): the project this desktop started it for, and the one repository its
+    /// route serves, as `(host, path)`.
+    Probe(&'a Path, &'a (String, String)),
+}
+
+impl ProjectOf<'_> {
+    /// The one repository a route is made for, where it is made for one.
+    fn only(&self) -> Option<&(String, String)> {
+        match self {
+            ProjectOf::Probe(_, repo) => Some(repo),
+            ProjectOf::Pairing | ProjectOf::Start(_) => None,
+        }
+    }
 }
 
 /// Why a runner's run is given no project ([`ForgeRoutes::runner_project`]).

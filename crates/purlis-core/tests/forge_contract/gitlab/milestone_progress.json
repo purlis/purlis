@@ -1,4 +1,53 @@
 {
-  "source": "none: purlis does not read a GitLab project's milestones yet (#6476), so the case asks nothing",
-  "exchanges": []
+  "source": "hand-written from the documented shape, GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api): milestones.md List project milestones (state=active) and issues_statistics.md Get project issues statistics (milestone); not recorded from gitlab.com (#8842)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 4012, \"iid\": 4, \"project_id\": 3, \"title\": \"M4\", \"description\": null, \"due_date\": \"2026-12-01\", \"start_date\": null, \"state\": \"active\", \"updated_at\": \"2026-11-10T09:00:00.000Z\", \"created_at\": \"2026-10-01T09:00:00.000Z\", \"expired\": false, \"web_url\": \"https://gitlab.com/acme/api/-/milestones/4\"}, {\"id\": 4013, \"iid\": 5, \"project_id\": 3, \"title\": \"M5\", \"description\": \"The next one.\", \"due_date\": null, \"start_date\": null, \"state\": \"active\", \"updated_at\": \"2026-11-11T10:00:00.000Z\", \"created_at\": \"2026-10-02T09:00:00.000Z\", \"expired\": false, \"web_url\": \"https://gitlab.com/acme/api/-/milestones/5\"}]",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/issues_statistics?milestone=M4"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"statistics\": {\"counts\": {\"all\": 12, \"closed\": 9, \"opened\": 3}}}",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/issues_statistics?milestone=M5"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"statistics\": {\"counts\": {\"all\": 1, \"closed\": 0, \"opened\": 1}}}",
+        "err": ""
+      }
+    }
+  ]
 }

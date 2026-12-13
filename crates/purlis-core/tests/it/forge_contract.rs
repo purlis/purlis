@@ -38,18 +38,23 @@ use purlis_core::forge::pr::{
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
-    Caller, Capability, Forge, ForgeBackend, ForgeRef, Fork, ForkPlace, Kind, MadeRepo, NewRepo,
-    Owner, OwnerKind, Reach, RepoOwner, Support,
+    Caller, Capability, Failure, Forge, ForgeBackend, ForgeError, ForgeRef, Fork, ForkPlace, Kind,
+    MadeRepo, NewRepo, Owner, OwnerKind, Reach, RepoOwner, Support,
 };
 use purlis_core::work;
 use serde_json::{Value, json};
 
+#[path = "../forge_contract/list.rs"]
+mod list;
 #[path = "../forge_contract/live.rs"]
 mod live;
+mod lock;
 #[path = "../forge_contract/native.rs"]
 mod native;
 #[path = "../forge_contract/scene.rs"]
 mod scene;
+#[path = "../forge_contract/update.rs"]
+mod update;
 
 use scene::{MERGE, SAVE, SHA, Scene};
 
@@ -57,7 +62,7 @@ use scene::{MERGE, SAVE, SHA, Scene};
 const GITLAB_PAGE: (&str, u64) = ("gitlab-org/cli", 4586);
 
 /// Every case, by the seam method it covers. The parity test compares this with the traits.
-pub(crate) const CASES: [&str; 43] = [
+pub(crate) const CASES: &[&str] = &[
     "owned",
     "about",
     "reachable",
@@ -69,6 +74,7 @@ pub(crate) const CASES: [&str; 43] = [
     "head",
     "landing_at",
     "ruleset_protects",
+    "lock_facts",
     "reviews",
     "changes",
     "commits_between",
@@ -86,9 +92,11 @@ pub(crate) const CASES: [&str; 43] = [
     "support",
     "create",
     "read",
+    "update",
     "search",
     "add_comment",
     "milestone_progress",
+    "list",
     "owners_to_create_under",
     "create_repo",
     "delete_created_repo",
@@ -104,10 +112,11 @@ pub(crate) const CASES: [&str; 43] = [
 ];
 
 /// The cases the live run does not run on a forge, each with why and the ticket that will run
-/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is six.
+/// it (ADR 0070 §7, as amended: per forge, a reason and a ticket per row). On GitHub it is eight,
+/// on GitLab nine.
 /// A case part a forge's paid tier alone holds is in [`UNVERIFIED_TIER`] and never counts as
 /// tested.
-const NOT_LIVE: [(&str, Kind, &str); 20] = [
+const NOT_LIVE: &[(&str, Kind, &str)] = &[
     (
         "read",
         Kind::GitHub,
@@ -145,29 +154,10 @@ const NOT_LIVE: [(&str, Kind, &str); 20] = [
          against the fake (#8845)",
     ),
     (
-        "open_draft",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "request_auto_merge",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "merge_when_ready",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "merge_at",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
         "enqueue_at",
         Kind::GitLab,
-        "a merge train is Premium, and the per-run scene needs the GitLab fixture (#8842)",
+        "a merge train is Premium, and the GitLab group holds no `queue` to make a per-run \
+         request in (#8842)",
     ),
     (
         "annotations",
@@ -199,16 +189,6 @@ const NOT_LIVE: [(&str, Kind, &str); 20] = [
          against the fake (#8845)",
     ),
     (
-        "keep_images",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
-        "comment",
-        Kind::GitLab,
-        "the GitLab fixture, and so its per-run scene, is not provisioned yet (#8842)",
-    ),
-    (
         "make_fork",
         Kind::GitLab,
         "it makes a fork on the fixture account each run, which a token that cannot delete it \
@@ -220,11 +200,29 @@ const NOT_LIVE: [(&str, Kind, &str); 20] = [
         "each run would leave one more draft from a fork the account does not have; it runs \
          against the fake (#8845)",
     ),
+    (
+        "update",
+        Kind::GitHub,
+        "it changes a fixture issue's title, body, state, labels and milestone, which needs an \
+         issue and a milestone made per run and put back after it (#8841)",
+    ),
+    (
+        "lock_facts",
+        Kind::GitHub,
+        "its rulesets are hand-written from GitHub's documented shape, and the fixture has no \
+         ruleset set up for the lock to read (#8842)",
+    ),
+    (
+        "lock_facts",
+        Kind::GitLab,
+        "its recording is hand-written from GitLab's documented shape, and the GitLab fixture \
+         that would check it is not provisioned yet (#8842)",
+    ),
 ];
 
 /// The parts of a case that only a forge's paid tier can run, each with why and the ticket. They
 /// are never counted as tested (spec §7, "GitLab, free tier only").
-const UNVERIFIED_TIER: [(&str, Kind, &str); 2] = [
+const UNVERIFIED_TIER: &[(&str, Kind, &str)] = &[
     (
         "enqueue_at",
         Kind::GitLab,
@@ -469,8 +467,14 @@ mod cases {
                 push_protection: PushProtection::Unknown,
                 // GitHub's `permissions.push`; GitLab's Developer access.
                 can_push: Some(true),
-                // Neither recording names GitLab's setting, and GitHub has none.
-                uploads_need_sign_in: None,
+                // GitHub's `permissions.triage`; GitLab's Reporter access and above.
+                can_triage: Some(true),
+                // GitLab's `enforce_auth_checks_on_uploads`, which gitlab.com turns on for a new
+                // project and names to a Developer (the live run of 2026-12-08); GitHub has none.
+                uploads_need_sign_in: match kind {
+                    "github" => None,
+                    _ => Some(true),
+                },
             })
         );
         spent(&over);
@@ -542,10 +546,15 @@ mod cases {
         assert_eq!(opened.number, scene.opened.unwrap_or(opened.number));
         if let How::Live = how {
             assert_eq!(opened.url, scene.request_url(opened.number));
-            let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), opened.number))
+            let read = (over.peek)(&scene.request_api(opened.number))
                 .expect("the harness reads the request");
+            // Both forges name it `draft`.
             assert_eq!(read["draft"], Value::Bool(true), "{read}");
-            assert_eq!(read["base"]["ref"].as_str(), Some(scene.base.as_str()));
+            assert_eq!(
+                scene.request_base(&read),
+                Some(scene.base.clone()),
+                "{read}"
+            );
         }
         spent(&over);
     }
@@ -633,6 +642,27 @@ mod cases {
         assert_eq!(
             over.backend
                 .ruleset_protects(&over.caller, &scene.path("api"), "main"),
+            Ok(true)
+        );
+        spent(&over);
+    }
+
+    /// The lock facts of the scene's repo (G6b, #7207): read whole, and the default branch is
+    /// covered by the lock, which the merge ask shows as protected. Each gap's own row is in
+    /// `forge_contract/lock.rs`.
+    pub fn lock_facts(kind: &str, how: How) {
+        let Some(over) = over(kind, "lock_facts", how) else {
+            return;
+        };
+        let path = over.scene.path("api");
+        let facts = over.backend.lock_facts(&over.caller, &path, &[]);
+        assert_eq!(facts.repo, path);
+        assert_eq!(
+            facts.read.as_ref().map(|p| p.default_branch.as_str()),
+            Ok("main")
+        );
+        assert_eq!(
+            purlis_core::forge::lock::covers_branch(&facts, "main"),
             Ok(true)
         );
         spent(&over);
@@ -737,6 +767,32 @@ mod cases {
         let kept =
             over.backend
                 .keep_images(&over.caller, &scene.target(), &open(scene), &proof_images());
+        if let (How::Live, "gitlab") = (how, kind) {
+            // GitLab keeps each image as an upload of the project, at `/uploads/<secret>/
+            // <name>`, with no branch: one address per image, in order, each its own secret.
+            // An upload is read back only by a Maintainer, which the account is not.
+            let kept = kept.expect("the account uploads to the project");
+            let names: Vec<String> = proof_images().iter().map(|i| i.name.clone()).collect();
+            let split: Vec<(&str, &str)> = kept
+                .iter()
+                .map(|url| {
+                    url.strip_prefix("/uploads/")
+                        .and_then(|rest| rest.split_once('/'))
+                        .unwrap_or_else(|| panic!("{url} is no upload address"))
+                })
+                .collect();
+            assert_eq!(
+                split
+                    .iter()
+                    .map(|(_, name)| name.to_string())
+                    .collect::<Vec<_>>(),
+                names
+            );
+            let secrets: std::collections::HashSet<&str> = split.iter().map(|(s, _)| *s).collect();
+            assert_eq!(secrets.len(), kept.len(), "{kept:?}");
+            spent(&over);
+            return;
+        }
         if let How::Live = how {
             // The proof branch is `purlis/browser-proof/pr-<n>`, outside `live/**`: the fixture's
             // `only-live` ruleset leaves it to the token (the operator's ruling of 2026-12-06,
@@ -883,19 +939,28 @@ mod cases {
             &open(scene),
             &scene.head,
         );
-        if let How::Live = how {
+        if !scene.queue_named {
+            // A forge that does not say whether the branch has a train may hide one (#9289).
+            unnamed_queue_is_left_to_a_person(asked);
+        } else if let How::Live = how {
             // The per-run base has no required check, so a clean request has nothing to wait
             // for: GitHub refuses it with one of its "nothing to wait for" words, and the
-            // backend answers it as `NotQueued`. The fixture's `api` allows auto-merge (the
+            // backend answers it as `NotQueued`. A base under `live/` that no ruleset names has
+            // no rule at all, and GitHub says so ("Protected branch rules not configured"); one
+            // a rule names is "in clean status". The fixture's `api` allows auto-merge (the
             // wizard sets it), so "Auto merge is not allowed" is no answer here, nor is an
             // error, and nothing is merged into `main`.
             let Ok(AutoMerge::NotQueued(why)) = &asked else {
                 panic!("a clean request into an unprotected base is not queued: {asked:?}");
             };
             assert!(
-                ["clean status", "unstable status"]
-                    .iter()
-                    .any(|word| why.contains(word)),
+                [
+                    "clean status",
+                    "unstable status",
+                    "Protected branch rules not configured"
+                ]
+                .iter()
+                .any(|word| why.contains(word)),
                 "{why}"
             );
         } else {
@@ -941,6 +1006,15 @@ mod cases {
             },
             |got| !matches!(got, Ok(Ready::Waiting(_) | Ready::Stalled(_))),
         );
+        if !scene.queue_named {
+            // A forge that does not say whether the branch has a train may hide one (#9289).
+            let Ok(Ready::Refused(why)) = &merged else {
+                panic!("a train the forge does not name is never merged past: {merged:?}");
+            };
+            assert!(why.contains("landed by a person"), "{why}");
+            spent(&over);
+            return;
+        }
         assert_eq!(merged, Ok(Ready::Merged));
         landed_in_the_base(&over, how);
         spent(&over);
@@ -1002,10 +1076,19 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        let read = (over.peek)(&format!("repos/{}/pulls/{}", scene.target(), scene.open))
-            .expect("the harness reads the request");
-        assert_eq!(read["merged"], Value::Bool(true), "{read}");
-        assert_eq!(read["base"]["ref"].as_str(), Some(scene.base.as_str()));
+        let read =
+            (over.peek)(&scene.request_api(scene.open)).expect("the harness reads the request");
+        // GitHub's `merged` flag; GitLab's `state` word.
+        let merged = match scene.kind {
+            Kind::GitHub => read["merged"] == Value::Bool(true),
+            Kind::GitLab => read["state"] == "merged",
+        };
+        assert!(merged, "{read}");
+        assert_eq!(
+            scene.request_base(&read),
+            Some(scene.base.clone()),
+            "{read}"
+        );
     }
 
     pub fn lands_through_queue(kind: &str, how: How) {
@@ -1013,12 +1096,23 @@ mod cases {
             return;
         };
         let scene = &over.scene;
-        assert_eq!(
-            over.backend
-                .lands_through_queue(&over.caller, &scene.path("api"), &open(scene)),
-            Ok(scene.queue)
-        );
+        let said = over
+            .backend
+            .lands_through_queue(&over.caller, &scene.path("api"), &open(scene));
+        if scene.queue_named {
+            assert_eq!(said, Ok(scene.queue));
+        } else {
+            unnamed_queue_is_left_to_a_person(said);
+        }
         spent(&over);
+    }
+
+    /// A forge that does not say whether the branch has a queue may hide one: never "no queue",
+    /// always a refusal that leaves the landing to a person.
+    fn unnamed_queue_is_left_to_a_person<T: std::fmt::Debug>(said: Result<T, ForgeError>) {
+        let refused = said.expect_err("a queue the forge does not name is never read as none");
+        assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+        assert!(refused.said().contains("landed by a person"), "{refused}");
     }
 
     pub fn merge_at(kind: &str, how: How) {
@@ -1053,21 +1147,29 @@ mod cases {
         };
         let scene = &over.scene;
         // The queue takes a request only once the check it requires has passed at the head.
+        // Each distinct answer is kept, so a red night says what the forge said first, not
+        // only the last of thirty.
+        let mut said: Vec<String> = Vec::new();
         let queued = until(
             how,
             LIVE_ATTEMPTS,
             || {
-                over.backend.enqueue_at(
+                let got = over.backend.enqueue_at(
                     &over.caller,
                     &scene.target(),
                     &open(scene),
                     &scene.head,
                     &merge_as(scene),
-                )
+                );
+                let line = format!("{got:?}");
+                if said.last() != Some(&line) {
+                    said.push(line);
+                }
+                got
             },
             Result::is_ok,
         );
-        assert_eq!(queued, Ok(()));
+        assert_eq!(queued, Ok(()), "every answer, in order: {said:#?}");
         spent(&over);
     }
 
@@ -1107,6 +1209,7 @@ mod cases {
         if let How::Live = how {
             // `charter/red`'s workflow prints one `::error file=src/lib.rs,line=1::` and
             // nothing else, so the one finding is at that line; its words are the workflow's.
+            // GitHub's own `.github` line, "Process completed with exit code 1.", is left out.
             assert_eq!(found.len(), 1, "{found:?}");
             assert_eq!(found[0].at.as_deref(), Some("src/lib.rs:1"), "{found:?}");
             assert!(!found[0].message.is_empty(), "{found:?}");
@@ -1131,6 +1234,14 @@ mod cases {
             },
         };
         assert_eq!(found.first(), Some(&first), "{found:?}");
+        // GitHub's own line for a job that failed says only that it failed, which the check's
+        // conclusion says already: it is no finding (the night of 2026-12-07).
+        assert!(
+            found
+                .iter()
+                .all(|a| !a.message.starts_with("Process completed with exit code")),
+            "{found:?}"
+        );
         // A check the forge reads nothing by (a commit status) is not asked about.
         assert_eq!(
             over.backend
@@ -1704,21 +1815,15 @@ mod cases {
         };
         let path = over.scene.path("api");
         let read = over.backend.milestone_progress(&over.caller, &path, false);
-        if kind == "gitlab" {
-            // GitLab's milestones are not read yet (#6476): it says so and asks nothing.
-            let why = read.expect_err("GitLab answers that it cannot").to_string();
-            assert!(
-                why.contains("does not read the milestones") && why.contains(&path),
-                "{why}"
-            );
-            spent(&over);
-            return;
-        }
         if let How::Live = how {
             // The fixture provisions no milestones (`docs/forges.md`): whatever the repo holds,
-            // the listing reads, and holds only open ones, each on the repo's own page.
-            let read = read.expect("GitHub lists the open milestones");
-            let page = format!("https://{}/{path}/milestone/", over.host);
+            // the listing reads, and holds only open ones, each on the repo's own page, in
+            // each forge's own words (GitHub's `/milestone/N`, GitLab's `/-/milestones/N`).
+            let read = read.expect("the forge lists the open milestones");
+            let page = match kind {
+                "github" => format!("https://{}/{path}/milestone/", over.host),
+                _ => format!("https://{}/{path}/-/milestones/", over.host),
+            };
             for m in &read.listed {
                 assert_eq!(m.state, "open", "{m:?}");
                 assert!(m.url.starts_with(&page), "{m:?}");
@@ -1744,17 +1849,32 @@ mod cases {
                 )
             })
             .collect();
+        // What differs is each forge's own spelling: GitHub's due date is a time and GitLab's a
+        // day, and each names the milestone's page and its last change its own way. GitLab's
+        // `active` is open, and its counts are the milestone's issue statistics (#6476).
+        let (due, url, updated) = match kind {
+            "github" => (
+                "2026-12-01T08:00:00Z",
+                "https://github.com/acme/api/milestone/4",
+                "2026-11-10T09:00:00Z",
+            ),
+            _ => (
+                "2026-12-01",
+                "https://gitlab.com/acme/api/-/milestones/4",
+                "2026-11-10T09:00:00.000Z",
+            ),
+        };
         assert_eq!(
             shown,
             [
-                (4, "M4", "open", Some("2026-12-01T08:00:00Z"), 3, 9),
-                (5, "M5", "open", None, 1, 0),
+                (4, "M4", "open", Some(due), Some(3), Some(9)),
+                (5, "M5", "open", None, Some(1), Some(0)),
             ]
         );
         assert_eq!(read[0].description, "");
         assert_eq!(read[1].description, "The next one.");
-        assert_eq!(read[0].url, "https://github.com/acme/api/milestone/4");
-        assert_eq!(read[0].updated_at, "2026-11-10T09:00:00Z");
+        assert_eq!(read[0].url, url);
+        assert_eq!(read[0].updated_at, updated);
         spent(&over);
     }
 
@@ -1771,6 +1891,7 @@ mod cases {
         assert_eq!(item.key.as_str(), scene.issue_key(12));
         assert_eq!(item.url, scene.issue_url(12));
         assert_eq!(item.title, live::ISSUE_TITLE);
+        assert_eq!(item.body, "What the todo said.\n\nSecond paragraph.");
         assert_eq!(item.kind, work::Kind::Issue);
         assert_eq!(item.state, work::State::Closed);
         assert_eq!(
@@ -1910,6 +2031,12 @@ macro_rules! contract {
             }
             #[test]
             $(#[$attr])?
+            fn lock_facts_reads_a_lock_that_covers_the_default_branch() {
+                purlis_core::unsteered!();
+                super::cases::lock_facts(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
             fn reviews_lists_who_reviewed_the_request_and_of_which_commit() {
                 purlis_core::unsteered!();
                 super::cases::reviews(stringify!($forge), super::How::$how);
@@ -2024,6 +2151,12 @@ macro_rules! contract {
             }
             #[test]
             $(#[$attr])?
+            fn update_changes_the_issues_fields_and_answers_it_with_its_body() {
+                purlis_core::unsteered!();
+                super::update::update(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
             fn add_comment_posts_on_the_issue_and_answers_where_the_comment_is() {
                 purlis_core::unsteered!();
                 super::cases::add_comment(stringify!($forge), super::How::$how);
@@ -2033,6 +2166,12 @@ macro_rules! contract {
             fn milestone_progress_lists_the_open_milestones_with_their_issue_counts() {
                 purlis_core::unsteered!();
                 super::cases::milestone_progress(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn list_reads_the_repos_items_from_a_first_fill_bounded_by_p5() {
+                purlis_core::unsteered!();
+                super::list::list(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?
@@ -2396,7 +2535,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
         "a seam method with no contract case, or the reverse"
     );
     for kind in ["github", "gitlab"] {
-        for case in CASES {
+        for &case in CASES {
             let file = recordings().join(kind).join(format!("{case}.json"));
             assert!(file.is_file(), "no {kind} recording for {case}");
         }
@@ -2443,7 +2582,7 @@ fn every_method_of_the_seam_has_a_case_on_both_forges() {
 
 /// The recordings of one forge's own scene beside a case's, each read by a test of its own:
 /// `<case>.<scene>.json`.
-const SCENES: [(&str, &str, &str); 41] = [
+const SCENES: &[(&str, &str, &str)] = &[
     ("github", "reviews", "kinds"),
     ("github", "reviews", "bad_commit"),
     ("github", "reviews", "pages"),
@@ -2464,6 +2603,9 @@ const SCENES: [(&str, &str, &str); 41] = [
     ("github", "keep_images", "merge"),
     ("gitlab", "request_auto_merge", "train"),
     ("gitlab", "request_auto_merge", "train_pre19"),
+    ("gitlab", "request_auto_merge", "unknown_train"),
+    ("gitlab", "lands_through_queue", "unknown_train"),
+    ("gitlab", "lands_through_queue", "community_edition"),
     ("github", "merge_when_ready", "pending"),
     ("github", "merge_when_ready", "failing"),
     ("github", "merge_when_ready", "no_checks"),
@@ -2483,13 +2625,17 @@ const SCENES: [(&str, &str, &str); 41] = [
     ("gitlab", "merge_when_ready", "skipped"),
     ("gitlab", "merge_when_ready", "unrequired"),
     ("gitlab", "merge_when_ready", "queue"),
+    ("gitlab", "merge_when_ready", "unknown_train"),
     ("github", "recently_closed", "unchanged"),
     ("gitlab", "recently_closed", "unchanged"),
+    ("github", "request_auto_merge", "unprotected"),
+    ("github", "enqueue_at", "awaiting_checks"),
 ];
 
 /// Every recording names a case of [`CASES`], by its stem with or without `.self_managed`, or
-/// is one of [`SCENES`]. A self-managed override whose case was renamed would otherwise go
-/// unread, and the self-managed run would quietly fall back to the case's main recording.
+/// is one of [`SCENES`], or is one of the forge's lock scenes ([`lock::scenes`]). A self-managed override
+/// whose case was renamed would otherwise go unread, and the self-managed run would quietly fall
+/// back to the case's main recording.
 #[test]
 fn every_recording_on_both_forges_names_a_case() {
     purlis_core::unsteered!();
@@ -2507,12 +2653,35 @@ fn every_recording_on_both_forges_names_a_case() {
             {
                 continue;
             }
+            if stem
+                .strip_prefix("lock.")
+                .is_some_and(|scene| lock::scenes(kind).contains(&scene))
+            {
+                continue;
+            }
             let case = stem.strip_suffix(".self_managed").unwrap_or(stem);
             assert!(
                 CASES.contains(&case),
                 "{kind}: {name} names no case of the contract"
             );
         }
+    }
+}
+
+/// Every scene of [`SCENES`] is listed once, for a case of [`CASES`], and its recording is on
+/// disk: a scene whose file was renamed or deleted fails here, not only in its own test.
+#[test]
+fn every_scene_is_listed_once_and_its_recording_is_on_disk() {
+    purlis_core::unsteered!();
+    let mut seen = std::collections::HashSet::new();
+    for &(kind, case, scene) in SCENES {
+        assert!(
+            seen.insert((kind, case, scene)),
+            "{kind}: {case}.{scene} is listed twice"
+        );
+        assert!(CASES.contains(&case), "{kind}: {case} is no case");
+        let file = recordings().join(kind).join(format!("{case}.{scene}.json"));
+        assert!(file.is_file(), "{kind}: no recording for {case}.{scene}");
     }
 }
 
@@ -2547,7 +2716,7 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     purlis_core::unsteered!();
     let ticket = regex::Regex::new(r"#\d+\b").unwrap();
     let mut seen = std::collections::HashSet::new();
-    for (case, kind, why) in NOT_LIVE {
+    for &(case, kind, why) in NOT_LIVE {
         assert!(CASES.contains(&case), "{case} is no case of the contract");
         assert!(
             seen.insert((case, kind)),
@@ -2560,7 +2729,7 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
         );
     }
     let mut tiered = std::collections::HashSet::new();
-    for (case, kind, why) in UNVERIFIED_TIER {
+    for &(case, kind, why) in UNVERIFIED_TIER {
         assert!(CASES.contains(&case), "{case} is no case of the contract");
         assert!(
             tiered.insert((case, kind)),
@@ -2586,11 +2755,12 @@ fn every_case_the_live_run_leaves_out_says_why_and_names_its_ticket() {
     }
 }
 
-/// On GitHub the live run leaves out six cases (spec §7): the eight that need only the fixture
-/// went live with the per-run scene (A7b, #8839), and each has a plan or, for `annotations`, the
-/// fixture's `charter/red`.
+/// On GitHub the live run leaves out eight cases (spec §7): the eight that need only the
+/// fixture went live with the per-run scene (A7b, #8839), and each has a plan or, for
+/// `annotations`, the fixture's `charter/red`. `update` (W11) waits for an issue and a
+/// milestone made per run (#8841).
 #[test]
-fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
+fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
     purlis_core::unsteered!();
     let mut left: Vec<_> = NOT_LIVE
         .iter()
@@ -2603,10 +2773,12 @@ fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
         [
             "create_repo",
             "delete_created_repo",
+            "lock_facts",
             "make_fork",
             "open_draft_from_fork",
             "read",
-            "search"
+            "search",
+            "update"
         ]
     );
     for case in [
@@ -2622,16 +2794,671 @@ fn github_leaves_out_six_cases_and_runs_the_eight_the_per_run_scene_unblocks() {
         assert!(CASES.contains(&case));
         assert_eq!(not_live(Kind::GitHub, case), None, "{case} is live");
         assert_eq!(
-            live::plan(case).is_some(),
+            live::plan(Kind::GitHub, case).is_some(),
             case != "annotations",
             "{case}: a mutating case has a per-run plan, and annotations reads charter/red"
         );
     }
     // Every case with a plan mutates, and none of them is left out on GitHub.
-    for case in CASES {
-        if live::plan(case).is_some() {
+    for &case in CASES {
+        if live::plan(Kind::GitHub, case).is_some() {
             assert_eq!(not_live(Kind::GitHub, case), None, "{case}");
         }
+    }
+}
+
+/// On GitLab the live run leaves out nine cases: the six that would mutate the fixture's open
+/// merge request run on a per-run scene of their own, as on GitHub (G2, #8842), and of the
+/// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
+/// tier. The three cases born since G2 run too (G3b): `list` and `milestone_progress` read
+/// whatever `api` holds, and `update` changes an issue and a milestone made per run.
+#[test]
+fn gitlab_leaves_out_nine_cases_and_runs_the_six_its_per_run_scene_unblocks() {
+    purlis_core::unsteered!();
+    let mut left: Vec<_> = NOT_LIVE
+        .iter()
+        .filter(|(_, k, _)| *k == Kind::GitLab)
+        .map(|(c, _, _)| *c)
+        .collect();
+    left.sort_unstable();
+    assert_eq!(
+        left,
+        [
+            "annotations",
+            "create_repo",
+            "delete_created_repo",
+            "enqueue_at",
+            "lock_facts",
+            "make_fork",
+            "open_draft_from_fork",
+            "read",
+            "search",
+        ]
+    );
+    // Born since G2 (W2, W11, #6476) and live since G3b: two that read, and one that writes
+    // only to the issue and milestone its run makes, never to a request.
+    for case in ["list", "milestone_progress", "update"] {
+        assert_eq!(not_live(Kind::GitLab, case), None, "{case} is live");
+        assert_eq!(live::plan(Kind::GitLab, case), None, "{case}: no request");
+        assert_eq!(live::makes_item(Kind::GitLab, case), case == "update");
+    }
+    // GitHub's `update` waits for its fixture (#8841): no per-run issue is made there.
+    assert!(!live::makes_item(Kind::GitHub, "update"));
+    for case in [
+        "open_draft",
+        "request_auto_merge",
+        "merge_when_ready",
+        "merge_at",
+        "keep_images",
+        "comment",
+    ] {
+        assert_eq!(not_live(Kind::GitLab, case), None, "{case} is live");
+        let plan = live::plan(Kind::GitLab, case);
+        assert!(plan.is_some(), "{case}: a mutating case has a per-run plan");
+        assert_eq!(plan, live::plan(Kind::GitHub, case), "{case}: as on GitHub");
+    }
+    assert_eq!(live::plan(Kind::GitLab, "enqueue_at"), None);
+    for &case in CASES {
+        if live::plan(Kind::GitLab, case).is_some() {
+            assert_eq!(not_live(Kind::GitLab, case), None, "{case}");
+        }
+    }
+}
+
+/// A case's per-run scene (`live.rs`, spec §7), made and ended against a fixture that answers
+/// as each forge's REST API does (GitHub REST `2022-11-28`; GitLab's REST docs for branches,
+/// commits and merge requests): the same plan, the same branches and request, each in its
+/// forge's own words, and on GitLab, where deleting a branch closes no merge request, a
+/// clean-up that closes what is still open from the run's head.
+mod the_per_run_scene_by_kind {
+    use super::live::{self, Made, Sweeping};
+    use super::*;
+    use purlis_core::forge::transport::{Call, Endpoint, Field};
+    use std::cell::RefCell;
+
+    const MAIN: &str = "1111111111111111111111111111111111111111";
+    const HEAD: &str = "2222222222222222222222222222222222222222";
+    const RUN: &str = "7-1";
+
+    /// A fixture of `kind` holding `fixture/api`. It refuses the first write whose path holds
+    /// `refuse`, lists `open_from_head` as the merge requests open from any head, and keeps
+    /// every call as `METHOD path`.
+    struct Fixture {
+        kind: Kind,
+        refuse: Option<&'static str>,
+        open_from_head: Vec<u64>,
+        calls: RefCell<Vec<String>>,
+        writes: RefCell<Vec<Call>>,
+    }
+
+    impl Fixture {
+        fn new(kind: Kind) -> Self {
+            Self {
+                kind,
+                refuse: None,
+                open_from_head: Vec::new(),
+                calls: RefCell::default(),
+                writes: RefCell::default(),
+            }
+        }
+
+        fn get(&self, path: &str) -> Result<Value, String> {
+            self.calls.borrow_mut().push(format!("GET {path}"));
+            match self.kind {
+                Kind::GitHub if path == "repos/fixture/api/git/ref/heads/main" => {
+                    Ok(json!({"ref": "refs/heads/main", "object": {"sha": MAIN}}))
+                }
+                Kind::GitLab if path == "projects/fixture%2Fapi/repository/branches/main" => {
+                    Ok(json!({"name": "main", "protected": true, "commit": {"id": MAIN}}))
+                }
+                Kind::GitLab
+                    if path.starts_with(
+                        "projects/fixture%2Fapi/merge_requests?state=opened&source_branch=",
+                    ) =>
+                {
+                    Ok(Value::from(
+                        self.open_from_head
+                            .iter()
+                            .map(|n| json!({"iid": n, "state": "opened"}))
+                            .collect::<Vec<_>>(),
+                    ))
+                }
+                _ => Err(format!("{path}: 404 Not Found")),
+            }
+        }
+
+        fn write(&self, call: &Call) -> Result<Value, String> {
+            let Endpoint::Rest {
+                method: Some(method),
+                path,
+            } = &call.endpoint
+            else {
+                return Err("not a REST write".into());
+            };
+            self.calls
+                .borrow_mut()
+                .push(format!("{} {path}", method.word()));
+            self.writes.borrow_mut().push(call.clone());
+            if self.refuse.is_some_and(|r| path.contains(r)) {
+                return Err(format!("{path}: 403 Forbidden"));
+            }
+            let field = |name: &str| {
+                call.fields.iter().find_map(|f| match f {
+                    Field::Text(n, v) if n == name => Some(v.clone()),
+                    _ => None,
+                })
+            };
+            Ok(match (self.kind, method.word(), path.rsplit('/').next()) {
+                (Kind::GitHub, "POST", Some("refs")) => json!({"ref": field("ref")}),
+                (Kind::GitHub, "PUT", _) => json!({"commit": {"sha": HEAD}}),
+                (Kind::GitHub, "POST", Some("pulls")) => json!({"number": 31}),
+                (Kind::GitLab, "POST", Some("branches")) => json!({"name": field("branch")}),
+                (Kind::GitLab, "POST", Some("commits")) => json!({"id": HEAD}),
+                (Kind::GitLab, "POST", Some("merge_requests")) => json!({"iid": 31}),
+                (Kind::GitLab, "POST", Some("milestones")) => {
+                    json!({"id": 901, "iid": 3, "title": field("title")})
+                }
+                (Kind::GitLab, "POST", Some("issues")) => json!({"id": 84044, "iid": 44}),
+                _ => Value::Null,
+            })
+        }
+
+        fn make(&self, case: &str) -> (Result<scene::PerRun, String>, Made) {
+            let mut made = Made::default();
+            let plan = live::plan(self.kind, case).expect("a mutating case");
+            let got = live::make_per_run(
+                self.kind,
+                "fixture",
+                RUN,
+                case,
+                plan,
+                &|p| self.get(p),
+                &|c| self.write(c),
+                &mut made,
+            );
+            (got, made)
+        }
+
+        fn clean(&self, case: &str, made: &Made) -> Vec<String> {
+            let plan = live::plan(self.kind, case).expect("a mutating case");
+            live::clean_up(
+                self.kind,
+                "fixture",
+                plan.repo,
+                made,
+                plan.through_queue,
+                &|p| self.get(p),
+                &|c| self.write(c),
+            )
+        }
+
+        /// The calls since `from`.
+        fn calls_from(&self, from: usize) -> Vec<String> {
+            self.calls.borrow()[from..].to_vec()
+        }
+
+        fn fields_of(&self, ending: &str) -> Vec<Field> {
+            self.writes
+                .borrow()
+                .iter()
+                .find(|c| matches!(&c.endpoint, Endpoint::Rest { path, .. } if path.ends_with(ending)))
+                .map(|c| c.fields.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    fn per_run(case: &str, number: Option<u64>) -> scene::PerRun {
+        scene::PerRun {
+            repo: "api".into(),
+            base: format!("live/{RUN}/{case}/base"),
+            head_branch: format!("live/{RUN}/{case}/head"),
+            head: HEAD.into(),
+            number,
+            queue: false,
+        }
+    }
+
+    #[test]
+    fn on_gitlab_the_run_makes_its_branches_commit_and_merge_request_in_gitlabs_words() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitLab);
+        let (got, made) = fixture.make("merge_at");
+        assert_eq!(got, Ok(per_run("merge_at", Some(31))));
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "GET projects/fixture%2Fapi/repository/branches/main",
+                "POST projects/fixture%2Fapi/repository/branches",
+                "POST projects/fixture%2Fapi/repository/branches",
+                "POST projects/fixture%2Fapi/repository/commits",
+                "POST projects/fixture%2Fapi/merge_requests",
+            ]
+        );
+        assert_eq!(
+            fixture.writes.borrow()[0].fields,
+            [
+                Field::text("branch", "live/7-1/merge_at/base"),
+                Field::text("ref", MAIN)
+            ]
+        );
+        let commit = fixture.fields_of("repository/commits");
+        for want in [
+            Field::text("branch", "live/7-1/merge_at/head"),
+            Field::text("actions[][action]", "create"),
+            Field::text("actions[][file_path]", "live-7-1-merge_at.txt"),
+        ] {
+            assert!(commit.contains(&want), "{want:?} in {commit:?}");
+        }
+        // The machine user's own commit: no author is named for it.
+        assert!(
+            !commit
+                .iter()
+                .any(|f| matches!(f, Field::Text(n, _) if n.starts_with("author_"))),
+            "{commit:?}"
+        );
+        let request = fixture.fields_of("/merge_requests");
+        assert_eq!(
+            request[..2],
+            [
+                Field::text("source_branch", "live/7-1/merge_at/head"),
+                Field::text("target_branch", "live/7-1/merge_at/base")
+            ]
+        );
+        assert_eq!(
+            made,
+            Made {
+                number: Some(31),
+                branches: vec![
+                    "live/7-1/merge_at/base".into(),
+                    "live/7-1/merge_at/head".into()
+                ]
+            }
+        );
+    }
+
+    #[test]
+    fn on_github_the_same_plan_makes_the_same_scene_in_githubs_words() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitHub);
+        let (got, made) = fixture.make("merge_at");
+        assert_eq!(got, Ok(per_run("merge_at", Some(31))));
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "GET repos/fixture/api/git/ref/heads/main",
+                "POST repos/fixture/api/git/refs",
+                "POST repos/fixture/api/git/refs",
+                "PUT repos/fixture/api/contents/live-7-1-merge_at.txt",
+                "POST repos/fixture/api/pulls",
+            ]
+        );
+        let from = fixture.calls.borrow().len();
+        assert!(fixture.clean("merge_at", &made).is_empty());
+        assert_eq!(
+            fixture.calls_from(from),
+            [
+                "PATCH repos/fixture/api/pulls/31",
+                "DELETE repos/fixture/api/git/refs/heads/live/7-1/merge_at/base",
+                "DELETE repos/fixture/api/git/refs/heads/live/7-1/merge_at/head",
+            ]
+        );
+    }
+
+    /// GitHub's `keep_images` writes a proof branch, which the run deletes with its own; GitLab
+    /// keeps the images as uploads, with no branch to delete.
+    #[test]
+    fn only_github_holds_a_proof_branch_for_the_run_to_delete() {
+        purlis_core::unsteered!();
+        let github = Fixture::new(Kind::GitHub);
+        let (_, made) = github.make("keep_images");
+        assert_eq!(
+            made.branches.last().map(String::as_str),
+            Some("purlis/browser-proof/pr-31")
+        );
+        let gitlab = Fixture::new(Kind::GitLab);
+        let (_, made) = gitlab.make("keep_images");
+        assert_eq!(
+            made.branches,
+            ["live/7-1/keep_images/base", "live/7-1/keep_images/head"]
+        );
+    }
+
+    /// Deleting a source branch closes no merge request on GitLab: the draft `open_draft`
+    /// opened itself, which the run has no number of, is found by its head and closed first.
+    #[test]
+    fn on_gitlab_the_clean_up_closes_what_is_open_from_the_runs_head_then_deletes_its_branches() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        let (got, made) = fixture.make("open_draft");
+        assert_eq!(got, Ok(per_run("open_draft", None)));
+        assert!(
+            !fixture
+                .calls_from(0)
+                .iter()
+                .any(|c| c.ends_with("/merge_requests")),
+            "the case opens its own draft"
+        );
+        fixture.open_from_head = vec![44];
+        let from = fixture.calls.borrow().len();
+        assert_eq!(fixture.clean("open_draft", &made), Vec::<String>::new());
+        assert_eq!(
+            fixture.calls_from(from),
+            [
+                "GET projects/fixture%2Fapi/merge_requests?state=opened&source_branch=\
+                 live%2F7-1%2Fopen_draft%2Fhead&per_page=100",
+                "PUT projects/fixture%2Fapi/merge_requests/44",
+                "DELETE projects/fixture%2Fapi/repository/branches/live%2F7-1%2Fopen_draft%2Fbase",
+                "DELETE projects/fixture%2Fapi/repository/branches/live%2F7-1%2Fopen_draft%2Fhead",
+            ]
+        );
+        assert_eq!(
+            fixture.writes.borrow().iter().rev().nth(2).unwrap().fields,
+            [Field::text("state_event", "close")]
+        );
+    }
+
+    /// A merge request the case merged is no longer open, so GitLab does not list it and it is
+    /// not closed again; one the listing cannot be read for is closed by the run's own number.
+    #[test]
+    fn on_gitlab_a_merged_request_is_left_and_an_unread_listing_falls_back_to_the_runs_number() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitLab);
+        let (_, made) = fixture.make("merge_at");
+        let from = fixture.calls.borrow().len();
+        assert!(fixture.clean("merge_at", &made).is_empty());
+        assert!(
+            !fixture
+                .calls_from(from)
+                .iter()
+                .any(|c| c.starts_with("PUT")),
+            "{:?}",
+            fixture.calls_from(from)
+        );
+        // A listing that fails: the run closes its own request and says what it could not read.
+        let failed = live::clean_up(
+            Kind::GitLab,
+            "fixture",
+            "api",
+            &made,
+            false,
+            &|p| Err(format!("{p}: 502 Bad Gateway")),
+            &|c| fixture.write(c),
+        );
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("listing the requests"), "{failed:?}");
+        assert!(
+            fixture
+                .calls_from(from)
+                .contains(&"PUT projects/fixture%2Fapi/merge_requests/31".to_string())
+        );
+    }
+
+    /// A step that fails leaves in `made` what the steps before it made, for the clean-up.
+    #[test]
+    fn a_step_gitlab_refuses_still_leaves_what_was_made_to_clean_up() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        fixture.refuse = Some("repository/commits");
+        let (got, made) = fixture.make("comment");
+        assert!(got.unwrap_err().contains("403"));
+        assert_eq!(
+            made,
+            Made {
+                number: None,
+                branches: vec![
+                    "live/7-1/comment/base".into(),
+                    "live/7-1/comment/head".into()
+                ]
+            }
+        );
+        let from = fixture.calls.borrow().len();
+        fixture.clean("comment", &made);
+        assert_eq!(
+            fixture
+                .calls_from(from)
+                .iter()
+                .filter(|c| c.starts_with("DELETE"))
+                .count(),
+            2
+        );
+    }
+
+    /// A branch GitLab refuses names where on the fixture to look: a protected branch that
+    /// matches `live/`, which only the fixture's owner can lift.
+    #[test]
+    fn a_branch_gitlab_refuses_names_the_protected_branches_to_check() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        fixture.refuse = Some("repository/branches");
+        let (got, made) = fixture.make("merge_at");
+        let said = got.unwrap_err();
+        assert!(
+            said.contains("403") && said.contains("Protected branches") && said.contains("live/"),
+            "{said}"
+        );
+        assert_eq!(made, Made::default());
+    }
+
+    /// The sweep reads GitLab's own lists: the branches that start `live/` with their tips'
+    /// times, and the merge requests by `iid`, `source_branch`, `target_branch`, the projects
+    /// they are from and into, and `state`. It takes only the run's old leftovers.
+    #[test]
+    fn on_gitlab_the_sweep_takes_only_the_runs_old_leftovers_in_gitlabs_words() {
+        purlis_core::unsteered!();
+        let old = "2026-12-01T00:00:00.000+00:00";
+        let young = "2026-12-08T23:00:00.000+00:00";
+        let now = "2026-12-09T00:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        let get = |path: &str| -> Result<Value, String> {
+            match path {
+                "projects/fixture%2Fapi/repository/branches?search=%5Elive%2F&per_page=100" => {
+                    Ok(json!([
+                        {"name": "live/1/merge_at/base", "commit": {"committed_date": old}},
+                        {"name": "live/9/merge_at/base", "commit": {"committed_date": young}},
+                        {"name": "livex/1/a", "commit": {"committed_date": old}},
+                    ]))
+                }
+                "projects/fixture%2Fapi/merge_requests?state=all&per_page=100&page=1" => {
+                    Ok(json!([
+                        {"iid": 5, "state": "opened", "source_branch": "live/1/merge_at/head",
+                         "target_branch": "live/1/merge_at/base", "source_project_id": 3,
+                         "target_project_id": 3, "created_at": old},
+                        {"iid": 6, "state": "opened", "source_branch": "live/1/x",
+                         "target_branch": "main", "source_project_id": 99,
+                         "target_project_id": 3, "created_at": old},
+                        {"iid": 7, "state": "merged", "source_branch": "live/2/merge_at/head",
+                         "target_branch": "live/2/merge_at/base", "source_project_id": 3,
+                         "target_project_id": 3, "created_at": old},
+                    ]))
+                }
+                _ => Err(format!("{path}: 404 Not Found")),
+            }
+        };
+        let fixture = Fixture::new(Kind::GitLab);
+        let took = live::sweep_leftovers(Kind::GitLab, "fixture", "api", now, &get, &|c| {
+            fixture.write(c)
+        });
+        assert_eq!(
+            took,
+            Ok(Sweeping {
+                close: vec![5],
+                delete: vec!["refs/heads/live/1/merge_at/base".into()],
+            })
+        );
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "PUT projects/fixture%2Fapi/merge_requests/5",
+                "DELETE projects/fixture%2Fapi/repository/branches/live%2F1%2Fmerge_at%2Fbase",
+            ]
+        );
+    }
+
+    /// `update`'s per-run scene on GitLab (G3b): a milestone `live/<run>/update` and an open
+    /// issue of its own, made in GitLab's words, then the issue closed and the milestone
+    /// deleted, whatever the case did.
+    #[test]
+    fn on_gitlab_update_makes_its_own_milestone_and_issue_and_ends_both() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitLab);
+        let mut made = live::MadeItem::default();
+        let item = live::make_item(
+            Kind::GitLab,
+            "fixture",
+            RUN,
+            "update",
+            &|c| fixture.write(c),
+            &mut made,
+        );
+        assert_eq!(
+            item,
+            Ok(scene::Item {
+                number: 44,
+                milestone: 3,
+                milestone_title: "live/7-1/update".into(),
+                label: live::ITEM_LABEL.into(),
+                assignees: Vec::new(),
+            })
+        );
+        assert_eq!(
+            made,
+            live::MadeItem {
+                issue: Some(44),
+                milestone: Some(901)
+            }
+        );
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "POST projects/fixture%2Fapi/milestones",
+                "POST projects/fixture%2Fapi/issues",
+            ]
+        );
+        assert_eq!(
+            fixture.fields_of("/milestones"),
+            [Field::text("title", "live/7-1/update")]
+        );
+        let issue = fixture.fields_of("/issues");
+        assert_eq!(issue[0], Field::text("title", "forge-live update 7-1"));
+        // No label, milestone or assignee: the case sets them, and the run makes no label.
+        assert_eq!(issue.len(), 2, "{issue:?}");
+        let from = fixture.calls.borrow().len();
+        let failed = live::clean_up_item(Kind::GitLab, "fixture", &made, &|c| fixture.write(c));
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(
+            fixture.calls_from(from),
+            [
+                "PUT projects/fixture%2Fapi/issues/44",
+                "DELETE projects/fixture%2Fapi/milestones/901",
+            ]
+        );
+        assert_eq!(
+            fixture.fields_of("/issues/44"),
+            [Field::text("state_event", "close")]
+        );
+    }
+
+    /// An issue GitLab refuses still leaves the milestone made before it to delete.
+    #[test]
+    fn an_issue_gitlab_refuses_still_leaves_the_milestone_to_delete() {
+        purlis_core::unsteered!();
+        let mut fixture = Fixture::new(Kind::GitLab);
+        fixture.refuse = Some("/issues");
+        let mut made = live::MadeItem::default();
+        let got = live::make_item(
+            Kind::GitLab,
+            "fixture",
+            RUN,
+            "update",
+            &|c| fixture.write(c),
+            &mut made,
+        );
+        assert!(got.unwrap_err().contains("403"));
+        assert_eq!(
+            made,
+            live::MadeItem {
+                issue: None,
+                milestone: Some(901)
+            }
+        );
+        let from = fixture.calls.borrow().len();
+        live::clean_up_item(Kind::GitLab, "fixture", &made, &|c| fixture.write(c));
+        assert_eq!(
+            fixture.calls_from(from),
+            ["DELETE projects/fixture%2Fapi/milestones/901"]
+        );
+    }
+
+    /// GitHub's `update` waits for its fixture (#8841): nothing is made there.
+    #[test]
+    fn on_github_no_per_run_issue_is_made() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Kind::GitHub);
+        let mut made = live::MadeItem::default();
+        let got = live::make_item(
+            Kind::GitHub,
+            "fixture",
+            RUN,
+            "update",
+            &|c| fixture.write(c),
+            &mut made,
+        );
+        assert!(got.unwrap_err().contains("#8841"));
+        assert!(fixture.calls_from(0).is_empty());
+        assert_eq!(made, live::MadeItem::default());
+    }
+
+    /// The sweep of what `update`'s runs left takes, by GitLab's own lists, only a run's
+    /// milestone (`live/<run>/<case>`, exactly) and its open issue (titled `forge-live update
+    /// …`), each older than a day: never a fixture milestone or anyone else's issue.
+    #[test]
+    fn on_gitlab_the_sweep_takes_only_the_runs_old_milestones_and_issues() {
+        purlis_core::unsteered!();
+        let old = "2026-12-01T00:00:00.000Z";
+        let young = "2026-12-08T23:00:00.000Z";
+        let now = "2026-12-09T00:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_second();
+        let get = |path: &str| -> Result<Value, String> {
+            match path {
+                "projects/fixture%2Fapi/milestones?state=active&search=live%2F&per_page=100" => {
+                    Ok(json!([
+                        {"id": 901, "iid": 3, "title": "live/1-1/update", "created_at": old},
+                        {"id": 902, "iid": 4, "title": "live/9-1/update", "created_at": young},
+                        {"id": 903, "iid": 5, "title": "live/plans", "created_at": old},
+                        {"id": 904, "iid": 6, "title": "v1 live/", "created_at": old},
+                    ]))
+                }
+                "projects/fixture%2Fapi/issues?state=opened&in=title&search=forge-live%20update&per_page=100" => {
+                    Ok(json!([
+                        {"iid": 44, "title": "forge-live update 1-1", "created_at": old},
+                        {"iid": 45, "title": "forge-live update 9-1", "created_at": young},
+                        {"iid": 46, "title": "Why forge-live update fails", "created_at": old},
+                    ]))
+                }
+                _ => Err(format!("{path}: 404 Not Found")),
+            }
+        };
+        let fixture = Fixture::new(Kind::GitLab);
+        let took =
+            live::sweep_item_leftovers(Kind::GitLab, "fixture", now, &get, &|c| fixture.write(c));
+        assert_eq!(
+            took,
+            Ok(live::SweptItems {
+                closed: vec![44],
+                deleted: vec![901],
+            })
+        );
+        assert_eq!(
+            fixture.calls_from(0),
+            [
+                "DELETE projects/fixture%2Fapi/milestones/901",
+                "PUT projects/fixture%2Fapi/issues/44",
+            ]
+        );
     }
 }
 
@@ -3041,7 +3868,7 @@ mod gitlab_statuses {
     fn auto_merge_waits_on_a_pipeline_waiting_for_a_callback() {
         purlis_core::unsteered!();
         let (backend, recorded) = inline(json!([
-            get("projects/acme%2Fapi", json!({"squash_option": "never"})),
+            get("projects/acme%2Fapi", json!({"squash_option": "never", "merge_trains_enabled": false})),
             get(
                 "projects/acme%2Fapi/merge_requests/12",
                 json!({"iid": 12, "head_pipeline": {"status": "waiting_for_callback"}})
@@ -3086,7 +3913,7 @@ mod gitlab_auto_merge_flag {
     /// merge asked with `flag`.
     fn saved(metadata: Value, flag: &str) -> Value {
         json!([
-            get("projects/acme%2Fapi", ok(json!({"squash_option": "default_off"}))),
+            get("projects/acme%2Fapi", ok(json!({"squash_option": "default_off", "merge_trains_enabled": false}))),
             get(
                 "projects/acme%2Fapi/merge_requests/12",
                 ok(json!({"iid": 12, "head_pipeline": {"status": "running"}}))
@@ -3353,6 +4180,80 @@ mod gitlab_merge_train {
         );
         spent(&recorded);
     }
+
+    /// The backend over the scene `<case>.unknown_train.json`, the caller to ask as, and the
+    /// check that every recorded exchange was asked for.
+    fn unknown_train(how: How, case: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        over_scene(how, &format!("{case}.unknown_train"))
+    }
+
+    /// The backend over the GitLab scene `<stem>.json`, as [`unknown_train`] reads it.
+    fn over_scene(how: How, stem: &str) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording("gitlab", stem);
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let check = recorded.clone();
+                (
+                    Forge::default_of(Kind::GitLab).backend_over(recorded),
+                    caller(),
+                    Box::new(move || check.spent()),
+                )
+            }
+            _ => {
+                let over = native::over("gitlab", "gitlab.com", &text);
+                (over.backend, over.caller, over.check)
+            }
+        }
+    }
+
+    /// GitLab leaves `merge_trains_enabled` out for a token that cannot read the project's
+    /// settings and on a tier that does not report merge trains (#9289). A repo that does not
+    /// say may have a train, so it is never asked to merge when the pipeline succeeds, which
+    /// below 19.1 merges past a train: nothing is asked after the project, and the request is
+    /// left to a person, as `lands_through_queue` leaves it.
+    #[test]
+    fn a_repo_that_does_not_say_whether_it_has_a_train_is_not_asked_to_merge() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = unknown_train(how, "request_auto_merge");
+            let refused = backend
+                .request_auto_merge(&me, "acme/api", &PR, SHA)
+                .expect_err("a train GitLab does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// The same project answer refuses `lands_through_queue`: never "no queue".
+    #[test]
+    fn a_repo_that_does_not_say_whether_it_has_a_train_lands_through_a_person() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = unknown_train(how, "lands_through_queue");
+            let refused = backend
+                .lands_through_queue(&me, "acme/api", &PR)
+                .expect_err("a train GitLab does not name is never read as none");
+            assert_eq!(refused.failure(), &Failure::Unrecognised, "{refused}");
+            assert!(refused.said().contains("landed by a person"), "{refused}");
+            check();
+        }
+    }
+
+    /// Merge trains are Premium and Ultimate, in the Enterprise Edition only. An instance whose
+    /// `metadata` says it is the Community Edition has none, so a project answer that does not
+    /// name `merge_trains_enabled` there lands with no train. gitlab.com, Free included, says
+    /// it is the Enterprise Edition, and stays unknown above.
+    #[test]
+    fn a_community_edition_repo_that_does_not_say_lands_with_no_train() {
+        purlis_core::unsteered!();
+        for how in [How::Recorded, How::Native] {
+            let (backend, me, check) = over_scene(how, "lands_through_queue.community_edition");
+            assert_eq!(backend.lands_through_queue(&me, "acme/api", &PR), Ok(false));
+            check();
+        }
+    }
 }
 
 /// GitLab matches `source_branch` by name in every project, forks included
@@ -3443,6 +4344,7 @@ mod who_can_open_an_issue {
                 issues: Issues::Off,
                 push_protection: PushProtection::Unknown,
                 can_push: None,
+                can_triage: None,
                 uploads_need_sign_in: None,
             }
         );
@@ -3469,6 +4371,8 @@ mod who_can_open_an_issue {
                 issues: Issues::Open,
                 push_protection: PushProtection::Unknown,
                 can_push: Some(false),
+                // A Guest (10) may not triage.
+                can_triage: Some(false),
                 uploads_need_sign_in: None,
             }
         );
@@ -3482,6 +4386,15 @@ mod who_can_open_an_issue {
         assert_eq!(
             (developer.can_push, developer.uploads_need_sign_in),
             (Some(true), Some(true))
+        );
+        // A Reporter may triage the project's issues, and may not push.
+        let reporter = json!({"visibility": "private",
+                              "permissions": {"project_access": {"access_level": 20},
+                                              "group_access": null}});
+        let reporter = gitlab(reporter);
+        assert_eq!(
+            (reporter.can_triage, reporter.can_push),
+            (Some(true), Some(false))
         );
     }
 
@@ -3537,17 +4450,24 @@ mod network_log {
     use super::*;
 
     /// Every name the recordings' paths carry, however each forge spells it.
-    const SCENE: [&str; 10] = [
+    const SCENE: &[&str] = &[
         "acme", "api", "web", "main", "charter", "save", "12", "7", SHA, MERGE,
     ];
 
     /// Each case's recording, then its self-managed override where there is one, then the
-    /// forge's own [`SCENES`], so a path only an override or a scene asks is checked too.
+    /// forge's own [`SCENES`] and its lock scenes ([`lock::scenes`]), so a path only
+    /// an override or a scene asks is checked too.
     fn paths(kind: &str) -> Vec<String> {
+        let lock_scenes = lock::scenes(kind);
         let scenes = SCENES
             .iter()
             .filter(|(k, _, _)| *k == kind)
-            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")));
+            .map(|(_, case, scene)| recording(kind, &format!("{case}.{scene}")))
+            .chain(
+                lock_scenes
+                    .iter()
+                    .map(|scene| recording(kind, &format!("lock.{scene}"))),
+            );
         CASES
             .iter()
             .flat_map(|case| {
@@ -3574,44 +4494,47 @@ mod network_log {
             .collect()
     }
 
+    /// The path of every REST call in every recording of `kind` on disk, sorted, read apart from
+    /// [`paths`]: each file in the forge's folder, whatever registers it. A REST call with no path
+    /// is kept as one that [`paths`] cannot list.
+    fn rest_calls_on_disk(kind: &str) -> Vec<String> {
+        let mut all = Vec::new();
+        for entry in std::fs::read_dir(recordings().join(kind)).unwrap() {
+            let path = entry.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let file: Value =
+                serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            for exchange in file["exchanges"].as_array().into_iter().flatten() {
+                let Some(rest) = exchange["call"]["endpoint"].get("rest") else {
+                    continue;
+                };
+                all.push(match rest["path"].as_str() {
+                    Some(listed) => listed.to_string(),
+                    None => format!("<a REST call with no path in {}>", path.display()),
+                });
+            }
+        }
+        all.sort();
+        all
+    }
+
     #[test]
     fn every_recorded_call_on_both_forges_is_listed_with_no_name_of_the_scene() {
         purlis_core::unsteered!();
         for kind in ["github", "gitlab"] {
             let paths = paths(kind);
-            // Exactly the REST calls the recordings, their overrides and the scenes hold, so a
-            // recording that lost one, or a reader that skipped some, fails here rather than
-            // checking less. GitLab's self-managed support asks each probe once (#802), and its
-            // two merge train scenes ask four each (#805). `merge_when_ready` and its scenes
-            // read the checks and merge: thirty-three on GitHub, forty-nine on GitLab (qw371:
-            // a scene per answer of purlis's own gate). Making a repo asks who the account is,
-            // its owners, the create, and the delete (GitHub reads the repo first; #1819). A
-            // search is one call (#806). A draft is one call (#2781). What a failed check found is one call (qw378). Browser
-            // proof (#2026): GitHub keeps two pictures in eight calls on a branch that is there
-            // and six on a first proof, and reads three or two of one it refuses, GitLab in two uploads, and a comment is one call on each.
-            // A fork (#4342): who the account is, the source and the fork's place, the fork, the
-            // draft and the request from it; GitLab reads the fork once more while it copies.
-            // Adding to an issue (#5694) opens one and comments on it: two calls on each. A
-            // repo's milestones (#6233) are one call on GitHub and none on GitLab (#6476).
-            // The merge hold reads a request's head, base and merge method (T1-11, R-115): one
-            // call each. Whether a ruleset protects a merge's base (R-146) is one more on each,
-            // and its scenes: on GitHub, the rules and `branches/{b}/protection` (two calls) for
-            // housekeeping-only rules, a classic protection, a plain 404 Not Found and a 403
-            // (Q252), and one rules call for a branch with a slash; on GitLab, one
-            // `repository/branches/{b}` call for each of no branch, a branch named fix-404, a
-            // wildcard rule and an unprotected branch (Q252). A request's reviews, its changes and
-            // a count of commits between two (T1-41, Q277) are one call each on GitHub and none on
-            // GitLab, and their scenes nine more on GitHub: a page each of kinds and a bad commit,
-            // two pages, three full ones, and two compares. A repo's closed list (R-212) is one
-            // call on each, and its recorded 304 one more. Whether a request landed at its head
-            // (#9038) is two calls on GitLab, the request and its merge train entry, and none on
-            // GitHub, which asks it in one GraphQL query. A branch's CI word and the commit it is
-            // about (`ci_at`, #8855) is one more on GitLab; GitHub's is GraphQL.
-            let expected = match kind {
-                "github" => 114,
-                _ => 116,
-            };
-            assert_eq!(paths.len(), expected, "{kind}: the recorded REST calls");
+            // Exactly the REST calls the forge's recordings hold, read from every file on disk,
+            // so a reader that skipped a recording, an override or a scene, or a call it could
+            // not read, fails here rather than checking less. That every file on disk is a case,
+            // an override or a scene is `every_recording_on_both_forges_names_a_case`.
+            let on_disk = rest_calls_on_disk(kind);
+            assert!(
+                !on_disk.is_empty(),
+                "{kind}: no recorded REST call was read"
+            );
+            let mut read = paths.clone();
+            read.sort();
+            assert_eq!(read, on_disk, "{kind}: the recorded REST calls");
             for path in paths {
                 let listed = purlis_core::netlog::template(&path);
                 assert!(
@@ -3672,7 +4595,6 @@ mod github_personal_account {
 /// user. A group is still asked first, and only a not-found answer falls back.
 mod gitlab_user_namespace {
     use super::*;
-    use purlis_core::forge::Failure;
 
     const GROUP: &str = "groups/solo/projects?per_page=100&page=1&include_subgroups=true\
                          &archived=false&with_shared=false";
@@ -3823,6 +4745,163 @@ fn the_native_contract_passes_with_no_forge_cli_on_path() {
         said.contains(&format!("{} passed", 4 * CASES.len())),
         "the child did not run every native case:\n{said}"
     );
+}
+
+/// The live run's per-run branches (`live.rs`, spec §7), made against a fixture that answers as
+/// GitHub's REST API `2022-11-28` does: `git/refs` makes one, and when GitHub refuses with its
+/// bare `Reference update failed`, the run either moves a branch an earlier try left at the same
+/// name or says what on the fixture blocks it. The night of 2026-12-07 went red on that bare 422
+/// with nothing more to read (run 47858550461).
+mod the_per_run_branch {
+    use super::*;
+    use purlis_core::forge::transport::{Call, Endpoint, Field, Method};
+    use std::cell::RefCell;
+
+    const API: &str = "repos/fixture/api";
+    const NAME: &str = "live/7-1/comment/base";
+    const AT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const REFUSED: &str = "Reference update failed (HTTP 422)";
+
+    /// A fixture: `refs` are the branches it holds, `rules` what `rules/branches/<name>`
+    /// answers, and a new branch is refused when `refuse` says so. It keeps every write.
+    struct Fixture {
+        refs: Vec<&'static str>,
+        rules: Value,
+        refuse: bool,
+        writes: RefCell<Vec<Call>>,
+    }
+
+    impl Fixture {
+        fn new(refs: Vec<&'static str>, rules: Value, refuse: bool) -> Self {
+            Self {
+                refs,
+                rules,
+                refuse,
+                writes: RefCell::default(),
+            }
+        }
+
+        fn get(&self, path: &str) -> Result<Value, String> {
+            if let Some(name) = path.strip_prefix(&format!("{API}/git/ref/heads/")) {
+                return self
+                    .refs
+                    .iter()
+                    .find(|r| **r == name)
+                    .map(|r| json!({"ref": format!("refs/heads/{r}"), "object": {"sha": "f00d"}}))
+                    .ok_or_else(|| format!("{path}: Not Found (HTTP 404)"));
+            }
+            if path == format!("{API}/rules/branches/{NAME}") {
+                return Ok(self.rules.clone());
+            }
+            Err(format!("nothing answers {path}"))
+        }
+
+        fn write(&self, call: &Call) -> Result<Value, String> {
+            self.writes.borrow_mut().push(call.clone());
+            let Endpoint::Rest { method, path } = &call.endpoint else {
+                return Err("not REST".into());
+            };
+            match (method, path.as_str()) {
+                (Some(Method::Post), p) if p == format!("{API}/git/refs") => {
+                    if self.refuse {
+                        Err(format!("{:?}: {REFUSED}", call.endpoint))
+                    } else {
+                        Ok(json!({"ref": format!("refs/heads/{NAME}")}))
+                    }
+                }
+                (Some(Method::Patch), p) if p == format!("{API}/git/refs/heads/{NAME}") => {
+                    Ok(json!({"ref": format!("refs/heads/{NAME}")}))
+                }
+                _ => Err(format!("nothing answers {path}")),
+            }
+        }
+
+        fn make(&self) -> Result<(), String> {
+            live::branch_at(API, NAME, AT, &|p| self.get(p), &|c| self.write(c))
+        }
+
+        fn methods(&self) -> Vec<Option<Method>> {
+            self.writes
+                .borrow()
+                .iter()
+                .map(|c| match &c.endpoint {
+                    Endpoint::Rest { method, .. } => *method,
+                    Endpoint::Graphql => None,
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_branch_the_fixture_takes_is_made_once_at_the_commit() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Vec::new(), json!([]), false);
+        assert_eq!(fixture.make(), Ok(()));
+        let writes = fixture.writes.borrow();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        assert_eq!(
+            writes[0].fields,
+            vec![
+                Field::text("ref", &format!("refs/heads/{NAME}")),
+                Field::text("sha", AT)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_branch_an_earlier_try_left_at_the_same_name_is_moved_to_the_commit() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(vec![NAME], json!([]), true);
+        assert_eq!(fixture.make(), Ok(()));
+        assert_eq!(
+            fixture.methods(),
+            vec![Some(Method::Post), Some(Method::Patch)]
+        );
+        assert_eq!(
+            fixture.writes.borrow()[1].fields,
+            vec![Field::text("sha", AT), Field::typed("force", "true")]
+        );
+    }
+
+    #[test]
+    fn a_branch_named_as_a_folder_above_it_is_named_as_what_blocks_the_scene() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(vec!["live"], json!([]), true);
+        let said = fixture.make().unwrap_err();
+        assert!(said.contains(REFUSED), "{said}");
+        assert!(
+            said.contains("`live`") && said.contains("fixture/api") && said.contains("admin"),
+            "{said}"
+        );
+        assert_eq!(
+            fixture.methods(),
+            vec![Some(Method::Post)],
+            "nothing is deleted"
+        );
+    }
+
+    #[test]
+    fn a_rule_that_applies_to_the_branch_is_named_with_its_ruleset() {
+        purlis_core::unsteered!();
+        let rules = json!([{"type": "creation", "ruleset_source_type": "Repository",
+                            "ruleset_source": "fixture/api", "ruleset_id": 42}]);
+        let fixture = Fixture::new(Vec::new(), rules, true);
+        let said = fixture.make().unwrap_err();
+        assert!(said.contains(REFUSED), "{said}");
+        assert!(
+            said.contains("creation") && said.contains("42") && said.contains("only-live"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn with_no_blocker_to_be_found_the_token_is_what_is_left_to_check() {
+        purlis_core::unsteered!();
+        let fixture = Fixture::new(Vec::new(), json!([]), true);
+        let said = fixture.make().unwrap_err();
+        assert!(said.contains(REFUSED), "{said}");
+        assert!(said.contains("Contents"), "{said}");
+    }
 }
 
 /// The live run reads its scene from each forge's own fields (`live.rs`): the two repos' ids, the
@@ -3989,7 +5068,7 @@ mod the_live_scene {
         assert_eq!((scene.merged, scene.merge.as_str()), (1, MERGE));
         assert_eq!(
             scene.issue_url(5),
-            "https://gitlab.com/fixture/api/-/issues/5"
+            "https://gitlab.com/fixture/api/-/work_items/5"
         );
     }
 
@@ -4397,6 +5476,24 @@ mod merge_when_ready_scenes {
         }
     }
 
+    /// A GitLab repo whose project answer has no `merge_trains_enabled` (#9289) may have a
+    /// train, so a request whose pipelines passed is neither merged directly, past a train
+    /// that may be there, nor put on one that may not: it stays open for a person, who lands
+    /// it. Neither a merge call nor a train call is recorded.
+    #[test]
+    fn a_gitlab_repo_that_does_not_say_whether_it_has_a_train_is_left_to_a_person() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "unknown_train", how);
+            let got = backend.merge_when_ready(&me, "acme/api", &PR, &AT, SETTLED);
+            assert!(
+                matches!(&got, Ok(Ready::Refused(why)) if why.contains("landed by a person")),
+                "{got:?}"
+            );
+            check();
+        }
+    }
+
     /// A GitLab train repo whose merge request has no passing pipeline yet is not put on the
     /// train, and not merged past it either.
     #[test]
@@ -4578,7 +5675,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(
                     "projects/acme%2Fapi/merge_requests/12",
@@ -4681,7 +5778,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get("projects/acme%2Fapi/merge_requests/12", fork),
             ],
@@ -4756,7 +5853,7 @@ mod merge_when_ready_scenes {
                     vec![
                         get(
                             "projects/acme%2Fapi",
-                            json!({"squash_option": "default_off"}),
+                            json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                         ),
                         get("projects/acme%2Fapi/merge_requests/12", mr.clone()),
                     ],
@@ -4802,7 +5899,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get("projects/acme%2Fapi/merge_requests/12", fresh),
                 get(
@@ -4827,7 +5924,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(merge, gl_mr("mergeable")),
                 get(
@@ -4868,7 +5965,7 @@ mod merge_when_ready_scenes {
             vec![
                 get(
                     "projects/acme%2Fapi",
-                    json!({"squash_option": "default_off"}),
+                    json!({"squash_option": "default_off", "merge_trains_enabled": false}),
                 ),
                 get(merge, gl_mr("mergeable")),
                 get(
@@ -5334,6 +6431,86 @@ fn the_closed_list_fixtures_are_recorded_pages() {
                 !text.contains(shape),
                 "{kind}: something shaped as a token: {shape}"
             );
+        }
+    }
+}
+
+/// GitHub's answers to a merge request purlis reads as typed outcomes rather than errors: the
+/// refusal of auto-merge on a base no rule protects, and a queue entry still waiting for its
+/// checks. Each scene runs on the recorded and the native transport.
+mod merge_answer_scenes {
+    use super::*;
+
+    const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+    const HOWS: [How; 2] = [How::Recorded, How::Native];
+
+    /// GitHub's backend over the scene `<case>.<name>.json`, the caller to ask as, and the
+    /// check that every recorded exchange was asked for.
+    fn scene(case: &str, name: &str, how: How) -> (Box<dyn ForgeBackend>, Caller, Box<dyn Fn()>) {
+        let text = recording("github", &format!("{case}.{name}"));
+        match how {
+            How::Recorded => {
+                let recorded = Arc::new(Recorded::parse(&text).unwrap());
+                let check = recorded.clone();
+                (
+                    Forge::default_of(Kind::GitHub).backend_over(recorded),
+                    caller(),
+                    Box::new(move || check.spent()),
+                )
+            }
+            _ => {
+                let over = native::over("github", default_host("github"), &text);
+                (over.backend, over.caller, over.check)
+            }
+        }
+    }
+
+    fn pr() -> Pr {
+        Pr {
+            number: 12,
+            url: String::new(),
+        }
+    }
+
+    /// A base no branch protection rule or ruleset protects has nothing for auto-merge to wait
+    /// for, and GitHub refuses it so (github.com, forge-live run 48237526748): not queued, in
+    /// GitHub's words, and no error. Kills: the refusal read as an unrecognised failure.
+    #[test]
+    fn auto_merge_on_a_base_no_rule_protects_is_not_queued_in_githubs_words() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("request_auto_merge", "unprotected", how);
+            let got = backend.request_auto_merge(&me, "acme/api", &pr(), HEAD);
+            let Ok(AutoMerge::NotQueued(why)) = &got else {
+                panic!("not queued: {got:?}");
+            };
+            assert!(
+                why.contains("Protected branch rules not configured for this branch"),
+                "{why}"
+            );
+            check();
+        }
+    }
+
+    /// GitHub enqueues only at `expectedHeadOid`, and an entry still waiting for its checks
+    /// names no head commit yet: the request is in the queue. Kills: an entry refused for the
+    /// commit it does not name, which on github.com left the request queued and merged while
+    /// the case read every try as a failure (forge-live run 48237526748).
+    #[test]
+    fn an_entry_waiting_for_its_checks_is_in_the_queue() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("enqueue_at", "awaiting_checks", how);
+            let how_to = MergeAs {
+                squash: false,
+                title: None,
+                message: None,
+            };
+            assert_eq!(
+                backend.enqueue_at(&me, "acme/api", &pr(), HEAD, &how_to),
+                Ok(())
+            );
+            check();
         }
     }
 }

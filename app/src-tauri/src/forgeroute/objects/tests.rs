@@ -92,7 +92,7 @@ fn a_ported_repo_is_asked_in_the_terms_of_its_own_port() {
 
     assert!(
         objects
-            .repo_of(Kind::GitHub, "ghes.example.com", "PR_kwDOA")
+            .repo_of(Kind::GitHub, "ghes.example.com", 8443, "PR_kwDOA")
             .is_some()
     );
     assert_eq!(lookup.terms.lock().unwrap()[0].port, 8443);
@@ -111,7 +111,7 @@ fn an_id_in_a_repo_names_that_repo_in_the_terms_of_the_runs_own_recorded_repo() 
 
     assert_eq!(
         objects
-            .repo_of(Kind::GitHub, "github.com", "PR_kwDOA")
+            .repo_of(Kind::GitHub, "github.com", 443, "PR_kwDOA")
             .map(|node| node.repo)
             .as_deref(),
         Some("acme/widgets")
@@ -128,7 +128,7 @@ fn the_answer_is_what_the_forge_said_so_another_repos_id_names_another_repo() {
 
     assert_eq!(
         run(lookup)
-            .repo_of(Kind::GitHub, "github.com", "PR_other")
+            .repo_of(Kind::GitHub, "github.com", 443, "PR_other")
             .map(|node| node.repo)
             .as_deref(),
         Some("someone/else")
@@ -140,10 +140,16 @@ fn an_id_the_forge_does_not_place_names_no_repo() {
     let lookup = Answers::of(&[("U_user", Ok(None)), ("PR_down", Err("timed out"))]);
     let objects = run(lookup);
 
-    assert_eq!(objects.repo_of(Kind::GitHub, "github.com", "U_user"), None);
-    assert_eq!(objects.repo_of(Kind::GitHub, "github.com", "PR_down"), None);
     assert_eq!(
-        objects.repo_of(Kind::GitHub, "github.com", "PR_never"),
+        objects.repo_of(Kind::GitHub, "github.com", 443, "U_user"),
+        None
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitHub, "github.com", 443, "PR_down"),
+        None
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitHub, "github.com", 443, "PR_never"),
         None
     );
 }
@@ -155,13 +161,19 @@ fn an_id_no_forge_mints_a_gitlab_repo_and_a_host_with_no_recorded_repo_are_not_a
 
     for id in ["", "PR a", "PR_a\"}", &"x".repeat(MOST_ID_LEN + 1)] {
         assert_eq!(
-            objects.repo_of(Kind::GitHub, "github.com", id),
+            objects.repo_of(Kind::GitHub, "github.com", 443, id),
             None,
             "{id}"
         );
     }
-    assert_eq!(objects.repo_of(Kind::GitLab, "github.com", "PR_a"), None);
-    assert_eq!(objects.repo_of(Kind::GitHub, "ghe.example", "PR_a"), None);
+    assert_eq!(
+        objects.repo_of(Kind::GitLab, "github.com", 443, "PR_a"),
+        None
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitHub, "ghe.example", 443, "PR_a"),
+        None
+    );
     assert_eq!(lookup.asked.load(Ordering::SeqCst), 0);
 }
 
@@ -171,12 +183,12 @@ fn a_repeated_id_is_asked_once_and_a_forge_that_failed_is_asked_again() {
     let objects = run(lookup.clone());
 
     for _ in 0..3 {
-        objects.repo_of(Kind::GitHub, "GitHub.com", "PR_a");
+        objects.repo_of(Kind::GitHub, "GitHub.com", 443, "PR_a");
     }
     assert_eq!(lookup.asked.load(Ordering::SeqCst), 1);
 
-    objects.repo_of(Kind::GitHub, "github.com", "PR_down");
-    objects.repo_of(Kind::GitHub, "github.com", "PR_down");
+    objects.repo_of(Kind::GitHub, "github.com", 443, "PR_down");
+    objects.repo_of(Kind::GitHub, "github.com", 443, "PR_down");
     assert_eq!(lookup.asked.load(Ordering::SeqCst), 3);
     assert_eq!(objects.cached(), 1);
 }
@@ -201,7 +213,7 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
     let objects = run(lookup.clone());
 
     for n in 0..MOST_CACHED + 50 {
-        objects.repo_of(Kind::GitHub, "github.com", &format!("PR_{n}"));
+        objects.repo_of(Kind::GitHub, "github.com", 443, &format!("PR_{n}"));
     }
     assert_eq!(objects.cached(), MOST_CACHED);
 
@@ -209,6 +221,7 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
     objects.repo_of(
         Kind::GitHub,
         "github.com",
+        443,
         &format!("PR_{}", MOST_CACHED + 49),
     );
     assert_eq!(
@@ -216,7 +229,7 @@ fn the_cache_is_bounded_and_forgets_the_oldest_first() {
         before,
         "the newest is kept"
     );
-    objects.repo_of(Kind::GitHub, "github.com", "PR_0");
+    objects.repo_of(Kind::GitHub, "github.com", 443, "PR_0");
     assert_eq!(
         lookup.0.load(Ordering::SeqCst),
         before + 1,
@@ -608,24 +621,29 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
 
     assert_eq!(
         objects
-            .pull_head(Kind::GitHub, "github.com", number)
+            .pull_head(Kind::GitHub, "github.com", 443, number)
             .map(|h| h.branch),
         Some("fix".to_owned())
     );
     assert!(
         objects
-            .pull_head(Kind::GitHub, "elsewhere.example", number)
+            .pull_head(Kind::GitHub, "elsewhere.example", 443, number)
             .is_none()
     );
     assert!(
         objects
-            .pull_head(Kind::GitLab, "github.com", number)
+            .pull_head(Kind::GitLab, "github.com", 443, number)
             .is_none(),
         "no GitLab repo of this run on that host"
     );
     assert!(
         objects
-            .pull_head(Kind::GitHub, "github.com", PullRef::Node("not a node id!"))
+            .pull_head(
+                Kind::GitHub,
+                "github.com",
+                443,
+                PullRef::Node("not a node id!")
+            )
             .is_none()
     );
     assert_eq!(lookup.0.load(Ordering::SeqCst), 1);
@@ -640,6 +658,7 @@ fn a_lookup_that_cannot_read_a_head_makes_the_head_unknown() {
             .pull_head(
                 Kind::GitHub,
                 "github.com",
+                443,
                 PullRef::Number {
                     repo: "acme/widgets",
                     number: 3
@@ -790,14 +809,14 @@ fn an_issue_named_by_its_numeric_id_is_asked_about_in_the_form_the_route_sends()
 
     assert_eq!(
         objects
-            .repo_of(Kind::GitHub, "github.com", "MDU6SXNzdWU2NjYxODE5MDcy")
+            .repo_of(Kind::GitHub, "github.com", 443, "MDU6SXNzdWU2NjYxODE5MDcy")
             .map(|node| node.repo)
             .as_deref(),
         Some("acme/widgets")
     );
     assert_eq!(
         objects
-            .repo_of(Kind::GitHub, "github.com", "MDU6SXNzdWUxMg==")
+            .repo_of(Kind::GitHub, "github.com", 443, "MDU6SXNzdWUxMg==")
             .map(|node| node.repo)
             .as_deref(),
         Some("someone/else")
@@ -842,11 +861,11 @@ fn a_run_cannot_say_a_branchs_tip_where_its_lookup_cannot_read_one() {
     // refuses the dispatch.
     let objects = run(Answers::of(&[]));
     assert_eq!(
-        objects.branch_tip(Kind::GitHub, "github.com", "acme/widgets", "fix"),
+        objects.branch_tip(Kind::GitHub, "github.com", 443, "acme/widgets", "fix"),
         None
     );
     assert_eq!(
-        objects.branch_tip(Kind::GitLab, "github.com", "acme/widgets", "fix"),
+        objects.branch_tip(Kind::GitLab, "github.com", 443, "acme/widgets", "fix"),
         None
     );
 }
@@ -921,7 +940,7 @@ fn pull_of(
         typename: "PullRequest",
         number,
     }))
-    .pull_of(Kind::GitHub, "github.com", "PR_kwDOA")
+    .pull_of(Kind::GitHub, "github.com", 443, "PR_kwDOA")
 }
 
 #[test]
@@ -934,7 +953,7 @@ fn a_node_of_another_type_is_no_pull_request_and_its_number_is_not_asked() {
         number: Err("not asked"),
     }));
     assert_eq!(
-        objects.pull_of(Kind::GitHub, "github.com", "I_kwDOA"),
+        objects.pull_of(Kind::GitHub, "github.com", 443, "I_kwDOA"),
         Ok(None)
     );
 }
@@ -1031,4 +1050,119 @@ fn j1s_fake_objects_sends_the_queries_this_lookup_sends() {
             route.display()
         );
     }
+}
+
+/// A GitHub Enterprise Server whose answers depend on the port it is asked on: on `:443` the id
+/// is a pull request of `acme/widgets` and `fix` is at [`HEAD`]; the server on `:8443`, a forge
+/// of its own, knows neither.
+struct ByPort(AtomicUsize);
+
+impl NodeRepos for ByPort {
+    fn repo_of_node(&self, request: &CredentialRequest, _: &str) -> Result<Option<Node>, String> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok((request.port == 443).then(|| Node::new("acme/widgets", "PullRequest")))
+    }
+
+    fn pull_number_of_node(
+        &self,
+        request: &CredentialRequest,
+        _: &str,
+    ) -> Result<Option<u64>, String> {
+        Ok((request.port == 443).then_some(5))
+    }
+
+    fn pull_head(
+        &self,
+        request: &CredentialRequest,
+        _: PullRef<'_>,
+    ) -> Result<Option<PullHead>, String> {
+        Ok((request.port == 443).then(|| PullHead {
+            repo: "acme/widgets".to_owned(),
+            branch: "fix".to_owned(),
+            oid: HEAD.to_owned(),
+            deletes_on_merge: Some(false),
+        }))
+    }
+
+    fn branch_tip(
+        &self,
+        request: &CredentialRequest,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<String>, String> {
+        Ok((request.port == 443).then(|| HEAD.to_owned()))
+    }
+}
+
+/// The same repo path recorded on two forges of one hostname, at `:443` and at `:8443`.
+fn run_on_two_ports(lookup: Arc<ByPort>) -> RunObjects {
+    let on = |port| {
+        AllowedRepo::new(
+            Kind::GitHub,
+            "ghes.example.com",
+            port,
+            "acme/widgets",
+            "main",
+        )
+        .unwrap()
+    };
+    RunObjects::new(ChatId::new("run-1"), vec![on(443), on(8443)], lookup)
+}
+
+#[test]
+fn a_forge_on_another_port_of_the_same_host_never_answers_for_this_one() {
+    let lookup = Arc::new(ByPort(AtomicUsize::new(0)));
+    let objects = run_on_two_ports(lookup.clone());
+    let number = PullRef::Number {
+        repo: "acme/widgets",
+        number: 5,
+    };
+    // Asked on :443 first, so a cache keyed by host alone would hand its answer to :8443.
+    assert!(
+        objects
+            .repo_of(Kind::GitHub, "ghes.example.com", 443, "PR_kwDOA")
+            .is_some()
+    );
+    assert_eq!(
+        objects.repo_of(Kind::GitHub, "ghes.example.com", 8443, "PR_kwDOA"),
+        None
+    );
+    assert_eq!(
+        lookup.0.load(Ordering::SeqCst),
+        2,
+        "each forge is asked once"
+    );
+    assert_eq!(
+        objects.pull_of(Kind::GitHub, "ghes.example.com", 8443, "PR_kwDOA"),
+        Ok(None)
+    );
+    assert!(
+        objects
+            .pull_head(Kind::GitHub, "ghes.example.com", 443, number)
+            .is_some()
+    );
+    assert_eq!(
+        objects.pull_head(Kind::GitHub, "ghes.example.com", 8443, number),
+        None
+    );
+    assert_eq!(
+        objects.branch_tip(Kind::GitHub, "ghes.example.com", 443, "acme/widgets", "fix"),
+        Some(HEAD.to_owned())
+    );
+    assert_eq!(
+        objects.branch_tip(
+            Kind::GitHub,
+            "ghes.example.com",
+            8443,
+            "acme/widgets",
+            "fix"
+        ),
+        None
+    );
+    // A port the run records no repo on is nobody's to ask.
+    assert_eq!(
+        objects.repo_of(Kind::GitHub, "ghes.example.com", 9443, "PR_kwDOA"),
+        None
+    );
+    assert_eq!(lookup.0.load(Ordering::SeqCst), 2);
 }

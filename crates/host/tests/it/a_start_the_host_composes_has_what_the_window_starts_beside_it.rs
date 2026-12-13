@@ -329,6 +329,152 @@ async fn a_probe_is_issued_no_hook_token() {
     assert_eq!(env_of(&spec, "TOKEN").as_deref(), Some(""));
 }
 
+/// A Probe of project [`PROJECT`] on profile `work`, pushing from `purlis`.
+fn a_probe_on_work() -> StartProgram {
+    let mut probe = composed(None);
+    probe.kind = ProgramKind::Probe;
+    probe.probe_clone = Some("purlis".into());
+    probe
+}
+
+/// **#8288 (PR 2): a running Probe is no chat in what the host lists of its chats**: the window
+/// reads a program the host answers as a chat as one it must put back, show or close, and a
+/// Probe is none of them. It lives for seconds, and the desktop that started it waits for its end.
+#[tokio::test]
+async fn a_running_probe_is_no_chat_in_what_the_host_lists() {
+    let linked = linked().await;
+    let chat = linked
+        .client
+        .start_program(composed(None))
+        .await
+        .expect("a chat started");
+    linked
+        .client
+        .start_program(a_probe_on_work())
+        .await
+        .expect("a probe started");
+
+    let listed = linked.client.list().await.expect("listed");
+    let open = linked.client.open_chats_of(PROJECT).await.expect("open");
+
+    assert_eq!(
+        listed
+            .iter()
+            .map(|one| one.chat.as_str())
+            .collect::<Vec<_>>(),
+        [chat.as_str()],
+        "the chats the host lists"
+    );
+    assert_eq!(open.len(), 1, "the chats the host says are open: {open:?}");
+    assert_eq!(
+        Some(open[0].number),
+        listed[0].number,
+        "the one it says is open is the chat"
+    );
+    // What a window takes back after a relaunch: a Probe, running or ended, is none of it.
+    let session::Answer::Programs(taken_back) = linked
+        .client
+        .call(session::Command::ProgramsOf {
+            project: PROJECT.into(),
+        })
+        .await
+        .expect("programs asked")
+    else {
+        panic!("not a list of programs");
+    };
+    assert!(
+        taken_back
+            .iter()
+            .all(|program| program.kind != ProgramKind::Probe),
+        "a probe is taken back: {taken_back:?}"
+    );
+}
+
+/// **#8288 (PR 2): a Probe leaves no gap in the numbers of the chats**: it is no chat of the
+/// window's, so the chat that is started after it is the pool's first, not its second.
+#[tokio::test]
+async fn a_closed_probe_leaves_no_gap_in_the_numbers_of_the_chats_after_it() {
+    let linked = linked().await;
+    let probe = linked
+        .client
+        .start_program(a_probe_on_work())
+        .await
+        .expect("a probe started");
+    linked
+        .client
+        .call(session::Command::Close { program: probe })
+        .await
+        .expect("a probe closed");
+
+    linked
+        .client
+        .start_program(composed(None))
+        .await
+        .expect("a chat started");
+
+    let listed = linked.client.list().await.expect("listed");
+    assert_eq!(
+        listed.iter().map(|one| one.number).collect::<Vec<_>>(),
+        [Some(1)],
+        "the chat's number"
+    );
+}
+
+/// **#8288 (PR 2): a chat started while a Probe runs keeps the number its window dealt it**: a
+/// Probe holds none, where one it held would have the chat started under another and closed.
+#[tokio::test]
+async fn a_chat_started_while_a_probe_runs_keeps_the_number_its_window_dealt_it() {
+    let linked = linked().await;
+    linked
+        .client
+        .start_program(a_probe_on_work())
+        .await
+        .expect("a probe started");
+    let mut chat = composed(None);
+    chat.number = Some(1);
+
+    linked
+        .client
+        .start_program(chat)
+        .await
+        .expect("a chat started");
+
+    let listed = linked.client.list().await.expect("listed");
+    assert_eq!(
+        listed.iter().map(|one| one.number).collect::<Vec<_>>(),
+        [Some(1)],
+        "the chat's number"
+    );
+}
+
+/// **#8288 (PR 2): a running Probe does not keep a profile from being forgotten**: it ends in
+/// seconds, nobody starts it by a profile's work, and a profile held for forgetting would wait on
+/// a check it never needs. A chat on the profile still does.
+#[tokio::test]
+async fn a_running_probe_does_not_block_forgetting_its_profile() {
+    let linked = linked().await;
+    linked
+        .client
+        .start_program(a_probe_on_work())
+        .await
+        .expect("a probe started");
+
+    assert!(
+        linked.hosting.hold_to_forget("work", None).is_ok(),
+        "only a probe runs on it"
+    );
+
+    linked
+        .client
+        .start_program(composed(None))
+        .await
+        .expect("a chat started");
+    assert!(
+        linked.hosting.hold_to_forget("work", None).is_err(),
+        "a chat on it still keeps it"
+    );
+}
+
 /// **#8288: a start of any kind but a Probe that names a Probe's clone is refused**, a browser's
 /// among them, before anything of it starts.
 #[tokio::test]

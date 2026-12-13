@@ -86,9 +86,21 @@ pub(crate) struct Store {
     /// What a link in it reaches outside of, as a sentence names it: `its workspace`, or
     /// `the persona store` for a persona's memory held from the project's root.
     within: String,
-    /// Whether this store holds its own lock for as long as it is held ([`Store::open`]): a
-    /// [`Store::lock`] of it then takes nothing more.
-    kept: bool,
+    /// Which lock this store holds of its own for as long as it is held ([`Store::open`],
+    /// [`Store::open_to_read`]).
+    kept: Kept,
+}
+
+/// The lock a [`Store`] holds of its own for as long as it is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    /// None: a [`Store::lock`] of it takes one.
+    Not,
+    /// Shared, to read ([`Store::open_to_read`]): a [`Store::lock`] of it is refused, as it
+    /// would wait on its own shared hold.
+    Shared,
+    /// Exclusive ([`Store::open`]): a [`Store::lock`] of it takes nothing more.
+    Whole,
 }
 
 /// The sentence for a store reached through a link, or holding one at `inside`. Never the
@@ -245,6 +257,27 @@ impl Store {
         store: &str,
         make: bool,
     ) -> Result<Option<Self>, String> {
+        Self::open_as(root, place, store, make, FlockOperation::LockExclusive)
+    }
+
+    /// [`Store::open`] for a tool that only reads, never makes the store, and holds its lock
+    /// shared (#9518): another reader there, another chat's among them, never waits for it, nor
+    /// it for that one.
+    pub(crate) fn open_to_read(
+        root: &std::path::Path,
+        place: &Place,
+        store: &str,
+    ) -> Result<Option<Self>, String> {
+        Self::open_as(root, place, store, false, FlockOperation::LockShared)
+    }
+
+    fn open_as(
+        root: &std::path::Path,
+        place: &Place,
+        store: &str,
+        make: bool,
+        lock: FlockOperation,
+    ) -> Result<Option<Self>, String> {
         let wanted = if make { Make::Store } else { Make::Nothing };
         let Some(held) = Self::hold(root, place, store, wanted, Who::Chat)? else {
             if let Place::Workspace(ws) = place
@@ -256,7 +289,11 @@ impl Store {
         };
         // Best effort, as `rewrite::Lock` is: released when the descriptor closes.
         let mut held = held;
-        held.kept = rustix::fs::flock(&held.fd, FlockOperation::LockExclusive).is_ok();
+        held.kept = match (rustix::fs::flock(&held.fd, lock), lock) {
+            (Err(_), _) => Kept::Not,
+            (Ok(()), FlockOperation::LockShared) => Kept::Shared,
+            (Ok(()), _) => Kept::Whole,
+        };
         held.refuse_anything_odd()?;
         Ok(Some(held))
     }
@@ -289,7 +326,7 @@ impl Store {
             below: String::new(),
             said: said.clone(),
             within,
-            kept: false,
+            kept: Kept::Not,
         };
         let Some(mut held) = below.sub(store, make != Make::Nothing)? else {
             return Ok(None);
@@ -324,7 +361,7 @@ impl Store {
             below: format!("workspaces/{ws}"),
             said,
             within: "its workspace".to_owned(),
-            kept: false,
+            kept: Kept::Not,
         }))
     }
 
@@ -338,7 +375,7 @@ impl Store {
             below: String::new(),
             said: "the project".to_owned(),
             within: "the project".to_owned(),
-            kept: false,
+            kept: Kept::Not,
         })
     }
 
@@ -401,7 +438,7 @@ impl Store {
             below,
             said: self.said.clone(),
             within: self.within.clone(),
-            kept: false,
+            kept: Kept::Not,
         }))
     }
 
@@ -426,8 +463,16 @@ impl Store {
         use crate::rewrite::Waited;
         // Held whole already, by this holder ([`Store::open`]): taken again on another open file
         // it would wait on itself (#5572), and let go it would end the hold early.
-        if self.kept {
-            return Ok(Locked(None, std::marker::PhantomData));
+        match self.kept {
+            Kept::Whole => return Ok(Locked(None, std::marker::PhantomData)),
+            // Held shared, to read: an exclusive lock would wait on that very hold.
+            Kept::Shared => {
+                return Err(format!(
+                    "{} is held only to read, so it can't be locked to write; nothing was done",
+                    self.said
+                ));
+            }
+            Kept::Not => {}
         }
         let dir = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let Ok(own) = rustix::fs::openat(&self.fd, ".", dir, Mode::empty()) else {
@@ -1187,6 +1232,34 @@ mod tests {
         assert!(
             rustix::fs::flock(&other, FlockOperation::NonBlockingLockExclusive).is_err(),
             "the hold ended with the lock taken within it"
+        );
+    }
+
+    /// **A store held only to read is never taken as held whole** (#9518): its shared hold
+    /// lets another reader in, so a [`Store::lock`] of it is refused at once, never answered as
+    /// if it held the store exclusively.
+    #[test]
+    fn a_store_held_to_read_is_refused_a_lock_to_write() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("workspaces/alpha/todos")).unwrap();
+        let place = Place::Workspace("alpha".to_owned());
+        let store = Store::open_to_read(root.path(), &place, "todos")
+            .unwrap()
+            .expect("the store");
+        let other = std::fs::File::open(root.path().join("workspaces/alpha/todos")).unwrap();
+        assert!(
+            rustix::fs::flock(&other, FlockOperation::NonBlockingLockShared).is_ok(),
+            "another reader is let in"
+        );
+
+        let refused = store
+            .lock_within(std::time::Duration::from_millis(100))
+            .map(drop);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("held only to read")),
+            "{refused:?}"
         );
     }
 

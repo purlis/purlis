@@ -255,7 +255,7 @@ impl FakeObjects {
 }
 
 impl ObjectRepo for FakeObjects {
-    fn repo_of(&self, _: Kind, _: &str, node_id: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, node_id: &str) -> Option<Node> {
         self.node(node_id).ok().flatten()
     }
 
@@ -263,6 +263,7 @@ impl ObjectRepo for FakeObjects {
         &self,
         _: Kind,
         _: &str,
+        _: u16,
         node_id: &str,
     ) -> Result<Option<(String, u64)>, Unanswered> {
         // Only a pull request has a number: another node costs no second read.
@@ -283,7 +284,7 @@ impl ObjectRepo for FakeObjects {
             .map(|number| (repo, number)))
     }
 
-    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(&self, _: Kind, _: &str, _: u16, pull: PullRef<'_>) -> Option<PullHead> {
         match pull {
             PullRef::Node(id) => {
                 let answer = self.graphql(
@@ -310,7 +311,7 @@ impl ObjectRepo for FakeObjects {
         }
     }
 
-    fn branch_tip(&self, _: Kind, _: &str, repo: &str, branch: &str) -> Option<String> {
+    fn branch_tip(&self, _: Kind, _: &str, _: u16, repo: &str, branch: &str) -> Option<String> {
         let (owner, name) = repo.split_once('/')?;
         let answer = self.graphql(
             "query($owner: String!, $name: String!, $ref: String!) { \

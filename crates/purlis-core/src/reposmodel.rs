@@ -36,7 +36,7 @@ pub mod words;
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
 pub use crate::finished::held::one_line;
 pub use needs::{
-    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, in_change,
+    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, checks_of, in_change,
     in_urgency_order, needs_you, open_request,
 };
 pub use words::words;
@@ -538,6 +538,8 @@ pub enum ReasonKind {
     Proposed,
     SetAside,
     Failed,
+    /// Its last commit is not shown, and why (#9112, D41).
+    NoCommit,
 }
 
 /// **What a button or menu item does** (design §7.1, *Where each act is carried*).

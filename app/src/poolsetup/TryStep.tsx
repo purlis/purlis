@@ -57,12 +57,14 @@ export function TryStep({
   const [triedIn, setTriedIn] = useState<string>();
   /** The link's round trip, measured by this visit's try, on a pool on another machine (#6272). */
   const [link, setLink] = useState<PoolSetupCheck>();
+  /** gh and git push, as a Probe on the pool's runner proved them this visit (#8288). */
+  const [forge, setForge] = useState<PoolSetupCheck[]>([]);
   const stepChecks = step.checks;
   const passed = step.state === "done";
   // Anything that didn't pass, skipped or not done, keeps the end from reading as done. The
   // link's round trip is a measure, said beside them: a chat started over it.
-  const except = stepChecks.some((check) => check.verdict !== "ok");
-  const checks = link ? [...stepChecks, link] : stepChecks;
+  const except = [...stepChecks, ...forge].some((check) => check.verdict !== "ok");
+  const checks = [...stepChecks, ...(link ? [link] : []), ...forge];
 
   // Leaving the step, or closing the tab, cancels a try still under way (#4976).
   useEffect(
@@ -77,6 +79,7 @@ export function TryStep({
     under.current = true;
     setFailed(undefined);
     setLink(undefined);
+    setForge([]);
     const tried = await commands.poolSetupTry(plane, pool, workspace ?? null);
     under.current = false;
     setTrying(false);
@@ -86,6 +89,7 @@ export function TryStep({
     if (tried.data.cancelled) return;
     setTriedIn(tried.data.workspace ?? undefined);
     setLink(tried.data.link ?? undefined);
+    setForge(tried.data.forge);
     changed();
   };
 

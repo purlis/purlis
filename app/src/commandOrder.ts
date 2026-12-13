@@ -121,8 +121,28 @@ export const LANES = {
       "dispatchGoneTold",
     ],
   },
-  /** The project's work log: the item a chat is linked to. */
-  workLink: { reads: ["chatWorkItem"], changes: ["chatWorkLink", "chatWorkUnlink"] },
+  /** The project's work log: the item a chat is linked to, and the Work model laid over it.
+   *  Start a chat on this (W15) links the chat it starts, so it waits for the reads before it. */
+  workLink: {
+    reads: ["chatWorkItem", "workModel"],
+    changes: ["chatWorkLink", "chatWorkUnlink", "startChatOnItem"],
+  },
+  /**
+   * This machine's lock stores (G12a, #7208): each repo's last lock read, which the read keeps
+   * again when it is stale, and the gaps the person accepted, which only the window's accept
+   * press and its withdrawal change (G12b), and the day each repo's lock warning was seen, which
+   * the window keeps once it drew the warning in sight or the person dismissed it (#9506).
+   */
+  lock: {
+    reads: ["lockShown"],
+    changes: ["lockGapAccept", "lockGapWithdraw", "lockAcceptancesWithdrawAll", "lockWarningShown"],
+  },
+  /**
+   * A work item on its forge (W12, #738): the detail pane's read of an issue, and the person's
+   * save to it. A read asked after a save waits for it, so the pane never draws the item as it was
+   * before the save it just made. No file of the project's: the forge holds it.
+   */
+  workItem: { reads: ["workItem"], changes: ["saveWorkItem"] },
   /** This machine's store: the person's pins in a project, by its path. */
   pins: {
     reads: ["planePins", "chatsRunOn", "projectChatsRunOn"],
@@ -187,10 +207,6 @@ export const OUTSIDE_THE_LANES: Partial<Record<keyof typeof commands, string>> =
     "order of the person's own typing, which a lane behind a slow read would break. Its line in " +
     "the network record is a look back, read again at the next look.",
   keepSandboxBlockForTasks: "As keepSandboxBlock, for each task held on the block.",
-  gitlabAccessSet:
-    "It keeps a token in a vault and writes a tool line before its Allow, which would hold every " +
-    "read of the sandbox's lane behind it. Its Allow is one the person made by pressing Set up, " +
-    "and Settings reads the standing again after it.",
   addProjectForge:
     "It writes the manifest's forges, which no read of the sandbox's lane draws; Settings reads " +
     "the file again after it. The read it answers with drops the confirmed hosts the file no " +

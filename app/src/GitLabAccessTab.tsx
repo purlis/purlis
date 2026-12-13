@@ -18,8 +18,9 @@ const ACCOUNTS: SettingsLink = { group: "you.accounts" };
 /**
  * **GitLab access** (#1349): where a GitLab token set up before One login (ADR 0128) for a chat's
  * `glab` is seen and removed. Nothing new is set up here any more (#8244): chats use the person's
- * own GitLab sign-in, and the core refuses every setup, so the tab has no token box. A row for
- * each GitLab host the project's clones are on, read fresh as the tab opens and after each removal.
+ * own GitLab sign-in, and the setup is gone from the core (G8 of #7133), so the tab has no token
+ * box. A row for each GitLab host the project's clones are on, read fresh as the tab opens and
+ * after each removal.
  */
 
 function Row({ row, busy, onRemove }: { row: GitlabRow; busy: boolean; onRemove: () => void }) {

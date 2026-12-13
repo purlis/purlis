@@ -114,11 +114,11 @@ impl Upstream for Fake {
 pub struct KeptHeads;
 
 impl ObjectRepo for KeptHeads {
-    fn repo_of(&self, _: Kind, _: &str, _: &str) -> Option<Node> {
+    fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
         None
     }
 
-    fn pull_head(&self, _: Kind, _: &str, pull: PullRef<'_>) -> Option<PullHead> {
+    fn pull_head(&self, _: Kind, _: &str, _: u16, pull: PullRef<'_>) -> Option<PullHead> {
         let PullRef::Number { repo, number: 1 } = pull else {
             return None;
         };
@@ -338,6 +338,24 @@ impl World {
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// `repos` in place of [`Self::new`]'s, the proxy asking `named` which CI storage host the
+    /// project names for a GitLab instance (G9b-I), as the app reads `[gitlab_ci_storage]`.
+    #[allow(dead_code)]
+    pub fn naming_ci_storage(
+        repos: Vec<AllowedRepo>,
+        named: purlis_core::forge::proxy::CiStorageHosts,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(Box::new(Creds), Box::new(NoObjects)).with_gitlab_ci_storage(named),
+            repos,
+            Arc::new(purlis_core::forge::pin::NoPin),
+            None,
             None,
             None,
             None,
@@ -624,14 +642,15 @@ pub fn client_config(ca_pem: &str) -> Arc<rustls::ClientConfig> {
     roots
         .add(rustls::pki_types::CertificateDer::from(der))
         .expect("a certificate");
+    // Deprecated upstream; `ring` is still the provider purlis uses (`tlsroute::ring_provider`).
+    #[expect(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
     Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
     )
 }
 

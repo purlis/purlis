@@ -1,0 +1,95 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The `glab` the forge listener, end-to-end and spike jobs run: the version
+# `tools/forge-clients.toml` pins, installed from its release archive, never `go install`, whose
+# lookup in Go's checksum database failed mid-stream and turned jobs red before any test ran
+# (#9203). It goes first on PATH.
+#
+# As `.github/actions/pinned-gh` does: the archive is cached, never what was unpacked from it, and
+# its sha256 is checked against the file's line for this runner's platform on every run, a cache
+# hit too. Only a run on `main` saves the cache, and these workflows do not run on a push to
+# `main`: the cache is warmed only by a manual `workflow_dispatch` on `main`.
+name: The pinned glab
+description: Installs the glab tools/forge-clients.toml pins, from its release archive, its sha256 checked.
+runs:
+  using: composite
+  steps:
+    - id: pin
+      shell: bash
+      run: |
+        # `tomllib` is Python 3.11's: a Mac's first `python3` may be an older one.
+        python=
+        for candidate in python3 python3.14 python3.13 python3.12 python3.11; do
+          if "$candidate" -c 'import tomllib' > /dev/null 2>&1; then python=$candidate; break; fi
+        done
+        if [ -z "$python" ]; then
+          echo "::error::no Python 3.11 or newer on PATH to read tools/forge-clients.toml"
+          exit 1
+        fi
+        "$python" - <<'PY' >> "$GITHUB_OUTPUT"
+        import os, re, sys, tomllib
+        glab = tomllib.load(open("tools/forge-clients.toml", "rb"))["glab"]
+        system = {"Linux": "linux", "macOS": "darwin"}[os.environ["RUNNER_OS"]]
+        arch = {"X64": "amd64", "ARM64": "arm64"}[os.environ["RUNNER_ARCH"]]
+        platform = f"{system}_{arch}"
+        sha256 = glab.get("sha256", {}).get(platform, "")
+        # Anything but a sha256 (a placeholder too) stops the install here, rather than run an
+        # unchecked glab.
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+            print(f"::error file=tools/forge-clients.toml::[glab.sha256] {platform} is {sha256!r}, not a sha256", file=sys.stderr)
+            sys.exit(1)
+        print(f"dir={os.environ['RUNNER_TEMP']}/pinned-glab")
+        print(f"version={glab['version']}")
+        print(f"asset=glab_{glab['version']}_{platform}.tar.gz")
+        print(f"sha256={sha256}")
+        PY
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pin.outputs.dir }}/archive
+        key: pinned-glab-archive-${{ steps.pin.outputs.asset }}-${{ steps.pin.outputs.sha256 }}
+    - name: The pinned glab, checked and first on PATH
+      shell: bash
+      env:
+        VERSION: ${{ steps.pin.outputs.version }}
+        ASSET: ${{ steps.pin.outputs.asset }}
+        SHA256: ${{ steps.pin.outputs.sha256 }}
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/pinned-glab/archive"
+        unpacked="$RUNNER_TEMP/pinned-glab/unpacked"
+        mkdir -p "$archive"
+        rm -rf "$unpacked"
+        mkdir -p "$unpacked"
+        if [ ! -f "$archive/$ASSET" ]; then
+          curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+            --connect-timeout 20 --max-time 300 \
+            --output "$archive/$ASSET" "https://gitlab.com/gitlab-org/cli/-/releases/v$VERSION/downloads/$ASSET"
+        fi
+        # macOS 15's BSD `sha256sum` takes no `--check`: `-c -` reads the sum from stdin in GNU,
+        # BSD and `shasum` alike. A mismatch exits non-zero and ends the step.
+        # BSD `sha256sum -c -` exits 0 on a malformed line, so the sum's shape is checked first.
+        [[ $SHA256 =~ ^[0-9a-fA-F]{64}$ ]] || { echo "::error::the pinned sha256 for $ASSET is not a sha256"; exit 1; }
+        if command -v sha256sum > /dev/null; then check=(sha256sum); else check=(shasum -a 256); fi
+        echo "$SHA256  $archive/$ASSET" | "${check[@]}" -c -
+        tar -xzf "$archive/$ASSET" -C "$unpacked"
+        # The archive keeps the program under `bin/`; found by name, so a layout change is a clear
+        # error rather than a missing file.
+        found=$(find "$unpacked" -type f -name glab -print -quit)
+        if [ -z "$found" ]; then
+          echo "::error::$ASSET holds no glab"
+          exit 1
+        fi
+        bin=$(dirname "$found")
+        # `glab 1.119.0 (…)`, or `glab version …` in older releases.
+        "$bin/glab" --version | head -1 | grep -qE "^glab (version )?${VERSION//./\\.}( |$)" || {
+          echo "::error::$bin/glab is not glab $VERSION"
+          exit 1
+        }
+        echo "$bin" >> "$GITHUB_PATH"
+    - if: github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pin.outputs.dir }}/archive
+        key: ${{ steps.restore.outputs.cache-primary-key }}

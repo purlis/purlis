@@ -632,6 +632,20 @@ const GITLAB: Table = &[
         ("pipelines", Conn("Pipeline")),
         ("pipeline", Obj("Pipeline")),
         ("milestones", Conn("Milestone")),
+        // Row 63 (G9b-J): the project's merge trains, GitHub's merge queue read only, and its
+        // jobs, GitHub's check runs.
+        ("mergeTrains", Conn("MergeTrain")),
+        ("jobs", Conn("CiJob")),
+    ]),
+    // A merge train and its cars, read only, as GitHub's merge queue entries are. A car's
+    // `targetProject` is left out: the project is already the one named.
+    ("MergeTrain", &["targetBranch"], &[("cars", Conn("MergeTrainCar"))]),
+    ("MergeTrainCar", &[
+        "id", "index", "status", "targetBranch", "createdAt", "updatedAt", "mergedAt", "duration",
+    ], &[
+        ("mergeRequest", Obj("MergeRequest")),
+        ("pipeline", Obj("Pipeline")),
+        ("user", Obj("UserCore")),
     ]),
     ("GlRepository", &["rootRef", "exists", "empty"], &[]),
     ("MergeRequest", &[
@@ -651,7 +665,9 @@ const GITLAB: Table = &[
         ("discussions", Conn("Discussion")),
         ("headPipeline", Obj("Pipeline")),
         ("diffStatsSummary", Obj("DiffStatsSummary")),
+        ("diffRefs", Obj("DiffRefs")),
     ]),
+    ("DiffRefs", &["baseSha", "headSha", "startSha"], &[]),
     ("DiffStatsSummary", &["additions", "deletions", "changes", "fileCount"], &[]),
     ("Issue", &[
         "id", "iid", "title", "description", "state", "webUrl",
@@ -668,7 +684,15 @@ const GITLAB: Table = &[
     ("Note", &[
         "id", "body", "createdAt", "updatedAt", "system", "url", "resolvable",
         "resolved", "internal",
-    ], &[("author", Obj("UserCore")), ("resolvedBy", Obj("UserCore"))]),
+    ], &[
+        ("author", Obj("UserCore")),
+        ("resolvedBy", Obj("UserCore")),
+        // Where a diff note is, GitHub's review thread's path and line (row 63).
+        ("position", Obj("DiffPosition")),
+    ]),
+    ("DiffPosition", &["filePath", "newPath", "oldPath", "newLine", "oldLine", "positionType"], &[
+        ("diffRefs", Obj("DiffRefs")),
+    ]),
     ("Discussion", &["id", "createdAt", "resolvable", "resolved", "replyId"], &[
         ("notes", Conn("Note")),
         ("resolvedBy", Obj("UserCore")),
@@ -710,9 +734,18 @@ const GITLAB: Table = &[
         ("stages", Conn("CiStage")),
     ]),
     ("DetailedStatus", &["text", "label", "group", "icon", "tooltip", "detailsPath", "hasDetails"], &[]),
-    ("CiJob", &["id", "name", "status", "duration", "startedAt", "finishedAt", "webPath", "allowFailure"], &[]),
+    // A bridge job's `downstreamPipeline` is left out: it may be another project's.
+    ("CiJob", &[
+        "id", "name", "status", "duration", "startedAt", "finishedAt", "webPath", "allowFailure",
+        "createdAt", "queuedAt", "refName", "shortSha", "retryable", "active",
+    ], &[
+        ("detailedStatus", Obj("DetailedStatus")),
+        ("stage", Obj("CiStage")),
+    ]),
     ("CiStage", &["id", "name", "status"], &[]),
 ];
 
+#[cfg(test)]
+mod gitlab_tests;
 #[cfg(test)]
 mod tests;

@@ -44,6 +44,8 @@ function updates(state: UpdateState, over: Partial<Updates> = {}): Updates {
     install: () => {},
     choose: () => {},
     restart: () => {},
+    shown: 0,
+    show: () => {},
     ...over,
   };
 }

@@ -203,6 +203,7 @@ fn listing(branches: &[&str]) -> Listing {
         folders: branches
             .iter()
             .map(|branch| ListedFolder {
+                borrows_objects: false,
                 folder: folder(branch),
                 branch: Some((*branch).to_owned()),
                 path: PathBuf::from(format!("{PLANE}/alpha/api/{branch}")),
@@ -592,6 +593,7 @@ fn a_project_held_again_asks_by_head_once_for_a_merge() {
     let mut both = listing(&["lane"]);
     both.repos.push("web".into());
     both.folders.push(ListedFolder {
+        borrows_objects: false,
         folder: Folder {
             ws: "alpha".into(),
             repo: "web".into(),

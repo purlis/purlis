@@ -103,7 +103,8 @@ pub struct Server {
 ///   the app to start it again (`restart_on_the_session_bus`, `restart_to_update`);
 /// - **it starts a chat or a shell as the person**: `ask_persona_chat`, `start_chat`,
 ///   `cancel_chat_start`,
-///   `start_chat_here`, `open_session`, `open_shell_in_branch`, `first_task_run`,
+///   `start_chat_here`, `start_chat_on_item` (the Work view's Start a chat on this, W15),
+///   `open_session`, `open_shell_in_branch`, `first_task_run`,
 ///   `resume_session`, `retry_chat_that_did_not_start`, `retry_project`, `reopen_finished_task`,
 ///   `reopen_closed_chat` (Reopen on a closed chat's card, #6485), `curate` (a
 ///   chat with a curation's prompt typed), and `relaunch` (the launch's answer, which starts
@@ -311,9 +312,20 @@ pub const WINDOW_ONLY: &[&str] = &[
     "agent_identities",
     "agent_identity_remove",
     "gitlab_access_list",
-    "gitlab_access_lines",
-    "gitlab_access_set",
     "gitlab_access_remove",
+    // The lock row per repo (G12a, #7208): how each repo a chat works in is protected, and who
+    // may bypass it. Read for the person's Settings alone. The accept press and its withdrawal
+    // (G12b) are the person's own choice of a way past the lock: no link and no chat presses
+    // either, and they are the one writer of the person's acceptances (#9449).
+    "lock_shown",
+    "lock_gap_accept",
+    "lock_gap_withdraw",
+    // Withdraw all (#9507): every acceptance kept for a repo, the person's own choice too.
+    "lock_acceptances_withdraw_all",
+    // The day a repo's lock warning was seen (G12b, #9506): the window says so once it drew the
+    // Notice in a pane in sight, or the person dismissed it. A chat that could say so could keep
+    // the person from being warned.
+    "lock_warning_shown",
     // The browser sign-in to gitlab.com (#730, ADR 0077 §3): it opens the person's browser and
     // a loopback listener on this machine, and ends with a token in the keychain. No link
     // starts one or stops one.
@@ -361,6 +373,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "start_chat",
     "cancel_chat_start",
     "start_chat_here",
+    // Start a chat on this (W15, #739): the Work view's start of a chat on a work item.
+    "start_chat_on_item",
     "open_session",
     "open_shell_in_branch",
     "open_one_job_shell",
@@ -430,6 +444,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "view_held_merge",
     "merge_held_request",
     "dont_merge_held_request",
+    // Stop waiting on a request last seen in a merge queue (#9491): a chat that pressed it could
+    // then move the base the person's press queued it into.
+    "stop_waiting_for_queued_merge",
     // Press and Don't on a tag, release, CI-file push or fork a chat asked for (ADR 0128 D8): the
     // app performs it with the person's own sign-in on the press of the window alone, twice. No
     // chat answers its own ask.
@@ -1186,6 +1203,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_limits",
     "pool_limit_check",
     "pool_limit_set",
+    // The file of every pool's code settings written anew where it cannot be read (#9343), and
+    // one pool's code setting set or reset (#9346): a chat sets no code setting, so only the
+    // person's own window changes them.
+    "pool_code_reset",
+    "pool_code_set",
     // Signing a profile in on a pool's runner with no terminal (#4042): it runs the runner's
     // own sign-in and passes the person's code to it, so only their own window drives it.
     "pool_sign_in_start",
@@ -1377,6 +1399,14 @@ pub const WINDOW_ONLY: &[&str] = &[
     // how often purlis reads the forge. A link has no window to show, and a chat never paces
     // the reads.
     "merge_watch_focus",
+    // The Work model (W5, #737): its rows carry private repos' item titles and the chats linked
+    // to them, for the window's Work view alone. A link is never served it.
+    "work_model",
+    // The Work view's detail pane (W12, #738): an item's description as its forge holds it,
+    // and the person's change to it, sent to the forge as them on their press of Save. A link is
+    // never served either.
+    "work_item",
+    "save_work_item",
 ];
 
 /// **The commands of who may dispatch to whom**, by name (spec #1483): every one is on
@@ -1750,6 +1780,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "projects_handed",
     "quit",
     "quit_cancelled",
+    // The requests last seen in a merge queue that the forge does not say of (#9491): what the
+    // window's Notice starts from.
+    "queued_merges_unread",
     "reachable_repos",
     "recent_planes",
     "relaunch_ask",
@@ -2137,6 +2170,7 @@ impl Waiting {
                         crate::session::Refusal {
                             code: crate::session::NOT_ALLOWED.into(),
                             why,
+                            data: None,
                         },
                     )));
                 }

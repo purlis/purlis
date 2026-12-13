@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "[{\"id\": 84012, \"iid\": 12, \"project_id\": 3, \"title\": \"Port the picker\", \"description\": \"\", \"state\": \"opened\", \"labels\": [], \"web_url\": \"https://gitlab.com/acme/api/-/issues/12\", \"references\": {\"short\": \"#12\", \"relative\": \"#12\", \"full\": \"acme/api#12\"}}, {\"id\": 84009, \"iid\": 9, \"project_id\": 3, \"title\": \"The picker crashes on an empty list\", \"description\": \"\", \"state\": \"closed\", \"labels\": [], \"web_url\": \"https://gitlab.com/acme/api/-/issues/9\", \"references\": {\"short\": \"#9\", \"relative\": \"#9\", \"full\": \"acme/api#9\"}}]",
+        "out": "[{\"id\": 84012, \"iid\": 12, \"project_id\": 3, \"title\": \"Port the picker\", \"description\": \"\", \"state\": \"opened\", \"labels\": [], \"web_url\": \"https://gitlab.com/acme/api/-/work_items/12\", \"references\": {\"short\": \"#12\", \"relative\": \"#12\", \"full\": \"acme/api#12\"}}, {\"id\": 84009, \"iid\": 9, \"project_id\": 3, \"title\": \"The picker crashes on an empty list\", \"description\": \"\", \"state\": \"closed\", \"labels\": [], \"web_url\": \"https://gitlab.com/acme/api/-/work_items/9\", \"references\": {\"short\": \"#9\", \"relative\": \"#9\", \"full\": \"acme/api#9\"}}]",
         "err": ""
       }
     }

@@ -1619,10 +1619,9 @@ fn git_in(dir: &std::path::Path, args: &[&str]) {
 }
 
 /// **#8288: a Probe pushes to the repository its route records, whatever its clone says**: the
-/// clone's own remote, its rewrites of addresses and its hooks play no part, so a clone that
-/// sends its pushes to a repository on the runner cannot make the check pass, and its hook never
-/// runs. The same script passes where the repository it is given takes the push. Binds its
-/// doors, so it runs where a test may bind.
+/// clone's own remote, settings and hooks play no part, and its hook never runs. The probe
+/// ignores every git config but its own. The same script passes where the repository it is given
+/// takes the push. Binds its doors, so it runs where a test may bind.
 #[cfg(unix)]
 #[test]
 fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
@@ -1676,19 +1675,42 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
         std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
     .unwrap();
+    // The probe ignores every git config but its own: a user's config and a template are in
+    // place here, and neither may change what it reads.
+    let home = elsewhere.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    // A template that git copies into every repository it makes, a `config` included.
+    let template = elsewhere.path().join("template");
+    std::fs::create_dir(&template).unwrap();
+    std::fs::write(
+        template.join("config"),
+        format!("[url \"{local_url}\"]\n\tinsteadOf = {unreachable}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[url \"{local_url}\"]\n\tinsteadOf = {unreachable}\n\tpushInsteadOf = {unreachable}\n\
+             [init]\n\ttemplateDir = {}\n",
+            template.display()
+        ),
+    )
+    .unwrap();
     let launch = a_probe_composed(&project, &a_probe_of(Some("purlis")), &host).expect("composed");
     let script = words(&launch).last().cloned().expect("its script");
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let run = |remote: &str| {
+    let tmp = elsewhere.path().join("tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    let run = |remote: &str, tmpdir: &std::path::Path| {
         purlis_core::forklock::status(
             std::process::Command::new("/bin/sh")
                 .args(["-c", &script])
                 .env_clear()
                 .env("PATH", &path)
-                .env("HOME", elsewhere.path())
-                .env("TMPDIR", elsewhere.path())
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                // Its own git config is the only isolation: nothing here sets one.
+                .env("HOME", &home)
+                .env("GIT_TEMPLATE_DIR", &template)
+                .env("TMPDIR", tmpdir)
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .env(
                     "PURLIS_PROBE_CLONE",
@@ -1701,16 +1723,28 @@ fn a_probes_push_goes_to_its_routes_repository_whatever_its_clone_says() {
     };
 
     assert_eq!(
-        run(unreachable),
+        run(unreachable, &tmp),
         Some(purlis_session_protocol::probe::PUSH_FAILED),
-        "its clone's remote and rewrites do not take the push"
+        "its clone's remote does not take the push, and it ignores every git config but its own"
     );
     assert_eq!(
-        run(local_url),
+        run(local_url, &tmp),
         Some(purlis_session_protocol::probe::PASSED),
         "the repository it is given does"
     );
     assert!(!hook_ran.exists(), "its clone's hook never ran");
+    assert_eq!(
+        std::fs::read_dir(&tmp).unwrap().count(),
+        0,
+        "its temporary repository is gone after a pass and after a failure"
+    );
+    // A run that cannot make that repository says so, in a code of its own, and is no failure of
+    // the forge.
+    assert_eq!(
+        run(local_url, &elsewhere.path().join("no-such-folder")),
+        Some(purlis_session_protocol::probe::NOT_SET_UP),
+        "a check that could not be set up is not a failed push"
+    );
 }
 
 /// **#8288: a start that is not a Probe and names a Probe's clone is refused**, composed or by

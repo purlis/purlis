@@ -220,6 +220,9 @@ pub const WORDS: &[&str] = &[
     "namespaces",
     // The Report intake's endpoint (#5689): Sentry's `api/<project>/envelope/`.
     "envelope",
+    // GitLab's lock reads (G11, #7214).
+    "protected_branches",
+    "protected_tags",
 ];
 
 /// The words a forge's API puts before names, and how many name segments follow each: an owner
@@ -277,6 +280,9 @@ const GITLAB_UNDER: &[&str] = &[
     "dependencies",
     "blocked_by",
     "blocking",
+    // GitLab's lock reads (G11, #7214).
+    "protected_branches",
+    "protected_tags",
 ];
 
 /// The words after which the rest of a path is a name or a file path: a branch, a ref, a file,
@@ -511,7 +517,7 @@ fn host_of(uri: &http::Uri) -> Option<String> {
 /// The config-home ladder [`crate::machine::config_root`] climbs, without its fence: a fenced
 /// test build that resolves a store outside its fence lists nothing rather than dying, because
 /// a line here is a record of a call already made and never an input to anything.
-fn store_root() -> Option<PathBuf> {
+pub(crate) fn store_root() -> Option<PathBuf> {
     let root = crate::machine::rooted(
         crate::envvar::var_os(crate::machine::HOME_VAR),
         std::env::var_os("XDG_CONFIG_HOME"),
@@ -786,6 +792,18 @@ mod tests {
         assert_eq!(
             template("projects/acme/issues/api/merge_requests/3"),
             "projects/{}/issues/{}/merge_requests/{}"
+        );
+    }
+
+    #[test]
+    fn gitlabs_protected_branches_and_tags_are_listed_under_a_masked_project() {
+        assert_eq!(
+            template("projects/acme%2Fapp/protected_branches?per_page=100&page=1"),
+            "projects/{}/protected_branches"
+        );
+        assert_eq!(
+            template("projects/acme%2Fapp/protected_tags?per_page=100&page=1"),
+            "projects/{}/protected_tags"
         );
     }
 

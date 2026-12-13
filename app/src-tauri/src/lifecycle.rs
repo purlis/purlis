@@ -480,9 +480,9 @@ struct TrayIcon {
 ///
 /// macOS gets the template glyph and nothing else: a menu bar recolours what it draws, and
 /// a coloured icon there is either invisible or a rectangle. Every other platform gets the
-/// app's own icon in its own colours, which is what their trays have always shown and what
-/// `icon_as_template` means nothing to. `None` is a tray without an icon, not a panic: the
-/// app icon is bundled, but a build that lost it still has sessions to give back.
+/// app's own icon in its own colours, which is what their trays have always shown and where
+/// `icon_templated` is only `icon`. `None` is a tray without an icon, not a panic: the app
+/// icon is bundled, but a build that lost it still has sessions to give back.
 fn tray_icon(macos: bool, app_icon: Option<Image<'static>>) -> Option<TrayIcon> {
     if macos {
         return Some(TrayIcon {
@@ -529,7 +529,8 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         .default_window_icon()
         .map(|icon| icon.clone().to_owned());
     match tray_icon(cfg!(target_os = "macos"), app_icon) {
-        Some(icon) => tray = tray.icon(icon.image).icon_as_template(icon.as_template),
+        Some(icon) if icon.as_template => tray = tray.icon_templated(icon.image),
+        Some(icon) => tray = tray.icon(icon.image),
         // Said out loud, because a tray with no icon is a tray that is hard to find, and
         // reaching the window from the dock is easier than hunting for an empty slot.
         None => tracing::warn!("purlis: the tray has no icon; its menu is still on the click"),
@@ -1053,7 +1054,7 @@ mod tests {
 
     #[test]
     fn every_other_platform_gets_the_app_icon_in_its_own_colours() {
-        // `icon_as_template` is a macOS concept. Linux and Windows draw the image as it is,
+        // A template icon is a macOS concept. Linux and Windows draw the image as it is,
         // and theirs was never the thing that broke.
         let app_icon = full_bleed_icon();
 

@@ -13,7 +13,8 @@
 
 use super::commands::{self, Body};
 use super::policy::{
-    Class, DispatchRef, Dispatches, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef, Refusal,
+    CiObject, Class, DispatchRef, Dispatches, HeadWrite, ObjectRepo, OwnsHead, PullHead, PullRef,
+    Refusal, RetryRef,
 };
 use super::repo::{AllowedRepo, Kind};
 use super::request::{Target, is_read};
@@ -105,13 +106,16 @@ const CI_WRITES: &[&[&str]] = &[
     &["actions", "runs", "#", "rerun-failed-jobs"],
 ];
 
-/// GitLab's one write: retry a pipeline, with an empty body, as GitHub's rerun. **Never `play`**:
-/// it starts a manual job, which can carry variables, and a manual job is gated code (a deploy, a
-/// job on a protected ref) that is the person's to start, as GitHub's `approve` is. Never a job's
-/// retry (it can enqueue a manual or delayed job at once) nor any cancel (GitHub has none, and it
-/// could stop a deploy mid-apply). Never the trigger routes, which start a pipeline with
-/// variables of the caller's choosing.
-const GITLAB_CI_WRITES: &[&[&str]] = &[&["pipelines", "#", "retry"]];
+/// GitLab's writes: retry a pipeline or a job, with an empty body, as GitHub's rerun, and **only
+/// where GitLab says it ran on a branch the chat owns, at the commit the chat owns**
+/// ([`check_retry`]; G9b-D, the person's ruling of 2026-12-10 on #7795), never the default or a
+/// protected branch, an earlier commit, a tag or a merge request's ref. A job's retry can enqueue a manual or delayed job at once, which is why it is
+/// carried on the chat's own branch alone, where whatever it starts is the chat's code. **Never
+/// `play`**: it starts a manual job, which can carry variables, and a manual job is gated code (a
+/// deploy, a job on a protected ref) that is the person's to start, as GitHub's `approve` is.
+/// Never any cancel (GitHub has none, and it could stop a deploy mid-apply). Never the trigger
+/// routes nor a new pipeline, which start a pipeline with variables of the caller's choosing.
+const GITLAB_CI_WRITES: &[&[&str]] = &[&["pipelines", "#", "retry"], &["jobs", "#", "retry"]];
 
 fn is_ci_write(kind: Kind, method: &str, rel: &[String]) -> bool {
     let list = match kind {
@@ -248,6 +252,7 @@ const ROUTE_WORDS: &[&str] = &[
     "priority",
     "dependencies",
     "blocked_by",
+    "links",
     "packages",
     "registry",
 ];
@@ -309,6 +314,39 @@ pub(super) fn merges_now(kind: Kind, method: &str, rel: &[String]) -> bool {
             Kind::GitHub => matches(rel, &["pulls", "#", "merge"]),
             Kind::GitLab => matches(rel, &["merge_requests", "#", "merge"]),
         }
+}
+
+/// **The request an edit moves to another base, by its number** (#9444): GitHub's `PATCH
+/// pulls/{n}` that sets `base`, and GitLab's `PUT merge_requests/{iid}` that sets
+/// `target_branch`, in its body or its query (GitLab reads either), to anything but a JSON
+/// `null`. A key in another case is the forge's to read, so it counts. `None` for any other
+/// request.
+pub(super) fn retargets(
+    kind: Kind,
+    method: &str,
+    rel: &[String],
+    target: &Target,
+    body: Option<&Body>,
+) -> Option<u64> {
+    let (edit, route, key) = match kind {
+        Kind::GitHub => ("PATCH", ["pulls", "#"], "base"),
+        Kind::GitLab => ("PUT", ["merge_requests", "#"], "target_branch"),
+    };
+    if method != edit || !matches(rel, &route) {
+        return None;
+    }
+    let in_body = body.is_some_and(|body| {
+        body.json
+            .as_ref()
+            .and_then(|j| j.as_object())
+            .is_some_and(|o| {
+                o.iter()
+                    .any(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_null())
+            })
+            || body.form.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))
+    });
+    // A number too long to read names no request the forge has: `u64::MAX` asks of none.
+    (in_body || target.has_query_key(key)).then(|| rel[1].parse().unwrap_or(u64::MAX))
 }
 
 /// The keys by which a GitLab body asks the forge to delete a merge request's source branch once
@@ -383,7 +421,7 @@ pub(super) fn opens_from(
     owns(repo, &head(String::new()), write)
         || (write == HeadWrite::Open
             && objects
-                .branch_tip(kind, &repo.host, &path, branch)
+                .branch_tip(kind, &repo.host, repo.port, &path, branch)
                 .is_some_and(|oid| owns(repo, &head(oid), write)))
 }
 
@@ -443,6 +481,7 @@ fn check_opened_head(
                 .pull_head(
                     kind,
                     &repo.host,
+                    repo.port,
                     PullRef::Number {
                         repo: &path,
                         number,
@@ -870,6 +909,8 @@ fn write_class(kind: Kind, method: &str, rel: &[String]) -> Option<Class> {
             ("PUT", &["issues", "#"], Class::IssueWrite),
             ("POST", &["issues", "#", "notes"], Class::CommentWrite),
             ("PUT", &["issues", "#", "notes", "#"], Class::CommentWrite),
+            // An issue linked to another issue of the same project ([`check_issue_link`]).
+            ("POST", &["issues", "#", "links"], Class::IssueWrite),
             ("POST", &["uploads"], Class::UploadWrite),
         ]),
     }
@@ -935,6 +976,7 @@ const GITLAB_READS: &[&[&str]] = &[
     &["issues", "#", "discussions"],
     &["issues", "#", "discussions", "*"],
     &["issues", "#", "award_emoji"],
+    // Not an issue's `links`: they name issues of any project, whose titles the read returns.
     // GitLab's commit routes are under `repository`, never a bare `commits`.
     &["repository", "commits"],
     &["repository", "commits", "*"],
@@ -950,6 +992,42 @@ const GITLAB_READS: &[&[&str]] = &[
     &["pipelines", "#", "test_report"],
     &["pipelines", "#", "test_report_summary"],
 ];
+
+/// **GitLab's project search** (G9b-G): what GitHub's `search/issues` and `search/commits` carry,
+/// issues, merge requests and commits, and only of the project its path names. Never `blobs`,
+/// `notes`, `wiki_blobs`, `milestones` or `users`, nor the group's or the instance's search, which
+/// are other routes and stay off the list.
+const GITLAB_SEARCH_SCOPES: &[&str] = &["issues", "merge_requests", "commits"];
+
+/// The keys a project search may carry: the scope, the text, and what narrows, orders or pages
+/// the answer. Another key may select a different search (`search_type`, `fields[]`), so it is
+/// refused, as GitHub's search refuses one.
+const GITLAB_SEARCH_KEYS: &[&str] = &[
+    "scope",
+    "search",
+    "ref",
+    "state",
+    "confidential",
+    "order_by",
+    "sort",
+    "page",
+    "per_page",
+];
+
+/// Whether a GitLab project search's query is one [`GITLAB_SEARCH_SCOPES`] carries: only
+/// [`GITLAB_SEARCH_KEYS`], spelt as GitLab reads them, and at most one `scope`, which is listed.
+/// One with no scope is GitLab's to refuse: it answers that the scope is missing.
+fn project_search_ok(target: &Target) -> bool {
+    let mut scopes = target.query.iter().filter(|(k, _)| k == "scope");
+    target
+        .query
+        .iter()
+        .all(|(k, _)| GITLAB_SEARCH_KEYS.contains(&k.as_str()))
+        && scopes
+            .next()
+            .is_none_or(|(_, scope)| GITLAB_SEARCH_SCOPES.contains(&scope.as_str()))
+        && scopes.next().is_none()
+}
 
 /// The Dependabot alert reads: the list, and one alert by its number.
 const DEPENDABOT_READS: &[&[&str]] = &[&["dependabot", "alerts"], &["dependabot", "alerts", "#"]];
@@ -1084,6 +1162,7 @@ fn head_is_owned(
         .pull_head(
             kind,
             &repo.host,
+            repo.port,
             PullRef::Number {
                 repo: &path,
                 number,
@@ -1167,6 +1246,7 @@ fn read_allowed(kind: Kind, rel: &[String], target: &Target, repo: &AllowedRepo)
             "merge_requests" | "issues" | "pipelines" | "merge_trains" => listed(GITLAB_READS),
             "protected_branches" | "approval_rules" => listed(GITLAB_RULE_READS),
             "jobs" | "labels" | "milestones" | "languages" | "releases" => true,
+            "search" => rel.len() == 1 && project_search_ok(target),
             "repository" => match second.as_deref() {
                 Some("compare") => compare_is_own(kind, rel, target, repo),
                 Some("commits") => listed(GITLAB_READS),
@@ -1337,8 +1417,8 @@ fn check_body(
 /// order, and a blocking link added or removed. Each changes the issue its path names, so each is
 /// that issue's update ([`Class::IssueWrite`]), on the chat's own repo only. Each also names other
 /// issues, by GitHub's numeric id, which can be an issue of another repo of the same owner: every
-/// one is placed by [`check_relation`] before the write goes. GitLab's relations are other routes,
-/// and none is carried.
+/// one is placed by [`check_relation`] before the write goes. GitLab's are its issue links, under
+/// [`check_issue_link`].
 ///
 /// One relation write: its method and route, the keys whose issue id its body must carry, and
 /// those it may.
@@ -1467,7 +1547,7 @@ fn check_relation(
     }
     let own = |id: &u64| {
         objects
-            .repo_of(Kind::GitHub, &repo.host, &issue_node_id(*id))
+            .repo_of(Kind::GitHub, &repo.host, repo.port, &issue_node_id(*id))
             .is_some_and(|node| {
                 node.typename == "Issue" && node.repo.eq_ignore_ascii_case(&repo.path)
             })
@@ -1477,6 +1557,55 @@ fn check_relation(
     } else {
         Err(Refusal::OtherRepo)
     }
+}
+
+/// **A GitLab issue link** (G9b-G): `POST …/issues/<iid>/links`, GitLab's sub-issue and
+/// blocked-by in one. It changes the issue its path names, so it is that issue's update
+/// ([`Class::IssueWrite`]), and the issue it links to must be of the same recorded project, as
+/// GitHub's relation writes must ([`check_relation`]). GitLab names that issue by its project and
+/// its number in the project, so no lookup is needed: the project is read from the body.
+const GITLAB_ISSUE_LINK: &[&str] = &["issues", "#", "links"];
+
+/// The kinds of link GitLab documents: `blocks` and `is_blocked_by` are GitHub's blocked-by, and
+/// `relates_to` its default.
+const GITLAB_LINK_TYPES: &[&str] = &["relates_to", "blocks", "is_blocked_by"];
+
+/// **What an issue link may say, and that the issue it links to is the chat's own project's.**
+/// The body is a JSON object of `target_project_id`, `target_issue_iid` and, if it is given, a
+/// `link_type` GitLab documents; a form, another key, an iid that is not a number above zero
+/// (a JSON integer, or its digits with no sign, space or leading zero) or a project that is
+/// neither a number nor a path is [`Refusal::MalformedRequest`]. The project must be the
+/// recorded one, by its id or its path: any other is [`Refusal::OtherRepo`].
+fn check_issue_link(body: Option<&Body>, repo: &AllowedRepo) -> Result<(), Refusal> {
+    let fields = body
+        .filter(|body| body.form.is_empty())
+        .and_then(|body| body.json.as_ref())
+        .and_then(|json| json.as_object())
+        .ok_or(Refusal::MalformedRequest)?;
+    let known = ["target_project_id", "target_issue_iid", "link_type"];
+    if fields.keys().any(|k| !known.contains(&k.as_str())) {
+        return Err(Refusal::MalformedRequest);
+    }
+    let iid = match fields.get("target_issue_iid") {
+        Some(serde_json::Value::String(iid)) => issue_id_in_path(iid),
+        Some(iid) => issue_id_of(iid),
+        None => None,
+    };
+    let link_type = fields
+        .get("link_type")
+        .map(|t| t.as_str().is_some_and(|t| GITLAB_LINK_TYPES.contains(&t)));
+    if iid.is_none() || link_type == Some(false) {
+        return Err(Refusal::MalformedRequest);
+    }
+    let own_id = |id: &str| repo.project_id.is_some_and(|own| own.to_string() == id);
+    let own = match fields.get("target_project_id") {
+        Some(serde_json::Value::Number(id)) => own_id(&id.to_string()),
+        Some(serde_json::Value::String(named)) => {
+            own_id(named) || named.eq_ignore_ascii_case(&repo.path)
+        }
+        _ => return Err(Refusal::MalformedRequest),
+    };
+    if own { Ok(()) } else { Err(Refusal::OtherRepo) }
 }
 
 /// Whether a branch name reads as a commit SHA: 7 to 40 hex digits, which the forge may resolve
@@ -1570,28 +1699,104 @@ fn check_dispatch(
         Ok(branch) => branch,
         Err(reason) => return why(reason),
     };
+    match owned_branch(kind, branch, repo, objects, owns) {
+        Ok(_) => Ok(()),
+        Err(Unowned::Default) => why(DispatchRef::DefaultBranch),
+        Err(Unowned::Protected) => why(DispatchRef::Protected),
+        Err(Unowned::NotOwned) => why(DispatchRef::NotOwned),
+    }
+}
+
+/// Why [`owned_branch`] did not find a branch the chat's own.
+enum Unowned {
+    Default,
+    Protected,
+    NotOwned,
+}
+
+/// **Whether `branch` of `repo` is the chat's to run CI on** (#8381, G9b-D): neither the default
+/// nor a protected branch, and owned as update-branch decides a head ([`OwnsHead`], merge form):
+/// the forge's tip now is the one the record holds for this chat, or one the chat holds in a
+/// branch folder of its own (#8452). A tip the forge cannot say refuses. `Ok` holds that tip: the
+/// one commit of the branch the chat owns.
+fn owned_branch(
+    kind: Kind,
+    branch: &str,
+    repo: &AllowedRepo,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> Result<String, Unowned> {
     if branch.eq_ignore_ascii_case(&repo.default_branch) {
-        return why(DispatchRef::DefaultBranch);
+        return Err(Unowned::Default);
     }
     if repo.protects(branch) {
-        return why(DispatchRef::Protected);
+        return Err(Unowned::Protected);
     }
     let path = repo.path.to_ascii_lowercase();
-    let owned = objects
-        .branch_tip(kind, &repo.host, &path, branch)
-        .is_some_and(|oid| {
-            let head = PullHead {
-                repo: path.clone(),
-                branch: branch.to_owned(),
-                oid,
-                deletes_on_merge: None,
-            };
-            owns(repo, &head, HeadWrite::Merge)
+    let head = objects
+        .branch_tip(kind, &repo.host, repo.port, &path, branch)
+        .map(|oid| PullHead {
+            repo: path.clone(),
+            branch: branch.to_owned(),
+            oid,
+            deletes_on_merge: None,
         });
-    if owned {
-        Ok(())
+    match head {
+        Some(head) if owns(repo, &head, HeadWrite::Merge) => Ok(head.oid),
+        _ => Err(Unowned::NotOwned),
+    }
+}
+
+/// **Whether a GitLab retry may run** (G9b-D, the person's ruling of 2026-12-10 on #7795): the
+/// job or pipeline `rel` names is one GitLab places in the recorded project, on a ref GitLab
+/// names ([`ObjectRepo::ci_ref`], asked at this very retry), that ref is a branch the chat owns
+/// ([`owned_branch`]), the rule a workflow dispatch's branch is held to, and the commit GitLab
+/// says it ran on is the tip the chat owns there now ([`RetryRef::NotTheOwnedCommit`]). A tag, a
+/// merge request's ref (`refs/merge-requests/…`), a ref GitLab did not name, an earlier commit, a
+/// commit GitLab did not name and a job of another project (GitLab answers no such job in this
+/// one) are refused, each saying why.
+fn check_retry(
+    kind: Kind,
+    rel: &[String],
+    repo: &AllowedRepo,
+    objects: &dyn ObjectRepo,
+    owns: OwnsHead<'_>,
+) -> Result<(), Refusal> {
+    let why = |reason| Err(Refusal::CiRetry(reason));
+    let Some(id) = rel.get(1).and_then(|n| n.parse::<u64>().ok()) else {
+        return Err(Refusal::NotOnList);
+    };
+    let object = if rel[0].eq_ignore_ascii_case("jobs") {
+        CiObject::Job(id)
     } else {
-        why(DispatchRef::NotOwned)
+        CiObject::Pipeline(id)
+    };
+    let path = repo.path.to_ascii_lowercase();
+    let Some(ran_on) = objects.ci_ref(kind, &repo.host, repo.port, &path, object) else {
+        return why(RetryRef::Unread);
+    };
+    // GitLab names a branch pipeline's ref bare; anything under `refs/` is a merge request's or
+    // another kind, and a ref that reads as a SHA, or a fork's, is no branch of this project.
+    if ran_on.tag || ran_on.name.starts_with("refs/") {
+        return why(RetryRef::NotABranch);
+    }
+    let Ok(branch) = dispatch_branch(&ran_on.name) else {
+        return why(RetryRef::NotABranch);
+    };
+    // The commit it ran on is the one the chat owns there now: a job or pipeline of an earlier
+    // commit, under a name the chat owns today, is not the chat's code.
+    let at = |tip: &str| {
+        ran_on
+            .sha
+            .as_deref()
+            .is_some_and(|sha| sha.eq_ignore_ascii_case(tip))
+    };
+    match owned_branch(kind, branch, repo, objects, owns) {
+        Ok(tip) if at(&tip) => Ok(()),
+        Ok(_) => why(RetryRef::NotTheOwnedCommit),
+        Err(Unowned::Default) => why(RetryRef::DefaultBranch),
+        Err(Unowned::Protected) => why(RetryRef::Protected),
+        Err(Unowned::NotOwned) => why(RetryRef::NotOwned),
     }
 }
 
@@ -1683,6 +1888,9 @@ pub(crate) fn decide(
     if let Some(row) = relation_write(kind, method, rel) {
         check_relation(row, rel, body, repo, objects)?;
     }
+    if kind == Kind::GitLab && method == "POST" && matches(rel, GITLAB_ISSUE_LINK) {
+        check_issue_link(body, repo)?;
+    }
     let writes_head = method == "PUT"
         && match kind {
             Kind::GitHub => matches(rel, &["pulls", "#", "update-branch"]),
@@ -1707,8 +1915,11 @@ pub(crate) fn decide(
     }
     if class == Class::CiWrite && body.is_some_and(|b| !is_empty_object(b)) {
         // A rerun's body is `enable_debug_logging` and nothing else the chat may choose; GitLab's
-        // retry and cancel take none.
+        // retry takes none.
         return Err(Refusal::MalformedRequest);
+    }
+    if class == Class::CiWrite && kind == Kind::GitLab {
+        check_retry(kind, rel, repo, objects, owns)?;
     }
     Ok(class)
 }

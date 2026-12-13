@@ -3532,6 +3532,7 @@ fn a_tool_call_is_its_own_line_and_is_handed_to_the_app_with_its_chats_token() {
     let tx = std::sync::Mutex::new(tx);
     let _reading = listener.hear(Hearing {
         serve: crate::hookwire::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
         blocked: Box::new(|_| {}),
         doing: Box::new(|_| {}),
@@ -3590,6 +3591,7 @@ fn a_touched_path_is_its_own_line_handed_to_the_app_with_its_chats_token() {
     let tx = std::sync::Mutex::new(tx);
     let _reading = listener.hear(Hearing {
         serve: crate::hookwire::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
         each: Box::new(|_| panic!("no report was sent")),
         answer: Box::new(|_, _| panic!("no ask was sent")),
@@ -3824,6 +3826,7 @@ fn what_a_chat_is_doing_is_its_own_line_handed_to_the_app_with_its_chats_token()
     let tx = std::sync::Mutex::new(tx);
     let _reading = listener.hear(Hearing {
         serve: crate::hookwire::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
         each: Box::new(|_| panic!("no report was sent")),
         answer: Box::new(|_, _| panic!("no ask was sent")),
@@ -3930,6 +3933,7 @@ fn a_sandbox_block_is_its_own_line_handed_to_the_app_with_its_chats_token() {
     let tx = std::sync::Mutex::new(tx);
     let _reading = listener.hear(Hearing {
         serve: crate::hookwire::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
         each: Box::new(|_| panic!("no report was sent")),
         answer: Box::new(|_, _| panic!("no ask was sent")),
@@ -4018,6 +4022,7 @@ fn a_refused_commit_is_its_own_line_and_is_handed_to_the_app_with_its_chats_toke
     let tx = std::sync::Mutex::new(tx);
     let _reading = listener.hear(Hearing {
         serve: crate::hookwire::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
         blocked: Box::new(|_| {}),
         doing: Box::new(|_| {}),
@@ -5733,4 +5738,91 @@ fn a_harness_not_measured_to_name_its_helpers_says_its_tool_lines_may_be_a_helpe
     assert!(!helpers_unnamed(&env(Some("claude-code"))));
     assert!(!helpers_unnamed(&env(Some("codex"))));
     assert!(!helpers_unnamed(&env(None)));
+}
+
+/// **A `build_slot` line is the chat's lease** (#9561): admitted by its chat's token as every
+/// line is, its connection handed on whole to the pool, which answers on it. One without the
+/// token is refused and never reaches the pool. First runs on CI: this sandbox binds no socket.
+#[test]
+fn a_build_slot_line_with_its_chats_token_hands_its_connection_to_the_pool() {
+    use std::io::{BufRead as _, Write as _};
+    let line = r#"{"chat":4,"build_slot":"cargo test"}"#;
+    assert!(
+        matches!(serde_json::from_str::<Line>(line), Ok(Line::BuildSlot(_))),
+        "{line}"
+    );
+    for other in [
+        serde_json::to_string(&saved()).unwrap(),
+        r#"{"chat":4,"serve":5173}"#.to_owned(),
+    ] {
+        assert!(
+            !matches!(serde_json::from_str::<Line>(&other), Ok(Line::BuildSlot(_))),
+            "no other line reads as a build slot: {other}"
+        );
+    }
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("hooks.sock");
+    let listener = Listener::bind(dir.path(), &path).expect("a socket");
+    let token = listener.tokens().issue_to_this_process(4).expect("a token");
+    let slots = crate::buildslots::Slots::new(crate::buildslots::Shape { slots: 1, width: 4 });
+    let pooled = slots.clone();
+    let _reading = listener.hear(Hearing {
+        serve: crate::hookwire::serve::refusing(),
+        build_slot: Box::new(move |ask, lease| {
+            pooled.take(
+                crate::buildslots::Owner {
+                    house: 1,
+                    chat: ask.chat,
+                },
+                crate::buildslots::Label::of(&ask.build_slot),
+                lease,
+            );
+        }),
+        secret_exec: Box::new(|_, _, writer| crate::secrets::brokered::not_answered(writer)),
+        blocked: Box::new(|_| {}),
+        doing: Box::new(|_| {}),
+        output: Box::new(|_| {}),
+        touching: Box::new(|_| {}),
+        each: Box::new(|_| panic!("no report was sent")),
+        answer: Box::new(|_, _| panic!("no ask was sent")),
+        noticed: Box::new(|_| panic!("no harness was started by hand")),
+        saved: Box::new(|_| panic!("no record was saved")),
+        refused: Box::new(|_| panic!("no commit was refused")),
+        tool: Box::new(|_| panic!("no tool was called")),
+        permission: Box::new(|_| None),
+        reason: Box::new(|_| {}),
+    });
+    let ask = crate::buildslots::Ask {
+        chat: 4,
+        build_slot: "cargo test".to_owned(),
+    };
+    let first_answer = |token: Option<&ChatToken>| {
+        let mut socket = std::os::unix::net::UnixStream::connect(&path).expect("connected");
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("a deadline");
+        socket
+            .write_all(&line_with(token, &ask).expect("a line"))
+            .expect("sent");
+        let mut said = String::new();
+        let _ = std::io::BufReader::new(&socket).read_line(&mut said);
+        (socket, said)
+    };
+    let (_refused, said) = first_answer(None);
+    assert!(said.contains("token"), "{said}");
+    assert_eq!(slots.counts().held, 0, "nothing reached the pool");
+    let (held, said) = first_answer(Some(&token));
+    assert_eq!(said, "{\"granted\":4}\n");
+    assert_eq!(slots.counts().held, 1);
+    drop(held);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while slots.counts().held != 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        slots.counts().held,
+        0,
+        "the lease ended with its connection"
+    );
 }

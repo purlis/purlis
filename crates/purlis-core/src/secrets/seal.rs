@@ -196,7 +196,7 @@ impl KeyCache {
             }
         }
         let found = match self.0.take() {
-            Some(Found::Unkept(key)) => write_back(items, key),
+            Some(Found::Unkept(key)) => write_back(items, key, again),
             _ => read_or_make(items),
         };
         self.1 = matches!(found, Found::Unread | Found::Unkept(_)).then(|| {
@@ -215,9 +215,12 @@ impl KeyCache {
 }
 
 /// **A key only this process holds, kept again** (#9193): made the item where there is none.
-/// An item there now is judged as any other. While the keyring does not answer, the key stays
-/// held.
-fn write_back(items: &dyn KeyItems, key: zeroize::Zeroizing<Vec<u8>>) -> Found {
+/// An item there now is judged as any other, and one purlis cannot prove its own leaves the key
+/// held (L3 of #9222): it is written back once that item goes. **At the person's press** (when
+/// `pressed`) such an item answers [`Found::Foreign`] and the held key is given up (L1 of
+/// #9225): unlocking the keychain would change nothing, so the window offers Make a new key,
+/// which a restart reaches too. While the keyring does not answer, the key stays held.
+fn write_back(items: &dyn KeyItems, key: zeroize::Zeroizing<Vec<u8>>, pressed: bool) -> Found {
     let found = match items.read(SERVICE, ACCOUNT) {
         Ok(None) => {
             let hex = zeroize::Zeroizing::new(crate::extension::hex(&key));
@@ -229,7 +232,17 @@ fn write_back(items: &dyn KeyItems, key: zeroize::Zeroizing<Vec<u8>>) -> Found {
                 }
             }
         }
-        Ok(Some(_)) => read_or_make(items),
+        Ok(Some(_)) => match read_or_make(items) {
+            Found::Foreign if pressed => return Found::Foreign,
+            Found::Foreign => {
+                tracing::warn!(
+                    "purlis: an item purlis cannot prove its own is where the seal's key goes, \
+                     so the key stays held in memory until that item goes"
+                );
+                Found::Unread
+            }
+            other => other,
+        },
         Err(_) => Found::Unread,
     };
     match found {
@@ -443,7 +456,8 @@ const LISTS_NEITHER_ITS_OWN: [&str; 2] = [
 
 /// What [`write_list`] says where macOS will not delete the slot it must make room in, one the
 /// other covers, whose seal does not hold while the other's does (#9193): a list a press left
-/// behind. It names only that slot, at the same index.
+/// behind. It names only that slot, at the same index. [`unlist`] says it too where macOS will not
+/// delete such a slot once the list is written (M1 of #9225).
 const LIST_NOT_DELETED: [&str; 2] = [
     "a keychain item purlis did not write is in the way, and macOS did not let purlis delete it: \
      the item named purlis-seal with the account seal-key-replaced \
@@ -646,11 +660,26 @@ fn of_kinds(account: &str, kinds: &[&str]) -> bool {
 }
 
 /// **The new key a press cut short left at rest in the app's own spare** (F6 of #7734's
-/// review), to be used again, so a list it sealed still holds.
+/// review), to be used again, so a list it sealed still holds. **One its check deleted and
+/// neither the item nor the check's spare took back** is the app's, proven by that delete, and
+/// only this process holds it (L3 of #9222): it is made at rest where it was again, and used
+/// even where that write fails, since a new key in its place would leave it lost for sure. Used
+/// so, nothing holds it at rest (L3 of #9225): should the press's later write of the key item
+/// fail too, the list it sealed reads as unvouched after the next press. That is rare on rare,
+/// and fails closed.
 fn pending(items: &dyn KeyItems, spare: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
-    let hex = items.read(spare, ACCOUNT).ok()??;
+    let hex = zeroize::Zeroizing::new(items.read(spare, ACCOUNT).ok()??);
     let key = decode(&hex).filter(|key| key.len() == KEY_BYTES)?;
-    matches!(items.owned_here(spare, ACCOUNT, &hex), Ok(true)).then_some(key)
+    match items.owned_here(spare, ACCOUNT, &hex) {
+        Ok(true) => Some(key),
+        Err(NotChecked::OnlyHeld(_)) => {
+            if let Err(why) = items.make_own(spare, ACCOUNT, &hex) {
+                tracing::warn!("purlis: a new seal key was not kept at rest again ({why})");
+            }
+            Some(key)
+        }
+        Ok(false) | Err(NotChecked::AtRest(_)) => None,
+    }
 }
 
 /// **The old items under [`SERVICE`] replaced and a new key made** (#7714). In this order, so a
@@ -764,10 +793,13 @@ pub(crate) fn renew(items: &dyn KeyItems, kinds: &[&str]) -> Result<Found, &'sta
         }
         let a_list = *service == SERVICE && REPLACED.contains(&account.as_str());
         match items.delete(service, account) {
-            // A list before that macOS will not delete is left: the new one names its planes, and
-            // stopping here would trap a press after the manual step, which keeps the lists
-            // (#9193).
-            Err(Removal::Refused) if a_list && written.is_some() => {
+            // A list before that macOS will not delete is left: stopping here would trap a press
+            // after the manual step, which keeps the lists (#9193). Where a new list was
+            // written, it names the old one's planes. Where none was (L1 of #9222), no anchor is
+            // kept and no list there names a plane, so leaving it loses nothing; and no key of
+            // purlis's seals it (an old key's seal stops holding once this press replaces that
+            // key), so it is never vouched for, and the window names it to delete.
+            Err(Removal::Refused) if a_list => {
                 tracing::warn!("purlis: an old list of replaced planes was left in the keyring");
             }
             answer => removed(answer)?,
@@ -960,11 +992,12 @@ fn unlist(items: &dyn KeyItems, kinds: &[&str], anchor: &str) -> Result<(), &'st
     let mut there = Vec::new();
     let key = key();
     let keys: Vec<&[u8]> = key.as_deref().map(|key| &key[..]).into_iter().collect();
-    for slot in REPLACED {
+    for (at, slot) in REPLACED.into_iter().enumerate() {
         match items.read(SERVICE, slot) {
             Ok(Some(value)) => {
-                merge(&mut entries, list_read(&value, &keys).0);
-                there.push(slot);
+                let (listed, holds) = list_read(&value, &keys);
+                merge(&mut entries, listed);
+                there.push((at, slot, holds));
             }
             Ok(None) => {}
             Err(_) => return Err(UNLIST_CUT_SHORT),
@@ -985,12 +1018,20 @@ fn unlist(items: &dyn KeyItems, kinds: &[&str], anchor: &str) -> Result<(), &'st
         let key = key.as_deref().ok_or(UNLIST_CUT_SHORT)?;
         Some(write_list(items, &[key], &entries)?)
     };
-    there
-        .into_iter()
-        .filter(|slot| Some(*slot) != written)
-        .all(|slot| items.delete(SERVICE, slot).is_ok())
-        .then_some(())
-        .ok_or(UNLIST_CUT_SHORT)
+    // Every slot is tried, so a leftover macOS keeps never stops the delete of purlis's own
+    // list (M1 of #9225); one whose seal does not hold is named.
+    let mut said = Ok(());
+    for (at, slot, holds) in there {
+        if Some(slot) == written {
+            continue;
+        }
+        match items.delete(SERVICE, slot) {
+            Ok(()) => {}
+            Err(Removal::Refused) if !holds => said = Err(LIST_NOT_DELETED[at]),
+            Err(_) => said = said.and(Err(UNLIST_CUT_SHORT)),
+        }
+    }
+    said
 }
 
 #[cfg(test)]
@@ -2879,6 +2920,55 @@ mod tests {
     }
 
     #[test]
+    fn a_list_naming_nothing_macos_will_not_delete_never_stops_the_press_nor_is_vouched_for() {
+        // L1 of #9222: no anchor, and the one list names no plane, so no new list is written.
+        // Leaving that list loses nothing, and no key of purlis's seals it.
+        let items = Refusing(Items::default().with_at(SERVICE, REPLACED[0], &stale(&[]), false));
+        assert!(matches!(read_or_make(&items), Found::Foreign));
+        let key = held(renew(&items, &["k"]).expect("a new key"));
+        assert_eq!(held(read_or_make(&items)), key);
+        let left = items.0.value_at(SERVICE, REPLACED[0]).expect("left");
+        assert_eq!(list_read(&left, &[&key]), (Entries::new(), false));
+        assert_eq!(items.0.value_at(SERVICE, REPLACED[1]), None, "none written");
+    }
+
+    #[test]
+    fn a_new_key_its_own_probe_left_only_in_memory_is_kept_and_made_by_the_press() {
+        // L3 of #9222: the press's probe of the spare its new key waits in deleted it, and
+        // neither the probe's spare nor the spare took it back. The probe proved it the app's,
+        // so the press keeps it rather than making another.
+        let waiting = "cd".repeat(KEY_BYTES);
+        let (at, probes) = (spare(), super::super::keyhold::probe_spare_of(&spare()));
+        let failed = std::cell::Cell::new(0);
+        let items = FailingAt::new(
+            Items::default()
+                .with(SERVICE, &"ab".repeat(KEY_BYTES), false)
+                .with(&spare(), &waiting, true)
+                .with_at(SERVICE, "policy-accepted:aaaa", "00", false),
+            move |what, service, _| {
+                let cut =
+                    what == "make" && (service == probes || service == at) && failed.get() < 2;
+                failed.set(failed.get() + usize::from(cut));
+                cut
+            },
+        );
+        let key = held(renew(&items, KINDS).expect("a new key"));
+        assert_eq!(
+            crate::extension::hex(&key),
+            waiting,
+            "the key the probe proved"
+        );
+        assert_eq!(held(read_or_make(&items.items)), key);
+        assert_eq!(
+            the_list(&items.items, &key),
+            (
+                Entries::from([("policy-accepted:aaaa".to_owned(), true)]),
+                true
+            )
+        );
+    }
+
+    #[test]
     fn a_list_left_behind_is_named_to_delete_when_it_is_in_the_way_of_a_later_write() {
         // #9193: the list the press left is another program's. The next rewrite names it alone,
         // never the manual step, which keeps the lists.
@@ -2896,6 +2986,33 @@ mod tests {
         assert!(
             why.contains("Keep the item with the account seal-key-replaced-next"),
             "{why}"
+        );
+    }
+
+    #[test]
+    fn the_last_project_off_the_list_deletes_purlis_own_list_past_a_leftover_macos_keeps() {
+        // M1 of #9225: the leftover sits in the first slot and purlis's own list in the second.
+        // The refused delete of the leftover never stops the delete of the own list, and the
+        // words name the leftover, never "press again" for ever.
+        let items = Refusing(
+            Items::default()
+                .with_at(SERVICE, REPLACED[0], &stale(&[]), false)
+                .with_at(SERVICE, "k:a", "00", true),
+        );
+        let key = held(renew(&items, &["k"]).expect("a new key"));
+        assert!(items.0.value_at(SERVICE, REPLACED[1]).is_some(), "own list");
+        set_for_this_test(Some(key));
+        let why = unlist(&items, &["k"], "a").expect_err("the leftover stays");
+        set_for_this_test(Some(vec![7; KEY_BYTES]));
+        assert_eq!(why, LIST_NOT_DELETED[0]);
+        assert_eq!(
+            items.0.value_at(SERVICE, REPLACED[1]),
+            None,
+            "own list gone"
+        );
+        assert!(
+            items.0.value_at(SERVICE, REPLACED[0]).is_some(),
+            "leftover kept"
         );
     }
 

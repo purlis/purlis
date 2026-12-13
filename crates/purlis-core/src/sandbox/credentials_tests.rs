@@ -918,8 +918,8 @@ fn every_forge_credential_file_has_a_route_a_start_check_a_shim_answer_and_a_set
     use crate::forge::Kind;
     use crate::forge::agentidentity::{HostFound, credentials_note};
     use crate::sandbox::tools::{
-        FORGE_PROGRAMS, GUARDED_FORGES, Handed, Ready, Tool, forge_routes, gitlab_flow,
-        guard_forges, no_minted_token_said, shim,
+        FORGE_PROGRAMS, GUARDED_FORGES, Handed, Ready, Tool, forge_routes, guard_forges,
+        no_minted_token_said, shim,
     };
     use std::os::unix::fs::PermissionsExt;
     const GIT: &str = "git's own helper, not a forge's API login: no forge program to shim";
@@ -956,7 +956,9 @@ fn every_forge_credential_file_has_a_route_a_start_check_a_shim_answer_and_a_set
                 "glab",
                 Kind::GitLab,
                 "GITLAB_TOKEN",
-                "purlis gitlab access",
+                // No token is set up for a chat on GitLab any more (G8 of #7133): its way is the
+                // sign-in.
+                "Settings › Accounts",
                 true,
             ),
         ),
@@ -1047,26 +1049,15 @@ fn every_forge_credential_file_has_a_route_a_start_check_a_shim_answer_and_a_set
             host: "forge.test".into(),
             kind: Some(kind),
         }];
-        let note = credentials_note(true, &[], &found, Some("dev")).expect("a start note");
+        let note = credentials_note(true, &[], &found).expect("a start note");
         assert!(note.contains(flow), "{program}: {note}");
         assert_eq!(
-            credentials_note(
-                true,
-                &[(glab, "forge.test".to_owned())],
-                &found,
-                Some("dev")
-            ),
+            credentials_note(true, &[(glab, "forge.test".to_owned())], &found),
             None,
             "{program}: a route to the host still gets the note"
         );
         assert!(
-            credentials_note(
-                true,
-                &[(glab, "other.test".to_owned())],
-                &found,
-                Some("dev")
-            )
-            .is_some(),
+            credentials_note(true, &[(glab, "other.test".to_owned())], &found).is_some(),
             "{program}: a route to another host serves this one"
         );
         // 3. the shim of the declared tool, run with no app and no token: the sentence, a
@@ -1083,17 +1074,12 @@ fn every_forge_credential_file_has_a_route_a_start_check_a_shim_answer_and_a_set
         assert!(!ran.exists(), "{program} ran with no token");
         // 4. the undeclared program's shim, where it is guarded.
         if guarded {
-            let resolved = guard_forges(None, tmp.path(), "dev", &["forge.test".to_owned()], &[])
-                .expect("a guard");
+            let resolved = guard_forges(None, tmp.path(), "dev").expect("a guard");
             let [(name, sentence)] = resolved.guards.as_slice() else {
                 panic!("{:?}", resolved.guards)
             };
             assert_eq!(name, program);
             assert!(sentence.contains(flow), "{program}: {sentence}");
-            assert!(
-                sentence.contains(&gitlab_flow("dev", Some("forge.test"))),
-                "{program}: {sentence}"
-            );
             let guard = tmp.path().join("guard");
             executable(
                 &guard,
@@ -1138,7 +1124,7 @@ fn a_locked_chat_with_no_token_is_told_so_without_gh_reading_its_config() {
             .iter()
             .any(|denial| denial.class == Class::Credentials);
         let routes = crate::sandbox::tools::forge_routes(&confines.tools);
-        let note = credentials_note(holds, &routes, &found, Some("dev"))
+        let note = credentials_note(holds, &routes, &found)
             .unwrap_or_else(|| panic!("a locked chat with no mint says so: {manifest}"));
         assert!(note.contains("Agent identity"), "{note}");
     }

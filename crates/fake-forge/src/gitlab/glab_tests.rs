@@ -204,3 +204,63 @@ fn glab_mr_create_and_mr_update_complete_against_gitlab_mode_with_no_unknown_row
     assert_eq!(mr.body["title"], "Fix it well", "{}", mr.body);
     assert_eq!(mr.body["description"], "Why, at length", "{}", mr.body);
 }
+
+/// **`glab issue list`, `issue view`, `issue create`, `issue note` and `issue close`**, as glab's
+/// source reads (each step **read**, none observed: this chat's glab is purlis's wrapper and
+/// reaches no host). The Work view on GitLab (#740) acts on issues through the adapter, not glab;
+/// this keeps a chat's own glab issue commands off the unknown-path rule.
+#[test]
+fn glab_issue_commands_complete_against_gitlab_mode_with_no_unknown_row() {
+    let fx = Fx::new();
+
+    replay_with_bodies(
+        &fx,
+        &[
+            (
+                "POST",
+                "issues".to_owned(),
+                serde_json::json!({
+                    "title": "Port the picker",
+                    "description": "Why",
+                    "labels": "ui,bug",
+                    "issue_type": "issue",
+                }),
+                "read",
+            ),
+            (
+                "GET",
+                "issues?page=1&per_page=30&state=opened&issue_type=issue".to_owned(),
+                Value::Null,
+                "read",
+            ),
+            ("GET", "issues/1".to_owned(), Value::Null, "read"),
+            (
+                "GET",
+                "issues/1/notes?page=1&per_page=100&sort=asc&order_by=created_at".to_owned(),
+                Value::Null,
+                "read",
+            ),
+            (
+                "POST",
+                "issues/1/notes".to_owned(),
+                serde_json::json!({"body": "Seen again."}),
+                "read",
+            ),
+            (
+                "PUT",
+                "issues/1".to_owned(),
+                serde_json::json!({"state_event": "close"}),
+                "read",
+            ),
+            (
+                "PUT",
+                "issues/1".to_owned(),
+                serde_json::json!({"state_event": "reopen"}),
+                "read",
+            ),
+        ],
+    );
+    let issue = fx.get("issues/1");
+    assert_eq!(issue.body["state"], "opened", "{}", issue.body);
+    assert_eq!(issue.body["user_notes_count"], 1, "{}", issue.body);
+}

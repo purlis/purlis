@@ -219,7 +219,7 @@ impl CryptoProvider for Cryptography {
         };
         ring_signature::UnparsedPublicKey::new(algorithm, public_key)
             .verify(data, signature)
-            .map_err(|_| CryptoError::Verification(format!("{} signature invalid", scheme.name())))
+            .map_err(|_| CryptoError::SignatureInvalid { scheme })
     }
 
     /// Only ECDSA over P-256, the key Sigstore's certificate authority certifies for a
@@ -241,7 +241,7 @@ impl CryptoProvider for Cryptography {
                 scheme.name()
             )));
         }
-        let invalid = || CryptoError::Verification(format!("{} signature invalid", scheme.name()));
+        let invalid = || CryptoError::SignatureInvalid { scheme };
         let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key).map_err(|_| invalid())?;
         let signature = p256::ecdsa::Signature::from_der(signature).map_err(|_| invalid())?;
         key.verify_prehash(digest, &signature)

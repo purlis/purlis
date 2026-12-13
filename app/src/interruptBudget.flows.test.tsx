@@ -250,6 +250,8 @@ describe("a restart to update (#1078)", () => {
       install: () => {},
       choose: () => {},
       restart,
+      shown: 0,
+      show: () => {},
     };
     render(
       <UpdateItem

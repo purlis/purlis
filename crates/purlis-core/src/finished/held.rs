@@ -162,12 +162,24 @@ pub fn plain(text: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.join(" "))
 }
 
-/// The words of `text`: a control character (a line end, a tab, a bell) parts words; what
-/// draws as nothing, or turns the text around, goes.
+/// The words of `text`: a control character (a line end, a tab, a bell) and a space that is not
+/// the plain one (a no-break space, an ideographic space, an em space: Unicode's Zs) part words;
+/// what draws as nothing, or turns the text around, goes.
+///
+/// A mark stacked on a base (a combining mark: `e` and U+0301, or a Zalgo stack of them) is text,
+/// and is kept as it is: the 80-character cut counts characters, so a long stack draws tall, a
+/// visual overflow that is never read for meaning (#9112).
 fn words_of(text: &str) -> Vec<String> {
+    use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
     let spaced: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            if c.is_control() || c.general_category() == GeneralCategory::SpaceSeparator {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|c| !crate::worktree::name::unseen(*c))
         .collect();
     purlis_unicode::unhidden(&spaced, purlis_unicode::Breaks::Marked)

@@ -397,16 +397,19 @@ pub fn check_with_a_test_commit(
         fields.push(Field::text(&format!("{role}[date]"), &date));
     }
     fields.push(Field::text("signature", &signature));
-    let made = transport
-        .send(
-            forge,
-            &Call::write(
-                Method::Post,
-                format!("repos/{owner}/{name}/git/commits"),
-                fields,
-            ),
-        )
-        .map_err(|no| format!("{shown} did not answer ({})", no.said()))?;
+    // A write, made with the window's sign-in: listed in the forge-write log (#741).
+    let made = crate::forge::writelog::send_listed(
+        transport,
+        forge,
+        &Call::write(
+            Method::Post,
+            format!("repos/{owner}/{name}/git/commits"),
+            fields,
+        ),
+        crate::forge::writelog::WINDOW,
+        None,
+    )
+    .map_err(|no| format!("{shown} did not answer ({})", no.said()))?;
     if !made.ok() {
         return Err(format!(
             "{shown} did not take the test commit in {repo} ({})",

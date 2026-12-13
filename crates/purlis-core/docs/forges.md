@@ -134,16 +134,18 @@ owner, repo, branch, number or commit. The CLI transport's argv for each is pinn
 |---|---|---|---|---|---|
 | `Repos::owned` | `purlis discover` | `GET orgs/{owner}/repos`, then `users/{owner}/repos` on a 404 | `GET groups/{owner}/projects?include_subgroups=true&archived=false&with_shared=false`, then `users/{owner}/projects?archived=false` on a 404 | strict | same |
 | `Repos::reachable` | the repo picker (ADR 0055) | `GET user/repos?affiliation=owner,collaborator,organization_member` | `GET projects?membership=true&archived=false` | strict | same |
-| `Repos::top_level` | `discover`'s stack probe | `GET repos/{o}/{r}/git/trees/{ref}` (ref, else default branch, else `HEAD`) | `GET projects/{id}/repository/tree` (ref, else the default branch) | strict | same |
+| `Repos::top_level` | `discover`'s stack probe | `GET repos/{o}/{r}/git/trees/{ref}` (ref, else default branch, else `HEAD`) | `GET projects/{id}/repository/tree` (ref, else the default branch), which lists folders first; both answered as names in byte order | strict | same |
 | `Repos::about` | `purlis ws todo promote` (ADR 0088 §5), before it sends; `purlis doctor`'s `project remote` row (SQ-8); the app's going-LIVE confirmation, which says whether the remote is public (ADR 0051, #1369) | `GET repos/{o}/{r}`: `visibility` (else `private`), `archived`, `has_issues`, `permissions.pull`, `security_and_analysis.secret_scanning_push_protection.status` (admins only, else unknown), `permissions.push` (browser proof, #2026) | `GET projects/{path}`: `visibility`, `archived`, `issues_access_level` (else `issues_enabled`), membership from `permissions`, `secret_push_protection_enabled` (else `pre_receive_secret_detection_enabled`; else unknown), Developer access or above as may push, `enforce_auth_checks_on_uploads` (browser proof, #2026) | strict | same |
 | `Making::owners_to_create_under` | Create a project on a forge (#1819), its owner picker | `GET user`, then `GET user/orgs` (needs `read:org`) | `GET user`, then `GET groups?min_access_level=30` (Developer and up) | strict | same |
 | `Making::create_repo` | Create a project on a forge | `POST user/repos` or `POST orgs/{org}/repos` with `name`, `private` and `auto_init: false` | `POST projects` with `name`, `path`, `visibility`, `initialize_with_readme: false` and, in a group, its `namespace_id`; a name in use (`400`, "has already been taken") is a conflict | strict | same |
 | `Making::delete_created_repo` | Create a project, when it is called off or fails after the repo was made | `GET repos/{o}/{r}`, and `DELETE` it only while its `id` is the one the create answered; a `404` is already gone | `DELETE projects/{id}`, by the id the create answered; a `404` is already gone | strict | same, except GitHub reads first: its delete names a path, GitLab's an id |
 | `Making::fork_for` | `purlis skill publish` through a fork (#4342): where the account's fork of the source is, or would be | `GET user`, `GET repos/{o}/{r}`, then GraphQL `forks(affiliations: [OWNER], ownerAffiliations: [OWNER])` of the source, so a renamed fork is found; with none, `GET repos/{login}/{r}`: a `404` is none, a `fork` whose `parent.full_name` is the source is the account's, anything else is taken | `GET user`, `GET projects/{source}`, `GET projects/{username}%2F{path}`: one whose `forked_from_project.id` is the source's is the account's, a `404` is none, anything else is taken | strict | same |
 | `Making::make_fork` | `purlis skill publish` through a fork, after the person's yes | `POST repos/{o}/{r}/forks`, its answer held to a fork whose `parent` is the source | `POST projects/{source}/fork`, then `GET projects/{id}` until `import_status` is `finished` | strict | same, except GitLab is waited for here: it copies a fork in the background (a publish then waits until git answers on either forge) |
-| `WorkItems::create` | `purlis ws todo promote` | `POST repos/{o}/{r}/issues` with `title`, `body` and `labels[]` (`ws:<name>`, private repos only); keyed by `html_url` and `number`, `node_id` beside, the answer's `title`, `state`, `labels` and `milestone` mapped to the work model; every todo value a literal `-f` | `POST projects/{path}/issues` with `title`, `description` and `labels` (`charter::ws::<name>`, private repos only); keyed by `web_url`'s host, `references.full` and `iid`, `id` beside, the answer's `title`, `state`, `labels` and `milestone` mapped to the work model; every todo value a literal `-f` | strict | same |
-| `WorkItems::read` | the item cache (FW-7) | `GET repos/{o}/{r}/issues/{n}`: `title`, `state` and `state_reason` (closed only), `type.name`, `labels`, `milestone`, `assignees`; one GraphQL `WorkItem` query for `parent`, `subIssues`, `closedByPullRequestsReferences` (open and merged ones) and `projectItems` (each board's `Status` and the first iteration value; the item's `status` is the first board's that has one, as GitHub keeps no status of an issue's own); `GET …/dependencies/blocked_by` and `…/blocking` only when `issue_dependencies_summary` counts any. More than one answer holds is an error, never a shorter list | `GET projects/{path}/issues/{iid}`: what `create` maps, and `assignees`; one GraphQL `project.workItems(iid:)` query for `workItemType.name`, `duplicatedToWorkItemUrl` and the widgets: hierarchy (`parent`, `children`, an epic keyed `&iid` at its group), linked items (`blocks`, `is_blocked_by`; `relates_to` is no relation the model has), `iteration`, `status` (Premium, GitLab 18.1, asked only where `ItemStatus` is there) and development's `closingMergeRequests` (open and merged ones); the item is `closed_as` a duplicate when it names one, else by its status's category, where asked (`DONE` completed, `CANCELED` not planned); `GET projects/{path}/boards`: each board whose scope (milestone, `No milestone`, labels, assignee) holds the item, its status there the first label list it carries while open; the item's `status` is its own, else the first board's. More than one answer holds is an error, never a shorter list | strict | same |
+| `WorkItems::create` | `purlis ws todo promote` | `POST repos/{o}/{r}/issues` with `title`, `body` and `labels[]` (`ws:<name>`, private repos only); keyed by `html_url` and `number`, `node_id` beside, the answer's `title`, `state`, `labels` and `milestone` mapped to the work model; every todo value a literal `-f` | `POST projects/{path}/issues` with `title`, `description` and `labels` (`charter::ws::<name>`, private repos only); keyed by `web_url`'s host, `references.full` and `iid`, `web_url` kept as GitLab gives it (gitlab.com's `/-/work_items/N`; `/-/issues/N` read as the same issue), `id` beside, the answer's `title`, `state`, `labels` and `milestone` mapped to the work model; every todo value a literal `-f` | strict | same |
+| `WorkItems::read` | the item cache (FW-7) | `GET repos/{o}/{r}/issues/{n}`: `title`, `body`, `state` and `state_reason` (closed only), `type.name`, `labels`, `milestone`, `assignees`; one GraphQL `WorkItem` query for `parent`, `subIssues`, `closedByPullRequestsReferences` (open and merged ones) and `projectItems` (each board's `Status` and the first iteration value; the item's `status` is the first board's that has one, as GitHub keeps no status of an issue's own); `GET …/dependencies/blocked_by` and `…/blocking` only when `issue_dependencies_summary` counts any. More than one answer holds is an error, never a shorter list | `GET projects/{path}/issues/{iid}`: what `create` maps, and `assignees`; one GraphQL `project.workItems(iid:)` query for `workItemType.name`, `duplicatedToWorkItemUrl` and the widgets: hierarchy (`parent`, `children`, an epic keyed `&iid` at its group), linked items (`blocks`, `is_blocked_by`; `relates_to` is no relation the model has), `iteration`, `status` (Premium, GitLab 18.1, asked only where `ItemStatus` is there) and development's `closingMergeRequests` (open and merged ones); the item is `closed_as` a duplicate when it names one, else by its status's category, where asked (`DONE` completed, `CANCELED` not planned); `GET projects/{path}/boards`: each board whose scope (milestone, `No milestone`, labels, assignee) holds the item, its status there the first label list it carries while open; the item's `status` is its own, else the first board's. More than one answer holds is an error, never a shorter list | strict | same |
+| `WorkItems::update` | an item's detail pane, when it edits one (W11, W12, #738) | `PATCH repos/{o}/{r}/issues/{n}` with the fields the change names: `title`, `body`, `state` (`open` or `closed`), `labels[]`, `milestone` (its number, or `null` for none); a change that takes every label off then sends `DELETE …/issues/{n}/labels`, once the `PATCH` is made, so it is two calls and the label clear can fail alone after the rest applied. The answer is mapped as `create` maps its, with `body` and `assignees`, and no labels after such a clear | `PUT projects/{path}/issues/{iid}` with `title`, `description`, `state_event` (`close` or `reopen`), `labels` (comma-joined, empty for none), `milestone_id` (`0` for none), and a change that names nothing sends no `PUT` but reads `GET projects/{path}/issues/{iid}`; a milestone is named by its `iid`, as `milestone_progress` lists it, so naming one first asks `GET projects/{path}/milestones?iids[]=<iid>` for its `id`. The answer is mapped as `create` maps its, with `description` and `assignees` | strict | same |
 | `WorkItems::search` | `purlis report`'s duplicate check, before a report is filed (#806) | `GET search/issues?q=repo:{o}/{r} is:issue <words>&per_page={n}`, the query one percent-encoded value; a pull request in the answer is left out; each issue mapped as `create` maps its answer | `GET projects/{path}/issues?search=<words>&per_page={n}`, which matches title and description; each issue mapped as `create` maps its answer | strict | same |
+| `WorkItems::milestone_progress` | a page's `purlis.forge_milestones` (#6233) and a chat's `forge_milestones` tool, for a clone on either forge (#6476); a subscribed page asks again at most once a minute (`FRESH_SECONDS`), so on GitLab a read costs a call per page and one per milestone each minute | `GET repos/{o}/{r}/milestones?state=open` (or `state=all`), at most three pages of a hundred; each milestone's own `open_issues` and `closed_issues`; `cut` when the third page is full | `GET projects/{path}/milestones?state=active` (or no `state`), at most three pages of a hundred, `active` read as open; a milestone has no issue counts, so one `GET projects/{path}/issues_statistics?milestone=<title>` per milestone listed, the title one percent-encoded value, its `opened` and `closed` counts; `due_date` is a day, `web_url` GitLab's `/-/milestones/N` (#6476) | strict | same |
 | `Requests::open_or_update` | a request-mode save (ADR 0051), `purlis change push` | `GET pulls?state=open&head={o}:{b}&base=…`, then `PATCH` or `POST pulls` | `GET merge_requests?state=opened&source_branch=…&target_branch=…`, the repo's own only (never a fork's), then `PUT` or `POST` | strict | same |
 | `Requests::open_draft` | `purlis skill publish` (#2781): a new draft request, never adopting one | `POST pulls` with `draft: true` | `POST merge_requests` with a title that starts `Draft:` | strict | same |
 | `Requests::state` | a request-mode save | `GET pulls/{n}`: `closed` + `merged` is merged, at `merge_commit_sha` | `GET merge_requests/{iid}`: `merged`, at `squash_commit_sha` else `merge_commit_sha` | strict | same |
@@ -152,9 +154,9 @@ owner, repo, branch, number or commit. The CLI transport's argv for each is pinn
 | `Requests::by_head_from_fork` | `purlis skill publish` through a fork: a request already open from the same files | `GET pulls?state=all&head={login}:{b}`, checked against `head.repo.full_name` being the fork | `GET merge_requests?source_branch=…&state=all`, only one whose `source_project_id` is the fork's | strict | same |
 | `Requests::body` | `purlis change push` (ADR 0060) | `GET pulls/{n}`, its `body` (`null` is empty) | `GET merge_requests/{iid}`, its `description` (`null` is empty) | strict | same |
 | `Requests::set_body` | `purlis change push` | `PATCH pulls/{n}` with `body` alone | `PUT merge_requests/{iid}` with `description` alone | strict | same |
-| `Requests::merge_when_ready` | a `pr-merge` save's request, on every look (ADR 0051, amended 2026-10-13) | GraphQL `MergeReady` (state, head, `mergeStateStatus`, `reviewDecision`, `isMergeQueueEnabled`, base, whose it is, held to the save's own branch and target: `headRefName`, `baseRefName`, `body`, `isCrossRepository`; `updatedAt`; and the roll-up of its last twenty commits), then the check runs and statuses at the head as `checks_at` reads them (every page, up to a thousand of each); with none at a settled head, GraphQL `ChecksExpected` (the ten most recently updated pull requests into the base, each with its head's roll-up); then `PUT pulls/{n}/merge` with `merge_method` and `sha`, or `enqueuePullRequest` where the base has a merge queue | `GET projects/{id}`, `GET merge_requests/{iid}`, its pipelines as `checks_at` reads them; with none at a settled head and none skipped there, `GET projects/{id}/pipelines?per_page=20`; then `PUT merge_requests/{iid}/merge` with `squash` and `sha` and no `auto_merge`, or `POST merge_trains/merge_requests/{iid}` where the repo has a merge train | strict; a failed read waits | same |
-| `Requests::request_auto_merge` | no caller since ADR 0051's amendment of 2026-10-13 (a save merges its request itself); kept on the seam with its contract cases | GraphQL `enablePullRequestAutoMerge` with `expectedHeadOid` | `PUT merge_requests/{iid}/merge` with `auto_merge` where `GET metadata` says 17.11 or later, else `merge_when_pipeline_succeeds`, and `sha`, only while a pipeline runs; a repo with merge trains below 19.1, or on an instance that does not say, `POST merge_trains/merge_requests/{iid}` with `auto_merge` (17.11 or later) or `when_pipeline_succeeds`, `squash` and `sha` | strict | same |
-| `Requests::lands_through_queue` | `purlis change land` (ruling Q16) | GraphQL `pullRequest.isMergeQueueEnabled` | `GET projects/{id}`, its `merge_trains_enabled` (absent below Premium is no) | strict | same |
+| `Requests::merge_when_ready` | a `pr-merge` save's request, on every look (ADR 0051, amended 2026-10-13) | GraphQL `MergeReady` (state, head, `mergeStateStatus`, `reviewDecision`, `isMergeQueueEnabled`, base, whose it is, held to the save's own branch and target: `headRefName`, `baseRefName`, `body`, `isCrossRepository`; `updatedAt`; and the roll-up of its last twenty commits), then the check runs and statuses at the head as `checks_at` reads them (every page, up to a thousand of each); with none at a settled head, GraphQL `ChecksExpected` (the ten most recently updated pull requests into the base, each with its head's roll-up); then `PUT pulls/{n}/merge` with `merge_method` and `sha`, or `enqueuePullRequest` where the base has a merge queue | `GET projects/{id}`, `GET merge_requests/{iid}`, its pipelines as `checks_at` reads them; with none at a settled head and none skipped there, `GET projects/{id}/pipelines?per_page=20`; then `PUT merge_requests/{iid}/merge` with `squash` and `sha` and no `auto_merge`, or `POST merge_trains/merge_requests/{iid}` where the repo has a merge train; a project answer with no `merge_trains_enabled` merges nothing and is answered `Refused`, left to a person (#9289) | strict; a failed read waits | same |
+| `Requests::request_auto_merge` | no caller since ADR 0051's amendment of 2026-10-13 (a save merges its request itself); kept on the seam with its contract cases | GraphQL `enablePullRequestAutoMerge` with `expectedHeadOid` | `PUT merge_requests/{iid}/merge` with `auto_merge` where `GET metadata` says 17.11 or later, else `merge_when_pipeline_succeeds`, and `sha`, only while a pipeline runs; a repo with merge trains below 19.1, or on an instance that does not say, `POST merge_trains/merge_requests/{iid}` with `auto_merge` (17.11 or later) or `when_pipeline_succeeds`, `squash` and `sha`; a project answer with no `merge_trains_enabled` asks nothing and is an error, left to a person (#9289) | strict | same |
+| `Requests::lands_through_queue` | `purlis change land` (ruling Q16) | GraphQL `pullRequest.isMergeQueueEnabled` | `GET projects/{id}`, its `merge_trains_enabled`; absent (a Developer token on gitlab.com Free, as the live run of 2026-12-08 found) is refused, never read as no: a train is Premium, and nothing a Developer can read proves there is none | strict | same |
 | `Requests::merge_at` | `purlis change land` (ADR 0060 D3) | `PUT pulls/{n}/merge` with `merge_method`, `commit_title`, `commit_message` and `sha` | `PUT merge_requests/{iid}/merge` with `squash`, `sha` and `merge_commit_message`, **never** `merge_when_pipeline_succeeds` or `auto_merge` | strict | same |
 | `Requests::enqueue_at` | `purlis change land` (ruling Q16) | GraphQL `enqueuePullRequest` with `expectedHeadOid` | `POST merge_trains/merge_requests/{iid}` with `squash` and `sha`, no `auto_merge` | strict | same, except the method (below) |
 | `Requests::checks_at` | `purlis change show` and `land` | check runs **and** commit statuses at the sha, each read whole (every page, up to a thousand; more is `UNKNOWN`, and so is an answer that does not say how many there are) | the request's pipelines at the sha, every one judged: of one source on one ref the newest decides, and one failed among them is `FAILED` | strict, `UNKNOWN` on failure | same, by design |
@@ -224,7 +226,10 @@ logged then; and the checks `PASSED` at the request's head
 
 Then `lands_through_queue` decides the call. On GitLab a repo whose answer has no
 `merge_trains_enabled` (a token that cannot read its settings, a tier that does not report
-trains) is refused and nothing is merged: a direct merge there could skip a train.
+trains) is refused and nothing is merged: a direct merge there could skip a train. The one
+exception is an instance whose `GET metadata` says `enterprise: false`: the Community Edition
+has no merge trains, so the repo lands with none. gitlab.com, Free included, says it is the
+Enterprise Edition, and its requests stay with a person.
 
 **Before the call, a pending landing is written** (`changes/log/pending/<device>.jsonl`, clone
 state): the request, the head, `direct` or `queue`. It is purlis's evidence that it started
@@ -298,7 +303,7 @@ work view, FW-9; the item cache, FW-7) need them (#1202):
 | An issue: read, list, create, update | `repos/{o}/{r}/issues` | `projects/{id}/issues` |
 | A child item | sub-issues | a GraphQL work item's parent |
 | Blocked by | issue dependencies | issue links, `blocks` |
-| Milestones | `repos/{o}/{r}/milestones` | `projects/{id}/milestones` |
+| Milestones | `repos/{o}/{r}/milestones`, with their issue counts | `projects/{id}/milestones`, their issue counts from `projects/{id}/issues_statistics?milestone=` |
 | Types | issue types | a work item's type (`Issue`, `Task`, `Incident`, …) |
 | Epics | — | a group's work items of type Epic, over GraphQL: listed, made, and given an issue as its hierarchy parent (Premium; v4's deprecated epics API is not used, #1032) |
 | Iterations | a Projects v2 iteration field | `groups/{id}/iterations`, an issue's own (Premium) |
@@ -647,9 +652,13 @@ scene.rs`), not literal names, and the live run reads the scene's numbers and co
 fixture when it starts. It never gates a pull request; a red night keeps one issue open.
 
 The cases that do not run live are listed, each with its reason and the ticket that will run
-it, in `NOT_LIVE` (14 of them since A5, #8835): most would land, queue or comment on the
-fixture's one open request and need a request opened per run (A7b), and `read` and `search`
-need fixture issues and a board (A8). A forge with no
+it, in `NOT_LIVE`: eight on GitHub and nine on GitLab since G3b (#8842). Each case that would land,
+queue or comment on the fixture's one open request runs on a request opened per run instead
+(A7b on GitHub, G2 on GitLab), but for GitLab's `enqueue_at`, whose merge train is Premium.
+`read` and `search` need fixture issues and a board (A8), the repo and fork cases need rights
+the token is not given (#8845), and GitLab's `annotations` needs more of its fixture (#8842).
+`lock_facts` (G6b) waits on both forges for a fixture lock for it to read (#8842).
+GitHub's `update` waits for an issue and a milestone made per run there (#8841). A forge with no
 token or owner set says so in the run's summary and stops, green, and a night that tested
 nothing leaves the nightly's issue as it is: only a night that tested both forges and passed
 closes it.
@@ -735,14 +744,38 @@ case makes its own **per-run** scene (A7b, #8839) and clears it when it ends: th
 `live/<run>/<case>/base` (at `main`) and `live/<run>/<case>/head` (one commit more, a file of
 its own), and the request from the head into the base, which the case merges, comments on or
 leaves open. `enqueue_at` does it on `queue`, with the request into `main` through the merge
-queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue. The
-cases that merge land in `live/**` only, never in `api`'s `main`. A `finally` closes the request
+queue, so `queue`'s `main` grows by one merge a night; the request is left to the queue.
+
+GitLab's per-run scene (G2, #8842) is the same branches and merge request in `api`, made through
+GitLab's own API (`repository/branches`, `repository/commits`, `merge_requests`); the head's
+commit is the machine user's own, under the commit email its profile sets. The machine
+user is a Developer, who may make, merge into and delete any branch that no protected branch
+names; on the fixture only `main` is protected, so nothing is provisioned for it. A protected
+branch whose pattern matches `live/…` would refuse every per-run branch, and the run says so.
+Deleting a source branch closes no merge request on GitLab, as it does on GitHub, so the
+`finally` first closes each merge request still open from the run's head, the draft
+`open_draft` opens itself among them. `keep_images` keeps its images as uploads of the project,
+with no branch: two small files a night, which only a Maintainer can delete. `enqueue_at` has
+no per-run scene on GitLab: its group holds no `queue`, and a merge train is Premium.
+
+GitLab's `update` (G3b, #8842) changes no request: its per-run scene is a milestone
+`live/<run>/update` and an open issue titled `forge-live update <run>` in `api`, with no label,
+milestone or assignee. The case retitles and closes that issue, sets the fixture's `alpha` label
+on it and the milestone, and reads the answer back. Its `finally` closes the issue and deletes the
+milestone; a Developer cannot delete an issue, so one closed issue stays a night, as `create`'s
+does. The sweep deletes an active milestone titled exactly `live/<run>/<case>` and closes an
+open issue titled `forge-live update …`, each older than a day. `list` and
+`milestone_progress` only read: whatever `api` holds, open or changed in the first fill's 90 days,
+and the open milestones on GitLab's `/-/milestones/N` pages.
+
+On both forges the cases that merge land in `live/**` only, never in `api`'s `main`. A
+`finally` closes the request
 and deletes the branches, then sweeps what an earlier night left, each older than a day: refs that
 start exactly `refs/heads/live/` (one stays while a request that stays names it as head or base,
 or while any ref of its own run is younger), open requests from such a branch of the fixture
 repo itself, and `refs/heads/purlis/browser-proof/pr-<n>` where `<n>` is a request of the
 fixture repo itself from a `live/` branch, in any state. A stranger's fork request or issue is
-never touched, nor a proof ref of any other request. `keep_images` writes its proof branch
+never touched, nor a proof ref of any other request. On GitHub `keep_images` writes its proof branch
 (`purlis/browser-proof/pr-<n>`) outside `live/**`, which `only-live` leaves to the token (the
 operator's ruling of 2026-12-06); the case reads the ref and its tree back, and the run deletes
 it. The nightly otherwise writes only three things there: it
@@ -774,14 +807,23 @@ org role `member`, never owner) and these rulesets, each **active**, each with a
 |---|---|---|---|
 | `protect-main` | `api` | branch `main` | requires the check `check`; the live `ruleset_protects` case reads it |
 | `merge-queue` | `queue` | branch `main` | requires a merge queue and the check `check` |
-| `only-live` | `api`, `queue` | every branch but `live/**` and `purlis/browser-proof/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**`, which the queue makes) | restricts creations, updates and deletions |
+| `only-live` | `api`, `queue` | every branch but `live/**/*` and `purlis/browser-proof/**` (on `queue` also not `main`, which the merge queue already closes, nor `gh-readonly-queue/**/*`, which the queue makes) | restricts creations, updates and deletions |
 | `tags-locked` | `api`, `queue` | every tag | restricts creations, updates and deletions |
 
-So the token can make, move and delete only `live/**` and `purlis/browser-proof/**` branches, never a tag, never `api`'s
-`main`, and nothing outside the two repos. Each other permission is bounded by what it is: Merge
-queues read and write can queue a request only through the checks the rulesets still require;
-Commit statuses and Actions are read only; the org's Projects and Members are read only.
-Fine-grained tokens have no Checks permission; a public repo's check runs are read without one.
+So the token can make, move and delete only branches under `live/` and `purlis/browser-proof/`, never
+a tag, never `api`'s `main`, and nothing outside the two repos.
+
+The `live/` and `gh-readonly-queue/` excludes end in `/**/*`, never a bare `/**`. GitHub matches
+a ruleset's ref pattern with `File.fnmatch` and `FNM_PATHNAME`, where a trailing `**` is only `*`
+and does not cross a `/`: `refs/heads/live/**` leaves out `live/x` but not
+`live/<run>/<case>/base`, so `only-live` would refuse every per-run branch with GH013.
+`live/**/*` matches at any depth, and so does `gh-readonly-queue/**/*` for the queue's `gh-readonly-queue/main/pr-<n>-<sha>`.
+`purlis/browser-proof/**` is enough, because the proof branch `pr-<n>` is one level under it.
+
+Each other permission is bounded by what it is: Merge queues read and write can queue a request
+only through the checks the rulesets still require; Commit statuses and Actions are read only;
+the org's Projects and Members are read only. Fine-grained tokens have no Checks permission; a
+public repo's check runs are read without one.
 
 The wizard (`work-handoff/wizard-forge-live-github.sh`) reads each ruleset back in detail
 (`repos/<org>/<repo>/rulesets/<id>`, not only the list's names) before it hands over a token:
@@ -850,7 +892,8 @@ mixed-forge example.
 sign in to purlis and work. It is not part of `ForgeBackend`: its forge-specific reads are a
 separate trait, `readiness::Probe`, implemented in `github/readiness.rs` and `gitlab/readiness.rs`
 (so no request is built outside those two), and the default branch's protection is read through
-the seam's own `Requests::ruleset_protects`, the reading the hold on landing a change uses.
+the seam's own `Requests::ruleset_protects`. The merge hold reads the lock instead
+(`lock::covers_branch`, G6b), which needs the bypass lists only a repo's admins are shown.
 Nothing is stored (a report is derived on each ask), so there is no tier to name.
 
 | Check | GitHub | GitLab | Applies to |
@@ -859,7 +902,7 @@ Nothing is stored (a report is derived on each ask), so there is no tier to name
 | Organization approval | the same read: a **403** naming "OAuth App access restrictions" is blocked; a private organization repo that reads is approved; a public one proves nothing, so unknown. A 403 with `X-GitHub-SSO` is SAML (unknown, with its own way out); a rate limit says nothing (unknown); any other 403 names no cause, so it is unknown and guided with both the OAuth restriction and the IP allow list | none (GitLab has no approval of an OAuth app) | GitHub organization repo; **ready only over purlis's own sign-in**, unknown over the CLI login or an imported one |
 | purlis on the server | purlis ships no registration for the host and the person pinned none (`registered::pinned`; unreadable pins are unknown; anything but github.com unless pinned): blocked, the server's admin, or the organization's owner, registers an OAuth app with the device flow on | the same (anything but gitlab.com; a group's owner registers it for the group) | sign-in or CLI |
 | Server allows OAuth applications | none | `GET application/settings`: `user_oauth_applications` (administrators only; anyone else is unknown) | GitLab, self-hosted, sign-in or CLI |
-| Default branch protected | `ruleset_protects` | `ruleset_protects` | every connection |
+| Merges into the default branch gated by a rule (points at the lock row, #9480) | `ruleset_protects` | `ruleset_protects` | every connection |
 | CI token may push | `GET repos/{o}/{r}/actions/permissions/workflow` (admins only; else unknown) | `ci_push_repository_for_job_token_allowed` on the project | token (`CI` set) |
 
 A check is **ready**, **blocked** (with who can fix it: you, owner, admin) or **unknown**, and an

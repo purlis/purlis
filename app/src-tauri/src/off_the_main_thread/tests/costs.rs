@@ -497,6 +497,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "runner_link_now",
             // A task's fresh runners kept (#4569): in memory.
             "fresh_runners_kept",
+            // The queued merges the forge does not say of (#9491): in memory.
+            "queued_merges_unread",
             // Whether the session host is failing, and Try again (#2007): in memory, and a
             // wake of the supervisor's thread.
             "session_host_failing",
@@ -1078,7 +1080,7 @@ const RAW_HAND_OFF_CEILING: usize = 223;
 /// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
 /// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
 /// recorded. Only ever lowered.
-const UNCOUNTED_CEILING: usize = 319;
+const UNCOUNTED_CEILING: usize = 317;
 
 /// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
 /// lowered, so it is only ever lowered.

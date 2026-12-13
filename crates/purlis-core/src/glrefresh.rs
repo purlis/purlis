@@ -56,7 +56,7 @@ use crate::forge::{self, Caller, Raised};
 use crate::worktree::git;
 
 mod commit;
-pub use commit::{Commits, last_commit_of};
+pub use commit::{Commits, Unread, last_commit_of};
 
 /// The cache this writes — the same path the reader uses, so the two can never drift apart.
 pub use crate::cistate::cache;
@@ -338,6 +338,20 @@ pub fn branch_of(tree: &Path) -> String {
     }
     // A detached HEAD: the short sha, by characters as Python slices a string.
     text.chars().take(7).collect()
+}
+
+/// **The branch `tree` is on**, read from git's files alone as [`branch_of`] reads them;
+/// `None` where HEAD is detached, names no branch or cannot be read. Where [`branch_of`] gives a
+/// detached HEAD's short sha, for the cache entry Python writes, this never names a commit as
+/// a branch.
+pub fn branch_on(tree: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(git_dir(tree)?.join("HEAD")).ok()?;
+    let name = head
+        .trim()
+        .strip_prefix("ref:")?
+        .trim()
+        .strip_prefix("refs/heads/")?;
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// **The commit `branch` is at in the clone at `clone`**, read from git's files alone and as git

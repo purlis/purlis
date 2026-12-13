@@ -91,7 +91,10 @@ function usePolicyState(plane: PlaneId) {
     draw(read, answer.data);
     return answer.data;
   }, [plane, draw]);
-  return { state, setState, said, setSaid, readAgain };
+  /** Draws what a press answered, numbered as it answers: a read asked before then that
+   *  answers later never replaces it. */
+  const drawPressed = useCallback((data: PolicyState) => draw(++asked.current, data), [draw]);
+  return { state, said, setSaid, readAgain, drawPressed };
 }
 
 /**
@@ -114,7 +117,7 @@ export function PolicyStanding({
   ids: RowIds;
   canAccept?: boolean;
 }) {
-  const { state, setState, said, setSaid, readAgain } = usePolicyState(plane);
+  const { state, said, setSaid, readAgain, drawPressed } = usePolicyState(plane);
   const [busy, setBusy] = useState(false);
   const newKey = state?.key_foreign === true;
   const offered = state !== undefined && (state.waiting.length > 0 || state.unsealed);
@@ -150,8 +153,7 @@ export function PolicyStanding({
       .then((done) => {
         if (done.status !== "ok") setSaid(done.error);
         else if (drawable(done.data)) {
-          setState(done.data);
-          holdPolicy(plane, done.data);
+          drawPressed(done.data);
           sandboxCommandReturned();
         }
       })
@@ -168,8 +170,7 @@ export function PolicyStanding({
           setSaid(done.error);
           void readAgain();
         } else if (drawable(done.data)) {
-          setState(done.data);
-          holdPolicy(plane, done.data);
+          drawPressed(done.data);
           sandboxCommandReturned();
         }
       })

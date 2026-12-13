@@ -29,7 +29,8 @@ use super::{
 // `WorkItems::read` (FW-6a) calls the reads; the writes, and the board queries, have only their
 // tests until the seam takes them, so the compiler would call them dead.
 #[allow(dead_code)]
-mod graphql;
+pub(crate) mod graphql;
+pub(super) mod lock;
 mod making;
 #[cfg(test)]
 mod mergeability_tests;
@@ -73,7 +74,7 @@ const SETTINGS: &str = "query($owner:String!,$name:String!,$number:Int!){reposit
 
 /// Turn auto-merge on for one PR, at one head: `expectedHeadOid` makes GitHub refuse if the
 /// branch has moved past the commit this save pushed.
-const ENABLE: &str = "mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}";
+pub(crate) const ENABLE: &str = "mutation($id:ID!,$method:PullRequestMergeMethod!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,expectedHeadOid:$head}){clientMutationId}}";
 
 enum Paged {
     NotAnOrg,
@@ -429,7 +430,7 @@ impl Repos for GitHub {
                 "GitHub API returned malformed JSON (tree {path}@{git_ref}): {e}"
             ))
         })?;
-        Ok(data
+        let mut names: Vec<String> = data
             .get("tree")
             .and_then(Value::as_array)
             .map(|entries| {
@@ -440,7 +441,9 @@ impl Repos for GitHub {
                     .map(str::to_string)
                     .collect()
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        names.sort_unstable();
+        Ok(names)
     }
 
     fn about(&self, caller: &Caller, repo: &RepoRecord) -> Result<About, ForgeError> {
@@ -474,6 +477,7 @@ impl Repos for GitHub {
         );
         Ok(About {
             can_push: answer["permissions"]["push"].as_bool(),
+            can_triage: answer["permissions"]["triage"].as_bool(),
             uploads_need_sign_in: None,
             visibility,
             issues,
@@ -483,6 +487,15 @@ impl Repos for GitHub {
 }
 
 impl WorkItems for GitHub {
+    fn list(
+        &self,
+        caller: &Caller,
+        path: &str,
+        since: super::backend::Since<'_>,
+    ) -> Result<super::backend::ItemPage, ForgeError> {
+        GitHub::list(self, caller, path, since)
+    }
+
     fn milestone_progress(
         &self,
         caller: &Caller,
@@ -522,6 +535,37 @@ impl WorkItems for GitHub {
         number: u64,
     ) -> Result<crate::work::WorkItem, ForgeError> {
         self.read_item(caller, path, number)
+    }
+
+    /// `PATCH repos/{o}/{r}/issues/{n}` with the fields the change names, after a `DELETE
+    /// …/labels` when it takes every label off.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &super::backend::ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError> {
+        let issue = self.update_issue(
+            caller,
+            path,
+            number,
+            &work::IssueEdit {
+                title: change.title.clone(),
+                body: change.body.clone(),
+                state: change.state.map(|state| {
+                    match state {
+                        crate::work::State::Open => "open",
+                        crate::work::State::Closed => "closed",
+                    }
+                    .to_string()
+                }),
+                labels: change.labels.clone(),
+                milestone: change.milestone,
+                issue_type: None,
+            },
+        )?;
+        read::item_of(issue, &format!("changing issue #{number} of {path}"))
     }
 
     /// `GET search/issues`, the repo and `is:issue` in the query beside the words: GitHub's
@@ -577,6 +621,24 @@ const MERGE_GATES: [&str; 5] = [
 /// GitHub's message for a branch with no classic protection, its only 404 that means none
 /// (Q252).
 const BRANCH_NOT_PROTECTED: &str = "Branch not protected";
+
+/// Whether `reply` is GitHub's own `404 Branch not protected`: the one refusal of
+/// `branches/{b}/protection` that means no classic protection (Q252). A plain `404 Not Found`
+/// (a login without admin access, protected or not) and a 403 are not.
+fn branch_not_protected(reply: &super::transport::Reply) -> bool {
+    let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
+    let message = serde_json::from_str::<Value>(&reply.out)
+        .ok()
+        .and_then(|body| body["message"].as_str().map(str::to_owned));
+    a_404
+        && (message.as_deref() == Some(BRANCH_NOT_PROTECTED)
+            || reply
+                .err
+                .trim()
+                .strip_prefix("gh: ")
+                .and_then(|said| said.strip_suffix(" (HTTP 404)"))
+                == Some(BRANCH_NOT_PROTECTED))
+}
 
 /// How many pages of a pull request's reviews are read (T1-41).
 const REVIEW_PAGES: u32 = 3;
@@ -770,6 +832,10 @@ impl Requests for GitHub {
         })
     }
 
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
+    }
+
     /// **Whether a merge into `branch` is gated** (Q248): by a rule GitHub's rulesets give the
     /// branch that gates one ([`MERGE_GATES`]), else by its classic branch protection where it
     /// requires reviews or checks, or restricts who pushes. Rules that gate no merge (deletion,
@@ -804,21 +870,7 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
-        let not_protected = |reply: &super::transport::Reply| {
-            let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
-            let message = serde_json::from_str::<Value>(&reply.out)
-                .ok()
-                .and_then(|body| body["message"].as_str().map(str::to_owned));
-            a_404
-                && (message.as_deref() == Some(BRANCH_NOT_PROTECTED)
-                    || reply
-                        .err
-                        .trim()
-                        .strip_prefix("gh: ")
-                        .and_then(|said| said.strip_suffix(" (HTTP 404)"))
-                        == Some(BRANCH_NOT_PROTECTED))
-        };
-        let Some(protection) = self.0.found(caller, &api, &doing, not_protected)? else {
+        let Some(protection) = self.0.found(caller, &api, &doing, branch_not_protected)? else {
             return Ok(false);
         };
         Ok([
@@ -1080,7 +1132,7 @@ impl Requests for GitHub {
                 "{doing}: no pull request #{number}"
             )));
         };
-        let call = Call::graphql(
+        let call = Call::mutation(
             ENABLE,
             vec![
                 Field::text("id", id),
@@ -1401,17 +1453,19 @@ impl Requests for GitHub {
         );
         let answer = self.0.ask(
             caller,
-            &Call::graphql(
+            &Call::mutation(
                 graphql::enqueue::QUERY,
                 vec![Field::text("id", id), Field::text("head", head_sha)],
                 LIST_TIMEOUT,
             ),
             &doing,
         )?;
-        let entry = &answer["data"]["enqueuePullRequest"]["mergeQueueEntry"];
-        if entry["headCommit"]["oid"].as_str() != Some(head_sha) {
+        // `expectedHeadOid` is what pins the head: GitHub refuses the mutation at any other.
+        // The entry's `headCommit` is no check of it, since an entry still waiting for its
+        // checks names none (the schema lets it be null), so any entry GitHub answers is one.
+        if !answer["data"]["enqueuePullRequest"]["mergeQueueEntry"].is_object() {
             return Err(ForgeError::new(format!(
-                "{doing}: GitHub did not answer with an entry at that commit"
+                "{doing}: GitHub answered with no merge queue entry"
             )));
         }
         Ok(())
@@ -1580,6 +1634,12 @@ impl Requests for GitHub {
         );
         let doing = format!("commenting on pull request #{} in {path}", pr.number);
         let call = Call::write(Method::Post, api, vec![Field::text("body", body)]);
+        self.0
+            .no_automatic_write_on_a_public_repo(caller, &call, || {
+                Ok(self
+                    .about(caller, &RepoRecord::addressed_by(path, Kind::GitHub))?
+                    .visibility)
+            })?;
         let record = self.0.ask(caller, &call, &doing)?;
         record["html_url"]
             .as_str()

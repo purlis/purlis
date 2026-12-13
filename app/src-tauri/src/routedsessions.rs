@@ -1761,6 +1761,22 @@ impl SessionHost for RoutedSessions {
         })
     }
 
+    fn run_probe(
+        &self,
+        probe: &crate::host::ProbeRun,
+        cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<crate::host::ProbeOutcome, String> {
+        // The host a new chat on the pool starts on, as a chat's start finds it (#4248): a Probe
+        // runs on the pool's runner now, never on one that drains.
+        let host = {
+            let replacing = replacing_of(&self.shared, &probe.pool);
+            let _one_at_a_time = lock(&replacing);
+            self.pool_for_a_start_held(&probe.pool)
+                .map_err(|why| crate::poolprofiles::unavailable(&probe.pool, why))?
+        };
+        host.run_probe(probe, cancel)
+    }
+
     fn composes_its_harness_chats(&self) -> bool {
         self.here.composes_its_harness_chats()
     }

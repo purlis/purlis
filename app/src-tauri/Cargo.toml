@@ -43,7 +43,9 @@ tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 # `specta`: the Repos view's model is exported to `bindings.ts` from core's own types (D28.1).
-purlis-core = { workspace = true, features = ["specta"] }
+# `window-press`: the window's accept press is the one writer of the person's lock acceptances
+# (#9449); no other crate turns it on.
+purlis-core = { workspace = true, features = ["specta", "window-press"] }
 # The generated Bidi_Control table a name's direction marks are dropped by (SK-49).
 purlis-unicode.workspace = true
 # The session host the window starts with its own binary and is the first client of (#1997).
@@ -77,7 +79,7 @@ tauri-plugin-single-instance = "2.4.4"
 tauri-plugin-dialog = "2"
 # The one dialog shown before Tauri is built (`refuse_beside_the_old_app`): the native dialog
 # the dialog plugin itself draws through, at the version it already brings in.
-rfd = { version = "0.17", default-features = false }
+rfd = { version = "0.18", default-features = false }
 # The app moving itself (ADR 0042). Its signature check is an ordinary dependency
 # of the plugin, not a feature, so there is no build of it that skips verification.
 tauri-plugin-updater = "2"
@@ -100,7 +102,7 @@ sha2 = "0.11"
 # another process made. notify is the standard cross-platform watcher (FSEvents, inotify,
 # ReadDirectoryChangesW). Its events are folded into bursts by hand (`watchset.rs`), not by
 # notify-debouncer-full, which drops a file made and removed inside one fold (#1139).
-notify = "8.2"
+notify = "9.0"
 
 # The theme specimen's picture (#2330, `specimen.rs`): WebKit's own snapshot of the hidden
 # window's webview, as a PNG. The crates and versions wry already brings in on macOS, with the
@@ -135,13 +137,14 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 # nothing new is in the tree.
 [target.'cfg(target_os = "linux")'.dependencies]
 # rfd's GTK backend on Linux, as the dialog plugin enables it.
-rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
 zbus = "5.19"
 # Whose charter the instance lock is (`instance.rs`), by user id: rustix, under unix above.
 # The theme specimen's picture (#2330, `specimen.rs`): WebKitGTK's snapshot of the hidden
-# window's webview, written as a PNG by cairo. The versions wry and GTK already bring in.
-webkit2gtk = "=2.0.2"
-cairo-rs = { version = "0.18", features = ["png"] }
+# window's webview, written as a PNG by cairo. webkit2gtk is pinned to the release Cargo.lock
+# resolves for wry's "3"; cairo-rs is the 0.22 that webkit2gtk and GTK already bring in.
+webkit2gtk = "=3.1.0"
+cairo-rs = { version = "0.22", features = ["png"] }
 
 [lints]
 workspace = true
@@ -190,6 +193,9 @@ tauri = { version = "2", features = ["test", "tray-icon", "unstable"] }
 # Fenced for `cargo test --workspace`, which is the invocation that compiles and runs this
 # crate's tests — and the one named in charter-app#129.
 purlis-core = { workspace = true, features = ["fenced", "test-support"] }
+# The fixture forge (B1, #9339): `git http-backend` behind https with its own CA, which the forge
+# fetch's tests stand up in `World`. A dev-dependency only, which `tools/release-features.mjs` holds.
+fixture-forge.workspace = true
 stand-in.workspace = true
 # The fake forge journey J4 pushes to, behind the real listener and push gate
 # (`forgewiring/journey_j4.rs`, #8828). A test's dependency only: `tools/release-features.mjs`

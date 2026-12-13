@@ -60,8 +60,9 @@ pub enum Verb<'a> {
     PersonaSecretAudit {
         persona: Option<&'a str>,
     },
-    /// `purlis gitlab access`: a token into a persona's vault and a `glab` line into the
-    /// project's settings (#1349), the person's to give and never a chat's.
+    /// `purlis gitlab access <host> --remove`: a GitLab token an older build kept in a persona's
+    /// vault, and its `glab` line in the project's settings, taken away (#1349, ADR 0128). The
+    /// person's to do and never a chat's.
     GitlabAccess {
         host: &'a str,
     },
@@ -139,8 +140,8 @@ pub fn refused_in_a_sandboxed_chat(ctx: &Ctx, verb: Verb<'_>) -> Option<String> 
         ),
         Verb::GitlabAccess { host } => written(
             "the persona's vault and the project's settings",
-            &format!("set GitLab access up for {host} in Settings › GitLab access in the app"),
-            &format!("purlis gitlab access {host} --persona <persona>"),
+            &format!("remove GitLab access for {host} in Settings › GitLab access in the app"),
+            &format!("purlis gitlab access {host} --remove"),
         ),
         Verb::VaultVerify { name } => {
             let run = match name.filter(|n| !n.is_empty()) {

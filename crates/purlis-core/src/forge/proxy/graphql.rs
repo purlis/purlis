@@ -18,7 +18,11 @@
 //!   on every type is checked against that type's table** ([`super::schema`]): a field that is not
 //!   on it is refused, however deep, through fragments too (each spread is read where it is used,
 //!   as the type it is spread on). `node(id:)` and `nodes(ids:)` are allowed, and only for ids
-//!   the proxy can tie to one of the chat's repos, and then only as the types the tables name. A
+//!   the proxy can tie to one of the chat's repos, and then only as the types the tables name.
+//!   GitLab's reads of one object by its global id (`issue(id:)`, `mergeRequest(id:)`,
+//!   `note(id:)`, `milestone(id:)`; [`gitlab_object_root`]) are allowed the same way: the id,
+//!   their one argument, must be placed in one of the chat's projects as the type the root
+//!   returns (G9b-B, row 64 of the GitLab gap census). A
 //!   variable's value is read from the request's `variables`; a variable with no value is
 //!   refused.
 //!
@@ -178,6 +182,9 @@ fn read_request(body: &[u8]) -> Option<(String, serde_json::Map<String, Json>)> 
 pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
     // The mutations that take only label ids (`addLabelsToLabelable`, `mergeRequestSetLabels`,
     // `issueSetLabels`…) are not on the list: the proxy cannot read a label's name from its id.
+    // Nor is `requestReviews` (part of #7795): the route places no user or team id, so the form
+    // it could check named no one, and with `union` absent or false that clears the requested
+    // set. REST's `POST pulls/{n}/requested_reviewers` adds, and is the way.
     const GITHUB: &[&str] = &[
         "createPullRequest",
         "updatePullRequest",
@@ -186,7 +193,6 @@ pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
         "markPullRequestReadyForReview",
         "convertPullRequestToDraft",
         "updatePullRequestBranch",
-        "requestReviews",
         "addComment",
         "updateIssueComment",
         "addPullRequestReviewComment",
@@ -204,6 +210,9 @@ pub(super) fn mutation_allowed(kind: Kind, name: &str) -> bool {
         "mergeRequestUpdate",
         "mergeRequestSetDraft",
         "mergeRequestSetAssignees",
+        // G9b-F (rows 19 and 35): read by [`check_merge_request_set`].
+        "mergeRequestSetReviewers",
+        "mergeRequestSetMilestone",
         "createNote",
         "updateNote",
         "createDiffNote",
@@ -476,6 +485,93 @@ fn check_pull_request_edit(
     }
 }
 
+/// Whether `val` holds `key` as a field, at any depth, set to anything but `null`.
+fn sets_non_null(val: &Val, key: &str) -> bool {
+    match val {
+        Val::Obj(fields) => fields
+            .iter()
+            .any(|(k, v)| (k == key && !matches!(v, Val::Null)) || sets_non_null(v, key)),
+        Val::List(items) => items.iter().any(|v| sets_non_null(v, key)),
+        _ => false,
+    }
+}
+
+/// **GitLab's `mergeRequestSetReviewers` and `mergeRequestSetMilestone`** (G9b-F, rows 19 and
+/// 35 of the GitLab gap census), carried with GitHub's bounds. Its one argument is `input`, an
+/// object naming one merge request by `projectPath` and `iid` (which [`Context::check_scoped`]
+/// ties to the chat's own project), with `clientMutationId` and:
+///
+/// - **for reviewers, `reviewerUsernames` and `operationMode: APPEND`.** A chat on GitHub adds
+///   reviewers by login (REST's `POST pulls/{n}/requested_reviewers`), and the `DELETE` that
+///   removes one is not carried; so here reviewers are only added: `REPLACE` (GitLab's default,
+///   which drops every reviewer not named) and `REMOVE` are refused. Each name must have the
+///   shape of a GitLab username ([`is_username`]), and at least one is named.
+/// - **for the milestone, `milestoneId`**: an id, which [`Context::check_milestones`] places in
+///   the same project (#9446), or `null`, which clears it as GitHub's `milestoneId: null` does.
+///
+/// Anything else, a key either mutation takes elsewhere included, is
+/// [`Refusal::GraphqlEditNotCarried`], as an `updatePullRequest` key REST's edit lacks is.
+fn check_merge_request_set(
+    name: &str,
+    arguments: &[(String, Value<'_, String>)],
+    vars: &Vars<'_>,
+) -> Result<(), Refusal> {
+    let refused = Err(Refusal::GraphqlEditNotCarried);
+    let [(argument, value)] = arguments else {
+        return refused;
+    };
+    let input = match vars.resolve(value) {
+        Ok(Val::Obj(fields)) if argument == "input" => fields,
+        _ => return refused,
+    };
+    let reviewers = name == "mergeRequestSetReviewers";
+    let (mut project, mut iid, mut named, mut appends) = (false, false, false, false);
+    for (key, val) in &input {
+        let carried = match key.as_str() {
+            "projectPath" => {
+                project = matches!(val, Val::Str(_));
+                project
+            }
+            "iid" => {
+                iid = matches!(val, Val::Str(_));
+                iid
+            }
+            "clientMutationId" => matches!(val, Val::Str(_) | Val::Null),
+            "reviewerUsernames" if reviewers => {
+                named = matches!(val, Val::List(names) if !names.is_empty()
+                    && names.iter().all(|n| matches!(n, Val::Str(n) if is_username(n))));
+                named
+            }
+            "operationMode" if reviewers => {
+                appends = matches!(val, Val::Str(mode) | Val::Enum(mode) if mode == "APPEND");
+                appends
+            }
+            MILESTONE_KEY if !reviewers => matches!(val, Val::Str(_) | Val::Null),
+            _ => false,
+        };
+        if !carried {
+            return refused;
+        }
+    }
+    if project && iid && (!reviewers || (named && appends)) {
+        Ok(())
+    } else {
+        refused
+    }
+}
+
+/// Whether `name` has the shape of a GitLab username: 1 to 255 ASCII letters, digits, `_`, `.`
+/// and `-`, not starting with `-` or `.` and not ending with `.`. Its shape only: whether
+/// someone has it is the forge's to say.
+fn is_username(name: &str) -> bool {
+    (1..=255).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+        && !name.starts_with(['-', '.'])
+        && !name.ends_with('.')
+}
+
 /// Whether `val` holds any of `keys` as a field, at any depth.
 fn has_key(val: &Val, keys: &[&str]) -> bool {
     match val {
@@ -577,7 +673,7 @@ pub(super) fn merge_target(
                 return Ok(None);
             };
             objects
-                .pull_of(kind, &first.host, id)?
+                .pull_of(kind, &first.host, first.port, id)?
                 .filter(|(path, number)| {
                     *number > 0 && repos.iter().any(|r| r.kind == kind && r.path == *path)
                 })
@@ -658,10 +754,10 @@ pub(super) fn merged_head<'r>(
         Kind::GitHub => find_str(&arguments, "pullRequestId").and_then(|id| {
             repos.iter().filter(|r| r.kind == kind).find_map(|r| {
                 objects
-                    .repo_of(r.kind, &r.host, id)
+                    .repo_of(r.kind, &r.host, r.port, id)
                     .filter(|node| node.repo == r.path && node.typename == PULL_REQUEST)?;
                 objects
-                    .pull_head(r.kind, &r.host, PullRef::Node(id))
+                    .pull_head(r.kind, &r.host, r.port, PullRef::Node(id))
                     .map(|head| (*r, head))
             })
         }),
@@ -678,6 +774,7 @@ pub(super) fn merged_head<'r>(
                 .pull_head(
                     kind,
                     &repo.host,
+                    repo.port,
                     PullRef::Number {
                         repo: &repo.path,
                         number,
@@ -782,9 +879,12 @@ fn named_mutation_refusal(name: &str) -> Refusal {
     if n == "addlabelstolabelable" || n == "removelabelsfromlabelable" {
         return Refusal::LabelById;
     }
+    // Review requests go by REST, which adds and never removes (part of #7795).
     if n == "addassigneestoassignable"
         || n == "removeassigneesfromassignable"
         || n == "replaceactorsforassignable"
+        || n == "requestreviews"
+        || n == "requestreviewsbylogin"
     {
         return Refusal::GraphqlEditNotCarried;
     }
@@ -848,10 +948,24 @@ fn root_allowed(kind: Kind, name: &str) -> bool {
                 | "__schema"
                 | "__typename"
         ),
-        Kind::GitLab => matches!(
-            name,
-            "project" | "currentUser" | "metadata" | "__type" | "__schema" | "__typename"
-        ),
+        Kind::GitLab => {
+            matches!(
+                name,
+                "project" | "currentUser" | "metadata" | "__type" | "__schema" | "__typename"
+            ) || gitlab_object_root(name).is_some()
+        }
+    }
+}
+
+/// **GitLab's roots that read one object by its global id** (G9b-B, row 64): the type each
+/// returns, which the object its `id` names must be. GitLab has no `node(id:)`.
+fn gitlab_object_root(name: &str) -> Option<&'static str> {
+    match name {
+        "issue" => Some("Issue"),
+        "mergeRequest" => Some("MergeRequest"),
+        "note" => Some("Note"),
+        "milestone" => Some("Milestone"),
+        _ => None,
     }
 }
 
@@ -862,6 +976,21 @@ pub(crate) struct Decided<'a> {
     /// object id tied to one), each once. Empty for a document that touches none (`viewer`). The
     /// credential is requested for each of these, never for a repo the document does not name.
     pub touched: Vec<&'a AllowedRepo>,
+    /// **Each request the document moves to another base** (#9444): an `updatePullRequest` with
+    /// a `baseRefName`, or a `mergeRequestUpdate` with a `targetBranch`, that is not `null`.
+    /// The policy refuses it where a merge ask waits on the request, or where it cannot be named.
+    pub retargets: Vec<Retarget>,
+}
+
+/// **A request a GraphQL document moves to another base** (#9444), as the document names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Retarget {
+    /// A GitHub pull request, by its node id, which the forge places.
+    Node(String),
+    /// A GitLab merge request: the recorded repo's path and its `iid`.
+    Number { path: String, number: u64 },
+    /// One the document does not name in a way purlis reads: refused.
+    Unnamed,
 }
 
 /// Decide a GraphQL request body. `repos` are the chat's repos that this host serves.
@@ -898,6 +1027,7 @@ pub(crate) fn decide<'a>(
         merging,
         fragments,
         touched: std::cell::RefCell::new(Vec::new()),
+        retargets: std::cell::RefCell::new(Vec::new()),
     };
     let mut class = Class::GraphqlQuery;
     for definition in &document.definitions {
@@ -948,7 +1078,11 @@ pub(crate) fn decide<'a>(
         .into_iter()
         .map(|at| repos[at])
         .collect();
-    Ok(Decided { class, touched })
+    Ok(Decided {
+        class,
+        touched,
+        retargets: ctx.retargets.into_inner(),
+    })
 }
 
 /// The index in `repos` of the one repo a search query names, or `None` when it is not a search
@@ -1349,6 +1483,8 @@ struct Context<'a, 'd> {
     fragments: HashMap<&'d str, &'d FragmentDefinition<'d, String>>,
     /// Indexes into `repos` of each repo the document named, once each, in the order met.
     touched: std::cell::RefCell<Vec<usize>>,
+    /// Each request a mutation moves to another base ([`Decided::retargets`]).
+    retargets: std::cell::RefCell<Vec<Retarget>>,
 }
 
 impl<'d> Context<'_, 'd> {
@@ -1467,13 +1603,18 @@ impl<'d> Context<'_, 'd> {
                     self.check_node_ids(field, vars, "ids", true)?;
                     Ty::Obj("Node")
                 }
-                // `__typename` of the root: a leaf.
-                _ => {
-                    if field.selection_set.items.is_empty() {
-                        continue;
+                name => match (self.kind == Kind::GitLab)
+                    .then_some(name)
+                    .and_then(gitlab_object_root)
+                {
+                    Some(typename) => {
+                        self.check_global_id(field, vars, typename)?;
+                        Ty::Obj(typename)
                     }
-                    return Err(Refusal::GraphqlParse);
-                }
+                    // `__typename` of the root: a leaf.
+                    None if field.selection_set.items.is_empty() => continue,
+                    None => return Err(Refusal::GraphqlParse),
+                },
             };
             if field.selection_set.items.is_empty() {
                 return Err(Refusal::GraphqlParse);
@@ -1565,12 +1706,45 @@ impl<'d> Context<'_, 'd> {
         Ok(())
     }
 
+    /// A GitLab read by global id ([`gitlab_object_root`]): its one argument is `id`, and the
+    /// lookup places that id in one of the chat's projects as a `typename`. Anything else, an
+    /// id another project holds, one the forge does not know or could not be asked about, is
+    /// refused.
+    fn check_global_id(
+        &self,
+        field: &Field<'_, String>,
+        vars: &Vars<'_>,
+        typename: &str,
+    ) -> Result<(), Refusal> {
+        let refuse = Refusal::GraphqlOtherRepo;
+        let [(name, value)] = field.arguments.as_slice() else {
+            return Err(refuse);
+        };
+        let Ok(Val::Str(id)) = vars.resolve(value) else {
+            return Err(refuse);
+        };
+        if name != "id" {
+            return Err(refuse);
+        }
+        let at = self
+            .repos
+            .iter()
+            .position(|r| {
+                self.objects
+                    .repo_of(r.kind, &r.host, r.port, &id)
+                    .is_some_and(|node| node.repo == r.path && node.typename == typename)
+            })
+            .ok_or(refuse)?;
+        self.touch(at);
+        Ok(())
+    }
+
     fn id_in_repos(&self, id: &str) -> bool {
         let at = self.repos.iter().position(|r| {
             r.node_ids.iter().any(|own| own == id)
                 || self
                     .objects
-                    .repo_of(r.kind, &r.host, id)
+                    .repo_of(r.kind, &r.host, r.port, id)
                     .is_some_and(|node| node.repo == r.path)
         });
         at.inspect(|at| self.touch(*at)).is_some()
@@ -1644,6 +1818,17 @@ impl<'d> Context<'_, 'd> {
             }
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
                 check_pull_request_edit(&field.arguments, vars)?;
+            }
+            if self.kind == Kind::GitLab
+                && matches!(
+                    field.name.as_str(),
+                    "mergeRequestSetReviewers" | "mergeRequestSetMilestone"
+                )
+            {
+                check_merge_request_set(&field.name, &field.arguments, vars)?;
+            }
+            if let Some(retarget) = self.retarget(&field.name, &field.arguments, vars) {
+                self.retargets.borrow_mut().push(retarget);
             }
             let mut ids = Vec::new();
             for (name, value) in &field.arguments {
@@ -1742,6 +1927,63 @@ impl<'d> Context<'_, 'd> {
         class.ok_or(Refusal::GraphqlUnknownMutation)
     }
 
+    /// **The request a mutation moves to another base, if it moves one** (#9444): GitHub's
+    /// `updatePullRequest` that sets `baseRefName`, and GitLab's `mergeRequestUpdate` that sets
+    /// `targetBranch`, to anything but `null`. An argument that does not resolve names nothing.
+    fn retarget(
+        &self,
+        name: &str,
+        arguments: &[(String, Value<'d, String>)],
+        vars: &Vars<'_>,
+    ) -> Option<Retarget> {
+        let base_key = match (self.kind, name) {
+            (Kind::GitHub, "updatePullRequest") => "baseRefName",
+            (Kind::GitLab, "mergeRequestUpdate") => "targetBranch",
+            _ => return None,
+        };
+        let mut resolved = Vec::new();
+        for (key, value) in arguments {
+            match vars.resolve(value) {
+                Ok(val) => resolved.push((key.clone(), val)),
+                Err(()) => return Some(Retarget::Unnamed),
+            }
+        }
+        let val = Val::Obj(resolved);
+        if !sets_non_null(&val, base_key) {
+            return None;
+        }
+        let named = |key: &str| {
+            let mut out = Vec::new();
+            collect_named(key, &val, &mut out);
+            out
+        };
+        Some(match self.kind {
+            Kind::GitHub => match named("pullRequestId").as_slice() {
+                [id] => Retarget::Node(id.clone()),
+                _ => Retarget::Unnamed,
+            },
+            Kind::GitLab => {
+                let (paths, iids) = (named("projectPath"), named("iid"));
+                let number = match iids.as_slice() {
+                    [iid] if !iid.is_empty() && iid.bytes().all(|b| b.is_ascii_digit()) => {
+                        iid.parse::<u64>().ok()
+                    }
+                    _ => None,
+                };
+                let path = match paths.as_slice() {
+                    [path] => normalise_repo_path(self.kind, path)
+                        .ok()
+                        .filter(|path| self.repos.iter().any(|r| r.path == *path)),
+                    _ => None,
+                };
+                match (path, number) {
+                    (Some(path), Some(number)) => Retarget::Number { path, number },
+                    _ => Retarget::Unnamed,
+                }
+            }
+        })
+    }
+
     /// `updatePullRequestBranch` merges (or, with `updateMethod: REBASE`, rebases) the base into
     /// the pull request's **head**: that head must be a branch of the repo the pull request is
     /// in that this chat put its own tip on, at the tip the forge reports now ([`OwnsHead`], the
@@ -1778,12 +2020,12 @@ impl<'d> Context<'_, 'd> {
         for id in &pulls {
             let ours = self.repos.iter().find(|r| {
                 self.objects
-                    .repo_of(r.kind, &r.host, id)
+                    .repo_of(r.kind, &r.host, r.port, id)
                     .is_some_and(|node| node.typename == PULL_REQUEST && node.repo == r.path)
             });
             let head = ours.and_then(|r| {
                 self.objects
-                    .pull_head(r.kind, &r.host, PullRef::Node(id))
+                    .pull_head(r.kind, &r.host, r.port, PullRef::Node(id))
                     .map(|head| (r, head))
             });
             match head {
@@ -1940,7 +2182,7 @@ impl<'d> Context<'_, 'd> {
                         .iter()
                         .position(|r| {
                             self.objects
-                                .repo_of(r.kind, &r.host, value)
+                                .repo_of(r.kind, &r.host, r.port, value)
                                 .is_some_and(|node| {
                                     node.repo == r.path
                                         && takes(r.kind, mutation, key)
@@ -2039,7 +2281,7 @@ fn repo_of_id(
         }),
         _ => repos.iter().find_map(|r| {
             objects
-                .repo_of(r.kind, &r.host, value)
+                .repo_of(r.kind, &r.host, r.port, value)
                 .filter(|node| {
                     node.repo == r.path
                         && takes(r.kind, mutation, key).contains(&node.typename.as_str())
@@ -2244,7 +2486,7 @@ mod tests {
     struct Typed;
 
     impl ObjectRepo for Typed {
-        fn repo_of(&self, _: Kind, _: &str, id: &str) -> Option<crate::forge::proxy::Node> {
+        fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<crate::forge::proxy::Node> {
             let typename = if id.starts_with("I_") {
                 "Issue"
             } else {
@@ -2286,14 +2528,21 @@ mod tests {
     struct TypedWithHeads;
 
     impl ObjectRepo for TypedWithHeads {
-        fn repo_of(&self, kind: Kind, host: &str, id: &str) -> Option<crate::forge::proxy::Node> {
-            Typed.repo_of(kind, host, id)
+        fn repo_of(
+            &self,
+            kind: Kind,
+            host: &str,
+            port: u16,
+            id: &str,
+        ) -> Option<crate::forge::proxy::Node> {
+            Typed.repo_of(kind, host, port, id)
         }
 
         fn pull_head(
             &self,
             _: Kind,
             _: &str,
+            _: u16,
             _: PullRef<'_>,
         ) -> Option<crate::forge::proxy::PullHead> {
             Some(crate::forge::proxy::PullHead {
@@ -2321,6 +2570,155 @@ mod tests {
         };
         assert!(matches!(head("PR_1"), MergedHead::Head { .. }), "PR_1");
         assert!(matches!(head("I_2"), MergedHead::Unread), "I_2");
+    }
+
+    #[test]
+    fn gitlabs_reads_by_global_id_are_its_four_object_roots_each_as_its_own_type() {
+        assert_eq!(gitlab_object_root("issue"), Some("Issue"));
+        assert_eq!(gitlab_object_root("mergeRequest"), Some("MergeRequest"));
+        assert_eq!(gitlab_object_root("note"), Some("Note"));
+        assert_eq!(gitlab_object_root("milestone"), Some("Milestone"));
+        for name in [
+            "node",
+            "nodes",
+            "discussion",
+            "workItem",
+            "Issue",
+            "issues",
+            "",
+        ] {
+            assert_eq!(gitlab_object_root(name), None, "{name}");
+        }
+        assert!(root_allowed(Kind::GitLab, "issue"));
+        assert!(!root_allowed(Kind::GitHub, "issue"));
+        assert!(!root_allowed(Kind::GitHub, "mergeRequest"));
+    }
+
+    /// A GitLab on `gitlab.example.com:443` that places every global id as the type its id names,
+    /// in `group/proj`, but number 9 in another project. Another host or port places nothing.
+    struct GitLabIds;
+
+    impl ObjectRepo for GitLabIds {
+        fn repo_of(
+            &self,
+            kind: Kind,
+            host: &str,
+            port: u16,
+            id: &str,
+        ) -> Option<crate::forge::proxy::Node> {
+            if kind != Kind::GitLab || host != "gitlab.example.com" || port != 443 {
+                return None;
+            }
+            let (typename, number) = id.strip_prefix("gid://gitlab/")?.split_once('/')?;
+            let repo = if number == "9" {
+                "someone/else"
+            } else {
+                "group/proj"
+            };
+            Some(crate::forge::proxy::Node::new(repo, typename))
+        }
+    }
+
+    /// What [`decide`] makes of a GitLab read of `query` with `variables`, for a chat whose one
+    /// project is `group/proj` on `gitlab.example.com:port`: how many repos it touched.
+    fn gitlab_read(port: u16, query: &str, variables: serde_json::Value) -> Result<usize, Refusal> {
+        let project = AllowedRepo::new(
+            Kind::GitLab,
+            "gitlab.example.com",
+            port,
+            "group/proj",
+            "main",
+        )
+        .unwrap();
+        let repos = [&project];
+        let body =
+            serde_json::to_vec(&serde_json::json!({ "query": query, "variables": variables }))
+                .expect("json");
+        decide(
+            Kind::GitLab,
+            &repos,
+            &body,
+            &GitLabIds,
+            &|_, _, _| false,
+            false,
+        )
+        .map(|decided| decided.touched.len())
+    }
+
+    #[test]
+    fn a_gitlab_read_by_global_id_is_carried_only_for_an_id_the_forge_places_in_the_project() {
+        let none = serde_json::Value::Null;
+        for query in [
+            "{ issue(id: \"gid://gitlab/Issue/1\") { title } }",
+            "{ mergeRequest(id: \"gid://gitlab/MergeRequest/1\") { title } }",
+            "{ note(id: \"gid://gitlab/Note/1\") { body } }",
+            "{ milestone(id: \"gid://gitlab/Milestone/1\") { title } }",
+            "{ mine: issue(id: \"gid://gitlab/Issue/1\") { title } }",
+        ] {
+            assert_eq!(gitlab_read(443, query, none.clone()), Ok(1), "{query}");
+        }
+        let by_variable = "query($id: IssueID!) { issue(id: $id) { title } }";
+        assert_eq!(
+            gitlab_read(
+                443,
+                by_variable,
+                serde_json::json!({ "id": "gid://gitlab/Issue/1" })
+            ),
+            Ok(1)
+        );
+        for (query, variables) in [
+            // Another project's object, an object of another type, a type no root reads.
+            (
+                "{ issue(id: \"gid://gitlab/Issue/9\") { title } }",
+                none.clone(),
+            ),
+            (
+                "{ issue(id: \"gid://gitlab/MergeRequest/1\") { title } }",
+                none.clone(),
+            ),
+            (
+                "{ milestone(id: \"gid://gitlab/Issue/1\") { title } }",
+                none.clone(),
+            ),
+            // A second argument, an argument that is not `id`, no argument, an id that is no
+            // string.
+            (
+                "{ issue(id: \"gid://gitlab/Issue/1\", iid: \"1\") { title } }",
+                none.clone(),
+            ),
+            (
+                "{ issue(iid: \"gid://gitlab/Issue/1\") { title } }",
+                none.clone(),
+            ),
+            ("{ issue { title } }", none.clone()),
+            ("{ issue(id: 1) { title } }", none.clone()),
+            // A variable another project's, or with no value.
+            (
+                by_variable,
+                serde_json::json!({ "id": "gid://gitlab/Issue/9" }),
+            ),
+            (by_variable, serde_json::json!({})),
+            // Two roots, one of them foreign.
+            (
+                "{ a: issue(id: \"gid://gitlab/Issue/1\") { title } b: issue(id: \"gid://gitlab/Issue/9\") { title } }",
+                none.clone(),
+            ),
+        ] {
+            assert_eq!(
+                gitlab_read(443, query, variables),
+                Err(Refusal::GraphqlOtherRepo),
+                "{query}"
+            );
+        }
+        // The same id, on a forge at another port of the same host, is placed in no project.
+        assert_eq!(
+            gitlab_read(
+                8443,
+                "{ issue(id: \"gid://gitlab/Issue/1\") { title } }",
+                none
+            ),
+            Err(Refusal::GraphqlOtherRepo)
+        );
     }
 
     #[test]

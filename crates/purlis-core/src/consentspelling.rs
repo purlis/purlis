@@ -400,7 +400,11 @@ pub(crate) fn in_a_branch_or_body_by<T>(
         return None;
     }
     let runs = lines_it_runs(text);
-    let as_written: HashSet<Vec<String>> = shellseg::segment_argv(text).into_iter().collect();
+    // As written, as a harness's rule matcher reads it: a pattern is a word of its arm's first
+    // command there (#9267).
+    let as_written: HashSet<Vec<String>> = shellseg::segment_argv_as_a_reader_of_no_case(text)
+        .into_iter()
+        .collect();
     let new = |words: &Vec<String>| !words.is_empty() && !as_written.contains(words);
     let branches = match scan(&runs, false).filter(|scan| scan.has_case_patterns()) {
         Some(scan) => shellseg::segment_argv(&scan.as_commands(false)),

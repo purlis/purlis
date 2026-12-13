@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { listen, untilStopped } from "./here";
 import { ArrowUpCircle, LoaderCircle, Pin } from "lucide-react";
 import {
@@ -78,7 +78,26 @@ export type Updates = {
   /** Restart into the installed update — once the operator has heard what is mid-turn. With
    *  `after`, what the launch after it puts back, so it asks nothing (#1078). */
   restart: (after?: RelaunchChoice) => void;
+  /** How many times the window has been asked to open the update dialog from elsewhere, as
+   *  the sign-in strip asks where a runner is newer than this desktop (#8711). */
+  shown: number;
+  /** Opens the update dialog on the title bar, where what installing costs is said. */
+  show: () => void;
 };
+
+/**
+ * **The window's updates, for a part of it far from the title bar** (#8711): the sign-in strip
+ * offers Update purlis where a pool's runner is newer than this desktop and an update is
+ * waiting. Undefined outside the window, as in a story or a test that draws the strip alone.
+ */
+export const UpdatesHere = createContext<Updates | undefined>(undefined);
+
+/** The window's updates, where it has them ({@link UpdatesHere}). */
+export const useUpdatesHere = () => useContext(UpdatesHere);
+
+/** Whether an update of purlis is waiting to be installed, or to be restarted into. */
+export const updateWaiting = (state: UpdateState) =>
+  state.kind === "offered" || state.kind === "installing" || state.kind === "installed";
 
 /**
  * The updater's events, turned into one state.
@@ -172,7 +191,10 @@ export function useUpdates(): Updates {
       });
   }, []);
 
-  return { state, channel, check, install, choose, restart };
+  const [shown, setShown] = useState(0);
+  const show = useCallback(() => setShown((n) => n + 1), []);
+
+  return { state, channel, check, install, choose, restart, shown, show };
 }
 
 /** The words on the line for each state, or none — a quiet updater is an icon and no words. */
@@ -243,7 +265,16 @@ export function UpdateItem({
   const [asking, setAsking] = useState(false);
   /** What the launch after the restart puts back (#1078): every chat, unless picked. */
   const [after, setAfter] = useState<RelaunchChoice>("ReopenAll");
-  const { state, channel, check, install, choose, restart } = updates;
+  const { state, channel, check, install, choose, restart, shown } = updates;
+  /** The last ask from elsewhere to open the dialog that this one has answered. */
+  const [answered, setAnswered] = useState(shown);
+  if (shown !== answered) {
+    // Asked from elsewhere, as by the sign-in strip (#8711): opened as its own button opens it.
+    setAnswered(shown);
+    setOpen(true);
+    setPicked(undefined);
+    setMoved(undefined);
+  }
   // How the write went, read as soon as the props say (React's "adjusting state when a prop
   // changes", so the row never draws a stale pick for a frame).
   if (writing !== undefined && channel === writing.to) {

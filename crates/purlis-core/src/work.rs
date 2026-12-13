@@ -9,17 +9,21 @@
 //! [`WorkItem`], never inside it, and never into the project.
 //!
 //! - [`board`]: a workspace's board, one card per item, derived and never stored.
+//! - [`cache`]: the forge item cache, each repo's items as last read, in purlis's data home.
 //! - [`key`]: the key's grammar, normalised once and compared exactly.
 //! - [`log`]: the work link log, `workspaces/<ws>/work/<device>.jsonl`, and its fold.
 //! - [`list`]: a workspace's Work list, one item per key, its aliases collapsed.
 //! - [`promote`]: a todo promoted to an issue, which closes the todo and leaves an alias.
+//! - [`start`]: starting work on an item: its branch, its chat link and its closing words.
 //! - [`tracker`]: the trackers as backends, which answer an item's fields by its key.
 
 pub mod board;
+pub mod cache;
 pub mod key;
 pub mod list;
 pub mod log;
 pub mod promote;
+pub mod start;
 pub mod tracker;
 
 pub use key::TrackerKey;
@@ -45,6 +49,9 @@ pub struct WorkItem {
     /// The item's page, for a person to open. Empty for a todo.
     pub url: String,
     pub title: String,
+    /// The item's description, as the tracker holds it (GitHub's `body`, GitLab's
+    /// `description`): empty when it has none, or when the answer it was read from leaves it out.
+    pub body: String,
     pub kind: Kind,
     /// The tracker's own type for the item, by its name: a GitHub organisation's issue type
     /// (`Bug`, `Feature`), GitLab's work item type. It is carried beside [`Kind`], never mapped
@@ -81,7 +88,7 @@ pub struct WorkItem {
 }
 
 impl WorkItem {
-    /// An item of `kind` with only its key and title known: open, with no forge id, page,
+    /// An item of `kind` with only its key and title known: open, with no forge id, page, body,
     /// type, status, milestone, iteration, board, label, assignee or relation. A backend fills
     /// in the rest.
     pub fn new(key: TrackerKey, kind: Kind, title: impl Into<String>) -> WorkItem {
@@ -90,6 +97,7 @@ impl WorkItem {
             forge_ref: None,
             url: String::new(),
             title: title.into(),
+            body: String::new(),
             kind,
             issue_type: None,
             state: State::Open,

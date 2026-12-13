@@ -557,6 +557,7 @@ impl Relay {
                 why: "a window names itself as its link's first command, and this link has \
                       sent one before"
                     .into(),
+                data: None,
             });
         }
         let claim = format!("{} {window}", self.claims_on);
@@ -572,6 +573,7 @@ impl Relay {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "another window's link holds this name now".into(),
+                data: None,
             });
         }
         claimed.insert(peer.link(), claim);
@@ -609,6 +611,7 @@ fn ended() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: "the link this was sent on has ended".into(),
+        data: None,
     }
 }
 
@@ -754,42 +757,55 @@ fn not_linked(down: &Down) -> Refusal {
                 "Runner refused ({why}). purlis sent it nothing and does not link to it until it \
                  is removed and added again"
             ),
+            data: None,
         };
     }
+    // A link that stopped is said by its own code, and why as a word (#9345): never only in the
+    // sentence, nor left for the `link_down` that races it.
+    let stopped = |reason: session::RefusalReason, why: String| Refusal {
+        code: session::LINK_STOPPED.into(),
+        why,
+        data: session::RefusalData {
+            reason: Some(reason),
+            ..session::RefusalData::default()
+        }
+        .held(),
+    };
     if down.gone {
-        return Refusal {
-            code: session::NOT_STARTED.into(),
-            why: format!(
+        return stopped(
+            session::RefusalReason::Gone,
+            format!(
                 "Runner removed outside purlis ({why}). purlis sent it nothing and does not link \
                  to it again: make the runner again in its pool's settings, then send this again"
             ),
-        };
+        );
     }
     if down.host_key_changed {
-        return Refusal {
-            code: session::NOT_STARTED.into(),
-            why: format!(
+        return stopped(
+            session::RefusalReason::HostKeyChanged,
+            format!(
                 "The runner's machine presented another key than the one trusted ({why}). purlis \
                  sent it nothing and does not link to it until you say it is all right: check \
                  and trust it again in the pool's settings, then send this again"
             ),
-        };
+        );
     }
     if down.refused {
-        return Refusal {
-            code: session::NOT_STARTED.into(),
-            why: format!(
+        return stopped(
+            session::RefusalReason::Refused,
+            format!(
                 "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: use Check \
                  pool in the pool's settings, then send this again"
             ),
-        };
+        );
     }
     Refusal {
-        code: session::NOT_STARTED.into(),
+        code: session::NOT_LINKED.into(),
         why: format!(
             "Runner not linked ({why}). purlis is linking to it again and sent it nothing: send \
              this again once the runner is back"
         ),
+        data: None,
     }
 }
 
@@ -1437,6 +1453,7 @@ impl Upstream {
                     self.client.version().major,
                     self.client.version().minor
                 ),
+                data: None,
             });
         }
         // A runner before 1.75 would leave a login's site as it is, or clear less (#5272): the
@@ -1445,6 +1462,7 @@ impl Upstream {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why,
+                data: None,
             });
         }
         // Likewise a fill, and the read of a field for one.
@@ -1452,11 +1470,18 @@ impl Upstream {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why,
+                data: None,
             });
         }
         let _in_flight = Counted::start(&self.calls);
         let _ = HANDED_ON.try_with(|handed_on| handed_on.store(true, Ordering::SeqCst));
-        self.client.call(command).await.map_err(|why| refused(&why))
+        let transfer = transfer_of(&command);
+        self.client.call(command).await.map_err(|why| {
+            if let Some(transfer) = transfer {
+                ended_under(transfer, &why);
+            }
+            refused(&why)
+        })
     }
 
     /// **`programs_of`, for a window that speaks `window`.** A runner before 1.67 refuses it,
@@ -1477,6 +1502,7 @@ impl Upstream {
                         Refusal {
                             code: session::NOT_ALLOWED.into(),
                             why: format!("the runner did not say its programs: {}", refusal.why),
+                            data: None,
                         }
                     } else {
                         refusal
@@ -1493,6 +1519,7 @@ impl Upstream {
                  nothing of what runs there over a link between hosts, so it was not asked",
                 runner.major, runner.minor
             ),
+            data: None,
         })
     }
 
@@ -2028,6 +2055,37 @@ pub(crate) async fn noting_whether_handed_on<T>(
     HANDED_ON.scope(handed_on, relayed).await
 }
 
+/// The code transfer `command` is, by the number its window gave it: none for a command that
+/// moves no code.
+fn transfer_of(command: &Command) -> Option<u64> {
+    match command {
+        Command::TakeCode { transfer, .. }
+        | Command::GiveCode { transfer, .. }
+        | Command::TakeConversation { transfer, .. }
+        | Command::GiveConversation { transfer, .. } => Some(*transfer),
+        _ => None,
+    }
+}
+
+/// **The link to the other host ended under code transfer `transfer`** (#9338, D9.1), or it was
+/// answered with no answer to it: said in this host's log at `warn`, which the desktop's host
+/// keeps, with which of the two it was. The other host's own refusal is its to log.
+fn ended_under(transfer: u64, why: &CallError) {
+    // Fixed words only: a closed link's text is the transport's, and an unexpected answer's is
+    // what the other end sent, either of which may name anything.
+    let cause = match why {
+        CallError::Refused(_) => return,
+        CallError::Closed(_) => "closed",
+        CallError::Unexpected(_) => "unexpected answer",
+    };
+    tracing::warn!(
+        target: crate::code::CODE_TRANSFER_LOG,
+        transfer,
+        cause,
+        "purlis: the link to the runner ended under a code transfer"
+    );
+}
+
 /// **What the relay says of a command it sent on**: the other host's own refusal as it said it;
 /// else [`session::NOT_ANSWERED`] (#3833), since the command was handed to the link and may have
 /// reached the other host and run there, so a start refused so is never read as one that did not
@@ -2036,6 +2094,7 @@ fn refused(why: &CallError) -> Refusal {
     why.refusal().cloned().unwrap_or_else(|| Refusal {
         code: session::NOT_ANSWERED.into(),
         why: format!("the host this one relays to did not answer: {why}"),
+        data: None,
     })
 }
 
@@ -2054,6 +2113,7 @@ impl session::Host for Relay {
                 why: "a kept login stays on the device it was made on: a browser on another host \
                       is not opened from one, and keeps none"
                     .into(),
+                data: None,
             });
         }
         // A window's link is relayed to a runner by its own host alone (#2679): a relaying host
@@ -2062,6 +2122,7 @@ impl session::Host for Relay {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "this link is relayed to a runner already, and is relayed to no other".into(),
+                data: None,
             });
         }
         // A runner is unpaired by the desktop that removes it, on a link of its own (#2525):
@@ -2071,6 +2132,7 @@ impl session::Host for Relay {
                 code: session::NOT_ALLOWED.into(),
                 why: "a runner is unpaired as purlis removes it, never through a relaying host"
                     .into(),
+                data: None,
             });
         }
         // A runner keeps a profile for the desktop it is paired with, on that desktop's own link
@@ -2086,6 +2148,7 @@ impl session::Host for Relay {
                 why: "a runner keeps a profile for its desktop on that desktop's own link, never \
                       through a relaying host"
                     .into(),
+                data: None,
             });
         }
         // A sign-in's redirect is that desktop's too (#4044), and so is a sign-in run over the
@@ -2101,6 +2164,7 @@ impl session::Host for Relay {
                 why: "a sign-in goes to a runner on its desktop's own link, never through a \
                       relaying host"
                     .into(),
+                data: None,
             });
         }
         // While this host is stopped nothing starts on the runner either (#2051): its stop is
@@ -2116,6 +2180,7 @@ impl session::Host for Relay {
                 why: "every chat is stopped by the kill switch; nothing starts on a runner until \
                       it is re-armed in purlis's window"
                     .into(),
+                data: None,
             });
         }
         // A grade a terminal asks for runs in the window on this machine, and a terminal's skill
@@ -2131,6 +2196,7 @@ impl session::Host for Relay {
                      other",
                     command.word()
                 ),
+                data: None,
             });
         }
         if the_windows_alone(&command) && peer.scope() != Scope::LocalUi {
@@ -2142,6 +2208,7 @@ impl session::Host for Relay {
                     command.word(),
                     peer.scope()
                 ),
+                data: None,
             });
         }
         if let Command::NameWindow { name } = &command {
@@ -2156,6 +2223,7 @@ impl session::Host for Relay {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: "`take_back` is the relaying host's own word, and no client sends it".into(),
+                data: None,
             });
         }
         let command = ids_for_the_window_alone(command, peer.scope());
@@ -2187,6 +2255,7 @@ impl session::Host for Relay {
                     kept.last_view = kept.last_view.checked_add(1).ok_or_else(|| Refusal {
                         code: session::NOT_STARTED.into(),
                         why: "this link has attached 4 billion views".into(),
+                        data: None,
                     })?;
                     let ours = kept.last_view;
                     kept.views.insert(ours, view);
@@ -2275,6 +2344,7 @@ impl session::Host for Relay {
                              `{}`",
                             peer.scope()
                         ),
+                        data: None,
                     });
                 }
                 if !note.fits() {
@@ -2285,6 +2355,7 @@ impl session::Host for Relay {
                             session::ProgramNote::MOST,
                             note.bytes()
                         ),
+                        data: None,
                     });
                 }
                 lock(&self.notes).keep(self.note_of(&client.window, &program), note);
@@ -2336,6 +2407,7 @@ impl session::Host for Relay {
             other => Err(Refusal {
                 code: session::NOT_STARTED.into(),
                 why: format!("the host this one relays to answered a subscribe with {other:?}"),
+                data: None,
             }),
         }
     }

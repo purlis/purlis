@@ -51,6 +51,7 @@ pub mod createdbranches;
 pub mod credential;
 pub mod device;
 pub mod etag;
+pub mod fetchaddress;
 #[cfg(unix)]
 pub mod forwarding;
 pub mod gitcredential;
@@ -59,6 +60,8 @@ mod gitlab;
 pub mod gitlabaccess;
 pub mod held;
 pub mod http;
+mod itemlist;
+pub mod lock;
 pub mod loopback;
 pub mod mergestance;
 #[cfg(unix)]
@@ -80,6 +83,7 @@ pub mod route;
 pub mod signin;
 pub mod signingkeys;
 pub mod transport;
+pub mod writelog;
 
 pub use backend::{
     Account, Caller, Capabilities, Capability, ForgeBackend, ForgeRef, Fork, ForkPlace, MadeRepo,
@@ -713,6 +717,7 @@ pub(crate) fn https_of(url: &str, forge: &Forge) -> Option<String> {
 pub struct ForgeError {
     failure: Failure,
     said: String,
+    passing: bool,
 }
 
 /// What kind of failure a [`ForgeError`] is (ADR 0070 §1).
@@ -747,9 +752,26 @@ impl ForgeError {
     /// A failure of `failure`'s kind, in these words.
     pub fn of(failure: Failure, said: impl Into<String>) -> ForgeError {
         ForgeError {
+            passing: matches!(failure, Failure::Transport | Failure::RateLimited { .. }),
             failure,
             said: said.into(),
         }
+    }
+
+    /// The failure of a call the forge answered with `reply`, in these words: of the reply's
+    /// kind, and passing where the reply is ([`transport::Reply::passing`]).
+    pub(crate) fn answered(reply: &transport::Reply, said: impl Into<String>) -> ForgeError {
+        ForgeError {
+            passing: reply.passing(),
+            ..ForgeError::of(reply.failure(), said)
+        }
+    }
+
+    /// **Whether it may pass by itself** (#9491): no answer came, the budget is spent, or the
+    /// forge failed on its own side (a 5xx). The same call later may be answered, with nothing
+    /// changed by the person. Any other refusal stands until something is.
+    pub fn passing(&self) -> bool {
+        self.passing
     }
 
     /// charter could not ask.

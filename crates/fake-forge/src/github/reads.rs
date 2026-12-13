@@ -3,7 +3,8 @@
 
 //! **GitHub's REST reads of `acme/app`'s git and its issue search** (spec-verified-forge §3.3,
 //! #8984): `search/issues`, `compare/{base}...{head}`, `contents/{path}`, `git/trees/{sha}`,
-//! `commits`, `commits/{sha}`, and `rate_limit`.
+//! `commits`, `commits/{sha}`, `rate_limit`, and the repo itself (`repos/acme/app`, with the
+//! signed-in user's `permissions`, [`FakeForge::set_permission`]).
 //!
 //! A ref in a path keeps its slashes (`compare/main...feature/a/b`, `commits/release/1.x`), and is
 //! a branch, else a tag, else an object id: revision syntax (`main~1`, `a:path`) names nothing, as
@@ -22,13 +23,14 @@
 use base64::Engine as _;
 use serde_json::{Value, json};
 
-use super::model::{API, HTML, Item};
+use super::model::{API, HTML, Item, Permission};
 use super::search::{Refusal, Search};
 use super::{Req, answer, error, file_json, git, invalid, not_found};
 use crate::{FakeForge, Reply};
 
-/// The paths outside `repos/acme/app/` these routes answer.
-pub(super) const OUTSIDE_THE_REPO: &[&str] = &["search/issues", "rate_limit"];
+/// The paths outside `repos/acme/app/` these routes answer. The repo's own read,
+/// `repos/acme/app`, is one: it has no path below the repo.
+pub(super) const OUTSIDE_THE_REPO: &[&str] = &["search/issues", "rate_limit", "repos/acme/app"];
 
 const SEARCH: &str = "search/search#search-issues-and-pull-requests";
 const COMPARE: &str = "commits/commits#compare-two-commits";
@@ -67,6 +69,19 @@ fn unescape(text: &str) -> String {
 }
 
 impl FakeForge {
+    /// **Sets the signed-in user's permission on `acme/app`**, by the name GitHub's REST gives
+    /// it: `pull`, `triage`, `push`, `maintain` or `admin` (the default). `repos/acme/app`'s
+    /// `permissions` and GraphQL's `viewerPermission` then read it.
+    ///
+    /// # Panics
+    ///
+    /// On a name that is not one of the five.
+    pub fn set_permission(&self, name: &str) {
+        let permission = Permission::parse(name)
+            .unwrap_or_else(|| panic!("{name:?} is none of pull, triage, push, maintain, admin"));
+        self.model().github.permission = permission;
+    }
+
     /// The routes of this module: `None` for a path they leave to the rest. `top` is a path
     /// outside the repo.
     pub(super) fn github_reads(&self, req: &Req, top: bool) -> Option<Reply> {
@@ -78,6 +93,7 @@ impl FakeForge {
             return match rest {
                 "search/issues" => Some(self.search_issues(req)),
                 "rate_limit" => Some(rate_limit()),
+                "repos/acme/app" => Some(answer(200, &self.model().github.repo_json())),
                 _ => None,
             };
         }
@@ -316,7 +332,8 @@ impl FakeForge {
     // ---- commits ----
 
     /// `commits`: from `?sha=` (the default branch where it is absent), newest first, only those
-    /// changing `?path=` where it is given.
+    /// changing `?path=` where it is given, paged with the `Link` header GitHub's commit list
+    /// writes ([`Req::commit_page`]).
     fn commits(&self, req: &Req) -> Reply {
         let from = req.query.get("sha").unwrap_or_else(|| "main".into());
         let path = req.query.get("path");
@@ -324,7 +341,7 @@ impl FakeForge {
         let Some(sha) = git::resolve(&self.bare, &from, "commit") else {
             return not_found(COMMITS);
         };
-        req.page(git::history(&self.bare, &sha, path.as_deref()))
+        req.commit_page(git::history(&self.bare, &sha, path.as_deref()))
     }
 
     /// `git/ref/heads/{branch}`: the branch's ref and the commit it points at. A tag, an object id

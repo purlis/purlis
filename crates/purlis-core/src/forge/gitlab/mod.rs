@@ -26,6 +26,7 @@ use super::{
     listed_description, listed_id, listed_str, listed_topics, mapped, quote, truthy, word_of,
 };
 
+pub(super) mod lock;
 mod making;
 mod read;
 mod readiness;
@@ -63,12 +64,86 @@ impl GitLab {
     /// none for a merge request, and one with no pipeline at all has no CI. A tag's pipeline
     /// counts as a sign, which waits where it need not: the listing does not tell a tag from a
     /// branch, and waiting is the side to be wrong on.
+    ///
+    /// Another ref's pipeline says only that the repository has a pipeline file somewhere: it
+    /// is no sign for a request whose head and target both lack the project's pipeline file,
+    /// for which GitLab makes no pipeline at all (a branch that adds the file, as the live
+    /// fixture's `charter/save` does, beside a request off a `main` without one, #8842). That
+    /// is read only where the project's record names its pipeline file in this repository;
+    /// one that names none of it, a file kept in another project or at a URL, or Auto DevOps
+    /// on, keeps the sign. So do a record that does not say Auto DevOps is off (only a present
+    /// `false` lets the file decide), and a `404` other than GitLab's `File Not Found` (a
+    /// commit, a branch or the project it could not find says nothing about the file).
+    ///
+    /// A known gap: on GitLab Ultimate, security policy, pipeline execution policy and
+    /// compliance pipelines run with no pipeline file in the project. Where another ref's
+    /// pipeline came from a policy (its `source` names one), the sign is kept without the file
+    /// check; a compliance pipeline's `source` is the project's own, so it cannot be told apart.
     fn pipelines_expected(
         &self,
         caller: &Caller,
         path: &str,
+        settings: &Value,
         record: &Value,
     ) -> Result<Option<String>, ForgeError> {
+        let Some(Elsewhere { sign, by_policy }) = self.pipeline_elsewhere(caller, path, record)?
+        else {
+            return Ok(None);
+        };
+        if by_policy {
+            return Ok(Some(sign));
+        }
+        let Some(file) = own_pipeline_file(settings) else {
+            return Ok(Some(sign));
+        };
+        let head = record["sha"].as_str().unwrap_or_default();
+        let target = record["target_branch"].as_str().unwrap_or_default();
+        for at in [head, target] {
+            if self.holds_file(caller, path, &file, at)? {
+                return Ok(Some(sign));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `path` holds `file` at `at` (a commit or a branch): only GitLab's `404 File Not
+    /// Found` is no such file. Any other `404` (`Commit Not Found`, `Project Not Found`) cannot
+    /// say the file is absent, so it reads as held: the side that waits.
+    fn holds_file(
+        &self,
+        caller: &Caller,
+        path: &str,
+        file: &str,
+        at: &str,
+    ) -> Result<bool, ForgeError> {
+        let api = format!(
+            "projects/{}/repository/files/{}?ref={}",
+            quote(path),
+            quote(file),
+            quote(at)
+        );
+        let doing = format!("reading whether {path} holds {file} at {at}");
+        let unread = std::cell::Cell::new(false);
+        let found = self.0.found(caller, &api, &doing, |answer| {
+            if no_file(answer) {
+                return true;
+            }
+            let other_404 =
+                answer.failure() == Failure::NotFound || answer.both().contains("(HTTP 404)");
+            unread.set(other_404);
+            other_404
+        })?;
+        Ok(found.is_some() || unread.get())
+    }
+
+    /// The sign [`Self::pipelines_expected`] starts from: a pipeline among the repository's
+    /// twenty newest that ran for a ref other than the request's target branch.
+    fn pipeline_elsewhere(
+        &self,
+        caller: &Caller,
+        path: &str,
+        record: &Value,
+    ) -> Result<Option<Elsewhere>, ForgeError> {
         let doing = format!("reading whether {path} runs pipelines for merge requests");
         let target = record["target_branch"]
             .as_str()
@@ -85,17 +160,64 @@ impl GitLab {
         let newest = answer.as_array().ok_or_else(|| {
             ForgeError::new(format!("{doing}: GitLab's pipelines answer is not a list"))
         })?;
-        Ok(newest
+        let elsewhere: Vec<&Value> = newest
             .iter()
-            .filter_map(|pipeline| pipeline["ref"].as_str())
-            .find(|on| *on != target)
-            .map(|on| {
-                format!(
-                    "this repository ran a pipeline for {}",
-                    crate::shown::readable(on, crate::shown::DISPLAY_LIMIT)
+            .filter(|pipeline| pipeline["ref"].as_str().is_some_and(|on| on != target))
+            .collect();
+        Ok(elsewhere.first().map(|first| Elsewhere {
+            sign: format!(
+                "this repository ran a pipeline for {}",
+                crate::shown::readable(
+                    first["ref"].as_str().unwrap_or_default(),
+                    crate::shown::DISPLAY_LIMIT
                 )
-            }))
+            ),
+            by_policy: elsewhere
+                .iter()
+                .any(|pipeline| pipeline["source"].as_str().is_some_and(by_a_policy)),
+        }))
     }
+}
+
+/// Another ref's pipeline, the sign [`GitLab::pipelines_expected`] starts from.
+struct Elsewhere {
+    /// The sign, in words.
+    sign: String,
+    /// Whether one of those pipelines came from a security or pipeline execution policy, which
+    /// runs with no pipeline file in the project.
+    by_policy: bool,
+}
+
+/// Whether a pipeline's `source` names a policy: `security_orchestration_policy`,
+/// `pipeline_execution_policy`, `pipeline_execution_policy_schedule`, and any later spelling
+/// with `policy` in it.
+fn by_a_policy(source: &str) -> bool {
+    source.contains("policy")
+}
+
+/// The project's pipeline file in its own repository, as its record names it: `ci_config_path`,
+/// where `null` or `""` is `.gitlab-ci.yml`. `None` where the record cannot say: no
+/// `ci_config_path` key (it is never guessed), a file in another project (`file@group/project`)
+/// or at a URL, or Auto DevOps on or not said to be off (no `auto_devops_enabled: false`),
+/// whose pipeline needs no file.
+fn own_pipeline_file(settings: &Value) -> Option<String> {
+    if settings.get("auto_devops_enabled") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    match settings.get("ci_config_path")? {
+        Value::Null => Some(crate::heldact::GITLAB_DEFAULT.to_owned()),
+        Value::String(file) if file.is_empty() => Some(crate::heldact::GITLAB_DEFAULT.to_owned()),
+        Value::String(file) if !file.contains('@') && !file.contains("://") => Some(file.clone()),
+        _ => None,
+    }
+}
+
+/// Whether GitLab answered that no file is at that path and ref: its own `404 File Not Found`,
+/// under a `404` status where the transport saw one. Never a bare `404`, nor `Commit Not
+/// Found`, `Project Not Found` or any other: those cannot say the file is absent.
+fn no_file(answer: &Reply) -> bool {
+    matches!(answer.status, None | Some(404))
+        && answer.both().to_lowercase().contains("404 file not found")
 }
 
 fn set_to_merge_later(record: &Value) -> bool {
@@ -314,6 +436,8 @@ impl Repos for GitLab {
             }
             page += 1;
         }
+        // GitLab lists a tree's folders before its files; the contract's order is the names'.
+        out.sort_unstable();
         Ok(out)
     }
 
@@ -349,28 +473,52 @@ impl Repos for GitLab {
                 .as_bool()
                 .or_else(|| answer["pre_receive_secret_detection_enabled"].as_bool()),
         );
-        // Developer (30) and above may push. A `permissions` block with neither access is a
-        // stranger's answer; none at all says nothing.
-        let can_push = answer
-            .get("permissions")
-            .filter(|p| p.is_object())
-            .map(|p| {
-                ["project_access", "group_access"]
-                    .iter()
-                    .filter_map(|via| p[via]["access_level"].as_u64())
-                    .any(|level| level >= 30)
-            });
+        // Reporter (20) and above may triage issues, Developer (30) and above may push. A
+        // `permissions` block with neither access is a stranger's answer; none at all says
+        // nothing.
+        let access_at_least = |least: u64| {
+            answer
+                .get("permissions")
+                .filter(|p| p.is_object())
+                .map(|p| {
+                    ["project_access", "group_access"]
+                        .iter()
+                        .filter_map(|via| p[via]["access_level"].as_u64())
+                        .any(|level| level >= least)
+                })
+        };
+        let can_push = access_at_least(30);
+        let can_triage = access_at_least(20);
         Ok(About {
             visibility,
             issues,
             push_protection,
             can_push,
+            can_triage,
             uploads_need_sign_in: answer["enforce_auth_checks_on_uploads"].as_bool(),
         })
     }
 }
 
 impl WorkItems for GitLab {
+    fn list(
+        &self,
+        caller: &Caller,
+        path: &str,
+        since: super::backend::Since<'_>,
+    ) -> Result<super::backend::ItemPage, ForgeError> {
+        GitLab::list(self, caller, path, since)
+    }
+
+    fn milestone_progress(
+        &self,
+        caller: &Caller,
+        path: &str,
+        all: bool,
+    ) -> Result<super::backend::Milestones, ForgeError> {
+        GitLab::milestone_progress(self, caller, path, all)
+    }
+
     fn create(
         &self,
         caller: &Caller,
@@ -404,6 +552,60 @@ impl WorkItems for GitLab {
         number: u64,
     ) -> Result<crate::work::WorkItem, ForgeError> {
         self.read_item(caller, path, number)
+    }
+
+    /// `PUT projects/{path}/issues/{iid}` with the fields the change names. A milestone is
+    /// listed by its `iid` and set by its instance-wide `id`, so naming one first asks
+    /// `GET projects/{path}/milestones?iids[]=<iid>` (the brackets percent-encoded) for it. A
+    /// change that names nothing sends no `PUT`: the issue is read instead.
+    fn update(
+        &self,
+        caller: &Caller,
+        path: &str,
+        number: u64,
+        change: &super::backend::ItemChange,
+    ) -> Result<crate::work::WorkItem, ForgeError> {
+        let doing = format!("changing issue #{number} of {path}");
+        if *change == super::backend::ItemChange::default() {
+            // A change that names nothing is no write: GitLab would be sent an empty `PUT`.
+            let issue = self.0.ask(
+                caller,
+                &Call::get(
+                    format!("projects/{}/issues/{number}", crate::forge::quote(path)),
+                    LIST_TIMEOUT,
+                ),
+                &doing,
+            )?;
+            let mut item = item_of(&issue, None, &doing)?;
+            item.assignees = assignees_of(&issue);
+            return Ok(item);
+        }
+        let milestone_id = match change.milestone {
+            Some(Some(iid)) => Some(Some(self.milestone_id(caller, path, iid, &doing)?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        let issue = self.update_issue_answer(
+            caller,
+            path,
+            number,
+            &work::IssueEdit {
+                title: change.title.clone(),
+                description: change.body.clone(),
+                state_event: change.state.map(|state| {
+                    match state {
+                        crate::work::State::Open => "reopen",
+                        crate::work::State::Closed => "close",
+                    }
+                    .to_string()
+                }),
+                labels: change.labels.clone(),
+                milestone_id,
+            },
+        )?;
+        let mut item = item_of(&issue, None, &doing)?;
+        item.assignees = assignees_of(&issue);
+        Ok(item)
     }
 
     /// `GET projects/{path}/issues?search=`, which matches the words in an issue's title and
@@ -487,6 +689,10 @@ fn item_of(
     let mut item = crate::work::WorkItem::new(key, crate::work::Kind::Issue, title);
     item.forge_ref = issue["id"].as_u64().map(|id| ForgeRef(id.to_string()));
     item.url = url;
+    item.body = issue["description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     item.state = crate::work::State::of_forge(issue["state"].as_str().unwrap_or_default());
     item.labels = issue["labels"]
         .as_array()
@@ -503,6 +709,16 @@ fn item_of(
         )
     });
     Ok(item)
+}
+
+/// The usernames of the people GitLab's answer for an issue assigns it to.
+fn assignees_of(issue: &Value) -> Vec<String> {
+    issue["assignees"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["username"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// The merge request `record` is, as a [`Request`]: its number, page, state and head commit.
@@ -734,6 +950,10 @@ impl Requests for GitLab {
         })
     }
 
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
+    }
+
     /// GitLab's own judgement of the branch (Q252): `protected` on
     /// `repository/branches/{branch}`, which GitLab computes from every protected branch rule,
     /// wildcards (`release/*`) included. A 404 is no such branch, so none ([`no_branch`]); a
@@ -868,7 +1088,8 @@ impl Requests for GitLab {
     /// whose `merge_trains_enabled` is true and an instance that does not say it is 19.1 or
     /// later, the request is added to the train through the merge trains API instead
     /// ([`Self::join_train`]), and never through the merge call. A repo whose settings do not
-    /// name `merge_trains_enabled` is asked as before.
+    /// name `merge_trains_enabled` may have a train, so nothing is asked of it: the answer is an
+    /// error that leaves the request to a person ([`merge_train`], #9289).
     fn request_auto_merge(
         &self,
         caller: &Caller,
@@ -881,7 +1102,9 @@ impl Requests for GitLab {
         let settings = self
             .0
             .ask(caller, &Call::get(&project, LIST_TIMEOUT), &doing)?;
-        let train = settings["merge_trains_enabled"].as_bool() == Some(true);
+        let Some(train) = self.train_of(caller, &settings) else {
+            return Err(ForgeError::new(train_unknown(&doing)));
+        };
         let squash = if settings["squash_option"] == "always" {
             "true"
         } else {
@@ -944,7 +1167,9 @@ impl Requests for GitLab {
     /// ([`Self::pipelines_expected`]).
     ///
     /// **A repo with a merge train** is never merged here: once the pipelines let it through,
-    /// the merge request is added to the train at `head_sha` ([`Ready::Queued`]).
+    /// the merge request is added to the train at `head_sha` ([`Ready::Queued`]). **A repo that
+    /// does not say whether it has one** ([`merge_train`]) is neither merged nor added to a
+    /// train once the pipelines let it through: it is [`Ready::Refused`], for a person to land.
     fn merge_when_ready(
         &self,
         caller: &Caller,
@@ -964,9 +1189,6 @@ impl Requests for GitLab {
             settings["squash_option"].as_str(),
             Some("always" | "default_on")
         );
-        // A repo whose settings do not name `merge_trains_enabled` is read as one without a
-        // train, as `request_auto_merge` reads it.
-        let train = settings["merge_trains_enabled"].as_bool() == Some(true);
         let mr = format!("{project}/merge_requests/{}", pr.number);
         let number = pr.number;
         let record = self.0.ask(
@@ -1020,7 +1242,7 @@ impl Requests for GitLab {
                 // A pipeline GitLab skipped at this head is its own word that none will run.
                 Gated::NoneRan if skipped => {}
                 Gated::NoneRan => {
-                    let expected = self.pipelines_expected(caller, path, &record);
+                    let expected = self.pipelines_expected(caller, path, &settings, &record);
                     if let Some(waits) = none_will_run(expected) {
                         return Ok(waits);
                     }
@@ -1068,6 +1290,11 @@ impl Requests for GitLab {
                 )));
             }
         }
+        let Some(train) = self.train_of(caller, &settings) else {
+            return Ok(Ready::Refused(train_unknown(&format!(
+                "reading whether {path} lands through a merge train"
+            ))));
+        };
         if train {
             // A direct merge would skip the train. The train squashes as the repo does.
             let how = MergeAs {
@@ -1130,9 +1357,8 @@ impl Requests for GitLab {
         }
     }
 
-    /// The repo's `merge_trains_enabled`. **A repo that does not name it fails closed**: the
-    /// field is missing when the token cannot read the repo's settings or the GitLab tier does
-    /// not report it, and merging directly where a train may exist would skip the train.
+    /// The repo's `merge_trains_enabled` ([`merge_train`]). **A repo that does not name it
+    /// fails closed**: merging directly where a train may exist would skip the train.
     fn lands_through_queue(
         &self,
         caller: &Caller,
@@ -1144,14 +1370,8 @@ impl Requests for GitLab {
         let settings = self
             .0
             .ask(caller, &Call::get(&repo, LIST_TIMEOUT), &doing)?;
-        settings["merge_trains_enabled"].as_bool().ok_or_else(|| {
-            ForgeError::new(format!(
-                "{doing}: GitLab did not say. Its answer has no merge_trains_enabled, which \
-                 GitLab leaves out for a token that cannot read the repo's settings and on a \
-                 tier that does not report merge trains. purlis will not merge directly where a \
-                 train may exist, so this member is landed by a person"
-            ))
-        })
+        self.train_of(caller, &settings)
+            .ok_or_else(|| ForgeError::new(train_unknown(&doing)))
     }
 
     /// The merge call with `sha`, and **no** `merge_when_pipeline_succeeds` or `auto_merge`:
@@ -1482,6 +1702,12 @@ impl Requests for GitLab {
         );
         let doing = format!("commenting on merge request !{} in {path}", pr.number);
         let call = Call::write(Method::Post, api, vec![Field::text("body", body)]);
+        self.0
+            .no_automatic_write_on_a_public_repo(caller, &call, || {
+                Ok(self
+                    .about(caller, &RepoRecord::addressed_by(path, Kind::GitLab))?
+                    .visibility)
+            })?;
         let record = self.0.ask(caller, &call, &doing)?;
         // A note's answer names no page of its own: it is the request's, at the note's anchor.
         match record["id"].as_u64() {
@@ -1623,6 +1849,20 @@ impl GitLab {
         Instance::of(&self.0.probe(caller, "metadata")?).ok_or(UnknownWhy::Unanswered)
     }
 
+    /// Whether the repo lands through a merge train: its `merge_trains_enabled`
+    /// ([`merge_train`]), or, where the project answer leaves it out, `false` on an instance
+    /// that says it is the Community Edition, which has no merge trains (Premium and Ultimate
+    /// only, and only in the Enterprise Edition). Any other instance stays unknown: gitlab.com's
+    /// Free tier says it is the Enterprise Edition, and its requests are landed by a person.
+    fn train_of(&self, caller: &Caller, settings: &Value) -> Option<bool> {
+        merge_train(settings).or_else(|| {
+            let community = self
+                .instance(caller)
+                .is_ok_and(|instance| instance.enterprise == Some(false));
+            community.then_some(false)
+        })
+    }
+
     /// FG-2's licence probe on a self-managed GitLab: `GET license` (`doc/api/license.md`),
     /// which GitLab answers to an administrator only. Anyone else is refused, and the licence
     /// stays unanswered. An expired licence holds no Premium feature.
@@ -1742,6 +1982,25 @@ impl Capabilities for GitLab {
             _ => Support::Unknown(UnknownWhy::NotProbed),
         }
     }
+}
+
+/// Whether a GitLab repo lands through a merge train, from its project answer `settings`:
+/// `None` when the answer does not name `merge_trains_enabled`, which GitLab leaves out for a
+/// token that cannot read the repo's settings and on a tier that does not report merge trains.
+/// Every path that lands a merge request reads the field here, and an unknown merges nothing
+/// directly and asks GitLab to merge nothing later: a train may be there (#9289).
+fn merge_train(settings: &Value) -> Option<bool> {
+    settings["merge_trains_enabled"].as_bool()
+}
+
+/// What `doing` says when the repo does not say whether it has a merge train ([`merge_train`]).
+fn train_unknown(doing: &str) -> String {
+    format!(
+        "{doing}: GitLab did not say. Its answer has no merge_trains_enabled, which GitLab \
+         leaves out for a token that cannot read the repo's settings and on a tier that does not \
+         report merge trains. purlis will not merge directly where a train may exist, so this \
+         request is landed by a person"
+    )
 }
 
 #[cfg(test)]

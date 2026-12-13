@@ -2823,6 +2823,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::runners::NOT_WARMED_FILE),
                 Access::ReadWrite,
             );
+            // Each pool's code settings (#9342, D3): the person's alone, denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::poolcode::FILE),
+                Access::ReadWrite,
+            );
             // The runners a removal left on another engine (#2587): denied as they are.
             deny(
                 Class::HumanPowers,
@@ -2855,6 +2861,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             deny(
                 Class::HumanPowers,
                 home.join(crate::forge::etag::DIR),
+                Access::ReadWrite,
+            );
+            // The forge-write log (#741): what the window and each chat wrote to a forge. A chat
+            // neither reads another's writes nor writes a line that was never a write.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::forge::writelog::FILE),
                 Access::ReadWrite,
             );
         }
@@ -3049,15 +3062,39 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // ...and the forge repos' object caches (ADR 0128, amended 2026-11-24), a held push's base
     // read through an alternate: no chat reads or writes it, under every spelling of the data
     // home, so none plants an object a push is then read against.
+    // ...and the forge item cache (FW-7, #735; #9308's review): what the person's credential read
+    // of each repo's issues, private repos' included, and what the Work view draws. No chat reads
+    // it, so none learns a private repo's items through it, and none writes it, so none plants
+    // an item the window then shows as the forge's.
+    // ...and the lock's stores (G7, #7207; G12b, #7208): each repo's last lock read, the gaps the
+    // person accepted, and the day the window last warned of a repo's open lock. No chat writes
+    // them, so none accepts a way past the lock for the person, shows a repo locked that is not,
+    // or keeps the person from being warned, and none reads them, so none learns which ways the
+    // person left open.
+    // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
+    // by, so no chat writes it and takes its own request off it.
+    // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
+    // have a person's change deleted with its branch, so a line there is evidence only while no
+    // chat reaches it.
     for data in Homes::data_homes(machine) {
-        paths.push(Denial {
-            class: Class::Integrity,
-            path: data.join(crate::forgewire::OBJECT_CACHE_DIR),
-            access: Access::ReadWrite,
-            named: None,
-            reach: Reach::AndBelow,
-            any_case: machine.os == Os::MacOs,
-        });
+        for dir in [
+            crate::forgewire::OBJECT_CACHE_DIR,
+            crate::work::cache::DIR,
+            crate::forge::lock::cache::DIR,
+            crate::forge::lock::accepted::DIR,
+            crate::mergequeued::DIR,
+            crate::forge::lock::warned::DIR,
+            crate::change::started::DIR,
+        ] {
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(dir),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
+        }
     }
     // A list that is not whole is never held by the store alone.
     keyring |= unresolved.is_some();
@@ -8007,37 +8044,23 @@ fn for_start_at(
             applied.confines.tools = resolved.ready.clone();
             applied.tools = Some(Box::new(resolved));
         }
-        guard_forges_in(&mut applied, root, name, &policy.personas);
+        guard_forges_in(&mut applied, root, name);
     }
     Ok(Some(applied))
 }
 
 /// **The shim of an undeclared `glab`** (#1349): where this chat's sandbox holds the person's own
-/// credentials back, `glab` in it says which flow gives it a token, and fails, in place of failing
-/// on a login it was never to read ([`tools::guard_forges`]).
-fn guard_forges_in(
-    applied: &mut Applied,
-    root: &Path,
-    persona: &str,
-    personas: &std::collections::BTreeMap<String, persona::Grants>,
-) {
+/// credentials back, `glab` in it says to sign in, and fails, in place of failing on a login it
+/// was never to read ([`tools::guard_forges`]).
+fn guard_forges_in(applied: &mut Applied, root: &Path, persona: &str) {
     if applied
         .confines
         .denied
         .iter()
         .any(|denial| denial.class == Class::Credentials)
     {
-        let hosts: Vec<String> = crate::forge::agentidentity::hosts_of_the_project(root)
-            .into_iter()
-            .filter(|found| found.kind == Some(crate::forge::Kind::GitLab))
-            .map(|found| found.host)
-            .collect();
         let resolved = applied.tools.take().map(|boxed| *boxed);
-        let declared: Vec<String> = persona::of(personas, Some(persona))
-            .map(|grants| grants.tools.iter().map(|tool| tool.name.clone()).collect())
-            .unwrap_or_default();
-        applied.tools =
-            tools::guard_forges(resolved, root, persona, &hosts, &declared).map(Box::new);
+        applied.tools = tools::guard_forges(resolved, root, persona).map(Box::new);
     }
     // One login (ADR 0128): every chat is on the lock's baseline, so one started with no forge
     // route has an empty `gh` config. Its `gh` says why, read now, at its start (#8359); the guard
@@ -8103,7 +8126,7 @@ fn floor_for_start(
                 applied.hold_programs(&[program.display().to_string()]);
             }
         }
-        guard_forges_in(&mut applied, root, name, &personas);
+        guard_forges_in(&mut applied, root, name);
     }
     Ok(applied)
 }

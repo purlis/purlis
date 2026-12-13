@@ -2324,6 +2324,8 @@ const DIALOGS: Opened[] = [
             install: nothing,
             choose: nothing,
             restart: nothing,
+            shown: 0,
+            show: nothing,
           }}
         />,
       );
