@@ -112,6 +112,23 @@ impl ApiRoot {
     }
 }
 
+impl ApiRoot {
+    /// **Forge `kind`'s API on `host`, served at `base` on this machine** (#9501): the address
+    /// [`ApiRoot::of`] names, its `https://` spelled `<base>/`, as the fake forge's loopback
+    /// server serves `https://<host>/<path>` at `<base>/<host>/<path>`. Only a build with the
+    /// plane fence on has it, as [`ApiRoot::at`].
+    #[cfg(any(test, feature = "fenced"))]
+    pub fn served_at(kind: Kind, host: &str, base: &str) -> ApiRoot {
+        let shipped = ApiRoot::of(kind, host);
+        let base = base.trim_end_matches('/');
+        let served = |url: &str| url.replacen("https://", &format!("{base}/"), 1);
+        ApiRoot {
+            rest: served(&shipped.rest),
+            graphql: served(&shipped.graphql),
+        }
+    }
+}
+
 /// The parts of a URL a token's safety turns on: its scheme and its authority, or why it is
 /// refused.
 pub(super) fn checked(url: &str) -> Result<(String, String), String> {
@@ -761,6 +778,17 @@ mod tests {
         fn token(&self) -> Result<SecretString, ForgeError> {
             Ok(SecretString::from(self.0))
         }
+    }
+
+    #[test]
+    fn a_served_root_is_the_shipped_one_under_the_servers_base() {
+        let github = ApiRoot::served_at(Kind::GitHub, "github.com", "http://127.0.0.1:9/");
+        assert_eq!(github.rest, "http://127.0.0.1:9/api.github.com");
+        assert_eq!(github.graphql, "http://127.0.0.1:9/api.github.com/graphql");
+        let gitlab = ApiRoot::served_at(Kind::GitLab, "gitlab.com", "http://127.0.0.1:9");
+        assert_eq!(gitlab.rest, "http://127.0.0.1:9/gitlab.com/api/v4");
+        assert_eq!(gitlab.graphql, "http://127.0.0.1:9/gitlab.com/api/graphql");
+        assert!(Http::new(Kind::GitHub, github, Arc::new(Fixed("canary"))).is_ok());
     }
 
     #[test]

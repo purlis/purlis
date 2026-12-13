@@ -15,11 +15,19 @@
 //! Everything else is the shipped path: the token goes to the account store and its keyring item
 //! (the fenced build's stub), the sign-ins are handed over through the host's scope, and every
 //! call is routed and metered by the resolver. A call nobody recorded is refused, naming it.
+//!
+//! **A served forge** (#9501): where the run also names a file ([`SERVED_FORGE`], written by
+//! `fake-harness --serve-forge` for `e2e/servedForge.ts`) and that file names a server's root, a
+//! call is sent there instead, over the shipped native transport ([`Http`]) with the sign-in's
+//! token: the fake forge (`crates/fake-forge`), which keeps state as a forge does, so a push opens
+//! a request, its CI runs and a merge closes the issue. The file is read for each call, so a spec
+//! starts and ends its server while the app runs, and every other spec keeps the recording.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use purlis_core::forge::Kind;
+use purlis_core::forge::http::{ApiRoot, Http, TokenSource};
 use purlis_core::forge::oauth::Endpoints;
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::registration::{Flow, Registration};
@@ -33,6 +41,10 @@ pub(crate) const RECORDED_FORGE: &str = "PURLIS_E2E_RECORDED_FORGE";
 /// The variable a scenario run sets to the file naming its fake forge
 /// (`THE_RUNS_FAKE_FORGE` in `e2e/harness.ts`, written by `e2e/fakeGitLab.ts`).
 pub(crate) const FAKE_FORGE: &str = "PURLIS_E2E_FAKE_FORGE";
+
+/// The variable a scenario run sets to the file naming its served forge, `{"root": "<url>"}`
+/// (`SERVED_FORGE_VARIABLE` in `e2e/harness.ts`), present only while a spec serves one.
+pub(crate) const SERVED_FORGE: &str = "PURLIS_E2E_SERVED_FORGE";
 
 /// **A real forge's stand-in on this machine, which a spec names while it runs.** It serves git
 /// over smart HTTP and the OAuth side of a browser sign-in. With it named:
@@ -86,14 +98,78 @@ impl BrowserForge {
     }
 }
 
-/// The recorded forge this run names, or `None` when its environment names none.
-pub(crate) fn stand_in() -> Option<Arc<dyn Transport>> {
+/// The forge this run stands in for the real ones, or `None` when its environment names no
+/// recording.
+pub(crate) fn stand_in() -> Option<StandIn> {
     stand_in_from(purlis_core::envvar::var)
 }
 
-fn stand_in_from(var: impl FnOnce(&str) -> Option<String>) -> Option<Arc<dyn Transport>> {
-    let file = var(RECORDED_FORGE).filter(|v| !v.is_empty())?;
-    Some(Arc::new(Replayed(PathBuf::from(file))))
+fn stand_in_from(var: impl Fn(&str) -> Option<String>) -> Option<StandIn> {
+    let recorded = var(RECORDED_FORGE).filter(|v| !v.is_empty())?;
+    Some(StandIn {
+        recorded: PathBuf::from(recorded),
+        served: var(SERVED_FORGE)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
+    })
+}
+
+/// **The run's stand-in forge**: the server its served-forge file names while it names one,
+/// else the recording.
+#[derive(Clone)]
+pub(crate) struct StandIn {
+    recorded: PathBuf,
+    served: Option<PathBuf>,
+}
+
+impl StandIn {
+    /// The transport a sign-in's calls take, its token read from `tokens` where they go to a
+    /// served forge.
+    pub(crate) fn with_tokens(&self, tokens: Arc<dyn TokenSource>) -> Arc<dyn Transport> {
+        Arc::new(Answering {
+            stand_in: self.clone(),
+            tokens,
+        })
+    }
+
+    /// The served forge's root, while its file names one.
+    fn served_root(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.served.as_ref()?).ok()?;
+        let named: Served = serde_json::from_str(&text).ok()?;
+        Some(named.root)
+    }
+}
+
+/// What the served-forge file holds.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Served {
+    /// The server's root, such as `http://127.0.0.1:53817`.
+    root: String,
+}
+
+struct Answering {
+    stand_in: StandIn,
+    tokens: Arc<dyn TokenSource>,
+}
+
+impl Transport for Answering {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        let Some(root) = self.stand_in.served_root() else {
+            return Replayed(self.stand_in.recorded.clone()).send(forge, call);
+        };
+        Http::new(
+            forge.kind,
+            ApiRoot::served_at(forge.kind, &forge.host, &root),
+            Arc::clone(&self.tokens),
+        )
+        .map_err(|why| NoAnswer::Missing(format!("the run's served forge at {root}: {why}")))?
+        .send(forge, call)
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
 }
 
 /// A forge answering from the recording in its file, read for each request.
@@ -170,13 +246,22 @@ mod tests {
         assert_eq!(beside, ["page"]);
     }
 
+    struct NoToken;
+
+    impl TokenSource for NoToken {
+        fn token(&self) -> Result<purlis_core::forgewire::SecretString, ForgeError> {
+            Ok(purlis_core::forgewire::SecretString::from("unused"))
+        }
+    }
+
     #[test]
     fn a_recorded_exchange_answers_every_time_it_is_asked_and_nothing_else_does() {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("forge.json");
         let forge =
             stand_in_from(|name| (name == RECORDED_FORGE).then(|| file.display().to_string()))
-                .expect("named");
+                .expect("named")
+                .with_tokens(Arc::new(NoToken));
         let github = Forge::default_of(Kind::GitHub);
         let user = Call::get("user", std::time::Duration::from_secs(5));
         // Written after the app started: read when asked, not when made.
@@ -188,6 +273,55 @@ mod tests {
         }
         let other = Call::get("user/repos", std::time::Duration::from_secs(5));
         assert!(forge.send(&github, &other).is_err());
+    }
+
+    #[test]
+    fn a_served_forge_is_asked_only_while_its_file_names_a_root_and_the_recording_else() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let recorded = dir.path().join("forge.json");
+        let served = dir.path().join("served.json");
+        std::fs::write(&recorded, RECORDING).expect("written");
+        let stand_in = stand_in_from(|name| match name {
+            RECORDED_FORGE => Some(recorded.display().to_string()),
+            SERVED_FORGE => Some(served.display().to_string()),
+            _ => None,
+        })
+        .expect("named");
+        let forge = stand_in.with_tokens(Arc::new(NoToken));
+        let github = Forge::default_of(Kind::GitHub);
+        let user = Call::get("user", std::time::Duration::from_secs(5));
+        assert_eq!(stand_in.served_root(), None);
+        assert!(
+            forge
+                .send(&github, &user)
+                .expect("recorded")
+                .out
+                .contains("octocat")
+        );
+
+        // Port 9 on loopback is discard: nothing answers, and the recording is not asked.
+        std::fs::write(&served, r#"{"root": "http://127.0.0.1:9"}"#).expect("written");
+        assert_eq!(
+            stand_in.served_root().as_deref(),
+            Some("http://127.0.0.1:9")
+        );
+        assert!(
+            forge.send(&github, &user).is_err(),
+            "a served forge that does not answer is not answered by the recording"
+        );
+
+        std::fs::remove_file(&served).expect("the server ended");
+        assert!(
+            forge
+                .send(&github, &user)
+                .expect("recorded again")
+                .out
+                .contains("octocat")
+        );
+        assert!(
+            stand_in_from(|name| (name == SERVED_FORGE).then(|| "x".to_owned())).is_none(),
+            "a run with no recording has no stand-in at all"
+        );
     }
 
     #[test]
