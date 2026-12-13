@@ -12,7 +12,9 @@
 
 - **A merge ask says "The repo's lock does not cover main"** where it used to say "No ruleset on
   main", and where the lock can't be read it says why. A press now merges only while the lock
-  has the same gaps you were shown, so a new bypass added in between asks you again.
+  is as purlis last read it for the ask, so a new bypass added in between asks you again. The
+  ask then says the lock changed and points at the lock row in Settings › Project › Repo locks,
+  which names the gaps.
 - **The watch of waiting merge asks no longer reads each repo's lock every 30 seconds**, which
   spent much of your forge's hourly budget. The ask, Merge's second question and the press each
   still read it.

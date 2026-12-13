@@ -105,6 +105,7 @@ fn facts(protection: Protection) -> Facts {
             id: PERSON_ID,
         },
         read: Ok(protection),
+        passing: false,
     }
 }
 
@@ -176,6 +177,7 @@ fn every_state_names_who_acts_the_persons_sign_in() {
     };
     let unread = Facts {
         read: Err("needs admin".to_owned()),
+        passing: false,
         ..facts(no_one())
     };
     let not_locked = Protection {
@@ -600,6 +602,7 @@ fn a_repository_ruleset_whose_bypass_list_was_not_shown_cannot_be_read() {
 fn rulesets_that_could_not_be_read_read_cannot_read() {
     let unread = Facts {
         read: Err("reading the rulesets needs admin".to_owned()),
+        passing: false,
         ..facts(no_one())
     };
     assert_eq!(
@@ -1306,6 +1309,7 @@ fn covers_branch_reads_each_branch_by_the_gaps_that_leave_it_uncovered() {
     };
     let unread = Facts {
         read: Err("needs admin".to_owned()),
+        passing: false,
         ..facts(no_one())
     };
     let rows: [(&str, Facts, &str, Result<bool, &str>); 9] = [
@@ -1403,6 +1407,7 @@ fn a_loosening_that_keeps_the_base_covered_is_another_gaps_digest() {
     assert_eq!(
         gaps_digest(&Facts {
             read: Err("needs admin".to_owned()),
+            passing: false,
             ..facts(no_one())
         }),
         ""

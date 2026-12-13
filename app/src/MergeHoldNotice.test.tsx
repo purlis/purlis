@@ -50,6 +50,7 @@ const FACTS: MergeShown = {
   read_at: READ_AT,
   ruleset: "none",
   ruleset_why: null,
+  lock_changed: false,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,

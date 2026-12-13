@@ -742,6 +742,14 @@ fn a_lock_acceptance_never_reaches_a_chat() {
     every_harness_denies_reading_and_writing(crate::forge::lock::warned::root);
 }
 
+/// #9491: the requests that wait in a merge queue are what a chat's retarget is refused by. A
+/// chat that wrote the list could take its own request off it and move its base while it is
+/// queued. Held from every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue() {
+    every_harness_denies_reading_and_writing(crate::mergequeued::root);
+}
+
 /// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
 /// branch. A chat that wrote one could have a person's change deleted; one that read them would
 /// learn which changes are a start's. Held from every chat, reading and writing, on both systems.
@@ -10532,6 +10540,38 @@ fn a_command_starts_the_chats_own_server_where_none_answers_and_clears_a_stale_s
         took < std::time::Duration::from_millis(u64::from(compile_cache::WAITS) * 100 + 3_000),
         "{took:?}"
     );
+}
+
+/// **The chat's own server outlasts one long compile** (#9560): sccache counts its idle time
+/// from the last compile that arrived, so with its own ten minutes a server stopped in the middle
+/// of a crate the build waited on, and the next compile's own start was refused by the sandbox.
+/// The file starts the server with [`compile_cache::IDLE_SECONDS`], whatever the chat inherited.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_chats_own_server_is_started_to_wait_out_a_compile_longer_than_sccaches_ten_minutes() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = program_outside_temp("bin/sccache");
+    std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(0o755)).expect("writable");
+    std::fs::write(
+        &sccache,
+        format!(
+            "#!/bin/sh\necho \"idle=$SCCACHE_IDLE_TIMEOUT\" >> '{}'\n",
+            record.display()
+        ),
+    )
+    .expect("the program");
+    std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(0o555)).expect("its mode");
+
+    sourced_with(&sccache, tmp.path());
+
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the server was started"),
+        format!("idle={}\n", compile_cache::IDLE_SECONDS)
+    );
+    // Longer than any one crate has taken under load: purlis-core's `it` crate took 19 minutes.
+    const { assert!(compile_cache::IDLE_SECONDS >= 60 * 60) };
 }
 
 /// Where a server answers on the chat's socket, the file starts none, and holds no command up.

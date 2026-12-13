@@ -4449,7 +4449,14 @@ impl HeldSinks for PlanesMergeWaits {
     ) -> Option<Arc<dyn PushGate>> {
         None
     }
-    fn merge_waits(&self, project: &Path, host: &str, port: u16, repo: &str, number: u64) -> bool {
+    fn merge_waits(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        number: u64,
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
         crate::forgewiring::merge_waits_in(&self.0, project, host, port, repo, number)
     }
 }

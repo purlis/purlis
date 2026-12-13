@@ -63,8 +63,7 @@ pub(in crate::forge) fn facts(
 ) -> Facts {
     let (who_acts, read) = match who(asker, caller) {
         Ok(sign_in) => {
-            let read =
-                protection(asker, caller, repo, publishing, &sign_in).map_err(|e| e.to_string());
+            let read = protection(asker, caller, repo, publishing, &sign_in);
             (sign_in, read)
         }
         Err(e) => (
@@ -72,13 +71,14 @@ pub(in crate::forge) fn facts(
                 login: String::new(),
                 id: 0,
             },
-            Err(e.to_string()),
+            Err(e),
         ),
     };
     Facts {
         repo: repo.to_owned(),
         who_acts,
-        read,
+        passing: read.as_ref().is_err_and(ForgeError::passing),
+        read: read.map_err(|e| e.to_string()),
     }
 }
 
@@ -149,14 +149,14 @@ fn protection(
     };
     with_write_keys(&mut protection, || {
         write_deploy_keys(asker, caller, &repo, path).map_err(|e| {
-            format!(
+            let said = format!(
                 "{e}. A ruleset that covers a protected ref lets every deploy key of the repo \
                  bypass it, and only an admin of the repo, or a fine-grained token with read \
                  access to its administration, can list the keys"
-            )
+            );
+            e.reworded(said)
         })
-    })
-    .map_err(ForgeError::new)?;
+    })?;
 
     let default_branch = protection.default_branch.clone();
     let mut classic = Vec::new();
@@ -184,10 +184,10 @@ fn protection(
 /// once, and only where a ruleset whose bypass list the lock reads ([`lock::bypass_read`]) has
 /// one: a list of keys that cannot be read matters only there. Every other deploy key entry
 /// keeps no ids, and raises no gap.
-fn with_write_keys(
+fn with_write_keys<E>(
     protection: &mut Protection,
-    keys: impl FnOnce() -> Result<Vec<u64>, String>,
-) -> Result<(), String> {
+    keys: impl FnOnce() -> Result<Vec<u64>, E>,
+) -> Result<(), E> {
     let read = lock::bypass_read(protection);
     let names_keys = |ruleset: &Ruleset| {
         ruleset
@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn a_deploy_key_entry_the_lock_reads_carries_the_write_keys() {
         let mut protection = with_a_deploy_key_entry(detail("Repository", deploy_key_entry()));
-        with_write_keys(&mut protection, || Ok(vec![11, 12])).unwrap();
+        with_write_keys(&mut protection, || Ok::<_, String>(vec![11, 12])).unwrap();
         assert_eq!(
             protection.rulesets[0].bypass,
             Some(vec![Bypass {
@@ -633,7 +633,7 @@ mod tests {
             ("unrelated", unrelated),
         ] {
             let mut protection = with_a_deploy_key_entry(detail);
-            with_write_keys(&mut protection, || {
+            with_write_keys::<String>(&mut protection, || {
                 panic!("{how}: the keys are not asked where no gap is raised")
             })
             .unwrap();

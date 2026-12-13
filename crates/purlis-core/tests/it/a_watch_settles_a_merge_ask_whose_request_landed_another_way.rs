@@ -112,8 +112,8 @@ fn watched(
     holds.raise(4, key(HEAD), facts(), 1_000);
     let asked = Cell::new(false);
     let found = holds.watch(
-        &|key| mergehold::landed(backend.as_ref(), "acme/api", key),
-        &|_| {
+        &|_, key| mergehold::landed(backend.as_ref(), "acme/api", key),
+        &|_, _| {
             asked.set(true);
             read.clone()
         },

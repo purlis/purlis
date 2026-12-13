@@ -1981,7 +1981,11 @@ and its tab says so (#3787).
   `skipped` (how many rows the forge listed, in every fill so far, that are no item purlis can
   key; absent while none), `read_at` (when the forge last answered a page of the repo's items,
   RFC 3339: what the Work view says its items are as of, offline included; absent before the
-  first fill) and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
+  first fill), `milestones` (each milestone's own counts as the forge's milestone list said,
+  in its order: `title`, `open` and `closed`, how many of its items are open and closed on the
+  forge, those purlis does not hold included, so a milestone's progress is the forge's (#9510);
+  GitHub counts pull requests among them; absent before that read, or where the repo has none)
+  and `items`, in key order, each with `key` (a [tracker key](#workspaceswsworkdevicejsonl--the-work-link-log)),
   `title`, `state` (`open` or `closed`), `labels`, `milestone` (`title` and `due`, a day, or
   null), `assignees`, `updated_at` (when the forge last changed it, RFC 3339) and `url`. Nothing
   else: no body, no comment, no `ForgeRef`.
@@ -1992,20 +1996,23 @@ and its tab says so (#3787).
   that one's `updated_at` is later, and every other item is kept. A page's cursor, when it has
   one, replaces the file's. Each write is whole or not at all (`rewrite::replace`, 0600). A file
   keeps at most 5,000 items: past that, the closed items changed longest ago go first, then the
-  open ones. `rights` and `visibility` are replaced whole by each read of the repo, `skipped`
+  open ones. `rights` and `visibility` are replaced whole by each read of the repo,
+  `milestones` by each read of its milestones (once a run, and after a round whose page changed
+  any item), `skipped`
   only grows, and `read_at` moves only with a page the forge answered: a failed read leaves the
   file as it was.
 - **Status:** **internal**. A file past 16 MiB, of another `v`, naming another place, or that is a
   link reads as empty, and the next fill writes it again.
 - **Tier:** Machine, device-bound, rebuildable — nothing in it is not on the forge. It is never
   in a plane, since a private repo's issues must not reach git.
-- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting` and `set_about`, from
+- **Written by:** `purlis_core::work::cache::ItemCache::upsert_counting`, `set_about` and
+  `set_milestones`, from
   the app's fill (`app/src-tauri/src/workcache.rs`, W3a), one round per repo the merge watch
   reads.
 - **Read by:** `purlis_core::work::cache::ItemCache::read`, whose answer is the forges'
   `work::Tracker`, and which never asks the forge, so it answers offline; `purlis doctor`'s
   `item cache` row reads `skipped`, and the Work model (`app/src-tauri/src/workmodel.rs`, W5)
-  reads the items and `visibility`.
+  reads the items, `visibility` and `milestones`.
 
 ### `lock-cache/<hash>.json` — each forge repo's last lock read
 
@@ -2019,8 +2026,9 @@ and its tab says so (#3787).
   and `read`, either
   `{"Ok": …}` with the forge's own id of the repo (`repo_id`), the rulesets (each with the
   forge's own `id`), classic protection and the forge's own "can this sign-in bypass", or
-  `{"Err": "<why it could not be read>"}`), as `purlis_core::forge::lock`'s types as serde
-  writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
+  `{"Err": "<why it could not be read>"}`, and `passing`, `true` where that failure may pass by
+  itself (the forge did not answer, or failed on its own side) and absent otherwise, #9491), as
+  `purlis_core::forge::lock`'s types as serde writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
   `id` and the facts no `repo_id`; `v` 1, before #9449, named a user by a bare text, classic
   protection's actors with no list, and GitHub's deploy key bypass with no keys), reads as no
   entry. A GitHub deploy key bypass is read with the repo's write keys only on a ruleset whose
@@ -2073,7 +2081,8 @@ and its tab says so (#3787).
 - **Writes:** an accept adds each gap not already accepted, and a gap accepted again keeps its
   first time; an accept for another `repo_id` at the same place replaces the file, since its
   acceptances were of a repo no longer there; a withdrawal of a gap removes it, and the file
-  with the last one. **One writer:**
+  with the last one; Withdraw all (#9507) removes the file, acceptances of gaps the lock no
+  longer reads included. **One writer:**
   the store locks the file only within one process, which holds while the window's accept press
   is its one writer. The build holds it (#9449): the writes are private to the store, whose one
   way out, `accepted::press`, exists only with purlis-core's `window-press` feature, which only
@@ -2097,6 +2106,30 @@ and its tab says so (#3787).
   repo id the last read named (`Facts::repo_id`), whose answer `forge::lock::read` takes as the
   accepted gaps. A list of them shows each gap's names as the lock reads them now
   (`accepted::named_as_now`), not as written.
+
+### `merge-queued/<project>.json` — a project's requests that wait in a merge queue
+
+- **Format:** `merge-queued/<project>.json` in purlis's data home on the machine (#9491), one
+  file per project, named by the digest the Inbox's updates (`inbox/<project>.json`) are named
+  by. One JSON object: `v` (1) and `queued`, each with `forge` (`github` or `gitlab`), `host`
+  (with its port where it is not 443), `repo` (its path on the forge), `number`, and the `head`
+  and `base` the request had when purlis found it in its merge queue or train.
+- **Access:** no chat reads or writes it: the sandbox holds `merge-queued` in every spelling of
+  the data home, for every harness (`sandbox::kept_by_purlis`). The forge route refuses a chat's
+  change of a listed request's base, so a chat that wrote it could take its own request off.
+- **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
+  once nothing is queued. A request is added as the person's press puts it in the queue, or as
+  the app's watch of a merge ask finds it there; it goes once the forge says it landed, closed
+  or left the queue, or once the person presses Stop waiting where the forge no longer says.
+- **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is said in the log
+  and reads as nothing queued; a request that names no valid repo, head or base is left out.
+- **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
+  rebuildable: with its ask gone, nothing else names the request. Never synced and never in a
+  plane.
+- **Written by:** `purlis_core::mergequeued::Store::write`, from the app's merge holds
+  (`app/src-tauri/src/mergeholds.rs`).
+- **Read by:** `purlis_core::mergequeued::Store::read`, as the project opens, and for the forge
+  route while it is not open.
 
 ### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
 

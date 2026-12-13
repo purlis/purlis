@@ -135,7 +135,7 @@ export const LANES = {
    */
   lock: {
     reads: ["lockShown"],
-    changes: ["lockGapAccept", "lockGapWithdraw", "lockWarningShown"],
+    changes: ["lockGapAccept", "lockGapWithdraw", "lockAcceptancesWithdrawAll", "lockWarningShown"],
   },
   /**
    * A work item on its forge (W12, #738): the detail pane's read of an issue, and the person's

@@ -34,6 +34,7 @@ fn row(repo: &str, state: LockShownState, gaps: Vec<LockGap>) -> LockRow {
         why: None,
         read_at: Some("2026-12-11T09:00:00Z".to_owned()),
         can_accept: true,
+        kept: vec![],
     }
 }
 
@@ -260,4 +261,93 @@ fn a_restart_on_the_same_session_keeps_its_notice() {
     later[0].warn = false;
     noticed.lock_open(1, later);
     assert!(!last_unlocked(&told, 1)[0].warn);
+}
+
+fn unread(repo: &str, state: LockShownState, why: &str) -> LockRow {
+    LockRow {
+        why: Some(why.to_owned()),
+        read_at: None,
+        can_accept: false,
+        ..row(repo, state, vec![])
+    }
+}
+
+const NOT_ADMIN: &str = "GitHub shows a ruleset's bypass list only to someone who can edit it, \
+     and your sign-in cannot here.";
+
+/// **'Lock not read' on the pane head** (#9507): a person who is no admin of a repo reads 'cannot
+/// read' on it, so no warning fires; the chat is told which repos of its route were not read, and
+/// why, so silence never reads as locked.
+#[test]
+fn a_repo_whose_lock_was_not_read_is_told_with_why_and_a_read_one_is_not() {
+    let rows = [
+        row("acme/a", LockShownState::Locked, vec![]),
+        unread("acme/c", LockShownState::CannotRead, NOT_ADMIN),
+        unread(
+            "acme/d",
+            LockShownState::NotRead,
+            "No GitHub account is chosen.",
+        ),
+        open("acme/e"),
+    ];
+    assert_eq!(
+        unread_of(&rows),
+        [
+            RepoLockUnread {
+                forge: LockForge::GitHub,
+                host: "github.com".to_owned(),
+                repo: "acme/c".to_owned(),
+                why: NOT_ADMIN.to_owned(),
+            },
+            RepoLockUnread {
+                forge: LockForge::GitHub,
+                host: "github.com".to_owned(),
+                repo: "acme/d".to_owned(),
+                why: "No GitHub account is chosen.".to_owned(),
+            },
+        ]
+    );
+}
+
+fn last_unread(told: &Mutex<Vec<ChatNoticed>>, chat: u32) -> Vec<RepoLockUnread> {
+    told.lock()
+        .expect("held")
+        .iter()
+        .rev()
+        .find(|one| one.session == chat)
+        .map(|one| one.lock_unread.clone())
+        .unwrap_or_default()
+}
+
+/// The pane head says it for as long as the chat is open, until the repo is read: read open, it
+/// says that instead; read locked, nothing.
+#[test]
+fn a_chat_told_a_repo_was_not_read_keeps_it_until_the_repo_reads() {
+    let (noticed, told) = noticed();
+    let not_read = unread_of(&[
+        unread("acme/api", LockShownState::CannotRead, NOT_ADMIN),
+        unread("acme/web", LockShownState::CannotRead, NOT_ADMIN),
+    ]);
+    noticed.lock_unread(1, not_read.clone());
+    noticed.lock_unread(2, not_read[1..].to_vec());
+    assert_eq!(last_unread(&told, 1), not_read);
+
+    // acme/api reads open now, after a press in Settings: the chat says it is not fully locked.
+    noticed.lock_now(&open("acme/api"));
+    assert_eq!(last_unread(&told, 1), not_read[1..]);
+    let unlocked = last_unlocked(&told, 1);
+    assert_eq!(
+        unlocked
+            .iter()
+            .map(|one| one.repo.as_str())
+            .collect::<Vec<_>>(),
+        ["acme/api"]
+    );
+    assert!(!unlocked[0].warn, "a Notice comes only with a route");
+
+    // acme/web reads locked: neither chat says anything of it.
+    noticed.lock_now(&row("acme/web", LockShownState::Locked, vec![]));
+    assert_eq!(last_unread(&told, 1), []);
+    assert_eq!(last_unread(&told, 2), []);
+    assert_eq!(last_unlocked(&told, 2), []);
 }

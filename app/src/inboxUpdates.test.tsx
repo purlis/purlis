@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type {
   AskEnded,
@@ -17,6 +18,7 @@ import { needSays } from "./chatState";
 import { mergePressed } from "./asks";
 import { refusedWord } from "./copy";
 import {
+  INBOX_UPDATE_KEPT,
   KEPT_FOR_MS,
   KIND_SAID,
   LIVE,
@@ -404,26 +406,29 @@ function store(kept: InboxUpdate[] = []) {
   const shown = () =>
     kept.filter((one) => !dismissed.has(one.key)).sort((one, other) => other.at - one.at);
   const dismissed = new Set<string>();
-  mockIPC((cmd, args) => {
-    const given = args as Record<string, unknown>;
-    asked.push({ cmd, args: given });
-    if (cmd === "inbox_updates") return shown();
-    if (cmd === "note_inbox_updates") {
-      for (const one of given.noted as UpdateNoted[])
-        if (!kept.some((was) => was.key === one.key)) kept.push({ ...one, read: false });
-      return shown();
-    }
-    if (cmd === "settle_inbox_updates") {
-      const keys = given.keys as string[] | null;
-      for (const one of kept) {
-        if (keys !== null && !keys.includes(one.key)) continue;
-        one.read = true;
-        if (given.how === "dismissed") dismissed.add(one.key);
+  mockIPC(
+    (cmd, args) => {
+      const given = args as Record<string, unknown>;
+      asked.push({ cmd, args: given });
+      if (cmd === "inbox_updates") return shown();
+      if (cmd === "note_inbox_updates") {
+        for (const one of given.noted as UpdateNoted[])
+          if (!kept.some((was) => was.key === one.key)) kept.push({ ...one, read: false });
+        return shown();
       }
-      return shown();
-    }
-    return null;
-  });
+      if (cmd === "settle_inbox_updates") {
+        const keys = given.keys as string[] | null;
+        for (const one of kept) {
+          if (keys !== null && !keys.includes(one.key)) continue;
+          one.read = true;
+          if (given.how === "dismissed") dismissed.add(one.key);
+        }
+        return shown();
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
   return asked;
 }
 
@@ -497,6 +502,29 @@ describe("noting, keeping and settling (#1693)", () => {
     expect(fromOf("merge-to-check")).toBe("mine");
   });
 
+  it("reads again in every window of the project once the app kept an update (#9491)", async () => {
+    const kept: InboxUpdate[] = [];
+    store(kept);
+    const { result } = renderHook(() => useInboxUpdates(PLANE, []));
+    await waitFor(() => expect(result.current.updates).toEqual([]));
+    // Merge was pressed in another window: nothing in this one says so but the app's event.
+    kept.push({
+      key: "merge-to-check:o/r:12:0123",
+      kind: "merge-to-check",
+      at: 30,
+      session: 4,
+      chain: ["steward 4"],
+      says: "Merged, but into nightly, not main.",
+      read: false,
+    });
+    await act(() => emit(INBOX_UPDATE_KEPT, "/home/dev/another-plane"));
+    expect(result.current.updates).toEqual([]);
+    await act(() => emit(INBOX_UPDATE_KEPT, PLANE));
+    await waitFor(() =>
+      expect(result.current.updates?.map((one) => one.kind)).toEqual(["merge-to-check"]),
+    );
+  });
+
   it("keeps the list in this window, and says why, where the machine keeps none", async () => {
     mockIPC((cmd) => {
       if (cmd.endsWith("inbox_updates")) throw "purlis has nowhere to keep the Inbox's updates";
@@ -522,8 +550,9 @@ describe("a chat that reads Stuck? (#6014, ADR 0121 decision 19)", () => {
           mode: null,
           signIn: [],
           unlocked: [],
+          lockUnread: [],
         },
-        4: { stuck: null, leftWork: true, mode: null, signIn: [], unlocked: [] },
+        4: { stuck: null, leftWork: true, mode: null, signIn: [], unlocked: [], lockUnread: [] },
       },
       nameOf,
       NOW,
