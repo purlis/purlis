@@ -155,19 +155,36 @@ async function push(change: string, closes: string): Promise<void> {
   await button.click();
   const asking = await $('[role="alertdialog"]');
   await asking.waitForDisplayed({ timeout: 20_000 });
-  await browser.waitUntil(async () => (await asking.getText()).includes(closes), {
-    timeout: 60_000,
-    interval: 500,
-    timeoutMsg: `the push question never said ${closes}`,
-  });
+  /** Waits for `done`, and says what the question said instead, the question then cancelled. */
+  const until = async (
+    done: (said: string) => boolean | Promise<boolean>,
+    what: string,
+    timeout: number,
+  ) => {
+    let said = "";
+    try {
+      await browser.waitUntil(
+        async () => {
+          said = await asking.getText().catch(() => said);
+          return await done(said);
+        },
+        { timeout, interval: 500 },
+      );
+    } catch {
+      await asking
+        .$("button=Cancel")
+        .click()
+        .catch(() => asking.$("button=Close").click())
+        .catch(() => undefined);
+      throw new Error(`${what}; it said: ${JSON.stringify(said)}`);
+    }
+  };
+  await until((said) => said.includes(closes), `the push question never said ${closes}`, 60_000);
   const yes = await asking.$("button=Push");
   await yes.waitForEnabled({ timeout: 20_000 });
   await yes.click();
   const happened = await asking.$('ul[aria-label="What happened"]');
-  await happened.waitForExist({
-    timeout: 120_000,
-    timeoutMsg: `the push never said what happened: ${await asking.getText().catch(() => "")}`,
-  });
+  await until(async () => happened.isExisting(), "the push never said what happened", 120_000);
   expect(await asking.getText()).not.toMatch(/could not|failed|refused/i);
   await asking.$("button=Close").click();
 }
