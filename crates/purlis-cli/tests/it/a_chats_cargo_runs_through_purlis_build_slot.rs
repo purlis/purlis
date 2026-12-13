@@ -1,0 +1,348 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A chat's `cargo` runs through `purlis build-slot`** (#9561, the design's part 2, and
+//! #9577's review): the command line as a chat's shim runs it, with a stand-in cargo that logs
+//! each run's arguments and the jobserver it was handed.
+//!
+//! - It finds the real cargo past the shim, builds under a private jobserver, and exits with
+//!   cargo's code.
+//! - `cargo run` builds slotted, then runs with no fifo; `--help` runs once, at once; with JSON
+//!   messages, the build half's output is shown only where it fails.
+//! - A signal it is sent reaches cargo's whole process group, and it ends by that signal.
+//! - Killed, it frees its slot for the next chat's build (a host on a bound socket: CI only, as
+//!   a task chat's sandbox refuses the bind).
+
+#![cfg(unix)]
+
+use std::io::Read as _;
+use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use purlis_core::buildslots::{Label, Owner, Shape, Slots, shim};
+
+use crate::support;
+
+/// The stand-in for cargo: logs its arguments and the jobserver it was handed to `$FAKE_LOG`,
+/// prints which half it is, and does what `$FAKE_DOES` says.
+const FAKE_CARGO: &str = r#"#!/bin/sh
+printf '%s | make=[%s] fifo=[%s] jobs=[%s]\n' "$*" "$CARGO_MAKEFLAGS" \
+  "$PURLIS_BUILD_SLOT_FIFO" "$CARGO_BUILD_JOBS" >> "$FAKE_LOG"
+echo "stdout of $1"
+case "$FAKE_DOES" in
+  fail-build) [ "$1" = build ] && exit 3 ;;
+  hang)
+    /bin/sh -c 'trap "echo child-term >> \"$FAKE_LOG\"; exit 0" TERM
+      echo $$ > "$FAKE_LOG.child"; while :; do sleep 0.1; done' &
+    echo $$ > "$FAKE_LOG.pid"
+    wait
+    ;;
+esac
+exit "${FAKE_EXIT:-0}"
+"#;
+
+struct Setup {
+    dir: tempfile::TempDir,
+}
+
+impl Setup {
+    fn new() -> Setup {
+        let dir = tempfile::tempdir().expect("a directory");
+        for folder in ["shims", "fake", "tmp"] {
+            std::fs::create_dir(dir.path().join(folder)).expect("a folder");
+        }
+        let runnable = |path: PathBuf, text: &str| {
+            std::fs::write(&path, text).expect("a program");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("runnable");
+        };
+        // A shim that would run a purlis that is not there: found as the real cargo, it fails.
+        runnable(
+            dir.path().join("shims/cargo"),
+            &shim::shim_text(Path::new("/nonexistent/purlis"), "cargo"),
+        );
+        runnable(dir.path().join("fake/cargo"), FAKE_CARGO);
+        Setup { dir }
+    }
+
+    fn log(&self) -> PathBuf {
+        self.dir.path().join("cargo.log")
+    }
+
+    fn logged(&self) -> String {
+        std::fs::read_to_string(self.log()).unwrap_or_default()
+    }
+
+    /// `purlis build-slot cargo -- <args>` as a chat's shim runs it, with no app to ask
+    /// unless `env` names one.
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
+        let mut command = support::purlis();
+        support::at_a_terminal(&mut command);
+        let path = std::env::join_paths([
+            self.dir.path().join("shims"),
+            self.dir.path().join("fake"),
+            PathBuf::from("/usr/bin"),
+            PathBuf::from("/bin"),
+        ])
+        .expect("a PATH");
+        command
+            .args(["build-slot", "cargo", "--"])
+            .args(args)
+            .current_dir(self.dir.path())
+            .env("PATH", path)
+            .env("TMPDIR", self.dir.path().join("tmp"))
+            .env(shim::SHIM_ENV, self.dir.path().join("shims/cargo"))
+            .env("FAKE_LOG", self.log())
+            .env_remove("CARGO_MAKEFLAGS")
+            .env_remove("MAKEFLAGS")
+            .env_remove(shim::FIFO_ENV)
+            .env_remove("CARGO_BUILD_JOBS");
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        command
+    }
+
+    fn output(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        self.command(args, env).output().expect("purlis runs")
+    }
+}
+
+fn wait_for(what: &str, until: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !until() {
+        assert!(Instant::now() < deadline, "waited 30 s for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits for `child` to end, for at most 30 s.
+fn ended(child: &mut Child) -> std::process::ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait().expect("a status") {
+            return status;
+        }
+        assert!(Instant::now() < deadline, "the build did not end in 30 s");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Ends what a test left running, by the pids its stand-ins wrote.
+fn kill_left(pids: &[PathBuf]) {
+    for pid in pids {
+        if let Ok(pid) = std::fs::read_to_string(pid) {
+            let _ = Command::new("/bin/kill")
+                .args(["-9", pid.trim()])
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+/// **From the command line, the real cargo past the shim builds under a private jobserver of
+/// a slot's width, and its exit code is the command's.**
+#[test]
+fn the_command_line_runs_the_real_cargo_under_a_slots_jobserver() {
+    let setup = Setup::new();
+    let out = setup.output(&["build", "--release"], &[("FAKE_EXIT", "3")]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    let width = Shape::of_this_machine().width;
+    let logged = setup.logged();
+    assert!(
+        logged.starts_with(&format!(
+            "build --release | make=[-j{width} --jobserver-auth=fifo:"
+        )),
+        "{logged}\n{stderr}"
+    );
+    assert!(stderr.contains("building without a build slot"), "{stderr}");
+}
+
+/// **`cargo run` builds in its slot, then runs with no fifo** (#9577's review): a cargo its
+/// program starts asks for its own slot, and the run half's own check runs `CARGO_BUILD_JOBS`
+/// wide.
+#[test]
+fn cargo_run_builds_slotted_and_runs_with_no_fifo() {
+    let setup = Setup::new();
+    let out = setup.output(&["run", "--release", "--", "--port", "1"], &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let width = Shape::of_this_machine().width;
+    let logged = setup.logged();
+    let lines: Vec<&str> = logged.lines().collect();
+    assert_eq!(lines.len(), 2, "{logged}");
+    assert!(
+        lines[0].starts_with("build --release | make=[-j"),
+        "{logged}"
+    );
+    assert_eq!(
+        lines[1],
+        format!("run --release -- --port 1 | make=[] fifo=[] jobs=[{width}]"),
+    );
+}
+
+/// **`cargo run --help` runs once, at once** (#9577's review): not once per half.
+#[test]
+fn cargo_run_help_runs_once_and_at_once() {
+    let setup = Setup::new();
+    for help in ["--help", "-h"] {
+        let _ = std::fs::remove_file(setup.log());
+        let out = setup.output(&["run", help], &[]);
+        assert!(out.status.success());
+        assert_eq!(
+            setup.logged(),
+            format!("run {help} | make=[] fifo=[] jobs=[]\n"),
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "stdout of run\n");
+    }
+}
+
+/// **`cargo run` with JSON messages prints its messages once** (#9577's review): the run half
+/// prints every message again, so the build half's output is held back, and shown only where
+/// the build fails, when no run half follows.
+#[test]
+fn cargo_run_with_json_messages_prints_them_once() {
+    let setup = Setup::new();
+    let out = setup.output(&["run", "--message-format=json"], &[]);
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "stdout of run\n");
+    let failed = setup.output(
+        &["run", "--message-format=json"],
+        &[("FAKE_DOES", "fail-build")],
+    );
+    assert_eq!(failed.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&failed.stdout), "stdout of build\n");
+}
+
+/// **A signal the command is sent reaches cargo's whole process group, and the command ends
+/// by it** (#9577's review; the design's item 5): a TERM sent to `purlis build-slot` alone
+/// reaches a process cargo started, and the command's parent reads a TERM, not an exit code.
+#[test]
+fn a_term_reaches_cargos_process_group_and_ends_the_command_by_it() {
+    let setup = Setup::new();
+    let mut child = setup
+        .command(&["build"], &[("FAKE_DOES", "hang")])
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("purlis starts");
+    let pids = [
+        PathBuf::from(format!("{}.pid", setup.log().display())),
+        PathBuf::from(format!("{}.child", setup.log().display())),
+    ];
+    wait_for("cargo's child to start", || pids[1].exists());
+    let sent = Command::new("/bin/kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(sent.success());
+    let status = ended(&mut child);
+    let reached = Instant::now() + Duration::from_secs(5);
+    while !setup.logged().contains("child-term") && Instant::now() < reached {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let logged = setup.logged();
+    kill_left(&pids);
+    assert!(
+        logged.contains("child-term"),
+        "the TERM did not reach cargo's process group:\n{logged}"
+    );
+    assert_eq!(
+        status.signal(),
+        Some(15),
+        "the command did not end by the TERM: {status:?}"
+    );
+}
+
+/// The hook channel's part, stood in for on a bound socket: each connection's one line read,
+/// and the connection handed to `slots` as its chat's lease.
+fn host(listener: UnixListener, slots: Slots) {
+    std::thread::spawn(move || {
+        for connection in listener.incoming() {
+            let Ok(connection) = connection else { return };
+            let slots = slots.clone();
+            std::thread::spawn(move || take(connection, &slots));
+        }
+    });
+}
+
+fn take(connection: UnixStream, slots: &Slots) {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while let Ok(1) = (&connection).read(&mut byte) {
+        if byte[0] == b'\n' {
+            break;
+        }
+        line.push(byte[0]);
+    }
+    let Ok(said) = serde_json::from_slice::<serde_json::Value>(&line) else {
+        return;
+    };
+    let chat = u32::try_from(said["chat"].as_u64().unwrap_or(0)).unwrap_or(0);
+    let label = Label::of(said["build_slot"].as_str().unwrap_or_default());
+    slots.take(Owner { house: 1, chat }, label, connection);
+}
+
+/// **A killed `purlis build-slot` frees its slot** (#9577's review): SIGKILL can be neither
+/// caught nor passed on, but the kernel closes the command's connection, so the host frees the
+/// slot and the next chat's build runs.
+#[test]
+fn a_killed_build_slot_command_frees_its_slot_for_the_next_chat() {
+    let first = Setup::new();
+    let second = Setup::new();
+    let socket = first.dir.path().join("hook.sock");
+    let listener = UnixListener::bind(&socket).expect("the stand-in host binds its socket");
+    let slots = Slots::new(Shape { slots: 1, width: 2 });
+    host(listener, slots.clone());
+    let socket = socket.display().to_string();
+    let mut holder = first
+        .command(
+            &["build"],
+            &[
+                ("FAKE_DOES", "hang"),
+                (purlis_core::hookwire::SOCKET_ENV, &socket),
+                (purlis_core::hookwire::CHAT_ENV, "1"),
+            ],
+        )
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("purlis starts");
+    let pids = [
+        PathBuf::from(format!("{}.pid", first.log().display())),
+        PathBuf::from(format!("{}.child", first.log().display())),
+    ];
+    wait_for("the first build to start", || pids[1].exists());
+    let mut next = second
+        .command(
+            &["build"],
+            &[
+                (purlis_core::hookwire::SOCKET_ENV, &socket),
+                (purlis_core::hookwire::CHAT_ENV, "2"),
+            ],
+        )
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("purlis starts");
+    wait_for("the second chat to wait", || slots.counts().waiting == 1);
+    assert!(
+        second.logged().is_empty(),
+        "the second chat built while the first held the one slot"
+    );
+    holder.kill().expect("SIGKILL sent");
+    let _ = holder.wait();
+    let status = ended(&mut next);
+    kill_left(&pids);
+    assert!(status.success(), "{status:?}");
+    assert!(
+        second.logged().starts_with("build | make=[-j2 "),
+        "{}",
+        second.logged()
+    );
+}

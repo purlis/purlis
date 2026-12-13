@@ -3,9 +3,11 @@
 
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt as _;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use super::*;
+use crate::buildslots::{How, Said, Shape};
 
 fn words(line: &str) -> Vec<OsString> {
     line.split_whitespace().map(OsString::from).collect()
@@ -52,9 +54,125 @@ fn cargo_run_is_slotted_as_a_build_of_its_arguments_up_to_its_dashes() {
     assert_eq!(
         read_cargo(&words("--locked run --release -p app -- --port 3000")),
         Cargo::Run {
-            build: words("--locked build --release -p app")
+            build: words("--locked build --release -p app"),
+            json: false,
         }
     );
+}
+
+/// **Help is never slotted** (#9577's review): `cargo run --help` would print cargo's help
+/// twice, once for each half, and wait for a slot to do it. A `--help` after the run's dashes
+/// is the program's, and the run stays split.
+#[test]
+fn a_cargo_commands_help_runs_at_once() {
+    for line in ["run --help", "r -h", "build --help", "test -p x -h"] {
+        assert_eq!(read_cargo(&words(line)), Cargo::AtOnce, "{line}");
+    }
+    assert_eq!(
+        read_cargo(&words("run -- --help")),
+        Cargo::Run {
+            build: words("build"),
+            json: false,
+        }
+    );
+}
+
+/// **`cargo run` asking for JSON messages says so** (#9577's review): its build half's messages
+/// are printed again by its run half, so the build half's are held back.
+#[test]
+fn cargo_run_asking_for_json_messages_is_read_as_such() {
+    for line in [
+        "run --message-format=json",
+        "run --message-format json-diagnostic-short",
+        "run --message-format=short,json-render-diagnostics",
+    ] {
+        assert!(
+            matches!(read_cargo(&words(line)), Cargo::Run { json: true, .. }),
+            "{line}"
+        );
+    }
+    for line in [
+        "run",
+        "run --message-format=short",
+        "run -- --message-format=json",
+    ] {
+        assert!(
+            matches!(read_cargo(&words(line)), Cargo::Run { json: false, .. }),
+            "{line}"
+        );
+    }
+}
+
+/// **A fifo is never made where a space would split `MAKEFLAGS`** (#9577's review): make and
+/// cargo split the variable at whitespace, and quote nothing, so a fifo in a folder named with
+/// a space would be read as some other path. The build falls back to `CARGO_BUILD_JOBS`.
+#[test]
+fn no_fifo_is_made_in_a_folder_whose_name_has_a_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let spaced = dir.path().join("a folder");
+    std::fs::create_dir(&spaced).unwrap();
+    assert!(Jobserver::make(&spaced, 3).is_err());
+    assert_eq!(std::fs::read_dir(&spaced).unwrap().count(), 0);
+    let plain = Jobserver::make(dir.path(), 3).unwrap();
+    assert!(!plain.flags().contains("a folder"));
+}
+
+/// Asks for a slot on `host`'s end of a socket pair, on a thread, with short limits: what the
+/// asking came to, or `None` where it did not end within 5 s.
+fn asked_of(host: impl FnOnce(UnixStream) + Send + 'static) -> Option<(usize, How)> {
+    let (mine, theirs) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || host(theirs));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut mine = Some(mine);
+        let mut connect = move || mine.take();
+        let mut asking = Asking {
+            connect: &mut connect,
+            chat: 1,
+            token: None,
+            reconnects_for: Duration::from_millis(100),
+            first_answer_within: Duration::from_millis(300),
+            gives_up_after: Duration::from_millis(900),
+        };
+        let asked = ask(
+            Some(&mut asking),
+            Label::of("cargo build"),
+            Shape::of(12),
+            &mut |_| {},
+        );
+        let _ = tx.send((asked.width, asked.how));
+    });
+    rx.recv_timeout(Duration::from_secs(5)).ok()
+}
+
+/// **An app that takes the line and never answers does not hold the build for ever** (#9577's
+/// review): past [`FIRST_ANSWER_WITHIN`] the build runs unslotted, a slot wide.
+#[test]
+fn an_app_that_never_answers_lets_the_build_run_a_slot_wide() {
+    let asked = asked_of(|host| {
+        std::thread::sleep(Duration::from_secs(30));
+        drop(host);
+    });
+    assert_eq!(asked, Some((4, How::Unslotted)), "the asking hung");
+}
+
+/// **An app that says a place and then nothing more lets the build go narrow** (#9577's
+/// review): past [`GIVES_UP_AFTER`], a little past the host's own [`crate::buildslots::WAITS_AT_MOST`],
+/// the build runs as one past its wait would, narrow.
+#[test]
+fn an_app_that_falls_silent_after_a_place_lets_the_build_run_narrow() {
+    let asked = asked_of(|mut host| {
+        let _ = host.write_all(
+            &Said::Place {
+                place: 2,
+                held: 3,
+                slots: 3,
+            }
+            .line(),
+        );
+        std::thread::sleep(Duration::from_secs(30));
+    });
+    assert_eq!(asked, Some((2, How::Unslotted)), "the asking hung");
 }
 
 fn runnable(path: &Path, text: &str) {

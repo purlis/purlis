@@ -114,8 +114,8 @@ disk, so it is no new store (ADR 0069).
      connection, and a hangup frees what it held.
 5. **The build runs under a private jobserver of K.** The shim makes a fifo in the chat's own
    temp folder and opens it read-write. It keeps that descriptor (close-on-exec) for the
-   build's whole life, both halves of a `cargo run` included, because a fifo drops its tokens
-   when its last opener closes it. It writes K − 1 tokens (cargo's implicit token makes K), and
+   build's whole life, because a fifo drops its tokens when its last opener closes it. The run
+   half of a `cargo run` gets no fifo (see "As built"). It writes K − 1 tokens (cargo's implicit token makes K), and
    names the fifo in `CARGO_MAKEFLAGS` and `MAKEFLAGS` (`--jobserver-auth=fifo:PATH`), the form
    measured above. The standard `jobserver` crate is not used to make it: its `Client::new`
    makes a pipe that is passed by descriptor number. A program between cargo and a nested
@@ -314,10 +314,32 @@ is not in it: measured below, sccache 0.19 takes none. As built, against the des
   `/Applications` is its owner's to write, and is the same program the chat's hooks run.
 - **The shim names itself** (`PURLIS_BUILD_SLOT_SHIM="$0"`), and carries a marker line, so the
   real cargo is the next on `PATH` that is neither that file (by device and inode) nor any shim.
-- **cargo stays in the shim's process group**, not one of its own. A harness that ends a command
-  by its process group, or a Ctrl-C, reaches cargo directly; the shim also passes TERM, INT and
-  HUP on to cargo's process, and exits with cargo's status (128 and the signal where a signal
-  ended it). A group of its own would leave cargo running after a group kill.
+- **cargo leads a process group of its own**, as item 5 says (#9577's review). The shim catches
+  TERM, INT and HUP from before cargo starts until the last half ends, so no signal falls
+  between, and passes each to cargo's group whole: cargo's rustc, build scripts and test
+  binaries with it, which a signal to cargo's process alone would leave running. Where a signal
+  ended cargo, or reached the shim as cargo ended, the shim ends by that same signal, so its
+  parent reads a signal, not an exit code. What this gives up: a SIGKILL of the shim's own
+  group, which cannot be caught or passed on, no longer reaches cargo, which runs on while its
+  slot is freed. A chat's harness ends a command by its tree or with TERM first, and the shims
+  run only inside a chat's sandbox, with no terminal whose foreground group cargo would need.
+- **The host's silence is bounded.** The host answers a line at once, with a place or a grant,
+  so a host that says nothing for 10 s (`FIRST_ANSWER_WITHIN`) is no host: the build runs
+  unslotted, K wide. One that said a place and then nothing for 22 minutes (`GIVES_UP_AFTER`,
+  2 past the host's own 20-minute wait) lets the build go narrow, as the host would have said.
+  The connect is bounded by the same 10 s.
+- **`cargo run`'s run half gets no fifo** (#9577's review). Its program may start a cargo of
+  its own, which handed the fifo would read itself as nested, run at once and go uncounted. The
+  run half runs with `CARGO_BUILD_JOBS=K` and no jobserver variable, the slot and its fifo
+  already let go, so such a cargo asks for a slot of its own.
+- **What a run prints once.** `--help` or `-h` among cargo's own words runs at once, never
+  slotted. With `--message-format=json…`, `cargo run`'s build half's output is held in a temp
+  file and shown only where the build fails, because the run half prints every message again.
+  In cargo's human format the run half still replays the warnings of crates it finds fresh, so
+  a warning can be shown twice.
+- **A fifo path with whitespace is never named.** make and cargo split `MAKEFLAGS` at
+  whitespace and quote nothing, so where the chat's temp folder has whitespace in its path the
+  build runs with `CARGO_BUILD_JOBS=K` and no fifo.
 - **The waiting chat's age.** Slice 1's fix round changes overflow; the shim only reads
   `{"overflow": w}` as "build now, at most 2 wide" and keeps its connection open, so it does not
   depend on how the host orders overflow.
@@ -348,12 +370,26 @@ The remedy the section above proposed, reading sccache's source, does not hold f
 on this machine, so part 2 does not ship it: a slotted build with the compile cache on is still
 bounded at about K rustc processes, each up to T threads in codegen.
 
+**Measured again in the foreground** (#9577's review, remedy 4). The review asked whether the
+daemonising start had dropped the environment or the descriptor. So the chat's server was
+started as its start script starts it, in the foreground (`SCCACHE_START_SERVER=1
+SCCACHE_NO_DAEMON=1`), with the jobserver in `CARGO_MAKEFLAGS` and `MAKEFLAGS` and its
+descriptor cleared of close-on-exec before the `exec`, by the same method:
+
+| the foreground server started under                     | the compiling rustc's jobserver | free tokens |
+| ------------------------------------------------------- | ------------------------------- | ----------- |
+| a fifo jobserver of 4 (`fifo:PATH`, 3 tokens)          | the server's own pipe, `3,5`    | 11          |
+| a pipe jobserver of 3 (`--jobserver-auth=R,W`, 2 tokens) | the server's own pipe, `3,4`    | 11          |
+
+The same null: sccache 0.19's server makes its own pool whatever it inherits, however it is
+started. Remedy 4 does not hold, and is not shipped.
+
 What could still bound it, each needing a ruling:
 
 - **Turn sccache off inside a slotted build** (the shim drops `RUSTC_WRAPPER`): the slot then
   bounds rustc's threads exactly, as measured without sccache, and each build loses its cache.
 - **A patch to sccache** that takes an inherited jobserver over its own pool, and a pinned
-  version that has it.
+  version that has it: filed as #9578.
 - **Fewer slots while the compile cache is on**, accepting the overshoot within each.
 
 The fail-open path was also seen end to end here: the app this chat runs under does not know the

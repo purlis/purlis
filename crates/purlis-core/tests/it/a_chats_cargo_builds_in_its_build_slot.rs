@@ -31,6 +31,8 @@ const PROGRAM: &str = r#"#!/bin/sh
 dir="$1"
 echo "start $$" >> "$dir/log"
 printf '%s\n' "$CARGO_MAKEFLAGS" > "$dir/flags"
+printf '%s cargo=[%s] make=[%s] fifo=[%s] jobs=[%s]\n' "$2" "$CARGO_MAKEFLAGS" "$MAKEFLAGS" \
+  "$PURLIS_BUILD_SLOT_FIFO" "$CARGO_BUILD_JOBS" >> "$dir/env"
 if [ -n "$PURLIS_BUILD_SLOT_FIFO" ]; then
   /usr/bin/perl -e 'use Fcntl; open(my $j, "+<", $ARGV[0]) or die "$!"; fcntl($j, F_SETFL, O_NONBLOCK); my $n = sysread($j, my $b, 1024) || 0; syswrite($j, $b) if $n; print "$n\n"' "$PURLIS_BUILD_SLOT_FIFO" > "$dir/tokens"
 fi
@@ -59,6 +61,7 @@ fn build(dir: &Path, shape: Shape, how: &[&str]) -> Build {
         temp: dir.to_path_buf(),
         shape,
         forwards_signals: false,
+        holds_build_output: false,
     }
 }
 
@@ -103,10 +106,13 @@ fn running(
             chat,
             token: None,
             reconnects_for: Duration::from_millis(200),
+            first_answer_within: Duration::from_secs(10),
+            gives_up_after: Duration::from_secs(60),
         };
         let code = run(&build, Some(&mut asking), &mut |said| {
             let _ = writeln!(std::io::stderr(), "chat {chat}: {said}");
-        });
+        })
+        .code();
         let _ = tx.send(code);
     });
     rx
@@ -286,4 +292,126 @@ fn with_the_app_gone_a_build_runs_at_once_no_wider_than_a_slot() {
             "{host}: the chat is told once that it builds unslotted"
         );
     }
+}
+
+/// **The run half of `cargo run` is handed no fifo** (#9577's review): its program may start a
+/// cargo of its own, which must ask for its own slot. Handed the fifo, that cargo would read
+/// itself as nested, run at once and go uncounted. So the run half gets no fifo variable at
+/// all, and `CARGO_BUILD_JOBS` of the slot's width for its own fresh check.
+#[test]
+fn the_run_half_of_cargo_run_is_handed_no_fifo() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().unwrap();
+    let shape = Shape { slots: 1, width: 3 };
+    let slots = Slots::new(shape);
+    let mut split = build(dir.path(), shape, &["build-half"]);
+    split.then = Some(vec![
+        dir.path().as_os_str().to_owned(),
+        OsString::from("run-half"),
+    ]);
+    let code = running(split, 4, reaching(&slots))
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the build ended");
+    assert_eq!(code, 0);
+    let env = read(&dir.path().join("env"));
+    let lines: Vec<&str> = env.lines().collect();
+    assert_eq!(lines.len(), 2, "{env}");
+    assert!(
+        lines[0].starts_with("build-half cargo=[-j3 --jobserver-auth=fifo:"),
+        "{env}"
+    );
+    assert_eq!(
+        lines[1], "run-half cargo=[] make=[] fifo=[] jobs=[3]",
+        "the run half is handed the slot's jobserver"
+    );
+}
+
+/// The build script each crate of [`a_real_cargo_told_8_jobs_runs_its_slots_width`] runs: it
+/// logs its start and end to the file `SLOT_LOG` names, sleeping between.
+const BUILD_SCRIPT: &str = r#"use std::io::Write as _;
+fn line(what: &str) {
+    let path = env!("SLOT_LOG");
+    let mut log = std::fs::OpenOptions::new().append(true).create(true).open(path).unwrap();
+    writeln!(log, "{what} {}", std::process::id()).unwrap();
+}
+fn main() {
+    line("start");
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    line("end");
+}
+"#;
+
+/// **A real cargo told `-j 8` runs no more than its slot's width at once** (#9577's review):
+/// six crates whose build scripts each log their start and end and sleep, built by the cargo
+/// that runs these tests, in a slot 2 wide. cargo honours the jobserver over its own `-j`.
+#[test]
+fn a_real_cargo_told_8_jobs_runs_its_slots_width() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    let log = dir.path().join("scripts.log");
+    let members: Vec<String> = (1..=6).map(|n| format!("c{n}")).collect();
+    std::fs::create_dir_all(&ws).unwrap();
+    let listed: Vec<String> = members.iter().map(|m| format!("{m:?}")).collect();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        format!(
+            "[workspace]\nresolver = \"2\"\nmembers = [{}]\n",
+            listed.join(", ")
+        ),
+    )
+    .unwrap();
+    for member in &members {
+        let crate_dir = ws.join(member);
+        std::fs::create_dir_all(crate_dir.join("src")).unwrap();
+        std::fs::write(
+            crate_dir.join("Cargo.toml"),
+            format!("[package]\nname = {member:?}\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        )
+        .unwrap();
+        std::fs::write(crate_dir.join("src/lib.rs"), "").unwrap();
+        std::fs::write(crate_dir.join("build.rs"), BUILD_SCRIPT).unwrap();
+    }
+    let cargo = std::env::var_os("CARGO").map_or_else(|| PathBuf::from("cargo"), PathBuf::from);
+    let shape = Shape { slots: 1, width: 2 };
+    let slots = Slots::new(shape);
+    let manifest = ws.join("Cargo.toml");
+    let target = dir.path().join("target");
+    let mut args: Vec<OsString> = ["build", "-j", "8", "--offline", "--quiet"]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    // The log's path reaches the build scripts as they are compiled: `env!` in each.
+    args.extend([
+        OsString::from("--config"),
+        OsString::from(format!("env.SLOT_LOG={:?}", log.display().to_string())),
+        OsString::from("--manifest-path"),
+        manifest.into_os_string(),
+        OsString::from("--target-dir"),
+        target.into_os_string(),
+    ]);
+    let real = Build {
+        program: cargo,
+        args,
+        then: None,
+        label: Label::of("cargo build"),
+        temp: dir.path().to_path_buf(),
+        shape,
+        forwards_signals: false,
+        holds_build_output: false,
+    };
+    let code = running(real, 5, reaching(&slots))
+        .recv_timeout(Duration::from_secs(300))
+        .expect("the build ended");
+    assert_eq!(code, 0);
+    let ran = read(&log);
+    assert_eq!(
+        ran.lines().filter(|l| l.starts_with("start")).count(),
+        6,
+        "{ran}"
+    );
+    assert!(
+        most_at_once(&ran) <= 2,
+        "cargo ran more build scripts at once than its slot's width:\n{ran}"
+    );
 }

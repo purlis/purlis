@@ -15,17 +15,22 @@
 //!   process ends, however it ends. The kernel closes it on a kill, and the host frees the slot.
 //! - **Fails open, never wide**: with no host, or one that does not answer as this reads, the
 //!   program runs at once, but still under a private jobserver no wider than a slot
-//!   ([`Next::without_a_host`]).
-//! - **Light commands are never held** ([`read_cargo`]), and a build inside a slotted build runs
-//!   at once under the jobserver it inherited ([`inherited_fifo`]), or it would wait behind its
-//!   own parent.
+//!   ([`Next::without_a_host`]). A host that takes the line and says nothing for
+//!   [`FIRST_ANSWER_WITHIN`] is no host; one that says a place and then nothing until
+//!   [`GIVES_UP_AFTER`] lets the build go narrow, as it would have said.
+//! - **Light commands are never held** ([`read_cargo`]), help included, and a build inside a
+//!   slotted build runs at once under the jobserver it inherited ([`inherited_fifo`]), or it
+//!   would wait behind its own parent. `cargo run`'s run half is handed no fifo, so a cargo its
+//!   program starts asks for a slot of its own.
+//! - **cargo leads a process group of its own**, and TERM, INT and HUP this process is sent are
+//!   passed to that group whole; this process then ends as cargo did ([`Ended`]).
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -48,6 +53,14 @@ pub const MARK: &str = "# purlis build-slot shim (#9561)";
 /// How long a build whose host went away while it waited tries to reach one again before it
 /// builds at once.
 pub const RECONNECTS_FOR: Duration = Duration::from_secs(60);
+
+/// How long the host may take to answer a build's line at all: it answers at once, with a place
+/// or a grant, so an app that took the line and says nothing is not keeping slots.
+pub const FIRST_ANSWER_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long a build waits to be told to build, all told: a little past [`super::WAITS_AT_MOST`],
+/// by which the host tells a waiting build to go ahead narrow.
+pub const GIVES_UP_AFTER: Duration = Duration::from_secs(super::WAITS_AT_MOST.as_secs() + 2 * 60);
 
 /// The mark, in the chat's temp folder, that it was told once already that it builds unslotted.
 pub const TOLD_UNSLOTTED: &str = "purlis-build-slot.unslotted";
@@ -142,8 +155,9 @@ pub enum Cargo {
     Slotted(Label),
     /// Anything else, an `[alias]` and what cannot be read included: at once, as written.
     AtOnce,
-    /// `cargo run`: its build, `build`, slotted; then the run itself, unslotted.
-    Run { build: Vec<OsString> },
+    /// `cargo run`: its build, `build`, slotted; then the run itself, unslotted. `json` where
+    /// it asks for JSON messages, which both halves would print.
+    Run { build: Vec<OsString>, json: bool },
 }
 
 /// The subcommands that take a slot, each with the label it is asked under.
@@ -202,18 +216,40 @@ pub fn read_cargo(args: &[OsString]) -> Cargo {
     let Some(sub) = args.get(at).and_then(|word| word.to_str()) else {
         return Cargo::AtOnce;
     };
+    // cargo's own words, up to the dashes after which they are the program's.
+    let own = &args[at + 1..];
+    let own = own
+        .iter()
+        .position(|word| word == "--")
+        .map_or(own, |dashes| &own[..dashes]);
+    if own.iter().any(|word| word == "--help" || word == "-h") {
+        return Cargo::AtOnce;
+    }
     if sub == "run" || sub == "r" {
-        let mut build = args.to_vec();
-        build[at] = OsString::from("build");
-        if let Some(dashes) = build[at + 1..].iter().position(|word| word == "--") {
-            build.truncate(at + 1 + dashes);
-        }
-        return Cargo::Run { build };
+        let mut build = args[..at].to_vec();
+        build.push(OsString::from("build"));
+        build.extend_from_slice(own);
+        return Cargo::Run {
+            build,
+            json: asks_for_json(own),
+        };
     }
     SLOTTED
         .iter()
         .find(|(word, _)| *word == sub)
         .map_or(Cargo::AtOnce, |(_, label)| Cargo::Slotted(Label::of(label)))
+}
+
+/// Whether cargo's own words ask for JSON messages (`--message-format=json…`, in either form).
+fn asks_for_json(own: &[OsString]) -> bool {
+    own.iter().enumerate().any(|(at, word)| {
+        let format = match word.to_str() {
+            Some("--message-format") => own.get(at + 1).and_then(|value| value.to_str()),
+            Some(word) => word.strip_prefix("--message-format="),
+            None => None,
+        };
+        format.is_some_and(|format| format.contains("json"))
+    })
 }
 
 /// **The real `name` on `path`**: the first runnable file of that name in an absolute folder
@@ -286,8 +322,19 @@ pub struct Jobserver {
 static FIFOS: AtomicUsize = AtomicUsize::new(0);
 
 impl Jobserver {
-    /// Makes one in `dir`, a folder of the chat's own.
+    /// Makes one in `dir`, a folder of the chat's own. Never where `dir`'s path has whitespace,
+    /// or is not UTF-8: make and cargo split `MAKEFLAGS` at whitespace and quote nothing, so
+    /// the fifo would be read as some other path.
     pub fn make(dir: &Path, width: usize) -> std::io::Result<Jobserver> {
+        if dir
+            .to_str()
+            .is_none_or(|dir| dir.chars().any(char::is_whitespace))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a fifo named in MAKEFLAGS cannot have whitespace in its path",
+            ));
+        }
         let width = width.max(1);
         let path = dir.join(format!(
             "purlis-build-slot-{}-{}.fifo",
@@ -347,6 +394,10 @@ pub struct Asking<'a> {
     pub token: Option<crate::hookwire::ChatToken>,
     /// How long it tries to reach a host that went away while it waited ([`RECONNECTS_FOR`]).
     pub reconnects_for: Duration,
+    /// How long the host may take to answer at all ([`FIRST_ANSWER_WITHIN`]).
+    pub first_answer_within: Duration,
+    /// How long it waits to be told to build, all told ([`GIVES_UP_AFTER`]).
+    pub gives_up_after: Duration,
 }
 
 /// **What the asking came to**: how wide to build and how, why where it is unslotted, and the
@@ -367,16 +418,18 @@ pub fn ask(
     shape: Shape,
     say: &mut dyn FnMut(&str),
 ) -> Asked {
-    let gone = |why: &str| Asked {
-        width: shape.width,
+    let gone_at = |width: usize, why: &str| Asked {
+        width,
         how: How::Unslotted,
         why: Some(why.to_owned()),
         lease: None,
     };
+    let gone = |why: &str| gone_at(shape.width, why);
     let Some(asking) = asking else {
         return gone("this command runs outside a chat purlis started");
     };
     let started = Instant::now();
+    let gives_up = started + asking.gives_up_after;
     let mut told: Option<(usize, usize, usize)> = None;
     let mut host_went: Option<Instant> = None;
     let mut tries = 0u32;
@@ -394,7 +447,8 @@ pub fn ask(
             Some(connection)
         });
         if let Some(connection) = reached {
-            match answers(connection, shape, &mut told, say) {
+            let first_by = (Instant::now() + asking.first_answer_within).min(gives_up);
+            match answers(connection, shape, &mut told, say, (first_by, gives_up)) {
                 Answered::Run(width, how, why, lease) => {
                     if how == How::Slotted && told.is_some() {
                         say(&format!(
@@ -409,6 +463,23 @@ pub fn ask(
                         lease,
                     };
                 }
+                // Told nothing more until the host should long since have said to go ahead:
+                // as one past its wait would, narrow.
+                Answered::Silent if Instant::now() >= gives_up => {
+                    return gone_at(
+                        shape.narrow(),
+                        &format!(
+                            "the app said nothing more for {}",
+                            spoken(asking.gives_up_after)
+                        ),
+                    );
+                }
+                Answered::Silent => {
+                    return gone(&format!(
+                        "the app did not answer within {}",
+                        spoken(asking.first_answer_within)
+                    ));
+                }
                 Answered::Ended if told.is_none() && host_went.is_none() => {
                     return gone("the app ended the request without an answer");
                 }
@@ -419,7 +490,7 @@ pub fn ask(
         }
         // The host went away while this waited: reach one again, a while, with jitter.
         let since = *host_went.get_or_insert_with(Instant::now);
-        if since.elapsed() >= asking.reconnects_for {
+        if since.elapsed() >= asking.reconnects_for || Instant::now() >= gives_up {
             return gone("the app went away while this build waited");
         }
         tries += 1;
@@ -434,24 +505,43 @@ enum Answered {
     Run(usize, How, Option<String>, Option<UnixStream>),
     /// The connection ended before a build was told to run.
     Ended,
+    /// The host said nothing by its time: its first answer by the first instant of `by`, any
+    /// other by the second.
+    Silent,
 }
 
-/// Reads the host's answers on `connection` until one says to build.
+/// Reads the host's answers on `connection` until one says to build, or the host is silent
+/// past `by` (the first answer's time, then every later one's).
 fn answers(
     connection: UnixStream,
     shape: Shape,
     told: &mut Option<(usize, usize, usize)>,
     say: &mut dyn FnMut(&str),
+    by: (Instant, Instant),
 ) -> Answered {
     let Ok(reading) = connection.try_clone() else {
         return Answered::Ended;
     };
     let mut lines = BufReader::new(reading);
+    let mut answered = false;
     loop {
+        let left = if answered { by.1 } else { by.0 }.saturating_duration_since(Instant::now());
+        if left.is_zero() || lines.get_ref().set_read_timeout(Some(left)).is_err() {
+            return Answered::Silent;
+        }
         let mut line = String::new();
         match lines.read_line(&mut line) {
-            Ok(0) | Err(_) => return Answered::Ended,
-            Ok(_) => {}
+            Ok(0) => return Answered::Ended,
+            Ok(_) => answered = true,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Answered::Silent;
+            }
+            Err(_) => return Answered::Ended,
         }
         let why = match serde_json::from_str::<Said>(line.trim_end()) {
             Ok(Said::Refused { refused, .. }) => Some(refused),
@@ -516,44 +606,89 @@ pub struct Build {
     /// Its arguments for the slotted part.
     pub args: Vec<OsString>,
     /// Where it is `cargo run`, the run's own arguments, run once the build part succeeded,
-    /// with the slot let go and under the same jobserver.
+    /// with the slot let go and no jobserver: its program may start a build of its own, which
+    /// asks for its own slot.
     pub then: Option<Vec<OsString>>,
     pub label: Label,
     /// The chat's own temp folder, where the fifo is made.
     pub temp: PathBuf,
     pub shape: Shape,
-    /// Whether this process passes TERM, INT and HUP on to the program: the command line's
-    /// run does; a test, which shares its process with others, does not.
+    /// Whether this process passes TERM, INT and HUP on to the program's process group: the
+    /// command line's run does; a test, which shares its process with others, does not.
     pub forwards_signals: bool,
+    /// Where `then` is a `cargo run` that asked for JSON messages: the build half's output is
+    /// held back, and shown only where the build fails, because the run half prints every
+    /// message again.
+    pub holds_build_output: bool,
+}
+
+/// **How a build ended**, for the process that ran it to end the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The program exited with this code; 127 where it did not start.
+    Exited(i32),
+    /// A signal ended the program, or this process was sent one the program never got.
+    Signalled(i32),
+}
+
+impl Ended {
+    /// The exit code a shell reads: the program's, or 128 and the signal.
+    pub fn code(self) -> i32 {
+        match self {
+            Ended::Exited(code) => code,
+            Ended::Signalled(signal) => 128 + signal,
+        }
+    }
 }
 
 /// **Runs `build`**: asks for its slot, then runs it under a private jobserver of the width it
-/// was given, telling `say` what the chat should know. Its exit code: the program's, or 128 and
-/// the signal that ended it.
-pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&str)) -> i32 {
+/// was given, telling `say` what the chat should know.
+pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&str)) -> Ended {
     let asked = ask(asking, build.label, build.shape, say);
     if asked.how == How::Unslotted {
         told_unslotted_once(&build.temp, asked.width, asked.why.as_deref(), say);
     }
+    // Caught from before cargo starts to after the last half ends, so no signal falls between.
+    let catching = build.forwards_signals.then(Catching::new);
     let jobserver = Jobserver::make(&build.temp, asked.width);
-    let first = spawned(
+    let held = (build.then.is_some() && build.holds_build_output)
+        .then(|| tempfile::tempfile_in(&build.temp).ok())
+        .flatten();
+    let built = spawned(
         build,
-        &build.args,
-        asked.width,
-        jobserver.as_ref().ok(),
+        Half {
+            args: &build.args,
+            width: asked.width,
+            slotted: true,
+            jobserver: jobserver.as_ref().ok(),
+            stdout: held.as_ref().and_then(|file| file.try_clone().ok()),
+        },
+        catching.as_ref(),
         say,
     );
-    let code = exit_code(first);
     drop(asked.lease);
-    match &build.then {
-        Some(run) if code == 0 => exit_code(spawned(
+    drop(jobserver);
+    match (&build.then, built) {
+        (Some(run), Ended::Exited(0)) => spawned(
             build,
-            run,
-            asked.width,
-            jobserver.as_ref().ok(),
+            Half {
+                args: run,
+                width: asked.width,
+                slotted: false,
+                jobserver: None,
+                stdout: None,
+            },
+            catching.as_ref(),
             say,
-        )),
-        _ => code,
+        ),
+        (_, ended) => {
+            if let Some(mut held) = held {
+                use std::io::Seek as _;
+                let _ = held.rewind();
+                let _ = std::io::copy(&mut held, &mut std::io::stdout());
+            }
+            ended
+        }
     }
 }
 
@@ -573,19 +708,69 @@ fn told_unslotted_once(temp: &Path, width: usize, why: Option<&str>, say: &mut d
     ));
 }
 
-/// The program run with `args`, under `jobserver` (or `CARGO_BUILD_JOBS` of `width` where none
-/// could be made), and waited for.
+/// **TERM, INT and HUP, caught** while this process runs its program, to pass on to the
+/// program's process group. Let go when dropped.
+struct Catching {
+    caught: Arc<AtomicUsize>,
+    ids: Vec<signal_hook::SigId>,
+}
+
+impl Catching {
+    fn new() -> Catching {
+        let caught = Arc::new(AtomicUsize::new(0));
+        let ids = [
+            signal_hook::consts::SIGTERM,
+            signal_hook::consts::SIGINT,
+            signal_hook::consts::SIGHUP,
+        ]
+        .into_iter()
+        .filter_map(|signal| {
+            signal_hook::flag::register_usize(signal, Arc::clone(&caught), signal as usize).ok()
+        })
+        .collect();
+        Catching { caught, ids }
+    }
+
+    /// The signal caught since last asked, if any.
+    fn take(&self) -> Option<i32> {
+        i32::try_from(self.caught.swap(0, Ordering::SeqCst))
+            .ok()
+            .filter(|signal| *signal != 0)
+    }
+}
+
+impl Drop for Catching {
+    fn drop(&mut self) {
+        for id in self.ids.drain(..) {
+            signal_hook::low_level::unregister(id);
+        }
+    }
+}
+
+/// One run of the program: the build half, slotted, or `cargo run`'s run half.
+struct Half<'a> {
+    args: &'a [OsString],
+    width: usize,
+    /// The build half: test threads are held to the width too.
+    slotted: bool,
+    /// The slot's jobserver; with none, `CARGO_BUILD_JOBS` of `width`, and no fifo variable.
+    jobserver: Option<&'a Jobserver>,
+    stdout: Option<std::fs::File>,
+}
+
+/// The program run as `half` says, and waited for. With `catching`, it leads a process group
+/// of its own, and each signal this process is sent is passed to that group whole.
 fn spawned(
     build: &Build,
-    args: &[OsString],
-    width: usize,
-    jobserver: Option<&Jobserver>,
+    half: Half<'_>,
+    catching: Option<&Catching>,
     say: &mut dyn FnMut(&str),
-) -> std::io::Result<ExitStatus> {
+) -> Ended {
+    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
     let mut command = Command::new(&build.program);
-    command.args(args).env_remove(SHIM_ENV);
-    let width_word = width.to_string();
-    match jobserver {
+    command.args(half.args).env_remove(SHIM_ENV);
+    let width_word = half.width.to_string();
+    match half.jobserver {
         Some(jobserver) => {
             let flags = jobserver.flags();
             command
@@ -601,85 +786,82 @@ fn spawned(
                 .env_remove(FIFO_ENV);
         }
     }
-    for threads in ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"] {
-        if std::env::var_os(threads).is_none() {
-            command.env(threads, &width_word);
+    if half.slotted {
+        for threads in ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"] {
+            if std::env::var_os(threads).is_none() {
+                command.env(threads, &width_word);
+            }
         }
     }
-    let mut child = crate::forklock::spawn(&mut command).inspect_err(|err| {
-        say(&format!(
-            "purlis: {} did not start: {err}",
-            build.program.display()
-        ));
-    })?;
-    if !build.forwards_signals {
-        return child.wait();
+    if let Some(stdout) = half.stdout {
+        command.stdout(stdout);
     }
-    let caught = Arc::new(AtomicUsize::new(0));
-    let ids: Vec<signal_hook::SigId> = [
-        signal_hook::consts::SIGTERM,
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGHUP,
-    ]
-    .into_iter()
-    .filter_map(|signal| {
-        signal_hook::flag::register_usize(signal, Arc::clone(&caught), signal as usize).ok()
-    })
-    .collect();
-    let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
-    let waited = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) => {}
-            Err(err) => break Err(err),
+    if catching.is_some() {
+        command.process_group(0);
+    }
+    let mut child = match crate::forklock::spawn(&mut command) {
+        Ok(child) => child,
+        Err(err) => {
+            say(&format!(
+                "purlis: {} did not start: {err}",
+                build.program.display()
+            ));
+            return Ended::Exited(127);
         }
-        let signal = caught.swap(0, Ordering::SeqCst);
-        if signal != 0
-            && let Ok(signal) =
-                nix::sys::signal::Signal::try_from(i32::try_from(signal).unwrap_or(0))
-        {
-            let _ = nix::sys::signal::kill(pid, signal);
-        }
-        std::thread::sleep(Duration::from_millis(20));
     };
-    for id in ids {
-        signal_hook::low_level::unregister(id);
-    }
-    waited
-}
-
-/// An exit code for what the program came to.
-fn exit_code(status: std::io::Result<ExitStatus>) -> i32 {
-    use std::os::unix::process::ExitStatusExt as _;
+    let status = match catching {
+        None => child.wait(),
+        Some(catching) => {
+            let group = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Ok(status),
+                    Ok(None) => {}
+                    Err(err) => break Err(err),
+                }
+                if let Some(signal) = catching.take()
+                    && let Ok(signal) = nix::sys::signal::Signal::try_from(signal)
+                {
+                    let _ = nix::sys::signal::killpg(group, signal);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    // A signal that came as the program ended was never passed on: this process ends by it.
+    let unpassed = catching.and_then(Catching::take);
     match status {
-        Ok(status) => status
-            .code()
-            .or_else(|| status.signal().map(|signal| 128 + signal))
-            .unwrap_or(1),
-        Err(_) => 127,
+        Ok(status) => match (status.signal(), unpassed) {
+            (Some(signal), _) | (None, Some(signal)) => Ended::Signalled(signal),
+            (None, None) => Ended::Exited(status.code().unwrap_or(1)),
+        },
+        Err(_) => Ended::Exited(1),
     }
 }
 
 /// **`purlis build-slot` itself**, where it is this process's command: its exit code, or `None`
-/// where the command is another.
+/// where the command is another. Where a signal ended the build, this process ends by the same
+/// signal, so its parent reads what happened as it would have from cargo itself.
 pub fn run_if_asked() -> Option<i32> {
     let argv: Vec<OsString> = std::env::args_os().collect();
     if argv.get(1).map(OsString::as_os_str) != Some(OsStr::new(WORD)) {
         return None;
     }
-    Some(from_the_command_line(&argv[2..], &|name| {
-        std::env::var_os(name)
-    }))
+    let ended = from_the_command_line(&argv[2..], &|name| std::env::var_os(name));
+    if let Ended::Signalled(signal) = ended {
+        let _ = signal_hook::low_level::emulate_default_handler(signal);
+    }
+    Some(ended.code())
 }
 
 /// `purlis build-slot <program> [--] <args…>`, with the environment read through `env`.
-pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> i32 {
+pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> Ended {
     let mut say = |said: &str| {
         let _ = writeln!(std::io::stderr(), "{said}");
     };
     let Some(program) = words.first() else {
         say("purlis: usage: purlis build-slot <program> -- <arguments>");
-        return 2;
+        return Ended::Exited(2);
     };
     let mut args = &words[1..];
     if args.first().is_some_and(|word| word == "--") {
@@ -699,18 +881,20 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
         Ok(real) => real,
         Err(why) => {
             say(&why);
-            return 127;
+            return Ended::Exited(127);
         }
     };
     let is_cargo = Path::new(&name).file_name() == Some(OsStr::new("cargo"));
-    let (label, then, slotted_args) = if is_cargo {
+    let (label, then, slotted_args, json) = if is_cargo {
         match read_cargo(args) {
             Cargo::AtOnce => return at_once(&real, args),
-            Cargo::Slotted(label) => (label, None, args.to_vec()),
-            Cargo::Run { build } => (Label::of("cargo build"), Some(args.to_vec()), build),
+            Cargo::Slotted(label) => (label, None, args.to_vec(), false),
+            Cargo::Run { build, json } => {
+                (Label::of("cargo build"), Some(args.to_vec()), build, json)
+            }
         }
     } else {
-        (Label::ABuild, None, args.to_vec())
+        (Label::ABuild, None, args.to_vec(), false)
     };
     // A build inside a slotted build: at once, under the jobserver it inherited.
     if inherited_fifo(env).is_some() {
@@ -728,6 +912,7 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
         temp,
         shape: Shape::of_this_machine(),
         forwards_signals: true,
+        holds_build_output: json,
     };
     let socket = env(crate::hookwire::SOCKET_ENV).filter(|socket| !socket.is_empty());
     let chat = env(crate::hookwire::CHAT_ENV)
@@ -737,12 +922,14 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
     });
     match socket.zip(chat) {
         Some((socket, chat)) => {
-            let mut connect = || UnixStream::connect(&socket).ok();
+            let mut connect = || connected_within(&socket, FIRST_ANSWER_WITHIN);
             let mut asking = Asking {
                 connect: &mut connect,
                 chat,
                 token,
                 reconnects_for: RECONNECTS_FOR,
+                first_answer_within: FIRST_ANSWER_WITHIN,
+                gives_up_after: GIVES_UP_AFTER,
             };
             run(&build, Some(&mut asking), &mut say)
         }
@@ -750,9 +937,21 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
     }
 }
 
+/// The hook socket at `socket`, connected within `within`, or none: a connect a host's full
+/// backlog holds would otherwise hold the build. The thread left connecting ends with this
+/// process.
+fn connected_within(socket: &OsStr, within: Duration) -> Option<UnixStream> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let socket = PathBuf::from(socket);
+    std::thread::spawn(move || {
+        let _ = tx.send(UnixStream::connect(&socket).ok());
+    });
+    rx.recv_timeout(within).ok().flatten()
+}
+
 /// Runs `program` in this process's place, as written: a light command, or a build inside a
 /// slotted one.
-fn at_once(program: &Path, args: &[OsString]) -> i32 {
+fn at_once(program: &Path, args: &[OsString]) -> Ended {
     use std::os::unix::process::CommandExt as _;
     let err = Command::new(program).args(args).env_remove(SHIM_ENV).exec();
     let _ = writeln!(
@@ -760,7 +959,7 @@ fn at_once(program: &Path, args: &[OsString]) -> i32 {
         "purlis: {} did not start: {err}",
         program.display()
     );
-    127
+    Ended::Exited(127)
 }
 
 #[cfg(test)]
