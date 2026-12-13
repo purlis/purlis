@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797142952166,
+  "lastUpdate": 1797146098310,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76818,6 +76818,48 @@ window.BENCHMARK_DATA = {
             "value": 101.72551,
             "unit": "ms",
             "extra": "median of 5 runs: 101.205, 101.716, 101.726, 101.983, 102.141 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9aeed3ac8ad7b0ecbf16237a5c780a72f27e4570",
+          "message": "Build slots: the machine-wide pool and its hook line (part 1 of #9561) (#9576)\n\n* Build slots: a design for machine-wide limits on chats' builds (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P159G9Y2DGHGNEQRKES8A6\nPurlis-Persona: steward\n\n* Build slots design: revised after three review rounds (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P159G9Y2DGHGNEQRKES8A6\nPurlis-Persona: steward\n\n* Build slots: the machine-wide pool and its hook line (part 1 of #9561)\n\nThe session host keeps one pool of N = T/4 slots of width K = T/N for every\nproject it holds. A chat's build_slot line on its own hook socket, admitted by\nits token, hands the connection on as the lease; one thread polls them all and\na hangup frees what it held. One slot per chat, the oldest waiting chat first,\na waiter past 20 minutes told to build 2 wide, and answers that carry counts\nonly. Next::of reads the host's answers into a width that fails open and never\nexceeds a slot's. The design doc records the sccache measurement: rustc run by\nthe chat's sccache server takes the server's own jobserver (T - 1 tokens), not\nthe slot's fifo.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P2ND2EHA440VHCR1R0M0GH\nPurlis-Persona: steward\n\n* Build slots: a free slot before overflow, overflow meets the wait and is capped machine-wide, shared poll handles (#9567 review)\n\n- settle grants free slots before it sends anyone narrow, and going narrow meets the chat's\n  wait as a grant does, so a chat that keeps asking is no longer sent narrow for ever.\n- At most N (the slot count) builds run narrow at once machine-wide; one more past its wait\n  keeps waiting. A chat's 9th build waits (per-chat bound 64, a quarter of 256).\n- The poll thread shares Arc<UnixStream> handles in place of a try_clone per loop, and a\n  failing poll is logged once and retried every second, never spun on.\n- Design doc: the true load bound, the sccache paragraph, the stale shipping line.\n- Tests: free slot after overflow, the overflow cap, the 256 cap, a holder skipped for a\n  younger chat, T=6 and T=2, a byte after the line, Relaying::chat_went, a grant and an\n  overflow on the same tick.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PD5Z70GERZVKVGH7GVTX1S\nPurlis-Persona: steward\n\n* buildslots: rename Counts to SlotCounts, one Counts per core (R-280)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PT9CZ6CT4W965ACCQE9SCS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T06:31:17Z",
+          "tree_id": "5ea1f7d26c0d4b803882e8e09206a3a5e1c49807",
+          "url": "https://github.com/purlis/purlis/commit/9aeed3ac8ad7b0ecbf16237a5c780a72f27e4570"
+        },
+        "date": 1797146084588,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.449423,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.440, 0.446, 0.449, 0.449, 0.457 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.401751,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.307, 16.370, 16.402, 16.463, 16.480 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.740614,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.134, 101.317, 101.741, 102.004, 102.297 ms"
           }
         ]
       }
