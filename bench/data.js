@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797121085463,
+  "lastUpdate": 1797138644341,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76734,6 +76734,48 @@ window.BENCHMARK_DATA = {
             "value": 101.14889249999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.976, 101.091, 101.149, 101.599, 101.690 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d0cd10aef847df36a97f6e95626d014cc396d934",
+          "message": "Quiet notices honour a wait a task declares (#9559) (#9569)\n\n* Quiet notices honour a wait a task declares (#9559)\n\nA task can say what it waits on and for how long: `purlis dispatch note\n--waiting \"ci run 12345\" --until 45m`, or dispatch_note's `waiting` and\n`until`. No quiet note is made of it before that time (at most six hours,\non the app's clock from when it takes the note); past it, the note says\nwhat the task said it was waiting on. A note that says nothing else says\nthe wait. A task that declares nothing is noted as before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P04RREERJHWN9M80V2H4N5\nPurlis-Persona: steward\n\n* Declared waits: tests for quoting, resuming, the 2h cap and the note's wait (red; #9559)\n\nThe declared text is quoted as data, never put in purlis's sentence; a wait is always said in\nthe note; a later note or a tool begun after the declaring one ends it; the cap is two hours;\na replacement, the expiry edge, activity during a wait, the MCP both-or-neither check and\nfolding with a wait. Stubs keep the old behaviour so these fail on their assertions.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P9WE64VF855PQE4GZ70VE0\nPurlis-Persona: steward\n\n* Declared waits: quote the task's words, always say the wait, end it on resuming, cap at 2h (#9559)\n\n- The declared text never goes in purlis's sentence: the chat that asked gets it on a quoted\n  line after it (dispatchtalk::quiet_said), and the tab's Notice gets it last, in quotation\n  marks its own text cannot close.\n- The note the dispatcher receives always carries the wait, after the note's own words.\n- A later note without --waiting, or any tool the task begins once the declaring one came\n  back, ends the wait. A late-relayed line from the declaring tool ends nothing; a turn\n  ending or background output does not end it.\n- The longest wait is two hours: a task re-declares.\n- Docs: handoff.md (the one-command note is held too; the end rule), the persona skill, and\n  the changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P9WE64VF855PQE4GZ70VE0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T04:21:11Z",
+          "tree_id": "1a341759ae95fb1f988d68dbb1f658b8787bdea7",
+          "url": "https://github.com/purlis/purlis/commit/d0cd10aef847df36a97f6e95626d014cc396d934"
+        },
+        "date": 1797138636161,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.34198950000000006,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.309, 0.329, 0.342, 0.345, 0.355 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.227055999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.197, 16.222, 16.227, 16.669, 16.798 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4314015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.902, 101.386, 101.431, 101.707, 102.208 ms"
           }
         ]
       }
