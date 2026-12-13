@@ -200,7 +200,14 @@ pub fn look(held: &Held, now: Instant) {
             let mut ledger = held.tasks().ledger();
             ledger
                 .talk
-                .quiet_word(asker, QuietWord { chat: task, said });
+                .quiet_word(
+                    asker,
+                    QuietWord {
+                        chat: task,
+                        said,
+                        waited_on: None,
+                    },
+                );
             ledger.landed(asker, purlis_core::dispatched::Landed::Quiet(task));
         }
         crate::dispatched::told_or_settled(held, asker);

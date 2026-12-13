@@ -179,6 +179,43 @@ fn a_full_queue_keeps_the_newest_note_and_folds_the_older_ones_into_it() {
     assert!(left[2].seq > left[1].seq);
 }
 
+/// #9559: a note that declares a wait is kept whole when a full queue folds its notes, since a
+/// later note does not say the wait again; a plain note older than it is folded as any is.
+#[test]
+fn a_note_that_declares_a_wait_is_never_folded_into_a_newer_one() {
+    let (_root, socket, token) = project(3, "tok-three");
+    let declared = Queued::Note {
+        text: Some("Waiting on ci run 12345, for up to 45 minutes.".to_owned()),
+        ack: None,
+        waiting: Some(crate::silence::Waiting {
+            on: "ci run 12345".to_owned(),
+            for_secs: 45 * 60,
+        }),
+    };
+    assert!(!foldable(&declared));
+    queue(&socket, 3, &token, note("before the wait"), 1).expect("queued");
+    queue(&socket, 3, &token, declared.clone(), 1).expect("queued");
+    for n in 2..MOST_QUEUED {
+        queue(&socket, 3, &token, note(&format!("note {n}")), 1).expect("queued");
+    }
+
+    queue(&socket, 3, &token, note("the newest"), 2).expect("folded, not refused");
+
+    let left = messages(waiting(&socket, 3));
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert_eq!(left[0].what, declared);
+    let Queued::Note {
+        text: Some(text),
+        waiting: None,
+        ..
+    } = &left[1].what
+    else {
+        panic!("{:?}", left[1].what);
+    };
+    assert!(text.starts_with("the newest"), "{text}");
+    assert!(text.contains(&folded_said(MOST_QUEUED - 1)), "{text}");
+}
+
 /// #8260: only a note folds older notes; a queue full of what is not a note still refuses one.
 #[test]
 fn a_full_queue_with_no_note_to_fold_still_refuses_a_note() {

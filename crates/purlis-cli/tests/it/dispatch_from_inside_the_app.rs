@@ -2221,12 +2221,53 @@ fn a_note_that_declares_a_wait_carries_it_and_says_it_where_it_says_nothing_else
 }
 
 #[test]
+fn a_note_with_words_of_its_own_still_tells_the_chat_that_asked_of_the_wait() {
+    // #9559: a wait is never silent. The note's own words, then the wait.
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| sent(Kind::Note, "steward 1"));
+
+    let out = purlis_as(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &[
+            "dispatch",
+            "note",
+            "--waiting",
+            "ci run 12345",
+            "--until",
+            "45m",
+            "PR open, CI started.",
+        ],
+        "",
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        the_task_asks(&asked)
+            .into_iter()
+            .map(|(_, ask)| ask.what)
+            .collect::<Vec<_>>(),
+        [What::Note {
+            text: "PR open, CI started.\n\nWaiting on ci run 12345, for up to 45 minutes."
+                .to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "ci run 12345".to_owned(),
+                for_secs: 45 * 60,
+            }),
+        }]
+    );
+}
+
+#[test]
 fn a_wait_purlis_would_not_hold_is_refused_before_the_app_is_asked() {
     let tmp = daily();
     let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| sent(Kind::Note, "steward 1"));
 
     for args in [
-        &["dispatch", "note", "--waiting", "ci run", "--until", "7h"][..],
+        &["dispatch", "note", "--waiting", "ci run", "--until", "3h"][..],
         &["dispatch", "note", "--waiting", "ci run", "--until", "soon"],
         &["dispatch", "note", "--waiting", " ", "--until", "45m"],
         &["dispatch", "note", "--waiting", "ci run", "half way"],
