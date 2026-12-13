@@ -27,8 +27,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use purlis_core::forge::Kind;
+use purlis_core::forge::backend::ForgeBackend;
 use purlis_core::forge::http::{ApiRoot, Http, TokenSource};
 use purlis_core::forge::oauth::Endpoints;
+use purlis_core::forge::pr::Repo;
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::registration::{Flow, Registration};
 use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
@@ -120,6 +122,13 @@ pub(crate) fn push_route(url: &str) -> Option<String> {
     stand_in()?.push_route(url)
 }
 
+/// The backend the window's command calls on `repo` take (the push's request, as
+/// `Caller::command`, which would otherwise ask the forge's CLI): the served forge's, while the
+/// run serves one ([`StandIn::served_backend`]).
+pub(crate) fn served_backend(repo: &Repo) -> Option<Box<dyn ForgeBackend>> {
+    stand_in()?.served_backend(repo)
+}
+
 /// **The run's stand-in forge**: the server its served-forge file names while it names one,
 /// else the recording.
 #[derive(Clone)]
@@ -148,6 +157,17 @@ impl StandIn {
         Some(format!("{}/{rest}", root.trim_end_matches('/')))
     }
 
+    /// **`repo`'s backend over the served forge**, while one is served: every caller's calls go to
+    /// it, with a stand-in token, which the served forge takes as it takes any (it is told to
+    /// expect none). `None` while none is served, so a call is never sent to the CLI by it.
+    pub(crate) fn served_backend(&self, repo: &Repo) -> Option<Box<dyn ForgeBackend>> {
+        self.served_root()?;
+        Some(
+            repo.forge
+                .backend_over(self.with_tokens(Arc::new(ServedToken))),
+        )
+    }
+
     /// The served forge's root, while its file names one.
     fn served_root(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.served.as_ref()?).ok()?;
@@ -162,6 +182,16 @@ impl StandIn {
 struct Served {
     /// The server's root, such as `http://127.0.0.1:53817`.
     root: String,
+}
+
+/// The token a command's call to the served forge carries: the served forge checks none, and the
+/// person's sign-in is the window's alone.
+struct ServedToken;
+
+impl TokenSource for ServedToken {
+    fn token(&self) -> Result<purlis_core::forgewire::SecretString, ForgeError> {
+        Ok("served-forge".to_owned().into())
+    }
 }
 
 struct Answering {
@@ -351,6 +381,26 @@ mod tests {
             stand_in_from(|name| (name == SERVED_FORGE).then(|| "x".to_owned())).is_none(),
             "a run with no recording has no stand-in at all"
         );
+    }
+
+    #[test]
+    fn a_commands_backend_is_the_served_forges_only_while_one_is_served() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let recorded = dir.path().join("forge.json");
+        let served = dir.path().join("served.json");
+        let stand_in = stand_in_from(|name| match name {
+            RECORDED_FORGE => Some(recorded.display().to_string()),
+            SERVED_FORGE => Some(served.display().to_string()),
+            _ => None,
+        })
+        .expect("named");
+        let repo = Repo {
+            forge: Forge::default_of(Kind::GitHub),
+            path: "acme/app".to_owned(),
+        };
+        assert!(stand_in.served_backend(&repo).is_none(), "none served yet");
+        std::fs::write(&served, r#"{"root":"http://127.0.0.1:9"}"#).expect("written");
+        assert!(stand_in.served_backend(&repo).is_some(), "served");
     }
 
     #[test]

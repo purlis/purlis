@@ -537,7 +537,14 @@ pub(crate) fn land_in(
 fn real<T>(config: Option<&Path>, then: impl FnOnce(&Reach) -> T) -> T {
     let device = purlis_core::machine::log_name(config, &purlis_core::dispatch::host());
     then(&Reach {
-        backend_of: &|repo: &Repo| repo.backend(),
+        backend_of: &|repo: &Repo| {
+            // A scenario run's served forge answers the push's request too (#9501).
+            #[cfg(feature = "e2e")]
+            if let Some(served) = crate::e2eforge::served_backend(repo) {
+                return served;
+            }
+            repo.backend()
+        },
         route: &|https: &str| {
             // A scenario run's served forge takes the push (#9501); every other build pushes
             // to the URL as printed.
