@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797200661379,
+  "lastUpdate": 1797202131417,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77196,6 +77196,48 @@ window.BENCHMARK_DATA = {
             "value": 100.88394149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.632, 100.635, 100.884, 101.616, 102.091 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "89dfbaae0d5ebd68b4f78d7e7406691f656076c1",
+          "message": "Bump the rust group (8 updates), with the unread-answers floods short-lined and ureq kept on ring (#9595)\n\n* Bump the rust group (8 updates), with the unread-answers floods short-lined and ureq kept on ring\n\nagent-client-protocol 5.7.0 no longer echoes an unparsable line in its -32700, so the garbage\nand trailing floods reach the unwritten bound by count, not by echoed size. ureq 3.6.0's\nrustls feature switches the provider to aws-lc-rs; core and browser-engine take\nrustls-no-provider and hand every agent ring explicitly (tlsroute::ureq_tls, install::tls).\n\nReplaces #9531.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RGGD3B4X549ZWHR8AC5DRT\nPurlis-Persona: steward\n\n* Review fixes: provider tests compare key-exchange groups; the chat CA keeps P-256\n\nrcgen 0.14.11+ makes KeyPair::generate() P-384; ca.rs now asks for PKCS_ECDSA_P256_SHA256 for the\nauthority and its leaves, pinned by the_authority_and_its_leaves_have_p256_keys. The ring-provider\ntests also compare kx_groups, which tell aws-lc (X25519MLKEM768) from ring.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T21:54:15Z",
+          "tree_id": "0d489d10f75313c5610c6a8e892d349857938ff7",
+          "url": "https://github.com/purlis/purlis/commit/89dfbaae0d5ebd68b4f78d7e7406691f656076c1"
+        },
+        "date": 1797202120453,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.513172,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.493, 0.508, 0.513, 0.514, 0.515 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.477891,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.153, 16.157, 16.478, 16.508, 16.550 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.461022,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.868, 101.455, 101.461, 101.920, 102.455 ms"
           }
         ]
       }
