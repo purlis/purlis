@@ -8115,9 +8115,9 @@ impl Chats {
         let mut told = lock(&self.told);
         let told = told.entry(session).or_default();
         let (working, roster) = working.roster_since(told);
-        // Red (#9581's review): told whether or not it was delivered.
-        let _ = delivered;
-        told.roster_delivered(roster);
+        if delivered() {
+            told.roster_delivered(roster);
+        }
         working
     }
 

@@ -572,14 +572,17 @@ impl Watch {
                 let minutes = still.as_secs() / 60;
                 // A declared wait past its time is said in its own words, as before (#9559).
                 Some(match running.filter(|_| heard.declared.is_none()) {
-                    // Red (#9581's review): noted once, and never looked at again.
                     Some(command) if !heard.running => {
                         heard.running = true;
-                        heard.noted = true;
                         heard.no_output = true;
                         return Some(Note::NoOutput { minutes }.command_still_running(command));
                     }
-                    _ => Note::NoOutput { minutes },
+                    Some(command) if still >= STILL_RUNNING_AT_MOST => Note::RunningLong {
+                        minutes,
+                        program: crate::doing::program(command),
+                    },
+                    Some(_) => return None,
+                    None => Note::NoOutput { minutes },
                 })
             }
             Some((since, program)) => {

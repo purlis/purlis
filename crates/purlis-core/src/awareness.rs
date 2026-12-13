@@ -414,19 +414,29 @@ impl Working {
     /// every task.
     #[must_use]
     pub fn roster_since(mut self, told: &Told) -> (Self, RosterTold) {
-        // Red (#9581's review): cut to the cap before it is compared.
         let before = &told.roster;
-        self.more_tasks = self.open_tasks.len().saturating_sub(MOST_ROWS);
-        self.open_tasks.truncate(MOST_ROWS);
-        let now: BTreeMap<(u32, String), RosterRow> =
-            self.open_tasks.iter().map(RosterRow::of).collect();
-        let (changed, unchanged): (Vec<OpenTask>, Vec<OpenTask>) =
+        let (mut changed, unchanged): (Vec<OpenTask>, Vec<OpenTask>) =
             std::mem::take(&mut self.open_tasks)
                 .into_iter()
                 .partition(|task| {
                     let (key, row) = RosterRow::of(task);
                     before.get(&key) != Some(&row)
                 });
+        let unlisted = changed.split_off(MOST_ROWS.min(changed.len()));
+        // What the chat is told now: every task as it is, but a change it is not listed,
+        // which stays as it was told, so a later turn lists it.
+        let mut now: BTreeMap<(u32, String), RosterRow> = changed
+            .iter()
+            .chain(&unchanged)
+            .map(RosterRow::of)
+            .collect();
+        for task in &unlisted {
+            let (key, _) = RosterRow::of(task);
+            if let Some(was) = before.get(&key) {
+                now.insert(key, was.clone());
+            }
+        }
+        self.more_tasks = unlisted.len();
         self.open_tasks = changed;
         self.unchanged_tasks = unchanged.len();
         (self, RosterTold(now))
@@ -966,17 +976,29 @@ fn roster_line(working: &Working) -> Option<String> {
         }
     };
     if working.open_tasks.is_empty() {
-        // Red (#9581's review): how many more is not said.
-        if unchanged == 0 {
+        let more = working.more_tasks;
+        if unchanged == 0 && more == 0 {
             return None;
         }
-        let (tasks, shows) = if unchanged == 1 {
+        if unchanged == 0 {
+            return Some(format!(
+                "⬢ Your open tasks: {more} changed since your last turn, not listed here; `{}` \
+                 shows them all.",
+                crate::chattools::DISPATCH_LIST,
+            ));
+        }
+        let (tasks, shows) = if unchanged == 1 && more == 0 {
             ("task", "shows it")
         } else {
             ("tasks", "shows them all")
         };
+        let and_more = if more == 0 {
+            String::new()
+        } else {
+            format!(", and {more} more not listed here")
+        };
         return Some(format!(
-            "⬢ Your {unchanged} open {tasks} {}; `{}` {shows}.",
+            "⬢ Your {unchanged} open {tasks} {}{and_more}; `{}` {shows}.",
             as_told(unchanged),
             crate::chattools::DISPATCH_LIST,
         ));
