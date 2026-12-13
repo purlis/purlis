@@ -3658,6 +3658,31 @@ mod tests {
         assert_eq!(release_floor_reason("purlis skill list", true), None);
     }
 
+    /// #9591: `secret exec` with no `--` and command after it runs nothing the floor reads. The
+    /// floor read it as a wrapper layer with no word taken, and panicked looking it up; it
+    /// answers now, on its own and behind other wrappers, and refuses nothing.
+    #[test]
+    fn a_secret_exec_with_no_command_is_read_without_a_panic() {
+        for cmd in [
+            "purlis secret exec",
+            "purlis secret exec -x",
+            "purlis secret exec --name X 2>&1 | head -5",
+            "charter secret exec",
+            "charter persona secret exec devops",
+            "purlis secret exec devops cat notes.txt",
+            "nice purlis secret exec",
+            "env A=1 purlis secret exec --name X",
+            "sudo -u x purlis secret exec",
+            "xargs purlis secret exec",
+            "timeout 5 purlis persona secret exec",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd}");
+            assert_eq!(release_floor_reason(cmd, false), None, "{cmd}");
+            assert_eq!(merge_reason(cmd), None, "{cmd}");
+            assert!(crate::mergehold::held(cmd).is_none(), "{cmd}");
+        }
+    }
+
     /// A heredoc body nothing runs is data (#6293), and what a shell does run is still read.
     #[test]
     fn an_unattended_run_may_write_a_heredoc_that_names_a_release() {

@@ -1007,7 +1007,9 @@ pub struct Invocation {
     pub reads: Vec<String>,
     /// Where each wrapper the shell runs on the way to [`Self::prog`] starts in [`Self::taken`],
     /// outermost first, at most [`MAX_LAYERS`]: [`Self::layer`] rebuilds its argv. Read by a
-    /// guard whose rule may name the wrapper itself (#1286).
+    /// guard whose rule may name the wrapper itself (#1286). The last may equal `taken.len()`:
+    /// `secret exec` with no `--` is a layer that takes no word (#9591), so read a layer's
+    /// program with [`Self::layer_program`], never by indexing `taken`.
     pub layers: Vec<usize>,
     /// Every token taken off the front on the way to the program, in order.
     pub taken: Vec<String>,

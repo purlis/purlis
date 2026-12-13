@@ -2108,11 +2108,10 @@ impl<'a> Handed<'a> {
                 startup.push(assigned.clone());
             }
         }
-        let layer = |l: &usize| super::base_lower(&inv.taken[*l]);
-        if let Some(at_xargs) = inv
-            .layers
-            .iter()
-            .position(|l| matches!(layer(l).as_str(), "xargs" | "parallel"))
+        // A layer may start where nothing was taken (`secret exec` with no `--`, #9591).
+        let layer = |k: usize| inv.layer_program(k).map(super::base_lower);
+        if let Some(at_xargs) = (0..inv.layers.len())
+            .position(|k| matches!(layer(k).as_deref(), Some("xargs" | "parallel")))
         {
             return xargs_script(&inv, at_xargs, &source_of);
         }
