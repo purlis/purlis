@@ -624,6 +624,14 @@ fn judged_in_its_directory(
             logged: gate.logged.into_inner(),
         };
     }
+    // Then a line that sets what may steer a git it runs, which the arms do not read (O6).
+    if let Some(why) = guardcaps::steering_refusal(call.command) {
+        let refused = caps_refuse(Verdict::new(Arm::Caps, guardcaps::STEER_REASON, None, why));
+        return Judged {
+            refused,
+            logged: gate.logged.into_inner(),
+        };
+    }
     // And a string an arm derives from the command and reads in turn is held to the same cap:
     // an arm that met one nested too deep to read whole decided nothing, so the call is refused
     // as too big to check, whatever the arms said (#1355). Where the caps let it through, an arm

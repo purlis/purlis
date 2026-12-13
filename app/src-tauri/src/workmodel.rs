@@ -315,7 +315,18 @@ pub(crate) fn model(
         })
         .collect();
     items.sort_by(|(_, _, a, _), (_, _, b, _)| drawn_before(a, b));
-    let all: Vec<&Cached> = items.iter().map(|(_, _, item, _)| *item).collect();
+    let all: Vec<(&Place, &Cached)> = items
+        .iter()
+        .map(|(place, _, item, _)| (*place, *item))
+        .collect();
+    let counts: board::Counts<'_> = repos
+        .iter()
+        .flat_map(|(place, held)| {
+            held.milestones()
+                .iter()
+                .map(move |m| ((place, m.title.as_str()), (m.open, m.closed)))
+        })
+        .collect();
     let (mut open_total, mut closed_total) = (0_u32, 0_u32);
     let mut rows = Vec::new();
     for (place, cached, item, forge) in items {
@@ -344,7 +355,11 @@ pub(crate) fn model(
             .filter(|(_, held)| never_read(held))
             .map(|(place, _)| place.as_str().to_owned())
             .collect(),
-        groups: board::groups(&all, &rows.iter().map(|row| row.key.as_str()).collect()),
+        groups: board::groups(
+            &all,
+            &counts,
+            &rows.iter().map(|row| row.key.as_str()).collect(),
+        ),
         rows,
     }
 }
@@ -545,7 +560,7 @@ pub(crate) fn answer(
                 .iter()
                 .map(|place| place.as_str().to_owned())
                 .collect(),
-            groups: board::groups(&[], &BTreeSet::new()),
+            groups: board::groups(&[], &board::Counts::new(), &BTreeSet::new()),
         });
     };
     let (repos, links) = read(root, cache, &places);

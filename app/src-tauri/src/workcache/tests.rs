@@ -8,7 +8,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::backend::{
-    About, Issues, ItemPage, LIST_PAGES, Priority, PushProtection, Since, Visibility,
+    About, Issues, ItemPage, LIST_PAGES, MILESTONE_PAGES, MilestoneProgress, Milestones, Priority,
+    PushProtection, Since, Visibility,
 };
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forge::poll::WatchKey;
@@ -16,7 +17,7 @@ use purlis_core::forge::pr::Polled;
 use purlis_core::forge::{Account, Caller, ForgeError, Kind};
 use purlis_core::work::State;
 use purlis_core::work::TrackerKey;
-use purlis_core::work::cache::{Cached, ItemCache, Place, Rights};
+use purlis_core::work::cache::{Cached, ItemCache, MilestoneCount, Place, Rights};
 
 use super::{Fill, Reads};
 use crate::mergewatch::Hears;
@@ -93,10 +94,13 @@ enum Asked {
 }
 
 /// **A fake backend**: each listing answers the next of `pages` (a refusal once they run out),
-/// and each repo read `rights`, or a refusal where there are none.
+/// each repo read `rights`, or a refusal where there are none, and each milestone read
+/// `milestones` (none at first), or a refusal where it is `None`, counted in `milestone_reads`.
 struct Fake {
     pages: Mutex<VecDeque<Result<ItemPage, ForgeError>>>,
     rights: Option<About>,
+    milestones: Mutex<Option<Milestones>>,
+    milestone_reads: Mutex<u32>,
     asked: Mutex<Vec<Asked>>,
     _turn: Turn,
 }
@@ -138,6 +142,11 @@ impl Fake {
         Arc::new(Fake {
             pages: Mutex::new(pages.into()),
             rights,
+            milestones: Mutex::new(Some(Milestones {
+                listed: Vec::new(),
+                cut: false,
+            })),
+            milestone_reads: Mutex::default(),
             asked: Mutex::default(),
             _turn: Turn::take(),
         })
@@ -181,6 +190,15 @@ impl Reads for Fake {
                 key.path
             )))
         })
+    }
+
+    fn milestones(&self, _key: &WatchKey, _caller: &Caller) -> Result<Milestones, ForgeError> {
+        *self.milestone_reads.lock().unwrap() += 1;
+        self.milestones
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| ForgeError::new("the fake reads no milestone".to_owned()))
     }
 }
 
@@ -233,8 +251,8 @@ fn a_repos_first_round_is_the_first_fill_and_each_later_one_reads_from_its_curso
 
     assert_eq!(
         fill.round(&api()),
-        1,
-        "a page of changes is the next round's read"
+        1 + milestone_pages(),
+        "a page of changes is the next round's read, and its milestones' counts"
     );
     let me = Some(api().account);
     assert_eq!(
@@ -264,7 +282,7 @@ fn a_repos_first_round_is_the_first_fill_and_each_later_one_reads_from_its_curso
         ]
     );
 
-    assert_eq!(fill.round(&api()), 1);
+    assert_eq!(fill.round(&api()), 1 + milestone_pages());
     assert_eq!(
         fake.asked(),
         [Asked::List {
@@ -679,4 +697,177 @@ fn the_fill_runs_after_the_merge_watchs_own_consumer_and_adds_its_reads() {
     assert_eq!(*heard.lock().unwrap(), ["acme/api"]);
     assert_eq!(also, 1 + u32::try_from(LIST_PAGES).unwrap());
     assert_eq!(held(&dir, &place()).cursor(), Some("c1"));
+}
+
+fn milestone_pages() -> u32 {
+    u32::try_from(MILESTONE_PAGES).unwrap()
+}
+
+fn progress(title: &str, open: u64, closed: u64) -> MilestoneProgress {
+    MilestoneProgress {
+        number: 1,
+        title: title.to_owned(),
+        description: String::new(),
+        due_on: None,
+        state: "open".to_owned(),
+        open_issues: Some(open),
+        closed_issues: Some(closed),
+        url: String::new(),
+        updated_at: String::new(),
+    }
+}
+
+/// #9510: **a repo's milestone counts are read from the forge** in its first round of a run and
+/// kept beside its items; a round whose page changed nothing reads them no more, and one whose
+/// page changed an item has the next round read them again, which it paces as a milestone
+/// read's pages.
+#[test]
+fn a_repos_milestone_counts_are_read_once_a_run_and_again_after_a_page_changes_an_item() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(Vec::new(), "c1", false, 0)),
+            Ok(page(
+                vec![issue(1, State::Closed, "2026-12-01T00:00:00Z")],
+                "c2",
+                false,
+                0,
+            )),
+            Ok(page(Vec::new(), "c3", false, 0)),
+            Ok(page(Vec::new(), "c4", false, 0)),
+        ],
+    );
+    *fake.milestones.lock().unwrap() = Some(Milestones {
+        listed: vec![progress("1.0", 4, 380)],
+        cut: false,
+    });
+    let (dir, fill) = fill_over(&fake);
+    let reads = || *fake.milestone_reads.lock().unwrap();
+
+    assert_eq!(
+        fill.round(&api()),
+        1,
+        "nothing changed: no milestone read due"
+    );
+    assert_eq!(reads(), 1, "the first round of a run reads them");
+    assert_eq!(
+        held(&dir, &place()).milestones(),
+        [MilestoneCount {
+            title: "1.0".to_owned(),
+            open: 4,
+            closed: 380,
+        }],
+        "kept beside the items"
+    );
+
+    *fake.milestones.lock().unwrap() = Some(Milestones {
+        listed: vec![progress("1.0", 3, 381)],
+        cut: false,
+    });
+    assert_eq!(
+        fill.round(&api()),
+        1 + milestone_pages(),
+        "a page that changed an item has the next round read the milestones"
+    );
+    assert_eq!(reads(), 1, "not in the round that changed it");
+    assert_eq!(fill.round(&api()), 1);
+    assert_eq!(reads(), 2, "the next round read them");
+    assert_eq!(held(&dir, &place()).milestones()[0].open, 3);
+    assert_eq!(fill.round(&api()), 1);
+    assert_eq!(reads(), 2, "and a quiet round no more");
+}
+
+/// #9553's review: **a fill that reads on (`more`) does not read the milestones between its
+/// pages**: only the round after the page that finishes it does, once, however many of its
+/// pages changed items.
+#[test]
+fn a_fill_that_reads_on_reads_the_milestones_again_only_once_it_is_done() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(
+                vec![issue(1, State::Open, "2026-12-01T00:00:00Z")],
+                "c1",
+                true,
+                0,
+            )),
+            Ok(page(
+                vec![issue(2, State::Open, "2026-12-02T00:00:00Z")],
+                "c2",
+                true,
+                0,
+            )),
+            Ok(page(Vec::new(), "c3", false, 0)),
+            Ok(page(Vec::new(), "c4", false, 0)),
+        ],
+    );
+    let (_dir, fill) = fill_over(&fake);
+    let reads = || *fake.milestone_reads.lock().unwrap();
+    let more = u32::try_from(LIST_PAGES).unwrap();
+
+    assert_eq!(
+        fill.round(&api()),
+        more,
+        "reads on, with no milestone read due"
+    );
+    assert_eq!(fill.round(&api()), more);
+    assert_eq!(reads(), 1, "only the run's first round read them");
+    assert_eq!(
+        fill.round(&api()),
+        1 + milestone_pages(),
+        "the page that finishes the fill has the next round read them"
+    );
+    assert_eq!(fill.round(&api()), 1);
+    assert_eq!(reads(), 2, "once");
+}
+
+/// #9553's review: **a GitLab repo's milestone read is paced for its every call**: its pages,
+/// and one count for each of the active milestones it counts.
+#[test]
+fn a_gitlab_repos_milestone_read_is_paced_for_its_counts_too() {
+    use purlis_core::forge::backend::{MILESTONE_COUNTS, milestone_calls};
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![Ok(page(
+            vec![issue(1, State::Open, "2026-12-01T00:00:00Z")],
+            "c1",
+            false,
+            0,
+        ))],
+    );
+    *fake.milestones.lock().unwrap() = None;
+    let (_dir, fill) = fill_over(&fake);
+    let gitlab = key(Kind::GitLab, "gitlab.com", "acme/api");
+    let calls = u32::try_from(milestone_calls(Kind::GitLab)).unwrap();
+    assert_eq!(
+        calls,
+        milestone_pages() + u32::try_from(MILESTONE_COUNTS).unwrap()
+    );
+    assert_eq!(fill.round(&gitlab), 1 + calls);
+}
+
+/// A milestone read that fails keeps the counts held, is told once, and is asked again at the
+/// next round, which counts its pages.
+#[test]
+fn a_failed_milestone_read_is_asked_again_at_the_next_round() {
+    let fake = Fake::new(
+        Some(about(true, true)),
+        vec![
+            Ok(page(Vec::new(), "c1", false, 0)),
+            Ok(page(Vec::new(), "c2", false, 0)),
+        ],
+    );
+    *fake.milestones.lock().unwrap() = None;
+    let (dir, fill) = fill_over(&fake);
+    let said = logged(|| {
+        assert_eq!(fill.round(&api()), 1 + milestone_pages());
+        assert_eq!(fill.round(&api()), 1 + milestone_pages());
+    });
+    assert_eq!(*fake.milestone_reads.lock().unwrap(), 2);
+    assert!(held(&dir, &place()).milestones().is_empty());
+    assert_eq!(
+        said.matches("its milestones' counts were not read").count(),
+        1,
+        "told once: {said}"
+    );
 }

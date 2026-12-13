@@ -652,7 +652,7 @@ fn a_projects_milestones_are_read_with_their_progress_active_ones_by_default() {
             json!([]),
             json!([closed])
         ),
-        statistics("M1", 0, 2),
+        // A closed milestone is not counted: no `issues_statistics` call is made for it.
     ]));
     let open = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
     assert!(!open.cut);
@@ -664,8 +664,8 @@ fn a_projects_milestones_are_read_with_their_progress_active_ones_by_default() {
             description: String::new(),
             due_on: Some("2026-12-01".into()),
             state: "open".into(),
-            open_issues: 3,
-            closed_issues: 9,
+            open_issues: Some(3),
+            closed_issues: Some(9),
             url: "https://gitlab.com/acme/api/-/milestones/4".into(),
             updated_at: "2026-11-10T09:00:00.000Z".into(),
         }]
@@ -680,13 +680,19 @@ fn a_projects_milestones_are_read_with_their_progress_active_ones_by_default() {
             first.open_issues,
             first.closed_issues
         ),
-        ("The first.", None, "closed", 0, 2)
+        ("The first.", None, "closed", None, None)
     );
     spent(&recorded);
 }
 
+/// #9553's review: past the first [`MILESTONE_COUNTS`] active milestones, none is counted, so a
+/// read makes at most [`milestone_calls`] calls.
+///
+/// [`MILESTONE_COUNTS`]: crate::forge::backend::MILESTONE_COUNTS
+/// [`milestone_calls`]: crate::forge::backend::milestone_calls
 #[test]
 fn a_projects_milestones_are_read_a_few_pages_at_most_and_say_when_more_were_left() {
+    use crate::forge::backend::{MILESTONE_COUNTS, milestone_calls};
     let mut exchanges = Vec::new();
     for page in 1..=3u64 {
         let listed: Vec<Value> = (0..100)
@@ -705,14 +711,22 @@ fn a_projects_milestones_are_read_a_few_pages_at_most_and_say_when_more_were_lef
             json!([]),
             Value::Array(listed),
         ));
-        for i in 0..100 {
-            exchanges.push(statistics(&format!("M{}", page * 100 + i), 1, 0));
-        }
     }
+    let counted = u64::try_from(MILESTONE_COUNTS).unwrap();
+    for i in 0..counted {
+        exchanges.push(statistics(&format!("M{}", 100 + i), 1, 0));
+    }
+    assert!(exchanges.len() <= milestone_calls(crate::forge::Kind::GitLab));
     let (gitlab, recorded) = over(Value::Array(exchanges));
     let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
     assert_eq!(read.listed.len(), 300);
     assert!(read.cut, "a full last page may have more after it");
+    let counts: Vec<_> = read.listed.iter().map(|m| m.open_issues).collect();
+    assert_eq!(counts[..MILESTONE_COUNTS], vec![Some(1); MILESTONE_COUNTS]);
+    assert!(
+        counts[MILESTONE_COUNTS..].iter().all(Option::is_none),
+        "past the first counted, none is"
+    );
     // No page past the third was asked for: the recording holds none, and every one was spent.
     spent(&recorded);
 }
@@ -738,8 +752,39 @@ fn a_milestones_counts_are_asked_by_its_title_written_as_one_value() {
     assert_eq!(read.listed[0].title, title);
     assert_eq!(
         (read.listed[0].open_issues, read.listed[0].closed_issues),
-        (4, 1)
+        (Some(4), Some(1))
     );
+    spent(&recorded);
+}
+
+/// #9553's review: **a milestone whose own count fails has none**, and the read goes on: the
+/// others keep theirs.
+#[test]
+fn a_milestone_whose_count_fails_has_none_and_the_rest_are_counted() {
+    let mut failed = statistics("M1", 0, 0);
+    failed["reply"] = json!({"code": 1, "out": "{\"message\":\"500 Internal Server Error\"}",
+                                 "err": "glab: 500 Internal Server Error (HTTP 500)",
+                                 "status": 500});
+    let (gitlab, recorded) = over(json!([
+        rest(
+            None,
+            "projects/acme%2Fapi/milestones?state=active&per_page=100&page=1",
+            json!([]),
+            json!([
+                milestone(1, "M1", "active", None),
+                milestone(2, "M2", "active", None)
+            ])
+        ),
+        failed,
+        statistics("M2", 2, 5),
+    ]));
+    let read = gitlab.milestone_progress(&me(), "acme/api", false).unwrap();
+    let counts: Vec<_> = read
+        .listed
+        .iter()
+        .map(|m| (m.title.as_str(), m.open_issues, m.closed_issues))
+        .collect();
+    assert_eq!(counts, [("M1", None, None), ("M2", Some(2), Some(5))]);
     spent(&recorded);
 }
 

@@ -2251,3 +2251,34 @@ fn an_ask_the_host_holds_no_pulse_for_is_replied_only_its_answer() {
 /// A runner's host carries what its chats queued to the window itself (#4804).
 #[cfg(unix)]
 mod carrying;
+
+/// A chat that ends has its build slots ended through its relay, in the host's one pool
+/// (#9561).
+#[cfg(unix)]
+#[test]
+fn a_chat_that_ends_ends_its_build_slots_in_the_hosts_pool() {
+    use std::io::Read as _;
+    let slots = crate::buildslots::Slots::new(crate::buildslots::Shape { slots: 1, width: 4 });
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    relaying.slotting_builds_in(slots.clone());
+    let (asker, host) = std::os::unix::net::UnixStream::pair().expect("a pair");
+    asker
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("a deadline");
+    (relaying.slotting())(
+        crate::buildslots::Ask {
+            chat: 4,
+            build_slot: "cargo build".into(),
+        },
+        host,
+    );
+    let mut asker = std::io::BufReader::new(asker);
+    let mut granted = String::new();
+    asker.read_line(&mut granted).expect("its grant");
+    assert_eq!(granted, "{\"granted\":4}\n");
+    assert_eq!(slots.counts().held, 1);
+    relaying.chat_went(4);
+    assert_eq!(slots.counts().held, 0);
+    let mut rest = Vec::new();
+    assert_eq!(asker.read_to_end(&mut rest).expect("an end"), 0);
+}

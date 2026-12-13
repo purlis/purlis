@@ -61,8 +61,9 @@ export function workChat(session: number, over: Partial<WorkChat> = {}): WorkCha
 
 /**
  * **A stand-in model's groups** (W7), as `board.rs` would answer them for `model`'s rows: the
- * board's Open and Closed (counted by the model's totals), and a group per milestone, the soonest
- * due first, then no milestone. A stand-in for stories and tests only: the window draws the
+ * board's Open and Closed (counted by the model's totals), and a group per milestone, those with
+ * open items first, each the soonest due first, then no milestone; a milestone counts its rows and
+ * names their repos. A stand-in for stories and tests only: the window draws the
  * core's groups and never works them out itself.
  */
 export function withGroups(model: Omit<WorkModel, "groups">): WorkModel {
@@ -73,6 +74,8 @@ export function withGroups(model: Omit<WorkModel, "groups">): WorkModel {
       due,
       closed: rows.filter((row) => row.state === "closed").length,
       total,
+      held: total,
+      repos: [] as string[],
       rows: rows.map((row) => row.key),
     }) satisfies WorkGroup;
   const open = model.rows.filter((row) => row.state === "open");
@@ -84,8 +87,10 @@ export function withGroups(model: Omit<WorkModel, "groups">): WorkModel {
     group.rows.push(row);
     milestones.set(title, group);
   }
-  const rank = ([title, { due }]: [string, { due: string | null }]) =>
-    [title === "" ? 2 : due === null ? 1 : 0, due ?? "", title].join("\u0000");
+  const rank = ([title, { due, rows }]: [string, { due: string | null; rows: WorkRow[] }]) => {
+    const finished = rows.every((row) => row.state === "closed") ? 2 : 0;
+    return [title === "" ? 4 : finished + (due === null ? 1 : 0), due ?? "", title].join("\u0000");
+  };
   return {
     ...model,
     groups: {
@@ -98,7 +103,10 @@ export function withGroups(model: Omit<WorkModel, "groups">): WorkModel {
         .map(([title, { due, rows }]) =>
           title === ""
             ? of("none", "No milestone", null, rows, rows.length)
-            : of("milestone:" + title, title, due, rows, rows.length),
+            : {
+                ...of("milestone:" + title, title, due, rows, rows.length),
+                repos: [...new Set(rows.map((row) => row.repo))].sort(),
+              },
         ),
     },
   };
@@ -175,7 +183,8 @@ export const NO_WORK: WorkModel = withGroups({
 
 /**
  * **A workspace whose items are in milestones** (W7): `1.0`, due first, two of its three items
- * closed; `1.1` with no due day, one open; and two items in no milestone.
+ * closed, one of them in the GitLab project, so the title spans both repos (#9510); `1.1` with no
+ * due day, one open; and two items in no milestone.
  */
 export const MILESTONE_WORK: WorkModel = withGroups({
   rows: [
@@ -193,6 +202,10 @@ export const MILESTONE_WORK: WorkModel = withGroups({
       updated_at: "2026-12-02T10:00:00Z",
     }),
     workRow(35, {
+      key: `${APP}#35`,
+      repo: APP,
+      forge: "gitlab",
+      url: "https://gitlab.example.com/team/app/-/issues/35",
       title: "Count every item",
       state: "closed",
       milestone: { title: "1.0", due: "2026-12-31" },
@@ -220,10 +233,19 @@ export const PAST_CAP_MILESTONE_WORK: WorkModel = {
   groups: {
     ...MILESTONE_WORK.groups,
     milestone: [
-      // The model's order: those due first, then by title (0.9 before 1.1), no milestone last.
-      ...MILESTONE_WORK.groups.milestone.filter((group) => group.due !== null),
-      { key: "milestone:0.9", title: "0.9", due: null, closed: 12, total: 12, rows: [] },
-      ...MILESTONE_WORK.groups.milestone.filter((group) => group.due === null),
+      // The model's order: those with open items first, then the finished 0.9, no milestone last.
+      ...MILESTONE_WORK.groups.milestone.filter((group) => group.key !== "none"),
+      {
+        key: "milestone:0.9",
+        title: "0.9",
+        due: null,
+        closed: 12,
+        total: 12,
+        held: 12,
+        repos: ["github:github.com/acme/api"],
+        rows: [],
+      },
+      ...MILESTONE_WORK.groups.milestone.filter((group) => group.key === "none"),
     ],
   },
 };
