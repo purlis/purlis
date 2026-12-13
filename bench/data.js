@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797198301348,
+  "lastUpdate": 1797198698922,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77070,6 +77070,48 @@ window.BENCHMARK_DATA = {
             "value": 102.150048,
             "unit": "ms",
             "extra": "median of 5 runs: 101.484, 101.885, 102.150, 102.415, 102.760 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a747e17a0668f1f28822307fbe5eebaf0b0d7a6e",
+          "message": "Bump the playwright group in /app with 4 updates (#9233)\n\nBumps the playwright group in /app with 4 updates: [@vitest/browser](https://github.com/vitest-dev/vitest/tree/HEAD/packages/browser), [@vitest/browser-playwright](https://github.com/vitest-dev/vitest/tree/HEAD/packages/browser-playwright), [playwright](https://github.com/microsoft/playwright) and [vitest](https://github.com/vitest-dev/vitest/tree/HEAD/packages/vitest).\n\n\nUpdates `@vitest/browser` from 5.1.1 to 5.1.2\n- [Release notes](https://github.com/vitest-dev/vitest/releases)\n- [Changelog](https://github.com/vitest-dev/vitest/blob/main/docs/releases.md)\n- [Commits](https://github.com/vitest-dev/vitest/commits/v5.1.2/packages/browser)\n\nUpdates `@vitest/browser-playwright` from 5.1.1 to 5.1.2\n- [Release notes](https://github.com/vitest-dev/vitest/releases)\n- [Changelog](https://github.com/vitest-dev/vitest/blob/main/docs/releases.md)\n- [Commits](https://github.com/vitest-dev/vitest/commits/v5.1.2/packages/browser-playwright)\n\nUpdates `playwright` from 1.65.1 to 1.65.2\n- [Release notes](https://github.com/microsoft/playwright/releases)\n- [Commits](https://github.com/microsoft/playwright/compare/v1.65.1...v1.65.2)\n\nUpdates `vitest` from 5.1.1 to 5.1.2\n- [Release notes](https://github.com/vitest-dev/vitest/releases)\n- [Changelog](https://github.com/vitest-dev/vitest/blob/main/docs/releases.md)\n- [Commits](https://github.com/vitest-dev/vitest/commits/v5.1.2/packages/vitest)\nBump playwright\n\nBumps the playwright group in /app/.storybook/playwright-image with 1 update: playwright.\n\n\nUpdates `playwright` from v1.65.1-noble to v1.65.2-noble\n\n---\nupdated-dependencies:\n- dependency-name: \"@vitest/browser\"\n  dependency-version: 5.1.2\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n- dependency-name: \"@vitest/browser-playwright\"\n  dependency-version: 5.1.2\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n- dependency-name: playwright\n  dependency-version: 1.65.2\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n- dependency-name: vitest\n  dependency-version: 5.1.2\n  dependency-type: direct:development\n  update-type: version-update:semver-patch\n  dependency-group: playwright\n- dependency-name: playwright\n  dependency-version: v1.65.2-noble\n  dependency-type: direct:production\n  dependency-group: playwright\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-13T20:45:59Z",
+          "tree_id": "63a1adfe86341b08be48f229d120834f8ff2a1b6",
+          "url": "https://github.com/purlis/purlis/commit/a747e17a0668f1f28822307fbe5eebaf0b0d7a6e"
+        },
+        "date": 1797198678774,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37744350000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.367, 0.368, 0.377, 0.382, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.293885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.215, 16.281, 16.294, 16.372, 16.441 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3322285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.974, 101.165, 101.332, 101.565, 101.862 ms"
           }
         ]
       }
