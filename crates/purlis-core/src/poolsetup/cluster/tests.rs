@@ -393,6 +393,7 @@ fn a_cluster_pool(owned: bool, mints: bool, sign_ins: SignIns) -> PoolFacts {
         runner: Runner::Running,
         sign_ins,
         others: None,
+        paired: true,
         cluster: Some(KeptHere {
             context: "kind-team".into(),
             pool: "team".into(),

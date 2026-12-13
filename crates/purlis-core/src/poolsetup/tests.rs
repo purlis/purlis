@@ -24,6 +24,7 @@ fn on_a_pool(runner: Runner, sign_ins: SignIns) -> Facts {
             sign_ins,
             others: None,
             cluster: None,
+            paired: true,
         }),
         ..facts(Engine::Ready)
     }
@@ -1136,6 +1137,20 @@ fn a_forge_sign_in_says_a_chat_on_a_pool_uses_it_and_try_it_checks_it() {
         "In a chat on a pool, gh and git push use your sign-in. Try it checks both on the pool's \
          runner."
     );
+}
+
+/// #8288: where this desktop is not paired with the pool's runner, its chats keep the runner's
+/// token connection, so the signed-in line still passes and says nothing of the pool's chats:
+/// Try it's forge lines say the runner uses its own token connection.
+#[test]
+fn a_forge_sign_in_says_nothing_of_a_pools_chats_where_its_runner_is_not_paired() {
+    let mut set = on_a_pool(Runner::Running, signed_in());
+    set.identity = signed_in_to_github();
+    set.pool.as_mut().expect("a pool").paired = false;
+    let setup = of(Kind::Docker, &set, &tried_on("dev-box"));
+    let identity = &setup.step(StepId::Try).expect("Try it").checks[2];
+    assert_eq!(identity.verdict, Verdict::Ok);
+    assert_eq!(identity.more, None, "{identity:?}");
 }
 
 #[test]

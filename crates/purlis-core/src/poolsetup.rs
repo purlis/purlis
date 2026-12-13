@@ -521,6 +521,10 @@ pub struct PoolFacts {
     pub others: Option<String>,
     /// Where the pool is a cluster's, what this machine keeps of it (#4494).
     pub cluster: Option<cluster::KeptHere>,
+    /// **Whether this desktop is paired with the pool's runner** (#8288,
+    /// [`runners::pool_runner_paired`]): only then does a chat on it use the person's forge
+    /// sign-in. Otherwise it keeps the runner's token connection.
+    pub paired: bool,
 }
 
 /// Everything read, before it means anything.
@@ -1284,7 +1288,14 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
         pool.as_deref(),
         steps.iter().position(|step| step.id == StepId::Try),
     ) {
-        let checks = try_checks(&steps, name, choices.tried.contains_key(name), facts.repos);
+        let paired = facts.pool.as_ref().is_some_and(|pool| pool.paired);
+        let checks = try_checks(
+            &steps,
+            name,
+            choices.tried.contains_key(name),
+            facts.repos,
+            paired,
+        );
         steps[at].checks = checks;
     }
     if let Some(check) = steps.iter_mut().find(|step| step.id == StepId::Check)
@@ -1337,7 +1348,7 @@ fn place_chosen(choices: &Choices) -> String {
 /// **What Try it checks on pool `pool`, by what the steps before it say** (#4483, Q32, C on
 /// #4469): a step that was skipped is a check that wasn't made, said as such, so the end reads
 /// "works, except for this" and never as done.
-fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check> {
+fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool, paired: bool) -> Vec<Check> {
     let state = |id| steps.iter().find(|step| step.id == id);
     let check = |about, verdict, title: String, more: Option<&str>| Check {
         about,
@@ -1409,7 +1420,8 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
                 "You're signed in to your forge: {}",
                 step.line.as_deref().unwrap_or("signed in")
             ),
-            Some(POOL_CHATS_USE_YOUR_SIGN_IN),
+            // Only where a chat on the pool uses it: Try it's forge lines say the rest.
+            paired.then_some(POOL_CHATS_USE_YOUR_SIGN_IN),
         ),
         _ => check(
             CheckOf::Identity,
@@ -1831,6 +1843,7 @@ fn pool_facts(
         sign_ins,
         others,
         cluster: None,
+        paired: runners::pool_runner_paired(here.config, name),
     })
 }
 

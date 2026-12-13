@@ -2662,3 +2662,40 @@ fn a_row_whose_home_volume_is_not_a_docker_volume_name_is_unreadable() {
         assert!(read(config.path()).is_err(), "{bad}");
     }
 }
+
+/// #8288: a chat on a pool uses the person's forge sign-in only where this desktop is paired
+/// with the pool's runner: a pool with no runner kept, and a runner that answered this desktop
+/// is out of its peers, keep its token connection.
+#[test]
+fn a_pools_runner_is_paired_only_while_this_desktop_is_one_of_its_peers() {
+    let config = tempfile::tempdir().unwrap();
+    assert!(!pool_runner_paired(config.path(), "first"), "no pool");
+    record_pool(config.path(), &pool("first", Set::default())).unwrap();
+    assert!(!pool_runner_paired(config.path(), "first"), "no runner");
+    let locked = lock(config.path());
+    let kept = keep_for_its_pool(
+        config.path(),
+        "first",
+        &made(),
+        &answered("01JB0RUNNER0000000000000000"),
+        &OURS,
+        &locked,
+    )
+    .unwrap();
+    assert!(
+        pool_runner_paired(config.path(), "first"),
+        "kept and paired"
+    );
+    note_locked(
+        config.path(),
+        kept.name(),
+        |kept| kept.unpaired = true,
+        &locked,
+    )
+    .unwrap();
+    drop(locked);
+    assert!(
+        !pool_runner_paired(config.path(), "first"),
+        "out of its peers"
+    );
+}
