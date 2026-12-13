@@ -203,7 +203,7 @@ pub enum DispatchCommand {
         /// What this task waits on, on one line, such as `ci run 12345`.
         #[arg(long, requires = "until")]
         waiting: Option<String>,
-        /// For how long, as a whole number of s, m or h, such as `45m` (at most 6h).
+        /// For how long, as a whole number of s, m or h, such as `45m` (at most 2h).
         #[arg(long, requires = "waiting")]
         until: Option<String>,
         /// Where the task has got to, in a few lines.
@@ -1304,18 +1304,21 @@ pub fn waiting_given(
 /// `purlis dispatch note "<text>"`: a progress note to the chat that dispatched this one; with
 /// `ack`, the acknowledgement of that instruction of its (#3904), the text then optional; with
 /// `waiting`, what this task waits on and for how long (#9559), the text then optional too: the
-/// note says the wait.
+/// note always says the wait, after its own words where it has some.
 pub fn note(
     via: Via,
     text: Option<&str>,
     ack: Option<u32>,
     waiting: Option<purlis_core::silence::Waiting>,
 ) -> Result<String, CliError> {
-    // With an acknowledgement, a note left out or empty sends nothing more. With a declared
-    // wait, a note left out says the wait.
+    // With an acknowledgement, a note left out or empty sends nothing more. A declared wait is
+    // always said, after the note's own words where it has some: a wait is never silent.
     let text = match (text, &waiting) {
-        (Some(text), _) if !text.trim().is_empty() => message(text)?,
+        (Some(text), Some(waiting)) if !text.trim().is_empty() => {
+            message(&format!("{}\n\n{}", text.trim_end(), said_waiting(waiting)))?
+        }
         (_, Some(waiting)) => message(&said_waiting(waiting))?,
+        (Some(text), None) if !text.trim().is_empty() => message(text)?,
         (Some(text), None) if ack.is_none() => message(text)?,
         _ if ack.is_some() => String::new(),
         _ => message("")?,

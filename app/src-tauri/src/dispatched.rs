@@ -966,7 +966,8 @@ const NO_LIVE_TASKS: &str = "this chat has no task still working to tell: `purli
 /// that chat's where it names one (#3904). With an acknowledgement, the note may be empty: the
 /// acknowledgement is recorded, and nothing more is sent. With `waiting`, the task declares
 /// what it waits on and for how long (#9559): once the note is taken, no quiet note is made of
-/// it before then ([`crate::silence::declared`]).
+/// it before then ([`crate::silence::declared`]). Without, a wait it declared before is over
+/// ([`crate::silence::wait_ended`]).
 fn note(
     held: &Held,
     sender: u32,
@@ -979,8 +980,9 @@ fn note(
         .map(purlis_core::silence::Waiting::sound)
         .transpose()?;
     let answer = noted_or_acknowledged(held, sender, said, ack)?;
-    if let Some(waiting) = waiting {
-        crate::silence::declared(held, sender, &waiting);
+    match waiting {
+        Some(waiting) => crate::silence::declared(held, sender, &waiting),
+        None => crate::silence::wait_ended(held, sender),
     }
     Ok(answer)
 }

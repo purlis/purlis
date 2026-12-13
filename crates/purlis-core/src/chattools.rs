@@ -1347,7 +1347,7 @@ pub static TOOLS: [Tool; 33] = [
                     "until": {
                         "type": "string",
                         "description": "For how long, as a whole number of s, m or h, such \
-                                        as `45m` (at most 6h). Given with `waiting`.",
+                                        as `45m` (at most 2h). Given with `waiting`.",
                     },
                 },
                 "additionalProperties": false,

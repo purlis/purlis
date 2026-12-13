@@ -16,7 +16,9 @@
 //!   [`purlis_core::silence::NO_OUTPUT_AFTER`]: what those commands write counts as activity, by
 //!   their output files' times of change, never what the files hold.
 //! - **A declared wait** ([`declared`], #9559): a task that said what it waits on and for how
-//!   long, in a progress note, is noted of nothing before then, and after, in its own words.
+//!   long, in a progress note, is noted of nothing before then, and after, in its own words
+//!   quoted as data. A later note that declares no wait ([`wait_ended`]), or a tool it begins
+//!   once the declaring one came back ([`doing`]), ends the wait.
 //! - **A note goes two ways**: to the chat that asked, in purlis's own words, handed to its next
 //!   turn and typed a line where it may be (`dispatchtalk::Talk::quiet_word`); and to the task's
 //!   tab, a Notice in plain words of its own the person can put away ([`EVENT`], [`task_quiet`]).
@@ -125,8 +127,23 @@ pub fn declared(held: &Held, chat: u32, waiting: &purlis_core::silence::Waiting)
     }
 }
 
+/// **Task `chat` sent a progress note that declares no wait** (#9559): a wait it declared
+/// before is over. It was heard from, so its Notice, where it had one, comes down.
+pub fn wait_ended(held: &Held, chat: u32) {
+    if !is_a_task(held, chat) {
+        return;
+    }
+    let quiet = held.tasks().quiet();
+    quiet.watch().wait_ended(chat, Instant::now());
+    let had = quiet.notes().remove(&chat).is_some();
+    if had {
+        held.tell_task_quiet(chat, None);
+    }
+}
+
 /// A tool line of task `chat`'s own said `said`: a shell command beginning or coming back is
-/// kept as one, anything else is activity.
+/// kept as one, anything else is activity. A tool beginning ends a wait the task declared, once
+/// the tool that declared it came back (#9559).
 pub fn doing(held: &Held, chat: u32, said: &purlis_core::doing::Said) {
     use purlis_core::doing::{Kind, Said};
     if !is_a_task(held, chat) {
@@ -144,7 +161,8 @@ pub fn doing(held: &Held, chat: u32, said: &purlis_core::doing::Said) {
             Said::Ended {
                 kind: Some(Kind::Command),
             } => watch.command_ended(chat, now),
-            _ => watch.heard(chat, now),
+            Said::Began { .. } => watch.resumed(chat, now),
+            Said::Ended { .. } => watch.tool_ended(chat, now),
         }
     }
     let had = held.tasks().quiet().notes().remove(&chat).is_some();
@@ -192,22 +210,21 @@ pub fn look(held: &Held, now: Instant) {
             continue;
         };
         let said = note.said(&name, task);
+        let waited_on = note.waited_on().map(str::to_owned);
         tracing::info!("purlis: {said}");
         let shown = note.in_window(&name, task);
         held.tasks().quiet().notes().insert(task, shown.clone());
         held.tell_task_quiet(task, Some(shown));
         {
             let mut ledger = held.tasks().ledger();
-            ledger
-                .talk
-                .quiet_word(
-                    asker,
-                    QuietWord {
-                        chat: task,
-                        said,
-                        waited_on: None,
-                    },
-                );
+            ledger.talk.quiet_word(
+                asker,
+                QuietWord {
+                    chat: task,
+                    said,
+                    waited_on,
+                },
+            );
             ledger.landed(asker, purlis_core::dispatched::Landed::Quiet(task));
         }
         crate::dispatched::told_or_settled(held, asker);

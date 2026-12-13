@@ -518,11 +518,7 @@ fn a_tool_a_task_begins_after_its_wait_ends_the_wait_9559() {
     );
     assert!(matches!(declared, Answer::Task(_)), "{declared:?}");
     // The declaring tool comes back: the wait holds.
-    crate::silence::doing(
-        &held,
-        task,
-        &purlis_core::doing::Said::Ended { kind: None },
-    );
+    crate::silence::doing(&held, task, &purlis_core::doing::Said::Ended { kind: None });
     crate::silence::look(&held, Instant::now() + Duration::from_secs(20 * 60));
     assert_eq!(held.tasks().quiet().note_of(task), None);
     // It reads a file, and goes quiet in its running turn: the wait is over.

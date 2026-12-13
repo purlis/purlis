@@ -48,16 +48,18 @@ use std::time::{Duration, Instant};
 /// time of; a chat left waiting for good costs an hour or more of nobody's attention.
 pub const NO_OUTPUT_AFTER: Duration = Duration::from_secs(20 * 60);
 
-/// **The longest wait a task may declare** (#9559): six hours. Longer than any CI run or build
-/// a task waits on, and short enough that a task cannot keep itself out of every note for good.
-pub const MOST_DECLARED_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+/// **The longest wait a task may declare** (#9559): two hours. Longer than most CI runs or
+/// builds a task waits on, and short enough that a task cannot keep itself out of every note for
+/// long: a task that waits longer declares again.
+pub const MOST_DECLARED_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The most bytes of what a task says it waits on (#9559).
 pub const MOST_WAITING_BYTES: usize = 200;
 
 /// **What a task said it waits on, and for how long** (#9559): `purlis dispatch note --waiting
-/// "<what>" --until <time>`. Until then no quiet note is made of it; past it, the note says what
-/// it said it was waiting on. A length of time, never a time of day: the app stamps it on its
+/// "<what>" --until <time>`. Until then no quiet note is made of it, unless it resumes without
+/// declaring again ([`Watch::resumed`], [`Watch::wait_ended`]); past it, the note says what it
+/// said it was waiting on, quoted as its own words. A length of time, never a time of day: the app stamps it on its
 /// own clock as it takes the note ([`Watch::declared`]), as it stamps a turn's own work
 /// (`crate::ownwork`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -160,14 +162,21 @@ pub enum Note {
         program: Option<String>,
     },
     /// **It said it was waiting on `on`, and the time it gave has passed** (#9559), with
-    /// nothing heard from it for `minutes`: what the note would have said otherwise, in the
-    /// task's own words.
+    /// nothing heard from it for `minutes`: what the note would have said otherwise. `on` is the
+    /// task's own words, never put in purlis's sentence: [`Note::waited_on`] hands them over to
+    /// be quoted as data.
     WaitedPast { on: String, minutes: u64 },
 }
 
 impl Note {
+    /// **What the task said it was waiting on**, in its own words, where the note is about a
+    /// declared wait (#9559): never part of [`Note::said`], so the chat that asked is handed it
+    /// quoted as data (`crate::dispatchtalk::quiet_said`).
     pub fn waited_on(&self) -> Option<&str> {
-        None
+        match self {
+            Self::WaitedPast { on, .. } => Some(on),
+            _ => None,
+        }
     }
 
     /// The note in purlis's words, about task `name` (chat `chat`).
@@ -197,9 +206,9 @@ impl Note {
                 "task '{name}' (chat {chat}) is running one command for {}",
                 minutes_said(*minutes)
             ),
-            Self::WaitedPast { on, minutes } => format!(
-                "task '{name}' (chat {chat}) said it was waiting on {on}, and the time it gave \
-                 has passed: nothing heard from it for {}. dispatch_tell wakes it",
+            Self::WaitedPast { minutes, .. } => format!(
+                "task '{name}' (chat {chat}) said it was waiting on something, and the time it \
+                 gave has passed: nothing heard from it for {}. dispatch_tell wakes it",
                 minutes_said(*minutes)
             ),
         }
@@ -215,10 +224,13 @@ impl Note {
                  command may have ended without waking it. Send it a message to wake it.",
                 minutes_said(*minutes)
             ),
+            // Its words last, in quotation marks none of its own can close.
             Self::WaitedPast { on, minutes } => format!(
-                "This task said it was waiting on {on}, and the time it gave has passed. Nothing \
-                 has been heard from it for {}. Send it a message to wake it.",
-                minutes_said(*minutes)
+                "This task said it was waiting on something, and the time it gave has passed. \
+                 Nothing has been heard from it for {}. Send it a message to wake it. What it \
+                 said it was waiting on, in its own words: \u{201c}{}\u{201d}",
+                minutes_said(*minutes),
+                on.replace(['\u{201c}', '\u{201d}', '"'], "'")
             ),
             _ => format!(
                 "purlis notes that {}. It is still running, and nothing is ended for it by \
@@ -256,7 +268,20 @@ struct Heard {
     /// This quiet stretch was noted as having no output (#8623).
     no_output: bool,
     /// What it said it waits on, and until when (#9559): no note is made before then.
-    declared: Option<(String, Instant)>,
+    declared: Option<Declared>,
+}
+
+/// A wait a task declared (#9559).
+#[derive(Debug, Clone)]
+struct Declared {
+    /// What it said it waits on.
+    on: String,
+    /// Until when no note is made.
+    until: Instant,
+    /// **A tool of its has come back, or its turn ended, since it declared**: the tool that
+    /// declared it is done, so a tool beginning now is the task resuming. Before, a tool line
+    /// beginning may be the declaring tool's own, relayed late.
+    came_back: bool,
 }
 
 /// What purlis has heard of each task of one project, in memory.
@@ -276,22 +301,10 @@ impl Watch {
         if heard
             .declared
             .as_ref()
-            .is_some_and(|(_, until)| *until <= now)
+            .is_some_and(|declared| declared.until <= now)
         {
             heard.declared = None;
         }
-    }
-
-    pub fn resumed(&mut self, task: u32, now: Instant) {
-        self.heard(task, now);
-    }
-
-    pub fn tool_ended(&mut self, task: u32, now: Instant) {
-        self.heard(task, now);
-    }
-
-    pub fn wait_ended(&mut self, task: u32, now: Instant) {
-        self.heard(task, now);
     }
 
     /// **Task `task` said at `now` that it is `waiting`** (#9559): no note is made of it until
@@ -300,7 +313,49 @@ impl Watch {
     pub fn declared(&mut self, task: u32, waiting: &Waiting, now: Instant) {
         self.heard(task, now);
         if let Some(heard) = self.tasks.get_mut(&task) {
-            heard.declared = Some((waiting.on.clone(), now + waiting.span()));
+            heard.declared = Some(Declared {
+                on: waiting.on.clone(),
+                until: now + waiting.span(),
+                came_back: false,
+            });
+        }
+    }
+
+    /// **Task `task` sent a progress note at `now` that declares no wait** (#9559): any wait it
+    /// declared before is over, so a task that resumes and then hangs is noted again.
+    pub fn wait_ended(&mut self, task: u32, now: Instant) {
+        self.heard(task, now);
+        if let Some(heard) = self.tasks.get_mut(&task) {
+            heard.declared = None;
+        }
+    }
+
+    /// **A tool of task `task`'s that is not a shell command began at `now`**: activity, and,
+    /// once the tool that declared its wait has come back, the end of that wait (#9559): it
+    /// resumed without declaring again.
+    pub fn resumed(&mut self, task: u32, now: Instant) {
+        self.heard(task, now);
+        if let Some(heard) = self.tasks.get_mut(&task)
+            && heard.declared.as_ref().is_some_and(|d| d.came_back)
+        {
+            heard.declared = None;
+        }
+    }
+
+    /// **A tool of task `task`'s that is not a shell command came back at `now`**: activity, and
+    /// a wait it declared now ends at the next tool it begins ([`Watch::resumed`]).
+    pub fn tool_ended(&mut self, task: u32, now: Instant) {
+        self.heard(task, now);
+        self.came_back(task);
+    }
+
+    fn came_back(&mut self, task: u32) {
+        if let Some(declared) = self
+            .tasks
+            .get_mut(&task)
+            .and_then(|heard| heard.declared.as_mut())
+        {
+            declared.came_back = true;
         }
     }
 
@@ -326,17 +381,20 @@ impl Watch {
         Some(now.saturating_duration_since(last).as_secs() / 60)
     }
 
-    /// Task `task`'s turn ended at `now`: no command of that turn is in flight any more.
+    /// Task `task`'s turn ended at `now`: no command of that turn is in flight any more. A wait
+    /// it declared holds on, and ends at the next tool it begins ([`Watch::resumed`]).
     pub fn turn_ended(&mut self, task: u32, now: Instant) {
         self.heard(task, now);
+        self.came_back(task);
         if let Some(heard) = self.tasks.get_mut(&task) {
             heard.command = None;
         }
     }
 
-    /// Task `task` began a shell command at `now`, running `program` where the hook named one.
+    /// Task `task` began a shell command at `now`, running `program` where the hook named one:
+    /// as [`Watch::resumed`], it ends a wait whose declaring tool has come back.
     pub fn command_began(&mut self, task: u32, program: Option<String>, now: Instant) {
-        self.heard(task, now);
+        self.resumed(task, now);
         if let Some(heard) = self.tasks.get_mut(&task) {
             heard.command = Some((now, program));
         }
@@ -345,6 +403,7 @@ impl Watch {
     /// A shell command of task `task`'s came back at `now`.
     pub fn command_ended(&mut self, task: u32, now: Instant) {
         self.heard(task, now);
+        self.came_back(task);
         if let Some(heard) = self.tasks.get_mut(&task) {
             heard.command = None;
         }
@@ -375,7 +434,7 @@ impl Watch {
         if heard
             .declared
             .as_ref()
-            .is_some_and(|(_, until)| now < *until)
+            .is_some_and(|declared| now < declared.until)
         {
             return None;
         }
@@ -403,9 +462,9 @@ impl Watch {
         heard.noted = true;
         heard.no_output = matches!(note, Note::NoOutput { .. });
         let note = match (&heard.declared, note) {
-            (Some((on, _)), Note::Quiet { minutes } | Note::NoOutput { minutes }) => {
+            (Some(declared), Note::Quiet { minutes } | Note::NoOutput { minutes }) => {
                 Note::WaitedPast {
-                    on: on.clone(),
+                    on: declared.on.clone(),
                     minutes,
                 }
             }
