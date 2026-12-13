@@ -5644,14 +5644,10 @@ pub fn run() {
                 // A task's question closed or off its route, in the Inbox (#4556, #4557).
                 // So is a merge to check (#9463). Every window of the project reads its Inbox again
                 // once it is kept (#9491).
-                .telling_question_updates({
-                    let window = app.handle().clone();
-                    std::sync::Arc::new(move |root, update| {
-                        dispatched::keep_update(root, update);
-                        let plane = planes::PlaneId::of(root);
-                        windows::emit_for_plane(&window, &plane, dispatched::UPDATE_KEPT, &plane);
-                    })
-                })
+                .telling_question_updates(dispatched::telling_windows(
+                    app.handle().clone(),
+                    dispatched::keep_update,
+                ))
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())

@@ -23,7 +23,9 @@ const nameOf = (one: QueuedUnread) => `${one.host}/${one.repo}#${one.number}`;
  * While a request waits in its merge queue, purlis refuses a chat that would change its base.
  * Where the forge can't be read for a while (a sign-in that ended, a repo that went), that would
  * hold for good with nothing said, so this names the request, with **Stop waiting**, which lets
- * it go. It goes by itself once the forge answers.
+ * it go. It goes by itself once the forge answers. **One put away comes back** each time the core
+ * says the list again (#9548): it does so when a chat is refused for the request, and the refusal
+ * tells the chat to ask the person for Stop waiting.
  */
 export function QueuedMergeUnreadNotice({ plane }: { plane: PlaneId }) {
   const [held, setHeld] = useState<{ plane: PlaneId; unread: readonly QueuedUnread[] }>();
@@ -42,9 +44,8 @@ export function QueuedMergeUnreadNotice({ plane }: { plane: PlaneId }) {
           heard = true;
           const unread = listed(event.payload.unread);
           setHeld({ plane, unread });
-          // One that was read again and is unread once more is said again.
-          const names = new Set(unread.map(nameOf));
-          setPutAway((was) => new Set([...was].filter((one) => names.has(one))));
+          // Said again, so whatever was put away is shown again.
+          setPutAway(new Set());
         });
         if (gone) unlisten();
         else stop = unlisten;
