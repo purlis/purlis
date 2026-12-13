@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797198161645,
+  "lastUpdate": 1797198301348,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77028,6 +77028,48 @@ window.BENCHMARK_DATA = {
             "value": 101.81020000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.193, 101.357, 101.810, 102.336, 102.862 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c1074b5b58958259945a8486c560ce798fdb82f4",
+          "message": "Bump ubuntu (#9235)\n\nBumps the runner-image group with 1 update in the /runner-image directory: ubuntu.\n\n\nUpdates `ubuntu` from `d66b366` to `a8417de`\n\n---\nupdated-dependencies:\n- dependency-name: ubuntu\n  dependency-version: '26.04'\n  dependency-type: direct:production\n  dependency-group: runner-image\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-13T20:45:57Z",
+          "tree_id": "a9f918a14debc576211ed1b98a31c8d6b9695fc0",
+          "url": "https://github.com/purlis/purlis/commit/c1074b5b58958259945a8486c560ce798fdb82f4"
+        },
+        "date": 1797198285038,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7265685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.708, 0.722, 0.727, 0.734, 0.739 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.600028000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.484, 16.499, 16.600, 16.630, 16.707 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.150048,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.484, 101.885, 102.150, 102.415, 102.760 ms"
           }
         ]
       }
