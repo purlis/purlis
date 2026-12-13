@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797185143375,
+  "lastUpdate": 1797196914234,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -30288,6 +30288,126 @@ window.BENCHMARK_DATA = {
             "value": 130,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 144, 132, 128, 120, 121, 129, 131, 145, 128 ms; worst 145 ms; commit 9aeed3ac8ad7b0ecbf16237a5c780a72f27e4570, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "325b51339a0a93ebc244d9c8434566b2a501822e",
+          "message": "Merge guard: read a brace as zsh does, without reading a data program's words for BRACE_CCL (#9562) (#9590)\n\n* Merge guard: a brace in quotes in a forge api call is literal text (#9562)\n\napi_reason held any gh/glab api argument that opened with a {a,b} brace, reading\nwords whose quotes the lexer had already removed, so a quoted --jq object filter\nwas refused as a possible merge. The same case is held by shell_filled_api_reason,\nwhich reads each word as the lexer spelled it and keeps only the braces outside\nquotes and escapes; a word nothing measured is still held by opaque(). The check\nin api_reason is removed. Adds the guard oracle's whole-list marker.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBQ2MX49MGC95VC7JQ05P2\nPurlis-Persona: steward\n\n* Guard oracle: drop #9562's whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBQ2MX49MGC95VC7JQ05P2\nPurlis-Persona: steward\n\n* Merge guard: read a brace expansion from its outermost brace (#9562)\n\nA brace nested in another, or one holding a brace with no comma, was read\nwhere its innermost comma-holding brace starts, or not at all. It is now read\nby depth from the outermost brace, so one that opens a word or a flag is held\nin the forge api reading and in every other caller of the brace check.\n\nAdds the guard oracle's whole-list marker: this touches reader paths.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PXY7JNMYH9S49HB9BBPAR0\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PXY7JNMYH9S49HB9BBPAR0\nPurlis-Persona: steward\n\n* Merge guard: read a brace as zsh does, quoted range dots and BRACE_CCL (#9562)\n\nzsh reads a .. inside an unquoted brace as a range even where the dots are\nquoted, escaped or given by a double-quoted expansion, so the reader keeps\nquoted dots in its unquoted reading (merge::quoted_for_braces), in filled_in\nand placed::fill_of. A quoted comma or brace stays literal text.\n\nA line that may turn zsh's BRACE_CCL on (names it in any spelling, or sets zsh\noptions from words it builds) reads every brace that holds anything as an\nexpansion, at its level and every level nested in it.\n\nThe marker: this touches reader paths, so tools/guard-oracle/whole-list.toml\nmakes the run draw the guard oracle's whole list; the next commit removes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QMBY47YP8XXGSESB89HGDH\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QMBY47YP8XXGSESB89HGDH\nPurlis-Persona: steward\n\n* Merge guard: a data program's words never turn BRACE_CCL on (#9562)\n\nThe BRACE_CCL line check read the whole line with its quotes removed, so a\nbody, message or filter handed to gh, glab, git, jq or echo that only\nmentions an option's setter turned the mode on, and every {owner}-style\nplaceholder in a forge API write then read as an expansion. Those words are\nnow blanked before the check, except where the line may run text in the\nshell itself or make the program something else (eval, source, alias, a\nfunction, a built or quoted command word, ...), where it is read whole as\nbefore. A setter's own word is still read wherever its argument comes from.\n\nAdds the whole-list marker for the guard oracle's run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9R0RVE0C5CWZS4AY071PH93\nPurlis-Persona: steward\n\n* Guard oracle: drop the whole-list marker now that the marker run is clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9R0RVE0C5CWZS4AY071PH93\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T20:07:05Z",
+          "tree_id": "1ef1940ae04a904392b2f713d3bc79518041e39c",
+          "url": "https://github.com/purlis/purlis/commit/325b51339a0a93ebc244d9c8434566b2a501822e"
+        },
+        "date": 1797196898963,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 44, 41, 39, 43, 43, 41, 42, 44, 45 ms; worst 50 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 44, 45, 45, 43, 42, 42, 49, 43 ms; worst 56 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 65, 48, 67, 52, 67, 51, 47, 53, 44 ms; worst 67 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 50, 55, 51, 55, 51, 56, 52, 50, 50 ms; worst 56 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 53, 40, 42, 38, 41, 44, 40, 35 ms; worst 53 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 305, 311, 329, 308, 313, 313, 314, 322, 323 ms; worst 329 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 63, 43, 45, 52, 41, 44, 42, 46, 40, 45 ms; worst 63 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 128, 128, 153, 124, 130, 127, 117, 120, 124 ms; worst 153 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 41, 42, 41, 41, 42, 41, 42, 37 ms; worst 48 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 41, 40, 39, 41, 41, 38, 41, 55 ms; worst 55 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 40, 42, 42, 43, 42, 44, 42, 43 ms; worst 44 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 34, 40, 43, 41, 43, 44, 43, 40, 44 ms; worst 44 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 44, 47, 52, 42, 48, 50, 42, 51 ms; worst 52 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 276, 262, 265, 259, 287, 286, 269, 261, 260, 256 ms; worst 287 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 44, 35, 46, 48, 48, 44, 42, 55 ms; worst 55 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 112, 131, 145, 145, 126, 125, 137, 131, 130, 129 ms; worst 145 ms; commit 325b51339a0a93ebc244d9c8434566b2a501822e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
