@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797119875743,
+  "lastUpdate": 1797121085463,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76692,6 +76692,48 @@ window.BENCHMARK_DATA = {
             "value": 101.25181599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.012, 101.190, 101.252, 101.279, 102.051 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "55edf2550b5178bfc8b17c3372b1fbf5b51a1c9e",
+          "message": "A sandboxed chat's compile cache server outlasts one long compile (#9560) (#9565)\n\n* A sandboxed chat's compile cache server outlasts one long compile (#9560)\n\nsccache counts its idle time from the last compile that arrived, so with\nits own ten minutes the chat's server stopped in the middle of a long\ncrate (purlis-core under load), and the next compile's own server start\nbound a socket the sandbox refuses: Operation not permitted. The chat's\nown server is now started with SCCACHE_IDLE_TIMEOUT of two hours.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9P00N0WZQ88Q44MVHWZSHSA\nPurlis-Persona: steward\n\n* Assert the idle timeout's floor at compile time (clippy)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9P00N0WZQ88Q44MVHWZSHSA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-12T23:33:36Z",
+          "tree_id": "a7683382675c36a3caaa1b86f5c1835244034ac4",
+          "url": "https://github.com/purlis/purlis/commit/55edf2550b5178bfc8b17c3372b1fbf5b51a1c9e"
+        },
+        "date": 1797121069112,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3696375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.361, 0.368, 0.370, 0.371, 0.371 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.401114999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.357, 16.379, 16.401, 16.525, 16.543 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.14889249999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.976, 101.091, 101.149, 101.599, 101.690 ms"
           }
         ]
       }
