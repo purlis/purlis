@@ -780,6 +780,8 @@ impl ForgeProxy {
     /// Whatever it enrols, the pin is read on every request and connection all the same, so a pin
     /// set later reaches the chat at once.
     pub fn enrol(&self, chat: &ChatId, repos: Vec<AllowedRepo>) -> Sentinel {
+        // A chat enrolled again after it ended has its refused writes listed afresh (#9411).
+        self.audit.chat_started(chat);
         let mut policy = ChatPolicy::new(repos);
         if let Some(tips) = &self.tips {
             policy = policy.with_tips(tips.clone());

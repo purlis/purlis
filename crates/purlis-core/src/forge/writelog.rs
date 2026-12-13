@@ -26,6 +26,9 @@
 //!   listed one by one up to [`super::proxy::AuditLog::REFUSED_LISTED`]; past that they are
 //!   counted, and one line says how many more were refused, at most once an hour and as the
 //!   chat ends (#9411), so a chat cannot grow the file without limit by sending what is refused.
+//!   No timer writes that line: the chat's first refusal after the hour does, or its end, so a
+//!   burst followed by silence is counted only as the chat ends, and a crash before then loses
+//!   the count.
 //!
 //! A write is a REST call with a method, or a GraphQL mutation as its backend marked it
 //! ([`Call::mutation`]; ADR 0070): the log never reads a document to tell.
