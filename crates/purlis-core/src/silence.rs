@@ -166,9 +166,28 @@ pub enum Note {
     /// task's own words, never put in purlis's sentence: [`Note::waited_on`] hands them over to
     /// be quoted as data.
     WaitedPast { on: String, minutes: u64 },
+    /// **Its turn ended waiting on a background command of its own that is still running**
+    /// (#9570), with nothing heard from it and no output for `minutes`: a [`Note::NoOutput`]
+    /// the app found a command of still holding its output file open
+    /// (`crate::ownwork::running`). `program` where the command line's first word is one of
+    /// purlis's fixed list (`crate::doing::PROGRAMS`).
+    StillRunning {
+        minutes: u64,
+        program: Option<String>,
+    },
 }
 
 impl Note {
+    /// **It, where it is a [`Note::NoOutput`] and a background command of the task's is still
+    /// running** (#9570), `command` that command's line as its harness recorded it: a
+    /// [`Note::StillRunning`], naming the command's program only where it is one of
+    /// [`crate::doing::PROGRAMS`]. Any other note is itself.
+    #[must_use]
+    pub fn command_still_running(self, command: &str) -> Self {
+        let _ = command;
+        self
+    }
+
     /// **What the task said it was waiting on**, in its own words, where the note is about a
     /// declared wait (#9559): never part of [`Note::said`], so the chat that asked is handed it
     /// quoted as data (`crate::dispatchtalk::quiet_said`).
@@ -211,6 +230,15 @@ impl Note {
                  gave has passed: nothing heard from it for {}. dispatch_tell wakes it",
                 minutes_said(*minutes)
             ),
+            Self::StillRunning { minutes, program } => format!(
+                "task '{name}' (chat {chat}) has had {}, waiting on a background command of its \
+                 own that is still running{}",
+                no_output_said(*minutes),
+                program
+                    .as_ref()
+                    .map(|program| format!(": `{program}`"))
+                    .unwrap_or_default()
+            ),
         }
     }
 
@@ -222,6 +250,15 @@ impl Note {
             Self::NoOutput { minutes } => format!(
                 "This task has printed nothing for {} while waiting on a background command. The \
                  command may have ended without waking it. Send it a message to wake it.",
+                minutes_said(*minutes)
+            ),
+            Self::StillRunning { minutes, program } => format!(
+                "This task is waiting on a background command{} that is still running. It has \
+                 printed nothing for {}.",
+                program
+                    .as_ref()
+                    .map(|program| format!(" (`{program}`)"))
+                    .unwrap_or_default(),
                 minutes_said(*minutes)
             ),
             // Its words last, in quotation marks none of its own can close.
@@ -968,6 +1005,53 @@ mod tests {
              minutes. It is still running, and nothing is ended for it by purlis. The chat that \
              asked was told too."
         );
+    }
+
+    #[test]
+    fn a_quiet_command_still_running_is_said_to_be_running_and_not_to_have_ended() {
+        let note = Note::NoOutput { minutes: 27 }.command_still_running("cargo test -p x");
+        assert_eq!(
+            note,
+            Note::StillRunning {
+                minutes: 27,
+                program: Some("cargo".to_owned())
+            }
+        );
+        let said = note.said("check prod", 9);
+        assert_eq!(
+            said,
+            "task 'check prod' (chat 9) has had no output for 27 min, waiting on a background \
+             command of its own that is still running: `cargo`"
+        );
+        assert!(!said.contains("may have ended"), "{said}");
+        assert_eq!(
+            note.in_window("check prod", 9),
+            "This task is waiting on a background command (`cargo`) that is still running. It \
+             has printed nothing for 27 minutes."
+        );
+        // A command line whose program is on no list is not named: the chat's own words never
+        // go in purlis's sentence.
+        let unnamed = Note::NoOutput { minutes: 20 }.command_still_running("until x; do y; done");
+        assert_eq!(
+            unnamed.said("check prod", 9),
+            "task 'check prod' (chat 9) has had no output for 20 min, waiting on a background \
+             command of its own that is still running"
+        );
+        assert_eq!(
+            unnamed.in_window("check prod", 9),
+            "This task is waiting on a background command that is still running. It has \
+             printed nothing for 20 minutes."
+        );
+        // Any other note is itself.
+        assert_eq!(
+            Note::Quiet { minutes: 15 }.command_still_running("cargo"),
+            Note::Quiet { minutes: 15 }
+        );
+        let waited = Note::WaitedPast {
+            on: "ci run 1".to_owned(),
+            minutes: 50,
+        };
+        assert_eq!(waited.clone().command_still_running("cargo"), waited);
     }
 
     #[test]

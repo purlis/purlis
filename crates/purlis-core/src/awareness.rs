@@ -325,14 +325,20 @@ pub struct Working {
     /// prompt or block cleared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back_at_work: Vec<String>,
-    /// **The chat's own tasks still open** (only for [`Tell::Turn`], #3788): said at every turn
-    /// while there is one, so a chat keeps the picture across a compaction. At most
-    /// [`MOST_ROWS`]; how many more in [`Self::more_tasks`].
+    /// **The chat's own tasks still open** (only for [`Tell::Turn`], #3788): at most
+    /// [`MOST_ROWS`]; how many more in [`Self::more_tasks`]. Once the app has held it to what
+    /// the chat was told ([`Working::roster_since`], #9570), only those whose state changed
+    /// since its last turn, and how many did not in [`Self::unchanged_tasks`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_tasks: Vec<OpenTask>,
     /// How many more open tasks there were than are listed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more_tasks: usize,
+    /// **How many open tasks are as the chat's last turn was told them** (#9570), and so left
+    /// out of [`Self::open_tasks`]: the roster says how many, and that `dispatch_list` shows
+    /// them all.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchanged_tasks: usize,
 }
 
 /// One of a chat's own open tasks, as its turn's roster says it (#3788): **its number, its
@@ -395,6 +401,18 @@ impl Working {
         self.open_tasks = all;
         self
     }
+
+    /// **Its roster as what changed since the chat's last turn** (#9570): the open tasks whose
+    /// state, prompt, liveness or restart differ from what `told` holds of them, or that it was
+    /// not told of, and how many others there are ([`Self::unchanged_tasks`]). What it lists
+    /// now is what `told` then holds. A turn's answer only, once its liveness and orphans are
+    /// in ([`Self::with_liveness`], [`Self::with_orphans`]): a start briefing clears what was
+    /// told ([`answer`]), so the first turn after it lists every task.
+    #[must_use]
+    pub fn roster_since(mut self, told: &mut Told) -> Self {
+        let _ = told;
+        self
+    }
 }
 
 /// Why a chat asks, which decides whether the app counts it as told.
@@ -419,6 +437,37 @@ pub struct Told {
     /// Its own tasks it was told are waiting on the person, by the app's number: one leaves
     /// once it is no longer waiting, so its next prompt is told again.
     waiting: std::collections::BTreeSet<u32>,
+    /// **Its own open tasks as its last turn's roster had them** (#9570), by number and name
+    /// (an orphan known by its record alone has number 0): what [`Working::roster_since`]
+    /// compares a turn's roster with.
+    roster: BTreeMap<(u32, String), RosterRow>,
+}
+
+/// What a roster row says of a task that is news when it changes (#9570): its state, whether
+/// it is stopped on the person or long-running, whether its program runs and how it stands
+/// across a restart. Never when it was last heard from, which changes every turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RosterRow {
+    state: Doing,
+    on_the_person: bool,
+    long: bool,
+    running: Option<bool>,
+    restart: Option<crate::dispatchliveness::Restart>,
+}
+
+impl RosterRow {
+    fn of(task: &OpenTask) -> ((u32, String), Self) {
+        (
+            (task.chat, task.name.clone()),
+            Self {
+                state: task.state,
+                on_the_person: task.on_the_person,
+                long: task.long,
+                running: task.liveness.as_ref().map(|live| live.running),
+                restart: task.liveness.as_ref().map(|live| live.restart),
+            },
+        )
+    }
 }
 
 /// How far along a chat was when its reader was told of it. Coarser than [`Doing`] on purpose:
@@ -541,6 +590,10 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
     if tell != Tell::Asked {
         told.picture = now;
     }
+    // A start briefing begins the chat's picture again: its first turn lists every task.
+    if tell == Tell::Start {
+        told.roster.clear();
+    }
     let more_changes = changes.len().saturating_sub(MOST_ROWS);
     changes.truncate(MOST_ROWS);
     let (waiting_on_you, back_at_work) = match tell {
@@ -565,6 +618,7 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
         back_at_work,
         open_tasks,
         more_tasks,
+        unchanged_tasks: 0,
     })
 }
 

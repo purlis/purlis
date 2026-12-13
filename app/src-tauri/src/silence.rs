@@ -209,6 +209,14 @@ pub fn look(held: &Held, now: Instant) {
         let Some(note) = note else {
             continue;
         };
+        // A command it waits on that still runs is said to run, not to have ended (#9570).
+        let running = matches!(note, purlis_core::silence::Note::NoOutput { .. })
+            .then(|| still_running(held, task))
+            .flatten();
+        let note = match running {
+            Some(command) => note.command_still_running(&command),
+            None => note,
+        };
         let said = note.said(&name, task);
         let waited_on = note.waited_on().map(str::to_owned);
         tracing::info!("purlis: {said}");
@@ -253,6 +261,18 @@ fn on_its_commands(held: &Held, task: u32, now: Instant) -> At {
         held.tell_task_quiet(task, None);
     }
     At::OnItsCommands
+}
+
+/// **The command line of a background command of task `task`'s that is still running**
+/// (#9570), where one is: a process below the task's program holds its output file open
+/// ([`purlis_core::ownwork::running`]). None where none is, or purlis cannot tell.
+fn still_running(held: &Held, task: u32) -> Option<String> {
+    let program = held.chats().sessions().process_id(task)?;
+    let own = held.chats().own_now(task);
+    let conversation = held.board().conversation(task).unwrap_or_default();
+    own.commands_still_running(program, &conversation)
+        .into_iter()
+        .next()
 }
 
 fn minutes(n: u32) -> Duration {
