@@ -40,14 +40,14 @@ pub const NARROW: usize = 2;
 /// How long a chat waits for a slot before it builds at once, [`NARROW`] wide.
 pub const WAITS_AT_MOST: Duration = Duration::from_secs(20 * 60);
 
-/// How long a chat with nothing waiting keeps its age: a command cut off at its timeout that
-/// asks again within this keeps its place.
 /// How often a waiter is told its place again, changed or not (#9579's re-review): the shim
 /// gives up only on the host's silence (`shim::QUIET_AT_MOST`), and a healthy host can hold a
 /// build past [`WAITS_AT_MOST`] while every narrow seat is taken. The polling thread wakes at
 /// least this often.
 pub const SAYS_A_PLACE_AGAIN_EVERY: Duration = Duration::from_secs(60);
 
+/// How long a chat with nothing waiting keeps its age: a command cut off at its timeout that
+/// asks again within this keeps its place.
 pub const KEEPS_ITS_PLACE_FOR: Duration = Duration::from_secs(2 * 60);
 
 /// How many connections one chat may have waiting, or building past its wait, at once: a
@@ -290,7 +290,6 @@ pub struct Pool {
     waiting: Vec<Waiter>,
     overflow: HashMap<u64, (Owner, Label)>,
     ages: HashMap<Owner, Age>,
-    /// The place each waiter was last told.
     /// The place each waiter was last told, and when.
     places: HashMap<u64, (usize, Instant)>,
 }

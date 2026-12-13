@@ -121,6 +121,17 @@ enum Command {
         #[arg(last = true, allow_hyphen_values = true, required = true)]
         command: Vec<std::ffi::OsString>,
     },
+    /// Run a build in this chat's build slot, under a private jobserver of the slot's width
+    /// (#9561). A chat's `cargo` shim runs it; a chat runs `cargo` as usual. For example:
+    /// `purlis build-slot cargo -- test -p purlis-core`.
+    #[command(hide = true)]
+    BuildSlot {
+        /// The build's program: `cargo`, or another build.
+        program: std::ffi::OsString,
+        /// Its arguments, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<std::ffi::OsString>,
+    },
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
     /// session protocol. The app starts its own; this is the same host for a machine with no
@@ -3955,6 +3966,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         // plain success or failure, and clap must never be allowed to exit 2 in front of it.
         Command::Hook { .. }
         | Command::Listen { .. }
+        | Command::BuildSlot { .. }
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -5768,6 +5780,12 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     if let Command::Listen { port, command } = &cli.command {
         return listen::run(*port, command);
+    }
+    // Run at the top of `main` where build slots exist (#9561); clap reaches it only for its
+    // `--help`, or where they do not.
+    if matches!(&cli.command, Command::BuildSlot { .. }) {
+        voice::err("Build slots run on macOS and Linux only.");
+        return ExitCode::FAILURE;
     }
     // Needs no project: one host serves every project of this user on this device (ADR 0068).
     if let Command::Serve {

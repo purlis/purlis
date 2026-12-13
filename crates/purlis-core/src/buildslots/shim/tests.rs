@@ -239,6 +239,37 @@ fn a_build_inside_a_slotted_build_finds_its_fifo_while_it_is_there() {
     );
 }
 
+/// #9586: a process that outlived its slotted build keeps the build's marker after the fifo
+/// is gone, and a cargo it runs later asks for a slot of its own. The marker alone counts only
+/// where no fifo is named (the build half that could name none).
+#[test]
+fn a_cargo_run_by_a_process_that_outlived_its_slotted_build_asks_for_a_slot_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobserver = Jobserver::make(dir.path(), 3).unwrap();
+    let flags = OsString::from(jobserver.flags());
+    let fifo = jobserver.path().to_owned().into_os_string();
+    let built = |name: &str| match name {
+        INSIDE_ENV => Some(OsString::from("1")),
+        FIFO_ENV => Some(fifo.clone()),
+        "CARGO_MAKEFLAGS" | "MAKEFLAGS" => Some(flags.clone()),
+        _ => None,
+    };
+    assert!(inside_a_slotted_build(&built), "while its build runs");
+    drop(jobserver);
+    assert!(
+        !inside_a_slotted_build(&built),
+        "the fifo is gone, so the marker it was set beside says nothing"
+    );
+    let by_flags_only = |name: &str| (name != FIFO_ENV).then(|| built(name)).flatten();
+    assert!(!inside_a_slotted_build(&by_flags_only));
+    let marked_alone = |name: &str| (name == INSIDE_ENV).then(|| OsString::from("1"));
+    assert!(
+        inside_a_slotted_build(&marked_alone),
+        "a build half that could name no fifo"
+    );
+    assert!(!inside_a_slotted_build(&|_| None));
+}
+
 #[test]
 fn places_are_said_as_ordinals() {
     let said: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal).to_vec();

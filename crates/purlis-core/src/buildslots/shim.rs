@@ -306,6 +306,14 @@ fn is_a_shim(path: &Path) -> bool {
 /// **The fifo a build inside a slotted build inherited**: named by [`FIFO_ENV`], or by
 /// `--jobserver-auth=fifo:` in `CARGO_MAKEFLAGS` or `MAKEFLAGS`, and still there as a fifo.
 pub fn inherited_fifo(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    named_fifos(env).into_iter().find(|path| {
+        path.is_absolute() && std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_fifo())
+    })
+}
+
+/// The fifos `env` names: by [`FIFO_ENV`], then by `--jobserver-auth=fifo:` in
+/// `CARGO_MAKEFLAGS` or `MAKEFLAGS`, there or not.
+fn named_fifos(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let named = env(FIFO_ENV).map(PathBuf::from);
     let in_flags = ["CARGO_MAKEFLAGS", "MAKEFLAGS"]
         .into_iter()
@@ -316,15 +324,20 @@ pub fn inherited_fifo(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf>
                 .find_map(|word| word.strip_prefix("--jobserver-auth=fifo:"))
                 .map(PathBuf::from)
         });
-    named.into_iter().chain(in_flags).find(|path| {
-        path.is_absolute() && std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_fifo())
-    })
+    named.into_iter().chain(in_flags).collect()
 }
 
 /// **Whether this command runs inside a slotted build**, read from its environment `env`: it
-/// then runs at once, or it would wait behind its own parent.
+/// then runs at once, or it would wait behind its own parent. Where a fifo is named, only that
+/// fifo still being there says so: a process that outlived its slotted build keeps the build's
+/// [`INSIDE_ENV`] after the fifo is gone, and its later builds ask for a slot of their own
+/// (#9586). The marker alone counts only where no fifo is named.
 pub fn inside_a_slotted_build(env: &dyn Fn(&str) -> Option<OsString>) -> bool {
-    env(INSIDE_ENV).is_some_and(|marked| !marked.is_empty()) || inherited_fifo(env).is_some()
+    if named_fifos(env).is_empty() {
+        env(INSIDE_ENV).is_some_and(|marked| !marked.is_empty())
+    } else {
+        inherited_fifo(env).is_some()
+    }
 }
 
 /// **A private jobserver of `width`**: a fifo of this process's own, held open read-write for
@@ -866,6 +879,14 @@ fn spawned(
 pub fn run_if_asked() -> Option<i32> {
     let argv: Vec<OsString> = std::env::args_os().collect();
     if argv.get(1).map(OsString::as_os_str) != Some(OsStr::new(WORD)) {
+        return None;
+    }
+    // `purlis build-slot --help` is clap's to answer, from the hidden subcommand that
+    // documents this one: no program is named `--help`.
+    if argv
+        .get(2)
+        .is_some_and(|word| word == "--help" || word == "-h")
+    {
         return None;
     }
     let ended = from_the_command_line(&argv[2..], &|name| std::env::var_os(name));
