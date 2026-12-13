@@ -116,6 +116,7 @@ fn not_started(why: impl Into<String>) -> session::Refusal {
     session::Refusal {
         code: session::NOT_STARTED.into(),
         why: why.into(),
+        data: None,
     }
 }
 

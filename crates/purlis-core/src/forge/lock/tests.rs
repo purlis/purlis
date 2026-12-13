@@ -8,9 +8,20 @@ use super::*;
 
 const PERSON: &str = "the-person";
 
+/// The forge's id of the person's user.
+const PERSON_ID: u64 = 1;
+
+/// A user on a bypass list, by the forge's id, shown as `name`.
+fn user(id: u64, name: &str) -> Actor {
+    Actor::User(Named {
+        id,
+        name: name.to_owned(),
+    })
+}
+
 fn person(mode: BypassMode) -> Bypass {
     Bypass {
-        actor: Actor::User(PERSON.to_owned()),
+        actor: user(PERSON_ID, PERSON),
         mode,
     }
 }
@@ -91,8 +102,10 @@ fn facts(protection: Protection) -> Facts {
         repo: "owner/repo".to_owned(),
         who_acts: SignIn {
             login: PERSON.to_owned(),
+            id: PERSON_ID,
         },
         read: Ok(protection),
+        passing: false,
     }
 }
 
@@ -128,7 +141,7 @@ fn where_the_person_can_bypass_the_route_and_the_press_are_named_the_boundary() 
     assert_eq!(
         Gap::OtherBypassActor {
             ruleset: branches(vec![]).named(),
-            covers: branches(vec![]).covers(),
+            covers: branches(vec![]).covers("main"),
             actor: team(7, "t"),
             mode: BypassMode::Always,
         }
@@ -160,9 +173,11 @@ fn rulesets_no_one_bypasses_read_locked() {
 fn every_state_names_who_acts_the_persons_sign_in() {
     let who = SignIn {
         login: PERSON.to_owned(),
+        id: PERSON_ID,
     };
     let unread = Facts {
         read: Err("needs admin".to_owned()),
+        passing: false,
         ..facts(no_one())
     };
     let not_locked = Protection {
@@ -226,7 +241,7 @@ fn an_integration_on_the_bypass_list_reads_not_locked() {
         open(protection),
         [Gap::OtherBypassActor {
             ruleset: branches(vec![]).named(),
-            covers: branches(vec![]).covers(),
+            covers: branches(vec![]).covers("main"),
             actor: some_app(),
             mode: BypassMode::Always,
         }]
@@ -241,8 +256,8 @@ fn an_exempt_bypass_reads_not_locked_even_for_the_person() {
         open(protection),
         [Gap::ExemptBypass {
             ruleset: tags(vec![]).named(),
-            covers: tags(vec![]).covers(),
-            actor: Actor::User(PERSON.to_owned()),
+            covers: tags(vec![]).covers("main"),
+            actor: user(PERSON_ID, PERSON),
         }]
     );
 }
@@ -426,17 +441,63 @@ fn a_tag_ruleset_that_does_not_restrict_deletions_reads_tags_not_locked() {
 fn a_user_bypass_of_another_user_reads_not_locked() {
     let mut protection = the_person_alone();
     protection.rulesets[0].bypass = Some(vec![Bypass {
-        actor: Actor::User("someone-else".to_owned()),
+        actor: user(2, "someone-else"),
         mode: BypassMode::PullRequest,
     }]);
     assert_eq!(
         open(protection),
         [Gap::OtherBypassActor {
             ruleset: branches(vec![]).named(),
-            covers: branches(vec![]).covers(),
-            actor: Actor::User("someone-else".to_owned()),
+            covers: branches(vec![]).covers("main"),
+            actor: user(2, "someone-else"),
             mode: BypassMode::PullRequest,
         }]
+    );
+}
+
+/// #9449: the person is the user with the sign-in's id. Another user who carries the person's
+/// login (a login given up and taken, or GitHub classic protection naming users by login) is
+/// someone else, on a ruleset's bypass list and on classic protection's.
+#[test]
+fn another_user_with_the_persons_login_is_not_the_person() {
+    let impostor = || user(PERSON_ID + 1, PERSON);
+    let mut protection = the_person_alone();
+    protection.rulesets[0].bypass = Some(vec![Bypass {
+        actor: impostor(),
+        mode: BypassMode::PullRequest,
+    }]);
+    assert_eq!(
+        open(protection),
+        [Gap::OtherBypassActor {
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers("main"),
+            actor: impostor(),
+            mode: BypassMode::PullRequest,
+        }]
+    );
+    assert_eq!(
+        open(with_classic(ClassicList::PushRestriction, impostor())),
+        [Gap::ClassicProtectionBypass {
+            branch: "main".to_owned(),
+            list: ClassicList::PushRestriction,
+            actor: impostor(),
+        }]
+    );
+}
+
+/// The person renamed is still the person: the id is who they are.
+#[test]
+fn the_person_under_another_login_is_still_the_person() {
+    let mut protection = the_person_alone();
+    protection.rulesets[0].bypass = Some(vec![Bypass {
+        actor: user(PERSON_ID, "the-person-renamed"),
+        mode: BypassMode::PullRequest,
+    }]);
+    assert_eq!(
+        lock(protection).state,
+        LockState::LockedExcept {
+            accepted: vec![Gap::PersonCanBypass]
+        }
     );
 }
 
@@ -444,7 +505,8 @@ fn a_user_bypass_of_another_user_reads_not_locked() {
 fn a_team_a_deploy_key_an_org_admin_or_a_role_on_the_bypass_list_reads_not_locked() {
     for actor in [
         team(11, "maintainers"),
-        Actor::DeployKey(None),
+        Actor::DeployKey(9),
+        Actor::EveryDeployKey(vec![3, 4]),
         Actor::OrganizationAdmin,
         Actor::RepositoryRole("maintain".to_owned()),
     ] {
@@ -457,7 +519,7 @@ fn a_team_a_deploy_key_an_org_admin_or_a_role_on_the_bypass_list_reads_not_locke
             open(protection),
             [Gap::OtherBypassActor {
                 ruleset: branches(vec![]).named(),
-                covers: branches(vec![]).covers(),
+                covers: branches(vec![]).covers("main"),
                 actor,
                 mode: BypassMode::Always,
             }]
@@ -470,12 +532,16 @@ fn classic_protection_with_a_bypasser_reads_not_locked() {
     let mut protection = the_person_alone();
     protection.classic.push(ClassicProtection {
         branch: "main".to_owned(),
-        bypass: vec![team(12, "release")],
+        bypass: vec![ClassicBypass {
+            list: ClassicList::PushRestriction,
+            actor: team(12, "release"),
+        }],
     });
     assert_eq!(
         open(protection),
         [Gap::ClassicProtectionBypass {
             branch: "main".to_owned(),
+            list: ClassicList::PushRestriction,
             actor: team(12, "release"),
         }]
     );
@@ -497,7 +563,7 @@ fn an_organization_ruleset_layered_on_a_branch_is_read_with_its_own_bypass_list(
         open(protection),
         [Gap::OtherBypassActor {
             ruleset: org.named(),
-            covers: org.covers(),
+            covers: org.covers("main"),
             actor: Actor::OrganizationAdmin,
             mode: BypassMode::Always,
         }]
@@ -517,7 +583,7 @@ fn an_organization_ruleset_whose_bypass_list_was_not_shown_reads_not_locked() {
         open(protection),
         [Gap::OrganizationRulesetUnread {
             ruleset: org.named(),
-            covers: org.covers(),
+            covers: org.covers("main"),
         }]
     );
 }
@@ -536,6 +602,7 @@ fn a_repository_ruleset_whose_bypass_list_was_not_shown_cannot_be_read() {
 fn rulesets_that_could_not_be_read_read_cannot_read() {
     let unread = Facts {
         read: Err("reading the rulesets needs admin".to_owned()),
+        passing: false,
         ..facts(no_one())
     };
     assert_eq!(
@@ -930,7 +997,7 @@ fn an_accepted_bypass_by_pull_request_does_not_hide_the_same_actor_bypassing_alw
     };
     let gap = |mode: BypassMode| Gap::OtherBypassActor {
         ruleset: branches(vec![]).named(),
-        covers: branches(vec![]).covers(),
+        covers: branches(vec![]).covers("main"),
         actor: some_app(),
         mode,
     };
@@ -1006,7 +1073,7 @@ fn an_acceptance_does_not_cover_a_ruleset_made_again_under_its_name_with_a_new_i
         still_open(remade.clone(), &accepted),
         [Gap::OtherBypassActor {
             ruleset: remade.rulesets[0].named(),
-            covers: remade.rulesets[0].covers(),
+            covers: remade.rulesets[0].covers("main"),
             actor: some_app(),
             mode: BypassMode::Always,
         }]
@@ -1042,7 +1109,7 @@ fn an_acceptance_does_not_cover_a_bypass_once_its_ruleset_covers_more_refs() {
         still_open(widened.clone(), &accepted),
         [Gap::OtherBypassActor {
             ruleset: widened.rulesets[0].named(),
-            covers: widened.rulesets[0].covers(),
+            covers: widened.rulesets[0].covers("main"),
             actor: some_app(),
             mode: BypassMode::Always,
         }]
@@ -1059,7 +1126,7 @@ fn an_acceptance_of_a_repository_ruleset_does_not_cover_an_organization_ruleset_
         still_open(org.clone(), &accepted),
         [Gap::OtherBypassActor {
             ruleset: org.rulesets[0].named(),
-            covers: org.rulesets[0].covers(),
+            covers: org.rulesets[0].covers("main"),
             actor: some_app(),
             mode: BypassMode::Always,
         }]
@@ -1074,9 +1141,275 @@ fn an_acceptance_of_a_team_covers_it_renamed_and_not_a_new_team_of_its_name() {
         still_open(with_bypass(team(8, "core")), &accepted),
         [Gap::OtherBypassActor {
             ruleset: branches(vec![]).named(),
-            covers: branches(vec![]).covers(),
+            covers: branches(vec![]).covers("main"),
             actor: team(8, "core"),
             mode: BypassMode::Always,
         }]
+    );
+}
+
+// #9449: what else a gap carries, so an acceptance does not cover a way past added later.
+
+/// A deploy key bypass names every deploy key of the repo: a key that can write, added after
+/// the person accepted, is a gap the person has not seen.
+#[test]
+fn an_acceptance_of_every_deploy_key_does_not_cover_a_write_key_added_later() {
+    let accepted = open(with_bypass(Actor::EveryDeployKey(vec![3, 5])));
+    assert_eq!(
+        still_open(with_bypass(Actor::EveryDeployKey(vec![3, 5])), &accepted),
+        []
+    );
+    assert_eq!(
+        still_open(with_bypass(Actor::EveryDeployKey(vec![3, 4, 5])), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers("main"),
+            actor: Actor::EveryDeployKey(vec![3, 4, 5]),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+/// A deploy key bypass accepted while the repo had no write key at all is not an acceptance of
+/// the first one added: it reads open again.
+#[test]
+fn an_acceptance_of_every_deploy_key_while_there_were_none_does_not_cover_the_first() {
+    let accepted = open(with_bypass(Actor::EveryDeployKey(vec![])));
+    assert_eq!(
+        still_open(with_bypass(Actor::EveryDeployKey(vec![])), &accepted),
+        []
+    );
+    assert_eq!(
+        still_open(with_bypass(Actor::EveryDeployKey(vec![7])), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: branches(vec![]).named(),
+            covers: branches(vec![]).covers("main"),
+            actor: Actor::EveryDeployKey(vec![7]),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+/// The steward's ruling of 2026-12-10: a gap of a ruleset on `~DEFAULT_BRANCH` covers the
+/// branch it named when accepted, so a new default branch reads open again.
+#[test]
+fn an_acceptance_of_a_ruleset_on_the_default_branch_does_not_cover_a_new_default_branch() {
+    let before = with_bypass(some_app());
+    let accepted = open(before.clone());
+    let mut moved = before;
+    moved.default_branch = "trunk".to_owned();
+    let covers = moved.rulesets[0].covers("trunk");
+    assert_eq!(covers.default_branch.as_deref(), Some("trunk"));
+    assert_eq!(
+        still_open(moved.clone(), &accepted),
+        [Gap::OtherBypassActor {
+            ruleset: moved.rulesets[0].named(),
+            covers,
+            actor: some_app(),
+            mode: BypassMode::Always,
+        }]
+    );
+}
+
+/// A ruleset that does not name `~DEFAULT_BRANCH` covers the same refs whatever the default
+/// branch is, so its acceptance holds through a change of it.
+#[test]
+fn an_acceptance_of_a_ruleset_on_named_branches_covers_it_through_a_new_default_branch() {
+    let mut before = with_bypass(some_app());
+    before.rulesets[0].include = vec!["~ALL".to_owned()];
+    let accepted = open(before.clone());
+    let mut moved = before;
+    moved.default_branch = "trunk".to_owned();
+    assert_eq!(still_open(moved, &accepted), []);
+}
+
+/// [`the_person_alone`], with classic protection on `main` letting `actor` past by `list`.
+fn with_classic(list: ClassicList, actor: Actor) -> Protection {
+    let mut protection = the_person_alone();
+    protection.classic.push(ClassicProtection {
+        branch: "main".to_owned(),
+        bypass: vec![ClassicBypass { list, actor }],
+    });
+    protection
+}
+
+#[test]
+fn an_acceptance_of_a_classic_bypass_does_not_cover_the_same_actor_on_another_list() {
+    let release = || team(12, "release");
+    let accepted = open(with_classic(ClassicList::PullRequestAllowance, release()));
+    assert_eq!(
+        still_open(
+            with_classic(ClassicList::PullRequestAllowance, release()),
+            &accepted
+        ),
+        []
+    );
+    for list in [ClassicList::PushRestriction, ClassicList::AdminsNotEnforced] {
+        assert_eq!(
+            still_open(with_classic(list, release()), &accepted),
+            [Gap::ClassicProtectionBypass {
+                branch: "main".to_owned(),
+                list,
+                actor: release(),
+            }]
+        );
+    }
+}
+
+/// A user is named by the forge's id: renamed, the same user keeps the acceptance and shows the
+/// new login; another user given the old login does not.
+#[test]
+fn an_acceptance_of_a_user_covers_them_renamed_and_not_another_user_of_their_login() {
+    let accepted = open(with_classic(
+        ClassicList::PullRequestAllowance,
+        user(42, "octocat"),
+    ));
+    let LockState::LockedExcept { accepted: held } = read(
+        &facts(with_classic(
+            ClassicList::PullRequestAllowance,
+            user(42, "octocat-renamed"),
+        )),
+        &accepted,
+    )
+    .state
+    else {
+        panic!("a renamed user keeps the acceptance");
+    };
+    assert!(held.contains(&Gap::ClassicProtectionBypass {
+        branch: "main".to_owned(),
+        list: ClassicList::PullRequestAllowance,
+        actor: user(42, "octocat-renamed"),
+    }));
+    assert_eq!(
+        still_open(
+            with_classic(ClassicList::PullRequestAllowance, user(43, "octocat")),
+            &accepted
+        )
+        .len(),
+        1
+    );
+}
+
+/// **What the merge ask reads of a branch** (G6b, #9480): covered where no gap of the lock
+/// leaves it uncovered, a bypass gap included; not covered where one does; and an error where
+/// the lock cannot be read, or was not read for the branch, in words that say which.
+#[test]
+fn covers_branch_reads_each_branch_by_the_gaps_that_leave_it_uncovered() {
+    let excluded = {
+        let mut protection = the_person_alone();
+        protection.rulesets[0]
+            .exclude
+            .push("refs/heads/nightly".to_owned());
+        protection
+    };
+    let not_enforced = {
+        let mut protection = no_one();
+        protection.rulesets[0].enforcement = Enforcement::Evaluate;
+        protection
+    };
+    let unread = Facts {
+        read: Err("needs admin".to_owned()),
+        passing: false,
+        ..facts(no_one())
+    };
+    let rows: [(&str, Facts, &str, Result<bool, &str>); 9] = [
+        (
+            "locked, the default branch",
+            facts(no_one()),
+            "main",
+            Ok(true),
+        ),
+        (
+            "locked, a publishing branch",
+            facts(no_one()),
+            "nightly",
+            Ok(true),
+        ),
+        (
+            "the person may bypass: still covered",
+            facts(the_person_alone()),
+            "main",
+            Ok(true),
+        ),
+        (
+            "another branch excluded: this one covered",
+            facts(excluded.clone()),
+            "main",
+            Ok(true),
+        ),
+        ("excluded", facts(excluded), "nightly", Ok(false)),
+        (
+            "a ruleset in evaluate mode",
+            facts(not_enforced),
+            "main",
+            Ok(false),
+        ),
+        (
+            "no ruleset at all",
+            facts(Protection {
+                rulesets: vec![],
+                ..no_one()
+            }),
+            "main",
+            Ok(false),
+        ),
+        (
+            "not read for the branch",
+            facts(no_one()),
+            "feature",
+            Err("was not read for the branch feature"),
+        ),
+        (
+            "the lock cannot be read",
+            unread,
+            "main",
+            Err("needs admin"),
+        ),
+    ];
+    for (row, facts, branch, expected) in rows {
+        let read = covers_branch(&facts, branch);
+        match expected {
+            Ok(covered) => assert_eq!(read, Ok(covered), "{row}"),
+            Err(words) => {
+                let said = read.expect_err(row);
+                assert!(said.contains(words), "{row}: {said}");
+            }
+        }
+    }
+}
+
+/// **The gaps a merge ask is bound to** (#9480): a loosening that leaves the base covered, such
+/// as a team added to the bypass list, keeps [`covers_branch`] at covered, but is another digest
+/// of the gaps, so a press made against the old one asks again. The same gaps are the same
+/// digest, and a lock that cannot be read has none.
+#[test]
+fn a_loosening_that_keeps_the_base_covered_is_another_gaps_digest() {
+    use crate::mergehold::gaps_digest;
+    let before = facts(the_person_alone());
+    let loosened = {
+        let mut protection = the_person_alone();
+        protection.rulesets[0].bypass = Some(vec![
+            person(BypassMode::PullRequest),
+            Bypass {
+                actor: team(7, "deployers"),
+                mode: BypassMode::PullRequest,
+            },
+        ]);
+        facts(protection)
+    };
+    assert_eq!(covers_branch(&before, "main"), Ok(true));
+    assert_eq!(covers_branch(&loosened, "main"), Ok(true), "still covered");
+    assert_ne!(gaps_digest(&before), gaps_digest(&loosened));
+    assert_eq!(
+        gaps_digest(&before),
+        gaps_digest(&facts(the_person_alone()))
+    );
+    assert_eq!(
+        gaps_digest(&Facts {
+            read: Err("needs admin".to_owned()),
+            passing: false,
+            ..facts(no_one())
+        }),
+        ""
     );
 }

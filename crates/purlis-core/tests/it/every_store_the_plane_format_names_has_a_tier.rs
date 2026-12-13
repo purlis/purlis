@@ -662,6 +662,7 @@ fn a_chat_touches_a_file(run: &Path) {
     let tx = Mutex::new(tx);
     let reading = listener.hear(Hearing {
         serve: purlis_core::hookwire::serve::refusing(),
+        build_slot: purlis_core::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| purlis_core::secrets::brokered::not_answered(writer)),
         each: Box::new(|_| Ok(())),
         answer: Box::new(|_, _| panic!("no ask")),
@@ -748,5 +749,10 @@ fn the_lock_stores_have_the_tiers_the_lock_issue_gives_them() {
         tier_of(purlis_core::forge::lock::accepted::DIR),
         ["Machine", "device-bound"],
         "an acceptance is the person's decision, not derived, so not rebuildable"
+    );
+    assert_eq!(
+        tier_of(purlis_core::forge::lock::warned::DIR),
+        ["Machine", "device-bound", "rebuildable"],
+        "losing a day warned costs one more warning, nothing else"
     );
 }

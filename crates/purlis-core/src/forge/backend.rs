@@ -643,8 +643,10 @@ pub trait WorkItems {
 
     /// The milestones of the repo at `path`, as `caller`, each with how many of its issues are
     /// open and closed: the open ones, or with `all` the closed ones too, in the forge's own
-    /// order, at most [`MILESTONE_PAGES`] pages of them. A page's `purlis.forge_milestones`
-    /// (#6233). Strict.
+    /// order, at most [`MILESTONE_PAGES`] pages of them, in at most
+    /// [`milestone_calls`]`(kind)` calls. A page's `purlis.forge_milestones` (#6233). Strict
+    /// about the list; a milestone whose counts the forge did not answer (GitLab: a closed
+    /// one, one past [`MILESTONE_COUNTS`], or one whose own count failed) has none.
     fn milestone_progress(
         &self,
         caller: &Caller,
@@ -708,6 +710,22 @@ pub struct ItemPage {
 /// once a minute asks a few requests at most, never a thousand (#6233).
 pub const MILESTONE_PAGES: usize = 3;
 
+/// The most milestones of a repo whose issues [`WorkItems::milestone_progress`] counts where the
+/// forge's list carries no counts (GitLab, one `issues_statistics` call each): the first active
+/// ones in the forge's order. A closed milestone, or one past these, is listed with no counts
+/// (#9553's review).
+pub const MILESTONE_COUNTS: usize = 20;
+
+/// **The most calls one [`WorkItems::milestone_progress`] makes on a forge of `kind`**: what a
+/// caller that paces its reads counts for it. GitHub's list carries the counts; GitLab's asks
+/// each counted milestone once more.
+pub const fn milestone_calls(kind: Kind) -> usize {
+    match kind {
+        Kind::GitHub => MILESTONE_PAGES,
+        Kind::GitLab => MILESTONE_PAGES + MILESTONE_COUNTS,
+    }
+}
+
 /// A repo's milestones, as many as [`MILESTONE_PAGES`] pages hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Milestones {
@@ -728,8 +746,10 @@ pub struct MilestoneProgress {
     pub due_on: Option<String>,
     /// `open` or `closed`.
     pub state: String,
-    pub open_issues: u64,
-    pub closed_issues: u64,
+    /// How many of its issues are open, and closed: both `None` where the forge was not asked
+    /// or did not answer ([`WorkItems::milestone_progress`]).
+    pub open_issues: Option<u64>,
+    pub closed_issues: Option<u64>,
     /// Its page.
     pub url: String,
     /// When it last changed, as the forge wrote it (RFC 3339).
@@ -895,14 +915,21 @@ pub trait Requests {
 
     /// **Whether a ruleset protects `branch`** of the repo at `path` (R-146, Q127): GitHub's
     /// rules for the branch, which its rulesets give it, and GitLab's protected branch of that
-    /// name, its way of protecting one. A merge ask reads it as the window, with the app's own
-    /// login ([`crate::mergehold::read`]). Strict.
+    /// name, its way of protecting one. Project readiness reads it
+    /// ([`crate::forge::readiness`]); a merge ask reads the lock instead ([`Requests::lock_facts`]).
+    /// Strict.
     fn ruleset_protects(
         &self,
         caller: &Caller,
         path: &str,
         branch: &str,
     ) -> Result<bool, ForgeError>;
+
+    /// **The lock facts of the repo at `path`** (G6b, #7207), as [`Forge::lock_facts_for`] reads
+    /// them, with `publishing` as the branches that publish. A merge ask reads it as the window
+    /// and shows what [`super::lock::covers_branch`] says of its base, so the ask and the lock
+    /// row read one answer ([`crate::mergehold::read`]). A read that fails is in the facts.
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts;
 
     /// The description `pr` holds, whole: GitHub's `body`, GitLab's `description`. A request
     /// with none is the empty string (ADR 0060: `charter change push` splices its block in).
@@ -1735,8 +1762,8 @@ impl Asker {
         let kind = self.kind();
         let answer = self.sent(caller, call, doing)?;
         if !answer.ok() {
-            return Err(ForgeError::of(
-                answer.failure(),
+            return Err(ForgeError::answered(
+                &answer,
                 format!("{doing} failed: {}", answer.said(kind)),
             ));
         }
@@ -1813,8 +1840,8 @@ impl Asker {
             if missing(&answer) {
                 return Ok(None);
             }
-            return Err(ForgeError::of(
-                answer.failure(),
+            return Err(ForgeError::answered(
+                &answer,
                 format!(
                     "{what_failed} failed ({path}): {}",
                     answer.said(self.kind())

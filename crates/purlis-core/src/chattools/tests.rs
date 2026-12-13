@@ -1225,6 +1225,32 @@ fn a_dispatch_tool_names_its_task_by_number_and_its_text_whole() {
 }
 
 #[test]
+fn dispatch_note_s_waiting_and_until_are_both_given_or_neither() {
+    assert_eq!(
+        dispatch_waiting(&args(json!({"waiting": "ci run 12345", "until": "45m"}))),
+        Ok(Some(crate::silence::Waiting {
+            on: "ci run 12345".to_owned(),
+            for_secs: 45 * 60,
+        }))
+    );
+    assert_eq!(dispatch_waiting(&args(json!({}))), Ok(None));
+    assert_eq!(
+        dispatch_waiting(&args(json!({"waiting": null, "until": null}))),
+        Ok(None)
+    );
+    for one in [
+        json!({"waiting": "ci run 12345"}),
+        json!({"until": "45m"}),
+        json!({"waiting": "ci run 12345", "until": null}),
+    ] {
+        let said = dispatch_waiting(&args(one.clone())).expect_err("one alone");
+        assert!(said.contains("go together"), "{one}: {said}");
+    }
+    assert!(dispatch_waiting(&args(json!({"waiting": 5, "until": "45m"}))).is_err());
+    assert!(dispatch_waiting(&args(json!({"waiting": "ci", "until": "3h"}))).is_err());
+}
+
+#[test]
 fn the_tools_that_write_only_the_chat_s_own_scope_are_named_and_never_among_the_reads() {
     // #3829, ruled 2026-10-29: own-scope work runs without the harness asking, and
     // `ask_operator` is the person's question, asked once by the app. Kept apart from

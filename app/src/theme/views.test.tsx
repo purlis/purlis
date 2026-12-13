@@ -42,6 +42,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { OWN_MARKS, ViewPane } from "../Views";
+import { SOME_WORK, UNREAD_WORK } from "../workRows.fixtures";
 import { SearchTab } from "../SearchTab";
 import type { Offer } from "../actions";
 import { DRAFT, forgetDrafts, wantEdit } from "../memories";
@@ -1493,6 +1494,18 @@ const STATES: State[] = [
       expect(await screen.findByRole("button", { name: /Push tokens/ })).toBeInTheDocument();
       await userEvent.click((await screen.findAllByRole("button", { name: "Land…" }))[0]);
     },
+  },
+  {
+    name: "a workspace's work, its open items (W6)",
+    view: { from: null, view: "work", key: WORKSPACE },
+    answers: { work_model: SOME_WORK },
+    drawn: /Port the picker/,
+  },
+  {
+    name: "a workspace's work, not read from the forge yet (W6)",
+    view: { from: null, view: "work", key: WORKSPACE },
+    answers: { work_model: UNREAD_WORK },
+    drawn: /Not read from the forge yet/,
   },
   {
     name: "the project's dispatches, one read",

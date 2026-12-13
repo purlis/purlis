@@ -144,7 +144,7 @@ impl Query {
 
 /// A time as GitHub's `since` takes it and this fake writes it (`YYYY-MM-DDTHH:MM:SSZ`), which
 /// orders as text; `None` for any other form, which the fake does not model.
-fn iso_time(text: &str) -> Option<&str> {
+pub(crate) fn iso_time(text: &str) -> Option<&str> {
     let b = text.as_bytes();
     let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
     let shaped = b.len() == 20

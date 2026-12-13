@@ -1114,6 +1114,8 @@ describe("a change's Push and Land (#474)", () => {
         base: "main",
         forge: "github",
         request: "pull request",
+        // A chat started on acme/widget#12 works on this branch (W15).
+        closes: "Closes #12",
       },
       {
         repo: "gadget",
@@ -1124,6 +1126,7 @@ describe("a change's Push and Land (#474)", () => {
         base: "main",
         forge: "gitlab",
         request: "merge request",
+        closes: null,
       },
     ];
     const { called } = forge({
@@ -1139,12 +1142,12 @@ describe("a change's Push and Land (#474)", () => {
     const asking = await screen.findByRole("alertdialog");
     expect(
       await within(asking).findByText(
-        /branch change\/api-2 at 6dcb09b5b578 → https:\/\/github.com\/acme\/widget.git, its pull request into main/,
+        /branch change\/api-2 at 6dcb09b5b578 → https:\/\/github.com\/acme\/widget.git, its pull request into main\. This pull request will say Closes #12$/,
       ),
     ).toBeInTheDocument();
     expect(
       within(asking).getByText(
-        /branch change\/api-2 at 6dcb09b5b578 → https:\/\/gitlab.com\/acme\/gadget.git, its merge request into main/,
+        /branch change\/api-2 at 6dcb09b5b578 → https:\/\/gitlab.com\/acme\/gadget.git, its merge request into main$/,
       ),
     ).toBeInTheDocument();
     expect(called("change_push")).toHaveLength(0);
@@ -1175,6 +1178,7 @@ describe("a change's Push and Land (#474)", () => {
           base: "main",
           forge: "github" as const,
           request: "pull request",
+          closes: null,
         },
       ],
       not_pushed: [],

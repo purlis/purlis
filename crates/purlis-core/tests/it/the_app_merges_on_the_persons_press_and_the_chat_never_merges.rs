@@ -282,6 +282,7 @@ fn facts() -> purlis_core::mergehold::Facts {
             failed: Vec::new(),
         },
         ruleset: purlis_core::mergehold::Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at: 40,

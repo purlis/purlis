@@ -251,7 +251,7 @@ GET	/api/v4/projects/{id}/jobs/{job_id}/artifacts/tree	allow	ApiRead
 POST	/api/v4/projects/{id}/jobs/{job_id}/cancel	refuse	NotOnList
 POST	/api/v4/projects/{id}/jobs/{job_id}/erase	refuse	NotOnList
 POST	/api/v4/projects/{id}/jobs/{job_id}/play	refuse	Approval
-POST	/api/v4/projects/{id}/jobs/{job_id}/retry	refuse	NotOnList
+POST	/api/v4/projects/{id}/jobs/{job_id}/retry	allow	CiWrite
 GET	/api/v4/projects/{id}/jobs/{job_id}/trace	allow	ApiRead
 GET	/api/v4/projects/{id}/languages	allow	ApiRead
 GET	/api/v4/projects/{id}/members	refuse	Admin

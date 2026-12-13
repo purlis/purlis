@@ -236,6 +236,18 @@ pub const NOT_STARTED: &str = "sccache.not-started";
 /// answer on its socket ([`script`]) before it goes on without it.
 pub const WAITS: u32 = 50;
 
+/// How long, in seconds, the chat's own server waits for a compile before it stops
+/// (`SCCACHE_IDLE_TIMEOUT`, [`script`]): two hours, where sccache's own is ten minutes (#9560).
+///
+/// sccache counts its idle time from the last compile that **arrived**, not from the last that
+/// ended, so its server stops in the middle of one long compile: a crate the rest of the build
+/// waits on, such as purlis-core under a busy machine's load, that takes longer than the timeout.
+/// The next compile then finds no server and starts one itself, which binds a socket the sandbox
+/// refuses ("Operation not permitted"), and the build stops. Only the commands the chat runs
+/// start its server again, and a build is one command. So the timeout must outlast any one
+/// compile. The cost is a server that idles on for that long after the chat's last compile.
+pub const IDLE_SECONDS: u32 = 2 * 60 * 60;
+
 /// What the file Claude Code reads before each of the chat's commands says for the compile
 /// cache: every `SCCACHE_*` variable the command inherited dropped, then the wrapper `program`,
 /// the cache's folder, its config and the chat's own server's `socket` set. Read by the chat's
@@ -268,7 +280,8 @@ pub const WAITS: u32 = 50;
 ///
 /// The server is its own session (`setsid`, through the system's `perl`), so a command that is
 /// interrupted does not take it down, and zsh does not lower its priority as a background job's
-/// (`BG_NICE`). **A server that does not answer holds up one command**, for [`WAITS`] tenths of a
+/// (`BG_NICE`). It stops only after [`IDLE_SECONDS`] without a compile, so it outlasts any one
+/// compile of the build that keeps it busy (#9560). **A server that does not answer holds up one command**, for [`WAITS`] tenths of a
 /// second, and leaves [`NOT_STARTED`] beside its socket: later commands start it again without
 /// waiting, and the first to find one answering takes the mark away.
 ///
@@ -309,6 +322,7 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          \x20 else\n\
          \x20   [ -S \"$SCCACHE_SERVER_UDS\" ] && /bin/rm -f \"$SCCACHE_SERVER_UDS\"\n\
          \x20   (setopt no_bg_nice 2>/dev/null; SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1 \
+         SCCACHE_IDLE_TIMEOUT={IDLE_SECONDS} \
          /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec {{ $ARGV[0] }} @ARGV or exit 127' \"$RUSTC_WRAPPER\" \
          </dev/null >/dev/null 2>>{log} &) 2>/dev/null\n\
          \x20   if [ ! -e {mark} ]; then\n\

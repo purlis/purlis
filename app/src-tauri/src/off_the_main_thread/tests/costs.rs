@@ -497,6 +497,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "runner_link_now",
             // A task's fresh runners kept (#4569): in memory.
             "fresh_runners_kept",
+            // The queued merges the forge does not say of (#9491): in memory.
+            "queued_merges_unread",
             // Whether the session host is failing, and Try again (#2007): in memory, and a
             // wake of the supervisor's thread.
             "session_host_failing",

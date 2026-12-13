@@ -64,12 +64,86 @@ impl GitLab {
     /// none for a merge request, and one with no pipeline at all has no CI. A tag's pipeline
     /// counts as a sign, which waits where it need not: the listing does not tell a tag from a
     /// branch, and waiting is the side to be wrong on.
+    ///
+    /// Another ref's pipeline says only that the repository has a pipeline file somewhere: it
+    /// is no sign for a request whose head and target both lack the project's pipeline file,
+    /// for which GitLab makes no pipeline at all (a branch that adds the file, as the live
+    /// fixture's `charter/save` does, beside a request off a `main` without one, #8842). That
+    /// is read only where the project's record names its pipeline file in this repository;
+    /// one that names none of it, a file kept in another project or at a URL, or Auto DevOps
+    /// on, keeps the sign. So do a record that does not say Auto DevOps is off (only a present
+    /// `false` lets the file decide), and a `404` other than GitLab's `File Not Found` (a
+    /// commit, a branch or the project it could not find says nothing about the file).
+    ///
+    /// A known gap: on GitLab Ultimate, security policy, pipeline execution policy and
+    /// compliance pipelines run with no pipeline file in the project. Where another ref's
+    /// pipeline came from a policy (its `source` names one), the sign is kept without the file
+    /// check; a compliance pipeline's `source` is the project's own, so it cannot be told apart.
     fn pipelines_expected(
         &self,
         caller: &Caller,
         path: &str,
+        settings: &Value,
         record: &Value,
     ) -> Result<Option<String>, ForgeError> {
+        let Some(Elsewhere { sign, by_policy }) = self.pipeline_elsewhere(caller, path, record)?
+        else {
+            return Ok(None);
+        };
+        if by_policy {
+            return Ok(Some(sign));
+        }
+        let Some(file) = own_pipeline_file(settings) else {
+            return Ok(Some(sign));
+        };
+        let head = record["sha"].as_str().unwrap_or_default();
+        let target = record["target_branch"].as_str().unwrap_or_default();
+        for at in [head, target] {
+            if self.holds_file(caller, path, &file, at)? {
+                return Ok(Some(sign));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `path` holds `file` at `at` (a commit or a branch): only GitLab's `404 File Not
+    /// Found` is no such file. Any other `404` (`Commit Not Found`, `Project Not Found`) cannot
+    /// say the file is absent, so it reads as held: the side that waits.
+    fn holds_file(
+        &self,
+        caller: &Caller,
+        path: &str,
+        file: &str,
+        at: &str,
+    ) -> Result<bool, ForgeError> {
+        let api = format!(
+            "projects/{}/repository/files/{}?ref={}",
+            quote(path),
+            quote(file),
+            quote(at)
+        );
+        let doing = format!("reading whether {path} holds {file} at {at}");
+        let unread = std::cell::Cell::new(false);
+        let found = self.0.found(caller, &api, &doing, |answer| {
+            if no_file(answer) {
+                return true;
+            }
+            let other_404 =
+                answer.failure() == Failure::NotFound || answer.both().contains("(HTTP 404)");
+            unread.set(other_404);
+            other_404
+        })?;
+        Ok(found.is_some() || unread.get())
+    }
+
+    /// The sign [`Self::pipelines_expected`] starts from: a pipeline among the repository's
+    /// twenty newest that ran for a ref other than the request's target branch.
+    fn pipeline_elsewhere(
+        &self,
+        caller: &Caller,
+        path: &str,
+        record: &Value,
+    ) -> Result<Option<Elsewhere>, ForgeError> {
         let doing = format!("reading whether {path} runs pipelines for merge requests");
         let target = record["target_branch"]
             .as_str()
@@ -86,17 +160,64 @@ impl GitLab {
         let newest = answer.as_array().ok_or_else(|| {
             ForgeError::new(format!("{doing}: GitLab's pipelines answer is not a list"))
         })?;
-        Ok(newest
+        let elsewhere: Vec<&Value> = newest
             .iter()
-            .filter_map(|pipeline| pipeline["ref"].as_str())
-            .find(|on| *on != target)
-            .map(|on| {
-                format!(
-                    "this repository ran a pipeline for {}",
-                    crate::shown::readable(on, crate::shown::DISPLAY_LIMIT)
+            .filter(|pipeline| pipeline["ref"].as_str().is_some_and(|on| on != target))
+            .collect();
+        Ok(elsewhere.first().map(|first| Elsewhere {
+            sign: format!(
+                "this repository ran a pipeline for {}",
+                crate::shown::readable(
+                    first["ref"].as_str().unwrap_or_default(),
+                    crate::shown::DISPLAY_LIMIT
                 )
-            }))
+            ),
+            by_policy: elsewhere
+                .iter()
+                .any(|pipeline| pipeline["source"].as_str().is_some_and(by_a_policy)),
+        }))
     }
+}
+
+/// Another ref's pipeline, the sign [`GitLab::pipelines_expected`] starts from.
+struct Elsewhere {
+    /// The sign, in words.
+    sign: String,
+    /// Whether one of those pipelines came from a security or pipeline execution policy, which
+    /// runs with no pipeline file in the project.
+    by_policy: bool,
+}
+
+/// Whether a pipeline's `source` names a policy: `security_orchestration_policy`,
+/// `pipeline_execution_policy`, `pipeline_execution_policy_schedule`, and any later spelling
+/// with `policy` in it.
+fn by_a_policy(source: &str) -> bool {
+    source.contains("policy")
+}
+
+/// The project's pipeline file in its own repository, as its record names it: `ci_config_path`,
+/// where `null` or `""` is `.gitlab-ci.yml`. `None` where the record cannot say: no
+/// `ci_config_path` key (it is never guessed), a file in another project (`file@group/project`)
+/// or at a URL, or Auto DevOps on or not said to be off (no `auto_devops_enabled: false`),
+/// whose pipeline needs no file.
+fn own_pipeline_file(settings: &Value) -> Option<String> {
+    if settings.get("auto_devops_enabled") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    match settings.get("ci_config_path")? {
+        Value::Null => Some(crate::heldact::GITLAB_DEFAULT.to_owned()),
+        Value::String(file) if file.is_empty() => Some(crate::heldact::GITLAB_DEFAULT.to_owned()),
+        Value::String(file) if !file.contains('@') && !file.contains("://") => Some(file.clone()),
+        _ => None,
+    }
+}
+
+/// Whether GitLab answered that no file is at that path and ref: its own `404 File Not Found`,
+/// under a `404` status where the transport saw one. Never a bare `404`, nor `Commit Not
+/// Found`, `Project Not Found` or any other: those cannot say the file is absent.
+fn no_file(answer: &Reply) -> bool {
+    matches!(answer.status, None | Some(404))
+        && answer.both().to_lowercase().contains("404 file not found")
 }
 
 fn set_to_merge_later(record: &Value) -> bool {
@@ -829,6 +950,10 @@ impl Requests for GitLab {
         })
     }
 
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
+    }
+
     /// GitLab's own judgement of the branch (Q252): `protected` on
     /// `repository/branches/{branch}`, which GitLab computes from every protected branch rule,
     /// wildcards (`release/*`) included. A 404 is no such branch, so none ([`no_branch`]); a
@@ -1117,7 +1242,7 @@ impl Requests for GitLab {
                 // A pipeline GitLab skipped at this head is its own word that none will run.
                 Gated::NoneRan if skipped => {}
                 Gated::NoneRan => {
-                    let expected = self.pipelines_expected(caller, path, &record);
+                    let expected = self.pipelines_expected(caller, path, &settings, &record);
                     if let Some(waits) = none_will_run(expected) {
                         return Ok(waits);
                     }

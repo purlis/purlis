@@ -22,6 +22,8 @@ import {
   type ChildAgent,
   type ChatNoticed,
   type ModeDiffers,
+  type RepoLockUnread,
+  type RepoUnlocked,
   type SignInNeeded,
   type HowFailed,
   type Moved,
@@ -148,12 +150,17 @@ export type ChatStates = {
 
 /** What the core noticed of one chat (#6014): `null` is "no", for Stuck?, and "not known", for
  *  work left. `mode` is the mode purlis didn't set that it reported (R-243), or `null`.
- *  `signIn` is the forge sign-ins its route found missing or ended (ADR 0128), one per host. */
+ *  `signIn` is the forge sign-ins its route found missing or ended (ADR 0128), one per host.
+ *  `unlocked` is the repos its route was given whose lock has a gap the person has not
+ *  accepted (G12b), one per repo. */
 export type Noticed = {
   readonly stuck: string | null;
   readonly leftWork: boolean | null;
   readonly mode: ModeDiffers | null;
   readonly signIn: readonly SignInNeeded[];
+  readonly unlocked: readonly RepoUnlocked[];
+  /** The repos its route was given whose lock was not read, each with why (#9507). */
+  readonly lockUnread: readonly RepoLockUnread[];
 };
 
 /** One task that came to nothing, as its asking chat's item is told it (`Need`'s
@@ -958,6 +965,25 @@ export function signInNeededOf(states: ChatStates, session: number): readonly Si
   return states.noticed?.[session]?.signIn ?? NO_SIGN_INS;
 }
 
+const NO_UNLOCKED: readonly RepoUnlocked[] = [];
+
+/** **The repos chat `session`'s route was given whose lock is open** (G12b, #7208), one per
+ *  repo, each with its open gaps and whether it is the day's warning. Empty when none. */
+export function unlockedOf(states: ChatStates, session: number): readonly RepoUnlocked[] {
+  return states.noticed?.[session]?.unlocked ?? NO_UNLOCKED;
+}
+
+const NO_LOCK_UNREAD: readonly RepoLockUnread[] = [];
+
+/** **The repos chat `session`'s route was given whose lock was not read** (#9507), each with
+ *  why. Empty when none. */
+export function lockUnreadOf(states: ChatStates, session: number): readonly RepoLockUnread[] {
+  return states.noticed?.[session]?.lockUnread ?? NO_LOCK_UNREAD;
+}
+
+const sameUnlocked = <T>(a: readonly T[], b: readonly T[]) =>
+  a === b || JSON.stringify(a) === JSON.stringify(b);
+
 const sameSignIns = (a: readonly SignInNeeded[], b: readonly SignInNeeded[]) =>
   a === b ||
   (a.length === b.length &&
@@ -980,13 +1006,19 @@ export function noticed(states: ChatStates, told: ChatNoticed): ChatStates {
     leftWork: told.left_work,
     mode: told.mode ?? null,
     signIn: told.sign_in ?? NO_SIGN_INS,
+    // A core older than G12b tells no locks.
+    unlocked: told.unlocked ?? NO_UNLOCKED,
+    // A core older than #9507 tells no lock not read.
+    lockUnread: told.lock_unread ?? NO_LOCK_UNREAD,
   };
   if (
     was !== undefined &&
     was.stuck === now.stuck &&
     was.leftWork === now.leftWork &&
     sameMode(was.mode, now.mode) &&
-    sameSignIns(was.signIn, now.signIn)
+    sameSignIns(was.signIn, now.signIn) &&
+    sameUnlocked(was.unlocked, now.unlocked) &&
+    sameUnlocked(was.lockUnread, now.lockUnread)
   )
     return states;
   return { ...states, noticed: { ...states.noticed, [told.session]: now } };

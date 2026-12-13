@@ -16,7 +16,9 @@ fn facts() -> Facts {
         repo: "acme/api".to_owned(),
         who_acts: SignIn {
             login: "the-person".to_owned(),
+            id: 1,
         },
+        passing: false,
         read: Ok(Protection {
             repo_id: 4242,
             default_branch: "main".to_owned(),

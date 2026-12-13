@@ -597,7 +597,7 @@
     {
       "at": "worklinks.rs link",
       "writes": "the project's work log",
-      "by": ["chatWorkLink"]
+      "by": ["chatWorkLink", "startChatOnItem"]
     },
     {
       "at": "worklinks.rs unlink",

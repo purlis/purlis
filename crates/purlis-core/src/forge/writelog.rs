@@ -22,7 +22,13 @@
 //!   (`forge::signingkeys`, `signingsetup`).
 //! - **The forge route**: what a chat sends through its proxy is the proxy's
 //!   [`super::proxy::AuditRecord`], and each one that could write is listed here as it is
-//!   recorded, refused or let through, with the chat's id.
+//!   recorded, refused or let through, with the chat's id. A chat's refused requests are
+//!   listed one by one up to [`super::proxy::AuditLog::REFUSED_LISTED`]; past that they are
+//!   counted, and one line says how many more were refused, at most once an hour and as the
+//!   chat ends (#9411), so a chat cannot grow the file without limit by sending what is refused.
+//!   No timer writes that line: the chat's first refusal after the hour does, or its end, so a
+//!   burst followed by silence is counted only as the chat ends, and a crash before then loses
+//!   the count.
 //!
 //! A write is a REST call with a method, or a GraphQL mutation as its backend marked it
 //! ([`Call::mutation`]; ADR 0070): the log never reads a document to tell.
@@ -52,7 +58,8 @@
 //!
 //! `<config>/purlis/forge-writes.jsonl` in the machine store, one JSON object per line. Machine,
 //! device-bound (ADR 0069; `docs/plane-format.md`). Append-only and never trimmed: nothing here
-//! removes a line. A last line torn by a crash is left as it is and the next line starts on a
+//! removes a line. Every write the forge took or was let through is listed; only the refused
+//! route lines past a chat's cap are counted instead of listed. A last line torn by a crash is left as it is and the next line starts on a
 //! line of its own, so one torn write costs that one line. A sandboxed chat neither reads nor
 //! writes it (the human-powers class).
 //!
@@ -351,9 +358,10 @@ pub(super) fn refused(caller: &Caller, forge: &Forge, call: &Call, why: &str) {
     ));
 }
 
-/// List a request chat `chat` sent through its forge route, as the route recorded it, when it
-/// could write.
-pub(super) fn routed(chat: &str, record: &super::proxy::AuditRecord) {
+/// The line for a request chat `chat` sent through its forge route, as the route recorded it,
+/// when it could write; `None` for a read. The route's [`super::proxy::AuditLog`] lists it, and
+/// bounds how many of a chat's refused ones are listed one by one.
+pub(super) fn routed(chat: &str, record: &super::proxy::AuditRecord) -> Option<Written> {
     use super::proxy::Verdict;
     let could_write = match &record.class {
         Some(class) => class.writes(),
@@ -363,13 +371,13 @@ pub(super) fn routed(chat: &str, record: &super::proxy::AuditRecord) {
         ),
     };
     if !could_write {
-        return;
+        return None;
     }
     let (outcome, why) = match record.verdict {
         Verdict::Allowed => (Outcome::Allowed, None),
         Verdict::Refused(refusal) => (Outcome::Refused, Some(format!("{refusal:?}"))),
     };
-    self::record(&Written {
+    Some(Written {
         at: now(),
         by: "route".to_string(),
         chat: Some(chat.to_string()),
@@ -382,11 +390,27 @@ pub(super) fn routed(chat: &str, record: &super::proxy::AuditRecord) {
             .map_or_else(|| "unread".to_string(), |class| format!("{class:?}")),
         outcome,
         why,
-    });
+    })
+}
+
+/// The one line that counts `more` refused writes chat `chat` sent through its route, the last
+/// of them to `host`, that were not listed one by one (#9411).
+pub(super) fn more_refused(chat: &str, host: &str, more: u64) -> Written {
+    Written {
+        at: now(),
+        by: "route".to_string(),
+        chat: Some(chat.to_string()),
+        host: host.to_string(),
+        repo: None,
+        method: "*".to_string(),
+        operation: "refused, counted".to_string(),
+        outcome: Outcome::Refused,
+        why: Some(format!("{more} more refused")),
+    }
 }
 
 /// Append `written` to this process's log, dropping it where there is none.
-fn record(written: &Written) {
+pub(super) fn record(written: &Written) {
     if let Some(root) = store_root() {
         let _ = append(&root, written);
     }
