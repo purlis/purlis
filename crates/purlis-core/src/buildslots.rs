@@ -15,8 +15,9 @@
 //!   killed, what it held is freed. A slot cannot leak.
 //! - **Who goes next:** one slot per chat; the chat that has waited longest first, its age
 //!   running from its first unmet request and kept across a re-ask within
-//!   [`KEEPS_ITS_PLACE_FOR`]; a chat that has waited [`WAITS_AT_MOST`] is told to build at once,
-//!   [`NARROW`] wide.
+//!   [`KEEPS_ITS_PLACE_FOR`]. Free slots are granted before anyone goes narrow: a chat that has
+//!   waited [`WAITS_AT_MOST`] is told to build at once, [`NARROW`] wide, while fewer than
+//!   [`Shape::most_overflowing`] do machine-wide, and its wait is then met, as by a grant.
 //! - **Fails open, never wide** ([`Next::of`]): whatever the host answers, or fails to, the
 //!   asker builds, and always under a width no greater than a slot's.
 //! - **Counts only:** what a chat is told names no other chat.
@@ -40,8 +41,10 @@ pub const WAITS_AT_MOST: Duration = Duration::from_secs(20 * 60);
 /// asks again within this keeps its place.
 pub const KEEPS_ITS_PLACE_FOR: Duration = Duration::from_secs(2 * 60);
 
-/// How many connections one chat may have waiting, or building past its wait, at once.
-pub const MOST_WAITING_FOR_A_CHAT: usize = 8;
+/// How many connections one chat may have waiting, or building past its wait, at once: a
+/// quarter of the machine's, so no one chat fills the pool. A chat's 9th build waits as its
+/// 2nd does.
+pub const MOST_WAITING_FOR_A_CHAT: usize = MOST_WAITING / 4;
 
 /// How many connections the pool holds waiting, or building past their wait, at once.
 pub const MOST_WAITING: usize = 256;
@@ -86,6 +89,12 @@ impl Shape {
     /// How wide a build runs past its wait: [`NARROW`], or the slot's width where narrower.
     pub fn narrow(self) -> usize {
         NARROW.min(self.width).max(1)
+    }
+
+    /// **How many builds run past their wait at once, machine-wide**: as many as there are
+    /// slots. With them, the load stays below `slots × width + slots × narrow`, 1½ the cores.
+    pub fn most_overflowing(self) -> usize {
+        self.slots
     }
 }
 
@@ -383,8 +392,12 @@ impl Pool {
         self.settle(now)
     }
 
-    /// When [`Self::tick`] next has something to do: the first waiter's wait ends.
+    /// When [`Self::tick`] next has something to do: the first waiter's wait ends. None while
+    /// [`Shape::most_overflowing`] build past their wait, which only an end can change.
     pub fn next_due(&self) -> Option<Instant> {
+        if self.overflow.len() >= self.shape.most_overflowing() {
+            return None;
+        }
         self.waiting
             .iter()
             .filter_map(|waiter| self.ages.get(&waiter.owner))
@@ -442,30 +455,24 @@ impl Pool {
         self.ages.get(&owner).map_or(now, |age| age.since)
     }
 
-    /// **Moves the pool on at `now`**: past-wait waiters to overflow, free slots to the oldest
-    /// waiting chats that hold none, and each waiter whose place changed told its new one.
+    /// **`owner`'s wait is met at `now`**, by a grant or by going narrow: another build of its
+    /// still waiting waits from now, and with none its age is let go.
+    fn met(&mut self, owner: Owner, now: Instant) {
+        if self.waiting.iter().any(|waiter| waiter.owner == owner) {
+            if let Some(age) = self.ages.get_mut(&owner) {
+                age.since = now;
+            }
+        } else {
+            self.ages.remove(&owner);
+        }
+    }
+
+    /// **Moves the pool on at `now`**: free slots to the oldest waiting chats that hold none,
+    /// then past-wait waiters to overflow while there is room, and each waiter whose place
+    /// changed told its new one. Granting first means a free slot is never passed over for a
+    /// narrow build.
     fn settle(&mut self, now: Instant) -> Vec<Told> {
         let mut told = Vec::new();
-        // Past their wait: built narrow at once.
-        let mut at = 0;
-        while at < self.waiting.len() {
-            let owner = self.waiting[at].owner;
-            if now.saturating_duration_since(self.since(owner, now)) >= WAITS_AT_MOST {
-                let waiter = self.waiting.remove(at);
-                self.places.remove(&waiter.lease);
-                self.overflow
-                    .insert(waiter.lease, (waiter.owner, waiter.label));
-                told.push(Told {
-                    lease: waiter.lease,
-                    said: Said::Overflow {
-                        overflow: self.shape.narrow(),
-                    },
-                });
-                self.idle_if_nothing_waits(owner, now);
-            } else {
-                at += 1;
-            }
-        }
         // Free slots, each to the oldest waiting chat that holds none: one slot per chat.
         while self.held.len() < self.shape.slots {
             let holding: Vec<Owner> = self.held.values().map(|(owner, _)| *owner).collect();
@@ -486,14 +493,50 @@ impl Pool {
                     granted: self.shape.width,
                 },
             });
-            // Its chat's wait is met. Another build of its still waiting waits from now.
-            if self.waiting.iter().any(|w| w.owner == waiter.owner) {
-                if let Some(age) = self.ages.get_mut(&waiter.owner) {
-                    age.since = now;
-                }
-            } else {
-                self.ages.remove(&waiter.owner);
+            self.met(waiter.owner, now);
+        }
+        // Past their wait, oldest chat first: built narrow at once, while fewer than
+        // `most_overflowing` do. The rest keep waiting, and their places.
+        let room = self
+            .shape
+            .most_overflowing()
+            .saturating_sub(self.overflow.len());
+        let mut past: Vec<(Instant, usize, u64)> = self
+            .waiting
+            .iter()
+            .enumerate()
+            .map(|(at, waiter)| (self.since(waiter.owner, now), at, waiter.lease))
+            .filter(|(since, _, _)| now.saturating_duration_since(*since) >= WAITS_AT_MOST)
+            .collect();
+        past.sort();
+        let going: Vec<u64> = past
+            .into_iter()
+            .take(room)
+            .map(|(_, _, lease)| lease)
+            .collect();
+        let mut narrowed: Vec<Owner> = Vec::new();
+        for lease in going {
+            let Some(at) = self.waiting.iter().position(|waiter| waiter.lease == lease) else {
+                continue;
+            };
+            let waiter = self.waiting.remove(at);
+            self.places.remove(&waiter.lease);
+            self.overflow
+                .insert(waiter.lease, (waiter.owner, waiter.label));
+            told.push(Told {
+                lease: waiter.lease,
+                said: Said::Overflow {
+                    overflow: self.shape.narrow(),
+                },
+            });
+            if !narrowed.contains(&waiter.owner) {
+                narrowed.push(waiter.owner);
             }
+        }
+        // Its chat's wait is met, as by a grant: a chat that keeps asking is not sent narrow
+        // for ever, and takes a free slot when one comes.
+        for owner in narrowed {
+            self.met(owner, now);
         }
         // Places: oldest chat first, then the order they came.
         let mut order: Vec<(Instant, usize, u64)> = self

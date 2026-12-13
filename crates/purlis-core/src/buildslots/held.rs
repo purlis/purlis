@@ -44,7 +44,8 @@ struct Shared {
 
 struct Inner {
     pool: Pool,
-    connections: HashMap<u64, UnixStream>,
+    /// Shared with the polling thread, which polls them without a descriptor of its own.
+    connections: HashMap<u64, Arc<UnixStream>>,
     next: u64,
 }
 
@@ -96,7 +97,7 @@ impl Slots {
         let mut inner = self.lock();
         let lease = inner.next;
         inner.next += 1;
-        inner.connections.insert(lease, connection);
+        inner.connections.insert(lease, Arc::new(connection));
         let now = (self.shared.clock)();
         let told = inner.pool.ask(lease, owner, label, now);
         tell(&mut inner, told, now);
@@ -199,11 +200,11 @@ impl Drop for Slots {
 fn tell(inner: &mut Inner, told: Vec<Told>, now: Instant) {
     let mut left = std::collections::VecDeque::from(told);
     while let Some(Told { lease, said }) = left.pop_front() {
-        let Some(connection) = inner.connections.get_mut(&lease) else {
+        let Some(connection) = inner.connections.get(&lease) else {
             continue;
         };
         let line = said.line();
-        let written = matches!(connection.write(&line), Ok(n) if n == line.len());
+        let written = matches!((&**connection).write(&line), Ok(n) if n == line.len());
         if !written {
             if let Some(connection) = inner.connections.remove(&lease) {
                 let _ = connection.shutdown(std::net::Shutdown::Both);
@@ -223,16 +224,17 @@ fn poll_until_dropped(weak: &Weak<Shared>, woken: Option<&UnixStream>) {
     } else {
         WITH_NOTHING_TO_WAKE_IT
     };
+    // Whether the last poll failed: a failing poll is logged once, and looked at again only
+    // every [`WITH_NOTHING_TO_WAKE_IT`], never spun on.
+    let mut failing = false;
     loop {
         let Some(shared) = weak.upgrade() else { return };
-        let (watched, due): (Vec<(u64, UnixStream)>, Option<Instant>) = {
+        let (watched, due): (Vec<(u64, Arc<UnixStream>)>, Option<Instant>) = {
             let inner = shared.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let watched = inner
                 .connections
                 .iter()
-                .filter_map(|(lease, connection)| {
-                    connection.try_clone().ok().map(|clone| (*lease, clone))
-                })
+                .map(|(lease, connection)| (*lease, Arc::clone(connection)))
                 .collect();
             (watched, inner.pool.next_due())
         };
@@ -248,13 +250,24 @@ fn poll_until_dropped(weak: &Weak<Shared>, woken: Option<&UnixStream>) {
             .chain(
                 watched
                     .iter()
-                    .map(|(_, connection)| PollFd::new(connection, PollFlags::IN)),
+                    .map(|(_, connection)| PollFd::new(&**connection, PollFlags::IN)),
             )
             .collect();
         let timeout = Timespec::try_from(wait).ok();
         match poll(&mut waits, timeout.as_ref()) {
-            Ok(_) | Err(rustix::io::Errno::INTR) => {}
-            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            Ok(_) | Err(rustix::io::Errno::INTR) => failing = false,
+            Err(err) => {
+                if !failing {
+                    tracing::warn!(
+                        "purlis: the build slots' thread could not poll its {} connections \
+                         ({err}); it looks again every second, so an ended build's slot may \
+                         be freed late",
+                        watched.len()
+                    );
+                }
+                failing = true;
+                std::thread::sleep(WITH_NOTHING_TO_WAKE_IT);
+            }
         }
         let first = usize::from(woken.is_some());
         if let Some(woken) = woken

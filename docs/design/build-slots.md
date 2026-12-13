@@ -139,24 +139,33 @@ make -- -j8`. Its label is "a build".
 
 - **One slot per chat.** A chat's second build waits for its first to end, even with slots
   free. A chat cannot hold more than one slot of N. Holding every slot takes N chats. A chat
-  that may dispatch tasks can start that many, and so can delay other chats' builds by at most
-  the 20-minute bound below.
+  that may dispatch tasks can start that many, and so can delay other chats' builds until
+  their 20-minute wait ends, as below.
 - **The oldest waiting chat is granted first.** A chat's waiting age runs from its first unmet
   request, not from its connection. A command cut off at its timeout that asks again within 2
   minutes keeps its place. This matters because a foreground Bash call ends at 2 to 10 minutes
   and a build here can wait longer.
 - **Waiting is bounded.** After 20 minutes the host answers `{"overflow": 2}`, and the shim
-  says so and builds narrow: unslotted,
-  under a private jobserver of 2, with the test-thread variables at 2. The 20 minutes run from
-  the chat's first unmet request, which the host keeps per chat, not from each connection, so
-  a foreground command cut off at each timeout still reaches it. Slots must never stop a chat
-  working. **This is where the limit gives**: on a day when queues pass 20 minutes, more than
-  N builds run, each 2 wide. The load then stays near (N × K) + 2 × (the narrow builds), not
-  near T. The host decides it, since only the host keeps the chat's age. The shim keeps its
-  connection open, so the Builds list shows such builds apart.
+  says so and builds narrow: unslotted, under a private jobserver of 2, with the test-thread
+  variables at 2. The 20 minutes run from the chat's first unmet request, which the host keeps
+  per chat, not from each connection, so a foreground command cut off at each timeout still
+  reaches it. The host decides it, since only the host keeps the chat's age. The shim keeps
+  its connection open, so the Builds list shows such builds apart.
+  - **A free slot comes first.** Each time the pool moves, it grants free slots before it sends
+    anyone narrow, so a chat past its wait takes a free slot like any other.
+  - **Going narrow meets the chat's wait**, as a grant does: its next build waits from then, not
+    from its first request, so a chat that keeps asking is not sent narrow for ever.
+  - **At most N builds run narrow at once, machine-wide.** A chat past its wait while N
+    already do keeps waiting, oldest first, and goes narrow when one of them ends or is
+    granted a slot when one frees, whichever comes first. **This is where the limit gives**:
+    on a day when queues pass 20 minutes, up to 2N builds run, N of them 2 wide. The load then
+    stays below (N × K) + (N × 2), at most 1½ T, for every build the host holds. Past that, a
+    chat's wait can pass 20 minutes.
 - **The host bounds what it holds:**
-  - 8 waiting connections per chat and 256 on the machine; past either, the request is
-    refused and the build runs at once.
+  - 64 waiting connections per chat (a quarter of the machine's) and 256 on the machine. A
+    chat's 9th build waits like its 2nd. Past either bound, the request is refused and the
+    build runs at once, 2 wide, outside the load bound above: the one case that does, and only
+    with 64 of one chat's builds, or 256 builds, already waiting.
   - Lines of at most 512 bytes.
   - Answers are written without blocking; a waiter that does not read them is dropped.
 - **A chat's slots end with the chat.** When the host ends a chat, it drops its held and
@@ -224,7 +233,8 @@ slots do not stop it. CPU containment is a different tool, outside this issue. W
 
 - No chat takes a slot in another's name.
 - No chat holds more than one slot.
-- No waiter waits more than 20 minutes, and past that it builds only 2 wide.
+- No build runs wider than a slot, and past its 20-minute wait it builds only 2 wide, with at
+  most N such builds at once.
 - No chat learns which other chats are building.
 
 ## sccache: measured, and it does overshoot
@@ -249,10 +259,11 @@ with cargo 1.100.1 and sccache 0.19.0:
 So, with sccache on, a slotted build is bounded at about K rustc processes, each up to T
 threads in codegen, not K cores. The remedy belongs with the shim (part 2): start the chat's
 sccache server under a jobserver of its own of a few tokens, handed in its environment as it
-starts, in place of its core-count pool. That sccache takes an inherited jobserver over its own
-is read from its source, not yet measured: part 2 measures it, and the remedy, by peak load: two purlis-core builds under slots, sccache on. Thread counts could not be
-read in the sandbox (`ps -M` sees no other process's threads there), so the jobserver each
-rustc inherited is the evidence.
+starts, in place of its core-count pool. That sccache uses a jobserver it inherits in place of
+its own was read from its source, not yet measured. Part 2 measures it, and the remedy, by peak
+load: two purlis-core builds under slots, with sccache on. Thread counts could not be read in
+the sandbox (`ps -M` sees no other process's threads there), so the jobserver each rustc
+inherited is the evidence.
 
 ## Not in this design
 
@@ -269,10 +280,11 @@ rustc inherited is the evidence.
 
 About **6 to 7 days**: the table's 5½, plus CI rounds and the guard oracle's marker commits. The
 task that wrote this design was to stop after the design if the work came to more than about 2
-days, so this pull request carries the design alone. Hook-socket tests bind a socket, which a
-task chat's sandbox denies, so they are read only in CI, at about an hour a round. `sandbox`
-and `hookwire` sources are on the guard oracle's reader list (`tools/guard-oracle/readers.toml`),
-so check whether each part needs the marker commits.
+days. It did, so each part comes in a pull request of its own, part 1 with this design.
+Hook-socket tests bind a socket, which a task chat's sandbox denies, so they are read only in
+CI, at about an hour a round. `sandbox` and `hookwire` are in the `[outside]` table of the guard
+oracle's reader list (`tools/guard-oracle/readers.toml`), not its paths, so part 1 needs no
+marker commits; check each later part against the list.
 
 | part                                                                                      | days |
 | ----------------------------------------------------------------------------------------- | ---- |
