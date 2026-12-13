@@ -8101,6 +8101,26 @@ impl Chats {
         purlis_core::awareness::answer(&known, session, tell, told.entry(session).or_default())
     }
 
+    /// **Chat `session`'s turn's roster, held to what its last turn was told** (#9570,
+    /// [`purlis_core::awareness::Working::roster_since`]): only the tasks that changed, and how
+    /// many did not. What it lists is from then what the chat was told, where `delivered` says
+    /// its answer reached the chat; where not (its hook hung up first), the next turn lists it
+    /// again.
+    pub fn roster_since_told(
+        &self,
+        session: u32,
+        working: purlis_core::awareness::Working,
+        delivered: impl FnOnce() -> bool,
+    ) -> purlis_core::awareness::Working {
+        let mut told = lock(&self.told);
+        let told = told.entry(session).or_default();
+        let (working, roster) = working.roster_since(told);
+        if delivered() {
+            told.roster_delivered(roster);
+        }
+        working
+    }
+
     /// **Every chat this app has open, as `purlis.chats` lists them** (#6235): from the record
     /// the window's Chats tree is drawn from (its lineage is `from`), with each one's facts as
     /// `facts_of` reads them off the board, and when it last moved as `last_of` has it. Names,
@@ -11038,6 +11058,16 @@ impl Own {
             .max()
     }
 
+    /// **The command lines of its background commands still running below its program
+    /// `program`** (#9570, [`purlis_core::ownwork::running::still_running`]), where their
+    /// output files are conversation `conversation`'s own.
+    pub(crate) fn commands_still_running(&self, program: u32, conversation: &str) -> Vec<String> {
+        purlis_core::ownwork::running::still_running(program, &self.pieces, conversation)
+            .into_iter()
+            .map(|piece| piece.what.clone())
+            .collect()
+    }
+
     /// Whether every piece of it is among `named`, by its id: what an ask that named them
     /// covers (SC-4d, #7633).
     pub(crate) fn all_named(&self, named: &[String]) -> bool {
@@ -11800,3 +11830,7 @@ mod switching_tests;
 #[cfg(all(test, unix))]
 #[path = "chats/tests/a_start_in_a_folder_being_removed.rs"]
 mod a_start_in_a_folder_being_removed_tests;
+
+#[cfg(all(test, unix))]
+#[path = "chats/tests/running_commands.rs"]
+mod running_commands_tests;

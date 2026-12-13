@@ -721,6 +721,17 @@ pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
+/// The TLS every `ureq` agent here speaks: the operating system's trust store, over
+/// [`ring_provider`]. Named, because since 3.6 `ureq`'s `rustls` feature picks aws-lc-rs on its
+/// own; core takes `rustls-no-provider`, and an agent built without a provider panics on its
+/// first `https` request.
+pub(crate) fn ureq_tls() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(Arc::new(ring_provider()))
+        .build()
+}
+
 fn client_config(
     host: &str,
     files: &Files,
