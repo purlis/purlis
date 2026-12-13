@@ -798,7 +798,7 @@ impl rustls::server::ResolvesServerCert for CurrentKey {
 
 /// The TLS the port serves: 1.3 alone.
 fn tls(keys: Arc<MountedKeys>) -> Result<rustls::ServerConfig, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::ring_provider());
     Ok(rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|_| "TLS 1.3 is not available".to_owned())?
