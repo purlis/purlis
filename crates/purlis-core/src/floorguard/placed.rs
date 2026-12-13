@@ -53,15 +53,22 @@ pub(super) fn fill_of(text: &str, spelled: &str) -> Fill {
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         match c {
+            // Quoted text is literal, but zsh still reads its dots as a range's `..`
+            // ([`merge::quoted_for_braces`]).
             '\\' => {
                 // An escaped character is that character.
+                let escaped = chars.get(i + 1..i + 2).unwrap_or(&[]);
+                unquoted.push_str(&merge::quoted_for_braces(escaped, false));
                 i += 2;
             }
             '\'' => match chars
                 .get(i + 1..)
                 .and_then(|rest| rest.iter().position(|&q| q == '\''))
             {
-                Some(at) => i += at + 2,
+                Some(at) => {
+                    unquoted.push_str(&merge::quoted_for_braces(&chars[i + 1..i + 1 + at], false));
+                    i += at + 2;
+                }
                 None => return Fill::Open,
             },
             '"' => {
@@ -75,6 +82,7 @@ pub(super) fn fill_of(text: &str, spelled: &str) -> Fill {
                     }
                     one_word = true;
                 }
+                unquoted.push_str(&merge::quoted_for_braces(body, true));
                 i = end;
             }
             // zsh's extended glob makes `#`, `~` and `^` operators anywhere in a word
