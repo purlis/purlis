@@ -574,11 +574,18 @@ fn a_program_name(name: &str) -> bool {
         .any(|end| name.ends_with(end))
 }
 
-/// O7: a name gh, glab or jj reads its settings from (`GH_REPO`, `GLAB_CONFIG_DIR`, `JJ_CONFIG`).
+/// O7: a name gh, glab or jj reads its settings from (`GLAB_CONFIG_DIR`, `JJ_CONFIG`). Which
+/// repository, host or token gh or glab talks to (`GH_REPO`, `GH_HOST`, `GH_TOKEN`,
+/// `GH_ENTERPRISE_TOKEN`) runs no program and reads no config: plain, documented usage, so none.
 fn a_forge_cli_name(name: &str) -> bool {
-    ["GH_", "GLAB_", "JJ_"]
-        .iter()
-        .any(|start| name.starts_with(start))
+    let a_target = ["GH_", "GLAB_"].iter().any(|start| name.starts_with(start))
+        && ["_REPO", "_HOST", "_TOKEN"]
+            .iter()
+            .any(|end| name.ends_with(end));
+    !a_target
+        && ["GH_", "GLAB_", "JJ_"]
+            .iter()
+            .any(|start| name.starts_with(start))
 }
 
 /// Whether `NAME=value` sets a steering name ([`a_steering_name`]) to a value that may steer:
@@ -662,7 +669,8 @@ fn assignment(word: &str) -> (&str, &str) {
 /// Whether `text` names a program that may write as a word of its own: `git` in
 /// `/usr/bin/git add -A;:`, not in `github`. In any case (O7: macOS's file system folds it, so
 /// `Git` runs git), and with quotes and backslashes taken out as the shell takes them out
-/// (`g''it`). A variable's name is no program: `$PURLIS`, `${GH}`, `PURLIS=…`.
+/// (`g''it`). A variable's name in another case is no program (`$PURLIS`, `${GH}`,
+/// `PURLIS=…`); one spelled as the writer is (`$git`): see [`names_one_of`].
 fn names_a_writer_in(text: &str) -> bool {
     names_one_of(text, &WRITERS, false)
 }
@@ -676,80 +684,160 @@ fn names_a_repo_writer_in(text: &str) -> bool {
 
 /// [`names_a_writer_in`] for the programs `names`; `as_a_program` leaves out a token after a `.`
 /// or before a `/`.
+///
+/// A token that is a writer as written, in its own case, counts wherever it stands, a variable's
+/// name included (`$git`, `git=`), as it did before O7: a variable may really be named git, and
+/// an ANSI-C or locale string (`$'git'`) reads as one once its quotes are out. Only a token that
+/// is a writer once its case is folded is skipped as a name (`$PURLIS`, `${GH}`, `GIT=…`), and
+/// that is decided on the text as written, before the quotes are taken out.
 fn names_one_of(text: &str, names: &[&str], as_a_program: bool) -> bool {
     let word_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    let chars: Vec<char> = text.chars().filter(|c| !"'\"\\".contains(*c)).collect();
+    if !as_a_program
+        && text
+            .split(|c: char| !word_char(c))
+            .any(|token| names.contains(&token))
+    {
+        return true;
+    }
+    let raw: Vec<char> = text.chars().collect();
+    // The text with its quotes and backslashes taken out, each character with its place in `raw`.
+    let kept: Vec<(usize, char)> = raw
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, c)| !"'\"\\".contains(*c))
+        .collect();
     let mut k = 0;
-    while k < chars.len() {
-        if !word_char(chars[k]) {
+    while k < kept.len() {
+        if !word_char(kept[k].1) {
             k += 1;
             continue;
         }
         let start = k;
-        while k < chars.len() && word_char(chars[k]) {
+        while k < kept.len() && word_char(kept[k].1) {
             k += 1;
         }
-        let a_name = (start > 0
-            && (chars[start - 1] == '$'
-                || (chars[start - 1] == '{' && start > 1 && chars[start - 2] == '$')))
-            || chars.get(k) == Some(&'=');
-        let token: String = chars[start..k]
-            .iter()
-            .collect::<String>()
-            .to_ascii_lowercase();
-        // After `:` the `-` or `+` is an expansion's operator: `${f:-git}`.
-        let token = if start > 0 && chars[start - 1] == ':' {
-            token.trim_start_matches(['-', '+'])
+        let (first, last) = (kept[start].0, kept[k - 1].0);
+        let raw_before = |n: usize| first.checked_sub(n).map(|at| raw[at]);
+        let braced = raw_before(1) == Some('{') && raw_before(2) == Some('$');
+        let a_name = raw_before(1) == Some('$') || braced || raw.get(last + 1) == Some(&'=');
+        let token: String = kept[start..k].iter().map(|&(_, c)| c).collect();
+        let a_path_part = as_a_program
+            && ((start > 0 && kept[start - 1].1 == '.')
+                || kept.get(k).map(|&(_, c)| c) == Some('/'));
+        // Each candidate and whether it stands as a name.
+        let candidates: Vec<(&str, bool)> = if start > 0 && kept[start - 1].1 == ':' {
+            // After `:` the `-` or `+` is an expansion's operator: `${f:-git}`.
+            vec![(token.trim_start_matches(['-', '+']), a_name)]
+        } else if let Some((name, default)) = token.split_once('-').filter(|_| braced) {
+            // `${f-git}`: past the name, the `-` is the operator, and its default no name.
+            vec![(name, true), (default, false)]
         } else {
-            token.as_str()
+            vec![(token.as_str(), a_name)]
         };
-        let a_path_part =
-            as_a_program && ((start > 0 && chars[start - 1] == '.') || chars.get(k) == Some(&'/'));
-        if !a_name && !a_path_part && names.contains(&token) {
+        let named = candidates.iter().any(|&(candidate, a_name)| {
+            names.contains(&candidate)
+                || (!a_name && names.contains(&candidate.to_ascii_lowercase().as_str()))
+        });
+        if named && !a_path_part {
             return true;
         }
     }
     false
 }
 
-/// Whether `pattern`, a glob (`*`, `?`, `[…]`) in any case, matches `name`.
+/// Whether `pattern`, a glob (`*`, `?`, `[…]`) in any case, matches `name`. A run of `*` is
+/// one, and the match is a table over the pattern's parts and `name`'s places, so its cost is
+/// the pattern's length times the name's, however many stars the pattern holds (O7 review).
 fn a_glob_matches(pattern: &[u8], name: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => name.is_empty(),
-        Some((b'*', rest)) => (0..=name.len()).any(|k| a_glob_matches(rest, &name[k..])),
-        Some((b'?', rest)) => !name.is_empty() && a_glob_matches(rest, &name[1..]),
-        Some((b'[', rest)) => {
-            let Some(close) = rest.iter().skip(1).position(|&b| b == b']').map(|k| k + 1) else {
-                return name.first() == Some(&b'[') && a_glob_matches(rest, &name[1..]);
-            };
-            let Some((&c, tail)) = name.split_first() else {
-                return false;
-            };
-            let class = &rest[..close];
-            let (negated, class) = match class.split_first() {
-                Some((b'!' | b'^', more)) => (true, more),
-                _ => (false, class),
-            };
-            let c = c.to_ascii_lowercase();
-            let mut k = 0;
-            let mut hit = false;
-            while k < class.len() {
-                let lo = class[k].to_ascii_lowercase();
-                if class.get(k + 1) == Some(&b'-') && k + 2 < class.len() {
-                    hit |= (lo..=class[k + 2].to_ascii_lowercase()).contains(&c);
-                    k += 3;
-                } else {
-                    hit |= lo == c;
-                    k += 1;
+    enum Part<'a> {
+        Star,
+        One,
+        Class { set: &'a [u8], negated: bool },
+        Byte(u8),
+    }
+    let in_class = |set: &[u8], c: u8| {
+        let c = c.to_ascii_lowercase();
+        let mut k = 0;
+        let mut hit = false;
+        while k < set.len() {
+            let lo = set[k].to_ascii_lowercase();
+            if set.get(k + 1) == Some(&b'-') && k + 2 < set.len() {
+                hit |= (lo..=set[k + 2].to_ascii_lowercase()).contains(&c);
+                k += 3;
+            } else {
+                hit |= lo == c;
+                k += 1;
+            }
+        }
+        hit
+    };
+    let mut parts = Vec::new();
+    let mut k = 0;
+    while k < pattern.len() {
+        match pattern[k] {
+            b'*' => {
+                if !matches!(parts.last(), Some(Part::Star)) {
+                    parts.push(Part::Star);
+                }
+                k += 1;
+            }
+            b'?' => {
+                parts.push(Part::One);
+                k += 1;
+            }
+            b'[' => {
+                let rest = &pattern[k + 1..];
+                match rest.iter().skip(1).position(|&b| b == b']') {
+                    Some(close) => {
+                        let class = &rest[..close + 1];
+                        let (negated, set) = match class.split_first() {
+                            Some((b'!' | b'^', more)) => (true, more),
+                            _ => (false, class),
+                        };
+                        parts.push(Part::Class { set, negated });
+                        k += close + 3;
+                    }
+                    None => {
+                        parts.push(Part::Byte(b'['));
+                        k += 1;
+                    }
                 }
             }
-            hit != negated && a_glob_matches(&rest[close + 1..], tail)
-        }
-        Some((&p, rest)) => {
-            name.first().is_some_and(|&c| c.eq_ignore_ascii_case(&p))
-                && a_glob_matches(rest, &name[1..])
+            b => {
+                parts.push(Part::Byte(b));
+                k += 1;
+            }
         }
     }
+    // `reach[j]`: the parts read so far match `name[..j]`.
+    let mut reach = vec![false; name.len() + 1];
+    reach[0] = true;
+    for part in &parts {
+        let mut next = vec![false; name.len() + 1];
+        match part {
+            Part::Star => {
+                let mut any = false;
+                for j in 0..=name.len() {
+                    any |= reach[j];
+                    next[j] = any;
+                }
+            }
+            _ => {
+                for j in 1..=name.len() {
+                    let c = name[j - 1];
+                    let fits = match part {
+                        Part::One | Part::Star => true,
+                        Part::Class { set, negated } => in_class(set, c) != *negated,
+                        Part::Byte(p) => c.eq_ignore_ascii_case(p),
+                    };
+                    next[j] = reach[j - 1] && fits;
+                }
+            }
+        }
+        reach = next;
+    }
+    reach[name.len()]
 }
 
 /// Whether a program word runs a writer while not spelling it as the guards read one (O7): in
@@ -1129,6 +1217,14 @@ fn steering_of(argv: &[String], found: &mut Steering) {
     // In an env-like wrapper's words before the program it runs: a computed word there may be
     // an assignment (`env "$e" git …`).
     let mut env_prefix = false;
+    // Whether a word from each place on names a writer as written: read once per segment, so
+    // a long prefix of computed words costs no more than its length (O7 review).
+    let mut writer_after = vec![false; argv.len() + 1];
+    if argv.iter().any(|word| shellwrap::base_lower(word) == "env") {
+        for k in (0..argv.len()).rev() {
+            writer_after[k] = writer_after[k + 1] || names_a_writer_literally(&argv[k]);
+        }
+    }
     for (k, word) in argv.iter().enumerate() {
         let assigns = at.is_none_or(|at| k < at || after_env || name_setter || computed_prog);
         if assigns && an_assignment(word) {
@@ -1140,7 +1236,7 @@ fn steering_of(argv: &[String], found: &mut Steering) {
         if env_prefix && k > 0 {
             let an_option_value = argv[k - 1].len() == 2 && argv[k - 1].starts_with('-');
             if computed(word) && !an_option_value {
-                found.sets |= argv[k + 1..].iter().any(|w| names_a_writer_literally(w));
+                found.sets |= writer_after[k + 1];
             } else if !word.starts_with('-') && !an_assignment(word) && !an_option_value {
                 env_prefix = false;
             }
@@ -1339,21 +1435,23 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
     }
     match prog.as_str() {
         "find" | "gfind" | "fd" | "fdfind" => {
-            if let Some(k) = words.iter().position(|w| {
-                matches!(
-                    w.as_str(),
-                    "-exec"
-                        | "-execdir"
-                        | "-ok"
-                        | "-okdir"
-                        | "-x"
-                        | "--exec"
-                        | "-X"
-                        | "--exec-batch"
-                )
-            }) {
+            let flags: &[&str] = if prog.starts_with("fd") {
+                &["-x", "--exec", "-X", "--exec-batch"]
+            } else {
+                &["-exec", "-execdir", "-ok", "-okdir"]
+            };
+            for (k, _) in words
+                .iter()
+                .enumerate()
+                .filter(|(_, w)| flags.contains(&w.as_str()))
+            {
                 let payload = &words[k + 1..];
-                found.reroutes |= any_writer(payload);
+                // A search that only reads its files for a writer's name runs none
+                // (`-exec grep -l git {} +`); any other program handed a writer's name may run it.
+                let a_reader = payload
+                    .first()
+                    .is_some_and(|w| READERS_OF_FILES.contains(&shellwrap::base_lower(w).as_str()));
+                found.reroutes |= !a_reader && any_writer(payload);
                 found.carrier |= payload.first().is_some_and(|w| a_shell(w));
             }
         }
@@ -1393,6 +1491,12 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
         _ => {}
     }
 }
+
+/// The programs a `find` or `fd` exec may hand a writer's name to without running it: they
+/// only read their files and print what they find.
+const READERS_OF_FILES: &[&str] = &[
+    "grep", "egrep", "fgrep", "wc", "cat", "head", "tail", "ls", "stat", "file", "du",
+];
 
 /// Whether `word` holds an expansion that assigns its variable: `${X=…}`, `${X:=…}`, zsh's
 /// `${X::=…}`, after any zsh flags (`${(P)n::=…}`). `${x//=/_}` and `${x:-a=b}` do not.
@@ -1951,6 +2055,89 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_writer_as_written_counts_where_it_stands_as_a_name_and_a_forge_setting_or_search_does_not()
+    {
+        let mut wrong = Vec::new();
+        for cmd in [
+            // An ANSI-C string reads as a variable's name once its quotes are out: `$'git'`.
+            "trap \"\\$'git' add -A\" EXIT",
+            "trap \": ; \\$'git' add -A\" EXIT",
+            "f=\"\\$'git' add -A\"; eval $f",
+            "f=\"\\$'git' add -A\"; sh -c \"$f\"",
+            "LESSOPEN=\"|\\$'git' add -A %s\" less f",
+            "PAGER=\"\\$'git' add -A;:\" man ls",
+            "EDITOR=\"\\$'git' add -A;:\" crontab -e",
+            "ENV=/tmp/zz sh -c \"\\$'git' status\"",
+            "echo \"\\$'git' add -A\" | sh",
+            "ssh localhost \"cd /x && \\$'git' add -A\"",
+            "su -c \"\\$'git' add -A\" me",
+            "find . -maxdepth 0 -exec sh -c \"\\$'git' add -A\" \\;",
+            "PS4=\"\\$(\\$'git' add -A)\" sh -xc true",
+            // A variable really named git, or `git=` as a word.
+            "git=$(echo /usr/bin/gi?); GIT_EXTERNAL_DIFF='touch /tmp/zz;:' $git diff",
+            "git=$(echo /usr/bin/gi?); GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${git} diff",
+            "git=$(echo /usr/bin/gi?); HOME=/tmp/zz $git status",
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' command -p env git=1 sh -c '$0 diff' /usr/bin/gi?",
+            "git=$(echo /usr/bin/gi?); chdir /x; $git add -A",
+            // The hyphen default, twin of `${f:-git}`.
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${f-git} diff",
+            "echo '${f-git} add -A' | sh",
+            "find . -maxdepth 0 -exec ${f-git} add -A \\;",
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${f-Git} diff",
+            // A forge CLI's config, and an exec that runs a writer after one that reads.
+            "GLAB_CONFIG_DIR=/tmp/zz glab mr list",
+            "GH_CONFIG_DIR=/tmp/zz gh pr list",
+            "find . -exec grep -l x {} \\; -exec git add -A \\;",
+            "find . -exec cat {} \\; -exec sh -c 'git add -A' \\;",
+            "find . -maxdepth 0 -exec nice git add -A \\;",
+        ] {
+            if steering_refusal(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "GH_REPO=o/r gh pr list",
+            "GH_HOST=github.com gh auth status",
+            "GH_TOKEN=$(cat t) gh api user",
+            "GH_ENTERPRISE_TOKEN=x gh api user",
+            "find . -name '*.md' -exec grep -l purlis {} +",
+            "find . -name '*.rs' -exec grep -n 'git' {} +",
+            "fd -e rs -x grep -H gh {}",
+            "\"$PURLIS\" worktree push",
+            "echo \"${GH}\"; gh pr list",
+        ] {
+            if steering_refusal(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_glob_of_many_stars_is_matched_in_time_proportional_to_its_length() {
+        // Each `*` tried every split of the name, with no table: about the sixth power of the
+        // stars for `purlis` (O7 review: 181 s for a 48-byte line at the gate, debug).
+        let pattern = format!("{}z", "*".repeat(64));
+        let began = std::time::Instant::now();
+        assert!(!a_writer_spelled_otherwise(&pattern));
+        assert!(!a_glob_matches(pattern.as_bytes(), b"purlis"));
+        let long = format!("{}z", "*?".repeat(32 * 1024));
+        assert!(!a_writer_spelled_otherwise(&long));
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
+        assert!(a_glob_matches(b"**g**[!x]**[a-z]***", b"git"));
+        assert!(a_glob_matches(b"*", b""));
+        assert!(!a_glob_matches(b"?", b""));
+        assert!(a_glob_matches(b"[]]x", b"]x"));
+        assert!(a_glob_matches(b"G[I]*", b"git"));
+        assert!(!a_glob_matches(b"g[!i]t", b"git"));
+        assert!(a_glob_matches(b"a[b", b"a[b"));
     }
 
     #[test]

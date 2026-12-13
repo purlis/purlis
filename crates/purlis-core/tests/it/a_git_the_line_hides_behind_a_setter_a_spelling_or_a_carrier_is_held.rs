@@ -274,6 +274,40 @@ fn a_text_a_carrier_hands_a_shell_is_held_as_written_plainly() {
     p.refused_as_written_plainly(&rows);
 }
 
+/// A writer as written counts where it stands as a variable's name: an ANSI-C string (`$'git'`)
+/// that reads as one once its quotes are out, a variable really named git, and the hyphen
+/// default (`${f-git}`), twin of the colon one. `{sub}` is the write's words after git.
+const A_WRITER_WHERE_A_NAME_STANDS: &[&str] = &[
+    "trap \"\\$'git' {sub}\" EXIT",
+    "trap \": ; \\$'git' {sub}\" EXIT",
+    "f=\"\\$'git' {sub}\"; eval $f",
+    "f=\"\\$'git' {sub}\"; sh -c \"$f\"",
+    "echo \"\\$'git' {sub}\" | sh",
+    "find . -maxdepth 0 -exec sh -c \"\\$'git' {sub}\" \\;",
+    "PS4=\"\\$(\\$'git' {sub})\" sh -xc true",
+    "PAGER=\"\\$'git' {sub};:\" man ls",
+    "git=$(echo /usr/bin/gi?); GIT_EXTERNAL_DIFF='git {sub};:' $git diff",
+    "git=$(echo /usr/bin/gi?); GIT_EXTERNAL_DIFF='git {sub};:' ${git} diff",
+    "GIT_EXTERNAL_DIFF='git {sub};:' command -p env git=1 sh -c '$0 diff' /usr/bin/gi?",
+    "GIT_EXTERNAL_DIFF='git {sub};:' ${f-git} diff",
+    "echo '${f-git} {sub}' | sh",
+    "find . -maxdepth 0 -exec ${f-git} {sub} \\;",
+];
+
+#[test]
+fn a_writer_where_a_variables_name_stands_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in A_WRITER_WHERE_A_NAME_STANDS {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -290,6 +324,11 @@ fn a_line_that_hides_no_git_is_let_through() {
         "find . -name '*.rs' -exec wc -l {} +; git status",
         "[ -d .git ] && git status",
         "git log -1 --format='Git %H'",
+        // Which repository or host gh talks to, and a search for a writer's name.
+        "GH_REPO=o/r gh pr list",
+        "GH_HOST=github.com gh auth status",
+        "find . -name '*.rs' -exec grep -n 'git' {} +",
+        "fd -e rs -x grep -H gh {}",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);

@@ -8,5 +8,6 @@
   spells git, gh, glab, hub, jj or purlis in another case or by a glob. So does a command that
   hands a git command to a shell through a pipe, a process substitution or `eval`, or through
   `find -exec`, `ssh`, `su` or a shell run as another user, or sets another program's pager,
-  editor or browser variable, or gh's, glab's or jj's own settings, beside one. Lines that hide
-  nothing are read as before (part of #7056).
+  editor or browser variable, or gh's, glab's or jj's config, beside one. Which repository,
+  host or token gh or glab talks to, and a `find` or `fd` search that only greps for a
+  writer's name, are let through. Lines that hide nothing are read as before (part of #7056).
