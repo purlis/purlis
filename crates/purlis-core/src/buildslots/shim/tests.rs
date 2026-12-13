@@ -132,7 +132,7 @@ fn asked_of(host: impl FnOnce(UnixStream) + Send + 'static) -> Option<(usize, Ho
             token: None,
             reconnects_for: Duration::from_millis(100),
             first_answer_within: Duration::from_millis(300),
-            gives_up_after: Duration::from_millis(900),
+            quiet_at_most: Duration::from_millis(900),
         };
         let asked = ask(
             Some(&mut asking),
@@ -157,8 +157,8 @@ fn an_app_that_never_answers_lets_the_build_run_a_slot_wide() {
 }
 
 /// **An app that says a place and then nothing more lets the build go narrow** (#9577's
-/// review): past [`GIVES_UP_AFTER`], a little past the host's own [`crate::buildslots::WAITS_AT_MOST`],
-/// the build runs as one past its wait would, narrow.
+/// review): past [`QUIET_AT_MOST`] of silence, though the host says each place again every
+/// minute, the build runs as one past its wait would, narrow.
 #[test]
 fn an_app_that_falls_silent_after_a_place_lets_the_build_run_narrow() {
     let asked = asked_of(|mut host| {
@@ -300,4 +300,93 @@ fn the_shims_folder_goes_first_on_path_inside_the_chats_sandbox_alone() {
     for ((shell, own), said) in shells.iter().zip(&own).zip(inside) {
         assert_eq!(said, format!("{}:{own}", bin.display()), "{shell}, inside");
     }
+}
+
+/// **A waiter held past the old ceiling keeps waiting while the host speaks, and gives up only
+/// on its silence** (#9579's re-review): with the one narrow seat taken, a healthy host holds a
+/// build past 22 minutes of its clock, repeating its place each minute. The shim waits as long
+/// as lines keep coming, however long that is, and goes narrow only once the host has said
+/// nothing for its silence window (here 1.5 s of real time; the host's clock is a test's).
+#[test]
+fn a_waiter_keeps_waiting_while_the_host_speaks_and_gives_up_on_its_silence() {
+    use crate::buildslots::{Owner, Slots, WAITS_AT_MOST};
+    use std::io::BufRead as _;
+    use std::sync::{Arc, Mutex};
+    let start = Instant::now();
+    let now = Arc::new(Mutex::new(start));
+    let clock = {
+        let now = Arc::clone(&now);
+        Arc::new(move || *now.lock().expect("the time"))
+    };
+    let slots = Slots::with_clock(Shape { slots: 1, width: 4 }, clock);
+    let chat = |chat| Owner { house: 1, chat };
+    let held = |owner| {
+        let (asker, host) = UnixStream::pair().unwrap();
+        slots.take(owner, Label::ABuild, host);
+        let mut asker = std::io::BufReader::new(asker);
+        let mut first = String::new();
+        asker.read_line(&mut first).unwrap();
+        asker
+    };
+    // Chat 1 holds the slot; chat 2 waits, and takes the one narrow seat at 20 minutes.
+    let _holder = held(chat(1));
+    let _narrow = held(chat(2));
+    let (mine, theirs) = UnixStream::pair().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let said = Arc::new(Mutex::new(Vec::<String>::new()));
+    let heard = Arc::clone(&said);
+    std::thread::spawn(move || {
+        let mut mine = Some(mine);
+        let mut connect = move || mine.take();
+        let mut asking = Asking {
+            connect: &mut connect,
+            chat: 3,
+            token: None,
+            reconnects_for: Duration::from_millis(100),
+            first_answer_within: Duration::from_secs(5),
+            quiet_at_most: Duration::from_millis(1500),
+        };
+        let asked = ask(
+            Some(&mut asking),
+            Label::ABuild,
+            Shape { slots: 1, width: 4 },
+            &mut |line| heard.lock().unwrap().push(line.to_owned()),
+        );
+        let _ = tx.send((asked.width, asked.how, asked.why));
+    });
+    // The hook channel's part: the asker's one line read, then its connection handed on.
+    let mut byte = [0u8; 1];
+    while let Ok(1) = std::io::Read::read(&mut &theirs, &mut byte) {
+        if byte[0] == b'\n' {
+            break;
+        }
+    }
+    slots.take(chat(3), Label::ABuild, theirs);
+    // 40 minutes of the host's clock, a minute each 150 ms: 6 s of real time, four times the
+    // silence window, with a line each minute.
+    for minute in 1..=40u32 {
+        *now.lock().unwrap() = start + Duration::from_secs(60) * minute;
+        slots.look_now();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            rx.try_recv().is_err(),
+            "the waiter gave up at minute {minute} while the host spoke: {:?}",
+            said.lock().unwrap()
+        );
+    }
+    assert!(Duration::from_secs(60) * 40 > WAITS_AT_MOST + Duration::from_secs(2 * 60));
+    assert_eq!(slots.counts().overflow, 1);
+    assert_eq!(slots.counts().waiting, 1);
+    // The host falls silent: the waiter goes narrow once its window has passed.
+    let silent = Instant::now();
+    let (width, how, why) = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the waiter gave up on the silence");
+    assert!(
+        silent.elapsed() >= Duration::from_millis(1200),
+        "{:?}",
+        silent.elapsed()
+    );
+    assert_eq!((width, how), (2, How::Unslotted));
+    assert!(why.unwrap_or_default().contains("said nothing"));
 }

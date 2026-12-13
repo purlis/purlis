@@ -107,7 +107,7 @@ disk, so it is no new store (ADR 0069).
      subcommands above). Anything else is recorded as "a build". The window never shows text a
      chat wrote.
    - The host keeps the connection open, and answers `{"place": n, "held": h, "slots": N}`
-     each time the place changes and `{"granted": K}` when the slot is the shim's. Past the
+     each time the place changes, and again each minute while it waits, and `{"granted": K}` when the slot is the shim's. Past the
      20-minute wait it answers `{"overflow": 2}`; refused, `{"refused": why, "width": w}`, and
      closes.
    - **The slot is the open connection**: one host thread polls every held and waiting
@@ -124,8 +124,9 @@ disk, so it is no new store (ADR 0069).
    - It sets `RUST_TEST_THREADS=K` and `NEXTEST_TEST_THREADS=K` where the chat has not set
      them, because test binaries size their threads from the core count and never ask a
      jobserver. nextest's processes can still run threads of their own, so this bound is soft.
-   - The shim stays cargo's parent. It forwards TERM, INT and HUP to cargo's process group and
-     exits with cargo's status. It removes the fifo as it ends.
+   - The shim stays cargo's parent, and cargo stays in the shim's process group. It forwards
+     TERM, INT and HUP sent to it alone to cargo and exits with cargo's status. It removes the
+     fifo as it ends.
 6. **A build inside a slotted build passes straight through.** A test that runs cargo, or a
    build script, inherits the fifo's name in `CARGO_MAKEFLAGS`. The shim also sets
    `PURLIS_BUILD_SLOT_FIFO` to it, for a child whose make rewrites the `MAKEFLAGS` variables. A
@@ -314,19 +315,25 @@ is not in it: measured below, sccache 0.19 takes none. As built, against the des
   `/Applications` is its owner's to write, and is the same program the chat's hooks run.
 - **The shim names itself** (`PURLIS_BUILD_SLOT_SHIM="$0"`), and carries a marker line, so the
   real cargo is the next on `PATH` that is neither that file (by device and inode) nor any shim.
-- **cargo leads a process group of its own**, as item 5 says (#9577's review). The shim catches
-  TERM, INT and HUP from before cargo starts until the last half ends, so no signal falls
-  between, and passes each to cargo's group whole: cargo's rustc, build scripts and test
-  binaries with it, which a signal to cargo's process alone would leave running. Where a signal
-  ended cargo, or reached the shim as cargo ended, the shim ends by that same signal, so its
-  parent reads a signal, not an exit code. What this gives up: a SIGKILL of the shim's own
-  group, which cannot be caught or passed on, no longer reaches cargo, which runs on while its
-  slot is freed. A chat's harness ends a command by its tree or with TERM first, and the shims
-  run only inside a chat's sandbox, with no terminal whose foreground group cargo would need.
-- **The host's silence is bounded.** The host answers a line at once, with a place or a grant,
-  so a host that says nothing for 10 s (`FIRST_ANSWER_WITHIN`) is no host: the build runs
-  unslotted, K wide. One that said a place and then nothing for 22 minutes (`GIVES_UP_AFTER`,
-  2 past the host's own 20-minute wait) lets the build go narrow, as the host would have said.
+- **cargo stays in the shim's process group**, as item 5 says (#9579's re-review, reverting a
+  group of its own from #9577's review). A SIGKILL of the shim's group, which no process can
+  catch or pass on, then ends cargo with it. In a group of its own, cargo ran on uncounted with
+  its slot freed, holding the target folder's lock, so the chat's next cargo took a slot and
+  sat blocked on that lock. The shim catches TERM, INT and HUP from before cargo starts until
+  the last half ends, so no signal falls between, and passes each sent to the shim alone on to
+  cargo's pid. A signal sent to the whole group reaches cargo directly as well, and cargo
+  passes it to its own rustc and build scripts as it does outside a slot. Where a signal ended
+  cargo, or reached the shim as cargo ended, the shim ends by that same signal, so its parent
+  reads a signal, not an exit code.
+- **The host's silence is bounded, never the wait.** The host answers a line at once, with a
+  place or a grant, so a host that says nothing for 10 s (`FIRST_ANSWER_WITHIN`) is no host:
+  the build runs unslotted, K wide. After that, the host says each waiter's place again every
+  minute (`SAYS_A_PLACE_AGAIN_EVERY`), changed or not; its polling thread wakes at least that
+  often. The shim waits as long as lines keep coming, and goes narrow only after 5 minutes with
+  none (`QUIET_AT_MOST`, from the host's last line). A deadline from the ask (22 minutes, in
+  the first version) broke the cap: a healthy host holds a build past 20 minutes while all N
+  narrow seats are taken, and every such build would have left at 22 minutes and built 2 wide,
+  uncounted (#9579's re-review). The shim still tells the chat its place only when it changes.
   The connect is bounded by the same 10 s.
 - **`cargo run`'s run half gets no fifo** (#9577's review). Its program may start a cargo of
   its own, which handed the fifo would read itself as nested, run at once and go uncounted. The
@@ -339,7 +346,10 @@ is not in it: measured below, sccache 0.19 takes none. As built, against the des
   a warning can be shown twice.
 - **A fifo path with whitespace is never named.** make and cargo split `MAKEFLAGS` at
   whitespace and quote nothing, so where the chat's temp folder has whitespace in its path the
-  build runs with `CARGO_BUILD_JOBS=K` and no fifo.
+  build runs with `CARGO_BUILD_JOBS=K` and no fifo. The build half is still marked as a slotted
+  build (`PURLIS_BUILD_SLOT_INSIDE=1`, set with or without a fifo), so a cargo started inside
+  it runs at once rather than waiting behind its own parent (#9579's re-review). The run half
+  of a `cargo run` gets neither the fifo nor the mark.
 - **The waiting chat's age.** Slice 1's fix round changes overflow; the shim only reads
   `{"overflow": w}` as "build now, at most 2 wide" and keeps its connection open, so it does not
   depend on how the host orders overflow.

@@ -9,7 +9,8 @@
 //!   cargo's code.
 //! - `cargo run` builds slotted, then runs with no fifo; `--help` runs once, at once; with JSON
 //!   messages, the build half's output is shown only where it fails.
-//! - A signal it is sent reaches cargo's whole process group, and it ends by that signal.
+//! - cargo stays in its process group: a signal it is sent is passed on to cargo, and it ends
+//!   by that signal; a kill of its whole group ends cargo with it.
 //! - Killed, it frees its slot for the next chat's build (a host on a bound socket: CI only, as
 //!   a task chat's sandbox refuses the bind).
 
@@ -36,6 +37,7 @@ echo "stdout of $1"
 case "$FAKE_DOES" in
   fail-build) [ "$1" = build ] && exit 3 ;;
   hang)
+    trap 'echo cargo-term >> "$FAKE_LOG"; trap - TERM; kill -TERM $$' TERM
     /bin/sh -c 'trap "echo child-term >> \"$FAKE_LOG\"; exit 0" TERM
       echo $$ > "$FAKE_LOG.child"; while :; do sleep 0.1; done' &
     echo $$ > "$FAKE_LOG.pid"
@@ -222,11 +224,11 @@ fn cargo_run_with_json_messages_prints_them_once() {
     assert_eq!(String::from_utf8_lossy(&failed.stdout), "stdout of build\n");
 }
 
-/// **A signal the command is sent reaches cargo's whole process group, and the command ends
-/// by it** (#9577's review; the design's item 5): a TERM sent to `purlis build-slot` alone
-/// reaches a process cargo started, and the command's parent reads a TERM, not an exit code.
+/// **A signal the command is sent is passed on to cargo, and the command ends by it**
+/// (#9577's review; the design's item 5): a TERM sent to `purlis build-slot` alone reaches
+/// cargo, and the command's parent reads a TERM, not an exit code.
 #[test]
-fn a_term_reaches_cargos_process_group_and_ends_the_command_by_it() {
+fn a_term_is_passed_on_to_cargo_and_ends_the_command_by_it() {
     let setup = Setup::new();
     let mut child = setup
         .command(&["build"], &[("FAKE_DOES", "hang")])
@@ -245,19 +247,66 @@ fn a_term_reaches_cargos_process_group_and_ends_the_command_by_it() {
     assert!(sent.success());
     let status = ended(&mut child);
     let reached = Instant::now() + Duration::from_secs(5);
-    while !setup.logged().contains("child-term") && Instant::now() < reached {
+    while !setup.logged().contains("cargo-term") && Instant::now() < reached {
         std::thread::sleep(Duration::from_millis(20));
     }
     let logged = setup.logged();
     kill_left(&pids);
     assert!(
-        logged.contains("child-term"),
-        "the TERM did not reach cargo's process group:\n{logged}"
+        logged.contains("cargo-term"),
+        "the TERM was not passed on to cargo:\n{logged}"
     );
     assert_eq!(
         status.signal(),
         Some(15),
         "the command did not end by the TERM: {status:?}"
+    );
+}
+
+/// **A kill of the command's whole process group ends cargo with it** (#9579's re-review):
+/// cargo stays in the command's group, so a SIGKILL of that group, which no process can catch
+/// or pass on, ends cargo too. In a group of its own, cargo would run on uncounted, its slot
+/// freed, holding the target folder's lock that the chat's next cargo would then wait on.
+#[test]
+fn a_kill_of_the_commands_process_group_ends_cargo_with_it() {
+    use std::os::unix::process::CommandExt as _;
+    let setup = Setup::new();
+    let mut child = setup
+        .command(&["build"], &[("FAKE_DOES", "hang")])
+        .stdout(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("purlis starts");
+    let pids = [
+        PathBuf::from(format!("{}.pid", setup.log().display())),
+        PathBuf::from(format!("{}.child", setup.log().display())),
+    ];
+    wait_for("cargo's child to start", || pids[1].exists());
+    let cargo = std::fs::read_to_string(&pids[0]).expect("cargo's pid");
+    let cargo = cargo.trim().to_owned();
+    let sent = Command::new("/bin/kill")
+        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .status()
+        .expect("kill runs");
+    assert!(sent.success());
+    let status = ended(&mut child);
+    assert_eq!(status.signal(), Some(9), "{status:?}");
+    let alive = || {
+        Command::new("/bin/kill")
+            .args(["-0", &cargo])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let gone_by = Instant::now() + Duration::from_secs(5);
+    while alive() && Instant::now() < gone_by {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let survived = alive();
+    kill_left(&pids);
+    assert!(
+        !survived,
+        "cargo ran on after its command's process group was killed"
     );
 }
 

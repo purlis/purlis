@@ -126,9 +126,15 @@ fn a_waiter_past_twenty_minutes_builds_two_wide_and_that_meets_its_chats_wait() 
     pool.ask(4, chat(9), Label::ABuild, start + Duration::from_secs(1));
     assert_eq!(
         pool.next_due(),
-        Some(start + Duration::from_secs(1) + WAITS_AT_MOST)
+        Some(start + Duration::from_secs(1) + SAYS_A_PLACE_AGAIN_EVERY),
+        "its place is said again a minute after it was first said, long before its wait ends"
     );
-    assert!(said_to(&pool.tick(start + WAITS_AT_MOST), 4).is_empty());
+    assert!(
+        said_to(&pool.tick(start + WAITS_AT_MOST), 4)
+            .iter()
+            .all(|said| matches!(said, Said::Place { .. })),
+        "not yet past its wait: only its place, said again"
+    );
     let past = start + Duration::from_secs(1) + WAITS_AT_MOST;
     assert_eq!(
         said_to(&pool.tick(past), 4),
@@ -156,7 +162,20 @@ fn a_waiter_past_twenty_minutes_builds_two_wide_and_that_meets_its_chats_wait() 
     );
     assert_eq!(
         pool.next_due(),
-        Some(past + Duration::from_secs(5) + WAITS_AT_MOST)
+        Some(past + Duration::from_secs(5) + SAYS_A_PLACE_AGAIN_EVERY)
+    );
+    // Its narrow build ends, so its one narrow seat is free for its next build.
+    pool.gone(4, past + Duration::from_secs(10));
+    let its_wait_ends = past + Duration::from_secs(5) + WAITS_AT_MOST;
+    let narrowed = |told: Vec<Told>| {
+        said_to(&told, 5)
+            .iter()
+            .any(|said| matches!(said, Said::Overflow { .. }))
+    };
+    assert!(!narrowed(pool.tick(its_wait_ends - Duration::from_secs(1))));
+    assert!(
+        narrowed(pool.tick(its_wait_ends)),
+        "its wait ran from its new ask"
     );
 }
 
@@ -245,8 +264,16 @@ fn past_their_wait_at_most_as_many_build_narrow_as_there_are_slots() {
             overflow: 2
         }
     );
-    assert_eq!(pool.next_due(), None, "nothing but an end moves them now");
-    assert!(pool.tick(past + Duration::from_secs(60)).is_empty());
+    assert_eq!(
+        pool.next_due(),
+        Some(past + SAYS_A_PLACE_AGAIN_EVERY),
+        "only their places, said again, are due: nothing but an end moves them now"
+    );
+    assert!(
+        pool.tick(past + Duration::from_secs(60))
+            .iter()
+            .all(|told| matches!(told.said, Said::Place { .. }))
+    );
     let after = pool.gone(3, past + Duration::from_secs(90));
     assert_eq!(said_to(&after, 5), vec![Said::Overflow { overflow: 2 }]);
     assert_eq!(
@@ -567,4 +594,44 @@ fn past_their_wait_each_chat_takes_one_narrow_seat_at_most() {
         );
     }
     assert_eq!(pool.counts().overflow, 1);
+}
+
+/// **A waiter is told its place again each minute, while it waits** (#9561, #9579's re-review):
+/// a healthy host can hold a build past 20 minutes when every narrow seat is taken, and the
+/// shim gives up only on the host's silence, so the host repeats each place it said a minute
+/// ago, even unchanged. A place said less than a minute ago is not said again, and the time it
+/// is due is the pool's next look, with every narrow seat taken.
+#[test]
+fn a_waiter_is_told_its_place_again_each_minute_while_every_narrow_seat_is_taken() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    pool.ask(3, chat(3), Label::ABuild, start);
+    let past = start + WAITS_AT_MOST;
+    let told = pool.tick(past);
+    assert_eq!(said_to(&told, 2), vec![Said::Overflow { overflow: 2 }]);
+    let place = Said::Place {
+        place: 1,
+        held: 1,
+        slots: 1,
+    };
+    assert_eq!(said_to(&told, 3), vec![place.clone()]);
+    assert_eq!(pool.counts().overflow, 1, "the one narrow seat is taken");
+    let minute = Duration::from_secs(60);
+    assert_eq!(
+        pool.next_due(),
+        Some(past + minute),
+        "the repeat is due with every narrow seat taken"
+    );
+    assert_eq!(said_to(&pool.tick(past + minute / 2), 3), vec![]);
+    let mut now = past;
+    for _ in 0..10 {
+        now += minute;
+        assert_eq!(said_to(&pool.tick(now), 3), vec![place.clone()], "{now:?}");
+    }
+    assert_eq!(
+        said_to(&pool.tick(now + Duration::from_secs(59)), 3),
+        vec![]
+    );
 }

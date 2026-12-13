@@ -16,14 +16,17 @@
 //! - **Fails open, never wide**: with no host, or one that does not answer as this reads, the
 //!   program runs at once, but still under a private jobserver no wider than a slot
 //!   ([`Next::without_a_host`]). A host that takes the line and says nothing for
-//!   [`FIRST_ANSWER_WITHIN`] is no host; one that says a place and then nothing until
-//!   [`GIVES_UP_AFTER`] lets the build go narrow, as it would have said.
+//!   [`FIRST_ANSWER_WITHIN`] is no host. A waiting build is told its place again each minute
+//!   ([`super::SAYS_A_PLACE_AGAIN_EVERY`]), however long it waits, so one that hears nothing
+//!   for [`QUIET_AT_MOST`] lets the build go narrow, as a host past its wait would have said.
 //! - **Light commands are never held** ([`read_cargo`]), help included, and a build inside a
 //!   slotted build runs at once under the jobserver it inherited ([`inherited_fifo`]), or it
-//!   would wait behind its own parent. `cargo run`'s run half is handed no fifo, so a cargo its
-//!   program starts asks for a slot of its own.
-//! - **cargo leads a process group of its own**, and TERM, INT and HUP this process is sent are
-//!   passed to that group whole; this process then ends as cargo did ([`Ended`]).
+//!   would wait behind its own parent ([`INSIDE_ENV`] marks one where no fifo could be named).
+//!   `cargo run`'s run half is handed neither, so a cargo its program starts asks for a slot of
+//!   its own.
+//! - **cargo stays in this process's group**, so a kill of the group ends it too; TERM, INT and
+//!   HUP sent to this process alone are passed on to cargo, and this process then ends as cargo
+//!   did ([`Ended`]).
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -47,6 +50,11 @@ pub const SHIM_ENV: &str = "PURLIS_BUILD_SLOT_SHIM";
 /// rewrite the `MAKEFLAGS` variables, still finds it ([`inherited_fifo`]).
 pub const FIFO_ENV: &str = "PURLIS_BUILD_SLOT_FIFO";
 
+/// The variable that marks a slotted build's own processes, set beside [`FIFO_ENV`] and also
+/// where no fifo could be named (a temp folder whose path has whitespace): a build inside it
+/// runs at once, never behind its own parent ([`inside_a_slotted_build`]).
+pub const INSIDE_ENV: &str = "PURLIS_BUILD_SLOT_INSIDE";
+
 /// The line every shim carries, by which one is never taken for the real program.
 pub const MARK: &str = "# purlis build-slot shim (#9561)";
 
@@ -58,9 +66,13 @@ pub const RECONNECTS_FOR: Duration = Duration::from_secs(60);
 /// or a grant, so an app that took the line and says nothing is not keeping slots.
 pub const FIRST_ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
-/// How long a build waits to be told to build, all told: a little past [`super::WAITS_AT_MOST`],
-/// by which the host tells a waiting build to go ahead narrow.
-pub const GIVES_UP_AFTER: Duration = Duration::from_secs(super::WAITS_AT_MOST.as_secs() + 2 * 60);
+/// How long a waiting build hears nothing from the host before it gives up and builds narrow:
+/// the host says each waiter's place again every [`super::SAYS_A_PLACE_AGAIN_EVERY`], so five
+/// of those missed is a host that no longer keeps slots. Counted from the host's last line,
+/// never from the ask: a healthy host can hold a build past [`super::WAITS_AT_MOST`] while every
+/// narrow seat is taken, and a deadline from the ask would send every such build narrow,
+/// uncounted (#9579's re-review).
+pub const QUIET_AT_MOST: Duration = Duration::from_secs(5 * 60);
 
 /// The mark, in the chat's temp folder, that it was told once already that it builds unslotted.
 pub const TOLD_UNSLOTTED: &str = "purlis-build-slot.unslotted";
@@ -309,6 +321,12 @@ pub fn inherited_fifo(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf>
     })
 }
 
+/// **Whether this command runs inside a slotted build**, read from its environment `env`: it
+/// then runs at once, or it would wait behind its own parent.
+pub fn inside_a_slotted_build(env: &dyn Fn(&str) -> Option<OsString>) -> bool {
+    env(INSIDE_ENV).is_some_and(|marked| !marked.is_empty()) || inherited_fifo(env).is_some()
+}
+
 /// **A private jobserver of `width`**: a fifo of this process's own, held open read-write for
 /// as long as this lives (a fifo drops its tokens when its last opener closes it), holding
 /// `width - 1` tokens: the program's own implicit token makes `width`. Removed when dropped.
@@ -396,8 +414,8 @@ pub struct Asking<'a> {
     pub reconnects_for: Duration,
     /// How long the host may take to answer at all ([`FIRST_ANSWER_WITHIN`]).
     pub first_answer_within: Duration,
-    /// How long it waits to be told to build, all told ([`GIVES_UP_AFTER`]).
-    pub gives_up_after: Duration,
+    /// How long it waits with the host silent, from the host's last line ([`QUIET_AT_MOST`]).
+    pub quiet_at_most: Duration,
 }
 
 /// **What the asking came to**: how wide to build and how, why where it is unslotted, and the
@@ -429,7 +447,6 @@ pub fn ask(
         return gone("this command runs outside a chat purlis started");
     };
     let started = Instant::now();
-    let gives_up = started + asking.gives_up_after;
     let mut told: Option<(usize, usize, usize)> = None;
     let mut host_went: Option<Instant> = None;
     let mut tries = 0u32;
@@ -447,8 +464,8 @@ pub fn ask(
             Some(connection)
         });
         if let Some(connection) = reached {
-            let first_by = (Instant::now() + asking.first_answer_within).min(gives_up);
-            match answers(connection, shape, &mut told, say, (first_by, gives_up)) {
+            let within = (asking.first_answer_within, asking.quiet_at_most);
+            match answers(connection, shape, &mut told, say, within) {
                 Answered::Run(width, how, why, lease) => {
                     if how == How::Slotted && told.is_some() {
                         say(&format!(
@@ -463,14 +480,14 @@ pub fn ask(
                         lease,
                     };
                 }
-                // Told nothing more until the host should long since have said to go ahead:
-                // as one past its wait would, narrow.
-                Answered::Silent if Instant::now() >= gives_up => {
+                // Told a place, then nothing, though the host says it again each minute: as
+                // one past its wait would, narrow.
+                Answered::Silent if told.is_some() => {
                     return gone_at(
                         shape.narrow(),
                         &format!(
                             "the app said nothing more for {}",
-                            spoken(asking.gives_up_after)
+                            spoken(asking.quiet_at_most)
                         ),
                     );
                 }
@@ -490,7 +507,7 @@ pub fn ask(
         }
         // The host went away while this waited: reach one again, a while, with jitter.
         let since = *host_went.get_or_insert_with(Instant::now);
-        if since.elapsed() >= asking.reconnects_for || Instant::now() >= gives_up {
+        if since.elapsed() >= asking.reconnects_for {
             return gone("the app went away while this build waited");
         }
         tries += 1;
@@ -505,34 +522,34 @@ enum Answered {
     Run(usize, How, Option<String>, Option<UnixStream>),
     /// The connection ended before a build was told to run.
     Ended,
-    /// The host said nothing by its time: its first answer by the first instant of `by`, any
-    /// other by the second.
+    /// The host said nothing in its time: its first answer within the first span of `within`,
+    /// each later one within the second, from the line before.
     Silent,
 }
 
 /// Reads the host's answers on `connection` until one says to build, or the host is silent
-/// past `by` (the first answer's time, then every later one's).
+/// for longer than `within` allows (the first answer's span, then the span after each line).
 fn answers(
     connection: UnixStream,
     shape: Shape,
     told: &mut Option<(usize, usize, usize)>,
     say: &mut dyn FnMut(&str),
-    by: (Instant, Instant),
+    within: (Duration, Duration),
 ) -> Answered {
     let Ok(reading) = connection.try_clone() else {
         return Answered::Ended;
     };
     let mut lines = BufReader::new(reading);
-    let mut answered = false;
+    let mut by = Instant::now() + within.0;
     loop {
-        let left = if answered { by.1 } else { by.0 }.saturating_duration_since(Instant::now());
+        let left = by.saturating_duration_since(Instant::now());
         if left.is_zero() || lines.get_ref().set_read_timeout(Some(left)).is_err() {
             return Answered::Silent;
         }
         let mut line = String::new();
         match lines.read_line(&mut line) {
             Ok(0) => return Answered::Ended,
-            Ok(_) => answered = true,
+            Ok(_) => by = Instant::now() + within.1,
             Err(err)
                 if matches!(
                     err.kind(),
@@ -613,8 +630,8 @@ pub struct Build {
     /// The chat's own temp folder, where the fifo is made.
     pub temp: PathBuf,
     pub shape: Shape,
-    /// Whether this process passes TERM, INT and HUP on to the program's process group: the
-    /// command line's run does; a test, which shares its process with others, does not.
+    /// Whether this process passes TERM, INT and HUP on to the program: the command line's run
+    /// does; a test, which shares its process with others, does not.
     pub forwards_signals: bool,
     /// Where `then` is a `cargo run` that asked for JSON messages: the build half's output is
     /// held back, and shown only where the build fails, because the run half prints every
@@ -709,7 +726,7 @@ fn told_unslotted_once(temp: &Path, width: usize, why: Option<&str>, say: &mut d
 }
 
 /// **TERM, INT and HUP, caught** while this process runs its program, to pass on to the
-/// program's process group. Let go when dropped.
+/// program. Let go when dropped.
 struct Catching {
     caught: Arc<AtomicUsize>,
     ids: Vec<signal_hook::SigId>,
@@ -754,19 +771,21 @@ struct Half<'a> {
     /// The build half: test threads are held to the width too.
     slotted: bool,
     /// The slot's jobserver; with none, `CARGO_BUILD_JOBS` of `width`, and no fifo variable.
+    /// The build half is marked as inside a slotted build either way ([`INSIDE_ENV`]).
     jobserver: Option<&'a Jobserver>,
     stdout: Option<std::fs::File>,
 }
 
-/// The program run as `half` says, and waited for. With `catching`, it leads a process group
-/// of its own, and each signal this process is sent is passed to that group whole.
+/// The program run as `half` says, and waited for. It stays in this process's group, so a kill
+/// of the group ends it too; with `catching`, each signal this process alone is sent is
+/// passed on to it.
 fn spawned(
     build: &Build,
     half: Half<'_>,
     catching: Option<&Catching>,
     say: &mut dyn FnMut(&str),
 ) -> Ended {
-    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+    use std::os::unix::process::ExitStatusExt as _;
     let mut command = Command::new(&build.program);
     command.args(half.args).env_remove(SHIM_ENV);
     let width_word = half.width.to_string();
@@ -787,6 +806,11 @@ fn spawned(
         }
     }
     if half.slotted {
+        command.env(INSIDE_ENV, "1");
+    } else {
+        command.env_remove(INSIDE_ENV);
+    }
+    if half.slotted {
         for threads in ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"] {
             if std::env::var_os(threads).is_none() {
                 command.env(threads, &width_word);
@@ -795,9 +819,6 @@ fn spawned(
     }
     if let Some(stdout) = half.stdout {
         command.stdout(stdout);
-    }
-    if catching.is_some() {
-        command.process_group(0);
     }
     let mut child = match crate::forklock::spawn(&mut command) {
         Ok(child) => child,
@@ -812,7 +833,7 @@ fn spawned(
     let status = match catching {
         None => child.wait(),
         Some(catching) => {
-            let group = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+            let program = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
             loop {
                 match child.try_wait() {
                     Ok(Some(status)) => break Ok(status),
@@ -822,7 +843,7 @@ fn spawned(
                 if let Some(signal) = catching.take()
                     && let Ok(signal) = nix::sys::signal::Signal::try_from(signal)
                 {
-                    let _ = nix::sys::signal::killpg(group, signal);
+                    let _ = nix::sys::signal::kill(program, signal);
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -897,7 +918,7 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
         (Label::ABuild, None, args.to_vec(), false)
     };
     // A build inside a slotted build: at once, under the jobserver it inherited.
-    if inherited_fifo(env).is_some() {
+    if inside_a_slotted_build(env) {
         return at_once(&real, args);
     }
     let temp = env("TMPDIR")
@@ -929,7 +950,7 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
                 token,
                 reconnects_for: RECONNECTS_FOR,
                 first_answer_within: FIRST_ANSWER_WITHIN,
-                gives_up_after: GIVES_UP_AFTER,
+                quiet_at_most: QUIET_AT_MOST,
             };
             run(&build, Some(&mut asking), &mut say)
         }

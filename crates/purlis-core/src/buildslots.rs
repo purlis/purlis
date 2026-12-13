@@ -42,6 +42,12 @@ pub const WAITS_AT_MOST: Duration = Duration::from_secs(20 * 60);
 
 /// How long a chat with nothing waiting keeps its age: a command cut off at its timeout that
 /// asks again within this keeps its place.
+/// How often a waiter is told its place again, changed or not (#9579's re-review): the shim
+/// gives up only on the host's silence (`shim::QUIET_AT_MOST`), and a healthy host can hold a
+/// build past [`WAITS_AT_MOST`] while every narrow seat is taken. The polling thread wakes at
+/// least this often.
+pub const SAYS_A_PLACE_AGAIN_EVERY: Duration = Duration::from_secs(60);
+
 pub const KEEPS_ITS_PLACE_FOR: Duration = Duration::from_secs(2 * 60);
 
 /// How many connections one chat may have waiting, or building past its wait, at once: a
@@ -285,7 +291,8 @@ pub struct Pool {
     overflow: HashMap<u64, (Owner, Label)>,
     ages: HashMap<Owner, Age>,
     /// The place each waiter was last told.
-    places: HashMap<u64, usize>,
+    /// The place each waiter was last told, and when.
+    places: HashMap<u64, (usize, Instant)>,
 }
 
 impl Pool {
@@ -397,17 +404,25 @@ impl Pool {
         self.settle(now)
     }
 
-    /// When [`Self::tick`] next has something to do: the first waiter's wait ends. None while
+    /// When [`Self::tick`] next has something to do: the first waiter's wait ends, or a place
+    /// is due to be said again ([`SAYS_A_PLACE_AGAIN_EVERY`]). A wait's end is not due while
     /// [`Shape::most_overflowing`] build past their wait, which only an end can change.
     pub fn next_due(&self) -> Option<Instant> {
-        if self.overflow.len() >= self.shape.most_overflowing() {
-            return None;
-        }
-        self.waiting
-            .iter()
-            .filter_map(|waiter| self.ages.get(&waiter.owner))
-            .map(|age| age.since + WAITS_AT_MOST)
-            .min()
+        let waits_end = (self.overflow.len() < self.shape.most_overflowing())
+            .then(|| {
+                self.waiting
+                    .iter()
+                    .filter_map(|waiter| self.ages.get(&waiter.owner))
+                    .map(|age| age.since + WAITS_AT_MOST)
+                    .min()
+            })
+            .flatten();
+        let said_again = self
+            .places
+            .values()
+            .map(|(_, said)| *said + SAYS_A_PLACE_AGAIN_EVERY)
+            .min();
+        waits_end.into_iter().chain(said_again).min()
     }
 
     /// Whether `lease` is held, waiting or building past its wait.
@@ -569,7 +584,13 @@ impl Pool {
         let held = self.held.len();
         for (place, (_, _, lease)) in order.into_iter().enumerate() {
             let place = place + 1;
-            if self.places.insert(lease, place) != Some(place) {
+            // Said where it changed, and again once a minute even where it did not: the shim
+            // reads the host's silence as the host gone.
+            let unchanged = self.places.get(&lease).is_some_and(|(said, at)| {
+                *said == place && now.saturating_duration_since(*at) < SAYS_A_PLACE_AGAIN_EVERY
+            });
+            if !unchanged {
+                self.places.insert(lease, (place, now));
                 told.push(Told {
                     lease,
                     said: Said::Place {

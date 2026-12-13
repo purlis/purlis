@@ -33,6 +33,7 @@ echo "start $$" >> "$dir/log"
 printf '%s\n' "$CARGO_MAKEFLAGS" > "$dir/flags"
 printf '%s cargo=[%s] make=[%s] fifo=[%s] jobs=[%s]\n' "$2" "$CARGO_MAKEFLAGS" "$MAKEFLAGS" \
   "$PURLIS_BUILD_SLOT_FIFO" "$CARGO_BUILD_JOBS" >> "$dir/env"
+/usr/bin/env > "$dir/environ-${2:-plain}"
 if [ -n "$PURLIS_BUILD_SLOT_FIFO" ]; then
   /usr/bin/perl -e 'use Fcntl; open(my $j, "+<", $ARGV[0]) or die "$!"; fcntl($j, F_SETFL, O_NONBLOCK); my $n = sysread($j, my $b, 1024) || 0; syswrite($j, $b) if $n; print "$n\n"' "$PURLIS_BUILD_SLOT_FIFO" > "$dir/tokens"
 fi
@@ -107,7 +108,7 @@ fn running(
             token: None,
             reconnects_for: Duration::from_millis(200),
             first_answer_within: Duration::from_secs(10),
-            gives_up_after: Duration::from_secs(60),
+            quiet_at_most: Duration::from_secs(60),
         };
         let code = run(&build, Some(&mut asking), &mut |said| {
             let _ = writeln!(std::io::stderr(), "chat {chat}: {said}");
@@ -323,6 +324,51 @@ fn the_run_half_of_cargo_run_is_handed_no_fifo() {
     assert_eq!(
         lines[1], "run-half cargo=[] make=[] fifo=[] jobs=[3]",
         "the run half is handed the slot's jobserver"
+    );
+}
+
+/// The environment the program saw in its run named `half`, read as `name=value` lines.
+fn environ(dir: &Path, half: &str) -> std::collections::HashMap<String, OsString> {
+    read(&dir.join(format!("environ-{half}")))
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_owned(), OsString::from(value)))
+        .collect()
+}
+
+/// **A build in a temp folder whose path has a space is still read as nested inside it**
+/// (#9579's re-review): no fifo can be named there, so the build half runs with
+/// `CARGO_BUILD_JOBS` alone, and a cargo started inside it must still know it runs inside a
+/// slotted build, or it would ask for its chat's one slot and wait behind its own parent.
+/// The run half of a `cargo run` is not inside one: its cargo asks for a slot of its own.
+#[test]
+fn a_build_whose_temp_folder_has_a_space_is_still_read_as_nested_inside_it() {
+    purlis_core::unsteered!();
+    let outer = tempfile::tempdir().unwrap();
+    let dir = outer.path().join("a folder");
+    std::fs::create_dir(&dir).unwrap();
+    let shape = Shape { slots: 1, width: 3 };
+    let slots = Slots::new(shape);
+    let mut split = build(&dir, shape, &["build-half"]);
+    split.then = Some(vec![dir.as_os_str().to_owned(), OsString::from("run-half")]);
+    let code = running(split, 5, reaching(&slots))
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the build ended");
+    assert_eq!(code, 0);
+    let (built, ran) = (environ(&dir, "build-half"), environ(&dir, "run-half"));
+    assert_eq!(
+        built.get("CARGO_BUILD_JOBS"),
+        Some(&OsString::from("3")),
+        "no fifo, so the slot's width by CARGO_BUILD_JOBS: {built:?}"
+    );
+    assert!(!built.contains_key("PURLIS_BUILD_SLOT_FIFO"), "{built:?}");
+    assert!(
+        purlis_core::buildslots::shim::inside_a_slotted_build(&|name| built.get(name).cloned()),
+        "a cargo inside the build half would wait behind its own parent: {built:?}"
+    );
+    assert!(
+        !purlis_core::buildslots::shim::inside_a_slotted_build(&|name| ran.get(name).cloned()),
+        "a cargo the run half starts must ask for its own slot: {ran:?}"
     );
 }
 
