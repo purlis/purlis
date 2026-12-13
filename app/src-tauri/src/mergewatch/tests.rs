@@ -954,3 +954,30 @@ fn an_hour_of_github_rounds_stays_within_the_paced_hour_mergeability_reads_and_a
     assert_eq!(asked.lock().unwrap().len(), 0, "no by_head is sent");
     watches.let_go(plane, token);
 }
+
+/// **A Push's fresh read names the folders on the pushed branch** (#9505): those the project's
+/// last listing has on it in that clone, and none that is gone or in another workspace.
+#[test]
+fn the_folders_on_a_pushed_branch_are_the_listings_on_that_branch() {
+    let bench = Bench::over(Fake::merging());
+    let mut listed = listing("alpha", &["api"], 2);
+    listed.folders[1].gone = true;
+    listed.folders[1].branch = Some("lane-0".into());
+    bench.watches.listed(Path::new("/one"), "alpha", &listed);
+    assert_eq!(
+        bench
+            .watches
+            .folders_on(Path::new("/one"), "alpha", "api", "lane-0"),
+        vec![Folder {
+            ws: "alpha".into(),
+            repo: "api".into(),
+            piece: "lane-0".into(),
+        }]
+    );
+    assert_eq!(
+        bench
+            .watches
+            .folders_on(Path::new("/one"), "beta", "api", "lane-0"),
+        Vec::new()
+    );
+}

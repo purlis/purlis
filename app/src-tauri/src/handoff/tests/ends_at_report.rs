@@ -1321,6 +1321,7 @@ fn a_note() -> What {
     What::Note {
         text: "half way through the logs".to_owned(),
         ack: None,
+        waiting: None,
     }
 }
 

@@ -822,15 +822,26 @@ pub(crate) mod fixtures {
     /// The ULID of [`tidy_the_changelog`]'s chat.
     pub(crate) const TIDY_THE_CHANGELOG: &str = "01K6CHATS0000000000000000C";
 
+    /// **`minutes` before the wall clock's now**, in RFC 3339 (UTC, whole seconds). A closed
+    /// chat's times are read against the real clock: the sweep at launch takes away a record
+    /// that ended `retention::KEEP_FOR` or more ago, so a fixed date ages out.
+    pub(crate) fn minutes_ago(minutes: i64) -> String {
+        let at = jiff::Timestamp::now()
+            .checked_sub(jiff::SignedDuration::from_mins(minutes))
+            .expect("a time in range");
+        at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+    }
+
     /// **Closed chat 731, `Tidy the changelog`**, which the person started and which ran in the
-    /// project root, with `earlier` the numbers it had before a restart.
+    /// project root, with `earlier` the numbers it had before a restart. It ended two hours
+    /// ago, an hour after it started, so no sweep ever takes it away.
     pub(crate) fn tidy_the_changelog(earlier: Vec<u32>) -> ChatRecord {
         ChatRecord {
             number: 731,
             id: TIDY_THE_CHANGELOG.to_owned(),
             title: "Tidy the changelog".to_owned(),
-            started: "2026-11-12T09:00:00Z".to_owned(),
-            ended: "2026-11-12T11:00:00Z".to_owned(),
+            started: minutes_ago(180),
+            ended: minutes_ago(120),
             started_by: StartedBy::Person,
             place: "project root".to_owned(),
             earlier,
@@ -892,7 +903,7 @@ pub(crate) mod fixtures {
 mod found_by_id_tests {
     use purlis_core::chatrecords::ChatRecord;
 
-    use super::fixtures::{TIDY_THE_CHANGELOG, a_finished_task, tidy_the_changelog};
+    use super::fixtures::{TIDY_THE_CHANGELOG, a_finished_task, minutes_ago, tidy_the_changelog};
     use super::*;
     use crate::planes::fixtures::a_project;
 
@@ -996,7 +1007,8 @@ mod found_by_id_tests {
         let dealt_again = ChatRecord {
             number: 702,
             id: "01K6CHATS0000000000000000D".to_owned(),
-            ended: "2026-11-12T12:00:00Z".to_owned(),
+            // After the fixture's own end.
+            ended: minutes_ago(60),
             ..tidy_the_changelog(Vec::new())
         };
         purlis_core::chatrecords::keep_all(
@@ -1023,7 +1035,7 @@ mod found_by_id_tests {
 mod reopen_tests {
     use purlis_core::chatrecords::ChatRecord;
 
-    use super::fixtures::tidy_the_changelog;
+    use super::fixtures::{minutes_ago, tidy_the_changelog};
     use super::*;
     use crate::planes::fixtures::a_project;
 
@@ -1041,7 +1053,8 @@ mod reopen_tests {
         let older = ChatRecord {
             number: 702,
             id: "01K6CHATS0000000000000000D".to_owned(),
-            ended: "2026-11-12T10:00:00Z".to_owned(),
+            // Between the fixture's start and its end.
+            ended: minutes_ago(150),
             ..tidy_the_changelog(Vec::new())
         };
         // Kept, but its harness named no conversation.

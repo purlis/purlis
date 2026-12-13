@@ -40,6 +40,7 @@ fn facts(ruleset: Ruleset, read_at: u64) -> Facts {
             failed: Vec::new(),
         },
         ruleset,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,

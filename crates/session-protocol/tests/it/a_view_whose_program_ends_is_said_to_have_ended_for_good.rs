@@ -39,6 +39,7 @@ impl Host for OneProgram {
                     .map_err(|e| Refusal {
                         code: "view".into(),
                         why: e.to_string(),
+                        data: None,
                     })?;
                 Ok(Answer::Attached(Attached {
                     view: view.0,

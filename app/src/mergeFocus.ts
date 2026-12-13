@@ -3,6 +3,8 @@
 
 import { useEffect } from "react";
 import { commands, type MergeFocus } from "./bindings";
+import { contentsOf, workOf, type Content, type Tabs } from "./tabs";
+import { zoomedOf } from "./tiling";
 
 /**
  * **What the window tells the forge poller it shows** (W3b, #735; R-228): the merge watch, and
@@ -18,6 +20,29 @@ import { commands, type MergeFocus } from "./bindings";
  * - **Several windows**: the window the person is in says last, so each says again when it gains
  *   the focus.
  */
+/**
+ * **Whether a Work view is drawn** among the panes of the tab in front, `drawn` (W6): a Work tab
+ * in front, or a Work view in a pane beside a chat. A Work tab behind another is not drawn.
+ */
+export function showsAWorkView(drawn: readonly Content[]): boolean {
+  return drawn.some((content) => content.kind === "view" && workOf(content.view) !== undefined);
+}
+
+/**
+ * **Whether the tab in front of `tabs` draws a Work view** ({@link showsAWorkView}): of its panes,
+ * the one zoomed to fill it alone while a zoom holds (`tiling.zoomedOf`), else every pane.
+ */
+export function workViewInFront(tabs: Tabs): boolean {
+  const front = tabs.inFront;
+  if (front === undefined) return false;
+  const zoomed = zoomedOf(tabs, front);
+  return showsAWorkView(
+    contentsOf(tabs, front)
+      .filter(({ pane }) => zoomed === undefined || pane === zoomed)
+      .map(({ content }) => content),
+  );
+}
+
 export function mergeFocusOf(shown: {
   workView: boolean;
   project: string | undefined;

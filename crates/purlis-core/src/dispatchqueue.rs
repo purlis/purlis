@@ -91,6 +91,9 @@ pub enum Queued {
         text: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ack: Option<u32>,
+        /// What the sender said it waits on, and for how long (#9559).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        waiting: Option<crate::silence::Waiting>,
     },
     /// A question to the sender's asking chat.
     Question { text: String },
@@ -390,14 +393,15 @@ fn queued(
 }
 
 /// Whether a queued message is a note that may be folded into a newer one: a plain progress
-/// note, which acknowledges no instruction. An acknowledgement is kept, since a later note
-/// does not say it again.
+/// note, which acknowledges no instruction and declares no wait. An acknowledgement and a
+/// declared wait (#9559) are kept, since a later note does not say them again.
 fn foldable(what: &Queued) -> bool {
     matches!(
         what,
         Queued::Note {
             text: Some(_),
-            ack: None
+            ack: None,
+            waiting: None
         }
     )
 }
@@ -428,6 +432,7 @@ fn with_folded(what: Queued, folded: usize) -> Queued {
     let Queued::Note {
         text: Some(text),
         ack,
+        waiting,
     } = what
     else {
         return what;
@@ -441,6 +446,7 @@ fn with_folded(what: Queued, folded: usize) -> Queued {
     Queued::Note {
         text: Some(text),
         ack,
+        waiting,
     }
 }
 

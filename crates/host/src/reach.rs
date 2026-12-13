@@ -538,6 +538,7 @@ mod tests {
             !said(Err(CallError::Refused(Refusal {
                 code: "not_allowed".into(),
                 why: words.into(),
+                data: None,
             })))
             .contains(words)
         );

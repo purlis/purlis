@@ -605,7 +605,7 @@ async fn a_start_on_a_runner_whose_link_stays_down_is_refused_when_the_wait_ends
         .waiting_for_a_down_link(Duration::from_millis(300));
     let began = std::time::Instant::now();
     let (held, _) = refused_a_hold_and_a_start(host).await;
-    assert_eq!(held.as_deref(), Some(session::NOT_STARTED));
+    assert_eq!(held.as_deref(), Some(session::NOT_LINKED));
     assert!(
         began.elapsed() >= Duration::from_millis(300),
         "it waited before it refused"
@@ -621,7 +621,7 @@ async fn a_runner_that_does_not_come_back_in_time_refuses_the_start() {
         waiting(Some(Duration::from_millis(300))),
     );
     let (held, _) = refused_a_hold_and_a_start(host).await;
-    assert_eq!(held.as_deref(), Some(session::NOT_STARTED));
+    assert_eq!(held.as_deref(), Some(session::NOT_LINKED));
 }
 
 /// **A wake is the runner's, not the link's** (#4403): a second link's start waits for the wake the
@@ -801,7 +801,12 @@ async fn a_runner_removed_outside_purlis_is_refused_in_plain_words_and_not_tried
             .await
             .expect("refused, not left waiting")
             .unwrap_err();
-        assert_eq!(code(&refused), Some(session::NOT_STARTED), "{refused}");
+        assert_eq!(code(&refused), Some(session::LINK_STOPPED), "{refused}");
+        assert_eq!(
+            refused.refusal().map(|refusal| refusal.data().reason),
+            Some(Some(session::RefusalReason::Gone)),
+            "{refused}"
+        );
         assert!(
             refused
                 .to_string()
@@ -873,7 +878,12 @@ async fn a_start_on_a_machine_that_refuses_is_refused_at_once_and_not_tried_in_a
             .await
             .expect("refused, not left waiting")
             .unwrap_err();
-        assert_eq!(code(&refused), Some(session::NOT_STARTED), "{refused}");
+        assert_eq!(code(&refused), Some(session::LINK_STOPPED), "{refused}");
+        assert_eq!(
+            refused.refusal().map(|refusal| refusal.data().reason),
+            Some(Some(session::RefusalReason::Refused)),
+            "{refused}"
+        );
         assert!(refused.to_string().contains("machine refused"), "{refused}");
     }
     assert!(
@@ -944,7 +954,12 @@ async fn a_start_on_a_machine_with_another_host_key_is_refused_at_once_and_not_t
             .await
             .expect("refused, not left waiting")
             .unwrap_err();
-        assert_eq!(code(&refused), Some(session::NOT_STARTED), "{refused}");
+        assert_eq!(code(&refused), Some(session::LINK_STOPPED), "{refused}");
+        assert_eq!(
+            refused.refusal().map(|refusal| refusal.data().reason),
+            Some(Some(session::RefusalReason::HostKeyChanged)),
+            "{refused}"
+        );
         assert!(refused.to_string().contains("another key"), "{refused}");
     }
     assert!(

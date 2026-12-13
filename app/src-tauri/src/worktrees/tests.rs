@@ -989,3 +989,60 @@ fn forcing_is_a_second_decision_and_it_goes_through() {
 
     assert!(!added.path.exists());
 }
+
+#[test]
+fn a_start_on_an_issue_whose_folder_is_no_clone_is_refused_and_never_starts_where_it_stands() {
+    // W15: a start on an item names its branch exactly. Where the planned folder is no repo's
+    // clone (`clone_at` answers none), it is refused rather than started on whatever branch the
+    // folder is on.
+    let (_dir, root, clone) = plane();
+    let naming = purlis_core::chatpiece::Naming::Exactly("12-fix-the-login-page".to_owned());
+    for not_a_clone in [root.clone(), clone.join("src")] {
+        std::fs::create_dir_all(&not_a_clone).unwrap();
+        let mut started = false;
+        let refused = on_a_branch_as(
+            &root,
+            None,
+            Some(&not_a_clone),
+            naming.clone(),
+            true,
+            |_, _| {
+                started = true;
+                Ok(())
+            },
+        )
+        .expect_err("started where no branch was cut");
+        assert!(!started, "the chat started in {}", not_a_clone.display());
+        assert!(
+            refused.contains("12-fix-the-login-page") && refused.contains("not one"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_second_start_on_the_same_issue_is_refused_and_starts_nothing() {
+    // W15: the issue's branch is named exactly, so a second start under the same name meets the
+    // first's branch and is refused before its chat starts.
+    let (_dir, root, clone) = plane();
+    let naming = purlis_core::chatpiece::Naming::Exactly("12-fix-the-login-page".to_owned());
+    let (first, _) = on_a_branch_as(
+        &root,
+        None,
+        Some(&clone),
+        naming.clone(),
+        true,
+        |cwd, cut| Ok((cwd, cut.map(|cut| cut.branch.clone()))),
+    )
+    .expect("the first start");
+    assert_eq!(first.1.as_deref(), Some("12-fix-the-login-page"));
+    assert!(first.0.is_some_and(|cwd| cwd != clone));
+
+    let mut started = false;
+    on_a_branch_as(&root, None, Some(&clone), naming, true, |_, _| {
+        started = true;
+        Ok(())
+    })
+    .expect_err("a second start under the issue's branch");
+    assert!(!started, "the second chat started");
+}

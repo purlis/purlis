@@ -23,6 +23,11 @@
 //! And the core's answers, read from their spans ([`answers`], FS-M1a): each answer that took
 //! 200 ms or longer, and an hourly summary of every answer by command.
 //!
+//! And one that is not a slow moment but a measure kept by the same rules: **a work start**, how
+//! long the person took from opening a Work view to a chat started on one of its items, the
+//! Work view's outcome bar (W8, #737, QA-16; `app/src/workStart.ts`). `tools/work-start-bar.mjs`
+//! reads its median for each release.
+//!
 //! # Where it lives
 //!
 //! [`FILE`] in the app's log folder ([`crate::applog`]'s, beside `panics.log` and the
@@ -32,8 +37,11 @@
 //! a kind that comes often never cuts into the hours another covers (#7891). A line is only
 //! appended, by one writer thread, and the file is cut back to the caps once a kind passes its
 //! cap by half again ([`Log`], #8319). Machine, device-bound, transient (ADR 0069; `docs/plane-format.md`):
-//! never in a plane, never sent, and nothing is lost but a record when it is deleted. Not the
-//! audit and not telemetry (O1, ADR 0075): nothing reads it but a person, through [`recent`].
+//! never in a plane, never sent by purlis, and nothing is lost but a record when it is deleted.
+//! Not the audit and not telemetry (O1, ADR 0075): a person reads it, through [`recent`], and
+//! the window's Copy diagnostics copies its newest 200 entries into a report that leaves the
+//! machine only where the person pastes it. A chat's sandbox does not deny it, so a chat on
+//! this machine can read it too (#9523).
 //!
 //! **Never a chat's content.** An entry is the fields of [`Slow`] and nothing else: a
 //! command's name and never its arguments, a tab's name and never what it shows.
@@ -62,6 +70,7 @@ pub enum Kind {
     Visibility,
     AnswerSpan,
     AnswerSummary,
+    WorkStart,
 }
 
 /// What the log keeps of one [`Kind`]: a moment of it that took `from_ms` milliseconds or longer,
@@ -93,6 +102,8 @@ impl Kind {
             Kind::AnswerSpan => (200, 1_000),
             // One an hour and one as the app quits: over a week of them.
             Kind::AnswerSummary => (0, 200),
+            // Every one, or the median would be of the slow ones alone: over a release's worth.
+            Kind::WorkStart => (0, 1_000),
         };
         Keeping { from_ms, cap }
     }
@@ -222,6 +233,10 @@ pub enum Slow {
         since: u64,
         commands: Vec<Spread>,
     },
+    /// A chat started on a work item at `at`, `ms` milliseconds after its Work view was opened,
+    /// in a build of `release` (W8, #737): a dev build's is the release it becomes. Never which
+    /// item, workspace or chat.
+    WorkStart { ms: u32, at: u64, release: String },
 }
 
 impl Slow {
@@ -236,6 +251,7 @@ impl Slow {
             Slow::Visibility { .. } => Kind::Visibility,
             Slow::AnswerSpan { .. } => Kind::AnswerSpan,
             Slow::AnswerSummary { .. } => Kind::AnswerSummary,
+            Slow::WorkStart { .. } => Kind::WorkStart,
         }
     }
 
@@ -249,7 +265,8 @@ impl Slow {
             | Slow::Opening { at, .. }
             | Slow::Visibility { at, .. }
             | Slow::AnswerSpan { at, .. }
-            | Slow::AnswerSummary { at, .. } => *at,
+            | Slow::AnswerSummary { at, .. }
+            | Slow::WorkStart { at, .. } => *at,
         }
     }
 
@@ -261,7 +278,8 @@ impl Slow {
             | Slow::Stall { ms, .. }
             | Slow::CoreStall { ms, .. }
             | Slow::CoreCommand { ms, .. }
-            | Slow::Opening { ms, .. } => Some(*ms),
+            | Slow::Opening { ms, .. }
+            | Slow::WorkStart { ms, .. } => Some(*ms),
             Slow::AnswerSpan {
                 queued_ms, work_ms, ..
             } => Some(queued_ms.saturating_add(*work_ms)),

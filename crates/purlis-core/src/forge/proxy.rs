@@ -84,10 +84,11 @@ pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
-    Allowed, BodyNeed, ChatPolicy, Class, ConnectVerdict, Decision, DispatchRef,
-    DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames, NoObjects, Node,
-    NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, TipSource, TouchedRepo,
-    Unanswered, WaitingMerges, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
+    Decision, DispatchRef, DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames,
+    MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches,
+    Refusal, RetryRef, TipSource, TouchedRepo, Unanswered, WaitingMerges,
+    follows_gitlab_ci_storage, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -433,6 +434,9 @@ pub struct ForgeProxy {
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
+    /// Where the listener reads the CI storage host the project names for a GitLab instance, at
+    /// each redirect it may follow (G9b-I).
+    ci_storage: Option<CiStorageHosts>,
     /// Where each chat's policy asks whether a merge ask waits on a request it retargets (#9444).
     waiting_merges: Option<WaitingMerges>,
     /// Told each refusal of a chat that proved itself, of the two kinds a forge refusal is
@@ -482,6 +486,7 @@ impl ForgeProxy {
             waiting_merges: None,
             held_names: None,
             dispatchable: None,
+            ci_storage: None,
             refusals: None,
             counted: Mutex::new(HashMap::new()),
             count_window: COUNT_WINDOW,
@@ -675,6 +680,21 @@ impl ForgeProxy {
         self
     }
 
+    /// Where the listener reads the CI storage host the project names for a GitLab instance
+    /// ([`CiStorageHosts`], G9b-I): asked at each redirect of a job log or an artifact, so a host
+    /// the project drops is not followed again. Without it, only gitlab.com's bucket is followed.
+    #[must_use]
+    pub fn with_gitlab_ci_storage(mut self, named: CiStorageHosts) -> Self {
+        self.ci_storage = Some(named);
+        self
+    }
+
+    /// The CI storage host named for the GitLab instance on `host:port` ([`Self::with_gitlab_ci_storage`]),
+    /// asked now; `None` where none is.
+    pub fn gitlab_ci_storage(&self, host: &str, port: u16) -> Option<String> {
+        self.ci_storage.as_ref().and_then(|named| named(host, port))
+    }
+
     /// Where each chat's policy asks whether a merge ask waits on a request, before an edit that
     /// moves it to another base ([`WaitingMerges`], #9444): asked at every such edit.
     #[must_use]
@@ -760,6 +780,8 @@ impl ForgeProxy {
     /// Whatever it enrols, the pin is read on every request and connection all the same, so a pin
     /// set later reaches the chat at once.
     pub fn enrol(&self, chat: &ChatId, repos: Vec<AllowedRepo>) -> Sentinel {
+        // A chat enrolled again after it ended has its refused writes listed afresh (#9411).
+        self.audit.chat_started(chat);
         let mut policy = ChatPolicy::new(repos);
         if let Some(tips) = &self.tips {
             policy = policy.with_tips(tips.clone());
@@ -863,7 +885,8 @@ impl ForgeProxy {
     }
 
     /// A chat ends: its sentinel stops working at once, and its policy goes, with any renewal it
-    /// was told to wait for. Its audit stays.
+    /// was told to wait for. Its audit stays, and the forge-write log is given the count of its
+    /// refusals not yet written (#9411).
     pub fn retire(&self, chat: &ChatId) {
         self.policies
             .lock()
@@ -874,6 +897,8 @@ impl ForgeProxy {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(chat);
         self.sentinels.revoke(chat);
+        // The count of its refusals the forge-write log has not had yet is written now.
+        self.audit.chat_ended(chat);
     }
 
     /// Whether `host` is the API host of one of `chat`'s GitHub repos on port 443 (see

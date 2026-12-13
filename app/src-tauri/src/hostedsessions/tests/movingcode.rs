@@ -133,12 +133,14 @@ fn a_host_that_does_not_know_a_move_of_code_is_said_to_be_older_in_purliss_words
     let said = code_refused(session::CallError::Refused(Refusal {
         code: session::UNKNOWN_COMMAND.into(),
         why: "unknown command `take_code`".into(),
+        data: None,
     }));
     assert!(said.contains("before session protocol 1.34"), "{said}");
     assert!(said.contains("Update it"), "{said}");
     let said = code_refused(session::CallError::Refused(Refusal {
         code: session::NOT_ALLOWED.into(),
         why: "not here".into(),
+        data: None,
     }));
     assert!(said.contains("not here"), "{said}");
 }
@@ -270,6 +272,7 @@ fn past_its_time_an_answer_within_the_grace_counts_and_a_refusal_is_said_beside_
                 Err::<(), _>(session::CallError::Refused(Refusal {
                     code: "not_allowed".to_owned(),
                     why: "this runner takes no more code".to_owned(),
+                    data: None,
                 }))
             })
         })
@@ -301,6 +304,7 @@ fn a_definite_refusal_past_its_time_offers_no_longer_wait() {
                 Err::<(), _>(session::CallError::Refused(Refusal {
                     code: "not_allowed".to_owned(),
                     why: "this runner takes no more code".to_owned(),
+                    data: None,
                 }))
             })
         })

@@ -15,34 +15,40 @@ pub fn update(kind: &str, how: How) {
         return;
     };
     let scene = &over.scene;
+    // The recorded issue 12 and milestone `v1`, or on a live forge the case's own per-run
+    // issue and milestone, made for it and ended after it (`live.rs`, `make_item`).
+    let it = scene
+        .item
+        .as_ref()
+        .expect("the scene names the issue update changes");
     let body = "Port the picker to React.\n\nKeys stay as they are.";
     let item = over
         .backend
         .update(
             &over.caller,
             &scene.path("api"),
-            12,
+            it.number,
             &ItemChange {
                 title: Some("Port the picker to React".into()),
                 body: Some(body.into()),
                 state: Some(work::State::Closed),
-                labels: Some(vec!["bug".into()]),
-                milestone: Some(Some(1)),
+                labels: Some(vec![it.label.clone()]),
+                milestone: Some(Some(it.milestone)),
             },
         )
         .unwrap();
-    assert_eq!(item.key.as_str(), scene.issue_key(12));
-    assert_eq!(item.url, scene.issue_url(12));
+    assert_eq!(item.key.as_str(), scene.issue_key(it.number));
+    assert_eq!(item.url, scene.issue_url(it.number));
     assert_eq!(item.kind, work::Kind::Issue);
     assert_eq!(item.title, "Port the picker to React");
     assert_eq!(item.body, body);
     assert_eq!(item.state, work::State::Closed);
-    assert_eq!(item.labels, ["bug"]);
+    assert_eq!(item.labels, [it.label.as_str()]);
     assert_eq!(
         item.milestone.as_ref().map(|m| m.title.as_str()),
-        Some("v1")
+        Some(it.milestone_title.as_str())
     );
-    assert_eq!(item.assignees, ["octocat"]);
+    assert_eq!(item.assignees, it.assignees);
     assert!(
         item.forge_ref.as_ref().is_some_and(|r| !r.0.is_empty()),
         "{:?}",

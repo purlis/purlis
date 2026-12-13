@@ -25,8 +25,9 @@
 //! and `gitlab/readiness.rs`, which keeps "nothing outside those two builds a request" true.
 //! [`evaluate`] is pure: facts in, a [`Report`] out, so every check is tested without a forge.
 //! The default branch's protection is read through the seam's own
-//! [`Requests::ruleset_protects`](super::backend::Requests::ruleset_protects), the merge hold's
-//! reading, so the two never disagree.
+//! [`Requests::ruleset_protects`](super::backend::Requests::ruleset_protects). The merge hold
+//! reads the lock instead ([`super::lock::covers_branch`]), which needs the bypass lists only a
+//! repo's admins are shown, where readiness asks of anyone with access.
 //!
 //! Nothing here is stored. A report is derived from the forge each time it is asked for (on
 //! demand, on project open, and by `purlis doctor`), so there is no tier to name.
@@ -222,6 +223,11 @@ pub enum Verdict {
     Unknown,
 }
 
+/// **Where whether purlis's lock covers the branch is said** (#9480): the readiness check reads
+/// only whether a rule gates merges, so it points there, and the two never seem to disagree.
+pub const LOCK_ROW: &str = "Whether purlis's lock covers it is the lock row's to say, in \
+                            Settings › Project › Repo locks.";
+
 /// The things checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckId {
@@ -233,7 +239,10 @@ pub enum CheckId {
     ServerRegistration,
     /// The instance lets users register OAuth applications (GitLab, self-hosted).
     OauthApplications,
-    /// The default branch is protected: the merge hold's backstop.
+    /// **A rule gates merges into the default branch**: the merge hold's backstop, as anyone
+    /// with access reads it ([`Requests::ruleset_protects`](super::backend::Requests::ruleset_protects)).
+    /// Not the lock (#9480): whether purlis's lock covers the branch needs the bypass lists only
+    /// admins are shown, and is the lock row's to say ([`LOCK_ROW`]).
     BranchProtection,
     /// A token used in CI may push.
     CiToken,
@@ -258,7 +267,7 @@ impl CheckId {
             CheckId::OauthAppAccess => "Organization approval of purlis",
             CheckId::ServerRegistration => "purlis registered on this server",
             CheckId::OauthApplications => "Server allows OAuth applications",
-            CheckId::BranchProtection => "Default branch protected",
+            CheckId::BranchProtection => "Merges into the default branch gated by a rule",
             CheckId::CiToken => "CI token may push",
         }
     }
@@ -653,15 +662,16 @@ pub fn evaluate(on: &Forge, path: &str, connection: Connection, facts: &Facts) -
         }
     }
 
-    // The default branch's protection.
+    // Whether a rule gates merges into the default branch (#9480: said as what it reads, and
+    // pointed at the lock row, which says whether purlis's lock covers it).
     checks.push(match &facts.protected {
         Fact::Known(true) => Check {
             id: CheckId::BranchProtection,
             verdict: Verdict::Ready,
-            detail: match person {
-                Some(f) => format!("{} is protected", f.default_branch),
-                None => "the default branch is protected".to_owned(),
-            },
+            detail: format!(
+                "merges into {} are gated by a rule. {LOCK_ROW}",
+                person.map_or("the default branch", |f| f.default_branch.as_str())
+            ),
             fix: None,
         },
         Fact::Known(false) => {
@@ -669,15 +679,21 @@ pub fn evaluate(on: &Forge, path: &str, connection: Connection, facts: &Facts) -
             Check {
                 id: CheckId::BranchProtection,
                 verdict: Verdict::Blocked(who),
-                detail: "nothing protects the default branch, so a push or merge there is not held"
-                    .to_owned(),
+                detail: format!(
+                    "no rule gates merges into the default branch, so a push or merge there is \
+                     not held. {LOCK_ROW}"
+                ),
                 fix: Some(fix),
             }
         }
         Fact::Unknown(why) => Check {
             id: CheckId::BranchProtection,
             verdict: Verdict::Unknown,
-            detail: format!("whether the default branch is protected was not read: {why}"),
+            detail: format!(
+                "whether a rule gates merges into the default branch was not read: {}. \
+                 {LOCK_ROW}",
+                why.trim_end_matches('.')
+            ),
             fix: Some(words.protection_look(person)),
         },
     });

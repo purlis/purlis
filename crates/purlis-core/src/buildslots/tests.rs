@@ -1,0 +1,534 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+const TWELVE: Shape = Shape { slots: 3, width: 4 };
+
+fn chat(chat: u32) -> Owner {
+    Owner { house: 1, chat }
+}
+
+fn said_to(told: &[Told], lease: u64) -> Vec<Said> {
+    told.iter()
+        .filter(|told| told.lease == lease)
+        .map(|told| told.said.clone())
+        .collect()
+}
+
+fn granted(told: &[Told]) -> Vec<u64> {
+    told.iter()
+        .filter(|told| matches!(told.said, Said::Granted { .. }))
+        .map(|told| told.lease)
+        .collect()
+}
+
+#[test]
+fn a_machine_of_twelve_cores_has_three_slots_of_four() {
+    assert_eq!(Shape::of(12), TWELVE);
+    assert_eq!(Shape::of(10), Shape { slots: 2, width: 5 });
+    assert_eq!(Shape::of(6), Shape { slots: 1, width: 6 });
+    assert_eq!(Shape::of(4), Shape { slots: 1, width: 4 });
+    assert_eq!(Shape::of(2), Shape { slots: 1, width: 2 });
+    assert_eq!(Shape::of(6).narrow(), 2);
+    assert_eq!(Shape::of(2).narrow(), 2);
+    assert_eq!(Shape::of(1), Shape { slots: 1, width: 1 });
+    assert_eq!(Shape::of(0), Shape { slots: 1, width: 1 });
+    assert_eq!(Shape::of(1).narrow(), 1, "never wider than a slot");
+}
+
+#[test]
+fn a_chat_cannot_hold_two_slots_even_with_slots_free() {
+    let mut pool = Pool::new(TWELVE);
+    let now = Instant::now();
+    let first = pool.ask(1, chat(7), Label::of("cargo build"), now);
+    assert_eq!(said_to(&first, 1), vec![Said::Granted { granted: 4 }]);
+    let second = pool.ask(2, chat(7), Label::of("cargo test"), now);
+    assert_eq!(
+        said_to(&second, 2),
+        vec![Said::Place {
+            place: 1,
+            held: 1,
+            slots: 3
+        }],
+        "its second build waits for its first, with two slots free"
+    );
+    assert_eq!(pool.counts().held, 1);
+    // The same chat number in another project is another chat.
+    let other = pool.ask(3, Owner { house: 2, chat: 7 }, Label::ABuild, now);
+    assert_eq!(said_to(&other, 3), vec![Said::Granted { granted: 4 }]);
+    // Its first ends: the second is its.
+    let after = pool.gone(1, now);
+    assert_eq!(granted(&after), vec![2]);
+}
+
+#[test]
+fn the_chat_that_has_waited_longest_is_granted_first() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start + Duration::from_secs(10));
+    pool.ask(3, chat(3), Label::ABuild, start + Duration::from_secs(20));
+    // Chat 2's command is cut off at its timeout and asks again on a new connection: within the
+    // grace, it keeps its age, so it is still ahead of chat 3.
+    let at = start + Duration::from_secs(60);
+    pool.gone(2, at);
+    let again = pool.ask(4, chat(2), Label::ABuild, at + Duration::from_secs(30));
+    assert_eq!(
+        said_to(&again, 4),
+        vec![Said::Place {
+            place: 1,
+            held: 1,
+            slots: 1
+        }]
+    );
+    let freed = pool.gone(1, at + Duration::from_secs(40));
+    assert_eq!(granted(&freed), vec![4], "chat 2 asked before chat 3");
+    // Chat 3 moved up a place, and was told so.
+    assert_eq!(
+        said_to(&freed, 3),
+        vec![Said::Place {
+            place: 1,
+            held: 1,
+            slots: 1
+        }]
+    );
+}
+
+#[test]
+fn a_chat_that_asks_again_after_the_grace_waits_from_its_new_ask() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    pool.ask(3, chat(3), Label::ABuild, start + Duration::from_secs(10));
+    pool.gone(2, start + Duration::from_secs(20));
+    let late = start + Duration::from_secs(20) + KEEPS_ITS_PLACE_FOR + Duration::from_secs(1);
+    let again = pool.ask(4, chat(2), Label::ABuild, late);
+    assert_eq!(
+        said_to(&again, 4),
+        vec![Said::Place {
+            place: 2,
+            held: 1,
+            slots: 1
+        }],
+        "behind chat 3 now"
+    );
+}
+
+#[test]
+fn a_waiter_past_twenty_minutes_builds_two_wide_and_that_meets_its_chats_wait() {
+    let mut pool = Pool::new(TWELVE);
+    let start = Instant::now();
+    for lease in 1..=3 {
+        pool.ask(lease, chat(lease as u32), Label::ABuild, start);
+    }
+    pool.ask(4, chat(9), Label::ABuild, start + Duration::from_secs(1));
+    assert_eq!(
+        pool.next_due(),
+        Some(start + Duration::from_secs(1) + WAITS_AT_MOST)
+    );
+    assert!(said_to(&pool.tick(start + WAITS_AT_MOST), 4).is_empty());
+    let past = start + Duration::from_secs(1) + WAITS_AT_MOST;
+    assert_eq!(
+        said_to(&pool.tick(past), 4),
+        vec![Said::Overflow { overflow: 2 }]
+    );
+    assert_eq!(
+        pool.counts(),
+        SlotCounts {
+            slots: 3,
+            held: 3,
+            waiting: 0,
+            overflow: 1
+        }
+    );
+    // Its wait was met: its next build, asked within the grace, waits from then, not from its
+    // first ask, and is not past its wait already.
+    let next = pool.ask(5, chat(9), Label::ABuild, past + Duration::from_secs(5));
+    assert_eq!(
+        said_to(&next, 5),
+        vec![Said::Place {
+            place: 1,
+            held: 3,
+            slots: 3
+        }]
+    );
+    assert_eq!(
+        pool.next_due(),
+        Some(past + Duration::from_secs(5) + WAITS_AT_MOST)
+    );
+}
+
+/// A chat once past its wait that keeps asking within the grace is granted a free slot, not
+/// sent narrow for ever.
+#[test]
+fn a_chat_once_past_its_wait_is_granted_a_free_slot() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    let past = start + WAITS_AT_MOST;
+    assert_eq!(
+        said_to(&pool.tick(past), 2),
+        vec![Said::Overflow { overflow: 2 }]
+    );
+    // Both builds end: every slot is free.
+    pool.gone(1, past + Duration::from_secs(30));
+    pool.gone(2, past + Duration::from_secs(30));
+    // Chat 2 asks again within the grace, and again after each build, for longer than its wait.
+    let mut at = past + Duration::from_secs(60);
+    for lease in 3..30 {
+        let told = pool.ask(lease, chat(2), Label::ABuild, at);
+        assert_eq!(
+            said_to(&told, lease),
+            vec![Said::Granted { granted: 4 }],
+            "every slot is free"
+        );
+        at += Duration::from_secs(90);
+        pool.gone(lease, at);
+    }
+}
+
+#[test]
+fn a_grant_and_an_overflow_falling_due_on_the_same_tick_grant_the_oldest() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    pool.ask(3, chat(3), Label::ABuild, start + Duration::from_secs(1));
+    // The holder ends as both waits end.
+    let due = start + Duration::from_secs(1) + WAITS_AT_MOST;
+    let told = pool.gone(1, due);
+    assert_eq!(said_to(&told, 2), vec![Said::Granted { granted: 4 }]);
+    assert_eq!(said_to(&told, 3), vec![Said::Overflow { overflow: 2 }]);
+}
+
+#[test]
+fn a_chat_holding_a_slot_is_skipped_for_a_younger_chat() {
+    let mut pool = Pool::new(Shape { slots: 2, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    // Chat 1's second build has waited longer than chat 3's first.
+    pool.ask(3, chat(1), Label::ABuild, start + Duration::from_secs(1));
+    pool.ask(4, chat(3), Label::ABuild, start + Duration::from_secs(2));
+    let freed = pool.gone(2, start + Duration::from_secs(3));
+    assert_eq!(granted(&freed), vec![4], "chat 1 holds a slot already");
+}
+
+/// **Narrow builds are bounded machine-wide**: at most a slot's count build past their wait at
+/// once. One more past its wait keeps waiting, and builds narrow when one ends.
+#[test]
+fn past_their_wait_at_most_as_many_build_narrow_as_there_are_slots() {
+    let mut pool = Pool::new(Shape { slots: 2, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    for lease in 3..=6 {
+        pool.ask(lease, chat(lease as u32), Label::ABuild, start);
+    }
+    let past = start + WAITS_AT_MOST;
+    let told = pool.tick(past);
+    let overflowed: Vec<u64> = told
+        .iter()
+        .filter(|told| matches!(told.said, Said::Overflow { .. }))
+        .map(|told| told.lease)
+        .collect();
+    assert_eq!(overflowed, vec![3, 4]);
+    assert_eq!(
+        pool.counts(),
+        SlotCounts {
+            slots: 2,
+            held: 2,
+            waiting: 2,
+            overflow: 2
+        }
+    );
+    assert_eq!(pool.next_due(), None, "nothing but an end moves them now");
+    assert!(pool.tick(past + Duration::from_secs(60)).is_empty());
+    let after = pool.gone(3, past + Duration::from_secs(90));
+    assert_eq!(said_to(&after, 5), vec![Said::Overflow { overflow: 2 }]);
+    assert_eq!(
+        said_to(&after, 6),
+        vec![Said::Place {
+            place: 1,
+            held: 2,
+            slots: 2
+        }],
+        "it moves up, and still waits"
+    );
+}
+
+#[test]
+fn a_chats_ninth_build_waits_rather_than_running_at_once() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let now = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, now);
+    for lease in 2..=10 {
+        pool.ask(lease, chat(2), Label::ABuild, now);
+    }
+    assert!(pool.keeps(10));
+    assert_eq!(pool.counts().waiting, 9);
+}
+
+#[test]
+fn past_the_machines_bound_a_build_is_refused_and_not_kept() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let now = Instant::now();
+    let mut lease = 1;
+    'full: for chat_number in 1.. {
+        for _ in 0..MOST_WAITING_FOR_A_CHAT {
+            if pool.counts().waiting + pool.counts().overflow >= MOST_WAITING {
+                break 'full;
+            }
+            pool.ask(lease, chat(chat_number), Label::ABuild, now);
+            lease += 1;
+        }
+    }
+    assert_eq!(pool.counts().held, 1);
+    assert_eq!(pool.counts().waiting, MOST_WAITING);
+    let refused = pool.ask(lease, chat(9999), Label::ABuild, now);
+    assert_eq!(
+        said_to(&refused, lease),
+        vec![Said::Refused {
+            refused: TOO_MANY_WAITING.to_owned(),
+            width: 2
+        }]
+    );
+    assert!(!pool.keeps(lease));
+}
+
+#[test]
+fn a_chat_with_too_many_waiting_is_refused_two_wide_and_not_kept() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let now = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, now);
+    for lease in 2..2 + MOST_WAITING_FOR_A_CHAT as u64 {
+        pool.ask(lease, chat(2), Label::ABuild, now);
+    }
+    let past = 2 + MOST_WAITING_FOR_A_CHAT as u64;
+    let refused = pool.ask(past, chat(2), Label::ABuild, now);
+    assert_eq!(
+        said_to(&refused, past),
+        vec![Said::Refused {
+            refused: TOO_MANY_WAITING.to_owned(),
+            width: 2
+        }]
+    );
+    assert!(!pool.keeps(past));
+}
+
+#[test]
+fn a_chat_that_ends_drops_every_lease_of_its() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let now = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, now);
+    pool.ask(2, chat(1), Label::ABuild, now);
+    pool.ask(3, chat(2), Label::ABuild, now);
+    let (mut dropped, told) = pool.chat_went(chat(1), now);
+    dropped.sort();
+    assert_eq!(dropped, vec![1, 2]);
+    assert_eq!(granted(&told), vec![3]);
+}
+
+#[test]
+fn a_label_is_one_of_a_closed_set() {
+    assert_eq!(Label::of("cargo test").as_str(), "cargo test");
+    assert_eq!(Label::of("rm -rf / # cargo test").as_str(), "a build");
+}
+
+/// **Fails open, never wide**: every answer, and every failure to answer, builds, and never
+/// wider than a slot.
+#[test]
+fn whatever_the_host_answers_the_build_runs_and_never_wider_than_a_slot() {
+    let run = |width, how| Next::Run { width, how };
+    let cases: &[(&str, Next)] = &[
+        ("{\"granted\":4}\n", run(4, How::Slotted)),
+        ("{\"granted\":64}", run(4, How::Slotted)),
+        ("{\"granted\":0}", run(1, How::Slotted)),
+        ("{\"overflow\":2}", run(2, How::Overflow)),
+        ("{\"overflow\":12}", run(2, How::Overflow)),
+        (
+            "{\"refused\":\"too many builds are waiting for a slot\",\"width\":2}",
+            run(2, How::Unslotted),
+        ),
+        ("{\"refused\":\"x\",\"width\":99}", run(4, How::Unslotted)),
+        // An older host's answer to a line it does not know.
+        (
+            "{\"answer\":\"no\",\"why\":\"the app does not read that line\"}",
+            run(4, How::Unslotted),
+        ),
+        ("", run(4, How::Unslotted)),
+        ("not json", run(4, How::Unslotted)),
+        (
+            "{\"place\":2,\"held\":3,\"slots\":3}",
+            Next::Wait {
+                place: 2,
+                held: 3,
+                slots: 3,
+            },
+        ),
+    ];
+    for (line, next) in cases {
+        assert_eq!(Next::of(line, TWELVE), *next, "{line:?}");
+    }
+    assert_eq!(Next::without_a_host(TWELVE), run(4, How::Unslotted));
+    for said in [
+        Said::Granted { granted: 4 },
+        Said::Overflow { overflow: 2 },
+        Said::Place {
+            place: 1,
+            held: 3,
+            slots: 3,
+        },
+    ] {
+        let line = String::from_utf8(said.line()).expect("text");
+        assert_ne!(Next::of(&line, TWELVE), Next::without_a_host(TWELVE));
+    }
+}
+
+#[cfg(unix)]
+mod over_connections {
+    use super::*;
+    use std::io::{BufRead as _, BufReader};
+    use std::os::unix::net::UnixStream;
+    use std::sync::{Arc, Mutex};
+
+    /// A connection, its asker's end, with a deadline on its reads, set while it is open: macOS
+    /// refuses to set one on a socket its peer has closed.
+    fn pair() -> (UnixStream, UnixStream) {
+        let (asker, host) = UnixStream::pair().expect("a pair");
+        asker
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("a deadline");
+        (asker, host)
+    }
+
+    /// What `asker` is told next, within a few seconds.
+    fn next_said(asker: &mut BufReader<UnixStream>) -> Said {
+        let mut line = String::new();
+        asker.read_line(&mut line).expect("an answer");
+        serde_json::from_str(&line).unwrap_or_else(|_| panic!("a said line: {line:?}"))
+    }
+
+    fn ask(slots: &Slots, owner: Owner) -> BufReader<UnixStream> {
+        let (asker, host) = pair();
+        slots.take(owner, Label::of("cargo build"), host);
+        BufReader::new(asker)
+    }
+
+    #[test]
+    fn a_lease_is_freed_when_its_connection_drops() {
+        let slots = Slots::new(Shape { slots: 1, width: 4 });
+        let mut first = ask(&slots, chat(1));
+        assert_eq!(next_said(&mut first), Said::Granted { granted: 4 });
+        let mut second = ask(&slots, chat(2));
+        assert_eq!(
+            next_said(&mut second),
+            Said::Place {
+                place: 1,
+                held: 1,
+                slots: 1
+            }
+        );
+        // The first asker is killed: the kernel closes its end, and nothing else tells the host.
+        drop(first);
+        assert_eq!(next_said(&mut second), Said::Granted { granted: 4 });
+        assert_eq!(slots.counts().held, 1);
+        drop(second);
+        let until = Instant::now() + Duration::from_secs(5);
+        while slots.counts().held != 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            slots.counts(),
+            SlotCounts {
+                slots: 1,
+                ..SlotCounts::default()
+            }
+        );
+    }
+
+    #[test]
+    fn a_chat_cannot_hold_two_slots_over_two_connections() {
+        let slots = Slots::new(TWELVE);
+        let mut first = ask(&slots, chat(5));
+        assert_eq!(next_said(&mut first), Said::Granted { granted: 4 });
+        let mut second = ask(&slots, chat(5));
+        assert_eq!(
+            next_said(&mut second),
+            Said::Place {
+                place: 1,
+                held: 1,
+                slots: 3
+            }
+        );
+        assert_eq!(slots.counts().held, 1);
+    }
+
+    #[test]
+    fn a_waiter_is_told_to_build_two_wide_once_its_chat_has_waited_twenty_minutes() {
+        let now = Arc::new(Mutex::new(Instant::now()));
+        let clock = {
+            let now = Arc::clone(&now);
+            Arc::new(move || *now.lock().expect("the time"))
+        };
+        let slots = Slots::with_clock(Shape { slots: 1, width: 4 }, clock);
+        let mut holder = ask(&slots, chat(1));
+        assert_eq!(next_said(&mut holder), Said::Granted { granted: 4 });
+        let mut waiter = ask(&slots, chat(2));
+        assert!(matches!(next_said(&mut waiter), Said::Place { .. }));
+        *now.lock().expect("the time") += WAITS_AT_MOST;
+        slots.look_now();
+        assert_eq!(next_said(&mut waiter), Said::Overflow { overflow: 2 });
+        assert_eq!(slots.counts().overflow, 1);
+    }
+
+    #[test]
+    fn a_lease_whose_asker_writes_after_its_line_is_dropped() {
+        use std::io::Write as _;
+        let slots = Slots::new(Shape { slots: 1, width: 4 });
+        let mut held = ask(&slots, chat(1));
+        assert_eq!(next_said(&mut held), Said::Granted { granted: 4 });
+        held.get_mut().write_all(b"x").expect("a byte");
+        let mut line = String::new();
+        assert_eq!(held.read_line(&mut line).expect("an end"), 0, "{line:?}");
+        let until = Instant::now() + Duration::from_secs(5);
+        while slots.counts().held != 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(slots.counts().held, 0);
+    }
+
+    #[test]
+    fn a_chat_that_ends_has_its_connections_closed() {
+        let slots = Slots::new(TWELVE);
+        let mut held = ask(&slots, chat(3));
+        assert_eq!(next_said(&mut held), Said::Granted { granted: 4 });
+        slots.chat_went(chat(3));
+        let mut line = String::new();
+        assert_eq!(held.read_line(&mut line).expect("an end"), 0, "{line:?}");
+        assert_eq!(slots.counts().held, 0);
+    }
+
+    #[test]
+    fn nothing_pooled_is_refused_a_slot_wide_and_closed() {
+        let (asker, host) = pair();
+        unpooled()(
+            Ask {
+                chat: 1,
+                build_slot: "cargo build".into(),
+            },
+            host,
+        );
+        let mut asker = BufReader::new(asker);
+        match next_said(&mut asker) {
+            Said::Refused { refused, width } => {
+                assert_eq!(refused, NOTHING_POOLS);
+                assert_eq!(width, Shape::of_this_machine().width);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

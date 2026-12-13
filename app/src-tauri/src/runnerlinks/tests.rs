@@ -779,6 +779,7 @@ impl session::Host for RunnerSaying {
         let refused = || session::Refusal {
             code: session::NOT_STARTED.into(),
             why: "no".to_owned(),
+            data: None,
         };
         match command {
             Command::SettingsHeld { .. } => match &self.holds {

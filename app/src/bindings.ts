@@ -1098,6 +1098,17 @@ export const commands = {
 	 *  merged.
 	 */
 	dontMergeHeldRequest: (plane: PlaneId, session: number, repo: string, number: number, head: string) => typedError<null, string>(__TAURI_INVOKE("dont_merge_held_request", { plane, session, repo, number, head })),
+	/**
+	 *  The queued requests of `plane` the forge does not say of now: what the window's Notice starts
+	 *  from.
+	 */
+	queuedMergesUnread: (plane: PlaneId) => typedError<QueuedUnread[], string>(__TAURI_INVOKE("queued_merges_unread", { plane })),
+	/**
+	 *  **Stop waiting**, pressed on the Notice of a queued request the forge does not say of (#9491):
+	 *  purlis no longer takes request `number` of `repo` on `host` as queued, so a chat may retarget
+	 *  it. Only such a request: one the forge says is queued waits on.
+	 */
+	stopWaitingForQueuedMerge: (plane: PlaneId, host: string, repo: string, number: number) => typedError<null, string>(__TAURI_INVOKE("stop_waiting_for_queued_merge", { plane, host, repo, number })),
 	/**  **The held acts a project's chats asked for**, for Asks. */
 	heldActsWaiting: (plane: PlaneId) => typedError<HeldActShown[], string>(__TAURI_INVOKE("held_acts_waiting", { plane })),
 	/**
@@ -2481,6 +2492,28 @@ export const commands = {
 	 *  Window-only.
 	 */
 	lockShown: (plane: PlaneId) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_shown", { plane })),
+	/**
+	 *  **"Accept this gap for this repo"** (G12b): the person accepts one open gap of a repo's lock.
+	 *  Window-only. Answers every row again, as `lock_shown` does.
+	 */
+	lockGapAccept: (plane: PlaneId, gap: LockGapPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_gap_accept", { plane, gap })),
+	/**
+	 *  **Withdraw** (G12b): the person withdraws an acceptance of one gap, which reads open again.
+	 *  Window-only. Answers every row again.
+	 */
+	lockGapWithdraw: (plane: PlaneId, gap: LockGapPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_gap_withdraw", { plane, gap })),
+	/**
+	 *  **Withdraw all** (#9507): the person withdraws every acceptance kept for a repo, those whose
+	 *  gap the lock no longer reads included. Window-only. Answers every row again.
+	 */
+	lockAcceptancesWithdrawAll: (plane: PlaneId, repo: LockRepoPressed) => typedError<LockRow[], string>(__TAURI_INVOKE("lock_acceptances_withdraw_all", { plane, repo })),
+	/**
+	 *  **The day's warning of a repo was seen** (ruling of 2026-12-11, #9506): the window drew its
+	 *  Notice in a pane in sight, or the person dismissed it, so the rest of the day's chats on the
+	 *  repo say it on their pane head alone. Window-only: a chat that could say so could keep the
+	 *  person from being warned.
+	 */
+	lockWarningShown: (plane: PlaneId, seen: LockWarningSeen) => typedError<null, string>(__TAURI_INVOKE("lock_warning_shown", { plane, seen })),
 	/**  **Takes GitLab access for a host away**: only what this flow wrote. */
 	gitlabAccessRemove: (plane: PlaneId, host: string) => typedError<null, string>(__TAURI_INVOKE("gitlab_access_remove", { plane, host })),
 	/**
@@ -4323,6 +4356,21 @@ export const commands = {
 	 */
 	startChat: (plane: PlaneId, profile: string, persona: string | null, cwd: string | null, name: string, label: string | null, boxes: Boxes, columns: number, rows: number) => typedError<Started, LimitRefused>(__TAURI_INVOKE("start_chat", { plane, profile, persona, cwd, name, label, boxes, columns, rows })),
 	/**
+	 *  **Start a chat on this** (W15, #739): the Work view's start of a chat on a work item, with the
+	 *  persona and harness the picker chose.
+	 * 
+	 *  The chat starts in the workspace's clone of the item's repo, on a branch of its own named
+	 *  after the issue (`12-fix-the-login-page`, W14's `work::start`), and is linked to the item in
+	 *  the work link log, so the Work view lists it on the item's row and the window's Push writes
+	 *  `Closes #12` into its request's block. The window's alone: the person's press on the row,
+	 *  never a link or a chat (`ui::WINDOW_ONLY`). A start a trigger asked for on a public repo is
+	 *  refused before anything is cut, by the forge seam's one check (W9); this press is no trigger.
+	 * 
+	 *  A start that is refused takes its branch back, as the picker's does. A link that could not be
+	 *  written leaves the chat started, and says so in its pane.
+	 */
+	startChatOnItem: (plane: PlaneId, on: OnItem, profile: string, persona: string | null, name: string, label: string | null, boxes: Boxes, columns: number, rows: number) => typedError<Started, LimitRefused>(__TAURI_INVOKE("start_chat_on_item", { plane, on, profile, persona, name, label, boxes, columns, rows })),
+	/**
 	 *  **The person pressed Cancel while a chat started in this project** (#4264): it stops waiting
 	 *  for the session host, and a chat that comes up after is closed.
 	 */
@@ -5013,6 +5061,18 @@ export const commands = {
 	 *  restarted.
 	 */
 	poolLimitSet: (pool: string, key: string, value: number | null) => typedError<null, string>(__TAURI_INVOKE("pool_limit_set", { pool, key, value })),
+	/**
+	 *  **Writes the file of every pool's code settings anew, where it cannot be read** (#9343, D3):
+	 *  the Code group's Reset, the person's own press in their window. A file a newer purlis wrote is
+	 *  never reset.
+	 */
+	poolCodeReset: () => typedError<null, string>(__TAURI_INVOKE("pool_code_reset")),
+	/**
+	 *  **Sets pool `pool`'s code setting `key` to the value `typed`, or, `null`, returns it to its
+	 *  default** (#9346): the Code group's control, the person's own press in their window. A chat
+	 *  sets no code setting and has no way to this.
+	 */
+	poolCodeSet: (pool: string, key: string, typed: string | null) => typedError<null, string>(__TAURI_INVOKE("pool_code_set", { pool, key, typed })),
 	/**
 	 *  **Takes profile `name` off pool `pool`** (#4047): its runner forgets it first, its folder
 	 *  and its sign-in there with it, then the pool's record leaves it out, starting from the
@@ -5731,6 +5791,20 @@ export const commands = {
 	 */
 	workModel: (plane: PlaneId, workspace: string) => typedError<WorkModel, string>(__TAURI_INVOKE("work_model", { plane, workspace })),
 	/**
+	 *  **One item of the Work view, for its detail pane** (W12, #738): the issue `key` names as the
+	 *  forge holds it now, with its description, and the repo's open milestones where the person
+	 *  may move it between them. Only an item of a repo `workspace` has a clone of. Nothing is
+	 *  written.
+	 */
+	workItem: (plane: PlaneId, workspace: string, key: string) => typedError<WorkItemDetail, string>(__TAURI_INVOKE("work_item", { plane, workspace, key })),
+	/**
+	 *  **Save the detail pane's change to an item** (W12, #738): its description, labels or
+	 *  milestone, each only where it is set, through the forge seam as the window's caller, so the
+	 *  forge-write log lists it (W9). Refused before anything is sent where the rights the item cache
+	 *  last read do not allow it. The answer is the item as the forge's write answered it.
+	 */
+	saveWorkItem: (plane: PlaneId, workspace: string, key: string, change: WorkItemChange) => typedError<WorkItemFields, string>(__TAURI_INVOKE("save_work_item", { plane, workspace, key, change })),
+	/**
 	 *  One memory, for its tab. `null` is a memory that is not there any more — a tab put back at a
 	 *  launch can name one archived since — which the tab draws as a view whose source has gone.
 	 */
@@ -6021,7 +6095,8 @@ export const commands = {
 	 */
 	reopenedFocuses: (plane: PlaneId) => typedError<Focused[], string>(__TAURI_INVOKE("reopened_focuses", { plane })),
 	/**
-	 *  What Push would do to `change`: each member's repo, branch and destination, and each member
+	 *  What Push would do to `change`: each member's repo, branch and destination, the line its
+	 *  request will say to close the issue a chat on its branch was started on (W15), and each member
 	 *  that would not be pushed. Pushes nothing.
 	 * 
 	 *  On a blocking thread: it asks git in every member's clone.
@@ -6030,6 +6105,10 @@ export const commands = {
 	/**
 	 *  Push `change` as the operator confirmed it: `charter change push`, refused when what it would
 	 *  push is no longer `confirmed`.
+	 * 
+	 *  **A chat started on an issue closes it** (W14, W15): each open chat the work link log links
+	 *  to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
+	 *  request from that branch says `Closes #12` in its block, once.
 	 * 
 	 *  On a blocking thread: it pushes, and opens or updates each member's request.
 	 */
@@ -8815,6 +8894,18 @@ export type ChatNoticed = {
 	 *  You › Accounts. Empty until one is found.
 	 */
 	sign_in: SignInNeeded[],
+	/**
+	 *  The repos its route was given whose lock has a gap the person has not accepted (G12b,
+	 *  #7208), in key order: its pane head says so while the chat is open, and the day's first
+	 *  warning of a repo is a Notice. Empty until one is found.
+	 */
+	unlocked: RepoUnlocked[],
+	/**
+	 *  The repos its route was given whose lock was not read (#9507), in key order, each with
+	 *  why: its pane head says 'Lock not read', so silence never reads as locked. Empty until
+	 *  one is found.
+	 */
+	lock_unread: RepoLockUnread[],
 };
 
 /**  A chat on a device, as its row names it. */
@@ -12942,6 +13033,52 @@ export type LockGap = {
 	says: string,
 	/**  Accepted, by default or by the person; an open gap otherwise. */
 	accepted: boolean,
+	/**
+	 *  Accepted by default ([`Gap::accepted_by_default`]): the person neither accepts nor
+	 *  withdraws it.
+	 */
+	by_default: boolean,
+	/**
+	 *  **What names the gap to a press** (G12b): a digest of its identity ([`gap_key`]), so the
+	 *  window's accept or withdraw names the very gap it drew, and a gap that changed since
+	 *  (another deploy key, a widened ruleset) is another key, which the press refuses. Empty
+	 *  where the gap has no key ([`gap_key`] is none): no press names it.
+	 */
+	key: string,
+};
+
+/**  **Which gap of which repo a press names**: the repo as its row names it, and the gap's key. */
+export type LockGapPressed = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	key: string,
+};
+
+/**
+ *  **One acceptance the person keeps for a repo** (#9507), whether or not the lock reads its gap
+ *  now.
+ */
+export type LockKept = {
+	/**
+	 *  The gap, in plain words: by the names the forge gives now where the lock still reads it,
+	 *  else by the ones kept when it was accepted.
+	 */
+	says: string,
+	/**  When the person accepted it, RFC 3339. */
+	at: string,
+	/**
+	 *  Whether the lock reads its gap now. One it no longer reads (a ruleset changed, a deploy
+	 *  key went) holds nothing open, and stays kept until the person withdraws it.
+	 */
+	current: boolean,
+};
+
+/**  **Which repo Withdraw all names**: the repo as its row names it. */
+export type LockRepoPressed = {
+	forge: LockForge,
+	host: string,
+	repo: string,
 };
 
 /**  **One repo's lock row.** */
@@ -12971,6 +13108,17 @@ export type LockRow = {
 	why: string | null,
 	/**  When the forge was read, RFC 3339; none where it is not read. */
 	read_at: string | null,
+	/**
+	 *  Whether the person can accept a gap of it or withdraw one (G12b): only where the forge's
+	 *  own id of the repo was read ([`Facts::repo_id`]), which an acceptance is bound to.
+	 */
+	can_accept: boolean,
+	/**
+	 *  **Every acceptance the person keeps for this repo** (#9507), oldest first, those whose
+	 *  gap the lock no longer reads included: what Withdraw all takes away. Empty where the
+	 *  forge's id of the repo was not read, since an acceptance is kept for that id.
+	 */
+	kept: LockKept[],
 };
 
 /**  A repo's lock state, as the row names it. */
@@ -12988,6 +13136,16 @@ export type LockShownState =
  *  name it. [`LockRow::why`] says which.
  */
 "not_read";
+
+/**
+ *  **Which repo's warning the window drew or the person dismissed**: the repo as the Notice
+ *  names it.
+ */
+export type LockWarningSeen = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+};
 
 /**
  *  **A stamp of a project's policy Locks** (#8066): alike while they are, and apart once they
@@ -13336,8 +13494,21 @@ export type MergeShown = {
 	checks: string,
 	/**  When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02". */
 	read_at: number,
-	/**  Whether a ruleset protects the base, as purlis read it. */
+	/**
+	 *  Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
+	 *  it (G6b).
+	 */
 	ruleset: RulesetShown,
+	/**
+	 *  **Where it is unknown, why, in the lock's own words** (#9480): purlis's sentence of what
+	 *  it could not read, written out inertly. None for a ruleset that is known.
+	 */
+	ruleset_why: string | null,
+	/**
+	 *  **The repo's lock has other gaps than the first read this ask showed** (#9491): the base
+	 *  may be covered as before, so the row says the lock changed and where to see how.
+	 */
+	lock_changed: boolean,
 	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
@@ -13994,6 +14165,15 @@ export type OlderSandbox = {
 export type OnADevice = {
 	chats: ChatOnADevice[],
 	browsers: BrowserOnADevice[],
+};
+
+/**
+ *  **The item a chat is started on** (W15): its workspace, and its tracker key as the Work model
+ *  names it (`github:github.com/acme/api#12`).
+ */
+export type OnItem = {
+	workspace: string,
+	item: string,
 };
 
 /**  One chat still running under an older sandbox ([`OlderSandbox`]). */
@@ -15520,6 +15700,54 @@ export type PoolAdding = {
 	trust?: string | null,
 };
 
+/**  **The file of every pool's code settings, where this purlis cannot use it all** (#9343, D3). */
+export type PoolCodeFile = 
+/**
+ *  It could not be read, so every pool's code settings are on their safe values: Reset
+ *  writes it anew ([`pool_code_reset`]).
+ */
+{ state: "unreadable"; why: string } | 
+/**  A newer purlis wrote it: this one reads the settings it knows, and never resets it. */
+{ state: "newer" };
+
+/**  **Where a code setting's value in force comes from** (#9346), as the Code group draws it. */
+export type PoolCodeOrigin = 
+/**  The person set none. */
+"default" | 
+/**  The person set it. */
+"you" | 
+/**  Its value could not be read, so it acts on its safe value. */
+"unread" | 
+/**
+ *  The whole file could not be read, so it acts on its safe value, and the file's own Reset
+ *  writes it anew.
+ */
+"file_unreadable";
+
+/**
+ *  **One of a pool's code settings, as the Code group draws it** (#9346, design §2): set from
+ *  a list of every value it takes, with Reset.
+ */
+export type PoolCodeSettingRow = {
+	/**  Its key in `pool-code.json`: what [`pool_code_set`] takes. */
+	key: string,
+	/**  Its name in plain words. */
+	plain: string,
+	/**  What it does. */
+	help: string,
+	/**  The value in force, as its choices say it. */
+	value: string,
+	/**  purlis's default, as its choices say it. */
+	default_said: string,
+	/**  Every value it takes, in order. */
+	choices: string[],
+	/**
+	 *  Where its value comes from: the window words it, and Reset has something to forget only
+	 *  where the person set it or it could not be read.
+	 */
+	origin: PoolCodeOrigin,
+};
+
 /**
  *  **The disk one pool's runners hold** (#3493, spec #2041 story 55): their home volumes
  *  together, a draining runner's included.
@@ -15554,6 +15782,16 @@ export type PoolLimitGroup = {
 	/**  When a change applies, where that's the same for all of its limits. */
 	applies: string | null,
 	limits: PoolLimitRow[],
+	/**
+	 *  The Code group's alone: the file of every pool's code settings, where it is not as this
+	 *  purlis writes it (#9343). `null` where it reads it, and on every other group.
+	 */
+	code_file: PoolCodeFile | null,
+	/**
+	 *  The Code group's alone: each of the pool's code settings (#9346), before its limits. Empty
+	 *  on every other group.
+	 */
+	settings: PoolCodeSettingRow[],
 };
 
 /**  **A limit a start was refused on**, as Start a chat offers to raise it (spec #4275). */
@@ -17047,6 +17285,11 @@ export type PushDestination = {
 	forge: ForgeKind,
 	/**  What its forge calls a request: `pull request` or `merge request`. */
 	request: string,
+	/**
+	 *  The line its request's block will say to close the issue a chat on this branch was
+	 *  started on (`Closes #12`, W15), named before the person confirms; `null` for none.
+	 */
+	closes: string | null,
 };
 
 /**  What a Push would do, before it does any of it. */
@@ -17070,6 +17313,23 @@ export type QuestionStep = {
 	by: string | null,
 	/**  On `failed`: what failed, `not_read_back` or `not_redirected`. */
 	what: string | null,
+};
+
+/**  A plane's queued requests the forge does not say of, as they are now. */
+export type QueuedMergesUnread = {
+	plane: PlaneId,
+	unread: QueuedUnread[],
+};
+
+/**
+ *  **A request purlis last saw in a merge queue, which the forge no longer says of** (#9491): a
+ *  chat's retarget of it is refused until the forge does, or the person lets it go.
+ */
+export type QueuedUnread = {
+	/**  The forge's host, with its port where it is not 443. */
+	host: string,
+	repo: string,
+	number: number,
 };
 
 /**
@@ -17553,6 +17813,15 @@ export type RepoListing = {
 	reaches: RepoReach[],
 };
 
+/**  **One repo of a chat's route whose lock was not read** (#9507), and why. */
+export type RepoLockUnread = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**  Why it was not read, as the lock row says it. */
+	why: string,
+};
+
 /**  One account the list asked as, or a host with no account. */
 export type RepoReach = {
 	/**  `github` or `gitlab`. */
@@ -17737,6 +18006,23 @@ export type RepoStates_Serialize = {
 	 *  listing rather than repeated on every row.
 	 */
 	cache_refused: string | null,
+};
+
+/**  **One repo of a chat's route whose lock has a gap the person has not accepted.** */
+export type RepoUnlocked = {
+	forge: LockForge,
+	host: string,
+	repo: string,
+	/**  The gaps open now, each with its key for the accept press. */
+	open: LockGap[],
+	/**  Whether a gap can be accepted here ([`LockRow::can_accept`]). */
+	can_accept: boolean,
+	/**
+	 *  **Whether this chat's pane warns of the repo in a Notice**: the day's warning of it was not
+	 *  yet seen when its route was given. Once a pane drew it in sight, or the person dismissed
+	 *  it, every chat given a route to it later that day says it on its pane head alone.
+	 */
+	warn: boolean,
 };
 
 /**
@@ -21401,7 +21687,12 @@ export type SlowMoment =
  *  How long the core's answers to each command took from `since` to `at` (#7893). The core
  *  writes it; the window only reads it back.
  */
-{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] };
+{ kind: "answer_summary"; at: number | null; since: number | null; commands: AnswerSpread[] } | 
+/**
+ *  A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
+ *  view's outcome bar (W8, #737). The core adds this build's release as it writes it.
+ */
+{ kind: "work_start"; ms: number; at: number | null };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
@@ -22969,7 +23260,12 @@ export type UpdateKind =
 /**  A chat's turn ended (T1-31): its finish row, with its blocks still unresolved. */
 "turn-finished" | 
 /**  A chat's own run ended failed (T1-31). */
-"chat-failed";
+"chat-failed" | 
+/**
+ *  A merge the person pressed went into another base than the ask's, or its base could not
+ *  be read after (#9463).
+ */
+"merge-to-check";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {
@@ -23700,6 +23996,109 @@ export type WorkChat = {
 	branch: string | null,
 	/**  Whether this app has it open: a link outlives its chat until it is unlinked. */
 	open: boolean,
+	/**  Its session in this run, which the window shows it by (W6); `null` where it is not open. */
+	session: number | null,
+	/**  A turn of it is in flight (W15). `false` where it is not open. */
+	running: boolean,
+	/**  It is in the needs-you queue: an ask of it waits on the person, or a notice does. */
+	needs_you: boolean,
+	/**
+	 *  The open request of the branch its folder is on, by its number, as the RequestCache last
+	 *  heard it; `null` where it has none, or none is known.
+	 */
+	request: number | null,
+	/**
+	 *  Its CI is failing ([`live`]): its open request's checks fail, or, where it has no open
+	 *  request, the run the forge cache last recorded failed at the commit its folder is at and
+	 *  names no request. A failed run of a request since closed says nothing.
+	 */
+	ci_red: boolean,
+};
+
+/**  **One group**: a board's column or a milestone. */
+export type WorkGroup = {
+	/**
+	 *  What tells it apart from the field's other groups: `open`, `closed`, `milestone:<title>`
+	 *  or `none`.
+	 */
+	key: string,
+	/**  Its name as the view draws it: `Open`, a milestone's title, `No milestone`. */
+	title: string,
+	/**
+	 *  A milestone's due day (`YYYY-MM-DD`): the earliest any repo gives a milestone of its
+	 *  title. `null` for a state, or a milestone with no due day.
+	 */
+	due: string | null,
+	/**
+	 *  How many of its items are closed: for a milestone, as the forge counts them in each repo
+	 *  whose milestone list named it, and of the items purlis holds elsewhere; for a state, of
+	 *  the items purlis holds.
+	 */
+	closed: number,
+	/**  How many items are in it, counted as `closed` is. */
+	total: number,
+	/**  How many of the items purlis holds are in it, those past the model's cap included. */
+	held: number,
+	/**
+	 *  The repos a milestone's items purlis holds are in, as their keys begin
+	 *  (`github:github.com/acme/api`), in order: more than one where a title is shared across
+	 *  repos. Empty for a state, and for the items in no milestone.
+	 */
+	repos: string[],
+	/**  The keys of the model's rows in it, in the model's order. */
+	rows: string[],
+};
+
+/**  **The groups of a workspace's items, by each field the view can group by.** */
+export type WorkGroups = {
+	/**  The board: Open, then Closed, both always there. */
+	state: WorkGroup[],
+	/**
+	 *  A group per milestone: those with open items first, then the finished ones, each the
+	 *  soonest due first and those with no due day after them, by title; then the items in no
+	 *  milestone, where there are any.
+	 */
+	milestone: WorkGroup[],
+};
+
+/**
+ *  **A change the person asked for** ([`save_work_item`]): each field that is set is sent, and
+ *  one left out is left as it is on the forge.
+ */
+export type WorkItemChange = {
+	/**  The whole description afterwards. */
+	body?: string | null,
+	/**  Every label it carries afterwards; an empty list takes them all off. */
+	labels?: string[] | null,
+	/**  The milestone it is in afterwards. */
+	milestone?: WorkMilestoneSet | null,
+};
+
+/**  **What the pane is drawn from** ([`work_item`]). */
+export type WorkItemDetail = {
+	item: WorkItemFields,
+	/**
+	 *  The repo's open milestones, in the forge's order: read only where the person may move
+	 *  the item between them, else empty.
+	 */
+	milestones: WorkMilestoneChoice[],
+	/**
+	 *  Why the milestones could not be read, where they could not: the rest of the pane still
+	 *  draws, and the milestone control is not offered.
+	 */
+	milestones_trouble: string | null,
+};
+
+/**  **An item as the pane draws it**: its own fields as the forge last answered them. */
+export type WorkItemFields = {
+	title: string,
+	/**  Its description, as Markdown: empty where it has none. */
+	body: string,
+	labels: string[],
+	/**  Its milestone's title, where it is in one. */
+	milestone: string | null,
+	assignees: string[],
+	url: string,
 };
 
 /**  What an item is. Requests are not in the item cache yet. */
@@ -23709,10 +24108,38 @@ export type WorkKind =
 /**  A GitLab group's epic. */
 "epic";
 
+/**
+ *  **What the signed-in person may change of an item** (W12, #738): each control of the detail
+ *  pane is drawn only where it is `true`. A display rule, from the rights the fill last read:
+ *  the forge still judges every write.
+ */
+export type WorkMay = {
+	/**  Its description. */
+	body: boolean,
+	/**  Its labels. */
+	labels: boolean,
+	/**  Its milestone. */
+	milestone: boolean,
+};
+
 /**  An item's milestone: its title and due day (`YYYY-MM-DD`). */
 export type WorkMilestone = {
 	title: string,
 	due: string | null,
+};
+
+/**  One milestone the item can be moved into: the number the seam's change names it by. */
+export type WorkMilestoneChoice = {
+	number: number,
+	title: string,
+};
+
+/**
+ *  The milestone an item is put in: `number` as [`WorkMilestoneChoice::number`] names it, or
+ *  none to take it out of its milestone.
+ */
+export type WorkMilestoneSet = {
+	number: number | null,
 };
 
 /**  **The Work model of a workspace**: its rows, in the order the view draws them. */
@@ -23729,6 +24156,19 @@ export type WorkModel = {
 	open_total: number,
 	/**  How many closed rows there were before the cap. */
 	closed_total: number,
+	/**
+	 *  **The repos the forge has not answered for yet** (W6), as their keys begin
+	 *  (`github:github.com/acme/api`): a clone of the workspace whose items the fill has never
+	 *  taken, or whose cache file cannot be read. Their items are not "none": the view says they
+	 *  have not been read, so an empty list is never mistaken for an empty tracker. Every repo,
+	 *  where this machine has no item cache at all.
+	 */
+	unread: string[],
+	/**
+	 *  **The items grouped by state and by milestone** (W7): what the board and the milestones
+	 *  view draw, each group's counts over every item, the capped ones included.
+	 */
+	groups: WorkGroups,
 };
 
 /**  **One forge item**, with the chats that work on it. */
@@ -23764,6 +24204,8 @@ export type WorkRow = {
 	 *  a chat of another workspace working on the item is listed too.
 	 */
 	chats: WorkChat[],
+	/**  What the signed-in person may change of it from the detail pane (W12, [`may`]). */
+	may: WorkMay,
 };
 
 /**  Whether an item is still open. */

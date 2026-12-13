@@ -832,6 +832,10 @@ impl Requests for GitHub {
         })
     }
 
+    fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
+        lock::facts(&self.0, caller, path, publishing)
+    }
+
     /// **Whether a merge into `branch` is gated** (Q248): by a rule GitHub's rulesets give the
     /// branch that gates one ([`MERGE_GATES`]), else by its classic branch protection where it
     /// requires reviews or checks, or restricts who pushes. Rules that gate no merge (deletion,
