@@ -795,6 +795,19 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("env -S x{}", fill("$(a<<A)\"\"\\a", b))),
         ),
         (
+            // A glob in a program's place is matched against each writer's name: each `*`
+            // tried every split of the name, about the sixth power of the stars (O7 review:
+            // 181 s for 40 stars at the gate in a debug build).
+            "a program word of stars",
+            Box::new(|b| format!("{}z add -A", "*".repeat(b))),
+        ),
+        (
+            // Each computed word in `env`'s prefix looked for a writer in every word after it
+            // (O7 review: 104 s at 12 KB at the gate in a debug build).
+            "computed words in env's prefix",
+            Box::new(|b| format!("env {}x", fill("$a ", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(

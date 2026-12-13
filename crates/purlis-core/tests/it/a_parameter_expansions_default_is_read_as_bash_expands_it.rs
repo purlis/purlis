@@ -567,8 +567,11 @@ fn a_part_the_line_with_its_defaults_taken_cannot_read_refuses_the_line() {
     // backstop behind every reader of a form (#8738 round 3).
     // Since the allowlist (ADR 0125, amended 2026-12-03) the first refusal is its own: the
     // double quote holds a `$`.
+    // Since O7 a program that is one expansion, run beside a git it names as written, meets
+    // the caps first, in a sentence of its own too.
     assert!(
         refused.denial.contains("cannot tell for certain where")
+            || refused.reason == purlis_core::guardcaps::STEER_REASON
             || refused.denial.contains("is not plain text")
             || refused
                 .denial
