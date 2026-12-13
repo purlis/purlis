@@ -140,6 +140,7 @@ shows who exists.
   ```bash
   purlis dispatch note "<progress>"       # a note; nothing waits on it, so carry on
   purlis dispatch note --ack <n>          # instruction n taken in (add text to say more)
+  purlis dispatch note --waiting "ci run <id>" --until 45m  # waiting on purpose (at most 2h): no quiet note till then, or till you resume
   purlis dispatch ask "<question>"        # a question; this chat waits for the answer
   purlis dispatch report --outcome done|blocked|failed "<what you found or did>"
   ```

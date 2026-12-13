@@ -2159,6 +2159,7 @@ fn a_finished_task_s_record_holds_its_mode_its_messages_its_outcome_and_what_cha
             What::Note {
                 text: "Half way.".to_owned(),
                 ack: None,
+                waiting: None,
             },
         ),
         (task, question("Which queue?")),
@@ -2234,6 +2235,7 @@ fn a_task_s_lines_are_kept_for_its_session_s_activity_and_told_as_they_land() {
             What::Note {
                 text: "Half way.".to_owned(),
                 ack: None,
+                waiting: None,
             },
         ),
         (task, question("Which queue?")),
@@ -10000,6 +10002,7 @@ fn a_task_the_person_started_is_listed_for_the_tab_s_chat_and_takes_no_ask_of_it
         What::Note {
             text: "half way".to_owned(),
             ack: None,
+            waiting: None,
         },
         What::Question {
             text: "which cluster?".to_owned(),
@@ -11071,6 +11074,7 @@ fn a_long_running_task_is_recorded_told_so_and_listed_with_its_last_note() {
             What::Note {
                 text: "ticket 1 merged".to_owned(),
                 ack: None,
+                waiting: None,
             }
         ),
         sent(Kind::Note, "steward 1")
@@ -11141,6 +11145,7 @@ fn a_message_goes_only_along_the_lineage() {
         What::Note {
             text: "hello".to_owned(),
             ack: None,
+            waiting: None,
         },
         question("May I?"),
     ] {
@@ -11242,6 +11247,7 @@ fn every_task_still_working_is_told_at_once_and_the_list_says_who_acknowledged()
             What::Note {
                 text: String::new(),
                 ack: Some(1),
+                waiting: None,
             }
         ),
         Answer::Task(Box::new(Answered::Acknowledged {
@@ -11257,6 +11263,7 @@ fn every_task_still_working_is_told_at_once_and_the_list_says_who_acknowledged()
             What::Note {
                 text: "on it".to_owned(),
                 ack: Some(2),
+                waiting: None,
             }
         ),
         Answer::No {
@@ -12330,6 +12337,7 @@ fn the_person_s_answer_is_not_counted_against_the_pair_s_messages_a_minute() {
             What::Note {
                 text: format!("note {n}"),
                 ack: None,
+                waiting: None,
             },
         );
         assert!(matches!(noted, Answer::Task(_)), "{noted:?}");
@@ -12696,6 +12704,7 @@ fn the_eleventh_message_in_a_minute_between_one_pair_is_refused_with_the_limit()
                 What::Note {
                     text: format!("note {n}"),
                     ack: None,
+                    waiting: None,
                 }
             ),
             sent(Kind::Note, "steward 1")
