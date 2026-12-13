@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797199948595,
+  "lastUpdate": 1797201164211,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -30648,6 +30648,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 119, 126, 126, 130, 129, 126, 141, 122, 127, 128 ms; worst 141 ms; commit a747e17a0668f1f28822307fbe5eebaf0b0d7a6e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e6f42b7e80ea4e2f18818219c9f075c8588262bf",
+          "message": "Bump the actions group across 1 directory with 2 updates (#9238)\n\nBumps the actions group with 2 updates in the / directory: [actions/setup-node](https://github.com/actions/setup-node) and [taiki-e/install-action](https://github.com/taiki-e/install-action).\n\n\nUpdates `actions/setup-node` from 7.1.0 to 7.2.0\n- [Release notes](https://github.com/actions/setup-node/releases)\n- [Commits](https://github.com/actions/setup-node/compare/949feb2413d6458794dcd2491c4babbbce0c15c1...8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce)\n\nUpdates `taiki-e/install-action` from 2.90.11 to 2.90.16\n- [Release notes](https://github.com/taiki-e/install-action/releases)\n- [Changelog](https://github.com/taiki-e/install-action/blob/main/CHANGELOG.md)\n- [Commits](https://github.com/taiki-e/install-action/compare/073e1fd0bc889c9aee68dbaaa927cde1b5653a83...ba5e746c23a7afe3397118297613968c6e2d46e6)\n\n---\nupdated-dependencies:\n- dependency-name: actions/setup-node\n  dependency-version: 7.2.0\n  dependency-type: direct:production\n  update-type: version-update:semver-minor\n  dependency-group: actions\n- dependency-name: taiki-e/install-action\n  dependency-version: 2.90.13\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: actions\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-13T20:47:26Z",
+          "tree_id": "71a9178bbec2a6dc70d39b93c804ac0395047beb",
+          "url": "https://github.com/purlis/purlis/commit/e6f42b7e80ea4e2f18818219c9f075c8588262bf"
+        },
+        "date": 1797201150758,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 39, 40, 40, 44, 41, 42, 42 ms; worst 46 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 46, 46, 46, 44, 42, 45, 44, 43, 45 ms; worst 56 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 52, 47, 49, 66, 51, 45, 52, 52, 50 ms; worst 66 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 48, 50, 51, 50, 58, 48, 51, 50, 48 ms; worst 58 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 44, 38, 42, 34, 42, 37, 51, 36 ms; worst 51 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 315, 309, 313, 309, 309, 330, 318, 308, 310, 354 ms; worst 354 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 45, 47, 43, 45, 53, 46, 47, 42, 51 ms; worst 53 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 127, 118, 135, 123, 141, 152, 132, 129, 128 ms; worst 152 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 41, 40, 56, 40, 44, 41, 39, 43 ms; worst 56 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 40, 38, 41, 40, 40, 39, 39, 42 ms; worst 42 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 44, 41, 45, 42, 43, 40, 44 ms; worst 45 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 35, 43, 40, 45, 41, 40, 42, 45, 41 ms; worst 45 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 41, 51, 43, 49, 39, 42, 41, 41 ms; worst 51 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266,
+            "unit": "ms",
+            "extra": "median of 10 switches: 272, 260, 266, 265, 281, 256, 267, 266, 265, 280 ms; worst 281 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 48, 41, 47, 43, 41, 36, 50, 37, 46 ms; worst 50 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 141, 118, 122, 127, 130, 125, 141, 126, 120, 139 ms; worst 141 ms; commit e6f42b7e80ea4e2f18818219c9f075c8588262bf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
