@@ -34,12 +34,20 @@
 //!   that ended without waking the chat, or died, leaves the chat waiting for good. The note says
 //!   what purlis knows, no output, so that the chat that asked can wake it; the person's Notice
 //!   says it in plain words ([`Note::in_window`]). A file's time of change is read, never what it
-//!   holds. Where a process below the task's program still holds such a command's output file
-//!   open, the app says so instead (#9570, [`Note::command_still_running`],
-//!   `crate::ownwork::running`): the command is still running, and nothing needs waking.
+//!   holds.
+//! - **Still running** (#9570): where, at that point, a process below the task's program still
+//!   holds such a command's output file open (`crate::ownwork::running`, which the app asks
+//!   only when [`Watch::asks_whether_running`] says a look needs it), the note says the command
+//!   is still running ([`Note::StillRunning`]). That is no end to the stretch: each look asks
+//!   again, and once nothing holds the file the no-output note is made after all, since the
+//!   command ended without waking the chat. A holder that never lets go is noted once more, as
+//!   possibly stuck, [`STILL_RUNNING_AT_MOST`] after the task was last heard from
+//!   ([`Note::RunningLong`]). So a child that keeps the file open can delay the note, never
+//!   silence it.
 //!
-//! **One note a quiet stretch.** Any activity starts a new stretch; a stretch that goes on is
-//! not noted again. Plain Rust with no clock of its own: the app passes the time.
+//! **One note a quiet stretch**, but for a command still running, which is followed by one
+//! more. Any activity starts a new stretch; a stretch that goes on is not noted again. Plain
+//! Rust with no clock of its own: the app passes the time.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -49,6 +57,13 @@ use std::time::{Duration, Instant};
 /// purlis sees for a quarter of an hour, where its output goes to a file purlis does not read the
 /// time of; a chat left waiting for good costs an hour or more of nobody's attention.
 pub const NO_OUTPUT_AFTER: Duration = Duration::from_secs(20 * 60);
+
+/// **How long a task may wait on a background command still running, with nothing heard and
+/// no output, before it is noted again as possibly stuck** (#9570): two hours from when it was
+/// last heard from, as long as the longest wait a task may declare ([`MOST_DECLARED_WAIT`]). A
+/// command that holds its output file open for longer and writes nothing is as likely hung as
+/// busy.
+pub const STILL_RUNNING_AT_MOST: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// **The longest wait a task may declare** (#9559): two hours. Longer than most CI runs or
 /// builds a task waits on, and short enough that a task cannot keep itself out of every note for
@@ -177,6 +192,13 @@ pub enum Note {
         minutes: u64,
         program: Option<String>,
     },
+    /// **A [`Note::StillRunning`] stretch that went on past [`STILL_RUNNING_AT_MOST`]**
+    /// (#9570): the command still holds its output file open, and nothing was heard from the
+    /// task and no output written for `minutes`. It may be stuck.
+    RunningLong {
+        minutes: u64,
+        program: Option<String>,
+    },
 }
 
 impl Note {
@@ -241,10 +263,13 @@ impl Note {
                 "task '{name}' (chat {chat}) has had {}, waiting on a background command of its \
                  own that is still running{}",
                 no_output_said(*minutes),
-                program
-                    .as_ref()
-                    .map(|program| format!(": `{program}`"))
-                    .unwrap_or_default()
+                program_said(program.as_deref())
+            ),
+            Self::RunningLong { minutes, program } => format!(
+                "task '{name}' (chat {chat}) has had {}, waiting on a background command of its \
+                 own that is still running but may be stuck{}. dispatch_tell wakes it",
+                no_output_said(*minutes),
+                program_said(program.as_deref())
             ),
         }
     }
@@ -262,6 +287,16 @@ impl Note {
             Self::StillRunning { minutes, program } => format!(
                 "This task is waiting on a background command{} that is still running. It has \
                  printed nothing for {}.",
+                program
+                    .as_ref()
+                    .map(|program| format!(" (`{program}`)"))
+                    .unwrap_or_default(),
+                minutes_said(*minutes)
+            ),
+            Self::RunningLong { minutes, program } => format!(
+                "This task is waiting on a background command{} that is still running, and has \
+                 printed nothing for {}. The command may be stuck. Send the task a message to \
+                 wake it.",
                 program
                     .as_ref()
                     .map(|program| format!(" (`{program}`)"))
@@ -292,6 +327,13 @@ pub fn no_output_said(minutes: u64) -> String {
     format!("no output for {minutes} min")
 }
 
+/// `: `cargo`` where a program is named, else nothing.
+fn program_said(program: Option<&str>) -> String {
+    program
+        .map(|program| format!(": `{program}`"))
+        .unwrap_or_default()
+}
+
 fn minutes_said(minutes: u64) -> String {
     if minutes == 1 {
         "1 minute".to_owned()
@@ -311,6 +353,9 @@ struct Heard {
     noted: bool,
     /// This quiet stretch was noted as having no output (#8623).
     no_output: bool,
+    /// **This quiet stretch was noted as waiting on a command still running** (#9570): not yet
+    /// [`Heard::noted`], so each look asks again whether it runs.
+    running: bool,
     /// What it said it waits on, and until when (#9559): no note is made before then.
     declared: Option<Declared>,
 }
@@ -341,6 +386,7 @@ impl Watch {
         heard.last = Some(now);
         heard.noted = false;
         heard.no_output = false;
+        heard.running = false;
         // A wait whose time has passed is over once it is heard from again (#9559).
         if heard
             .declared
@@ -461,7 +507,8 @@ impl Watch {
     /// **The note task `task` is owed at `now`, if any**: `at` says where its turn is; `quiet`
     /// and `one_command` are the limits in force while it runs, and [`NO_OUTPUT_AFTER`] while it
     /// waits on its commands. Noted once a stretch. A task purlis has heard nothing from is not
-    /// watched: its start is what the app's own start rules are about.
+    /// watched: its start is what the app's own start rules are about. As
+    /// [`Watch::look_knowing`] with no command known to be running.
     pub fn look(
         &mut self,
         task: u32,
@@ -469,6 +516,40 @@ impl Watch {
         at: At,
         quiet: Duration,
         one_command: Duration,
+    ) -> Option<Note> {
+        self.look_knowing(task, now, at, quiet, one_command, None)
+    }
+
+    /// **Whether a look at task `task` at `now` needs to know if a background command of its
+    /// own is still running** (#9570): it waits on its commands alone, declared no wait, and has
+    /// had no output for [`NO_OUTPUT_AFTER`], in a stretch not yet noted for good. Asking costs
+    /// the app a look at the operating system, so it asks only then.
+    pub fn asks_whether_running(&self, task: u32, now: Instant, at: At) -> bool {
+        let Some(heard) = self.tasks.get(&task) else {
+            return false;
+        };
+        at == At::OnItsCommands
+            && !heard.noted
+            && heard.declared.is_none()
+            && heard
+                .last
+                .is_some_and(|last| now.saturating_duration_since(last) >= NO_OUTPUT_AFTER)
+    }
+
+    /// **[`Watch::look`], knowing `running`**: the command line of a background command of the
+    /// task's still running, where the app found one ([`Watch::asks_whether_running`]), #9570.
+    /// A task waiting on its commands with no output is then noted as waiting on one still
+    /// running, and looked at again at each look: once none runs, it is noted as having no
+    /// output after all, and once [`STILL_RUNNING_AT_MOST`] has passed with one still running,
+    /// as possibly stuck. Each of those ends the stretch's notes.
+    pub fn look_knowing(
+        &mut self,
+        task: u32,
+        now: Instant,
+        at: At,
+        quiet: Duration,
+        one_command: Duration,
+        running: Option<&str>,
     ) -> Option<Note> {
         let heard = self.tasks.get_mut(&task)?;
         if at == At::Other || heard.noted {
@@ -485,8 +566,20 @@ impl Watch {
         let note = match &heard.command {
             _ if at == At::OnItsCommands => {
                 let still = now.saturating_duration_since(heard.last?);
-                (still >= NO_OUTPUT_AFTER).then_some(Note::NoOutput {
-                    minutes: still.as_secs() / 60,
+                if still < NO_OUTPUT_AFTER {
+                    return None;
+                }
+                let minutes = still.as_secs() / 60;
+                // A declared wait past its time is said in its own words, as before (#9559).
+                Some(match running.filter(|_| heard.declared.is_none()) {
+                    // Red (#9581's review): noted once, and never looked at again.
+                    Some(command) if !heard.running => {
+                        heard.running = true;
+                        heard.noted = true;
+                        heard.no_output = true;
+                        return Some(Note::NoOutput { minutes }.command_still_running(command));
+                    }
+                    _ => Note::NoOutput { minutes },
                 })
             }
             Some((since, program)) => {
@@ -504,7 +597,7 @@ impl Watch {
             }
         }?;
         heard.noted = true;
-        heard.no_output = matches!(note, Note::NoOutput { .. });
+        heard.no_output = matches!(note, Note::NoOutput { .. } | Note::RunningLong { .. });
         let note = match (&heard.declared, note) {
             (Some(declared), Note::Quiet { minutes } | Note::NoOutput { minutes }) => {
                 Note::WaitedPast {
@@ -1059,6 +1152,148 @@ mod tests {
             minutes: 50,
         };
         assert_eq!(waited.clone().command_still_running("cargo"), waited);
+    }
+
+    /// A task whose turn ended waiting on one background command, at `start`.
+    fn waiting_on_its_command(start: Instant) -> Watch {
+        let mut watch = Watch::default();
+        watch.command_began(TASK, Some("cargo".to_owned()), start);
+        watch.turn_ended(TASK, start);
+        watch
+    }
+
+    fn look_running(
+        watch: &mut Watch,
+        start: Instant,
+        at: u64,
+        running: Option<&str>,
+    ) -> Option<Note> {
+        let now = start + minutes(at);
+        let asks = watch.asks_whether_running(TASK, now, At::OnItsCommands);
+        watch.look_knowing(
+            TASK,
+            now,
+            At::OnItsCommands,
+            QUIET,
+            ONE_COMMAND,
+            running.filter(|_| asks),
+        )
+    }
+
+    #[test]
+    fn a_command_still_running_is_looked_at_again_and_noted_once_it_has_ended_9570() {
+        let start = Instant::now();
+        let mut watch = waiting_on_its_command(start);
+        assert!(
+            !watch.asks_whether_running(TASK, start + minutes(19), At::OnItsCommands),
+            "nothing to ask before the no-output limit"
+        );
+        assert_eq!(
+            look_running(&mut watch, start, 19, Some("cargo test")),
+            None
+        );
+        assert_eq!(
+            look_running(&mut watch, start, 21, Some("cargo test")),
+            Some(Note::StillRunning {
+                minutes: 21,
+                program: Some("cargo".to_owned())
+            })
+        );
+        assert_eq!(watch.no_output_for(TASK, start + minutes(21)), Some(21));
+        // Still running: asked again at each look, and nothing more said.
+        assert!(watch.asks_whether_running(TASK, start + minutes(40), At::OnItsCommands));
+        assert_eq!(
+            look_running(&mut watch, start, 40, Some("cargo test")),
+            None
+        );
+        // Nothing holds its file now: it ended without waking the task, which is noted after
+        // all, once.
+        assert_eq!(
+            look_running(&mut watch, start, 50, None),
+            Some(Note::NoOutput { minutes: 50 })
+        );
+        assert!(!watch.asks_whether_running(TASK, start + minutes(60), At::OnItsCommands));
+        assert_eq!(look_running(&mut watch, start, 60, None), None);
+        // Heard from again: a new stretch, noted as running again when it too goes quiet.
+        watch.turn_ended(TASK, start + minutes(61));
+        assert_eq!(
+            look_running(&mut watch, start, 82, Some("cargo test")),
+            Some(Note::StillRunning {
+                minutes: 21,
+                program: Some("cargo".to_owned())
+            })
+        );
+    }
+
+    #[test]
+    fn a_command_still_running_past_two_hours_is_noted_again_as_possibly_stuck_9570() {
+        let start = Instant::now();
+        let mut watch = waiting_on_its_command(start);
+        assert!(matches!(
+            look_running(&mut watch, start, 21, Some("cargo test")),
+            Some(Note::StillRunning { .. })
+        ));
+        assert_eq!(
+            look_running(&mut watch, start, 119, Some("cargo test")),
+            None
+        );
+        let stuck = look_running(&mut watch, start, 121, Some("cargo test"));
+        assert_eq!(
+            stuck,
+            Some(Note::RunningLong {
+                minutes: 121,
+                program: Some("cargo".to_owned())
+            })
+        );
+        let stuck = stuck.expect("noted");
+        assert_eq!(
+            stuck.said("check prod", 9),
+            "task 'check prod' (chat 9) has had no output for 121 min, waiting on a background \
+             command of its own that is still running but may be stuck: `cargo`. dispatch_tell \
+             wakes it"
+        );
+        assert_eq!(
+            stuck.in_window("check prod", 9),
+            "This task is waiting on a background command (`cargo`) that is still running, and \
+             has printed nothing for 121 minutes. The command may be stuck. Send the task a \
+             message to wake it."
+        );
+        // Once: a holder that never lets go is not noted for ever.
+        assert_eq!(
+            look_running(&mut watch, start, 400, Some("cargo test")),
+            None
+        );
+        assert_eq!(watch.no_output_for(TASK, start + minutes(400)), Some(400));
+    }
+
+    #[test]
+    fn a_declared_wait_past_its_time_is_said_in_its_words_whether_or_not_a_command_runs_9570() {
+        let start = Instant::now();
+        let mut watch = waiting_on_its_command(start);
+        watch.declared(
+            TASK,
+            &Waiting {
+                on: "ci run 1".to_owned(),
+                for_secs: 30 * 60,
+            },
+            start,
+        );
+        watch.turn_ended(TASK, start);
+        assert!(!watch.asks_whether_running(TASK, start + minutes(31), At::OnItsCommands));
+        assert_eq!(
+            watch.look_knowing(
+                TASK,
+                start + minutes(31),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                Some("cargo test")
+            ),
+            Some(Note::WaitedPast {
+                on: "ci run 1".to_owned(),
+                minutes: 31
+            })
+        );
     }
 
     #[test]

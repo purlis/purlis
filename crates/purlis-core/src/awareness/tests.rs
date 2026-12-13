@@ -71,10 +71,16 @@ fn told_at_start(known: &[Known], chat: u32) -> Told {
 
 /// A turn's lines, as the app says them: its roster held to what the chat was told (#9570).
 fn turn(known: &[Known], chat: u32, told: &mut Told) -> Option<String> {
-    let working = answer(known, chat, Tell::Turn, told)
+    update(&turn_delivered(known, chat, told), &now())
+}
+
+/// A turn's answer, its roster held to what the chat was told, and delivered (#9570).
+fn turn_delivered(known: &[Known], chat: u32, told: &mut Told) -> Working {
+    let (working, roster) = answer(known, chat, Tell::Turn, told)
         .expect("an open chat")
         .roster_since(told);
-    update(&working, &now())
+    told.roster_delivered(roster);
+    working
 }
 
 #[test]
@@ -933,10 +939,11 @@ fn a_turn_s_roster_lists_only_the_tasks_that_changed_since_the_last_turn() {
         restart: crate::dispatchliveness::Restart::StartedHere,
     };
     let at_turn = |known: &[Known], told: &mut Told, running: bool, heard_secs: u64| {
-        let working = answer(known, 1, Tell::Turn, told)
+        let (working, roster) = answer(known, 1, Tell::Turn, told)
             .expect("open")
             .with_liveness(|_| Some(live(running, heard_secs)))
             .roster_since(told);
+        told.roster_delivered(roster);
         (update(&working, &now()), working)
     };
     let (first, working) = at_turn(&known, &mut told, true, 60);
@@ -995,6 +1002,83 @@ fn a_turn_s_roster_lists_only_the_tasks_that_changed_since_the_last_turn() {
     // On the wire, an app that sends no count is read as having none.
     let wire = serde_json::to_value(&working).expect("json");
     assert!(wire.get("unchanged_tasks").is_none(), "{wire}");
+}
+
+/// Chat 1 and `n` open tasks of its own, numbered from 100.
+fn a_chat_with_many_open_tasks(n: u32) -> Vec<Known> {
+    let mut known = vec![in_lineage(
+        a_chat(1, "steward 1", Some("steward"), "ops"),
+        "r",
+    )];
+    for i in 0..n {
+        known.push(a_task_of(
+            a_chat(100 + i, &format!("task {i}"), Some("devops"), "ops"),
+            1,
+            "steward 1",
+            "r",
+        ));
+    }
+    known
+}
+
+#[test]
+fn a_change_to_a_task_past_the_roster_s_cap_is_listed_9570() {
+    // The roster was cut to its cap before it was compared, so a task past it never showed.
+    let many = u32::try_from(MOST_ROWS).expect("small") + 3;
+    let mut known = a_chat_with_many_open_tasks(many);
+    let mut told = told_at_start(&known, 1);
+    let first = turn_delivered(&known, 1, &mut told);
+    assert_eq!(first.open_tasks.len(), MOST_ROWS);
+    assert_eq!(first.more_tasks, 3);
+    // The three past the cap were not listed, so the next turn lists them.
+    let second = turn_delivered(&known, 1, &mut told);
+    assert_eq!(second.open_tasks.len(), 3, "{:?}", second.open_tasks);
+    assert_eq!(second.more_tasks, 0);
+    assert_eq!(second.unchanged_tasks, MOST_ROWS);
+    let third = turn_delivered(&known, 1, &mut told);
+    assert!(third.open_tasks.is_empty());
+    assert_eq!(third.unchanged_tasks, MOST_ROWS + 3);
+    // The last task, past the cap, changes: it is listed.
+    known.last_mut().expect("a task").state = State::Waiting;
+    let fourth = turn_delivered(&known, 1, &mut told);
+    let listed: Vec<u32> = fourth.open_tasks.iter().map(|task| task.chat).collect();
+    assert_eq!(listed, vec![100 + many - 1]);
+    let said = update(&fourth, &now()).expect("a roster");
+    assert!(said.contains(&format!("'task {}'", many - 1)), "{said}");
+}
+
+#[test]
+fn a_roster_with_none_changed_still_says_how_many_more_there_are_9570() {
+    let known = a_chat_with_open_tasks();
+    let mut told = told_at_start(&known, 1);
+    let mut working = answer(&known, 1, Tell::Turn, &mut told).expect("open");
+    working.open_tasks.clear();
+    working.unchanged_tasks = 2;
+    working.more_tasks = 3;
+    let said = update(&working, &now()).expect("a roster");
+    assert_eq!(
+        said,
+        "⬢ Your 2 open tasks are as your last turn was told them, and 3 more not listed here; \
+         `dispatch_list` shows them all."
+    );
+}
+
+#[test]
+fn a_roster_whose_answer_never_reached_the_chat_is_listed_again_at_its_next_turn_9570() {
+    let mut known = a_chat_with_open_tasks();
+    let mut told = told_at_start(&known, 1);
+    let _ = turn_delivered(&known, 1, &mut told);
+    known[2].state = State::Waiting;
+    // The turn's hook timed out: its answer was never read.
+    let (lost, _roster) = answer(&known, 1, Tell::Turn, &mut told)
+        .expect("open")
+        .roster_since(&told);
+    assert_eq!(lost.open_tasks.len(), 1);
+    let again = turn_delivered(&known, 1, &mut told);
+    let listed: Vec<u32> = again.open_tasks.iter().map(|task| task.chat).collect();
+    assert_eq!(listed, vec![5], "the change it never had is listed again");
+    let after = turn_delivered(&known, 1, &mut told);
+    assert!(after.open_tasks.is_empty(), "{:?}", after.open_tasks);
 }
 
 #[test]

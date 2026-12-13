@@ -325,10 +325,11 @@ pub struct Working {
     /// prompt or block cleared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back_at_work: Vec<String>,
-    /// **The chat's own tasks still open** (only for [`Tell::Turn`], #3788): at most
-    /// [`MOST_ROWS`]; how many more in [`Self::more_tasks`]. Once the app has held it to what
-    /// the chat was told ([`Working::roster_since`], #9570), only those whose state changed
-    /// since its last turn, and how many did not in [`Self::unchanged_tasks`].
+    /// **The chat's own tasks still open** (only for [`Tell::Turn`], #3788): every one, as
+    /// [`answer`] gives them. Once the app has held it to what the chat was told
+    /// ([`Working::roster_since`], #9570), only those whose state changed since its last turn,
+    /// at most [`MOST_ROWS`], with how many more changed in [`Self::more_tasks`] and how many
+    /// did not in [`Self::unchanged_tasks`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_tasks: Vec<OpenTask>,
     /// How many more open tasks there were than are listed.
@@ -380,9 +381,9 @@ impl Working {
     /// by its number, name and liveness: tasks whose dispatch still runs that this app cannot
     /// reach, so the chat does not take one for a task at work, nor forget it. One whose chat
     /// never started says so, as its list row does (#8371), and not that a restart orphaned it.
-    /// Held to [`MOST_ROWS`] with the rest. Only a turn's answer carries a roster, so only it is
-    /// given these. A task known only by its dispatch record comes as number 0, which names no
-    /// chat (#3932).
+    /// Held to [`MOST_ROWS`] with the rest by [`Self::roster_since`]. Only a turn's answer
+    /// carries a roster, so only it is given these. A task known only by its dispatch record
+    /// comes as number 0, which names no chat (#3932).
     pub fn with_orphans(
         mut self,
         orphans: impl IntoIterator<Item = (u32, String, crate::dispatchliveness::Liveness)>,
@@ -396,23 +397,29 @@ impl Working {
             long: false,
             liveness: Some(liveness),
         }));
-        self.more_tasks += all.len().saturating_sub(MOST_ROWS);
-        all.truncate(MOST_ROWS);
         self.open_tasks = all;
         self
     }
 
     /// **Its roster as what changed since the chat's last turn** (#9570): the open tasks whose
     /// state, prompt, liveness or restart differ from what `told` holds of them, or that it was
-    /// not told of, and how many others there are ([`Self::unchanged_tasks`]). What it lists
-    /// now is what `told` then holds. A turn's answer only, once its liveness and orphans are
-    /// in ([`Self::with_liveness`], [`Self::with_orphans`]): a start briefing clears what was
-    /// told ([`answer`]), so the first turn after it lists every task.
+    /// not told of, at most [`MOST_ROWS`] with how many more changed ([`Self::more_tasks`]),
+    /// and how many others there are ([`Self::unchanged_tasks`]). Compared before it is cut
+    /// to [`MOST_ROWS`], so a change past the cap is counted, and listed at a later turn.
+    ///
+    /// `told` is not moved: what the chat is told by it comes back as a [`RosterTold`], for
+    /// [`Told::roster_delivered`] once the answer reached the chat. A turn's answer only, once
+    /// its liveness and orphans are in ([`Self::with_liveness`], [`Self::with_orphans`]): a
+    /// start briefing clears what was told ([`answer`]), so the first turn after it lists
+    /// every task.
     #[must_use]
-    pub fn roster_since(mut self, told: &mut Told) -> Self {
+    pub fn roster_since(mut self, told: &Told) -> (Self, RosterTold) {
+        // Red (#9581's review): cut to the cap before it is compared.
+        let before = &told.roster;
+        self.more_tasks = self.open_tasks.len().saturating_sub(MOST_ROWS);
+        self.open_tasks.truncate(MOST_ROWS);
         let now: BTreeMap<(u32, String), RosterRow> =
             self.open_tasks.iter().map(RosterRow::of).collect();
-        let before = std::mem::replace(&mut told.roster, now);
         let (changed, unchanged): (Vec<OpenTask>, Vec<OpenTask>) =
             std::mem::take(&mut self.open_tasks)
                 .into_iter()
@@ -422,7 +429,21 @@ impl Working {
                 });
         self.open_tasks = changed;
         self.unchanged_tasks = unchanged.len();
-        self
+        (self, RosterTold(now))
+    }
+}
+
+/// **What a turn's roster tells the chat** (#9570, [`Working::roster_since`]): kept as what it
+/// was told only once the turn's answer reached it ([`Told::roster_delivered`]), so an answer
+/// its hook never read is listed again at the next turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterTold(BTreeMap<(u32, String), RosterRow>);
+
+impl Told {
+    /// **The chat has the roster `told`**: what [`Working::roster_since`] compares its next
+    /// turn's with (#9570).
+    pub fn roster_delivered(&mut self, told: RosterTold) {
+        self.roster = told.0;
     }
 }
 
@@ -615,12 +636,12 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
         }
         Tell::Asked | Tell::Start => (Vec::new(), Vec::new()),
     };
-    let mut open_tasks = match tell {
+    // Every one: held to [`MOST_ROWS`] once compared with what the chat was told (#9570,
+    // [`Working::roster_since`]), so a change past the cap is not lost.
+    let open_tasks = match tell {
         Tell::Turn => open_tasks(known, chat),
         Tell::Asked | Tell::Start => Vec::new(),
     };
-    let more_tasks = open_tasks.len().saturating_sub(MOST_ROWS);
-    open_tasks.truncate(MOST_ROWS);
     Some(Working {
         picture,
         changes,
@@ -628,7 +649,7 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
         waiting_on_you,
         back_at_work,
         open_tasks,
-        more_tasks,
+        more_tasks: 0,
         unchanged_tasks: 0,
     })
 }
@@ -945,6 +966,7 @@ fn roster_line(working: &Working) -> Option<String> {
         }
     };
     if working.open_tasks.is_empty() {
+        // Red (#9581's review): how many more is not said.
         if unchanged == 0 {
             return None;
         }

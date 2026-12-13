@@ -547,6 +547,8 @@ pub fn answer(
                     // their dispatch records know (#3932). Only a turn's answer carries a
                     // roster, which lists only the tasks that changed since its last (#9570).
                     let working = match asks.tell {
+                        // Kept as told only where its hook still waits for the answer:
+                        // one that timed out never reads it (#9570).
                         purlis_core::awareness::Tell::Turn => held.chats().roster_since_told(
                             asks.chat,
                             working
@@ -564,6 +566,7 @@ pub fn answer(
                                         })
                                         .chain(crate::finished::orphans_of(held, asks.chat)),
                                 ),
+                            || !held.hooks().asker_gone(connection),
                         ),
                         _ => working,
                     };

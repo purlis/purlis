@@ -174,6 +174,14 @@ pub fn doing(held: &Held, chat: u32, said: &purlis_core::doing::Said) {
 /// **Looks at each open task of `held`** at `now`, and notes each that has gone quiet: to the
 /// chat that asked, and on its tab.
 pub fn look(held: &Held, now: Instant) {
+    look_with(held, now, &still_running);
+}
+
+/// [`look`], with `running` saying which background command of a task is still running
+/// ([`still_running`] in the app): asked only where the watch needs to know
+/// ([`Watch::asks_whether_running`], #9570), and outside its lock, since it asks the operating
+/// system.
+pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) -> Option<String>) {
     let tasks: Vec<(u32, u32, String)> = held
         .chats()
         .open_now()
@@ -199,23 +207,24 @@ pub fn look(held: &Held, now: Instant) {
             At::Other
         };
         let limits = crate::dispatched::limits_between(held, asker, task);
-        let note = held.tasks().quiet().watch().look(
+        // A command it waits on that still runs is said to run, not to have ended, and is
+        // looked at again until it ends (#9570).
+        let asks = held
+            .tasks()
+            .quiet()
+            .watch()
+            .asks_whether_running(task, now, at);
+        let command = asks.then(|| running(held, task)).flatten();
+        let note = held.tasks().quiet().watch().look_knowing(
             task,
             now,
             at,
             minutes(limits.quiet_note_minutes),
             minutes(limits.one_command_note_minutes),
+            command.as_deref(),
         );
         let Some(note) = note else {
             continue;
-        };
-        // A command it waits on that still runs is said to run, not to have ended (#9570).
-        let running = matches!(note, purlis_core::silence::Note::NoOutput { .. })
-            .then(|| still_running(held, task))
-            .flatten();
-        let note = match running {
-            Some(command) => note.command_still_running(&command),
-            None => note,
         };
         let said = note.said(&name, task);
         let waited_on = note.waited_on().map(str::to_owned);
@@ -266,7 +275,7 @@ fn on_its_commands(held: &Held, task: u32, now: Instant) -> At {
 /// **The command line of a background command of task `task`'s that is still running**
 /// (#9570), where one is: a process below the task's program holds its output file open
 /// ([`purlis_core::ownwork::running`]). None where none is, or purlis cannot tell.
-fn still_running(held: &Held, task: u32) -> Option<String> {
+pub(crate) fn still_running(held: &Held, task: u32) -> Option<String> {
     let program = held.chats().sessions().process_id(task)?;
     let own = held.chats().own_now(task);
     let conversation = held.board().conversation(task).unwrap_or_default();
