@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rcgen::{
     BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
     ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
-    NameConstraints, date_time_ymd,
+    NameConstraints, PKCS_ECDSA_P256_SHA256, date_time_ymd,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -78,7 +78,7 @@ impl ChatCa {
         if hosts.is_empty() {
             return Err(CaError("a chat with no forge host has no authority".into()));
         }
-        let key = KeyPair::generate().map_err(|e| failed("a key for the authority", e))?;
+        let key = p256_key().map_err(|e| failed("a key for the authority", e))?;
         let mut params =
             CertificateParams::new(Vec::<String>::new()).map_err(|e| failed("the authority", e))?;
         params.distinguished_name = common_name("purlis forge proxy (this chat only)");
@@ -106,7 +106,7 @@ impl ChatCa {
         Ok(Self {
             hosts: hosts.to_vec(),
             issuer,
-            leaf_key: KeyPair::generate().map_err(|e| failed("a key for the leaves", e))?,
+            leaf_key: p256_key().map_err(|e| failed("a key for the leaves", e))?,
             ca_pem,
             leaves: Mutex::new(HashMap::new()),
         })
@@ -196,6 +196,11 @@ impl ResolvesServerCert for OneHost {
     }
 }
 
+/// A P-256 key, named: what `KeyPair::generate` picks moves between `rcgen` releases.
+fn p256_key() -> Result<KeyPair, rcgen::Error> {
+    KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
+}
+
 fn common_name(name: &str) -> DistinguishedName {
     let mut dn = DistinguishedName::new();
     dn.push(DnType::CommonName, name);
@@ -224,4 +229,16 @@ fn set_validity(params: &mut CertificateParams) -> Result<(), CaError> {
     let (y, m, d) = day(&after)?;
     params.not_after = date_time_ymd(y, m, d);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_authority_and_its_leaves_have_p256_keys() {
+        let ca = ChatCa::new(&["forge.example".into()]).unwrap();
+        assert_eq!(ca.issuer.key().algorithm(), &PKCS_ECDSA_P256_SHA256);
+        assert_eq!(ca.leaf_key.algorithm(), &PKCS_ECDSA_P256_SHA256);
+    }
 }

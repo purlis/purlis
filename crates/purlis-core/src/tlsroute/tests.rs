@@ -875,13 +875,15 @@ fn a_refused_client_is_said_as_refused_when_the_write_meets_a_closed_pipe() {
 // ---------------------------------------------------------------------------------------------
 // The TLS `ureq` speaks.
 
-/// The cipher suites a provider offers, by name: how one provider is told from another.
-fn suites(provider: &rustls::crypto::CryptoProvider) -> Vec<String> {
-    provider
-        .cipher_suites
-        .iter()
-        .map(|suite| format!("{:?}", suite.suite()))
-        .collect()
+/// The cipher suites and key-exchange groups a provider offers, by name. The groups are what
+/// tells ring from aws-lc, which offers the same suites and adds X25519MLKEM768.
+fn offers(provider: &rustls::crypto::CryptoProvider) -> (Vec<String>, Vec<String>) {
+    let suites = provider.cipher_suites.iter();
+    let groups = provider.kx_groups.iter();
+    (
+        suites.map(|suite| format!("{:?}", suite.suite())).collect(),
+        groups.map(|group| format!("{:?}", group.name())).collect(),
+    )
 }
 
 #[test]
@@ -891,7 +893,7 @@ fn every_ureq_agent_speaks_over_ring_with_the_systems_trust_store() {
         .unversioned_rustls_crypto_provider()
         .as_ref()
         .expect("a provider: without one, `ureq` panics on its first https request");
-    assert_eq!(suites(provider), suites(&ring_provider()));
+    assert_eq!(offers(provider), offers(&ring_provider()));
     assert!(matches!(
         tls.root_certs(),
         ureq::tls::RootCerts::PlatformVerifier
