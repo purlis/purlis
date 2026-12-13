@@ -587,7 +587,9 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         What::Close { of } => close(held, asker, *of).unwrap_or_else(no),
         What::Tell { to, text } => tell(held, asker, *to, text).unwrap_or_else(no),
         What::TellAll { text } => tell_all(held, asker, text).unwrap_or_else(no),
-        What::Note { text, ack } => note(held, asker, text, *ack).unwrap_or_else(no),
+        What::Note { text, ack, waiting } => {
+            note(held, asker, text, *ack, waiting.as_ref()).unwrap_or_else(no)
+        }
         What::Deliver { id } => deliver_queued(held, asker, Some(id))
             .or_else(|| queued_on_an_older_runner(held, asker))
             .unwrap_or_else(|| what_became_of(held, asker, id)),
@@ -962,8 +964,36 @@ const NO_LIVE_TASKS: &str = "this chat has no task still working to tell: `purli
 
 /// A progress note from task `sender` to its asking chat, acknowledging instruction `ack` of
 /// that chat's where it names one (#3904). With an acknowledgement, the note may be empty: the
-/// acknowledgement is recorded, and nothing more is sent.
-fn note(held: &Held, sender: u32, said: &str, ack: Option<u32>) -> Result<Answer, String> {
+/// acknowledgement is recorded, and nothing more is sent. With `waiting`, the task declares
+/// what it waits on and for how long (#9559): once the note is taken, no quiet note is made of
+/// it before then ([`crate::silence::declared`]). Without, a wait it declared before is over
+/// ([`crate::silence::wait_ended`]).
+fn note(
+    held: &Held,
+    sender: u32,
+    said: &str,
+    ack: Option<u32>,
+    waiting: Option<&purlis_core::silence::Waiting>,
+) -> Result<Answer, String> {
+    let waiting = waiting
+        .cloned()
+        .map(purlis_core::silence::Waiting::sound)
+        .transpose()?;
+    let answer = noted_or_acknowledged(held, sender, said, ack)?;
+    match waiting {
+        Some(waiting) => crate::silence::declared(held, sender, &waiting),
+        None => crate::silence::wait_ended(held, sender),
+    }
+    Ok(answer)
+}
+
+/// [`note`], but for the wait it declares.
+fn noted_or_acknowledged(
+    held: &Held,
+    sender: u32,
+    said: &str,
+    ack: Option<u32>,
+) -> Result<Answer, String> {
     let Some(number) = ack else {
         return send_up(held, sender, Kind::Note, said);
     };
@@ -1158,7 +1188,13 @@ fn delivered_now(
     match what {
         Queued::Tell { to, text } => tell(held, sender, *to, text),
         Queued::TellAll { text } => tell_all(held, sender, text),
-        Queued::Note { text, ack } => note(held, sender, text.as_deref().unwrap_or_default(), *ack),
+        Queued::Note { text, ack, waiting } => note(
+            held,
+            sender,
+            text.as_deref().unwrap_or_default(),
+            *ack,
+            waiting.as_ref(),
+        ),
         Queued::Question { text } => send_up(held, sender, Kind::Question, text),
         Queued::Answer { to, text } => answer_it(held, sender, *to, text),
     }
@@ -2279,8 +2315,12 @@ fn noted(held: &Held, key: String, kind: purlis_core::inboxupdates::Kind, task: 
     });
 }
 
-/// Told each Update a task's question makes (#4556, #4557), with its project's root: the app
-/// keeps it ([`keep_update`]).
+/// The event a project's windows are sent once an update the app made itself is kept (#9491), so
+/// an Inbox open in any of them reads it. It carries the project.
+pub const UPDATE_KEPT: &str = "inbox-update-kept";
+
+/// Told each Update a task's question (#4556, #4557) or a pressed merge (#9463) makes, with its
+/// project's root: the app keeps it ([`keep_update`]).
 pub type UpdateTeller =
     Arc<dyn Fn(&std::path::Path, purlis_core::inboxupdates::Update) + Send + Sync>;
 
@@ -2290,7 +2330,7 @@ pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Up
     if let Some(store) = purlis_core::inboxupdates::Store::here()
         && let Err(why) = store.note(root, vec![update], now)
     {
-        tracing::warn!("purlis: a question's Update was not kept ({why})");
+        tracing::warn!("purlis: an Inbox update was not kept ({why})");
     }
 }
 

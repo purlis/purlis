@@ -63,6 +63,7 @@ fn facts(read_at: u64) -> Facts {
             failed: Vec::new(),
         },
         ruleset: Ruleset::None,
+        gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,
@@ -388,10 +389,10 @@ fn a_moved_head_sends_an_update_for_the_open_merge_ask() {
     raised(&holds, 4, key(HEAD), 1_000, GITHUB);
     holds.view(4, &key(HEAD));
 
-    let unmoved = holds.watch(&|_| None, &|_| Some((key(HEAD), facts(1_030))));
+    let unmoved = holds.watch(&|_, _| None, &|_, _| Some((key(HEAD), facts(1_030))));
     assert!(unmoved.is_empty(), "nothing moved or changed: {unmoved:?}");
 
-    let moved = holds.watch(&|_| None, &|_| Some((key(MOVED), facts(1_060))));
+    let moved = holds.watch(&|_, _| None, &|_, _| Some((key(MOVED), facts(1_060))));
 
     assert_eq!(
         moved,
@@ -415,7 +416,7 @@ fn a_moved_head_sends_an_update_for_the_open_merge_ask() {
     );
 
     // A forge that does not answer moves nothing.
-    assert!(holds.watch(&|_| None, &|_| None).is_empty());
+    assert!(holds.watch(&|_, _| None, &|_, _| None).is_empty());
     assert_eq!(holds.every()[0].key, key(MOVED));
 }
 
@@ -435,7 +436,7 @@ fn a_fact_that_changes_at_the_same_head_is_said_by_the_watch_and_clears_the_aske
     // A newer read that shows the same: nothing to redraw, and the mark stays.
     assert!(
         holds
-            .watch(&|_| None, &|_| Some((key(HEAD), facts(1_020))))
+            .watch(&|_, _| None, &|_, _| Some((key(HEAD), facts(1_020))))
             .is_empty()
     );
     assert!(holds.every()[0].asked, "nothing the person saw changed");
@@ -449,7 +450,7 @@ fn a_fact_that_changes_at_the_same_head_is_said_by_the_watch_and_clears_the_aske
         ..facts(1_030)
     };
     assert_eq!(
-        holds.watch(&|_| None, &|_| Some((key(HEAD), failed.clone()))),
+        holds.watch(&|_, _| None, &|_, _| Some((key(HEAD), failed.clone()))),
         [Watched::Changed {
             session: 4,
             key: key(HEAD),
@@ -476,7 +477,7 @@ fn a_fact_that_changes_at_the_same_head_is_said_by_the_watch_and_clears_the_aske
         ..failed
     };
     assert_eq!(
-        holds.watch(&|_| None, &|_| Some((key(HEAD), approved.clone()))),
+        holds.watch(&|_, _| None, &|_, _| Some((key(HEAD), approved.clone()))),
         [Watched::Changed {
             session: 4,
             key: key(HEAD),

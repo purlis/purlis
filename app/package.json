@@ -6,10 +6,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p e2e && tsc -p artifact-kit",
+    "typecheck": "node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit && tsc --noEmit -p e2e && tsc -p artifact-kit",
     "lint": "eslint .",
     "format": "prettier --config .prettierrc.json --write . ../crates/purlis-core/artifact-kit/purlis-page-mock.js",
     "format:check": "prettier --config .prettierrc.json --check . ../crates/purlis-core/artifact-kit/purlis-page-mock.js",

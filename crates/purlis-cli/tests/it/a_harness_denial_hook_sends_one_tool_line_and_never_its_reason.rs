@@ -56,6 +56,7 @@ fn a_harness_denial_tells_a_stand_in_host_one_tool_line_and_the_harness_nothing(
     let tools = Mutex::new(tools);
     let _reading = listener.hear(Hearing {
         serve: purlis_core::hookwire::serve::refusing(),
+        build_slot: purlis_core::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| purlis_core::secrets::brokered::not_answered(writer)),
         each: Box::new(|_| Ok(())),
         answer: Box::new(|_, _| panic!("no ask")),

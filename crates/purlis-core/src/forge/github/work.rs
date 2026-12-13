@@ -748,8 +748,8 @@ impl GitHub {
                 description: m.description.unwrap_or_default(),
                 due_on: m.due_on,
                 state: m.state,
-                open_issues: m.open_issues,
-                closed_issues: m.closed_issues,
+                open_issues: Some(m.open_issues),
+                closed_issues: Some(m.closed_issues),
                 url: m.html_url,
                 updated_at: m.updated_at,
             })

@@ -119,6 +119,10 @@ const PROTECTED_ROW: &str = "protected branch";
 /// `owner/name:file` (#8381).
 const DISPATCH_ROW: &str = "workflow_dispatch";
 
+/// What a waiting row for a CI storage host the project now names for a GitLab instance is named,
+/// before the `instance=storage` (G9b-I).
+const CI_STORAGE_ROW: &str = "gitlab_ci_storage";
+
 /// The project's `[policy]` as the window says it: one [`enforcement::standing`], so the template,
 /// the families set apart, what waits and the digest Accept names are all of one read of the
 /// file. Only reads: the core alone resolves the policy, and nothing here keeps anything.
@@ -212,6 +216,18 @@ pub(crate) fn state_of_standing(standing: enforcement::Standing) -> PolicyState 
                         family: format!("{DISPATCH_ROW} {workflow}"),
                         accepted: "refused".to_owned(),
                         committed: "dispatchable".to_owned(),
+                    }),
+            )
+            // A host the project now names as a GitLab instance's CI storage (G9b-I):
+            // `gitlab_ci_storage git.corp.example=objects.corp.example from refused to followed`.
+            .chain(
+                standing
+                    .ci_storage_added
+                    .into_iter()
+                    .map(|named| PolicyWaiting {
+                        family: format!("{CI_STORAGE_ROW} {named}"),
+                        accepted: "refused".to_owned(),
+                        committed: "followed".to_owned(),
                     }),
             )
             .collect(),

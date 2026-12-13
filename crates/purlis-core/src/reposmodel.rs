@@ -36,7 +36,7 @@ pub mod words;
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
 pub use crate::finished::held::one_line;
 pub use needs::{
-    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, in_change,
+    Mergeable, NeedsRead, OpenRequest, RecordedCi, Sources, badge, badge_of, checks_of, in_change,
     in_urgency_order, needs_you, open_request,
 };
 pub use words::words;

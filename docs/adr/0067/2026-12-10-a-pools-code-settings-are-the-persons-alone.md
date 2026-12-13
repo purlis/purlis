@@ -27,5 +27,5 @@ unchanged: it covers a pool's limits, and a code setting is not one.
 *As built (C1):* the denial is `purlis_core::sandbox`'s, `Class::HumanPowers`,
 `Access::ReadWrite`, on `crate::poolcode::FILE` in each folder `machine::dirs_spelled` names;
 `sandbox::tests::a_chat_can_neither_read_write_nor_replace_the_pool_code_file` holds it. The file
-ships with no key; each key arrives with its behaviour. Its row in `docs/plane-format.md` gives
-its tier: Machine, device-bound.
+shipped with no key, and each key arrives with its behaviour: the first, `codeTries`, with #9346.
+Its row in `docs/plane-format.md` gives its tier: Machine, device-bound.

@@ -37,6 +37,7 @@ impl Host for Board {
             Command::StartProgram(start) if start.project.is_empty() => Err(Refusal {
                 code: session::NO_SUCH_PROJECT.into(),
                 why: "no project was named".into(),
+                data: None,
             }),
             Command::StartProgram(_) => Ok(Answer::ProgramStarted {
                 program: "01J9ZQ5000000000000000000A".into(),
@@ -51,6 +52,7 @@ impl Host for Board {
             Command::Stop { chat } if chat == "nobody" => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
                 why: "no chat nobody".into(),
+                data: None,
             }),
             _ => Ok(Answer::Done),
         }

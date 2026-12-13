@@ -463,6 +463,8 @@ const FACTS: MergeShown = {
   checks: "PASSED",
   read_at: READ_AT,
   ruleset: "none",
+  ruleset_why: null,
+  lock_changed: false,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -677,7 +679,7 @@ describe("a held merge in Asks (R-115)", () => {
     const { view, asked, moves } = await opened([MERGE]);
     const row = rowOf(view, "steward 3");
     expect(row).toHaveTextContent(
-      "No ruleset on main. That's fine: the merge still waits for you.",
+      "The repo's lock does not cover main. That's fine: the merge still waits for you.",
     );
     await confirming(view);
 
@@ -689,7 +691,7 @@ describe("a held merge in Asks (R-115)", () => {
       ).toBeNull(),
     );
     expect(rowOf(view, "steward 3")).toHaveTextContent("A ruleset protects main.");
-    expect(rowOf(view, "steward 3")).not.toHaveTextContent("No ruleset on main");
+    expect(rowOf(view, "steward 3")).not.toHaveTextContent("The repo's lock does not cover main");
     expect(asked("merge_held_request")).toEqual([]);
   });
 
@@ -753,6 +755,40 @@ describe("a held merge in Asks (R-115)", () => {
     );
   });
 
+  it("says the repo's lock changed while it waited, and where to see how (#9491)", async () => {
+    // The base is covered as before, so the ruleset sentence alone would read the same.
+    const { view, rereadFinds } = await opened([showing({ ruleset: "protects" })]);
+    const row = rowOf(view, "steward 3");
+    expect(row).not.toHaveTextContent("lock changed");
+
+    rereadFinds({ ruleset: "protects", lock_changed: true, digest: "d-changed" });
+    await answersOf(row);
+    await read();
+    await press.click(screen.getByRole("button", { name: "Merge" }));
+
+    await waitFor(() =>
+      expect(rowOf(view, "steward 3")).toHaveTextContent(
+        "The repo's lock changed since this was first asked. See Settings › Project › Repo locks.",
+      ),
+    );
+    expect(rowOf(view, "steward 3")).toHaveTextContent("A ruleset protects main.");
+  });
+
+  it("reads the Inbox's updates again once a merge press comes back (#9491)", async () => {
+    // A merge into another base is kept as an update as its row goes, by the app, with no source
+    // the window derives it from.
+    const { view, asked } = await opened([MERGE]);
+    await answersOf(rowOf(view, "steward 3"));
+    await screen.findByRole("button", { name: "Merge" });
+    await read();
+    const before = asked("inbox_updates").length;
+
+    await mergeTwice();
+
+    await waitFor(() => expect(asked("merge_held_request")).toHaveLength(1));
+    await waitFor(() => expect(asked("inbox_updates").length).toBeGreaterThan(before));
+  });
+
   it("shows the request's title as text the chat may have written, never as markup", async () => {
     // Q248: the title is the request's author's, which may be the chat: drawn inert and said so.
     const { view } = await opened([
@@ -774,7 +810,30 @@ describe("a held merge in Asks (R-115)", () => {
     const { view } = await opened([MERGE]);
     const row = rowOf(view, "steward 3");
     expect(row.querySelector(".merge-protection")).toHaveTextContent(
-      "No ruleset on main. That's fine: the merge still waits for you. A script that merges with the chat's token gets past purlis.",
+      "The repo's lock does not cover main. That's fine: the merge still waits for you. A script that merges with the chat's token gets past purlis.",
+    );
+  });
+
+  it("says what the lock said where it could not tell whether the lock covers the base (#9480)", async () => {
+    const unknown = (ruleset_why: string | null): Shown => ({
+      ...MERGE,
+      answer: {
+        via: "merge-hold",
+        repo: "o/r",
+        number: 12,
+        head: "0123456789abcdef0123456789abcdef01234567",
+        facts: { ...FACTS, ruleset: "unknown", ruleset_why },
+        performing: null,
+      },
+    });
+    const { view } = await opened([unknown("the bypass list of ruleset r was not shown...")]);
+    expect(rowOf(view, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "purlis could not tell whether the repo's lock covers main: the bypass list of ruleset r was not shown.",
+    );
+    cleanup();
+    const { view: plain } = await opened([unknown(null)]);
+    expect(rowOf(plain, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "purlis could not tell whether the repo's lock covers main.",
     );
   });
 

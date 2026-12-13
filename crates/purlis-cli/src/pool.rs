@@ -10,6 +10,7 @@
 //! app is refused, and nothing here falls back to writing the file.
 
 use clap::Subcommand;
+use purlis_core::poolcode;
 use purlis_core::poollimits::{self, Limit};
 use purlis_core::poolsetup::{
     self,
@@ -151,6 +152,32 @@ pub enum PoolCommand {
         /// Remove each one whose engine Docker answers as now.
         #[arg(long)]
         remove: bool,
+    },
+    /// List a pool's code settings and its two code limits: each one's value in force, and where
+    /// it comes from.
+    ///
+    /// `purlis pool code <POOL> <KEY> <VALUE>` sets one code setting, such as
+    /// `purlis pool code builds codeTries 5`; `purlis pool code <POOL> <KEY> --reset` returns it to
+    /// its default. `--reset` with no key returns all of the pool's code settings to their
+    /// defaults, or, where this machine's file of code settings cannot be read, writes it anew
+    /// with every pool on its defaults.
+    ///
+    /// In a chat it shows purlis's defaults, never the pool's values, and changes nothing: a chat
+    /// sets no code setting. The Code group on the Pool page sets them, or this command run
+    /// outside purlis.
+    Code {
+        /// The pool's name.
+        #[arg(value_name = "POOL")]
+        pool: String,
+        /// Return the key named after the pool's name to its default, or, with no key, every one
+        /// of the pool's code settings. Where this machine's file of code settings cannot be read,
+        /// `--reset` with no key writes it anew, every pool on its defaults.
+        #[arg(long)]
+        reset: bool,
+        /// A code setting's key and the value to set it to. A chat is refused them before a word
+        /// of them is read.
+        #[arg(hide = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
     },
     /// Set one of a pool's limits, or return it to the default with `--reset`.
     ///
@@ -317,6 +344,30 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             }
             Ok(0)
         }
+        // Once a key is read clap hands `--help` on with the rest, so it is answered here.
+        PoolCommand::Code { rest, .. } if asks_help(rest) => code_help(),
+        // Refused before a word of it is read: a chat sets no code setting, and proposes none
+        // (D3 of code to runners, #9343).
+        PoolCommand::Code { reset, rest, .. } if in_a_chat && (*reset || !rest.is_empty()) => {
+            Err(format!(
+                "A pool's code settings are the person's to change, and a chat changes none, so \
+                 nothing was changed or proposed. They are set in the Code group on the Pool page \
+                 in the window. {}",
+                outside_purlis()
+            ))
+        }
+        // The file of code settings is denied to a chat, and so is the pool's file of limits.
+        PoolCommand::Code { .. } if in_a_chat => {
+            for line in code_lines(&poolcode::defaults()) {
+                println!("{line}");
+            }
+            crate::voice::info(
+                "In a chat these are purlis's defaults, not this pool's values: a chat cannot read \
+                 them. The Pool page in the window shows them.",
+            );
+            Ok(0)
+        }
+        PoolCommand::Code { pool, reset, rest } => code(&config()?, pool, *reset, rest),
         // A chat can't read the pool's file, so it is told what can be asked for, and no value.
         PoolCommand::Limits { json, .. } if in_a_chat => {
             let held = runners::PoolLimitsHeld {
@@ -423,6 +474,8 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::RemoveProfile { .. }
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
+        // Whatever follows the pool's name changes its code settings.
+        PoolCommand::Code { reset, rest, .. } => !asks_help(rest) && (*reset || !rest.is_empty()),
         PoolCommand::Limits { .. }
         | PoolCommand::Setup { .. }
         | PoolCommand::Doctor { .. }
@@ -742,6 +795,170 @@ fn saved_said(
         limit.plain,
         limit.takes_effect.said()
     )
+}
+
+/// Whether `rest`, what follows a pool's name, asks for `purlis pool code`'s help.
+fn asks_help(rest: &[String]) -> bool {
+    rest.iter().any(|word| word == "--help" || word == "-h")
+}
+
+/// **`purlis pool code`'s help**, as clap says it for `purlis pool code --help`.
+fn code_help() -> Result<u8, String> {
+    use clap::CommandFactory;
+    if let Err(help) =
+        crate::Cli::command().try_get_matches_from(["purlis", "pool", "code", "--help"])
+    {
+        help.print().map_err(|why| why.to_string())?;
+    }
+    Ok(0)
+}
+
+/// **`purlis pool code <pool>`, `<pool> <key> <value>`, `<pool> <key> --reset` and `<pool>
+/// --reset`**, outside a chat (#9343, #9346).
+fn code(config: &std::path::Path, pool: &str, reset: bool, rest: &[String]) -> Result<u8, String> {
+    // Once a key is read, clap hands everything after it on as it is, `--reset` included.
+    let reset = reset || rest.iter().any(|word| word == "--reset");
+    let rest: Vec<String> = rest
+        .iter()
+        .filter(|word| *word != "--reset")
+        .cloned()
+        .collect();
+    match (&rest[..], reset) {
+        ([], true) => return code_reset(config, pool),
+        ([], false) => {}
+        ([key], true) => return code_key_reset(config, pool, key),
+        ([key, value], false) => return code_set(config, pool, key, value),
+        ([key], false) => {
+            return Err(format!(
+                "`purlis pool code {pool} {key}` needs a value to set it to, or `--reset` to \
+                 return it to its default."
+            ));
+        }
+        ([key, _], true) => {
+            return Err(format!(
+                "`--reset` returns {key} to its default and takes no value: `purlis pool code \
+                 {pool} {key} --reset`."
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "`purlis pool code` takes a pool's name, then a code setting and its value, not \
+                 {}. Its code settings are: {}.",
+                purlis_core::shown::short(&rest.join(" ")),
+                code_keys()
+            ));
+        }
+    }
+    let view = poolcode::view(config, pool)?;
+    for line in code_lines(&view) {
+        println!("{line}");
+    }
+    match &view.file {
+        poolcode::File::Unreadable(why) => crate::voice::info(format!(
+            "purlis could not read {}: {why}, so every pool's code settings are on their safe \
+             values. `purlis pool code {pool} --reset` writes it anew, every pool on its defaults, \
+             as Reset on the Pool page does.",
+            purlis_core::machine::dir(config)
+                .join(poolcode::FILE)
+                .display()
+        )),
+        poolcode::File::Newer { version } => crate::voice::info(format!(
+            "A newer purlis wrote this machine's code settings (version {version}), so this one \
+             reads those it knows and leaves the rest as they are. It never resets them: update \
+             purlis to use them all."
+        )),
+        poolcode::File::Absent | poolcode::File::Read => {}
+    }
+    Ok(0)
+}
+
+/// `purlis pool code <pool> --reset`: the file written anew where it cannot be read, else pool
+/// `pool`'s code settings returned to their defaults. A newer purlis's file is never reset.
+fn code_reset(config: &std::path::Path, pool: &str) -> Result<u8, String> {
+    // The pool is named as `purlis pool code <pool>` names it, so a typo resets nothing.
+    poolcode::view(config, pool)?;
+    match poolcode::reset_pool(config, pool)? {
+        poolcode::Reset::Fresh => crate::voice::ok(
+            "This machine's code settings could not be read, and are written anew: every pool is \
+             on its defaults.",
+        ),
+        poolcode::Reset::Readable => {
+            crate::voice::ok(format!(
+                "Pool {pool}'s code settings are on their defaults."
+            ));
+        }
+    }
+    Ok(0)
+}
+
+/// The code settings' keys, as `purlis pool code <pool> <key> <value>` takes them.
+fn code_keys() -> String {
+    poolcode::KEYS
+        .iter()
+        .map(|key| key.name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Refused for a code limit: `purlis pool limit` sets those.
+fn not_a_limit(pool: &str, key: &str) -> Result<(), String> {
+    match poollimits::of_key(key) {
+        Some(limit) => Err(format!(
+            "{} is a limit, not a code setting: `purlis pool limit {pool} {key} <value>` sets it.",
+            limit.plain
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `purlis pool code <pool> <key> <value>` (#9346): the person's own write.
+fn code_set(config: &std::path::Path, pool: &str, key: &str, value: &str) -> Result<u8, String> {
+    not_a_limit(pool, key)?;
+    poolcode::set(config, pool, key, value)?;
+    code_said_now(config, pool, key, "is");
+    Ok(0)
+}
+
+/// `purlis pool code <pool> <key> --reset` (#9346): that key alone back on its default.
+fn code_key_reset(config: &std::path::Path, pool: &str, key: &str) -> Result<u8, String> {
+    not_a_limit(pool, key)?;
+    poolcode::reset_key(config, pool, key)?;
+    code_said_now(config, pool, key, "is on its default,");
+    Ok(0)
+}
+
+/// Says what pool `pool`'s code setting `key` is now, as read back.
+fn code_said_now(config: &std::path::Path, pool: &str, key: &str, is: &str) {
+    let now = poolcode::read(config).in_force(pool, key);
+    let plain = poolcode::KEYS
+        .iter()
+        .find(|known| known.name == key)
+        .map_or(key, |known| known.plain);
+    if let Some(now) = now {
+        crate::voice::ok(format!(
+            "Pool {pool}: {plain} {is} {}. It applies from the next code send.",
+            poolcode::said(&now.value)
+        ));
+    }
+}
+
+/// The lines of `purlis pool code`: key, value in force, where it comes from, name, and for a
+/// limit the command that sets it.
+fn code_lines(view: &poolcode::InForceView) -> Vec<String> {
+    view.values
+        .iter()
+        .map(|shown| {
+            let set_with = if shown.limit {
+                "set with `purlis pool limit`"
+            } else {
+                "set with `purlis pool code`"
+            };
+            format!(
+                "{}\t{}\t{}\t{}\t{set_with}",
+                shown.key, shown.value, shown.from, shown.plain
+            )
+        })
+        .collect()
 }
 
 /// The limits this kind of pool has, under `held`.

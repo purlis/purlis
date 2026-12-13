@@ -2740,6 +2740,8 @@ impl Hooks {
             // A slot a chat's server dialled in (#3316), parked at the chat's door. Taken out of
             // the lock before it runs, as an answer is.
             serve: parked_by(&parking),
+            // The session host keeps build slots; the window keeps none (#9561).
+            build_slot: purlis_core::buildslots::unpooled(),
             // A brokered `secret exec` (#1407), held on its connection while the command runs.
             // Taken out of the lock before it runs, as an answer is. A host its sandbox refused
             // is the asking chat's block, told on the same road as one its hook found.

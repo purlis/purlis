@@ -196,12 +196,7 @@ pub fn clean_line(class: Class, rng: &mut Rng) -> String {
         Class::Mention => mention(&payload, rng),
         Class::Heredoc => heredoc(&payload, rng),
         Class::Nested => {
-            // A holder inside a substitution is a class of its own, drawn apart (O5).
-            let outers: Vec<Class> = HOLDERS
-                .into_iter()
-                .filter(|outer| *outer != Class::Substitution)
-                .collect();
-            let outer = *rng.pick(&outers);
+            let outer = *rng.pick(&HOLDERS);
             let inner = *rng.pick(&HOLDERS);
             let held = hold(inner, &payload, rng);
             hold(outer, &held, rng)
@@ -250,10 +245,18 @@ fn hold(class: Class, command: &str, rng: &mut Rng) -> String {
             2 => format!("{c} </dev/null"),
             _ => format!("{c} >/dev/null 2>&1"),
         },
+        // A backtick inside backticks closes the outer one, so a command that holds one takes
+        // the `$( )` form there. A `case` in an unquoted `$( )` is refused before the arms
+        // read it (where such a substitution ends is not certain), so one takes the quoted
+        // form in place of the assignment. Still four draws, so no other line moves.
         Class::Substitution => match rng.below(4) {
             0 => format!("echo \"$({c})\""),
-            1 => format!("oracle=$({c}); echo \"$oracle\""),
-            2 => format!("echo `{c}`"),
+            1 if !c.split_whitespace().any(|w| w == "case") => {
+                format!("oracle=$({c}); echo \"$oracle\"")
+            }
+            1 => format!("echo \"$({c})\""),
+            2 if !c.contains('`') => format!("echo `{c}`"),
+            2 => format!("echo \"$({c})\""),
             _ => format!("cat <({c})"),
         },
         Class::Function => match rng.below(3) {

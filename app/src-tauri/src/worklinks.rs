@@ -164,7 +164,7 @@ fn key_text(item: TrackerKey) -> String {
     item.as_str().to_owned()
 }
 
-fn link(
+pub(crate) fn link(
     root: &Path,
     chats: &Chats,
     session: u32,

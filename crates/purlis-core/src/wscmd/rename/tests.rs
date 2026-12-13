@@ -683,6 +683,8 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
         ("workspace-settings", "alpha", "beta"),
         ("changes", "alpha", "beta"),
         ("repo-instructions", "alpha", "beta"),
+        // The Work view (W6, #737).
+        ("work", "alpha", "beta"),
         (
             "todo",
             "alpha/20260302-091400-review",
@@ -739,6 +741,9 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
     theirs.from = Some("acme".into());
     assert!(!moved.view(&mut theirs));
     // A title that says the old name says the new one; one the operator chose stays.
+    let mut work = view("other", "work", "alpha", "Work · alpha");
+    moved.view(&mut work);
+    assert_eq!(work.title, "Work · beta");
     let mut changes = view("other", "changes", "alpha", "Changes · alpha");
     moved.view(&mut changes);
     assert_eq!(changes.title, "Changes · beta");

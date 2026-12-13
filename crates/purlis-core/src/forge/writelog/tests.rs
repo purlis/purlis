@@ -295,3 +295,175 @@ fn a_read_document_with_a_comment_is_no_write() {
         assert!(!writes(&call), "{document}");
     }
 }
+
+/// A refused write chat `chat` sends through its route, to `audit`.
+fn refused_write(audit: &AuditLog, chat: &ChatId) {
+    audit.record(
+        chat,
+        &RequestHead::new("POST", "api.github.com", 443, "/repos/acme/other/issues"),
+        None,
+        Verdict::Refused(Refusal::OtherRepo),
+    );
+}
+
+#[test]
+fn a_chats_refused_route_writes_past_the_cap_are_counted_in_one_line_as_the_chat_ends() {
+    let store = tempfile::tempdir().unwrap();
+    let audit = AuditLog::default();
+    let chat = ChatId::new("chat-9");
+    let other = ChatId::new("chat-10");
+    listed_under(store.path(), || {
+        for _ in 0..AuditLog::REFUSED_LISTED + 50 {
+            refused_write(&audit, &chat);
+        }
+        // Another chat's refusals are its own count.
+        refused_write(&audit, &other);
+    });
+    let listed = entries(store.path());
+    assert_eq!(listed.len(), AuditLog::REFUSED_LISTED + 1, "{listed:?}");
+    assert!(
+        listed
+            .iter()
+            .all(|w| w.outcome == Outcome::Refused && w.why.as_deref() == Some("OtherRepo")),
+        "{listed:?}"
+    );
+    listed_under(store.path(), || {
+        audit.chat_ended(&chat);
+        audit.chat_ended(&other);
+    });
+    let listed = entries(store.path());
+    assert_eq!(listed.len(), AuditLog::REFUSED_LISTED + 2, "{listed:?}");
+    let summary = listed.last().unwrap();
+    assert_eq!(summary.by, "route");
+    assert_eq!(summary.chat.as_deref(), Some("chat-9"));
+    assert_eq!(summary.outcome, Outcome::Refused);
+    assert_eq!(summary.why.as_deref(), Some("50 more refused"));
+    assert_eq!(summary.host, "api.github.com");
+}
+
+#[test]
+fn the_count_of_unlisted_refusals_is_written_once_a_window_while_the_chat_runs() {
+    let store = tempfile::tempdir().unwrap();
+    let audit = AuditLog::default().summarising_every(std::time::Duration::ZERO);
+    let chat = ChatId::new("chat-9");
+    listed_under(store.path(), || {
+        for _ in 0..AuditLog::REFUSED_LISTED + 2 {
+            refused_write(&audit, &chat);
+        }
+    });
+    let whys: Vec<Option<String>> = entries(store.path())
+        .into_iter()
+        .skip(AuditLog::REFUSED_LISTED)
+        .map(|w| w.why)
+        .collect();
+    assert_eq!(
+        whys,
+        [Some("1 more refused".into()), Some("1 more refused".into())]
+    );
+    // Nothing is left to count as the chat ends.
+    listed_under(store.path(), || audit.chat_ended(&chat));
+    assert_eq!(entries(store.path()).len(), AuditLog::REFUSED_LISTED + 2);
+}
+
+#[test]
+fn no_more_refused_line_is_written_within_the_window() {
+    let store = tempfile::tempdir().unwrap();
+    let audit = AuditLog::default();
+    let chat = ChatId::new("chat-9");
+    listed_under(store.path(), || {
+        for _ in 0..AuditLog::REFUSED_LISTED * 3 {
+            refused_write(&audit, &chat);
+        }
+    });
+    assert_eq!(entries(store.path()).len(), AuditLog::REFUSED_LISTED);
+}
+
+#[test]
+fn a_chats_writes_the_route_let_through_are_never_capped() {
+    let store = tempfile::tempdir().unwrap();
+    let audit = AuditLog::default();
+    let chat = ChatId::new("chat-9");
+    listed_under(store.path(), || {
+        for _ in 0..AuditLog::REFUSED_LISTED + 5 {
+            refused_write(&audit, &chat);
+        }
+        for _ in 0..AuditLog::REFUSED_LISTED + 5 {
+            audit.record(
+                &chat,
+                &RequestHead::new("POST", "api.github.com", 443, "/repos/acme/widget/issues"),
+                None,
+                Verdict::Allowed,
+            );
+        }
+    });
+    let allowed = entries(store.path())
+        .into_iter()
+        .filter(|w| w.outcome == Outcome::Allowed)
+        .count();
+    assert_eq!(allowed, AuditLog::REFUSED_LISTED + 5);
+}
+
+#[test]
+fn the_count_waits_out_an_hour_then_the_next_refusal_writes_it() {
+    let store = tempfile::tempdir().unwrap();
+    let clock = Arc::new(crate::forge::budget::VirtualClock::new(0, 0));
+    let audit = AuditLog::default().timed_by(clock.clone());
+    let chat = ChatId::new("chat-9");
+    let count = || entries(store.path()).len();
+    listed_under(store.path(), || {
+        for _ in 0..AuditLog::REFUSED_LISTED + 2 {
+            refused_write(&audit, &chat);
+        }
+    });
+    // A minute short of the hour: still counted, not written.
+    clock.advance(59 * 60 * 1000);
+    listed_under(store.path(), || refused_write(&audit, &chat));
+    assert_eq!(count(), AuditLog::REFUSED_LISTED);
+    // The hour is up: the next refusal writes the count, itself included.
+    clock.advance(60 * 1000);
+    listed_under(store.path(), || refused_write(&audit, &chat));
+    assert_eq!(count(), AuditLog::REFUSED_LISTED + 1);
+    assert_eq!(
+        entries(store.path()).last().unwrap().why.as_deref(),
+        Some("4 more refused")
+    );
+    // A new hour starts with it.
+    clock.advance(30 * 60 * 1000);
+    listed_under(store.path(), || refused_write(&audit, &chat));
+    assert_eq!(count(), AuditLog::REFUSED_LISTED + 1);
+    listed_under(store.path(), || audit.chat_ended(&chat));
+    assert_eq!(
+        entries(store.path()).last().unwrap().why.as_deref(),
+        Some("1 more refused")
+    );
+}
+
+#[test]
+fn a_refusal_that_arrives_after_its_chat_ended_is_not_counted_again() {
+    let store = tempfile::tempdir().unwrap();
+    let audit = AuditLog::default();
+    let chat = ChatId::new("chat-9");
+    listed_under(store.path(), || {
+        for _ in 0..AuditLog::REFUSED_LISTED + 3 {
+            refused_write(&audit, &chat);
+        }
+        audit.chat_ended(&chat);
+        // A request in flight as the chat ended is refused after its end.
+        refused_write(&audit, &chat);
+        audit.chat_ended(&chat);
+    });
+    let listed = entries(store.path());
+    assert_eq!(listed.len(), AuditLog::REFUSED_LISTED + 1, "{listed:?}");
+    assert_eq!(
+        listed.last().unwrap().why.as_deref(),
+        Some("3 more refused")
+    );
+    // Started again, it is listed afresh.
+    listed_under(store.path(), || {
+        audit.chat_started(&chat);
+        refused_write(&audit, &chat);
+    });
+    let listed = entries(store.path());
+    assert_eq!(listed.len(), AuditLog::REFUSED_LISTED + 2, "{listed:?}");
+    assert_eq!(listed.last().unwrap().why.as_deref(), Some("OtherRepo"));
+}

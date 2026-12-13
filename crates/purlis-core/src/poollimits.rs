@@ -944,6 +944,23 @@ impl Chosen {
         self.team_highest[id as usize].map(u64::from)
     }
 
+    /// **Where the value of limit `id` in force comes from**, in words (design §2 of code to
+    /// runners, #9343): `refused` are the values of the pool's file its limits can't be.
+    #[must_use]
+    pub fn from_said(&self, id: LimitId, refused: &[RefusedValue]) -> &'static str {
+        if refused.iter().any(|one| one.limit == id) {
+            "could not be read, so the default"
+        } else if self.over_highest_said(id).is_some() {
+            "set by you, held to what this pool allows"
+        } else if self.get(id).is_some() {
+            "set by you"
+        } else if self.default_by_team(id) {
+            "the team's default"
+        } else {
+            "the default"
+        }
+    }
+
     /// The value that holds: what the person set, or the default, and never above the highest the
     /// team allows, so a value kept from before the team lowered it holds to it too.
     #[must_use]
@@ -1195,6 +1212,38 @@ mod tests {
         assert_eq!(cpus.unit.said(1000), "1 CPU");
         assert_eq!(cpus.unit.said(1500), "1.5 CPUs");
         assert_eq!(cpus.unit.said(2000), "2 CPUs");
+    }
+
+    /// #9343 (R-021, R-023): each value in force says where it comes from: purlis's default, the
+    /// team's, the person, the team holding the person's to what it allows, or a value in the
+    /// file its limit can't be.
+    #[test]
+    fn a_limit_in_force_says_where_it_comes_from() {
+        let id = LimitId::CodeSize;
+        let ours = Chosen::default();
+        assert_eq!(ours.from_said(id, &[]), "the default");
+        assert_eq!(ours.with(id, Some(2048)).from_said(id, &[]), "set by you");
+        let team = serde_json::json!({"codeSize": {"default": 512, "highest": 1000}});
+        let by_team = Chosen::default().under_team(Some(&team));
+        assert_eq!(by_team.from_said(id, &[]), "the team's default");
+        assert_eq!(
+            by_team.with(id, Some(2048)).from_said(id, &[]),
+            "set by you, held to what this pool allows"
+        );
+        let refused = [RefusedValue {
+            limit: id,
+            held: serde_json::json!("lots"),
+            why: "Largest code sent to a runner is a whole number".to_owned(),
+        }];
+        assert_eq!(
+            ours.from_said(id, &refused),
+            "could not be read, so the default"
+        );
+        assert_eq!(
+            ours.from_said(LimitId::CodeSendTime, &refused),
+            "the default",
+            "a refused value is said on its own limit alone"
+        );
     }
 
     /// The defaults hold what was measured, so an ordinary profile starts with no change.

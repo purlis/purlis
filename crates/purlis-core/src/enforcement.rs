@@ -79,6 +79,12 @@ pub const LINEAGE_KEY: &str = "lineage";
 /// (`stories.yml`) a chat may start on a branch it owns there.
 pub const DISPATCH_TABLE: &str = "workflow_dispatch";
 
+/// **The table of the committed settings file that names a GitLab instance's CI storage host**
+/// (G9b-I, the person's ruling of 2026-12-10 on #7795): each key a GitLab instance, `host` or
+/// `host:port`, each value the one host its job logs and artifacts are redirected to. The forge
+/// route follows a read's redirect there as it follows gitlab.com's to its bucket.
+pub const CI_STORAGE_TABLE: &str = "gitlab_ci_storage";
+
 /// The variable a chat's hooks read what their chat started with from ([`Resolved::spelled`]).
 /// Set by the app at the launch, after anything a profile set, and never inherited.
 pub const ENV: &str = "PURLIS_POLICY";
@@ -562,6 +568,86 @@ pub struct Settings {
     /// on a branch it owns. An allowance: a file that does not read, or holds a value purlis
     /// cannot read anywhere in `[policy]`, lists none.
     pub dispatchable: Vec<String>,
+    /// **The CI storage host the project's committed `[gitlab_ci_storage]` names for each GitLab
+    /// instance** ([`CI_STORAGE_TABLE`], G9b-I), each spelled `instance=storage`
+    /// ([`ci_storage_in`]): where the forge route follows a job log's or an artifact's redirect.
+    /// An allowance: a file that does not read, or holds a value purlis cannot read anywhere in
+    /// `[policy]`, names none.
+    pub ci_storage: Vec<String>,
+}
+
+/// Whether `name` is a host name as the table takes one: lower-case letters, digits and `-` in
+/// labels joined by `.`, two labels or more, no label empty or starting or ending with `-`, and
+/// not all digits (an address is no name).
+fn host_name_ok(name: &str) -> bool {
+    let labels: Vec<&str> = name.split('.').collect();
+    labels.len() >= 2
+        && name.len() <= 253
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && !name.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+}
+
+/// **The CI storage hosts `top`, a parsed settings file, names under `[gitlab_ci_storage]`**
+/// (G9b-I), each spelled `instance=storage`, sorted and once each: `instance` the GitLab's host,
+/// with `:port` where it is not 443, and `storage` a host name, both lower case. One storage host
+/// per instance: a key that is not a host (or `host:port`), a value that is not one host name
+/// (a list, a URL, a host with a port), and two keys that name one instance add nothing.
+pub(crate) fn ci_storage_in(top: &toml::Table) -> Vec<String> {
+    let Some(table) = top.get(CI_STORAGE_TABLE).and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    let mut named: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for (instance, storage) in table {
+        let instance = instance.to_ascii_lowercase();
+        // A port is spelled as a number is, with no sign or leading zero; 443 is said by none.
+        let instance = match instance.split_once(':') {
+            Some((host, port)) => match port.parse::<u16>() {
+                Ok(443) if port == "443" => host.to_owned(),
+                Ok(n) if n > 0 && n.to_string() == port => format!("{host}:{n}"),
+                _ => continue,
+            },
+            None => instance,
+        };
+        let host = instance.split(':').next().unwrap_or_default();
+        let Some(storage) = storage.as_str().map(str::to_ascii_lowercase) else {
+            continue;
+        };
+        if !host_name_ok(host) || !host_name_ok(&storage) {
+            continue;
+        }
+        // Two keys for one instance (`host` and `host:443`) name none: one host per instance.
+        named
+            .entry(instance)
+            .and_modify(|said| *said = None)
+            .or_insert(Some(storage));
+    }
+    named
+        .into_iter()
+        .filter_map(|(instance, storage)| Some(format!("{instance}={}", storage?)))
+        .collect()
+}
+
+/// **The CI storage host `named` gives the GitLab instance on `host:port`** (G9b-I), from entries
+/// spelled `instance=storage` ([`Settings::ci_storage`]); `None` where none is named.
+pub fn ci_storage_for(named: &[String], host: &str, port: u16) -> Option<String> {
+    let instance = if port == 443 {
+        host.to_ascii_lowercase()
+    } else {
+        format!("{}:{port}", host.to_ascii_lowercase())
+    };
+    named
+        .iter()
+        .filter_map(|entry| entry.split_once('='))
+        .find(|(said, _)| *said == instance)
+        .map(|(_, storage)| storage.to_owned())
 }
 
 /// **The workflows `top`, a parsed settings file, lists under `[workflow_dispatch]`** (#8381),
@@ -638,6 +724,7 @@ impl Settings {
             said.overrides.clear();
             said.lineage_denied = true;
             said.dispatchable.clear();
+            said.ci_storage.clear();
         }
         // A `log` a family does not take is that family enforced, and said (the review of
         // #7105): read, so never the whole policy strict.
@@ -663,11 +750,13 @@ impl Settings {
         let sandbox = SandboxLevel::of_sandbox_mode(&top);
         let protected = crate::askrisk::protected_in(&top);
         let dispatchable = dispatchable_in(&top);
+        let ci_storage = ci_storage_in(&top);
         let Some(table) = top.get(TABLE).cloned() else {
             return Self {
                 sandbox,
                 protected,
                 dispatchable,
+                ci_storage,
                 ..Self::default()
             };
         };
@@ -675,6 +764,7 @@ impl Settings {
             sandbox,
             protected,
             dispatchable,
+            ci_storage,
             ..Self::default()
         };
         let Some(table) = table.as_table() else {
@@ -685,6 +775,7 @@ impl Settings {
             ));
             said.lineage_denied = true;
             said.dispatchable.clear();
+            said.ci_storage.clear();
             return said;
         };
         for (key, value) in table {
@@ -798,6 +889,7 @@ impl Settings {
                 lineage_denied: true,
                 protected: Vec::new(),
                 dispatchable: Vec::new(),
+                ci_storage: Vec::new(),
             },
         };
         let local = Self::from_text(layer_text(root, Which::Local).text());
@@ -808,7 +900,8 @@ impl Settings {
         project.lineage_denied |= local.lineage_denied;
         project.protected.sort();
         project.protected.dedup();
-        // The dispatchable workflows are the committed file's alone too: the local file adds none.
+        // The dispatchable workflows and the CI storage hosts are the committed file's alone too:
+        // the local file adds none.
         for family in Family::ALL {
             // Only what the local file says: a family it is silent on is the project's.
             let mine = local
@@ -964,8 +1057,19 @@ pub fn digest_of(root: &Path) -> String {
 /// The digest of `resolved`, as [`digest_of`] names it.
 fn digest(resolved: &Resolved) -> String {
     use sha2::Digest;
+    crate::extension::hex(&sha2::Sha256::digest(digest_text(resolved).as_bytes()))
+}
+
+/// What [`digest`] digests, for a test to read.
+#[cfg(test)]
+pub(crate) fn digest_text_for_test(resolved: &Resolved) -> String {
+    digest_text(resolved)
+}
+
+/// The text [`digest`] digests.
+fn digest_text(resolved: &Resolved) -> String {
     // The denies are part of what is accepted, so of what is digested (the review of #7113).
-    let text = format!(
+    let mut text = format!(
         "{}\n{}\nmerges={}\nlineage={}\nprotected={}\ndispatchable={}",
         resolved.spelled(),
         resolved.denies.spelled(),
@@ -974,7 +1078,11 @@ fn digest(resolved: &Resolved) -> String {
         resolved.protected_spelled(),
         resolved.dispatchable_spelled()
     );
-    crate::extension::hex(&sha2::Sha256::digest(text.as_bytes()))
+    // Only where one is named, so a policy that names none keeps the digest it had before G9b-I.
+    if !resolved.ci_storage.is_empty() {
+        text.push_str(&format!("\nci_storage={}", resolved.ci_storage_spelled()));
+    }
+    text
 }
 
 /// The key an acceptance keeps the denies it accepted under: no family's key.
@@ -993,6 +1101,11 @@ const PROTECTED_KEPT: &str = "risk.protected_branches";
 /// ([`Resolved::dispatchable_workflows`]), one `owner/name:file` per line. An acceptance from
 /// before it existed has none, so a listed workflow waits for the press.
 const DISPATCHABLE_KEPT: &str = "workflow_dispatch";
+
+/// The key an acceptance keeps the CI storage hosts it accepted under
+/// ([`Resolved::gitlab_ci_storage`]), one `instance=storage` per line. An acceptance from before it
+/// existed has none, so a named host waits for the press.
+const CI_STORAGE_KEPT: &str = "gitlab_ci_storage";
 
 /// The key an acceptance keeps the merge opt-in under ([`Resolved::merges_opted_in`]), kept only
 /// where it was accepted: an acceptance from before it existed has none, which reads as not opted in.
@@ -1028,6 +1141,10 @@ pub struct Resolved {
     /// accepted them: an allowance, so never more than either lists ([`Self::stricter`]), and one
     /// the project adds waits for the press ([`Self::dispatch_added`]). One it drops goes at once.
     dispatchable: BTreeSet<String>,
+    /// **The CI storage host named for each GitLab instance** ([`Settings::ci_storage`], G9b-I),
+    /// as this person accepted it: an allowance, as [`Self::dispatchable`] is: never more than
+    /// either names, and one the project names waits for the press ([`Self::ci_storage_added`]).
+    ci_storage: BTreeSet<String>,
     /// **The families enforced only because this machine's acceptance is Broken or Waiting**
     /// (ADR 0130 §7): enforced here, where the project's committed file under this machine's
     /// locks would not enforce them. What a refusal names as its cause ([`Self::unaccepted`]).
@@ -1056,6 +1173,7 @@ impl PartialEq for Resolved {
             && self.lineage == other.lineage
             && self.protected == other.protected
             && self.dispatchable == other.dispatchable
+            && self.ci_storage == other.ci_storage
     }
 }
 
@@ -1108,6 +1226,7 @@ impl Resolved {
             lineage: true,
             protected: BTreeSet::new(),
             dispatchable: BTreeSet::new(),
+            ci_storage: BTreeSet::new(),
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
             pressed: false,
@@ -1137,6 +1256,7 @@ impl Resolved {
         resolved.lineage = !settings.lineage_denied && !locks.forbids_lineage();
         resolved.protected = settings.protected.iter().cloned().collect();
         resolved.dispatchable = settings.dispatchable.iter().cloned().collect();
+        resolved.ci_storage = settings.ci_storage.iter().cloned().collect();
         resolved
     }
 
@@ -1197,6 +1317,12 @@ impl Resolved {
         stricter.dispatchable = self
             .dispatchable
             .intersection(&other.dispatchable)
+            .cloned()
+            .collect();
+        // A CI storage host only where both name it.
+        stricter.ci_storage = self
+            .ci_storage
+            .intersection(&other.ci_storage)
             .cloned()
             .collect();
         // **A cause is said only where acceptance is the reason for this chat** (ADR 0130 §7): a
@@ -1313,6 +1439,29 @@ impl Resolved {
             || self.lineage_looser_than(accepted)
             || !self.protection_lifted(accepted).is_empty()
             || !self.dispatch_added(accepted).is_empty()
+            || !self.ci_storage_added(accepted).is_empty()
+    }
+
+    /// **The CI storage hosts**, each `instance=storage`: what the committed file names and this
+    /// person accepted, never more than either (G9b-I).
+    pub fn gitlab_ci_storage(&self) -> Vec<String> {
+        self.ci_storage.iter().cloned().collect()
+    }
+
+    /// The CI storage hosts `self` names and `accepted` does not: what a press would add.
+    pub fn ci_storage_added(&self, accepted: &Self) -> Vec<String> {
+        self.ci_storage
+            .difference(&accepted.ci_storage)
+            .cloned()
+            .collect()
+    }
+
+    fn ci_storage_spelled(&self) -> String {
+        self.ci_storage
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// **The workflows a chat may dispatch**, each `owner/name:file`: what the committed file
@@ -1469,6 +1618,9 @@ impl Resolved {
         if !self.dispatchable.is_empty() {
             kept.insert(DISPATCHABLE_KEPT.to_owned(), self.dispatchable_spelled());
         }
+        if !self.ci_storage.is_empty() {
+            kept.insert(CI_STORAGE_KEPT.to_owned(), self.ci_storage_spelled());
+        }
         kept
     }
 
@@ -1483,6 +1635,7 @@ impl Resolved {
                         LINEAGE_KEPT,
                         PROTECTED_KEPT,
                         DISPATCHABLE_KEPT,
+                        CI_STORAGE_KEPT,
                     ]
                     .contains(&key.as_str())
                 })
@@ -1509,6 +1662,16 @@ impl Resolved {
             .unwrap_or_default();
         resolved.dispatchable = kept
             .get(DISPATCHABLE_KEPT)
+            .map(|spelled| {
+                spelled
+                    .lines()
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        resolved.ci_storage = kept
+            .get(CI_STORAGE_KEPT)
             .map(|spelled| {
                 spelled
                     .lines()
@@ -1820,6 +1983,9 @@ pub struct Standing {
     /// Each workflow the project's committed file now lists as dispatchable that this person has
     /// not accepted (`owner/name:file`, #8381): still refused until the press, which would add it.
     pub dispatch_added: Vec<String>,
+    /// Each CI storage host the project's committed file now names that this person has not
+    /// accepted (`instance=storage`, G9b-I): not followed until the press, which would add it.
+    pub ci_storage_added: Vec<String>,
     /// What the project's `[policy]` holds that purlis could not read, each enforced.
     pub refused: Vec<String>,
     /// Whether an acceptance is kept here whose seal does not hold: it counts as none.
@@ -1892,6 +2058,7 @@ impl Standing {
             || self.lineage_waiting
             || !self.protection_lifted.is_empty()
             || !self.dispatch_added.is_empty()
+            || !self.ci_storage_added.is_empty()
     }
 }
 
@@ -1927,6 +2094,7 @@ pub fn standing(root: &Path) -> Standing {
         lineage_waiting: now.lineage_looser_than(&accepted),
         protection_lifted: now.protection_lifted(&accepted),
         dispatch_added: now.dispatch_added(&accepted),
+        ci_storage_added: now.ci_storage_added(&accepted),
         refused: settings.refused.clone(),
         // Of the same read of the record: `policy_unsealed` is whether it is Broken.
         unsealed: broken,
@@ -2218,6 +2386,22 @@ pub fn dispatchable_workflows_in_force(root: &Path) -> Vec<String> {
         resolved_in_the_app(root).dispatchable_workflows()
     } else {
         Settings::read(root).dispatchable
+    }
+}
+
+/// **The CI storage hosts the project at `root` names for its GitLab instances**
+/// (`[gitlab_ci_storage]`, [`CI_STORAGE_TABLE`], G9b-I), each `instance=storage`, read as
+/// `[policy]` is:
+///
+/// - **In the app**: the committed file's at `HEAD`, never the working tree's, **and never more
+///   than this person accepted**: a host a commit names waits for the press ([`press`]); one it
+///   drops is no longer followed at once. A file that does not read names none.
+/// - **Anywhere else**: the committed file's at `HEAD`. Only the app's route asks.
+pub fn gitlab_ci_storage_in_force(root: &Path) -> Vec<String> {
+    if in_the_app() {
+        resolved_in_the_app(root).gitlab_ci_storage()
+    } else {
+        Settings::read(root).ci_storage
     }
 }
 

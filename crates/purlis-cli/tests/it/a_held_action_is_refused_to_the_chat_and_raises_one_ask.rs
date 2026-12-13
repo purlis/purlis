@@ -86,6 +86,7 @@ impl Chat {
         let tool = Mutex::new(tool);
         let reading = listener.hear(Hearing {
             serve: purlis_core::hookwire::serve::refusing(),
+            build_slot: purlis_core::buildslots::unpooled(),
             secret_exec: Box::new(|_, _, writer| {
                 purlis_core::secrets::brokered::not_answered(writer)
             }),
@@ -137,6 +138,7 @@ impl Chat {
                             failed: Vec::new(),
                         },
                         ruleset: mergehold::Ruleset::Protects,
+                        gaps: String::new(),
                         approved_by: None,
                         squash: false,
                         read_at: 1_000,

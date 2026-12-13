@@ -50,12 +50,16 @@ function theCore(refuseSave?: string) {
             label: "Sign-in",
             help: "Profiles going to the runner.",
             applies: "Applies from the next attempt.",
+            code_file: null,
+            settings: [],
             limits: [withValue(row({ key: "first" })), withValue(row({ key: "second" }))],
           },
           {
             label: "Runner",
             help: "What the runner is made with.",
             applies: null,
+            code_file: null,
+            settings: [],
             limits: [
               withValue(
                 row({ key: "shaping", applies: "Applies when this runner is next replaced." }),
@@ -146,6 +150,8 @@ describe("a pool's limits page", () => {
               label: "Sign-in",
               help: "Help.",
               applies: null,
+              code_file: null,
+              settings: [],
               limits: [
                 row({
                   key: "first",
@@ -184,6 +190,8 @@ describe("a pool's limits page", () => {
               label: "Sign-in",
               help: "Help.",
               applies: null,
+              code_file: null,
+              settings: [],
               limits: [row({ key: "first", refused })],
             },
           ],
