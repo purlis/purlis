@@ -402,7 +402,16 @@ pub struct Relaying {
     carrying: carrying::Carrying,
     /// Whether a message waits to be carried once a window hears this host again.
     carry_waits: std::sync::atomic::AtomicBool,
+    /// The host's build slots, shared by every project it holds, and this channel's number
+    /// among them (#9561); none, and every `build_slot` line is told nothing pools here.
+    #[cfg(unix)]
+    build_slots: Mutex<Option<(crate::buildslots::Slots, u64)>>,
 }
+
+/// The number the next channel to take build slots is known by among them: chat numbers are
+/// a project's own, so the pool tells chats apart by channel and number (#9561).
+#[cfg(unix)]
+static NEXT_HOUSE: AtomicU64 = AtomicU64::new(1);
 
 /// What [`Keeping::heard_from`] is told: chat `chat` was heard from, with line `heard`.
 pub type HeardFrom = Box<dyn Fn(u32, &Heard) + Send + Sync + 'static>;
@@ -463,7 +472,43 @@ impl Relaying {
             windows: Mutex::default(),
             carrying: carrying::Carrying::default(),
             carry_waits: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            build_slots: Mutex::default(),
         })
+    }
+
+    /// **Its chats take build slots in `slots`** (#9561), the host's one pool, which every
+    /// project's channel in it shares.
+    #[cfg(unix)]
+    pub fn slotting_builds_in(&self, slots: crate::buildslots::Slots) {
+        let house = NEXT_HOUSE.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.build_slots) = Some((slots, house));
+    }
+
+    /// What hears a `build_slot` line here: its connection taken as the chat's lease in the
+    /// host's pool, the chat named by the line's admission, which checked its token.
+    #[cfg(unix)]
+    fn slotting(self: &Arc<Self>) -> crate::buildslots::Leasing {
+        let relaying = Arc::clone(self);
+        Box::new(move |ask, lease| {
+            let pooled = lock(&relaying.build_slots).clone();
+            match pooled {
+                Some((slots, house)) => slots.take(
+                    crate::buildslots::Owner {
+                        house,
+                        chat: ask.chat,
+                    },
+                    crate::buildslots::Label::of(&ask.build_slot),
+                    lease,
+                ),
+                None => (crate::buildslots::unpooled())(ask, lease),
+            }
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn slotting(self: &Arc<Self>) -> crate::buildslots::Leasing {
+        crate::buildslots::unpooled()
     }
 
     /// **Hands each slot a chat's server dials in on to the window at `path`** (#3316,
@@ -781,6 +826,11 @@ impl Relaying {
     pub fn chat_went(&self, chat: u32) {
         self.port_paced.chat_went(chat);
         self.asks_paced.chat_went(chat);
+        // Its build slots end with it, whoever still holds their connections (#9561).
+        #[cfg(unix)]
+        if let Some((slots, house)) = lock(&self.build_slots).clone() {
+            slots.chat_went(crate::buildslots::Owner { house, chat });
+        }
     }
 
     /// Whether chat `chat` is still there: its token is held.
@@ -1064,6 +1114,7 @@ impl Relaying {
                 Box::new(move |ask, reader, writer| relaying.secret_exec(ask, reader, writer))
             },
             serve: self.serving(),
+            build_slot: self.slotting(),
         }
     }
 }
@@ -1900,6 +1951,7 @@ pub(crate) fn to_a_window_answering(tokens: Arc<ChatTokens>, answer: super::Answ
         touching: Box::new(|_| {}),
         secret_exec: Box::new(|_, _, writer| brokered::not_answered(writer)),
         serve: super::serve::refusing(),
+        build_slot: crate::buildslots::unpooled(),
         reason: Box::new(|_| {}),
     }));
     heeding.linked(1);

@@ -2997,6 +2997,10 @@ enum Line {
     /// After every other kind: it requires `serve`, which none of them carries. The connection
     /// is parked as a slot of the chat's door from the app's acceptance on ([`serve`], #3316).
     Serve(serve::ServeAsk),
+    /// After every other kind: it requires `build_slot`, which none of them carries. The
+    /// connection is the chat's lease on a build slot from the app's acceptance on
+    /// ([`crate::buildslots`], #9561).
+    BuildSlot(crate::buildslots::Ask),
     /// After every other kind: it requires `harness_reason`, which none of them carries.
     Reason(HarnessReason),
     /// After every other kind: it requires `whoami`, which none of them carries. Answered from
@@ -3062,6 +3066,7 @@ impl Line {
             Self::SecretExec(ask) => ask.chat,
             Self::Frames(hello) => hello.chat,
             Self::Serve(ask) => ask.chat,
+            Self::BuildSlot(ask) => ask.chat,
             Self::Reason(said) => said.chat,
             // It names no chat: it asks which one.
             #[cfg(unix)]
@@ -3748,6 +3753,9 @@ pub struct Hearing {
     pub secret_exec: SecretExecuting,
     /// Every `serve`: its connection parked as a slot of the chat's door, or refused (#3316).
     pub serve: Serves,
+    /// Every `build_slot`: its connection held as the chat's lease on a build slot, or refused
+    /// (#9561).
+    pub build_slot: crate::buildslots::Leasing,
     /// Every [`HarnessReason`].
     pub reason: ReasonHeard,
 }
@@ -4442,6 +4450,7 @@ impl Listener {
                 crate::secrets::brokered::not_answered(writer);
             }),
             serve: serve::refusing(),
+            build_slot: crate::buildslots::unpooled(),
             reason: Box::new(|_| {}),
         };
         hearing.serve = serve;
@@ -4533,6 +4542,7 @@ impl Listener {
                 crate::secrets::brokered::not_answered(writer);
             }),
             serve: serve::refusing(),
+            build_slot: crate::buildslots::unpooled(),
             reason: Box::new(|_| {}),
         })
     }
@@ -5167,6 +5177,30 @@ fn serve(
                 (hearing.serve)(ask, slot);
                 return;
             }
+            Line::BuildSlot(ask) => {
+                // Held for as long as the build waits and runs (#9561): the turn is let go
+                // first, and the connection is handed on whole as the lease. A sender that wrote
+                // past its line is not the shim, which waits for its answers, and is refused.
+                turn.finish();
+                drop(writer);
+                let width = crate::buildslots::Shape::of_this_machine().width;
+                if !reader.buffer().is_empty() {
+                    crate::buildslots::refuse(
+                        reader.into_inner().socket,
+                        crate::buildslots::NOT_ONE_LINE,
+                        width,
+                    );
+                    return;
+                }
+                let lease = reader.into_inner().socket;
+                if ask.build_slot.len() > crate::buildslots::A_LINE_IS_AT_MOST {
+                    crate::buildslots::refuse(lease, crate::buildslots::NOT_ONE_LINE, width);
+                    return;
+                }
+                let _ = lease.set_read_timeout(None);
+                (hearing.build_slot)(ask, lease);
+                return;
+            }
             Line::Frames(hello) => {
                 // Held for as long as its asks take, as one ask is: the turn is let go first.
                 turn.finish();
@@ -5425,6 +5459,11 @@ fn refuse_with(line: &Line, why: &str, writer: &mut std::os::unix::net::UnixStre
             why: why.to_owned(),
         }),
         Line::Permission(_) => serde_json::to_vec(&permission::Chosen { chosen: None }),
+        // Refused, it builds at once, a slot wide (#9561).
+        Line::BuildSlot(_) => serde_json::to_vec(&crate::buildslots::Said::Refused {
+            refused: why.to_owned(),
+            width: crate::buildslots::Shape::of_this_machine().width,
+        }),
         Line::SecretExec(_) => serde_json::to_vec(&crate::secrets::brokered::Frame::Refused {
             why: why.to_owned(),
             code: 1,
