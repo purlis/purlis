@@ -64,4 +64,19 @@ describe("a queued request the forge no longer says of", () => {
     await told([]);
     await waitFor(() => expect(notice()).toBeNull());
   });
+
+  // #9548: a chat refused for the request is told to ask the person for Stop waiting, and the core
+  // says the list again as it refuses, so a Notice put away comes back with it.
+  it("put away comes back when the core says it again", async () => {
+    mockIPC((cmd) => (cmd === "queued_merges_unread" ? [] : null), { shouldMockEvents: true });
+    render(<QueuedMergeUnreadNotice plane={PLANE} />);
+    await told([ONE]);
+    await waitFor(() => expect(notice()).not.toBeNull());
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(notice()).toBeNull());
+
+    await told([ONE]);
+    await waitFor(() => expect(notice()).not.toBeNull());
+  });
 });

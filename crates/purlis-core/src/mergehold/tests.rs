@@ -491,13 +491,32 @@ fn a_failed_ruleset_read_is_unknown_never_none() {
 
 /// #9491: a lock read the forge fails on its own side, or for a spent budget, may be answered
 /// later, so the watch is to read it again; one it refuses the sign-in stands until the person
-/// changes something, and is not read again each round.
+/// changes something, and is not read again each round. #9548: so is one the forge gave no answer
+/// to at all (a reset, a timeout); a pin, seen red only with a transport failure read as lasting.
 #[test]
 fn a_lock_read_is_still_to_read_only_where_its_failure_may_pass_by_itself() {
     let refused = |status: u16, headers: serde_json::Value| {
         serde_json::json!({"code": 1, "status": status, "headers": headers,
             "out": "{\"message\": \"no\"}", "err": format!("gh: no (HTTP {status})")})
     };
+    // No answer at all: nothing recorded the rulesets list, as a reset or a timeout leaves it.
+    let mut unanswered = lock_up_to_the_rulesets(serde_json::Value::Null);
+    unanswered.pop();
+    let backend = github_over(recorded(request_12(unanswered)));
+    let read_unanswered = read(
+        std::sync::Arc::from(backend),
+        "o/r",
+        12,
+        THE_FORGE_IS_READ_WITHIN,
+        40,
+    )
+    .expect("the head was read");
+    assert!(
+        matches!(read_unanswered.facts.ruleset, Ruleset::NotYet(_)),
+        "no answer: {:?}",
+        read_unanswered.facts.ruleset
+    );
+    assert!(read_unanswered.facts.ruleset.still_to_read(), "no answer");
     for (reply, again, what) in [
         (refused(502, serde_json::json!([])), true, "a bad gateway"),
         (
@@ -1005,4 +1024,69 @@ fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
         Ok(Refreshed::Moved)
     );
     assert_eq!(holds.every()[0].key.head.as_str(), PUSHED);
+}
+
+/// #9548, 3: the lock's gaps change and the request's head moves, in one read. The ask raised at
+/// the new head in the old one's place still says the lock changed: its first gaps are the first
+/// ask's, the base being the same. Into another base, the lock is another's, and it starts over.
+/// Red where an ask raised again at a moved head took the new read's gaps as its first.
+#[test]
+fn a_lock_that_changed_as_the_head_moved_still_says_so() {
+    const WAS: &str = "0123456789abcdef0123456789abcdef01234567";
+    const NOW: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    let facts = |gaps: &str| Facts {
+        title: "t".to_owned(),
+        author: "a".to_owned(),
+        checks: crate::forge::checks::Checks::unknown("not read"),
+        ruleset: Ruleset::Protects,
+        gaps: gaps.to_owned(),
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    let at = |head: &str, base: &str| MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(head).unwrap(),
+        base: Base::try_from(base).unwrap(),
+    };
+    let changed = |holds: &Holds| holds.every()[0].lock_changed();
+
+    // A re-read, as a press, Merge once or the watch makes.
+    let holds = Holds::default();
+    holds.raise(4, at(WAS, "main"), facts("first gaps"), 40);
+    assert_eq!(
+        holds.refresh(
+            4,
+            &at(WAS, "main"),
+            at(NOW, "main"),
+            facts("one more bypass"),
+            Reread::Presses
+        ),
+        Ok(Refreshed::Moved)
+    );
+    assert!(changed(&holds), "a re-read");
+
+    // A chat's try again at the moved head.
+    let holds = Holds::default();
+    holds.raise(4, at(WAS, "main"), facts("first gaps"), 40);
+    assert_eq!(
+        holds.raise(4, at(NOW, "main"), facts("one more bypass"), 41),
+        Raised::New
+    );
+    assert!(changed(&holds), "a try again");
+
+    // Into another base, its own lock is the first.
+    let holds = Holds::default();
+    holds.raise(4, at(WAS, "main"), facts("first gaps"), 40);
+    holds
+        .refresh(
+            4,
+            &at(WAS, "main"),
+            at(NOW, "nightly"),
+            facts("nightly's gaps"),
+            Reread::Presses,
+        )
+        .expect("moved");
+    assert!(!changed(&holds), "another base");
 }

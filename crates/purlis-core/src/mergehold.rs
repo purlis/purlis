@@ -1386,7 +1386,9 @@ pub struct Waits {
     /// listed, and a second press answers [`NotMerged::Performing`] instead of finding no ask.
     pub performing: Option<Running>,
     /// The gaps ([`Facts::gaps`]) of the first lock read this ask showed, empty until one was:
-    /// what [`Waits::lock_changed`] compares with.
+    /// what [`Waits::lock_changed`] compares with. **An ask raised again at a moved head into the
+    /// same base keeps the first ask's** (#9548): the lock is the base's, so a move never hides
+    /// that it changed.
     pub first_gaps: String,
 }
 
@@ -1468,6 +1470,17 @@ impl Waits {
         !self.facts.gaps.is_empty()
             && !self.first_gaps.is_empty()
             && self.facts.gaps != self.first_gaps
+    }
+
+    /// **The first gaps an ask raised again at `now` in this one's place compares with**
+    /// (#9548): this one's, where it read any and `now` is into the same base; `read`, the new
+    /// read's, otherwise.
+    fn first_gaps_at(&self, now: &MergeKey, read: String) -> String {
+        if now.base == self.key.base && !self.first_gaps.is_empty() {
+            self.first_gaps.clone()
+        } else {
+            read
+        }
     }
 
     /// The ask shows `facts`, unless they were read before what it shows (Q269); where they
@@ -1646,6 +1659,7 @@ impl Holds {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .retain(|ended| *ended != session);
+        let mut first_gaps = facts.gaps.clone();
         if let Some(at) = held
             .iter()
             .position(|one| one.session == session && one.key.same_request(&key))
@@ -1661,6 +1675,7 @@ impl Holds {
                 held[at].replace(facts);
                 return Raised::Already;
             }
+            first_gaps = held[at].first_gaps_at(&key, first_gaps);
             held.remove(at);
         }
         if held.iter().filter(|one| one.session == session).count() >= AT_MOST_PER_CHAT {
@@ -1669,7 +1684,7 @@ impl Holds {
         held.push(Waits {
             session,
             key,
-            first_gaps: facts.gaps.clone(),
+            first_gaps,
             facts,
             act,
             pin,
@@ -1724,6 +1739,7 @@ impl Holds {
         let since = facts.read_at;
         let act = held[at].act;
         let pin = held[at].pin.clone();
+        let first_gaps = held[at].first_gaps_at(&now, facts.gaps.clone());
         if pin.as_ref().is_some_and(|pin| *pin != now.head) {
             held.remove(at);
             return Ok(Refreshed::Retired);
@@ -1740,7 +1756,7 @@ impl Holds {
         held.push(Waits {
             session,
             key: now,
-            first_gaps: facts.gaps.clone(),
+            first_gaps,
             facts,
             act,
             pin,
