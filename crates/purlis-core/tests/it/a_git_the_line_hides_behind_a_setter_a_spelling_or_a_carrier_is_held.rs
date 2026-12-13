@@ -308,6 +308,45 @@ fn a_writer_where_a_variables_name_stands_is_held_as_written_plainly() {
     p.refused_as_written_plainly(&rows);
 }
 
+/// An ANSI-C string a process substitution hands a shell (O8), and the hyphen default behind
+/// zsh's flags, a subscript or `!` (`${(q)f-git}`), whose default the shell runs.
+const AN_ANSI_C_STRING_OR_A_DEFAULT_BEHIND_A_NAME: &[&str] = &[
+    "bash <(echo $'git {sub}')",
+    "source <(echo $'git {sub}')",
+    ". <(printf $'git {sub}')",
+    "sh <(echo $\"git {sub}\")",
+    "echo '${(q)f-git} {sub}' | sh",
+    "find . -maxdepth 0 -exec ${f[0]-git} {sub} \\;",
+];
+
+#[test]
+fn an_ansi_c_string_handed_on_or_a_default_behind_a_name_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in AN_ANSI_C_STRING_OR_A_DEFAULT_BEHIND_A_NAME {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    // A steering value beside the default, held as it is beside git written plainly.
+    let steered = "GIT_EXTERNAL_DIFF='touch x;:' ";
+    for prog in [
+        "${(q)f-git}",
+        "${f[0]-git}",
+        "${!f-git}",
+        "${(q)f-GIT}",
+        "${(q)f:-git}",
+    ] {
+        rows.push((
+            format!("{steered}{prog} diff"),
+            format!("{steered}git diff"),
+        ));
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
