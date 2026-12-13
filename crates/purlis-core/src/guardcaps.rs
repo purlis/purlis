@@ -664,6 +664,19 @@ fn assignment(word: &str) -> (&str, &str) {
 /// `Git` runs git), and with quotes and backslashes taken out as the shell takes them out
 /// (`g''it`). A variable's name is no program: `$PURLIS`, `${GH}`, `PURLIS=…`.
 fn names_a_writer_in(text: &str) -> bool {
+    names_one_of(text, &WRITERS, false)
+}
+
+/// Whether `text` names a program that writes a repository, git or jj, as a program: not a
+/// folder's or a dotfile's name (`.git/hooks/env`). What a carrier must hand on to be refused
+/// (O7): gh's and glab's merges through a shell are the floor's to hold, unattended.
+fn names_a_repo_writer_in(text: &str) -> bool {
+    names_one_of(text, &["git", "jj"], true)
+}
+
+/// [`names_a_writer_in`] for the programs `names`; `as_a_program` leaves out a token after a `.`
+/// or before a `/`.
+fn names_one_of(text: &str, names: &[&str], as_a_program: bool) -> bool {
     let word_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     let chars: Vec<char> = text.chars().filter(|c| !"'\"\\".contains(*c)).collect();
     let mut k = 0;
@@ -690,7 +703,9 @@ fn names_a_writer_in(text: &str) -> bool {
         } else {
             token.as_str()
         };
-        if !a_name && WRITERS.contains(&token) {
+        let a_path_part =
+            as_a_program && ((start > 0 && chars[start - 1] == '.') || chars.get(k) == Some(&'/'));
+        if !a_name && !a_path_part && names.contains(&token) {
             return true;
         }
     }
@@ -786,6 +801,8 @@ struct Steering {
     /// A shell, `source` or `eval` runs a text the walk cannot read: one a pipe, a process
     /// substitution or a substitution hands it, or `find -exec` and the like run a shell (O7).
     carrier: bool,
+    /// A word names git or jj as a program ([`names_a_repo_writer_in`]).
+    repo_writer: bool,
     /// A command is an indirect expansion (`${!n}`, `${(P)n}`), whose variable the walk does
     /// not follow (O7).
     indirect: bool,
@@ -799,6 +816,7 @@ impl Steering {
         self.trap |= more.trap;
         self.writer |= more.writer;
         self.carrier |= more.carrier;
+        self.repo_writer |= more.repo_writer;
         self.indirect |= more.indirect;
         self.run_names.extend(more.run_names);
         self.writer_names.extend(more.writer_names);
@@ -901,7 +919,7 @@ pub fn steering_refusal(cmd: &str) -> Option<String> {
         || found.trap
         || (found.runs_a_writer_by_name() && found.writer)
         || (found.chdir && found.writer)
-        || (found.carrier && found.writer)
+        || (found.carrier && found.repo_writer)
         || (found.indirect && found.writer);
     refused.then(|| {
         "this command sets what may steer a git it runs (a GIT_… or pager, editor or config \
@@ -1137,6 +1155,7 @@ fn steering_of(argv: &[String], found: &mut Steering) {
             found.reroutes |= WRITERS.contains(&shellwrap::base_lower(name).as_str());
         }
         found.writer |= names_a_writer_in(word);
+        found.repo_writer |= names_a_repo_writer_in(word);
     }
     let Some(at) = at else {
         return;
@@ -1913,6 +1932,17 @@ mod tests {
             "git commit -m 'Git is the tool'",
             "\"$PURLIS\" worktree push",
             "eval \"$(ssh-agent -s)\"",
+            "eval \"$(cat .git/hooks/env)\"",
+            // A forge merge handed to a shell is the floor's to hold, unattended only.
+            "echo 'gh pr merge 12' | bash",
+            "echo gh pr merge 12 | sh",
+            "echo -n gh pr merge 12 | sh",
+            "printf '%s ' gh release create v1 | sh",
+            "bash -c -- 'gh pr merge 12'",
+            "bash <<< 'gh pr merge 12'",
+            "bash -euo pipefail -c 'gh pr merge 12'",
+            "zsh --emulate sh -c 'gh pr merge 12'",
+            "echo \"$(gh pr merge 12)\"",
             "cargo test --workspace --no-run",
             "set -euxo pipefail; git status",
         ] {
