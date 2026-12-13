@@ -545,23 +545,29 @@ pub fn answer(
                     // Whether each of its tasks is alive, and the ones orphaned by a restart
                     // (#3900): the ones a launch could not start again, and the ones only
                     // their dispatch records know (#3932). Only a turn's answer carries a
-                    // roster.
+                    // roster, which lists only the tasks that changed since its last (#9570).
                     let working = match asks.tell {
-                        purlis_core::awareness::Tell::Turn => working
-                            .with_liveness(|task| Some(crate::dispatched::liveness(held, task)))
-                            .with_orphans(
-                                crate::unstarted::orphans_of(held, asks.chat)
-                                    .into_iter()
-                                    .map(|(chat, name)| {
-                                        // A launch could not start it again (#3900).
-                                        (
-                                            chat,
-                                            name,
-                                            purlis_core::dispatchliveness::Liveness::orphaned(),
-                                        )
-                                    })
-                                    .chain(crate::finished::orphans_of(held, asks.chat)),
-                            ),
+                        // Kept as told only where its hook still waits for the answer:
+                        // one that timed out never reads it (#9570).
+                        purlis_core::awareness::Tell::Turn => held.chats().roster_since_told(
+                            asks.chat,
+                            working
+                                .with_liveness(|task| Some(crate::dispatched::liveness(held, task)))
+                                .with_orphans(
+                                    crate::unstarted::orphans_of(held, asks.chat)
+                                        .into_iter()
+                                        .map(|(chat, name)| {
+                                            // A launch could not start it again (#3900).
+                                            (
+                                                chat,
+                                                name,
+                                                purlis_core::dispatchliveness::Liveness::orphaned(),
+                                            )
+                                        })
+                                        .chain(crate::finished::orphans_of(held, asks.chat)),
+                                ),
+                            || !held.hooks().asker_gone(connection),
+                        ),
                         _ => working,
                     };
                     Answer::Working(Box::new(working))

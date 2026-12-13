@@ -271,8 +271,9 @@ fn prompt(
             let big = "b".repeat(bytes);
             for at in 0..count {
                 let line = match shape.as_str() {
-                    // Not JSON: the SDK answers a parse error that echoes the line.
-                    "garbage" => format!("{at}{big}"),
+                    // Not JSON, at any length: the SDK answers a short parse error (it stopped
+                    // echoing the line in 5.7).
+                    "garbage" => format!("{at}x{big}"),
                     // Valid JSON, but no message: an answer with a null id.
                     "tiny" => "17".to_owned(),
                     // The same key twice: one reader keeps the first, another the last.

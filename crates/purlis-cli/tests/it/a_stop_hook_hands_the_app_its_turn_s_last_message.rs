@@ -31,6 +31,7 @@ fn stop(payload: &serde_json::Value) -> Vec<Result<TurnOutput, Report>> {
     let outputs = Mutex::new(tx);
     let _reading = listener.hear(Hearing {
         serve: purlis_core::hookwire::serve::refusing(),
+        build_slot: purlis_core::buildslots::unpooled(),
         secret_exec: Box::new(|_, _, writer| purlis_core::secrets::brokered::not_answered(writer)),
         each: Box::new(move |report| {
             let _ = reports.lock().unwrap().send(Err(report));
