@@ -10542,6 +10542,38 @@ fn a_command_starts_the_chats_own_server_where_none_answers_and_clears_a_stale_s
     );
 }
 
+/// **The chat's own server outlasts one long compile** (#9560): sccache counts its idle time
+/// from the last compile that arrived, so with its own ten minutes a server stopped in the middle
+/// of a crate the build waited on, and the next compile's own start was refused by the sandbox.
+/// The file starts the server with [`compile_cache::IDLE_SECONDS`], whatever the chat inherited.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_chats_own_server_is_started_to_wait_out_a_compile_longer_than_sccaches_ten_minutes() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().expect("a chat's temp folder");
+    let record = tmp.path().join("started");
+    let (_dir, sccache) = program_outside_temp("bin/sccache");
+    std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(0o755)).expect("writable");
+    std::fs::write(
+        &sccache,
+        format!(
+            "#!/bin/sh\necho \"idle=$SCCACHE_IDLE_TIMEOUT\" >> '{}'\n",
+            record.display()
+        ),
+    )
+    .expect("the program");
+    std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(0o555)).expect("its mode");
+
+    sourced_with(&sccache, tmp.path());
+
+    assert_eq!(
+        std::fs::read_to_string(&record).expect("the server was started"),
+        format!("idle={}\n", compile_cache::IDLE_SECONDS)
+    );
+    // Longer than any one crate has taken under load: purlis-core's `it` crate took 19 minutes.
+    const { assert!(compile_cache::IDLE_SECONDS >= 60 * 60) };
+}
+
 /// Where a server answers on the chat's socket, the file starts none, and holds no command up.
 #[cfg(target_os = "macos")]
 #[test]
