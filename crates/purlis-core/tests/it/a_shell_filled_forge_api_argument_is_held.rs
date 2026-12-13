@@ -308,6 +308,38 @@ fn a_glob_or_brace_after_a_plain_literal_start_passes() {
     ]);
 }
 
+/// A brace in quotes is literal text: no shell expands it, so a `--jq` filter that builds an
+/// object is one word, not a brace expansion (#9562).
+#[test]
+fn a_brace_in_quotes_is_literal_text() {
+    purlis_core::unsteered!();
+    passes(&[
+        "gh api repos/o/r/pulls/1 --jq '{number, title}'",
+        "gh api repos/o/r/pulls/1 --jq \"{number, title}\"",
+        "gh api repos/o/r/pulls --jq '.[] | {n: .number, t: .title}' | head",
+        "x=$(gh api repos/o/r/pulls/1 --jq '{n: .number, t: .title}'); echo \"$x\"",
+        "glab api projects/p/merge_requests/5 --jq '{a,b}'",
+        "gh api repos/o/r/pulls/1 --jq \\{a,b}",
+    ]);
+}
+
+/// The same braces unquoted are an expansion, and a merge beside a quoted filter, or behind a
+/// brace with only part of it quoted, is still held (#9562).
+#[test]
+fn a_brace_the_shell_expands_beside_a_quoted_one_is_held() {
+    purlis_core::unsteered!();
+    held(&[
+        "gh api repos/o/r/pulls/1 --jq {number,title}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,x}",
+        "gh api repos/o/r/pulls/5/merge -X PUT --jq '{a, b}'",
+        "gh api -X PUT repos/o/r/pulls/5/merge --jq '{number, title}'",
+        "gh api repos/o/r/pulls/5/merge --jq '{a,b}' {-XPUT,-q}",
+        "gh api repos/o/r/pulls/5/merge {\"-XPUT\",x}",
+        "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}' --jq '{a, b}'",
+        "bash -c \"gh api repos/o/r/pulls/5/merge {-XPUT,x}\"",
+    ]);
+}
+
 #[test]
 fn literal_merges_found_on_the_way_are_held() {
     purlis_core::unsteered!();

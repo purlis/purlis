@@ -1512,17 +1512,11 @@ fn is_repository(segs: &[String]) -> bool {
 /// publish.
 fn api_reason(args: &[String], cmd: &str, glab_api: bool) -> Option<String> {
     let call = ApiCall::parse(args, glab_api);
-    // A word that opens with a brace expansion (or a flag with one) can make a flag or a method
-    // out of one word (`{-XPUT,repos/o/r/pulls/5/merge}`), which `ApiCall::parse` reads as one
-    // positional. A brace inside a path (`pulls/{1,2}`) only makes more paths, judged as written.
-    if args
-        .iter()
-        .any(|a| brace_expansion(a) && a.starts_with(['-', '{']))
-    {
-        return Some(format!(
-            "{UNREADABLE} An argument opens with a brace expansion, which the shell splits into words purlis does not see. {SPLIT}"
-        ));
-    }
+    // A word that opens with a brace expansion (`{-XPUT,repos/o/r/pulls/5/merge}`) can make a
+    // flag or a method out of one word, which `ApiCall::parse` reads as one positional. That is
+    // held by [`shell_filled_api_reason`], which reads each word as the lexer spelled it: these
+    // words have lost their quotes, and a brace in quotes (`--jq '{a, b}'`) is literal text that
+    // no shell expands (#9562).
     let read = call.is_read();
     if !read && call.positionals.is_empty() {
         return unreadable();
