@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797199769404,
+  "lastUpdate": 1797200661379,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77154,6 +77154,48 @@ window.BENCHMARK_DATA = {
             "value": 101.93655,
             "unit": "ms",
             "extra": "median of 5 runs: 101.139, 101.915, 101.937, 102.127, 102.503 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e8fe998194b04ca95f915abe06f521218737e255",
+          "message": "Quiet notes: a command still running is looked at until it ends; the roster lists only what changed (#9570) (#9589)\n\n* Quiet notices and the roster: tests for a running command and a roster of what changed (red; #9570)\n\nA quiet note on a task whose background command still holds its output file open says the\ncommand is still running; a turn's roster lists only the tasks that changed since the last\nturn. Stubs keep the old behaviour so these fail on their assertions.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHJGWSTK13PKTDBNZ5MB17\nPurlis-Persona: steward\n\n* Quiet notices name a running command; each turn lists only the tasks that changed (#9570)\n\n- A task waiting on a background command of its own, quiet for 20 minutes, was always noted\n  as 'the command may have ended without waking it'. The app now asks lsof which processes\n  hold that command's output file open, and where one runs below the task's program (its\n  parents read in-process, the program itself not counted) the note says the command is still\n  running, naming its program from purlis's fixed list. Any doubt keeps the old note.\n- A turn's roster of open tasks lists only the tasks whose state, prompt, long-running mark,\n  program or restart changed since the last turn, and how many others are as they were. A\n  start briefing (each SessionStart, a compaction's included) clears what was told, so the\n  next turn lists them all.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHJGWSTK13PKTDBNZ5MB17\nPurlis-Persona: steward\n\n* Running-command test: one process on every shell (#9570)\n\nLinux's sh forks sleep below itself, so the test's command was two processes, and the one below\nthe child held the file too. exec makes it one on every platform.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHJGWSTK13PKTDBNZ5MB17\nPurlis-Persona: steward\n\n* Quiet notes and the roster: tests for a stalled running command, a change past the cap and a lost delivery (red; #9570)\n\nThe tests the review of #9581 asked for, against #9581's behaviour: a\nstill-running stretch is noted once and never looked at again, the roster\nis cut to its cap before it is compared, the none-changed line drops\n\"and N more\", and what a turn is told advances whether or not its answer\nwas delivered. The next commit fixes each.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QYK218AM28SCD9ZWN2W2XS\nPurlis-Persona: steward\n\n* Quiet notes: a command still running is looked at until it ends; the roster compares before it cuts and is told once delivered (#9570)\n\n- A task waiting on a background command still running is asked about\n  again at each look: once nothing holds the command's output, it is\n  noted as having no output after all, and a command still running two\n  hours after the task was last heard from is noted again as possibly\n  stuck (Note::RunningLong). The app asks the operating system only when\n  the watch needs it (Watch::asks_whether_running), outside its lock.\n- The roster is compared with what the chat was told before it is cut to\n  MOST_ROWS, so a change past the cap is listed at a later turn, and the\n  none-changed line keeps \"and N more\".\n- Working::roster_since no longer moves Told: the app keeps what a turn\n  was told (Told::roster_delivered) only where its hook has not hung up,\n  so a timed-out turn's change is listed again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QYK218AM28SCD9ZWN2W2XS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T20:52:24Z",
+          "tree_id": "57bd7a6bc364f5a051f41a4d57b03de33556edd5",
+          "url": "https://github.com/purlis/purlis/commit/e8fe998194b04ca95f915abe06f521218737e255"
+        },
+        "date": 1797200652911,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3384595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.322, 0.325, 0.338, 0.340, 0.344 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.694910999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.137, 16.223, 16.695, 16.763, 16.895 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.88394149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.632, 100.635, 100.884, 101.616, 102.091 ms"
           }
         ]
       }
