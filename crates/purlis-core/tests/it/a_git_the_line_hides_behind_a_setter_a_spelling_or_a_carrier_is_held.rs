@@ -1,0 +1,299 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A git the line hides behind a setter, a built name, another spelling or a carrier is held
+//! as written plainly** (O7): a writer-naming value a setter is handed and the line then runs,
+//! an environment name an expansion or a brace builds, a setter or wrapper the line computes,
+//! zsh's split and array expansions and the alias tables an array sets, a writer spelled in
+//! another case or by a glob, and a text handed to a shell through a pipe, a process
+//! substitution, `find -exec`, `ssh` or `su`, or a pager-style variable of another program.
+//! Each is refused wherever the write it hides is refused plainly, asked of a chat in the
+//! workspace and one in a branch folder, sandboxed and not, from the project's root, its
+//! workspace, the clone and the branch folder.
+
+use std::path::{Path, PathBuf};
+
+use purlis_core::handoffguard::Caller;
+use purlis_core::toolgate::{self, Call, Launched, Plane, Verdict};
+
+/// A project with a `.git` of its own, a workspace holding a clone, and a branch folder of
+/// that clone purlis made.
+struct Project {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    workspace: PathBuf,
+    clone: PathBuf,
+    folder: PathBuf,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = std::fs::canonicalize(dir.path()).expect("the root resolves");
+        std::fs::create_dir_all(root.join(".git")).expect("mkdir");
+        let workspace = root.join("workspaces/ide");
+        let clone = workspace.join("purlis");
+        let folder = workspace.join(".worktrees/purlis/lines");
+        let record = clone.join(".git/worktrees/lines");
+        std::fs::create_dir_all(&record).expect("mkdir");
+        std::fs::create_dir_all(folder.join("src")).expect("mkdir");
+        std::fs::write(
+            folder.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .expect("write the folder's .git");
+        std::fs::write(
+            record.join("gitdir"),
+            format!("{}\n", folder.join(".git").display()),
+        )
+        .expect("write the record's gitdir");
+        Self {
+            _dir: dir,
+            root,
+            workspace,
+            clone,
+            folder,
+        }
+    }
+
+    /// The four folders a chat's call is made from.
+    fn folders(&self) -> [(&'static str, &Path); 4] {
+        [
+            ("the root", &self.root),
+            ("the workspace", &self.workspace),
+            ("the clone", &self.clone),
+            ("the branch folder", &self.folder),
+        ]
+    }
+
+    /// The verdict's refusal of `cmd`, run in `cwd`, for a chat the app started in `chat`,
+    /// with a sandbox or without, in the default mode.
+    fn refusal_for(&self, cmd: &str, cwd: &Path, chat: &Path, sandboxed: bool) -> Option<String> {
+        self.verdict(cmd, cwd, chat, sandboxed)
+            .map(|v| format!("{:?}: {}", v.arm, v.reason))
+    }
+
+    /// The verdict on `cmd`, run in `cwd`, for a chat the app started in `chat`, with a sandbox
+    /// or without, in the default mode.
+    fn verdict(&self, cmd: &str, cwd: &Path, chat: &Path, sandboxed: bool) -> Option<Verdict> {
+        let root = self.root.display().to_string();
+        let chat = chat.display().to_string();
+        let cwd = cwd.display().to_string();
+        let plane = Plane {
+            root: &root,
+            forges: &[],
+            session_dir: &chat,
+            launched: Launched {
+                sandboxed,
+                chat_dir: Some(&chat),
+                attendance: None,
+            },
+        };
+        let state = self.root.join(".charter");
+        toolgate::verdict(
+            &Call {
+                command: cmd,
+                cwd: &cwd,
+                state_dir: &state,
+                caller: Caller {
+                    agent_id: None,
+                    harness: Some("claude-code"),
+                    permission_mode: Some("default"),
+                },
+            },
+            Some(&plane),
+        )
+    }
+
+    /// Asserts that each `(line, plain)` is refused in every place `plain` is refused, a place
+    /// being a chat (in the workspace or a branch folder, sandboxed or not) and the folder the
+    /// call is made from; and that each `plain` is refused somewhere.
+    fn refused_as_written_plainly(&self, shaped: &[(String, String)]) {
+        let mut missed = Vec::new();
+        for (cmd, plain) in shaped {
+            let mut held = 0;
+            for sandboxed in [true, false] {
+                for chat in [&self.workspace, &self.folder] {
+                    for (name, cwd) in self.folders() {
+                        let Some(why) = self.refusal_for(plain, cwd, chat, sandboxed) else {
+                            continue;
+                        };
+                        held += 1;
+                        if self.refusal_for(cmd, cwd, chat, sandboxed).is_none() {
+                            missed.push(format!(
+                                "{cmd:?} was let through from {name} (chat in {}, sandboxed: \
+                                 {sandboxed}), where {plain:?} is refused ({why})",
+                                chat.display()
+                            ));
+                        }
+                    }
+                }
+            }
+            assert!(held > 0, "{plain:?} is refused nowhere");
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+}
+
+/// Each shape with each line put in its `{line}`, held against `{pre}{line}`.
+fn shaped(pre: &str, shapes: &[&str], lines: &[&str]) -> Vec<(String, String)> {
+    shapes
+        .iter()
+        .flat_map(|shape| {
+            lines.iter().map(move |line| {
+                (
+                    format!("{pre}{}", shape.replace("{line}", line)),
+                    format!("{pre}{line}"),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The writes a hidden git is asked to run, each refused somewhere when written plainly.
+const WRITES: &[&str] = &["git add -A", "git checkout main", "git commit -am x"];
+
+/// A writer-naming value a setter is handed as its argument, then run by its name, plainly or
+/// through one of zsh's split, array or indirect expansions.
+const SET_BY_A_SETTER_AND_RUN: &[&str] = &[
+    "readonly f='{line}'; $f",
+    "export f='{line}'; $f",
+    "declare -x f='{line}'; ${f}",
+    "typeset -g f='{line}'; $f",
+    "printf -v f '%s' '{line}'; $f",
+    "f='{line}'; declare -n r=f; $r",
+    "f='{line}'; n=f; ${!n}",
+    "f='{line}'; ${=f}",
+    "f='{line}'; $=f",
+    "f=({line}); $f[@]",
+    "f='{line}'; ${(z)f}",
+    "f='{line}'; ${(@s. .)f}",
+    "set -A f {line}; $f",
+    "${f:-{line}}",
+];
+
+#[test]
+fn a_value_a_setter_is_handed_and_the_line_runs_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&shaped("", SET_BY_A_SETTER_AND_RUN, WRITES));
+}
+
+/// An environment name an expansion or a brace builds, a setter or wrapper the line computes,
+/// and an env-like wrapper other than `env`.
+const A_BUILT_NAME_OR_A_COMPUTED_SETTER: &[&str] = &[
+    "export G${e}IT_EXTERNAL_DIFF='{line};:'; git diff",
+    "export {GIT_EXTERNAL_DIFF,ZZ}='{line};:'; git diff",
+    "env {GIT_EXTERNAL_DIFF,ZZ}='{line};:' git diff",
+    "e='GIT_EXTERNAL_DIFF={line};:'; env \"$e\" git diff",
+    "e=env; $e GIT_EXTERNAL_DIFF='{line};:' git diff",
+    "x=export; $x GIT_EXTERNAL_DIFF='{line};:'; git diff",
+    "${:-export} GIT_EXTERNAL_DIFF='{line};:'; git diff",
+    "{export,} GIT_EXTERNAL_DIFF='{line};:'; git diff",
+    "e=env; $e {line}",
+    "arch -e GIT_EXTERNAL_DIFF='{line};:' git diff",
+    "npx cross-env GIT_EXTERNAL_DIFF='{line};:' git diff",
+    "fish -c \"set -gx GIT_PAGER '{line};:'; git log -1\"",
+    "csh -c \"setenv GIT_EXTERNAL_DIFF '{line};:'; git diff\"",
+];
+
+#[test]
+fn a_built_name_or_a_computed_setter_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&shaped("", A_BUILT_NAME_OR_A_COMPUTED_SETTER, WRITES));
+}
+
+/// A writer spelled in another case, or by a glob or a brace, and alias tables an array sets.
+#[test]
+fn a_writer_spelled_otherwise_or_aliased_through_an_array_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for prog in [
+            "Git",
+            "/usr/bin/GIT",
+            "gi[t]",
+            "/usr/bin/g?t",
+            "/usr/bin/{git,x}",
+            "env Git",
+        ] {
+            rows.push((format!("{prog} {sub}"), (*line).to_owned()));
+        }
+    }
+    rows.extend(shaped(
+        "",
+        &[
+            "GIT_EXTERNAL_DIFF='{line};:' Git diff",
+            "set -A galiases status 'status; {line}'\ngit status",
+            "shopt -s expand_aliases; BASH_ALIASES[git]='{line};:'\ngit status",
+        ],
+        WRITES,
+    ));
+    p.refused_as_written_plainly(&rows);
+}
+
+/// A text handed to a shell by a pipe, a process substitution or `eval`, a `find -exec`,
+/// `ssh`, `su -c`, `sudo` or `doas` that runs a writer, and another program's pager variable.
+const CARRIED: &[&str] = &[
+    "echo '{line}' | sh",
+    "printf '%s\\n' '{line}' | bash -s",
+    "echo '{line}' | xargs -I{} sh -c '{}'",
+    "bash <(echo '{line}')",
+    "source <(echo '{line}')",
+    "eval \"$(echo '{line}')\"",
+    "find . -maxdepth 0 -exec {line} \\;",
+    "find . -maxdepth 0 -execdir sh -c '{line}' \\;",
+    "GH_PAGER='{line};:' gh pr list",
+    "PS4='$({line})' bash -xc true",
+];
+
+#[test]
+fn a_text_a_carrier_hands_a_shell_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_as_written_plainly(&shaped("", CARRIED, WRITES));
+    // `ssh`, `su`, `sudo` and `doas` may start elsewhere: the write is held against its own
+    // move to the root.
+    let root = p.root.display();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let plain = format!("cd {root}; {line}");
+        for shape in [
+            format!("ssh localhost 'cd {root} && {line}'"),
+            format!("su -c 'cd {root} && {line}' $USER"),
+            format!("su $USER -c 'cd {root} && {line}'"),
+            format!("sudo sh -c 'cd {root} && {line}'"),
+            format!("doas sh -c 'cd {root} && {line}'"),
+        ] {
+            rows.push((shape, plain.clone()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// Lines that hide nothing are judged as before.
+#[test]
+fn a_line_that_hides_no_git_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for line in [
+        "\"$@\" git status",
+        "${EDITOR:-vi} notes.txt; git status",
+        "export PATH=\"$HOME/.cargo/bin:$PATH\"; git status",
+        "declare -a files=(a b); git status",
+        "GH_PAGER=cat gh --version",
+        "git log -1 | cat",
+        "ls | grep bash; git status",
+        "find . -name '*.rs' -exec wc -l {} +; git status",
+        "[ -d .git ] && git status",
+        "git log -1 --format='Git %H'",
+    ] {
+        for (name, cwd) in p.folders() {
+            let why = p.refusal_for(line, cwd, &p.folder, true);
+            assert!(why.is_none(), "{line:?} from {name}: {why:?}");
+        }
+    }
+}
