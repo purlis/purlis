@@ -40,13 +40,11 @@ const PROFILE: &str = "work";
 /// The project's default, a Codex profile, which doesn't report its chat's start.
 const QUIET: &str = "quiet";
 
+/// The stand-in forge's one repository, by its address.
+const REPOSITORY: &str = "https://github.com/acme/app.git";
+
 /// What the harness leaves on the runner's container once it runs there, and nowhere else.
 const RAN_ON_THE_RUNNER: &str = "/tmp/try-it-ran-in-a-container";
-
-/// DIAGNOSTIC (#8288): where the chat's `gh` and `git` write their stderr on the runner, and the
-/// names (never the values) of the variables its forge programs start with, read when the forge
-/// saw nothing.
-const CHAT_CALLS_SAID: &str = "/tmp/try-it-chat-forge-calls";
 
 /// What the stand-in forge refuses, where it refuses anything.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,12 +171,6 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         );
         return None;
     };
-    // DIAGNOSTIC (#8288): the app's tracing, so a forge stream the desktop refused says why.
-    // nextest prints a test's output only when it fails.
-    let _ = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::INFO)
-        .with_writer(std::io::stderr)
-        .try_init();
     let docker = purlis_core::dockerpool::Docker::at(
         std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
     );
@@ -229,10 +221,7 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
     std::fs::write(clone.join("README.md"), "web\n").expect("written");
     super::git(&clone, &["add", "README.md"]);
     commit(&clone, "one");
-    super::git(
-        &clone,
-        &["remote", "add", "origin", "https://github.com/acme/app.git"],
-    );
+    super::git(&clone, &["remote", "add", "origin", REPOSITORY]);
     purlis_core::machine::update(&machine.config, |store| {
         store.remember(&root, 1);
         store
@@ -277,15 +266,14 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
     // returns), so a pool's host that didn't list the chat yet ends the try first.
     // Where the desktop runs forge routes, the chat makes the same two calls a Probe makes, in
     // its own sandbox on the runner, so a chat is proved as well as a Probe (#8734): what it
-    // prints is not read, and the stand-in forge says what reached it.
+    // prints is not read, and the stand-in forge says what reached it. It pushes to the
+    // repository by its address, as the Probe does: the clone its runner was sent keeps no
+    // remotes.
     let chat_calls = if forge.is_some() {
         format!(
-            "[ -e /.dockerenv ] && {{ env | cut -d= -f1 | grep -i -E 'proxy|^gh_|^git_|ssl|purlis' \
-             >{CHAT_CALLS_SAID} 2>&1; gh api user >/dev/null 2>>{CHAT_CALLS_SAID}; \
-             echo \"gh: $?\" >>{CHAT_CALLS_SAID}; \
-             GIT_TRACE=1 git -C {CLONE} push --dry-run origin \
-             HEAD:refs/heads/purlis-chat >/dev/null 2>>{CHAT_CALLS_SAID}; \
-             echo \"git: $?\" >>{CHAT_CALLS_SAID}; }}\n"
+            "[ -e /.dockerenv ] && {{ gh api user >/dev/null 2>&1; \
+             git -C {CLONE} push --dry-run {REPOSITORY} HEAD:refs/heads/purlis-chat \
+             >/dev/null 2>&1; }}\n"
         )
     } else {
         String::new()
@@ -402,10 +390,8 @@ fn tried_on_a_pool(forge: Option<Refuses>) -> Option<Tried> {
         let seen = fake.seen();
         assert!(
             !seen.is_empty(),
-            "the Probe's calls reached the stand-in forge; its lines said {:?}; \
-             DIAGNOSTIC (#8288), what the chat's gh and git said on the runner:\n{}",
-            tried.forge,
-            runner.prints(&format!("cat {CHAT_CALLS_SAID} 2>&1 || true"))
+            "the Probe's calls reached the stand-in forge; its lines said {:?}",
+            tried.forge
         );
         for request in seen.iter() {
             assert!(
