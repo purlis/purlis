@@ -78,3 +78,11 @@ pub use resources::{
     Claim, ClaimForge, ClaimMint, ClaimSpec, ClaimStatus, KeptVolume, LinkKey, NextSigningKeyVouch,
     OperatorWord, Pool, PoolForge, PoolSpec, PoolStatus, SecretRef,
 };
+
+/// The `ring` provider of the operator's TLS, both ways. rustls 0.23.48 deprecates it for having
+/// no post-quantum key exchange; moving to another provider changes what the image links and
+/// what is offered on the wire, so it is a decision of its own and not part of a version bump.
+#[expect(deprecated)]
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}

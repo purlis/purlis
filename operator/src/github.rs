@@ -144,7 +144,7 @@ impl GitHub {
     /// GitHub's API, or the one [`API_VAR`] names, trusting the certificate authorities the
     /// operator's image holds.
     pub fn new() -> Result<GitHub, String> {
-        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let provider = std::sync::Arc::new(crate::ring_provider());
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_provider_and_native_roots(provider)
             .map_err(|why| format!("no certificate authorities to trust GitHub by: {why}"))?
