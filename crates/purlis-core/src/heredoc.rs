@@ -3870,9 +3870,9 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
     // A program that is one variable alone is read as `program` only where the line names it
     // outside the names of its assignments (`GIT_DIR=x $CARGO build` names no git).
     let names_it = names_outside_assignments(text, program);
-    for reading in shellseg::segment_readings(text) {
+    for reading in shellseg::segment_readings(text).iter() {
         let Some(built) =
-            built_program(&reading, program).filter(|b| b.may_be && (names_it || !b.one_variable))
+            built_program(reading, program).filter(|b| b.may_be && (names_it || !b.one_variable))
         else {
             continue;
         };
