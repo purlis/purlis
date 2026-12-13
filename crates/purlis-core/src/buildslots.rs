@@ -248,7 +248,7 @@ impl Next {
 
 /// **What the pool holds, in counts.**
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Counts {
+pub struct SlotCounts {
     pub slots: usize,
     pub held: usize,
     pub waiting: usize,
@@ -417,8 +417,8 @@ impl Pool {
             || self.waiting.iter().any(|waiter| waiter.lease == lease)
     }
 
-    pub fn counts(&self) -> Counts {
-        Counts {
+    pub fn counts(&self) -> SlotCounts {
+        SlotCounts {
             slots: self.shape.slots,
             held: self.held.len(),
             waiting: self.waiting.len(),
