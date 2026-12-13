@@ -940,7 +940,11 @@ fn a_turn_s_roster_lists_only_the_tasks_that_changed_since_the_last_turn() {
         (update(&working, &now()), working)
     };
     let (first, working) = at_turn(&known, &mut told, true, 60);
-    assert_eq!(working.open_tasks.len(), 2, "the first turn lists every task");
+    assert_eq!(
+        working.open_tasks.len(),
+        2,
+        "the first turn lists every task"
+    );
     assert_eq!(working.unchanged_tasks, 0);
     assert!(first.expect("a roster").contains("chat 5 'lint' running"));
 

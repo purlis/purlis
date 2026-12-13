@@ -550,20 +550,20 @@ pub fn answer(
                         purlis_core::awareness::Tell::Turn => held.chats().roster_since_told(
                             asks.chat,
                             working
-                            .with_liveness(|task| Some(crate::dispatched::liveness(held, task)))
-                            .with_orphans(
-                                crate::unstarted::orphans_of(held, asks.chat)
-                                    .into_iter()
-                                    .map(|(chat, name)| {
-                                        // A launch could not start it again (#3900).
-                                        (
-                                            chat,
-                                            name,
-                                            purlis_core::dispatchliveness::Liveness::orphaned(),
-                                        )
-                                    })
-                                    .chain(crate::finished::orphans_of(held, asks.chat)),
-                            ),
+                                .with_liveness(|task| Some(crate::dispatched::liveness(held, task)))
+                                .with_orphans(
+                                    crate::unstarted::orphans_of(held, asks.chat)
+                                        .into_iter()
+                                        .map(|(chat, name)| {
+                                            // A launch could not start it again (#3900).
+                                            (
+                                                chat,
+                                                name,
+                                                purlis_core::dispatchliveness::Liveness::orphaned(),
+                                            )
+                                        })
+                                        .chain(crate::finished::orphans_of(held, asks.chat)),
+                                ),
                         ),
                         _ => working,
                     };

@@ -410,7 +410,18 @@ impl Working {
     /// told ([`answer`]), so the first turn after it lists every task.
     #[must_use]
     pub fn roster_since(mut self, told: &mut Told) -> Self {
-        let _ = told;
+        let now: BTreeMap<(u32, String), RosterRow> =
+            self.open_tasks.iter().map(RosterRow::of).collect();
+        let before = std::mem::replace(&mut told.roster, now);
+        let (changed, unchanged): (Vec<OpenTask>, Vec<OpenTask>) =
+            std::mem::take(&mut self.open_tasks)
+                .into_iter()
+                .partition(|task| {
+                    let (key, row) = RosterRow::of(task);
+                    before.get(&key) != Some(&row)
+                });
+        self.open_tasks = changed;
+        self.unchanged_tasks = unchanged.len();
         self
     }
 }
@@ -921,10 +932,32 @@ fn back_line(working: &Working) -> Option<String> {
 }
 
 /// The roster of a chat's own open tasks (#3788), said at every turn while it has one: each
-/// by number, name and state, and what to do with one instead of dispatching it again.
+/// by number, name and state, and what to do with one instead of dispatching it again. Where
+/// the app left out the tasks its last turn was told as they are (#9570), it lists the others
+/// and says how many those are; where none changed, only how many.
 fn roster_line(working: &Working) -> Option<String> {
+    let unchanged = working.unchanged_tasks;
+    let as_told = |n: usize| {
+        if n == 1 {
+            "is as your last turn was told it"
+        } else {
+            "are as your last turn was told them"
+        }
+    };
     if working.open_tasks.is_empty() {
-        return None;
+        if unchanged == 0 {
+            return None;
+        }
+        let (tasks, shows) = if unchanged == 1 {
+            ("task", "shows it")
+        } else {
+            ("tasks", "shows them all")
+        };
+        return Some(format!(
+            "⬢ Your {unchanged} open {tasks} {}; `{}` {shows}.",
+            as_told(unchanged),
+            crate::chattools::DISPATCH_LIST,
+        ));
     }
     let mut said: Vec<String> = working
         .open_tasks
@@ -970,8 +1003,18 @@ fn roster_line(working: &Working) -> Option<String> {
     if working.more_tasks > 0 {
         said.push(format!("and {} more", working.more_tasks));
     }
+    let heading = if unchanged == 0 {
+        "Your open tasks"
+    } else {
+        said.push(format!(
+            "{unchanged} {} {}",
+            if unchanged == 1 { "other" } else { "others" },
+            as_told(unchanged)
+        ));
+        "Your open tasks that changed since your last turn"
+    };
     Some(format!(
-        "⬢ Your open tasks ({AS_DATA}): {}. Look after one of these with `{}`, `{}` or `{}` \
+        "⬢ {heading} ({AS_DATA}): {}. Look after one of these with `{}`, `{}` or `{}` \
          before dispatching the same work again; `{}` shows them all.",
         said.join("; "),
         crate::chattools::DISPATCH_WAIT,

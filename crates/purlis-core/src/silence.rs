@@ -34,7 +34,9 @@
 //!   that ended without waking the chat, or died, leaves the chat waiting for good. The note says
 //!   what purlis knows, no output, so that the chat that asked can wake it; the person's Notice
 //!   says it in plain words ([`Note::in_window`]). A file's time of change is read, never what it
-//!   holds.
+//!   holds. Where a process below the task's program still holds such a command's output file
+//!   open, the app says so instead (#9570, [`Note::command_still_running`],
+//!   `crate::ownwork::running`): the command is still running, and nothing needs waking.
 //!
 //! **One note a quiet stretch.** Any activity starts a new stretch; a stretch that goes on is
 //! not noted again. Plain Rust with no clock of its own: the app passes the time.
@@ -184,8 +186,13 @@ impl Note {
     /// [`crate::doing::PROGRAMS`]. Any other note is itself.
     #[must_use]
     pub fn command_still_running(self, command: &str) -> Self {
-        let _ = command;
-        self
+        match self {
+            Self::NoOutput { minutes } => Self::StillRunning {
+                minutes,
+                program: crate::doing::program(command),
+            },
+            note => note,
+        }
     }
 
     /// **What the task said it was waiting on**, in its own words, where the note is about a

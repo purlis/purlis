@@ -30,7 +30,10 @@ fn a_holder_below_the_chat_s_program_counts_and_no_other_does() {
         !any_below(&[100], 100, parent),
         "the program itself may keep a file of a command that ended"
     );
-    assert!(!any_below(&[900], 100, parent), "another process says nothing");
+    assert!(
+        !any_below(&[900], 100, parent),
+        "another process says nothing"
+    );
     assert!(!any_below(&[300], 1, parent), "everything runs below init");
     assert!(!any_below(&[300], 0, parent));
     assert!(!any_below(&[], 100, parent));
@@ -40,7 +43,10 @@ fn a_holder_below_the_chat_s_program_counts_and_no_other_does() {
 /// output goes to `<conversation>/tasks/<id>.output`.
 fn a_shell_piece(root: &Path) -> (String, Piece, std::path::PathBuf) {
     let conversation = "0b7c1e2a-9d3f-4c5b-8e6a-1f2d3c4b5a69".to_owned();
-    let tasks = root.join("-Users-me-proj").join(&conversation).join("tasks");
+    let tasks = root
+        .join("-Users-me-proj")
+        .join(&conversation)
+        .join("tasks");
     std::fs::create_dir_all(&tasks).expect("made");
     let file = tasks.join("b1.output");
     std::fs::write(&file, "").expect("written");
@@ -99,5 +105,12 @@ fn a_piece_that_is_no_shell_or_whose_file_is_not_its_own_is_not_running() {
         output: None,
         ..piece
     };
-    assert!(still_running(std::process::id(), &[monitor, elsewhere, none], &conversation).is_empty());
+    assert!(
+        still_running(
+            std::process::id(),
+            &[monitor, elsewhere, none],
+            &conversation
+        )
+        .is_empty()
+    );
 }
