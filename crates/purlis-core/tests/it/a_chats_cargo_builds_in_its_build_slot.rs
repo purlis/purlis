@@ -186,14 +186,15 @@ fn chats_builds_never_run_more_at_once_than_the_pools_slots() {
     let dir = tempfile::tempdir().unwrap();
     let shape = Shape { slots: 2, width: 2 };
     let slots = Slots::new(shape);
-    let ends: Vec<_> = (1..=4)
-        .map(|chat| {
-            running(
-                build(dir.path(), shape, &["sleep", "0.4"]),
-                chat,
-                reaching(&slots),
-            )
-        })
+    // Every chat's program is written before any chat starts: a build that execs its program
+    // while another rewrites it, or while a sibling's fork still holds the write open, fails
+    // with "Text file busy" (#9588's red).
+    let builds: Vec<_> = (1..=4)
+        .map(|chat| (chat, build(dir.path(), shape, &["sleep", "0.4"])))
+        .collect();
+    let ends: Vec<_> = builds
+        .into_iter()
+        .map(|(chat, build)| running(build, chat, reaching(&slots)))
         .collect();
     for end in ends {
         assert_eq!(end.recv_timeout(Duration::from_secs(30)), Ok(0));
@@ -219,6 +220,8 @@ fn a_killed_cargo_frees_its_slot_for_the_next_chat() {
     let second = tempfile::tempdir().unwrap();
     let shape = Shape { slots: 1, width: 2 };
     let slots = Slots::new(shape);
+    // The second program is written before the first build starts (see the test above).
+    let second_build = build(second.path(), shape, &[]);
     let killed = running(
         build(first.path(), shape, &["forever"]),
         1,
@@ -226,7 +229,7 @@ fn a_killed_cargo_frees_its_slot_for_the_next_chat() {
     );
     let pid = first.path().join("pid");
     wait_for("the first build to start", || !read(&pid).trim().is_empty());
-    let next = running(build(second.path(), shape, &[]), 2, reaching(&slots));
+    let next = running(second_build, 2, reaching(&slots));
     wait_for("the second chat to wait", || slots.counts().waiting == 1);
     assert!(
         read(&second.path().join("log")).is_empty(),
