@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use super::{Counts, Label, Owner, Pool, Shape, Told};
+use super::{Label, Owner, Pool, Shape, SlotCounts, Told};
 
 /// The longest the polling thread sleeps with nothing to wake it: ages that went idle are
 /// forgotten at least this often.
@@ -127,7 +127,7 @@ impl Slots {
     }
 
     /// What the pool holds, in counts.
-    pub fn counts(&self) -> Counts {
+    pub fn counts(&self) -> SlotCounts {
         self.lock().pool.counts()
     }
 

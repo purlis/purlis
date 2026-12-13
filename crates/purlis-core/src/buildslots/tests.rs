@@ -136,7 +136,7 @@ fn a_waiter_past_twenty_minutes_builds_two_wide_and_that_meets_its_chats_wait() 
     );
     assert_eq!(
         pool.counts(),
-        Counts {
+        SlotCounts {
             slots: 3,
             held: 3,
             waiting: 0,
@@ -238,7 +238,7 @@ fn past_their_wait_at_most_as_many_build_narrow_as_there_are_slots() {
     assert_eq!(overflowed, vec![3, 4]);
     assert_eq!(
         pool.counts(),
-        Counts {
+        SlotCounts {
             slots: 2,
             held: 2,
             waiting: 2,
@@ -443,9 +443,9 @@ mod over_connections {
         }
         assert_eq!(
             slots.counts(),
-            Counts {
+            SlotCounts {
                 slots: 1,
-                ..Counts::default()
+                ..SlotCounts::default()
             }
         );
     }
