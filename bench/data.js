@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797138644341,
+  "lastUpdate": 1797142952166,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76776,6 +76776,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4314015,
             "unit": "ms",
             "extra": "median of 5 runs: 100.902, 101.386, 101.431, 101.707, 102.208 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "596f262aec97597fba48f7c10439d75eb9135c5e",
+          "message": "Forge-write log: a test per route class, and a bound on one chat's refused route lines (#9411) (#9574)\n\n* Forge-write log: a test per route class, and a bound on one chat's refused route lines (#9411)\n\nAn it test per class of the forge route (REST, a GraphQL mutation, a git push,\nGit LFS) shows a chat's write is listed in the forge-write log and its read is\nnot; each was seen red with the route's listing switched off.\n\nA chat's refused route requests are listed one by one up to 100; past that they\nare counted, and one line says how many more were refused, at most once an\nhour and as the chat ends (ForgeProxy::retire). Writes let through are never\ncapped.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBC33NPD2VFFN19JTK85GP\nPurlis-Persona: steward\n\n* Forge-write log: a refusal after a chat's end adds nothing, the window is read on the time seam, the listener goes before retire, and the unflushed count is stated (#9411)\n\nReview fixes for #9571: the it crate's mod order is rustfmt's; a request in flight as its chat\nends is neither listed nor counted (the chat is kept as ended until enrolled again), and the\napp drops a route's listener before retiring it; the audit reads its hourly window on the\nTime seam, with a test on a virtual hour; no timer runs in the proxy, so plane-format, the\nmodule doc and the changelog fragment say a burst's count waits for the chat's end and a\ncrash loses it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PNTT98J1AEBTND4FBE57GB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T05:33:44Z",
+          "tree_id": "7f98985a2ed703a222af758c503822aab8731ffb",
+          "url": "https://github.com/purlis/purlis/commit/596f262aec97597fba48f7c10439d75eb9135c5e"
+        },
+        "date": 1797142941021,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5936159999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.584, 0.592, 0.594, 0.605, 0.622 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.69388,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.538, 16.548, 16.694, 16.737, 16.761 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.72551,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.205, 101.716, 101.726, 101.983, 102.141 ms"
           }
         ]
       }
