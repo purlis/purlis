@@ -1152,3 +1152,32 @@ fn a_commaless_brace_passes_where_brace_ccl_stays_off() {
         "setopt braceccl; gh api repos/{owner}/{repo}/pulls",
     ]);
 }
+
+/// A body, a message or a filter that names a setter of zsh's options is data to the program it
+/// is handed to, and turns nothing on: a call that fills in `{owner}` beside one passes
+/// (#9584's review). A setter's own word, or a line that may run that data in the shell itself,
+/// still turns the reading on.
+#[test]
+fn a_data_programs_words_leave_brace_ccl_off() {
+    purlis_core::unsteered!();
+    passes(&[
+        "gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body='Run setopt extendedglob first'",
+        "gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f body=\"We emulate the old behaviour\"",
+        "gh api repos/{owner}/{repo}/issues -f title='BRACE_CCL is a zsh option' -f body=x",
+        "gh api --paginate repos/{owner}/{repo}/issues -F per_page=100 --jq '.options[0]'",
+        "gh api -X PUT repos/{owner}/{repo}/contents/a.md -f message='set -o | grep vi' -f content=aGk= -f branch=x",
+        "x=$(gh api repos/{owner}/{repo}/pulls/5 -f body='unsetopt nomatch' --jq .number); echo \"$x\"",
+        "gh api repos/{owner}/{repo}/issues/5/labels -f 'labels[]=bug' -f note='options = none'",
+        "gh api -X POST repos/{owner}/{repo}/issues/5/comments -F body=@b.md && echo 'Run setopt x'",
+    ]);
+    held(&[
+        "eval \"echo 'setopt braceccl'\"; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "gh() { setopt \"$@\"; }; gh braceccl; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "alias g=setopt; g braceccl\ngh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt $(jq -rn '\"braceccl\"'); gh api repos/o/r/pulls/5/merge {-}XPUT",
+        ". <(jq -rn '\"setopt braceccl\"'); gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "gh api x -f b='setopt braceccl' --jq .b | source /dev/stdin; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "printf -v 'options[braceccl]' on; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "echo 'setopt braceccl' > f; . ./f; gh api repos/o/r/pulls/5/merge {-}XPUT",
+    ]);
+}

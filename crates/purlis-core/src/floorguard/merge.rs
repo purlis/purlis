@@ -113,13 +113,111 @@ impl Drop for BraceCcl {
 /// `set` or `zsh` given `-o`, `+o` or `--` and a word that is no plain name. The option has no
 /// one-letter flag, and nothing else on the line can turn it on; a person's own startup files
 /// are not read.
+///
+/// The words a forge CLI, git, jq or `echo` is handed are data, not read for it
+/// ([`without_data_words`]): a pull request's body or a filter that mentions `setopt` sets
+/// nothing (#9584's review).
 pub(super) fn may_turn_on_brace_ccl(line: &str) -> bool {
-    let flat: String = line
-        .chars()
+    let flat = flat_for_options(&without_data_words(line));
+    flat.contains("braceccl") || sets_zsh_options_re().is_match(&flat)
+}
+
+/// `text` as zsh reads an option's name: quotes, escapes and underscores out, in lower case.
+fn flat_for_options(text: &str) -> String {
+    text.chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\' | '_'))
         .flat_map(char::to_lowercase)
-        .collect();
-    flat.contains("braceccl") || sets_zsh_options_re().is_match(&flat)
+        .collect()
+}
+
+/// Programs that never change the options of the shell that runs them, whatever their words
+/// say: each takes its words as data, and all but `echo` run in a process of their own. `print`
+/// and `printf` are not among them: their `-v` assigns a parameter, `options` included.
+const DATA_PROGRAMS: &[&str] = &["gh", "glab", "git", "jq", "echo"];
+
+/// Command words that may run text as code in the shell itself, or make a program name stand
+/// for something else there: where one is on the line, every word is read for the option.
+const RUNS_TEXT_HERE: &[&str] = &[
+    "eval",
+    "source",
+    ".",
+    "alias",
+    "function",
+    "autoload",
+    "fc",
+    "r",
+    "trap",
+    "builtin",
+    "command",
+    "noglob",
+    "nocorrect",
+    "exec",
+    "-",
+    "functions",
+    "enable",
+    "disable",
+    "sched",
+    "zle",
+    "bindkey",
+];
+
+/// **`line` (its backticks written as `$( … )`) with the words of every [`DATA_PROGRAMS`] call
+/// blanked**, for [`may_turn_on_brace_ccl`] to read. A word that holds an expansion is kept, as
+/// it may assign. The whole line is kept where it does not lex, where a command word is built by
+/// the shell or quoted, or is one of [`RUNS_TEXT_HERE`], or where the line defines a function:
+/// each may make `gh` something else, or run a call's output here. A call's output handed to an
+/// option's setter needs no more: the setter's own word is read wherever it stands.
+fn without_data_words(line: &str) -> String {
+    let text = shellseg::unbacktick(line);
+    if text.contains("()") || text.contains("( )") {
+        return text;
+    }
+    let readings = shellseg::segment_readings(line);
+    let mut chars: Vec<char> = text.chars().collect();
+    let mut blank = Vec::new();
+    for reading in &readings {
+        let Some(at) = reading
+            .own_source
+            .iter()
+            .position(|w| !shellwrap::is_env_assignment(w))
+        else {
+            continue;
+        };
+        let (Some(source), Some(Some(_))) = (reading.own_source.get(at), reading.own_span.get(at))
+        else {
+            return text;
+        };
+        if source.is_empty() || source.contains(['$', '`', '\'', '"', '\\']) {
+            return text;
+        }
+        let program = shellwrap::base_lower(source);
+        if RUNS_TEXT_HERE.contains(&program.as_str()) {
+            return text;
+        }
+        if !DATA_PROGRAMS.contains(&program.as_str()) {
+            continue;
+        }
+        for (source, span) in reading
+            .own_source
+            .iter()
+            .zip(&reading.own_span)
+            .skip(at + 1)
+        {
+            match span {
+                Some(span) if !source.contains(['$', '`']) => blank.push(*span),
+                Some(_) => {}
+                None => return text,
+            }
+        }
+    }
+    for (start, end) in blank {
+        chars
+            .get_mut(start..end)
+            .into_iter()
+            .flatten()
+            .for_each(|c| *c = ' ');
+    }
+    chars.into_iter().collect()
 }
 
 /// What sets zsh options from a word the line may build ([`may_turn_on_brace_ccl`]), read on the
@@ -2957,6 +3055,48 @@ mod tests {
             "curl -o out https://x",
         ] {
             assert!(!super::may_turn_on_brace_ccl(line), "seen: {line}");
+        }
+    }
+
+    /// What a forge CLI, git, jq or `echo` is handed is data: a body, a message or a filter that
+    /// names an option's setter sets nothing (#9584's review). It is read again wherever the line
+    /// may run text in the shell itself or make the program something else, and a setter's own
+    /// word is read wherever its argument comes from.
+    #[test]
+    fn a_data_programs_words_do_not_turn_brace_ccl_on() {
+        for line in [
+            "gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body='Run setopt braceccl'",
+            "gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f body=\"We emulate it\"",
+            "gh api --paginate repos/{owner}/{repo}/issues -F per_page=100 --jq '.options[0]'",
+            "git commit -m 'emulate zsh -o braceccl' && gh api repos/{owner}/{repo}/pulls/5",
+            "x=$(gh api repos/{owner}/{repo}/pulls/5 -f body='set -o | grep x'); echo \"$x\"",
+            "gh api repos/{owner}/{repo}/pulls | jq '.options = {}'",
+            "GH_HOST=x glab api projects/:id/issues/5/notes -f body='options[x] = 1'",
+            "/usr/bin/gh api repos/{owner}/{repo}/pulls -f body='unsetopt nomatch'",
+            "gh api repos/{owner}/{repo}/pulls/5 && echo 'We emulate the old behaviour'",
+        ] {
+            assert!(!super::may_turn_on_brace_ccl(line), "seen: {line}");
+        }
+        for line in [
+            "eval \"gh api x -f b='setopt braceccl'\"",
+            "alias gh=setopt; gh braceccl",
+            "gh() { setopt \"$@\"; }; gh braceccl",
+            "function gh { setopt \"$@\" }; gh braceccl",
+            "$c api x -f b=braceccl",
+            "'gh' api x -f b=braceccl",
+            "command gh braceccl",
+            "gh api x -f b='setopt braceccl' | source /dev/stdin",
+            ". <(jq -rn '\"setopt braceccl\"')",
+            "setopt $(jq -rn '\"braceccl\"')",
+            "set -o \"$(jq -rn '\"braceccl\"')\"",
+            "gh api x -f b=\"${options[braceccl]::=on}\"",
+            "gh api x -f b='a'; setopt braceccl",
+            "printf -v 'options[braceccl]' on",
+            "print -v 'options[braceccl]' on",
+            "echo 'setopt braceccl' > f; . ./f",
+            "sched +0 \"$(echo 'setopt braceccl')\"",
+        ] {
+            assert!(super::may_turn_on_brace_ccl(line), "not seen: {line}");
         }
     }
 
