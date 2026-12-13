@@ -1,0 +1,767 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A chat's `cargo`, in its build slot** (#9561, the design's part 2,
+//! `docs/design/build-slots.md`): `purlis build-slot <program> -- <args>`, which a sandboxed
+//! chat's `cargo` shim runs ([`shim_text`]).
+//!
+//! - **It asks for the chat's slot** on the chat's own hook socket, with the chat's token
+//!   ([`ask`]), and waits its turn, saying its place on stderr once per change.
+//! - **It runs the real program under a private jobserver of the slot's width** ([`Jobserver`]):
+//!   a fifo in the chat's temp folder holding `width - 1` tokens, named in `CARGO_MAKEFLAGS` and
+//!   `MAKEFLAGS` (`--jobserver-auth=fifo:PATH`), which cargo and the rustc it runs honour over
+//!   their own `-j`.
+//! - **The slot is the connection**: held open while the program runs and closed as this
+//!   process ends, however it ends. The kernel closes it on a kill, and the host frees the slot.
+//! - **Fails open, never wide**: with no host, or one that does not answer as this reads, the
+//!   program runs at once, but still under a private jobserver no wider than a slot
+//!   ([`Next::without_a_host`]).
+//! - **Light commands are never held** ([`read_cargo`]), and a build inside a slotted build runs
+//!   at once under the jobserver it inherited ([`inherited_fifo`]), or it would wait behind its
+//!   own parent.
+
+use std::ffi::{OsStr, OsString};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use super::{Ask, How, Label, Next, Said, Shape};
+
+/// The word after `purlis` that runs a program in a build slot.
+pub const WORD: &str = "build-slot";
+
+/// The variable a shim names itself in, so the real program found on `PATH` is never the shim.
+pub const SHIM_ENV: &str = "PURLIS_BUILD_SLOT_SHIM";
+
+/// The variable naming the fifo a slotted build runs under: a build inside it, whose make may
+/// rewrite the `MAKEFLAGS` variables, still finds it ([`inherited_fifo`]).
+pub const FIFO_ENV: &str = "PURLIS_BUILD_SLOT_FIFO";
+
+/// The line every shim carries, by which one is never taken for the real program.
+pub const MARK: &str = "# purlis build-slot shim (#9561)";
+
+/// How long a build whose host went away while it waited tries to reach one again before it
+/// builds at once.
+pub const RECONNECTS_FOR: Duration = Duration::from_secs(60);
+
+/// The mark, in the chat's temp folder, that it was told once already that it builds unslotted.
+pub const TOLD_UNSLOTTED: &str = "purlis-build-slot.unslotted";
+
+/// The text of a chat's `cargo` shim: it runs `purlis` at `purlis`, an absolute path.
+pub fn shim_text(purlis: &Path, program: &str) -> String {
+    let quoted = crate::sandbox::tunnel::sh_quoted(&purlis.display().to_string());
+    format!(
+        "#!/bin/sh\n{MARK}\n# Written by purlis as a chat starts: this chat's {program} takes a \
+         build slot first.\n{SHIM_ENV}=\"$0\" exec {quoted} {WORD} {program} -- \"$@\"\n"
+    )
+}
+
+/// The folder a chat's shims are written in, inside the chat's own folder under the app's
+/// state, where no chat writes ([`write_shims`]).
+pub const FOLDER: &str = "purlis-build-slot";
+
+/// The programs a chat's shims stand in front of.
+pub const SHIMMED: &[&str] = &["cargo"];
+
+/// **Writes a chat's shims** in `within`'s [`FOLDER`]`/bin`, each running `purlis`: the folder
+/// to put first on the chat's `PATH` ([`path_script`]). Written beside, then moved into place,
+/// so a command starting now never runs half a shim.
+pub fn write_shims(within: &Path, purlis: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bin = within.join(FOLDER).join("bin");
+    std::fs::create_dir_all(&bin)?;
+    std::fs::set_permissions(within.join(FOLDER), std::fs::Permissions::from_mode(0o700))?;
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700))?;
+    for program in SHIMMED {
+        let shim = bin.join(program);
+        let beside = bin.join(format!(".{program}.purlis-{}", std::process::id()));
+        std::fs::write(&beside, shim_text(purlis, program))?;
+        std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::rename(&beside, &shim).inspect_err(|_| {
+            let _ = std::fs::remove_file(&beside);
+        })?;
+    }
+    Ok(bin)
+}
+
+/// **The `purlis` a chat's shims may run**: `found` as its real file, outside every folder in
+/// `writable` (the folders the chat may write), and neither it nor its folder writable by its
+/// group or by others. The same program the chat's hooks run; a chat must never point its
+/// builds at a program it could change.
+pub fn judged_purlis(found: &Path, writable: &[PathBuf]) -> Option<PathBuf> {
+    if !found.is_absolute() {
+        return None;
+    }
+    let real = found.canonicalize().ok()?;
+    let folder = real.parent()?;
+    let (file, folder_meta) = (
+        std::fs::metadata(&real).ok()?,
+        std::fs::metadata(folder).ok()?,
+    );
+    let inside = |path: &Path| {
+        writable.iter().any(|dir| {
+            path.starts_with(dir) || dir.canonicalize().is_ok_and(|dir| path.starts_with(dir))
+        })
+    };
+    (file.is_file()
+        && file.mode() & 0o022 == 0
+        && folder_meta.mode() & 0o022 == 0
+        && !inside(found)
+        && !inside(&real))
+    .then_some(real)
+}
+
+/// **What the file Claude Code reads before each command says for build slots**: the shims'
+/// folder `bin` first on `PATH`, only inside the chat's sandbox. Claude Code reads that file
+/// before a command the person runs with `!` too, outside its sandbox, and the person's own
+/// builds are never slotted. So, as the compile cache does (#7935), it first touches the shim
+/// itself, which changes nothing: only the sandbox refuses that, with "Operation not
+/// permitted". Any other answer, a missing shim included, adds nothing.
+pub fn path_script(bin: &Path) -> String {
+    let quoted = |path: &Path| crate::sandbox::tunnel::sh_quoted(&path.display().to_string());
+    let shim = quoted(&bin.join(SHIMMED[0]));
+    format!(
+        "# Build slots (#9561): this chat's cargo takes a slot of the machine's first. Only inside\n\
+         # the chat's sandbox: a command the person runs with `!` reads this file too, unsandboxed.\n\
+         case $(LC_ALL=C /usr/bin/touch -c -r {shim} {shim} 2>&1) in\n\
+         *'Operation not permitted'*) PATH={}:\"$PATH\"; export PATH ;;\n\
+         esac\n",
+        quoted(bin)
+    )
+}
+
+/// **How a cargo command line is run** ([`read_cargo`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cargo {
+    /// A heavy command: in a slot, labelled.
+    Slotted(Label),
+    /// Anything else, an `[alias]` and what cannot be read included: at once, as written.
+    AtOnce,
+    /// `cargo run`: its build, `build`, slotted; then the run itself, unslotted.
+    Run { build: Vec<OsString> },
+}
+
+/// The subcommands that take a slot, each with the label it is asked under.
+const SLOTTED: &[(&str, &str)] = &[
+    ("build", "cargo build"),
+    ("b", "cargo build"),
+    ("check", "cargo check"),
+    ("c", "cargo check"),
+    ("test", "cargo test"),
+    ("t", "cargo test"),
+    ("bench", "cargo bench"),
+    ("clippy", "cargo clippy"),
+    ("doc", "cargo doc"),
+    ("d", "cargo doc"),
+    ("rustc", "cargo rustc"),
+    ("rustdoc", "cargo rustdoc"),
+    ("fix", "cargo fix"),
+    ("install", "cargo install"),
+    ("nextest", "cargo nextest"),
+    ("llvm-cov", "cargo llvm-cov"),
+    ("miri", "cargo miri"),
+];
+
+/// cargo's global flags that stand alone.
+const FLAGS_ALONE: &[&str] = &[
+    "--locked",
+    "--offline",
+    "--frozen",
+    "-v",
+    "-vv",
+    "--verbose",
+    "-q",
+    "--quiet",
+];
+
+/// cargo's global flags that take the next word.
+const FLAGS_WITH_A_VALUE: &[&str] = &["-C", "--config", "-Z", "--color"];
+
+/// **Which cargo command `args` is**: the first word after the global flags.
+pub fn read_cargo(args: &[OsString]) -> Cargo {
+    let mut at = 0;
+    while let Some(word) = args.get(at).and_then(|word| word.to_str()) {
+        if FLAGS_WITH_A_VALUE.contains(&word) {
+            at += 2;
+        } else if word.starts_with('+')
+            || FLAGS_ALONE.contains(&word)
+            || word.starts_with("--config=")
+            || word.starts_with("--color=")
+            || (word.len() > 2 && (word.starts_with("-Z") || word.starts_with("-C")))
+        {
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    let Some(sub) = args.get(at).and_then(|word| word.to_str()) else {
+        return Cargo::AtOnce;
+    };
+    if sub == "run" || sub == "r" {
+        let mut build = args.to_vec();
+        build[at] = OsString::from("build");
+        if let Some(dashes) = build[at + 1..].iter().position(|word| word == "--") {
+            build.truncate(at + 1 + dashes);
+        }
+        return Cargo::Run { build };
+    }
+    SLOTTED
+        .iter()
+        .find(|(word, _)| *word == sub)
+        .map_or(Cargo::AtOnce, |(_, label)| Cargo::Slotted(Label::of(label)))
+}
+
+/// **The real `name` on `path`**: the first runnable file of that name in an absolute folder
+/// that is not the shim at `shim` (by file identity, not by path) nor any other shim
+/// ([`MARK`]). An error where there is none, so a shim never starts itself again.
+pub fn real_program(
+    name: &str,
+    path: Option<&OsStr>,
+    shim: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let identity = |path: &Path| std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
+    let the_shim = shim.and_then(identity);
+    for dir in std::env::split_paths(path.unwrap_or_default()) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&candidate) else {
+            continue;
+        };
+        if !meta.is_file() || meta.mode() & 0o111 == 0 {
+            continue;
+        }
+        if the_shim == Some((meta.dev(), meta.ino())) || is_a_shim(&candidate) {
+            continue;
+        }
+        return Ok(candidate);
+    }
+    Err(format!(
+        "purlis: no {name} was found on PATH but this chat's build-slot shim"
+    ))
+}
+
+/// Whether the file at `path` is a shim: its first lines carry [`MARK`].
+fn is_a_shim(path: &Path) -> bool {
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(256).read_to_end(&mut head))
+        .is_ok_and(|_| head.windows(MARK.len()).any(|w| w == MARK.as_bytes()))
+}
+
+/// **The fifo a build inside a slotted build inherited**: named by [`FIFO_ENV`], or by
+/// `--jobserver-auth=fifo:` in `CARGO_MAKEFLAGS` or `MAKEFLAGS`, and still there as a fifo.
+pub fn inherited_fifo(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let named = env(FIFO_ENV).map(PathBuf::from);
+    let in_flags = ["CARGO_MAKEFLAGS", "MAKEFLAGS"]
+        .into_iter()
+        .find_map(|name| {
+            let flags = env(name)?.into_string().ok()?;
+            flags
+                .split_whitespace()
+                .find_map(|word| word.strip_prefix("--jobserver-auth=fifo:"))
+                .map(PathBuf::from)
+        });
+    named.into_iter().chain(in_flags).find(|path| {
+        path.is_absolute() && std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_fifo())
+    })
+}
+
+/// **A private jobserver of `width`**: a fifo of this process's own, held open read-write for
+/// as long as this lives (a fifo drops its tokens when its last opener closes it), holding
+/// `width - 1` tokens: the program's own implicit token makes `width`. Removed when dropped.
+pub struct Jobserver {
+    path: PathBuf,
+    width: usize,
+    _held: std::fs::File,
+}
+
+/// Tells this process's fifos apart.
+static FIFOS: AtomicUsize = AtomicUsize::new(0);
+
+impl Jobserver {
+    /// Makes one in `dir`, a folder of the chat's own.
+    pub fn make(dir: &Path, width: usize) -> std::io::Result<Jobserver> {
+        let width = width.max(1);
+        let path = dir.join(format!(
+            "purlis-build-slot-{}-{}.fifo",
+            std::process::id(),
+            FIFOS.fetch_add(1, Ordering::Relaxed)
+        ));
+        nix::unistd::mkfifo(
+            &path,
+            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+        )
+        .map_err(std::io::Error::from)?;
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .and_then(|mut file| {
+                file.write_all(&vec![b'+'; width - 1])?;
+                Ok(file)
+            });
+        match opened {
+            Ok(held) => Ok(Jobserver {
+                path,
+                width,
+                _held: held,
+            }),
+            Err(err) => {
+                let _ = std::fs::remove_file(&path);
+                Err(err)
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// What `CARGO_MAKEFLAGS` and `MAKEFLAGS` say: GNU make 4.4's form, as measured.
+    pub fn flags(&self) -> String {
+        format!(
+            "-j{} --jobserver-auth=fifo:{}",
+            self.width,
+            self.path.display()
+        )
+    }
+}
+
+impl Drop for Jobserver {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// **Where a build asks for its slot**: a way to reach the chat's hook socket, and the chat.
+pub struct Asking<'a> {
+    pub connect: &'a mut dyn FnMut() -> Option<UnixStream>,
+    pub chat: u32,
+    pub token: Option<crate::hookwire::ChatToken>,
+    /// How long it tries to reach a host that went away while it waited ([`RECONNECTS_FOR`]).
+    pub reconnects_for: Duration,
+}
+
+/// **What the asking came to**: how wide to build and how, why where it is unslotted, and the
+/// connection that is the lease, held for as long as the build runs.
+pub struct Asked {
+    pub width: usize,
+    pub how: How,
+    pub why: Option<String>,
+    pub lease: Option<UnixStream>,
+}
+
+/// **Asks for a slot for a build labelled `label`**, on a machine of `shape`, telling `say` its
+/// place once per change and its grant where it waited. Without `asking`, or with no host that
+/// answers, it builds at once a slot wide.
+pub fn ask(
+    asking: Option<&mut Asking<'_>>,
+    label: Label,
+    shape: Shape,
+    say: &mut dyn FnMut(&str),
+) -> Asked {
+    let gone = |why: &str| Asked {
+        width: shape.width,
+        how: How::Unslotted,
+        why: Some(why.to_owned()),
+        lease: None,
+    };
+    let Some(asking) = asking else {
+        return gone("this command runs outside a chat purlis started");
+    };
+    let started = Instant::now();
+    let mut told: Option<(usize, usize, usize)> = None;
+    let mut host_went: Option<Instant> = None;
+    let mut tries = 0u32;
+    loop {
+        let reached = (asking.connect)().and_then(|mut connection| {
+            let line = crate::hookwire::line_with(
+                asking.token.as_ref(),
+                &Ask {
+                    chat: asking.chat,
+                    build_slot: label.as_str().to_owned(),
+                },
+            )
+            .ok()?;
+            connection.write_all(&line).ok()?;
+            Some(connection)
+        });
+        if let Some(connection) = reached {
+            match answers(connection, shape, &mut told, say) {
+                Answered::Run(width, how, why, lease) => {
+                    if how == How::Slotted && told.is_some() {
+                        say(&format!(
+                            "purlis: build slot taken after {}: {width} cores",
+                            spoken(started.elapsed())
+                        ));
+                    }
+                    return Asked {
+                        width,
+                        how,
+                        why,
+                        lease,
+                    };
+                }
+                Answered::Ended if told.is_none() && host_went.is_none() => {
+                    return gone("the app ended the request without an answer");
+                }
+                Answered::Ended => {}
+            }
+        } else if told.is_none() && host_went.is_none() {
+            return gone("the app's hook socket did not answer");
+        }
+        // The host went away while this waited: reach one again, a while, with jitter.
+        let since = *host_went.get_or_insert_with(Instant::now);
+        if since.elapsed() >= asking.reconnects_for {
+            return gone("the app went away while this build waited");
+        }
+        tries += 1;
+        let jitter = u64::from(std::process::id() % 7) * 37;
+        let pause = Duration::from_millis((200u64 << tries.min(4)) + jitter)
+            .min(asking.reconnects_for.saturating_sub(since.elapsed()));
+        std::thread::sleep(pause);
+    }
+}
+
+enum Answered {
+    Run(usize, How, Option<String>, Option<UnixStream>),
+    /// The connection ended before a build was told to run.
+    Ended,
+}
+
+/// Reads the host's answers on `connection` until one says to build.
+fn answers(
+    connection: UnixStream,
+    shape: Shape,
+    told: &mut Option<(usize, usize, usize)>,
+    say: &mut dyn FnMut(&str),
+) -> Answered {
+    let Ok(reading) = connection.try_clone() else {
+        return Answered::Ended;
+    };
+    let mut lines = BufReader::new(reading);
+    loop {
+        let mut line = String::new();
+        match lines.read_line(&mut line) {
+            Ok(0) | Err(_) => return Answered::Ended,
+            Ok(_) => {}
+        }
+        let why = match serde_json::from_str::<Said>(line.trim_end()) {
+            Ok(Said::Refused { refused, .. }) => Some(refused),
+            Ok(_) => None,
+            Err(_) => Some("the app did not take the request".to_owned()),
+        };
+        match Next::of(&line, shape) {
+            Next::Wait { place, held, slots } => {
+                if *told != Some((place, held, slots)) {
+                    *told = Some((place, held, slots));
+                    say(&format!(
+                        "purlis: waiting for a build slot: {} in line, {held} of {slots} slots \
+                         held. Run long builds in the background.",
+                        ordinal(place)
+                    ));
+                }
+            }
+            Next::Run { width, how } => {
+                let lease = match how {
+                    How::Slotted | How::Overflow => Some(connection),
+                    How::Unslotted => None,
+                };
+                if how == How::Overflow {
+                    say(&format!(
+                        "purlis: waited {} minutes for a build slot: building now, {width} cores \
+                         wide",
+                        super::WAITS_AT_MOST.as_secs() / 60
+                    ));
+                }
+                return Answered::Run(width, how, why, lease);
+            }
+        }
+    }
+}
+
+/// `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`.
+fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// `40s`, `1m 40s`.
+fn spoken(took: Duration) -> String {
+    let secs = took.as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}
+
+/// **A build to run in a slot.**
+pub struct Build {
+    /// The real program.
+    pub program: PathBuf,
+    /// Its arguments for the slotted part.
+    pub args: Vec<OsString>,
+    /// Where it is `cargo run`, the run's own arguments, run once the build part succeeded,
+    /// with the slot let go and under the same jobserver.
+    pub then: Option<Vec<OsString>>,
+    pub label: Label,
+    /// The chat's own temp folder, where the fifo is made.
+    pub temp: PathBuf,
+    pub shape: Shape,
+    /// Whether this process passes TERM, INT and HUP on to the program: the command line's
+    /// run does; a test, which shares its process with others, does not.
+    pub forwards_signals: bool,
+}
+
+/// **Runs `build`**: asks for its slot, then runs it under a private jobserver of the width it
+/// was given, telling `say` what the chat should know. Its exit code: the program's, or 128 and
+/// the signal that ended it.
+pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&str)) -> i32 {
+    let asked = ask(asking, build.label, build.shape, say);
+    if asked.how == How::Unslotted {
+        told_unslotted_once(&build.temp, asked.width, asked.why.as_deref(), say);
+    }
+    let jobserver = Jobserver::make(&build.temp, asked.width);
+    let first = spawned(
+        build,
+        &build.args,
+        asked.width,
+        jobserver.as_ref().ok(),
+        say,
+    );
+    let code = exit_code(first);
+    drop(asked.lease);
+    match &build.then {
+        Some(run) if code == 0 => exit_code(spawned(
+            build,
+            run,
+            asked.width,
+            jobserver.as_ref().ok(),
+            say,
+        )),
+        _ => code,
+    }
+}
+
+/// Says once per chat (a mark in its temp folder) that its builds run unslotted, and why.
+fn told_unslotted_once(temp: &Path, width: usize, why: Option<&str>, say: &mut dyn FnMut(&str)) {
+    let mark = temp.join(TOLD_UNSLOTTED);
+    if std::fs::symlink_metadata(&mark).is_ok() {
+        return;
+    }
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&mark);
+    say(&format!(
+        "purlis: building without a build slot, {width} cores wide ({}). Said once per chat.",
+        why.unwrap_or("no slot was handed")
+    ));
+}
+
+/// The program run with `args`, under `jobserver` (or `CARGO_BUILD_JOBS` of `width` where none
+/// could be made), and waited for.
+fn spawned(
+    build: &Build,
+    args: &[OsString],
+    width: usize,
+    jobserver: Option<&Jobserver>,
+    say: &mut dyn FnMut(&str),
+) -> std::io::Result<ExitStatus> {
+    let mut command = Command::new(&build.program);
+    command.args(args).env_remove(SHIM_ENV);
+    let width_word = width.to_string();
+    match jobserver {
+        Some(jobserver) => {
+            let flags = jobserver.flags();
+            command
+                .env("CARGO_MAKEFLAGS", &flags)
+                .env("MAKEFLAGS", &flags)
+                .env(FIFO_ENV, jobserver.path());
+        }
+        None => {
+            command
+                .env("CARGO_BUILD_JOBS", &width_word)
+                .env_remove("CARGO_MAKEFLAGS")
+                .env_remove("MAKEFLAGS")
+                .env_remove(FIFO_ENV);
+        }
+    }
+    for threads in ["RUST_TEST_THREADS", "NEXTEST_TEST_THREADS"] {
+        if std::env::var_os(threads).is_none() {
+            command.env(threads, &width_word);
+        }
+    }
+    let mut child = crate::forklock::spawn(&mut command).inspect_err(|err| {
+        say(&format!(
+            "purlis: {} did not start: {err}",
+            build.program.display()
+        ));
+    })?;
+    if !build.forwards_signals {
+        return child.wait();
+    }
+    let caught = Arc::new(AtomicUsize::new(0));
+    let ids: Vec<signal_hook::SigId> = [
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGINT,
+        signal_hook::consts::SIGHUP,
+    ]
+    .into_iter()
+    .filter_map(|signal| {
+        signal_hook::flag::register_usize(signal, Arc::clone(&caught), signal as usize).ok()
+    })
+    .collect();
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+    let waited = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(err) => break Err(err),
+        }
+        let signal = caught.swap(0, Ordering::SeqCst);
+        if signal != 0
+            && let Ok(signal) =
+                nix::sys::signal::Signal::try_from(i32::try_from(signal).unwrap_or(0))
+        {
+            let _ = nix::sys::signal::kill(pid, signal);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    for id in ids {
+        signal_hook::low_level::unregister(id);
+    }
+    waited
+}
+
+/// An exit code for what the program came to.
+fn exit_code(status: std::io::Result<ExitStatus>) -> i32 {
+    use std::os::unix::process::ExitStatusExt as _;
+    match status {
+        Ok(status) => status
+            .code()
+            .or_else(|| status.signal().map(|signal| 128 + signal))
+            .unwrap_or(1),
+        Err(_) => 127,
+    }
+}
+
+/// **`purlis build-slot` itself**, where it is this process's command: its exit code, or `None`
+/// where the command is another.
+pub fn run_if_asked() -> Option<i32> {
+    let argv: Vec<OsString> = std::env::args_os().collect();
+    if argv.get(1).map(OsString::as_os_str) != Some(OsStr::new(WORD)) {
+        return None;
+    }
+    Some(from_the_command_line(&argv[2..], &|name| {
+        std::env::var_os(name)
+    }))
+}
+
+/// `purlis build-slot <program> [--] <args…>`, with the environment read through `env`.
+pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<OsString>) -> i32 {
+    let mut say = |said: &str| {
+        let _ = writeln!(std::io::stderr(), "{said}");
+    };
+    let Some(program) = words.first() else {
+        say("purlis: usage: purlis build-slot <program> -- <arguments>");
+        return 2;
+    };
+    let mut args = &words[1..];
+    if args.first().is_some_and(|word| word == "--") {
+        args = &args[1..];
+    }
+    let name = program.to_string_lossy().into_owned();
+    let real = if name.contains('/') {
+        Ok(PathBuf::from(program))
+    } else {
+        real_program(
+            &name,
+            env("PATH").as_deref(),
+            env(SHIM_ENV).as_deref().map(Path::new),
+        )
+    };
+    let real = match real {
+        Ok(real) => real,
+        Err(why) => {
+            say(&why);
+            return 127;
+        }
+    };
+    let is_cargo = Path::new(&name).file_name() == Some(OsStr::new("cargo"));
+    let (label, then, slotted_args) = if is_cargo {
+        match read_cargo(args) {
+            Cargo::AtOnce => return at_once(&real, args),
+            Cargo::Slotted(label) => (label, None, args.to_vec()),
+            Cargo::Run { build } => (Label::of("cargo build"), Some(args.to_vec()), build),
+        }
+    } else {
+        (Label::ABuild, None, args.to_vec())
+    };
+    // A build inside a slotted build: at once, under the jobserver it inherited.
+    if inherited_fifo(env).is_some() {
+        return at_once(&real, args);
+    }
+    let temp = env("TMPDIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(std::env::temp_dir);
+    let build = Build {
+        program: real,
+        args: slotted_args,
+        then,
+        label,
+        temp,
+        shape: Shape::of_this_machine(),
+        forwards_signals: true,
+    };
+    let socket = env(crate::hookwire::SOCKET_ENV).filter(|socket| !socket.is_empty());
+    let chat = env(crate::hookwire::CHAT_ENV)
+        .and_then(|chat| chat.to_str().and_then(|chat| chat.parse::<u32>().ok()));
+    let token = crate::hookwire::ChatToken::read(&|name| {
+        env(name).and_then(|value| value.into_string().ok())
+    });
+    match socket.zip(chat) {
+        Some((socket, chat)) => {
+            let mut connect = || UnixStream::connect(&socket).ok();
+            let mut asking = Asking {
+                connect: &mut connect,
+                chat,
+                token,
+                reconnects_for: RECONNECTS_FOR,
+            };
+            run(&build, Some(&mut asking), &mut say)
+        }
+        None => run(&build, None, &mut say),
+    }
+}
+
+/// Runs `program` in this process's place, as written: a light command, or a build inside a
+/// slotted one.
+fn at_once(program: &Path, args: &[OsString]) -> i32 {
+    use std::os::unix::process::CommandExt as _;
+    let err = Command::new(program).args(args).env_remove(SHIM_ENV).exec();
+    let _ = writeln!(
+        std::io::stderr(),
+        "purlis: {} did not start: {err}",
+        program.display()
+    );
+    127
+}
+
+#[cfg(test)]
+mod tests;

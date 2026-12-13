@@ -81,6 +81,7 @@ mod a_chat_runs_on_its_profiles_pinned_version;
 mod a_chat_s_finished_branch_folder_is_removed_by_the_app;
 mod a_chat_that_asks_in_a_loop_is_stopped_before_it_spends_the_persons_budget;
 mod a_chat_with_no_mint_has_no_forge_credential;
+mod a_chats_cargo_builds_in_its_build_slot;
 #[cfg(all(unix, feature = "forge-wiring"))]
 mod a_chats_forge_listener_follows_a_gitlab_com_artifact_redirect_once_and_no_other;
 #[cfg(all(unix, feature = "forge-wiring"))]

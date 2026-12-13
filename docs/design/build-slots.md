@@ -287,3 +287,61 @@ on the hook socket, the session host's one pool for all its projects, and the re
 host's answers into a width that fails open and never runs wider than a slot (`Next::of`), for
 the shim to use. A chat's leases are keyed by its project's channel and its number, since chat
 numbers are a project's own.
+
+**Part 2 is built** (`crates/purlis-core/src/buildslots/shim.rs`, `purlis build-slot`): the
+shim and its folder first on a sandboxed Claude Code chat's `PATH`. sccache's own jobserver
+is not in it: measured below, sccache 0.19 takes none. As built, against the design above:
+
+- **Where the shim lives.** `.purlis/app/ssh/chat-<pid>-*/purlis-build-slot/bin/cargo`: the
+  chat's own folder under the app's state, where its `claude-env.sh` is written, so the shim
+  goes when the chat does. `purlis` is the one beside the app, judged as a real file outside
+  every folder the chat may write, neither it nor its folder writable by group or others
+  (`judged_purlis`). The sandbox's own owner rule for sccache is not used: an app dragged into
+  `/Applications` is its owner's to write, and is the same program the chat's hooks run.
+- **The shim names itself** (`PURLIS_BUILD_SLOT_SHIM="$0"`), and carries a marker line, so the
+  real cargo is the next on `PATH` that is neither that file (by device and inode) nor any shim.
+- **cargo stays in the shim's process group**, not one of its own. A harness that ends a command
+  by its process group, or a Ctrl-C, reaches cargo directly; the shim also passes TERM, INT and
+  HUP on to cargo's process, and exits with cargo's status (128 and the signal where a signal
+  ended it). A group of its own would leave cargo running after a group kill.
+- **The waiting chat's age.** Slice 1's fix round changes overflow; the shim only reads
+  `{"overflow": w}` as "build now, at most 2 wide" and keeps its connection open, so it does not
+  depend on how the host orders overflow.
+- **The host gone while it waits:** it tries again with a jittered backoff (200 ms doubling to
+  3.2 s) for up to 60 s, then builds at once a slot wide.
+- **Told once:** a chat building unslotted is told so once, marked in its temp folder
+  (`purlis-build-slot.unslotted`).
+
+### sccache's own jobserver, measured
+
+Measured on 2026-12-13 in a task chat on this 12-core Mac, with cargo 1.100.1 and sccache
+0.19.0, by the design's method: the crate of 120 functions with `codegen-units = 16`, built
+through `purlis build-slot cargo -- build` (`CARGO_INCREMENTAL=0`, so sccache's server runs the
+compile), `RUSTC` a wrapper that logs the jobserver the compiling rustc inherits and how many
+tokens it holds free. Each run changed the crate, so the server ran rustc on a cache miss.
+
+| the chat's sccache server started                                   | the compiling rustc's jobserver | free tokens |
+| ------------------------------------------------------------------- | ------------------------------- | ----------- |
+| as today (no jobserver handed)                                      | the server's own pipe, `3,4`    | 11          |
+| under a fifo jobserver of 4 (`--jobserver-auth=fifo:PATH`, 3 tokens) | the server's own pipe, `3,4`    | 11          |
+| under a pipe jobserver of 3 (`--jobserver-auth=R,W`, 2 tokens)       | the server's own pipe, `3,4`    | 11          |
+
+**sccache 0.19 takes no inherited jobserver, in either form.** It always makes its own pool of
+cores − 1 tokens and hands that to the rustc it runs. The fifo held no tokens after the server
+started, although the starter kept its descriptor open across the `exec`, so the server also
+seems to close the descriptors it inherits. Its binary names no variable that sizes the pool.
+The remedy the section above proposed, reading sccache's source, does not hold for the version
+on this machine, so part 2 does not ship it: a slotted build with the compile cache on is still
+bounded at about K rustc processes, each up to T threads in codegen.
+
+What could still bound it, each needing a ruling:
+
+- **Turn sccache off inside a slotted build** (the shim drops `RUSTC_WRAPPER`): the slot then
+  bounds rustc's threads exactly, as measured without sccache, and each build loses its cache.
+- **A patch to sccache** that takes an inherited jobserver over its own pool, and a pinned
+  version that has it.
+- **Fewer slots while the compile cache is on**, accepting the overshoot within each.
+
+The fail-open path was also seen end to end here: the app this chat runs under does not know the
+`build_slot` line yet, so `purlis build-slot` said once "building without a build slot, 4 cores
+wide (the app did not take the request)" and built under a fifo of 4.

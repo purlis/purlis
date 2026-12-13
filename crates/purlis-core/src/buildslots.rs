@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **Build slots: one machine-wide limit on chats' heavy builds** (#9561,
-//! `docs/design/build-slots.md`). This is the pool and the host's line (the design's part 1);
-//! the shim that asks for a slot is a later part.
+//! `docs/design/build-slots.md`). This is the pool and the host's line (the design's part 1),
+//! and the shim that asks for a slot ([`shim`], part 2).
 //!
 //! - **The pool** ([`Pool`]) is a value in the session host's memory, shared by every project
 //!   the host holds, never written to disk. It has [`Shape::slots`] slots of [`Shape::width`]
@@ -20,6 +20,7 @@
 //! - **Fails open, never wide** ([`Next::of`]): whatever the host answers, or fails to, the
 //!   asker builds, and always under a width no greater than a slot's.
 //! - **Counts only:** what a chat is told names no other chat.
+//! - **The asker** is a chat's `cargo` shim, which runs `purlis build-slot` ([`shim`], part 2).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -28,6 +29,8 @@ use std::time::{Duration, Instant};
 mod held;
 #[cfg(unix)]
 pub use held::Slots;
+#[cfg(unix)]
+pub mod shim;
 
 /// How wide a build runs that waited too long or was refused a place: 2, or a slot's width
 /// where that is narrower.

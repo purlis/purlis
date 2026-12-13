@@ -422,8 +422,9 @@ signal-hook = "0.4"
 # `pthread_sigmask`. Already in this workspace's lockfile. `net` is for `getifaddrs`: the egress
 # proxy and the sandbox's hosts refuse this machine's own interface addresses (#1341).
 # `resource` is for `setrlimit`: a brokered run writes no core file, which would hold its values
-# (#2047).
-nix = { version = "0.32", default-features = false, features = ["signal", "net", "resource"] }
+# (#2047). `fs` is for `mkfifo`: a chat's build runs under a private fifo jobserver of its
+# build slot's width (#9561).
+nix = { version = "0.32", default-features = false, features = ["signal", "net", "resource", "fs"] }
 # Delete on a workspace's own files (#5376) sends to the system's Trash, and never deletes for
 # good: the freedesktop.org trash on Linux (its `freedesktop` feature), `NSFileManager`'s on macOS.
 # The standard crate for it; without its default `chrono`, which only dates a Linux trash entry

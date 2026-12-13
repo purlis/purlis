@@ -5602,6 +5602,13 @@ fn main() -> ExitCode {
     if let Some(code) = purlis_core::sweep::child::delete_if_asked() {
         std::process::exit(code);
     }
+    // Run by a chat's `cargo` shim (#9561): `purlis build-slot <program> -- <args>` takes the
+    // chat's build slot and runs the program in it, under a private jobserver of the slot's
+    // width. Nothing else of the command runs: it starts with each of the chat's builds.
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::buildslots::shim::run_if_asked() {
+        std::process::exit(code);
+    }
     // FIRST, before anything that could panic, argv and clap included: a guard that crashed
     // must refuse the tool call, not allow it (#349).
     if is_a_pretooluse_call(&std::env::args_os().collect::<Vec<_>>()) {
