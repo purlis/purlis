@@ -340,6 +340,56 @@ fn a_brace_the_shell_expands_beside_a_quoted_one_is_held() {
     ]);
 }
 
+/// A brace nested in another is read where the outer one starts: one that opens a word opens it,
+/// whichever brace holds the comma (#9562's review).
+#[test]
+fn a_nested_brace_that_opens_a_word_is_held() {
+    purlis_core::unsteered!();
+    held(&[
+        "gh api {repos/o/r/pulls/5/merge,{-XPUT,-i}}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,{-i,--silent}}",
+        "gh api repos/o/r/pulls/5/merge {{-XPUT,-i},--silent}",
+        "gh api repos/o/r/pulls/5/merge {{-X,PUT},-i}",
+        "gh api repos/o/r/pulls/5/merge {{--method,PUT},-i}",
+        "gh api repos/o/r/pulls/5/merge {{-XPUT,-fmerge_method=squash},-i}",
+        "gh api repos/o/r/pulls/5/merge --jq '{a,b}' {{-XPUT,-i},--silent}",
+        "gh api repos/o/r/pulls/5/merge {{-XPUT,-i},--silent} --jq '{a,b}'",
+        "gh api repos/o/r/pulls/5/merge {-i,{-XPUT,--silent}}",
+        "glab api projects/p/merge_requests/5/merge {{-XPUT,-i},--silent}",
+        "gh api repos/o/r/pulls/5/merge {{-XPUT,x},y}",
+        "gh api repos/o/r/pulls/5/merge {x,{-XPUT,y}}",
+    ]);
+}
+
+/// An outer brace whose element holds a brace with no comma still expands, written plainly or
+/// carried by `eval`, a shell's `-c`, a heredoc, a substitution or a wrapper (#9562's review).
+#[test]
+fn a_brace_holding_a_commaless_brace_is_held() {
+    purlis_core::unsteered!();
+    held(&[
+        "gh api repos/o/r/pulls/5/merge {-XPUT,-Hx:{y}}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,--jq={}}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,--jq=.{}}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,-q{a}}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,--template={{.x}}}",
+        "gh api repos/o/r/pulls/5/merge {-XPUT,{x}}",
+        "gh api repos/o/r/pulls/5/merge {{x},-XPUT}",
+        "gh api repos/o/r/pulls/5/merge {-X,{x}} PUT",
+        "gh api repos/o/r/pulls/5/merge {--method=PUT,{x}}",
+        "eval 'gh api repos/o/r/pulls/5/merge {-XPUT,{x}}'",
+        "bash -c 'gh api repos/o/r/pulls/5/merge {-XPUT,{x}}'",
+        "bash <<'EOF'\ngh api repos/o/r/pulls/5/merge {-XPUT,{x}}\nEOF",
+        "x=$(gh api repos/o/r/pulls/5/merge {-XPUT,{x}})",
+        "env gh api repos/o/r/pulls/5/merge {-XPUT,{x}}",
+        "command gh api repos/o/r/pulls/5/merge {-XPUT,{x}}",
+        "noglob gh api repos/o/r/pulls/5/merge {-XPUT,{x}}",
+        "time gh api repos/o/r/pulls/5/merge {-XPUT,{x}}",
+        "eval 'gh api repos/o/r/pulls/5/merge {{-XPUT,-i},--silent}'",
+        "bash -c 'gh api repos/o/r/pulls/5/merge {{-XPUT,-i},--silent}'",
+        "x=$(gh api repos/o/r/pulls/5/merge {{-XPUT,-i},--silent})",
+    ]);
+}
+
 #[test]
 fn literal_merges_found_on_the_way_are_held() {
     purlis_core::unsteered!();

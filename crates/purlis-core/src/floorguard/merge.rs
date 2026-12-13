@@ -68,18 +68,59 @@ pub(super) fn speaks_of_merging(word: &str) -> bool {
 /// A word the shell fills in or expands, so its value is not on the command line: a parameter or
 /// command substitution, a glob, a brace expansion or a tilde.
 pub(super) fn opaque(word: &str) -> bool {
-    word.contains(['$', '`', '*', '?', '[', '~']) || brace_expansion_re().is_match(word)
+    word.contains(['$', '`', '*', '?', '[', '~']) || brace_expansion(word)
 }
 
-/// Whether a word holds a brace the shell expands ([`brace_expansion_re`]).
+/// Whether a word holds a brace the shell expands ([`brace_expansions`]).
 pub(super) fn brace_expansion(word: &str) -> bool {
-    brace_expansion_re().is_match(word)
+    brace_expansions(word).next().is_some()
 }
 
-/// `{a,b}` or `{1..3}`: a brace the shell expands. `{owner}` is a CLI placeholder, not one.
-fn brace_expansion_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\{[^{}]*(,|\.\.)[^{}]*\}").expect("compiles"))
+/// **Where each brace the shell may expand starts in `text`, in characters**: `{a,b}` or
+/// `{1..3}`, read by depth from the OUTERMOST brace. A `{` with its matching `}` is one when
+/// anything between them, at any depth, holds a `,` or `..`, so a brace nested in another
+/// (`{a,{b,c}}`, `{{a,b},c}`) or holding one with no comma (`{a,b{c}}`) is read where the
+/// outer one starts, never where the innermost one does (#9562's review). That over-reads a
+/// brace that only nests one (`{{a,b}}`), which nothing plain needs. A `{` with no `}` to match
+/// it is literal, and the reading goes on after it. `{owner}` is a CLI placeholder, not one.
+fn brace_expansions(text: &str) -> impl Iterator<Item = usize> {
+    let chars: Vec<char> = text.chars().collect();
+    // The `}` that matches each `{`, by depth, in one pass.
+    let mut closes = vec![None; chars.len()];
+    let mut open = Vec::new();
+    for (j, &c) in chars.iter().enumerate() {
+        match c {
+            '{' => open.push(j),
+            '}' => {
+                if let Some(o) = open.pop() {
+                    closes[o] = Some(j);
+                }
+            }
+            _ => {}
+        }
+    }
+    // How many `,` and `..` come before each place, so a span's count is one subtraction.
+    let mut marks = Vec::with_capacity(chars.len() + 1);
+    marks.push(0usize);
+    for (j, &c) in chars.iter().enumerate() {
+        let mark = c == ',' || (c == '.' && chars.get(j + 1) == Some(&'.'));
+        marks.push(marks[j] + usize::from(mark));
+    }
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match closes[i] {
+            Some(close) if chars[i] == '{' => {
+                // A `..` counted before `close` ends before it too, as `close` is no `.`.
+                if marks[close] > marks[i + 1] {
+                    found.push(i);
+                }
+                i = close + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    found.into_iter()
 }
 
 /// A placeholder a forge CLI fills in from the checkout, in an endpoint or a `-F` field: gh's
@@ -1213,11 +1254,11 @@ fn filled_in(spelled: &str, bound: Option<&str>) -> bool {
 /// Whether `bare`, the unquoted text of a word, holds a brace expansion that could begin the
 /// word or a flag: one with no plain literal start before it, or after a `-` start. A brace after
 /// plain text that is no `-` only makes more paths under that text (the same rule as a glob).
+/// Each brace is read where its outermost `{` stands ([`brace_expansions`]): a nested one that
+/// opens the word opens it, wherever its innermost comma is.
 fn brace_held(bare: &str, lead: Option<usize>) -> bool {
-    brace_expansion_re().find(bare).is_some_and(|m| {
-        let at = bare[..m.start()].chars().count();
-        at == 0 || lead.is_some_and(|lead| at >= lead) || bare.starts_with('-')
-    })
+    brace_expansions(bare)
+        .any(|at| at == 0 || lead.is_some_and(|lead| at >= lead) || bare.starts_with('-'))
 }
 
 /// The base name of a call's program if it is a forge CLI.
@@ -2692,4 +2733,67 @@ fn push_options(args: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{brace_expansion, filled_in, opaque};
+
+    /// A brace nested in another that opens the word is read where the outer one starts, so
+    /// the word may be a flag (#9562's review).
+    #[test]
+    fn a_nested_brace_that_opens_a_word_is_filled_in() {
+        for word in [
+            "{repos/o/r/pulls/5/merge,{-XPUT,-i}}",
+            "{-XPUT,{-i,--silent}}",
+            "{{-XPUT,-i},--silent}",
+            "{{-X,PUT},-i}",
+            "{{--method,PUT},-i}",
+            "{-i,{-XPUT,--silent}}",
+            "-{{XPUT,x},y}",
+            "''{{-XPUT,x},y}",
+        ] {
+            assert!(filled_in(word, None), "not filled in: {word}");
+        }
+    }
+
+    /// An outer brace whose element holds a brace with no comma still expands (#9562's
+    /// review).
+    #[test]
+    fn a_brace_holding_a_commaless_brace_is_filled_in() {
+        for word in [
+            "{-XPUT,-Hx:{y}}",
+            "{-XPUT,--jq={}}",
+            "{-XPUT,--jq=.{}}",
+            "{-XPUT,-q{a}}",
+            "{-XPUT,--template={{.x}}}",
+            "{-XPUT,{x}}",
+            "{{x},-XPUT}",
+        ] {
+            assert!(filled_in(word, None), "not filled in: {word}");
+            assert!(opaque(word), "not opaque: {word}");
+            assert!(brace_expansion(word), "no brace expansion: {word}");
+        }
+    }
+
+    /// What stays one plain word: a brace after a plain start, a quoted or escaped brace, a
+    /// brace with no comma or `..` at any depth, and a `{` nothing closes.
+    #[test]
+    fn a_brace_that_cannot_open_a_word_is_not_filled_in() {
+        for word in [
+            "repos/o/r/{a,{b,c}}",
+            "'{-XPUT,{x}}'",
+            "\\{-XPUT,x}",
+            "{x}",
+            "{{x}}",
+            "{-XPUT,",
+            "{owner}/{repo}",
+            "x{1..3}",
+        ] {
+            assert!(!filled_in(word, None), "filled in: {word}");
+        }
+        assert!(brace_expansion("{1..3}"));
+        assert!(!brace_expansion("{1.3}"));
+        assert!(!brace_expansion("{.}."));
+    }
 }
