@@ -1321,7 +1321,7 @@ pub(crate) fn merge_waits_in(
     number: u64,
 ) -> Option<purlis_core::forge::proxy::MergeWaits> {
     match planes.held_at(project) {
-        Some(held) => held.merge_holds().waits_on(host, port, repo, number),
+        Some(held) => crate::mergeholds::waits_in(&*held, host, port, repo, number),
         None => planes.queued_merges().and_then(|store| {
             crate::mergeholds::kept_queued(store, project, host, port, repo, number)
         }),

@@ -4465,8 +4465,9 @@ impl HeldSinks for PlanesMergeWaits {
 /// through the app's glue rather than a stub closure: a chat's route, started by
 /// `ForgeRoutes::start` as every chat's is, carries `PATCH pulls/7 {"base": …}` to the proxy;
 /// the proxy asks its `HeldSinks`, which asks the open project's own merge holds in `Planes`.
-/// With an ask waiting on `acme/app`'s 7, the retarget is refused; once the person's Don't merge
-/// puts the ask away, the same retarget is carried.
+/// With an ask waiting on `acme/app`'s 7, the retarget is refused; once the ask has gone, the
+/// route asks the forge whether the person queued the request meanwhile (#9548): the same
+/// retarget is carried while the forge says it is open, and refused once it says it is queued.
 #[test]
 fn a_chats_retarget_is_refused_through_the_route_and_the_planes_merge_holds() {
     use purlis_core::mergehold::{Facts, MergeKey, Ruleset};
@@ -4543,8 +4544,16 @@ fn a_chats_retarget_is_refused_through_the_route_and_the_planes_merge_holds() {
     );
 
     held.merge_holds().forget(4);
+    held.merge_holds()
+        .forge_says_for_a_test(Some(purlis_core::forge::pr::Landing::Open));
     assert!(
         matches!(retarget(), Outcome::Forward(_)),
-        "the ask is gone: the retarget is carried again"
+        "the ask is gone and the request open: the retarget is carried again"
+    );
+    held.merge_holds()
+        .forge_says_for_a_test(Some(purlis_core::forge::pr::Landing::Queued));
+    assert!(
+        matches!(retarget(), Outcome::Refused(Refusal::RetargetWhileQueued)),
+        "the person queued it on the forge since: the retarget is refused at once"
     );
 }

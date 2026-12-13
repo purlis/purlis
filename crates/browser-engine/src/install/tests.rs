@@ -274,3 +274,26 @@ fn a_server_error_is_not_asked_again_past_the_download_s_total_time() {
     );
     assert_eq!(heard.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn the_download_speaks_tls_over_ring_with_the_webs_roots() {
+    let tls = super::tls();
+    let provider = tls
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .expect("a provider: without one, `ureq` panics on its first https request");
+    #[expect(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
+    // The key-exchange groups are what tells ring from aws-lc, which offers the same suites
+    // and adds X25519MLKEM768.
+    let offers = |p: &rustls::crypto::CryptoProvider| -> (Vec<String>, Vec<String>) {
+        let suites = p.cipher_suites.iter();
+        let groups = p.kx_groups.iter();
+        (
+            suites.map(|s| format!("{:?}", s.suite())).collect(),
+            groups.map(|g| format!("{:?}", g.name())).collect(),
+        )
+    };
+    assert_eq!(offers(provider), offers(&ring));
+    assert!(matches!(tls.root_certs(), ureq::tls::RootCerts::WebPki));
+}

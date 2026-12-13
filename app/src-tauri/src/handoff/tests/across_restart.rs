@@ -329,8 +329,11 @@ fn a_turn_s_roster_names_a_task_only_its_dispatch_record_knows_and_drops_it_once
     };
     let orphan = vec![(purlis_core::dispatched::NO_NUMBER_KNOWN, "forms".to_owned())];
     assert_eq!(roster(&held), orphan);
-    // Asked again with nothing changed, it is the same.
-    assert_eq!(roster(&held), orphan);
+    // Asked again with nothing changed, it is counted among the unchanged, not listed again
+    // (#9570).
+    let again = working(&held, &id, steward, purlis_core::awareness::Tell::Turn);
+    assert!(again.open_tasks.is_empty(), "{:?}", again.open_tasks);
+    assert!(again.unchanged_tasks >= 1, "{again:?}");
 
     // Its record ends: the next turn's roster no longer names it.
     assert!(

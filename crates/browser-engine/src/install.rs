@@ -334,6 +334,20 @@ impl Default for Https {
     }
 }
 
+/// The download's TLS: the web's roots (`ureq`'s default), over `ring`, as purlis-core's agents
+/// are. Since 3.6 `ureq` picks aws-lc-rs only under its `rustls` feature, which this crate leaves
+/// off, and an agent with no provider panics on its first `https` request.
+fn tls() -> ureq::tls::TlsConfig {
+    // rustls 0.23.48 deprecates `ring` for having no post-quantum key exchange; leaving it is a
+    // decision of its own (purlis-core's `tlsroute::ring_provider`), not part of a version bump.
+    #[expect(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::WebPki)
+        .unversioned_rustls_crypto_provider(Arc::new(ring))
+        .build()
+}
+
 impl Fetch for Https {
     fn fetch(&self, url: &str) -> io::Result<Box<dyn Read + '_>> {
         self.fetch_sized(url).map(|(body, _)| body)
@@ -346,6 +360,7 @@ impl Fetch for Https {
             .timeout_connect(Some(Duration::from_secs(30)))
             .max_redirects(0)
             .http_status_as_error(false)
+            .tls_config(tls())
             .build()
             .into();
         // One deadline for the whole download: each request, a redirect's included, gets only
