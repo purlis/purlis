@@ -274,3 +274,22 @@ fn a_server_error_is_not_asked_again_past_the_download_s_total_time() {
     );
     assert_eq!(heard.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn the_download_speaks_tls_over_ring_with_the_webs_roots() {
+    let tls = super::tls();
+    let provider = tls
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .expect("a provider: without one, `ureq` panics on its first https request");
+    #[expect(deprecated)]
+    let ring = rustls::crypto::ring::default_provider();
+    let names = |p: &rustls::crypto::CryptoProvider| -> Vec<String> {
+        p.cipher_suites
+            .iter()
+            .map(|s| format!("{:?}", s.suite()))
+            .collect()
+    };
+    assert_eq!(names(provider), names(&ring));
+    assert!(matches!(tls.root_certs(), ureq::tls::RootCerts::WebPki));
+}

@@ -124,13 +124,16 @@ fn ends_bounded(shape: &str, count: u64, bytes: usize) {
     assert!(grew < MOST_GROWTH_KIB, "{shape}: grew by {grew} KiB");
 }
 
+/// The ACP SDK answers a line it cannot parse with one short `-32700`, however long the line
+/// (since 5.7 it no longer echoes the line in the error's data), so many short lines are what
+/// back answers up.
 #[test]
 fn lines_that_are_not_json_end_the_chat_once_their_answers_back_up() {
     in_a_process_of_its_own(
         "lines_that_are_not_json_end_the_chat_once_their_answers_back_up",
         "garbage",
-        400,
-        1 << 20,
+        2_000_000,
+        0,
     );
 }
 
@@ -176,13 +179,15 @@ fn batches_with_a_bad_member_end_the_chat_once_their_answers_back_up() {
     );
 }
 
+/// A request with garbage after it is a line that does not parse, answered as one short
+/// `-32700` like any other, so many short ones are what back answers up.
 #[test]
 fn requests_with_trailing_garbage_end_the_chat_once_their_answers_back_up() {
     in_a_process_of_its_own(
         "requests_with_trailing_garbage_end_the_chat_once_their_answers_back_up",
         "trailing",
-        400,
-        1 << 20,
+        2_000_000,
+        0,
     );
 }
 

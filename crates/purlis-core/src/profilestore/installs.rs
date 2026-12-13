@@ -77,11 +77,7 @@ impl Fetch for OverHttps {
             .timeout_connect(Some(Duration::from_secs(30)))
             .timeout_global(Some(Duration::from_secs(30 * 60)))
             .user_agent(concat!("purlis/", env!("CARGO_PKG_VERSION")))
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
+            .tls_config(crate::tlsroute::ureq_tls())
             .build()
             .new_agent();
         let answer = agent.get(url).call().map_err(|why| why.to_string())?;

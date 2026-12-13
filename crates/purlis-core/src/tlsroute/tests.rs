@@ -871,3 +871,29 @@ fn a_refused_client_is_said_as_refused_when_the_write_meets_a_closed_pipe() {
         other => panic!("{other:?}"),
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The TLS `ureq` speaks.
+
+/// The cipher suites a provider offers, by name: how one provider is told from another.
+fn suites(provider: &rustls::crypto::CryptoProvider) -> Vec<String> {
+    provider
+        .cipher_suites
+        .iter()
+        .map(|suite| format!("{:?}", suite.suite()))
+        .collect()
+}
+
+#[test]
+fn every_ureq_agent_speaks_over_ring_with_the_systems_trust_store() {
+    let tls = ureq_tls();
+    let provider = tls
+        .unversioned_rustls_crypto_provider()
+        .as_ref()
+        .expect("a provider: without one, `ureq` panics on its first https request");
+    assert_eq!(suites(provider), suites(&ring_provider()));
+    assert!(matches!(
+        tls.root_certs(),
+        ureq::tls::RootCerts::PlatformVerifier
+    ));
+}
