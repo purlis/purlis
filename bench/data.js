@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797196056178,
+  "lastUpdate": 1797197146039,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -76902,6 +76902,48 @@ window.BENCHMARK_DATA = {
             "value": 102.05813500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.048, 101.065, 102.058, 102.387, 102.457 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "49699333+dependabot[bot]@users.noreply.github.com",
+            "name": "dependabot[bot]",
+            "username": "dependabot[bot]"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "57a9182ff72fd6c42004c32d0c52f0136bbea848",
+          "message": "Bump astro in /site in the site group across 1 directory (#9232)\n\nBumps the site group with 1 update in the /site directory: [astro](https://github.com/withastro/astro/tree/HEAD/packages/astro).\n\n\nUpdates `astro` from 7.4.13 to 7.4.14\n- [Release notes](https://github.com/withastro/astro/releases)\n- [Changelog](https://github.com/withastro/astro/blob/main/packages/astro/CHANGELOG.md)\n- [Commits](https://github.com/withastro/astro/commits/astro@7.4.14/packages/astro)\n\n---\nupdated-dependencies:\n- dependency-name: astro\n  dependency-version: 7.4.14\n  dependency-type: direct:production\n  update-type: version-update:semver-patch\n  dependency-group: site\n...\n\nSigned-off-by: dependabot[bot] <support@github.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>\nCo-authored-by: Aaron Yordanyan <aaron.yor@gmail.com>",
+          "timestamp": "2026-12-13T20:33:39Z",
+          "tree_id": "d010aa9e27b3208bc0a3871109a0952e788835a1",
+          "url": "https://github.com/purlis/purlis/commit/57a9182ff72fd6c42004c32d0c52f0136bbea848"
+        },
+        "date": 1797197130076,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4357215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.420, 0.435, 0.436, 0.444, 0.475 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.548137999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.353, 16.381, 16.548, 16.729, 16.986 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.431815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.125, 102.333, 102.432, 103.109, 103.305 ms"
           }
         ]
       }
