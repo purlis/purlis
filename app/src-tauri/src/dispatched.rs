@@ -2324,6 +2324,19 @@ pub const UPDATE_KEPT: &str = "inbox-update-kept";
 pub type UpdateTeller =
     Arc<dyn Fn(&std::path::Path, purlis_core::inboxupdates::Update) + Send + Sync>;
 
+/// **What tells the app's windows of each Update** (#9491): `keep` keeps it, then every window of
+/// its project is sent [`UPDATE_KEPT`], so an Inbox open in any of them reads it.
+pub fn telling_windows<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    keep: fn(&std::path::Path, purlis_core::inboxupdates::Update),
+) -> UpdateTeller {
+    Arc::new(move |root, update| {
+        keep(root, update);
+        let plane = crate::planes::PlaneId::of(root);
+        crate::windows::emit_for_plane(&app, &plane, UPDATE_KEPT, &plane);
+    })
+}
+
 /// Keeps `update` for the project at `root`, in this machine's Inbox.
 pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Update) {
     let now = update.at;
@@ -4090,6 +4103,70 @@ mod said_kept_tests {
         assert_eq!(
             kept.last().map(Vec::as_slice),
             Some(["Is *** the right one?".to_owned()].as_slice())
+        );
+    }
+}
+
+#[cfg(test)]
+mod update_kept_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tauri::{Listener, Manager};
+
+    use super::*;
+
+    static KEPT: AtomicUsize = AtomicUsize::new(0);
+
+    fn kept(_: &std::path::Path, _: purlis_core::inboxupdates::Update) {
+        KEPT.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// #9548, 5: an Update the app keeps itself (a merge to check, #9463) is kept, then its
+    /// project's window is sent `inbox-update-kept` with the project, so its Inbox reads it. Red
+    /// where the window was not told.
+    #[test]
+    fn an_update_the_app_keeps_tells_its_projects_window_with_the_project() {
+        let app = tauri::test::mock_builder()
+            .build(tauri_context!(test = true))
+            .expect("the app builds");
+        app.manage(crate::planes::Showing::default());
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+            .build()
+            .expect("a window");
+        let root = std::path::Path::new("/projects/ours");
+        let plane = crate::planes::PlaneId::of(root);
+        app.state::<crate::planes::Showing>().in_window(
+            "main",
+            crate::planes::Holding {
+                planes: vec![plane.clone()],
+                active: Some(0),
+            },
+        );
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let into = heard.clone();
+        window.listen(UPDATE_KEPT, move |event| {
+            into.lock().unwrap().push(event.payload().to_owned());
+        });
+
+        telling_windows(app.handle().clone(), kept)(
+            root,
+            purlis_core::inboxupdates::Update {
+                key: "merge-to-check:o/r:12:0123456789abcdef0123456789abcdef01234567".to_owned(),
+                kind: purlis_core::inboxupdates::Kind::MergeToCheck,
+                at: 40,
+                session: Some(4),
+                chain: Vec::new(),
+                says: "Merged, but into nightly.".to_owned(),
+                read: false,
+                dismissed: false,
+                baselined: false,
+            },
+        );
+
+        assert_eq!(KEPT.load(Ordering::SeqCst), 1, "kept first");
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [serde_json::to_string(&plane).expect("a plane id")]
         );
     }
 }
