@@ -222,11 +222,7 @@ impl Http {
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(60)))
             .user_agent(concat!("purlis/", env!("CARGO_PKG_VERSION")))
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
+            .tls_config(crate::tlsroute::ureq_tls())
             .build()
             .new_agent();
         Ok(Http {

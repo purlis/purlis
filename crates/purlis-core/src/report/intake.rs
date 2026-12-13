@@ -187,11 +187,7 @@ impl Default for Https {
             // A crash report is sent from a panicking process on its way out.
             .timeout_global(Some(Duration::from_secs(5)))
             .user_agent(concat!("purlis/", env!("CARGO_PKG_VERSION")))
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
+            .tls_config(crate::tlsroute::ureq_tls())
             .build()
             .new_agent();
         Https { agent }
