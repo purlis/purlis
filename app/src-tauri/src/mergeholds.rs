@@ -99,6 +99,10 @@ pub struct MergeHolds {
     watching: AtomicBool,
     /// How many requests were found in a merge queue or train: each one's [`InQueue::found`].
     found: AtomicU64,
+    /// Where a test set it, what the project's forge answers of where any request landed, in
+    /// place of the forge ([`MergeHolds::forge_says_for_a_test`]).
+    #[cfg(test)]
+    landed_for_a_test: Mutex<Option<Option<Landing>>>,
 }
 
 /// A request the watch asks the forge about, and how many rounds in a row it has not said.
@@ -387,6 +391,16 @@ impl MergeHolds {
         self.on_forge(session, &key, on);
     }
 
+    /// **The project's forge answers `landing` of where any request landed** (#9548), so a test
+    /// that drives the app's own project reads no forge.
+    #[cfg(test)]
+    pub(crate) fn forge_says_for_a_test(&self, landing: Option<Landing>) {
+        *self
+            .landed_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(landing);
+    }
+
     /// Only the forges of asks that still wait are kept.
     fn prune(&self) {
         let waiting = self.holds.every();
@@ -576,6 +590,15 @@ impl Project for Held {
     }
 
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        #[cfg(test)]
+        if let Some(said) = *self
+            .merge_holds()
+            .landed_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return said;
+        }
         mergehold::landed(on.backend().as_ref(), &on.path, key)
     }
 }
