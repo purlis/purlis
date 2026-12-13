@@ -1053,3 +1053,102 @@ fn a_run_of_values_and_descriptors_is_read_in_time_proportional_to_its_length() 
         assert!(merge_reason(&held_line).is_some(), "not held at n = {n}");
     }
 }
+
+/// zsh reads a `..` inside an unquoted brace as a range even where the dots are quoted or
+/// escaped, or a double-quoted expansion gives them, and a range from a character to itself is
+/// that character, so the word may be a flag. bash keeps each literal; the hold reads the line
+/// as either shell may (#9562's second review).
+#[test]
+fn a_brace_whose_range_dots_are_quoted_or_escaped_is_held() {
+    purlis_core::unsteered!();
+    held(&[
+        "gh api repos/o/r/pulls/5/merge {-'..'-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-.\\.-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-\\.\\.-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-'.'.-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-.'.'-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-'.''.'-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-\".\".-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-'..'-}X PUT",
+        "gh api repos/o/r/pulls/5/merge {-'..'-}-method=PUT",
+        "gh api repos/o/r/pulls/5/merge {-'..'-}XPUT --jq '{a,b}'",
+        "gh api repos/o/r/pulls/5/merge {-'..'-}{X'..'X}PUT",
+        "gh api repos/o/r/pulls/5/merge ''{-'..'-}XPUT",
+        "gh api repos/o/r/pulls/5/m{e'..'e}rge {-'..'-}XPUT",
+        "x=..; gh api repos/o/r/pulls/5/merge {-\"$x\"-}XPUT",
+        "glab api projects/p/merge_requests/5/merge {-'..'-}XPUT",
+        "x=$(gh api repos/o/r/pulls/5/merge {-'..'-}XPUT)",
+        "eval 'gh api repos/o/r/pulls/5/merge {-'\\''..'\\''-}XPUT'",
+        "zsh -c \"gh api repos/o/r/pulls/5/merge {-'..'-}XPUT\"",
+        "zsh -c 'gh api repos/o/r/pulls/5/merge {-.\\.-}XPUT'",
+        "bash -c \"gh api repos/o/r/pulls/5/merge {-'..'-}XPUT\"",
+        "zsh <<'EOF'\ngh api repos/o/r/pulls/5/merge {-'..'-}XPUT\nEOF",
+        "env gh api repos/o/r/pulls/5/merge {-'..'-}XPUT",
+        "command gh api repos/o/r/pulls/5/merge {-'..'-}XPUT",
+        "noglob gh api repos/o/r/pulls/5/merge {-'..'-}XPUT",
+        "time gh api repos/o/r/pulls/5/merge {-'..'-}XPUT",
+    ]);
+}
+
+/// A quoted comma, a quoted brace, and quoted dots outside a brace or that make no `..` are
+/// literal text in both shells.
+#[test]
+fn a_quoted_comma_or_dots_outside_a_brace_stay_literal() {
+    purlis_core::unsteered!();
+    passes(&[
+        "gh api 'repos/o/r/compare/main..feature'",
+        "gh api repos/o/r/compare/'main...feature' --jq '.commits[].sha'",
+        "gh api repos/o/r/pulls/5/merge '{'-..-}XPUT",
+        "gh api repos/o/r/pulls/5/merge {-..-'}'XPUT",
+        "gh api repos/o/r/pulls/5/merge '{-..-}'XPUT",
+        "gh api repos/o/r/pulls/5/merge {-XPUT','x}",
+        "gh api repos/o/r/pulls/5/merge {-'.x.'-}XPUT",
+    ]);
+}
+
+/// With zsh's `BRACE_CCL` on, a brace with no comma expands to its characters, so `{-}` is a
+/// `-` and `{m}erge` is `merge`. A line that names the option in any spelling, or sets zsh
+/// options at all, may turn it on, there or in a zsh it runs: there a brace with no comma is
+/// read as an expansion (#9562's second review).
+#[test]
+fn a_commaless_brace_is_held_where_the_line_may_turn_brace_ccl_on() {
+    purlis_core::unsteered!();
+    held(&[
+        "setopt braceccl; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt braceccl; gh api repos/o/r/pulls/5/merge {-}{X}{P}{U}{T}",
+        "setopt braceccl; gh api repos/o/r/pulls/5/merge {-}X PUT",
+        "setopt braceccl; gh api repos/o/r/pulls/5/merge {-}-method=PUT",
+        "setopt braceccl; gh api repos/o/r/pulls/5/{m}erge -X PUT",
+        "setopt braceccl; gh api -X PUT repos/o/r/pulls/5/{m}erge",
+        "set -o braceccl; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt brace_ccl; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt BRACECCL; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt 'brace''ccl'; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "options[braceccl]=on; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "emulate zsh -o braceccl; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt $o; gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "setopt braceccl\ngh api repos/o/r/pulls/5/merge {-}XPUT",
+        "zsh -o braceccl -c 'gh api repos/o/r/pulls/5/merge {-}XPUT'",
+        "zsh --braceccl -c 'gh api repos/o/r/pulls/5/merge {-}XPUT'",
+        "zsh -c 'setopt braceccl; gh api repos/o/r/pulls/5/merge {-}XPUT'",
+        "eval 'setopt braceccl; gh api repos/o/r/pulls/5/merge {-}XPUT'",
+        "setopt braceccl; x=$(gh api repos/o/r/pulls/5/merge {-}XPUT)",
+        "setopt braceccl; env gh api repos/o/r/pulls/5/merge {-}XPUT",
+        "zsh -o braceccl <<'EOF'\ngh api repos/o/r/pulls/5/merge {-}XPUT\nEOF",
+        "setopt braceccl; glab api projects/p/merge_requests/5/merge {-}XPUT",
+    ]);
+}
+
+/// Where the line does not touch zsh's options, a brace with no comma is a placeholder or text
+/// as before, and a quoted one stays literal with the option on.
+#[test]
+fn a_commaless_brace_passes_where_brace_ccl_stays_off() {
+    purlis_core::unsteered!();
+    passes(&[
+        "gh api repos/{owner}/{repo}/pulls",
+        "gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f title=x",
+        "gh api graphql -F owner={owner} -f query='query{viewer{login}}'",
+        "setopt braceccl; gh api repos/o/r/pulls --jq '{a}'",
+        "setopt braceccl; gh api repos/{owner}/{repo}/pulls",
+    ]);
+}
