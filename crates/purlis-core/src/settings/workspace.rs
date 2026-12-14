@@ -226,6 +226,33 @@ pub fn runners_refused(top: &toml::Table, file: &str) -> Vec<Refusal> {
         .collect()
 }
 
+/// The table of a workspace's asks of how its code reaches a pool's runner (G1, #9361): not yet.
+pub const CODE: &str = "code";
+
+/// The key in [`CODE`] that says whether a pool's runners may take history from the forge.
+pub const FROM_FORGE: &str = "from_forge";
+
+/// **What a workspace says of history from the forge.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromForge {
+    Allowed,
+    AsksNot,
+    NotRead(String),
+}
+
+impl FromForge {
+    /// Not yet (#9361).
+    #[must_use]
+    pub fn allows(&self) -> bool {
+        todo!("G1, #9361")
+    }
+}
+
+/// Not yet (#9361).
+pub fn code_from_forge(_plane: &Path, _workspace: &str) -> FromForge {
+    todo!("G1, #9361")
+}
+
 /// The file as a sentence names it: `workspaces/<ws>/workspace.json`.
 pub fn named(workspace: &str) -> String {
     format!("workspaces/{workspace}/{FILE}")

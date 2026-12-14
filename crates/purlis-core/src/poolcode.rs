@@ -67,6 +67,31 @@ pub struct Key {
 /// **Every key this build reads**, each shipped with its behaviour.
 pub const KEYS: &[Key] = &[CODE_TRIES];
 
+/// Every key this build reads (G1, #9361): not yet.
+pub const READ: &[Key] = KEYS;
+
+/// **Where a pool's history comes from**, as it acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeSource {
+    Link,
+    Auto,
+}
+
+/// **The bounds `auto` weighs the forge by** (D4.0).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ForgeBounds {
+    pub floor_mib: u64,
+    pub margin: f64,
+}
+
+/// **A pool's `codeSource`**, as it acts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceInForce {
+    pub acts: CodeSource,
+    pub set: InForce,
+    pub held_to_link_by: Option<&'static str>,
+}
+
 /// **`codeTries`: the most tries of a code send** (D8 of the code-to-runners design, #9346): how
 /// many times a chat's code is sent to the pool's runner before the send fails. All the tries
 /// together, waits included, fit within Longest code send. Its safe value is its default, since fewer tries protects nothing.
@@ -202,6 +227,16 @@ impl PoolCodes {
                 from: Source::Default,
             },
         })
+    }
+
+    /// Not yet (#9361).
+    pub fn forge_bounds(&self, _pool: &str) -> Option<ForgeBounds> {
+        todo!("G1, #9361")
+    }
+
+    /// Not yet (#9361).
+    pub fn code_source(&self, _pool: &str) -> SourceInForce {
+        todo!("G1, #9361")
     }
 
     /// The keys of pool `pool`'s entry that were not read, and why, by name. A key of a newer
