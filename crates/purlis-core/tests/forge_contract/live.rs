@@ -396,6 +396,23 @@ pub fn plan(kind: Kind, case: &str) -> Option<Plan> {
     }
 }
 
+/// The name of the passing commit status [`passes_at_head`] sets on the per-run head.
+pub const PASSING_STATUS: &str = "forge-live";
+
+/// Whether `case`'s per-run head on `kind` is given one passing commit status
+/// ([`PASSING_STATUS`]), which GitLab keeps as an external pipeline that passed:
+/// `merge_when_ready` on GitLab.
+///
+/// That case merges a request whose one check passed. On GitLab a head cut from `main`, which
+/// holds no pipeline file, gets no pipeline. purlis then waits, because `charter/save` ran a
+/// pipeline, unless the project record it reads proves that none will run, and the fixture's
+/// Developer is not given that proof (run 49233911744). A status is set through the API with
+/// no runner, so no job runs and no account needs verifying. GitHub's twin has no sign to
+/// wait on: no other request into its per-run base ever had a check.
+pub fn passes_at_head(kind: Kind, case: &str) -> bool {
+    kind == Kind::GitLab && case == "merge_when_ready"
+}
+
 /// The words the title of the issue [`make_item`] opens starts with; the sweep closes an open
 /// one a day old.
 pub const ITEM_TITLE: &str = "forge-live update";
@@ -1348,6 +1365,18 @@ pub fn make_per_run(
         &format!("Per-run request of {case}, run {run}"),
         write,
     )?;
+    if passes_at_head(kind, case) {
+        // Before the request opens, so GitLab takes the status's pipeline as its head pipeline.
+        write(&Call::write(
+            Method::Post,
+            format!("{api}/statuses/{head}"),
+            vec![
+                Field::text("state", "success"),
+                Field::text("ref", &head_branch),
+                Field::text("name", PASSING_STATUS),
+            ],
+        ))?;
+    }
     let number = if plan.opens_request {
         let number = open_request(
             kind,

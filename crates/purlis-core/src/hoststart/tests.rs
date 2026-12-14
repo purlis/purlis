@@ -409,6 +409,35 @@ fn a_chats_forge_programs_keep_their_settings_in_its_own_temporary_folder() {
     assert!(!crate::sandbox::tools::a_run_starts_from("GLAB_CONFIG_DIR"));
 }
 
+/// **A runner chat's `gh` keeps the settings its forge route wired** (#8288): where the wrap
+/// already pointed `GH_CONFIG_DIR` at the route's folder (its `http_unix_socket`), the temporary
+/// folder does not replace it, whichever of the two paths sorts first. A Docker pool's route
+/// folder is under the runner's home, which sorts before `/tmp`, and its `gh` went past the route.
+#[test]
+fn a_runner_chats_gh_keeps_the_settings_its_forge_route_wired() {
+    let route = "/home/purlis/.config/purlis/forge-routes/r1/gh";
+    let mut wrapped = vec![
+        ("TMPDIR".to_owned(), "/tmp/chat".to_owned()),
+        ("GH_CONFIG_DIR".to_owned(), route.to_owned()),
+    ];
+    wrapped.extend(forge_programs_settings_in(&wrapped));
+    let env = finished_env(Vec::new(), Vec::new(), wrapped, &Watched::default(), None);
+    let gh: Vec<_> = env
+        .iter()
+        .filter(|(key, _)| key == "GH_CONFIG_DIR")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(gh, [route], "one GH_CONFIG_DIR, the route's");
+    // glab has no route folder here, so its settings still go to the temporary folder.
+    assert!(
+        env.contains(&(
+            "GLAB_CONFIG_DIR".to_owned(),
+            "/tmp/chat/forge/glab".to_owned()
+        )),
+        "{env:?}"
+    );
+}
+
 /// Chats started together, as a record put back at launch starts them, each write their
 /// settings to a file at once, in a project none has written for yet: every one starts, those
 /// with ids of their own and two that share one (the same settings, the same file) alike. On

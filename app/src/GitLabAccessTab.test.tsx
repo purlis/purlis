@@ -62,7 +62,7 @@ describe("GitLab access", () => {
 });
 
 describe("The one sign-in", () => {
-  it("says the sign-in replaces it, what a pool uses today, and points to Accounts", async () => {
+  it("says the sign-in replaces it, a pool's chats included, and points to Accounts", async () => {
     fake({ gitlab_access_list: NONE });
     const heard: SettingsLinkAsk[] = [];
     const hear = (event: Event) => heard.push((event as CustomEvent<SettingsLinkAsk>).detail);
@@ -70,6 +70,9 @@ describe("The one sign-in", () => {
     render(<GitLabAccessTab plane="p" />);
     expect(await screen.findByText("Your sign-in replaces this")).toBeTruthy();
     expect(screen.queryByText(/keeps working until then/)).toBeNull();
+    // #8288: a chat on a pool's glab goes through the same sign-in, as Pool setup says of gh.
+    expect(screen.getByText(/A chat on a pool uses your sign-in too/)).toBeTruthy();
+    expect(screen.queryByText(/runner's token connection/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open accounts" }));
     window.removeEventListener(SETTINGS_LINK, hear);
     expect(heard).toEqual([{ plane: "p", link: { group: "you.accounts" } }]);

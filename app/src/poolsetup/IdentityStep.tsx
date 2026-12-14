@@ -15,9 +15,9 @@ import { Action, Say, StepHead } from "./parts";
 /** Settings › You › Accounts, where the forge accounts are listed and signed out. */
 const ACCOUNTS: SettingsLink = { group: "you.accounts" };
 
-/** What gh and git push use in a chat on a pool today (ADR 0128 D9), said as the core says it. */
+/** What gh and git push use in a chat on a pool (ADR 0128 D9, #8288), said as the core says it. */
 const POOL_TODAY =
-  "In a chat on a pool, gh and git push use the runner's token connection until pools can use your sign-in.";
+  "In a chat on a pool, gh and git push use your sign-in. Try it checks both on the pool's runner.";
 
 /**
  * **Pool setup's Forge sign-in step** (#8244, ADR 0128): since One login the person's own sign-in
@@ -26,9 +26,9 @@ const POOL_TODAY =
  * and signs them in in place with the dialog Settings opens there: the browser's where the host has
  * an application for it, else a token's. It is done once they are signed in.
  *
- * What it says of a pool is what is true today: a chat on a pool uses its runner's token connection
- * for gh and git push until pools can use the person's sign-in (ADR 0128 D9), and Try it doesn't
- * run them.
+ * What it says of a pool: a chat on a pool's runner paired with this machine uses the person's
+ * sign-in for gh and git push (ADR 0128 D9, #8734), and Try it checks both there with a Probe
+ * (#8288), saying itself where the runner is still on its token connection.
  *
  * The step keeps the id `identity`, so a setup saved with it skipped still loads. Nothing here
  * reads Agent identity's or GitLab access's items.

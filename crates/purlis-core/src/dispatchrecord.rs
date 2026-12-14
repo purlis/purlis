@@ -1940,7 +1940,23 @@ impl Live {
 /// the app's own bookkeeping works on. A file that is not a record of this version is skipped
 /// and left as it is. What is put on the screen is [`drawn`]'s.
 pub fn list(root: &Path) -> Vec<Record> {
+    #[cfg(any(test, feature = "test-support"))]
+    WHOLE_READS.with(|reads| reads.set(reads.get() + 1));
     ids(root).iter().filter_map(|id| read(root, id)).collect()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// **How many times this thread has read every record of a store** ([`list`]): for a test that
+/// holds an answer to reading only the records it names (#8558). A project that has run
+/// thousands of tasks keeps thousands of records, and under a machine's build load one read of
+/// them all took seconds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn whole_reads_on_this_thread() -> usize {
+    WHOLE_READS.with(std::cell::Cell::get)
 }
 
 /// **Every file of the store named as a record that is not one this build reads**, by id, with
