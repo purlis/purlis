@@ -24,6 +24,15 @@ design §5 (P3).*
    send, or a forge repository's quarantine, still goes. Nothing in the store is a task's work:
    a chat neither reads nor writes it, so no task's work can be there.
 
+   *Residual, stated:* a host from before this amendment held no denial of the folder, so a
+   chat under it could have made `code-store/` and saved a task's files in it, and a host of
+   this version started later on the same runner (an SSH runner's new version beside the old,
+   or a restart in the same pod) leaves the folder out by name. This is the window every name
+   added to the left-out names has had, and `cache-homes`, which chats write, is left out by
+   name at any version. It closes once no runner runs a host from before this amendment; the
+   folder is written by no host before E3a, so a host that finds it before writing it could
+   also be made to count it, and that is left to E3a, the first writer.
+
 3. **The relay still carries no code stream over.** Its header said a transfer the link ended
    under "is refused, and the window sends it again". That still holds of the relay: a resume is
    a new command on a new stream (D10, r1 B14). What the runner keeps of the ended transfer is its

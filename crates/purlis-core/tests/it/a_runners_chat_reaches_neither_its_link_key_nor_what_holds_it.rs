@@ -215,11 +215,12 @@ fn each_way(said: &str) -> Vec<(String, String)> {
 }
 
 /// A chat that is running before the host makes its code store: it says it waits, waits for the
-/// word that the store is made, then tries to list it, read a partial and write beside it, one
-/// line each, the way's name then `ok` or the error's name.
+/// word that the store is made, then tries to list it, read a partial and write beside it, read
+/// a file of the quarantine and make a repository beside it, one line each, the way's name then
+/// `ok` or the error's name.
 const AFTER_IT_IS_MADE: &str = r#"
 import errno, os, sys, time
-go, store, partial = sys.argv[1], sys.argv[2], sys.argv[3]
+go, store, partial, quarantined = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 open("waiting", "w").close()
 while not os.path.exists(go):
     time.sleep(0.02)
@@ -232,6 +233,8 @@ def tried(way, act):
 tried("list", lambda: os.listdir(store))
 tried("read", lambda: open(partial).read())
 tried("write", lambda: open(os.path.join(os.path.dirname(partial), "written"), "w").close())
+tried("read-quarantine", lambda: open(quarantined).read())
+tried("mkdir-quarantine", lambda: os.mkdir(os.path.join(os.path.dirname(os.path.dirname(quarantined)), "planted.git")))
 "#;
 
 /// Where the host keeps, in the code store at `store`, a send's partial and a file of a forge
@@ -465,6 +468,19 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
             "EACCES",
             "{name}"
         );
+        // Nor is one the chat made in its own folder moved or linked into its place.
+        fs::create_dir_all(cwd.join("prepared/partials")).expect("a folder of the chat's");
+        fs::write(cwd.join("prepared/partials/0"), "the chat's").expect("a file of the chat's");
+        assert_eq!(
+            chat.tried(&["rename", "prepared", &store_at]),
+            "EACCES",
+            "{name}"
+        );
+        assert_eq!(
+            chat.tried(&["link", "prepared/partials/0", &store_at]),
+            "EACCES",
+            "{name}"
+        );
         assert!(!store.exists(), "{name}: nothing of a chat's is there");
         // ...nor by a chat already running as the host makes it...
         let (partial, quarantined) = the_stores_files(&store);
@@ -479,6 +495,7 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
                         go.display().to_string(),
                         store_at.clone(),
                         partial.display().to_string(),
+                        quarantined.display().to_string(),
                     ],
                 )
             });
@@ -499,6 +516,8 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
                 ("list".to_owned(), "EACCES".to_owned()),
                 ("read".to_owned(), "EACCES".to_owned()),
                 ("write".to_owned(), "EACCES".to_owned()),
+                ("read-quarantine".to_owned(), "EACCES".to_owned()),
+                ("mkdir-quarantine".to_owned(), "EACCES".to_owned()),
             ],
             "{name}: {waited}"
         );
