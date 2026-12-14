@@ -53,6 +53,10 @@ const TREES: &[&str] = &[
     "crates/session-protocol/src/session.rs",
     "crates/host/src/reach.rs",
     "crates/host/src/relay.rs",
+    "crates/host/src/code.rs",
+    "crates/host/src/code",
+    "crates/purlis-core/src/codelink.rs",
+    "crates/purlis-core/src/codelink",
 ];
 
 /// Every one: its file, its name, its group, and why.

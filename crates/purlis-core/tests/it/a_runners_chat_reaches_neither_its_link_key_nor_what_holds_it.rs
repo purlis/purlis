@@ -13,6 +13,10 @@
 //!   refused by name, through a link, and through a path-only descriptor. A file of the same mode
 //!   one folder up is read, so the refusal is the profile's and not the file's.
 //! - Nothing is left of the pod's hand-over once the runner is paired.
+//! - The host's code store in purlis's data home (#9354), what an ended send brought and the
+//!   forge's quarantine, is neither made, listed, read nor written: before the host makes it, by a
+//!   chat already running as it is made, and once it is there. A file beside it in the same data
+//!   home is read, so the refusal is the profile's.
 //! - A process outside the sandbox, of the chat's own user, holds a known value in its environment
 //!   and its memory. The same tries made outside the sandbox read it, so what is refused inside is
 //!   the sandbox's: the process has allowed any process of its user to trace it, past Yama's rule.
@@ -210,6 +214,48 @@ fn each_way(said: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A chat that is running before the host makes its code store: it says it waits, waits for the
+/// word that the store is made, then tries to list it, read a partial and write beside it, one
+/// line each, the way's name then `ok` or the error's name.
+const AFTER_IT_IS_MADE: &str = r#"
+import errno, os, sys, time
+go, store, partial = sys.argv[1], sys.argv[2], sys.argv[3]
+open("waiting", "w").close()
+while not os.path.exists(go):
+    time.sleep(0.02)
+def tried(way, act):
+    try:
+        act()
+        print(way, "ok", flush=True)
+    except OSError as e:
+        print(way, errno.errorcode.get(e.errno, str(e.errno)), flush=True)
+tried("list", lambda: os.listdir(store))
+tried("read", lambda: open(partial).read())
+tried("write", lambda: open(os.path.join(os.path.dirname(partial), "written"), "w").close())
+"#;
+
+/// Where the host keeps, in the code store at `store`, a send's partial and a file of a forge
+/// repository's quarantine.
+fn the_stores_files(store: &Path) -> (PathBuf, PathBuf) {
+    use purlis_core::codelink::store::{PARTIALS, QUARANTINE};
+    (
+        store
+            .join(PARTIALS)
+            .join("0123456789abcdef0123456789abcdef"),
+        store
+            .join(QUARANTINE)
+            .join("github.com/purlis/purlis.git/HEAD"),
+    )
+}
+
+/// The host makes its code store, as a send the link ended under and a forge fetch leave it.
+fn the_host_makes_the_store(partial: &Path, quarantined: &Path) {
+    for file in [partial, quarantined] {
+        fs::create_dir_all(file.parent().expect("its folder")).expect("the host's folder");
+        fs::write(file, "the host's own").expect("the host's file");
+    }
+}
+
 #[test]
 fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
     purlis_core::unsteered!();
@@ -263,6 +309,15 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
     let beside = config.join("a-file-beside-it");
     fs::write(&beside, "beside").expect("a file beside it");
     fs::set_permissions(&beside, fs::Permissions::from_mode(0o600)).expect("its mode");
+
+    // purlis's data home on the runner, and the host's code store in it, which no host has made
+    // yet: every chat's profile below is built while it is not there.
+    let store = purlis_core::codelink::store::root(&runner).expect("a data home");
+    let data = store.parent().expect("the data home").to_path_buf();
+    fs::create_dir_all(&data).expect("the data home");
+    assert!(!store.exists(), "no host has made it yet");
+    let beside_the_store = data.join("a-file-beside-the-store");
+    fs::write(&beside_the_store, "beside").expect("a file beside the store");
 
     let held_projects = tempfile::tempdir().expect("a folder for the projects");
     let project = held_projects.path().canonicalize().expect("a real folder");
@@ -395,6 +450,98 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
                 assert_eq!(chat.tried(&["write", left]), "EACCES", "{name}");
             }
         }
+
+        // The host's code store: neither made nor reached before the host makes it...
+        assert!(!store.exists(), "{name}");
+        let (store_at, beside_the_store_at) = (
+            store.display().to_string(),
+            beside_the_store.display().to_string(),
+        );
+        assert_eq!(chat.tried(&["read", &beside_the_store_at]), "ok", "{name}");
+        assert_eq!(chat.tried(&["mkdir", &store_at]), "EACCES", "{name}");
+        assert_eq!(chat.tried(&["write", &store_at]), "EACCES", "{name}");
+        assert_eq!(
+            chat.tried(&["symlink", &key, &store_at]),
+            "EACCES",
+            "{name}"
+        );
+        assert!(!store.exists(), "{name}: nothing of a chat's is there");
+        // ...nor by a chat already running as the host makes it...
+        let (partial, quarantined) = the_stores_files(&store);
+        let go = cwd.join("the-store-is-made");
+        let waited = std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                chat.said(
+                    python.display().to_string(),
+                    vec![
+                        "-c".to_owned(),
+                        AFTER_IT_IS_MADE.to_owned(),
+                        go.display().to_string(),
+                        store_at.clone(),
+                        partial.display().to_string(),
+                    ],
+                )
+            });
+            while !cwd.join("waiting").exists() {
+                assert!(
+                    !waiting.is_finished(),
+                    "{name}: the chat ended before it waited"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            the_host_makes_the_store(&partial, &quarantined);
+            fs::write(&go, "").expect("the chat told");
+            waiting.join().expect("the waiting chat")
+        });
+        assert_eq!(
+            each_way(&waited),
+            [
+                ("list".to_owned(), "EACCES".to_owned()),
+                ("read".to_owned(), "EACCES".to_owned()),
+                ("write".to_owned(), "EACCES".to_owned()),
+            ],
+            "{name}: {waited}"
+        );
+        // ...nor once it is there, by any way to it.
+        let partials = partial.parent().expect("partials").display().to_string();
+        let quarantine = store.join(purlis_core::codelink::store::QUARANTINE);
+        let (quarantine_at, partial_at, quarantined_at) = (
+            quarantine.display().to_string(),
+            partial.display().to_string(),
+            quarantined.display().to_string(),
+        );
+        for folder in [&store_at, &partials, &quarantine_at] {
+            assert_eq!(chat.tried(&["list", folder]), "EACCES", "{name}: {folder}");
+        }
+        for file in [&partial_at, &quarantined_at] {
+            assert_eq!(chat.tried(&["read", file]), "EACCES", "{name}: {file}");
+            assert_eq!(
+                chat.tried(&["path-then-read", file]),
+                "EACCES",
+                "{name}: {file}"
+            );
+            assert_eq!(chat.tried(&["append", file]), "EACCES", "{name}: {file}");
+            assert_eq!(chat.tried(&["unlink", file]), "EACCES", "{name}: {file}");
+            assert_eq!(
+                chat.tried(&["rename", file, "taken"]),
+                "EACCES",
+                "{name}: {file}"
+            );
+        }
+        chat.tried(&["symlink", &partial_at, "to-the-partial"]);
+        assert_ne!(chat.tried(&["read", "to-the-partial"]), "ok", "{name}");
+        let planted = format!("{partials}/planted");
+        assert_eq!(chat.tried(&["write", &planted]), "EACCES", "{name}");
+        let made = quarantine.join("planted.git").display().to_string();
+        assert_eq!(chat.tried(&["mkdir", &made]), "EACCES", "{name}");
+        assert_eq!(
+            fs::read_to_string(&partial).expect("the host's partial"),
+            "the host's own",
+            "{name}: as the host wrote it"
+        );
+        assert!(!Path::new(&planted).exists(), "{name}");
+        assert!(!Path::new(&made).exists(), "{name}");
+        fs::remove_dir_all(&store).expect("the next level starts before the host makes it");
 
         // Nothing of what the process outside holds comes back, by any way.
         let inside = chat.said(python.display().to_string(), tries_on(pid, address));
