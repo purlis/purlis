@@ -808,6 +808,12 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("env {}x", fill("$a ", b))),
         ),
         (
+            // Each exec flag's payload ran to the last word, and each was searched for a
+            // writer (O7 re-review: 147 s at 22 KB at the gate in a debug build).
+            "exec flags on one search",
+            Box::new(|b| format!("find . {}", fill("-exec a \\; ", b))),
+        ),
+        (
             "heredocs in one substitution, piped into a shell",
             Box::new(|b| {
                 format!(
