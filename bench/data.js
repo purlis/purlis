@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797261672418,
+  "lastUpdate": 1797273903072,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77658,6 +77658,48 @@ window.BENCHMARK_DATA = {
             "value": 101.506249,
             "unit": "ms",
             "extra": "median of 5 runs: 100.792, 101.114, 101.506, 102.680, 102.838 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "52fe59e6f82c74f3507600f1a5945f63401a855b",
+          "message": "Guards lay out a text with no heredoc body and no parameter brace without walking it, and find a line's first substitution once (#9628)\n\n* Guards share a large text's kept segment readings instead of copying them at each ask\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Guards lay out a text with no heredoc body without walking it, and find a line's first substitution once\n\nThe whole verdict on the nightly budget's long lines of substitutions holding\nheredoc openers ran 1.0 to 2.7 s on main, over the hook's 1 s (stress.yml).\n\n- heredoc::layout_of answers a text with no `<<`, or all on one line, as\n  command lines alone, which is what the walk answered for it: no body can\n  stand in such a text. The guards ask it of the line and of each\n  substitution's text, and it was over a third of the verdict.\n- heredoc::bodies_line_by_line found whether a substitution opens before each\n  heredoc opener by copying all of the line before it, a square of a line of\n  many openers (#9136); it finds where the line's first one ends, once.\n- Proptests hold both to the readings they replace. The earlier commit's\n  shared readings are taken back: on main after O7 they moved no timing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Changelog: a long line of substitutions is checked sooner\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (heredoc), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Oracle marker removed: the marker run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Guards walk a text that holds a ${ even where it holds no heredoc body\n\nThe early exit in the heredoc layout returned the right lines, but dropped what the walk's\nlexing reported to the scopes around it: a comment the shell may read inside a parameter\nbrace, and a word split inside one. Both need a parameter brace, so a text that holds one is\nwalked again, and the proptest now compares those reports as well as the layout.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SM44YT1Y78M8AG5MZH8BPG\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (heredoc), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SM44YT1Y78M8AG5MZH8BPG\nPurlis-Persona: steward\n\n* Oracle marker removed: the marker run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SM44YT1Y78M8AG5MZH8BPG\nPurlis-Persona: steward\n\n* Guards walk a text whose $ is continued onto the next line before its {\n\nThe early exit in heredoc's layout skipped a text with no ${ even where a\nbackslash-newline stood between a $ and its {. The walk joins continued\nlines before it lexes, so it read a parameter brace there and reported to\nthe scopes around it; the early exit dropped those reports. Such a text is\nwalked now, and the proptest holds the whole sequence as one piece, so it\nmeets that brace on every run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n* Proptest seed: the $, backslash-newline, { text the early exit dropped\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (heredoc), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n* Oracle marker removed: the marker run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T17:56:51Z",
+          "tree_id": "7b118e55faed64d40c899fe1ecc7579a1f8e950f",
+          "url": "https://github.com/purlis/purlis/commit/52fe59e6f82c74f3507600f1a5945f63401a855b"
+        },
+        "date": 1797273885900,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5858975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.579, 0.579, 0.586, 0.588, 0.592 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.356922499999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.267, 16.314, 16.357, 16.393, 16.398 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.21573649999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.509, 100.940, 101.216, 101.318, 102.792 ms"
           }
         ]
       }
