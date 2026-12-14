@@ -325,6 +325,37 @@ pub struct ReadBursts {
 }
 
 /// What the app holds for one open plane: its board, its chats, and where it is.
+/// A pause a test puts in a close's files, for one project by its root: what shows whether the
+/// close's lock is held over them (#8558).
+#[cfg(test)]
+pub(crate) mod tests_pause {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    static PAUSES: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
+
+    /// Each close in the project at `root` pauses `pause` before it sees to its files.
+    pub(crate) fn pause_the_files_of_a_close(root: &Path, pause: Duration) {
+        PAUSES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((root.to_path_buf(), pause));
+    }
+
+    pub(crate) fn at_the_files_of_a_close(root: &Path) {
+        let pause = PAUSES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(at, _)| at == root)
+            .map(|(_, pause)| *pause);
+        if let Some(pause) = pause {
+            std::thread::sleep(pause);
+        }
+    }
+}
+
 pub struct Held {
     id: PlaneId,
     root: PathBuf,
@@ -2134,6 +2165,8 @@ impl Held {
         for (task, _) in self.chats.tasks_of(session) {
             crate::dispatched::settle(self, task);
         }
+        #[cfg(test)]
+        tests_pause::at_the_files_of_a_close(&self.root);
         // Its spool key does not outlive it (V99i): what its hooks spooled is recorded first.
         self.hooks.chat_ended(session);
         // Nothing will prompt it again, so a report waiting for its next turn goes to the
