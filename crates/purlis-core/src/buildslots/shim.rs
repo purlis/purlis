@@ -792,15 +792,56 @@ struct Half<'a> {
 /// The program run as `half` says, and waited for. It stays in this process's group, so a kill
 /// of the group ends it too; with `catching`, each signal this process alone is sent is
 /// passed on to it.
+///
+/// **The build half runs below the window** (#8558, [`crate::background::below_the_window`]):
+/// the app that answers every chat wins the CPU from it. Where the wrapper is not there, or
+/// says it could not lower the program and so never ran it, the program runs plain.
 fn spawned(
     build: &Build,
-    half: Half<'_>,
+    mut half: Half<'_>,
     catching: Option<&Catching>,
     say: &mut dyn FnMut(&str),
 ) -> Ended {
-    use std::os::unix::process::ExitStatusExt as _;
+    let below = if half.slotted {
+        crate::background::below_the_window(
+            crate::background::Platform::this(),
+            build.program.as_os_str(),
+            half.args,
+        )
+    } else {
+        None
+    };
+    if let Some(mut lowered) = below {
+        let stdout = half.stdout.as_ref().and_then(|file| file.try_clone().ok());
+        prepared(&mut lowered, &half, stdout);
+        if let Ok(child) = crate::forklock::spawn(&mut lowered) {
+            let ended = waited(child, catching);
+            if !matches!(ended, Ended::Exited(code) if crate::background::could_not_lower(Some(code)))
+            {
+                return ended;
+            }
+        }
+    }
     let mut command = Command::new(&build.program);
-    command.args(half.args).env_remove(SHIM_ENV);
+    command.args(half.args);
+    let stdout = half.stdout.take();
+    prepared(&mut command, &half, stdout);
+    match crate::forklock::spawn(&mut command) {
+        Ok(child) => waited(child, catching),
+        Err(err) => {
+            say(&format!(
+                "purlis: {} did not start: {err}",
+                build.program.display()
+            ));
+            Ended::Exited(127)
+        }
+    }
+}
+
+/// `command` given what `half` runs with: its jobserver or width, whether it is inside a
+/// slotted build, and where its output goes.
+fn prepared(command: &mut Command, half: &Half<'_>, stdout: Option<std::fs::File>) {
+    command.env_remove(SHIM_ENV);
     let width_word = half.width.to_string();
     match half.jobserver {
         Some(jobserver) => {
@@ -830,19 +871,15 @@ fn spawned(
             }
         }
     }
-    if let Some(stdout) = half.stdout {
+    if let Some(stdout) = stdout {
         command.stdout(stdout);
     }
-    let mut child = match crate::forklock::spawn(&mut command) {
-        Ok(child) => child,
-        Err(err) => {
-            say(&format!(
-                "purlis: {} did not start: {err}",
-                build.program.display()
-            ));
-            return Ended::Exited(127);
-        }
-    };
+}
+
+/// How `child`, the program of one half, ended, waited for; with `catching`, each signal this
+/// process alone is sent is passed on to it.
+fn waited(mut child: std::process::Child, catching: Option<&Catching>) -> Ended {
+    use std::os::unix::process::ExitStatusExt as _;
     let status = match catching {
         None => child.wait(),
         Some(catching) => {
