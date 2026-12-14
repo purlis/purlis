@@ -118,13 +118,15 @@ describe("IdentityStep", () => {
     expect(calls.some((call) => call.cmd === "forge_device_sign_in_start")).toBe(false);
   });
 
-  it("says what a chat on a pool uses today, and never that it uses the sign-in", () => {
+  it("says a chat on a pool uses the sign-in, and that Try it checks it there", () => {
     core();
     draw(SIGNED_IN);
     expect(
-      screen.getByText(/use the runner's token connection until pools can use your sign-in/),
+      screen.getByText(
+        "In a chat on a pool, gh and git push use your sign-in. Try it checks both on the pool's runner.",
+      ),
     ).toBeTruthy();
-    expect(screen.queryByText(/Chats on dev-box use your sign-in/)).toBeNull();
+    expect(screen.queryByText(/token connection/)).toBeNull();
   });
 
   it("never calls Agent identity's or GitLab access's refused routes, in any state", async () => {
