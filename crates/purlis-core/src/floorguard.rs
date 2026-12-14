@@ -3658,9 +3658,9 @@ mod tests {
         assert_eq!(release_floor_reason("purlis skill list", true), None);
     }
 
-    /// #9591: `secret exec` with no `--` and command after it runs nothing the floor reads. The
-    /// floor read it as a wrapper layer with no word taken, and panicked looking it up; it
-    /// answers now, on its own and behind other wrappers, and refuses nothing.
+    /// #9591: a `secret exec` with no command runs nothing. The floor read one as a wrapper layer
+    /// with no word taken, and panicked looking it up; it answers now, on its own and behind
+    /// other wrappers, and refuses nothing.
     #[test]
     fn a_secret_exec_with_no_command_is_read_without_a_panic() {
         for cmd in [
@@ -3668,8 +3668,9 @@ mod tests {
             "purlis secret exec -x",
             "purlis secret exec --name X 2>&1 | head -5",
             "charter secret exec",
-            "charter persona secret exec devops",
-            "purlis secret exec devops cat notes.txt",
+            "charter persona secret exec --persona devops",
+            "purlis secret exec devops",
+            "purlis secret exec devops --env A=k --stream",
             "nice purlis secret exec",
             "env A=1 purlis secret exec --name X",
             "sudo -u x purlis secret exec",
@@ -3681,6 +3682,35 @@ mod tests {
             assert_eq!(merge_reason(cmd), None, "{cmd}");
             assert!(crate::mergehold::held(cmd).is_none(), "{cmd}");
         }
+    }
+
+    /// #9599: `secret exec` runs the first word after its vault that is none of its options, `--`
+    /// or not, so the floor refuses what it runs either way.
+    #[test]
+    fn a_secret_exec_without_dashes_is_refused_what_its_command_is() {
+        for inner in ["git tag v1", "git push origin --tags", "gh pr merge 5"] {
+            for front in [
+                "purlis secret exec devops",
+                "purlis secret exec devops --env A=k",
+                "purlis secret exec --env=A=k devops --stream",
+                "charter persona secret exec",
+                "purlis persona secret exec --persona ops --exec",
+                "nice purlis secret exec devops",
+                "env A=1 purlis secret exec devops",
+                "xargs purlis secret exec devops",
+                "timeout 5 purlis persona secret exec",
+            ] {
+                let dashed = format!("{front} -- {inner}");
+                let bare = format!("{front} {inner}");
+                assert!(deny(&dashed).is_some(), "{dashed}");
+                assert!(deny(&bare).is_some(), "{bare}");
+                if inner.starts_with("gh") {
+                    assert!(merge_reason(&bare).is_some(), "{bare}");
+                }
+            }
+        }
+        // A `--` after the command is the command's own, and does not hide it.
+        assert!(deny("purlis secret exec devops git push origin --tags -- x").is_some());
     }
 
     /// A heredoc body nothing runs is data (#6293), and what a shell does run is still read.

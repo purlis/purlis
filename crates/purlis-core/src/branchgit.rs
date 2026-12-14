@@ -1439,7 +1439,7 @@ fn in_a_nested_shell<T>(
 
 /// Whether a wrapper in front of the git `call` runs adds words of its own (`xargs git`).
 fn adds_words(call: &shellwrap::Invocation) -> bool {
-    // A layer may start where nothing was taken (`secret exec` with no `--`, #9591).
+    // Read through `layer_program`, which never panics (#9591).
     (0..call.layers.len()).any(|k| {
         call.layer_program(k)
             .is_some_and(|p| ADDS_WORDS.contains(&base_lower(p).as_str()))

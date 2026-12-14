@@ -1007,9 +1007,9 @@ pub struct Invocation {
     pub reads: Vec<String>,
     /// Where each wrapper the shell runs on the way to [`Self::prog`] starts in [`Self::taken`],
     /// outermost first, at most [`MAX_LAYERS`]: [`Self::layer`] rebuilds its argv. Read by a
-    /// guard whose rule may name the wrapper itself (#1286). The last may equal `taken.len()`:
-    /// `secret exec` with no `--` is a layer that takes no word (#9591), so read a layer's
-    /// program with [`Self::layer_program`], never by indexing `taken`.
+    /// guard whose rule may name the wrapper itself (#1286). Read a layer's program with
+    /// [`Self::layer_program`], which answers `None` rather than panic on an index past `taken`
+    /// (#9591).
     pub layers: Vec<usize>,
     /// Every token taken off the front on the way to the program, in order.
     pub taken: Vec<String>,
@@ -1197,8 +1197,6 @@ fn has_a_grammar(base: &str) -> bool {
 pub(crate) enum MoreWords {
     MayChangeIt,
     ChangeNothing,
-    /// A `--` among them would: `secret exec` with none yet.
-    ChangeNothingBeforeDashes,
 }
 
 /// [`MoreWords`] for `it`. The last word of the ones placed may be a word cut short.
@@ -1206,7 +1204,7 @@ pub(crate) enum MoreWords {
 /// The walk reads from the front and stops at the program, so a program once named stays named.
 /// The exceptions are the walks that look past the word they stop at: a descriptor looks for its
 /// redirection, `coproc`'s name for a compound's opening word, [`string_run`] reads all of a runner's words, an array's `(` looks for its `)`,
-/// and `secret exec` is told by the words after the CLI's name and then looks for its `--`.
+/// and `secret exec` is told by the words after the CLI's name and then looks for its command.
 pub(crate) fn more_words(it: &Invocation) -> MoreWords {
     if it.argv.is_empty()
         || it.too_deep
@@ -1234,11 +1232,9 @@ pub(crate) fn more_words(it: &Invocation) -> MoreWords {
     }
     if crate::cliname::is_installed(&base) {
         let front: VecDeque<String> = it.argv.iter().take(4).cloned().collect();
-        if secret_exec_verb(&front).is_some() {
-            return MoreWords::ChangeNothingBeforeDashes;
-        }
-        // The words that would make it `secret exec` may be the next ones.
-        if it.argv.len() < 4 {
+        // The words that would make it `secret exec` may be the next ones, and a `secret exec`
+        // with no command yet takes the next word that is none of its options as one (#9599).
+        if it.argv.len() < 4 || secret_exec_verb(&front).is_some() {
             return MoreWords::MayChangeIt;
         }
     }
@@ -1321,16 +1317,16 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<Open>) {
         if crate::cliname::is_installed(&base)
             && let Some(verb) = secret_exec_verb(&toks)
         {
-            record_layer(&mut layers, &mut too_deep, taken.len());
-            // `charter secret exec <vault> … -- <command>` RUNS `<command>`, with a vault's
-            // credential in its environment: it is a wrapper exactly as `env` is, and
+            // `charter secret exec <vault> [options] [--] <command>` RUNS `<command>`, with a
+            // vault's credential in its environment: it is a wrapper exactly as `env` is, and
             // `charter secret exec devops -- cat .charter/vaults/devops.json` is a `cat` of the
-            // vault whose output redaction masks only the values that call resolved. Without a
-            // `--` the command's first word is not reliably placed, so the rest of the segment is
-            // reported as files it may open — the same fail-safe as an unplaced wrapper flag.
-            match toks.iter().skip(verb).position(|t| t == "--") {
+            // vault whose output redaction masks only the values that call resolved. The `--` is
+            // optional (#9599): the CLI takes the first word after the vault that is none of its
+            // options as the command, so the guard does too ([`secret_exec_command`]).
+            match secret_exec_command(&toks, verb) {
                 Some(at) => {
-                    taken.extend(toks.drain(..verb + at + 1));
+                    record_layer(&mut layers, &mut too_deep, taken.len());
+                    taken.extend(toks.drain(..at));
                     // `secret exec` drops one more leading `--` from the command it runs, so
                     // `… -- -- cat <vault>` runs `cat`; the guard has to see the same program.
                     if toks.front().is_some_and(|t| t == "--") {
@@ -1338,6 +1334,7 @@ fn place(toks: &[String], exact: bool) -> (Invocation, Option<Open>) {
                     }
                     continue;
                 }
+                // No command: it runs nothing, and its words are reported as files it may open.
                 None => {
                     reads.extend(toks.iter().skip(verb).cloned());
                     break;
@@ -1580,6 +1577,54 @@ fn secret_exec_verb(toks: &VecDeque<String>) -> Option<usize> {
         [_, "persona", "secret", "exec", ..] => Some(4),
         _ => None,
     }
+}
+
+/// The options of `secret exec` that take a value (`--env NAME=key`, `--env=NAME=key`), the
+/// persona form's `--persona` among them.
+const SECRET_EXEC_VALUE_OPTIONS: [&str; 5] =
+    ["--env", "--file", "--dotenv", "--argv0", "--persona"];
+
+/// The options of `secret exec` that take none.
+const SECRET_EXEC_FLAGS: [&str; 4] = ["--stream", "--exec", "--help", "-h"];
+
+/// Where, in `toks`, the command a `secret exec` whose verb ends at `verb` runs starts, as the
+/// CLI's parser reads it: `None` when it names none, and runs nothing.
+///
+/// `secret exec` takes a vault first and `persona secret exec` none. Before the command come
+/// its options, and a `--` ends them: what follows is the vault, if it is still to come, and then
+/// the command. Without a `--`, the first word that is neither an option, an option's value nor
+/// the vault starts the command, and every word after it is the command's, a `--` among them
+/// (`trailing_var_arg`, #9599). An option the CLI does not know makes it refuse the line, which
+/// then runs nothing: such a line is read as it was before #9599, its command after its first
+/// `--`.
+fn secret_exec_command(toks: &VecDeque<String>, verb: usize) -> Option<usize> {
+    let mut vault_to_come = verb == 3;
+    let mut at = verb;
+    while let Some(word) = toks.get(at) {
+        if word == "--" {
+            at += 1 + usize::from(vault_to_come);
+            return (at < toks.len()).then_some(at);
+        }
+        if word.len() > 1 && word.starts_with('-') {
+            let name = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
+            if SECRET_EXEC_VALUE_OPTIONS.contains(&name) {
+                at += 1 + usize::from(name == word);
+            } else if SECRET_EXEC_FLAGS.contains(&word.as_str()) {
+                at += 1;
+            } else {
+                let dashes = toks.iter().skip(verb).position(|t| t == "--")?;
+                return Some(verb + dashes + 1).filter(|at| *at < toks.len());
+            }
+            continue;
+        }
+        if vault_to_come {
+            vault_to_come = false;
+            at += 1;
+            continue;
+        }
+        return Some(at);
+    }
+    None
 }
 
 /// The shell builtins that EXPORT — `_EXPORT_BUILTINS`. `declare` and `typeset` are `export`
@@ -2487,8 +2532,8 @@ mod tests {
             "charter secret exec devops -- cat .charter/vaults/devops.json",
             "/usr/local/bin/charter secret exec devops -- cat .charter/vaults/devops.json",
             "charter secret exec devops --only TOKEN -- cat .charter/vaults/devops.json",
-            "charter persona secret exec devops -- cat .charter/vaults/devops.json",
-            "charter persona secret exec devops --only A -- cat .charter/vaults/devops.json",
+            "charter persona secret exec --persona devops -- cat .charter/vaults/devops.json",
+            "charter persona secret exec --persona devops --only A -- cat .charter/vaults/devops.json",
             // `secret exec` drops one more leading `--`, so the guard does too.
             "charter secret exec devops -- -- cat .charter/vaults/devops.json",
             "charter secret exec devops --only A -- -- cat .charter/vaults/devops.json",
@@ -2500,15 +2545,52 @@ mod tests {
         }
     }
 
-    /// Without a `--` the command's first word is not reliably placed, so everything after the
-    /// verb is reported as a file the command may open — the fail-safe direction.
+    /// #9599: the CLI runs the first word after the vault that is none of its options, with no
+    /// `--` before it, and every word after it is the command's, a `--` among them.
     #[test]
-    fn charter_secret_exec_without_a_separator_reports_the_rest_as_reads() {
-        let it = split("charter secret exec devops cat .charter/vaults/devops.json");
-        assert_eq!(it.prog, "charter");
-        assert_eq!(it.reads, ["devops", "cat", ".charter/vaults/devops.json"]);
-        let it = split("charter persona secret exec devops cat x");
-        assert_eq!(it.reads, ["devops", "cat", "x"]);
+    fn charter_secret_exec_without_a_separator_runs_its_first_plain_word() {
+        for (line, last) in [
+            ("charter secret exec devops cat x", "x"),
+            (
+                "purlis secret exec devops --env A=k --file B=k --stream cat x",
+                "x",
+            ),
+            ("purlis secret exec --env=A=k devops --exec cat x", "x"),
+            ("purlis secret exec --argv0 n devops cat x", "x"),
+            ("charter persona secret exec cat x", "x"),
+            ("charter persona secret exec --persona ops cat x", "x"),
+            // `persona secret exec` takes no vault: its first plain word is the command.
+            ("charter persona secret exec cat devops -- x", "x"),
+            ("purlis secret exec devops cat x -- y", "y"),
+            ("purlis secret exec -- devops cat x", "x"),
+            ("purlis secret exec -- devops -- cat x", "x"),
+            ("purlis secret exec --env A=k -- devops cat x", "x"),
+        ] {
+            let it = split(line);
+            assert_eq!(it.prog, "cat", "{line}");
+            assert_eq!(it.argv.last().map(String::as_str), Some(last), "{line}");
+            assert_eq!(it.layer_program(0), line.split(' ').next(), "{line}");
+            assert!(it.reads.is_empty(), "{line}: {:?}", it.reads);
+        }
+    }
+
+    /// A `secret exec` that names no command runs nothing: the CLI stays the program, and no
+    /// layer is recorded.
+    #[test]
+    fn a_secret_exec_with_no_command_stays_the_program() {
+        for line in [
+            "purlis secret exec",
+            "purlis secret exec devops",
+            "purlis secret exec devops --env A=k --stream",
+            "purlis secret exec devops --env",
+            "purlis secret exec devops --",
+            "purlis secret exec -- devops",
+            "purlis persona secret exec --persona ops",
+        ] {
+            let it = split(line);
+            assert_eq!(it.prog, "purlis", "{line}");
+            assert!(it.layers.is_empty(), "{line}");
+        }
     }
 
     fn split_words(words: &[&str]) -> Invocation {
