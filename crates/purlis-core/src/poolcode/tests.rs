@@ -1063,19 +1063,19 @@ fn code_source_is_read_with_default_link_and_safe_value_link() {
 
     let none = source(config);
     assert_eq!(none.acts, CodeSource::Link);
-    assert_eq!(none.set, link(Source::Default));
+    assert_eq!(none.chosen, link(Source::Default));
     assert_eq!(none.held_to_link_by, None);
 
     one_pool(config, serde_json::json!({"codeSource": "auto"}));
     let auto = source(config);
     assert_eq!(auto.acts, CodeSource::Auto);
-    assert_eq!(auto.set, set(serde_json::json!("auto")));
+    assert_eq!(auto.chosen, set(serde_json::json!("auto")));
     assert_eq!(auto.held_to_link_by, None);
 
     one_pool(config, serde_json::json!({"codeSource": "link"}));
     let chosen = source(config);
     assert_eq!(chosen.acts, CodeSource::Link);
-    assert_eq!(chosen.set, set(serde_json::json!("link")));
+    assert_eq!(chosen.chosen, set(serde_json::json!("link")));
 
     for bad in [
         serde_json::json!("forge"),
@@ -1086,7 +1086,7 @@ fn code_source_is_read_with_default_link_and_safe_value_link() {
         let unread = source(config);
         assert_eq!(unread.acts, CodeSource::Link, "{bad}");
         assert_eq!(
-            unread.set,
+            unread.chosen,
             link(Source::CouldNotBeRead(NotRead::BadValue)),
             "{bad}"
         );
@@ -1095,7 +1095,7 @@ fn code_source_is_read_with_default_link_and_safe_value_link() {
     put(config, "not json");
     let unreadable = source(config);
     assert_eq!(unreadable.acts, CodeSource::Link);
-    assert_eq!(unreadable.set, link(Source::FileUnreadable));
+    assert_eq!(unreadable.chosen, link(Source::FileUnreadable));
 }
 
 /// R-095 (#9361): `forgeFloor` and `forgeMargin` are values with measured records, not controls,
@@ -1114,7 +1114,7 @@ fn an_unreadable_forge_floor_makes_code_source_act_as_link() {
     assert_eq!(codes.forge_bounds("build-box"), None);
     let source = codes.code_source("build-box");
     assert_eq!(source.acts, CodeSource::Link);
-    assert_eq!(source.set, set(serde_json::json!("auto")));
+    assert_eq!(source.chosen, set(serde_json::json!("auto")));
     assert_eq!(source.held_to_link_by, Some("forgeFloor"));
     assert_eq!(codes.code_source("laptop").acts, CodeSource::Auto);
 }

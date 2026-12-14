@@ -24,8 +24,12 @@
 //!   is shown [`defaults`]. **Reset** ([`reset`]) writes a file that cannot be read anew, every
 //!   pool on its defaults, and never touches a newer purlis's.
 //!
-//! Each key ([`KEYS`]) arrives with its behaviour, the first `codeTries` ([`CODE_TRIES`]), and is
-//! set with [`set`] and returned to its default with [`reset_key`] (#9346).
+//! Each key arrives with its behaviour, the first `codeTries` ([`CODE_TRIES`]), and a key with a
+//! control ([`KEYS`]) is set with [`set`] and returned to its default with [`reset_key`] (#9346).
+//! **Some keys are read with no control** ([`READ`], #9361): `codeSource` ([`CODE_SOURCE`]) until
+//! its control arrives with the forge fetch it chooses, and `forgeFloor` and `forgeMargin`
+//! ([`FORGE_FLOOR`], [`FORGE_MARGIN`]), values with measured records that never get one. An
+//! unreadable bound makes `codeSource` act as `link` ([`PoolCodes::code_source`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,34 +68,12 @@ pub struct Key {
     pub measured: crate::poollimits::Measurement,
 }
 
-/// **Every key this build reads**, each shipped with its behaviour.
+/// **Every key the person sets**, each with its control on the Pool page's Code group and in
+/// `purlis pool code`, and each shipped with its behaviour.
 pub const KEYS: &[Key] = &[CODE_TRIES];
 
-/// Every key this build reads (G1, #9361): not yet.
-pub const READ: &[Key] = KEYS;
-
-/// **Where a pool's history comes from**, as it acts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CodeSource {
-    Link,
-    Auto,
-}
-
-/// **The bounds `auto` weighs the forge by** (D4.0).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ForgeBounds {
-    pub floor_mib: u64,
-    pub margin: f64,
-}
-
-/// **A pool's `codeSource`**, as it acts.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SourceInForce {
-    pub acts: CodeSource,
-    pub set: InForce,
-    pub held_to_link_by: Option<&'static str>,
-}
-
+/// **Every key this build reads** (#9361): those of [`KEYS`], and those read with no control.
+pub const READ: &[Key] = &[CODE_TRIES, CODE_SOURCE, FORGE_FLOOR, FORGE_MARGIN];
 /// **`codeTries`: the most tries of a code send** (D8 of the code-to-runners design, #9346): how
 /// many times a chat's code is sent to the pool's runner before the send fails. All the tries
 /// together, waits included, fit within Longest code send. Its safe value is its default, since fewer tries protects nothing.
@@ -115,6 +97,128 @@ pub const CODE_TRIES: Key = Key {
                          code send",
     },
 };
+
+/// **`codeSource`: where a pool's runners take a clone's history from** (D4 of the
+/// code-to-runners design, #9361): `link`, over the link, or `auto`, from the forge where that is
+/// faster and allowed. Read with no control: its control arrives with the forge fetch it chooses
+/// (G3b), and until then `auto` changes nothing. Its default is `link` until a release has run the
+/// forge fetch (H1), and its safe value is `link`, since the link is how code has always gone.
+pub const CODE_SOURCE: Key = Key {
+    name: "codeSource",
+    plain: "Where history comes from",
+    help: "Where this pool's runners take a clone's history from: over the link, or from the \
+           forge where that is faster and allowed.",
+    takes: "auto or link",
+    default: || Value::from("link"),
+    safe: || Value::from("link"),
+    accepts: |value| CodeSource::of(value).is_some(),
+    choices: || vec![Value::from("auto"), Value::from("link")],
+    measured: crate::poollimits::Measurement {
+        on: "not measured: no runner fetches from a forge yet, so there is nothing to time",
+        found: "every code send goes over the link today, so `link` changes nothing",
+        chosen_because: "stated, not measured: `link` until a release has run the forge fetch, \
+                         when `auto` becomes the default where the link leaves this machine (D11)",
+    },
+};
+
+/// **The default of [`FORGE_FLOOR`]**, in MiB.
+const FORGE_FLOOR_MIB: u64 = 8;
+
+/// **The default of [`FORGE_MARGIN`]**: how many times over what the link would carry the forge
+/// may download and still be chosen.
+const FORGE_MARGIN_TIMES: f64 = 1.5;
+
+/// **`forgeFloor`: the least a send must carry over the link before `auto` weighs the forge**
+/// (D4.0, #9361), in MiB. A value with a measured record, never a control.
+pub const FORGE_FLOOR: Key = Key {
+    name: "forgeFloor",
+    plain: "Least sent before the forge is weighed",
+    help: "Below this many MiB, a send stays on the link even where history could come from \
+           the forge.",
+    takes: "a whole number of MiB from 0 to 65536",
+    default: || Value::from(FORGE_FLOOR_MIB),
+    safe: || Value::from(FORGE_FLOOR_MIB),
+    // To the most Largest code sent to a runner can be: past it, no send goes at all.
+    accepts: |value| value.as_u64().is_some_and(|mib| mib <= 65_536),
+    // No control offers it: its default alone.
+    choices: || vec![Value::from(FORGE_FLOOR_MIB)],
+    measured: crate::poollimits::Measurement {
+        on: "B2's sends of 256 MiB through a pool's link on CI runners, 2026-12-14 (#9340, PR \
+             #9525); no forge fetch measured yet",
+        found: "about 0.22 s a MiB on local Docker and 0.46 s a MiB over SSH",
+        chosen_because: "provisional, until a forge fetch is measured from the same runner \
+                         (#9341): 8 MiB is under 4 s over SSH, about what a forge fetch is \
+                         stated to spend connecting and negotiating before its first byte",
+    },
+};
+
+/// **`forgeMargin`: how much more the forge may download than the link would carry** (D4.0,
+/// #9361), as a number of times. A value with a measured record, never a control.
+pub const FORGE_MARGIN: Key = Key {
+    name: "forgeMargin",
+    plain: "Most the forge may bring over the link's size",
+    help: "How many times what the link would carry the forge may download and still be chosen.",
+    takes: "a number from 1 to 100",
+    default: || Value::from(FORGE_MARGIN_TIMES),
+    safe: || Value::from(FORGE_MARGIN_TIMES),
+    accepts: |value| {
+        value
+            .as_f64()
+            .is_some_and(|times| (1.0..=100.0).contains(&times))
+    },
+    // No control offers it: its default alone.
+    choices: || vec![Value::from(FORGE_MARGIN_TIMES)],
+    measured: crate::poollimits::Measurement {
+        on: "B2's sends of 256 MiB through a pool's link on CI runners, 2026-12-14 (#9340, PR \
+             #9525); no forge fetch measured yet",
+        found: "about 0.22 s a MiB on local Docker and 0.46 s a MiB over SSH",
+        chosen_because: "provisional, until a forge fetch is measured from the same runner \
+                         (#9341): at 0.46 s a MiB the link is slow beside a forge's download, so \
+                         half as much again still comes sooner from the forge, and no more keeps \
+                         a large download from being chosen over a small send",
+    },
+};
+
+/// **Where a pool's history comes from**, as it acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeSource {
+    /// Over the link.
+    Link,
+    /// From the forge where that is faster and allowed.
+    Auto,
+}
+
+impl CodeSource {
+    /// The value `codeSource` holds for it, `None` for one it does not take.
+    fn of(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "link" => Some(CodeSource::Link),
+            "auto" => Some(CodeSource::Auto),
+            _ => None,
+        }
+    }
+}
+
+/// **The bounds `auto` weighs the forge by** (D4.0): a send whose link size is over
+/// `floor_mib`, and whose forge download is not over `margin` times it, takes history from the
+/// forge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ForgeBounds {
+    pub floor_mib: u64,
+    pub margin: f64,
+}
+
+/// **A pool's `codeSource`, as it acts** (#9361): what it is set to, and where an unreadable
+/// bound holds it to the link, which.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceInForce {
+    pub acts: CodeSource,
+    /// `codeSource`'s own value in force, and where it comes from.
+    pub chosen: InForce,
+    /// The bound (`forgeFloor` or `forgeMargin`) that could not be read, where it alone holds an
+    /// `auto` to the link.
+    pub held_to_link_by: Option<&'static str>,
+}
 
 /// **What became of the file as it was read.**
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,14 +333,48 @@ impl PoolCodes {
         })
     }
 
-    /// Not yet (#9361).
-    pub fn forge_bounds(&self, _pool: &str) -> Option<ForgeBounds> {
-        todo!("G1, #9361")
+    /// **Pool `pool`'s bounds on the forge** (D4.0, #9361); `None` where either could not be
+    /// read, which makes its `codeSource` act as `link`.
+    pub fn forge_bounds(&self, pool: &str) -> Option<ForgeBounds> {
+        self.bounds(pool).ok()
     }
 
-    /// Not yet (#9361).
-    pub fn code_source(&self, _pool: &str) -> SourceInForce {
-        todo!("G1, #9361")
+    /// Pool `pool`'s bounds on the forge, or the first of them that could not be read.
+    fn bounds(&self, pool: &str) -> Result<ForgeBounds, &'static Key> {
+        let read = |key: &'static Key| {
+            self.in_force(pool, key.name)
+                .filter(|in_force| matches!(in_force.from, Source::Default | Source::Person))
+                .map(|in_force| in_force.value)
+                .ok_or(key)
+        };
+        Ok(ForgeBounds {
+            floor_mib: read(&FORGE_FLOOR)?.as_u64().ok_or(&FORGE_FLOOR)?,
+            margin: read(&FORGE_MARGIN)?.as_f64().ok_or(&FORGE_MARGIN)?,
+        })
+    }
+
+    /// **Pool `pool`'s `codeSource`, as it acts** (D3, D4, #9361): `link` where it is so, where it
+    /// could not be read, and where `forgeFloor` or `forgeMargin` could not be read.
+    pub fn code_source(&self, pool: &str) -> SourceInForce {
+        // Only a reader made without the key has no value for it: it does not know it.
+        let chosen = self
+            .in_force(pool, CODE_SOURCE.name)
+            .unwrap_or_else(|| InForce {
+                value: (CODE_SOURCE.safe)(),
+                from: Source::CouldNotBeRead(NotRead::UnknownKey),
+            });
+        let (acts, held_to_link_by) = match CodeSource::of(&chosen.value) {
+            Some(CodeSource::Auto) => match self.bounds(pool) {
+                Ok(_) => (CodeSource::Auto, None),
+                Err(unread) => (CodeSource::Link, Some(unread.name)),
+            },
+            _ => (CodeSource::Link, None),
+        };
+        SourceInForce {
+            acts,
+            chosen,
+            held_to_link_by,
+        }
     }
 
     /// The keys of pool `pool`'s entry that were not read, and why, by name. A key of a newer
@@ -254,7 +392,7 @@ impl PoolCodes {
 
 /// **Every pool's code settings**, as this build reads them.
 pub fn read(config_root: &Path) -> PoolCodes {
-    read_with(config_root, KEYS)
+    read_with(config_root, READ)
 }
 
 /// [`read`], for the keys `keys`.

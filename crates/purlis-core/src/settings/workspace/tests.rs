@@ -1041,7 +1041,12 @@ fn a_from_forge_that_cannot_be_read_asks_for_the_link_and_is_said() {
     let FromForge::NotRead(why) = code_from_forge(dir.path(), "alpha") else {
         panic!("read as an answer");
     };
-    assert!(why.starts_with("settings.code.from_forge in workspaces/alpha/workspace.json is not true or false"), "{why}");
+    assert!(
+        why.starts_with(
+            "settings.code.from_forge in workspaces/alpha/workspace.json is not true or false"
+        ),
+        "{why}"
+    );
     assert_eq!(refusals(&text, "alpha"), vec![why]);
     assert!(!FromForge::NotRead(String::new()).allows());
 
@@ -1050,7 +1055,10 @@ fn a_from_forge_that_cannot_be_read_asks_for_the_link_and_is_said() {
     let FromForge::NotRead(why) = code_from_forge(dir.path(), "alpha") else {
         panic!("read as an answer");
     };
-    assert!(why.starts_with("settings.code in workspaces/alpha/workspace.json is not an object"), "{why}");
+    assert!(
+        why.starts_with("settings.code in workspaces/alpha/workspace.json is not an object"),
+        "{why}"
+    );
     assert_eq!(refusals(&text, "alpha"), vec![why]);
 
     let dir = plane(Some("{ not json"));
