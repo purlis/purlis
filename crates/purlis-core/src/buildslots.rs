@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **Build slots: one machine-wide limit on chats' heavy builds** (#9561,
-//! `docs/design/build-slots.md`). This is the pool and the host's line (the design's part 1);
-//! the shim that asks for a slot is a later part.
+//! `docs/design/build-slots.md`). This is the pool and the host's line (the design's part 1),
+//! and the shim that asks for a slot ([`shim`], part 2).
 //!
 //! - **The pool** ([`Pool`]) is a value in the session host's memory, shared by every project
 //!   the host holds, never written to disk. It has [`Shape::slots`] slots of [`Shape::width`]
@@ -21,6 +21,7 @@
 //! - **Fails open, never wide** ([`Next::of`]): whatever the host answers, or fails to, the
 //!   asker builds, and always under a width no greater than a slot's.
 //! - **Counts only:** what a chat is told names no other chat.
+//! - **The asker** is a chat's `cargo` shim, which runs `purlis build-slot` ([`shim`], part 2).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -29,6 +30,8 @@ use std::time::{Duration, Instant};
 mod held;
 #[cfg(unix)]
 pub use held::Slots;
+#[cfg(unix)]
+pub mod shim;
 
 /// How wide a build runs that waited too long or was refused a place: 2, or a slot's width
 /// where that is narrower.
@@ -36,6 +39,12 @@ pub const NARROW: usize = 2;
 
 /// How long a chat waits for a slot before it builds at once, [`NARROW`] wide.
 pub const WAITS_AT_MOST: Duration = Duration::from_secs(20 * 60);
+
+/// How often a waiter is told its place again, changed or not (#9579's re-review): the shim
+/// gives up only on the host's silence (`shim::QUIET_AT_MOST`), and a healthy host can hold a
+/// build past [`WAITS_AT_MOST`] while every narrow seat is taken. The polling thread wakes at
+/// least this often.
+pub const SAYS_A_PLACE_AGAIN_EVERY: Duration = Duration::from_secs(60);
 
 /// How long a chat with nothing waiting keeps its age: a command cut off at its timeout that
 /// asks again within this keeps its place.
@@ -92,7 +101,9 @@ impl Shape {
     }
 
     /// **How many builds run past their wait at once, machine-wide**: as many as there are
-    /// slots. With them, the load stays below `slots × width + slots × narrow`, 1½ the cores.
+    /// slots, one per chat. With them, the builds the host holds run at most
+    /// `slots × width + slots × narrow` wide: 1½ the cores from 4 cores up (18 on 12), and
+    /// below 4 cores at most twice the cores (2 on 1, 4 on 2, 5 on 3).
     pub fn most_overflowing(self) -> usize {
         self.slots
     }
@@ -279,8 +290,8 @@ pub struct Pool {
     waiting: Vec<Waiter>,
     overflow: HashMap<u64, (Owner, Label)>,
     ages: HashMap<Owner, Age>,
-    /// The place each waiter was last told.
-    places: HashMap<u64, usize>,
+    /// The place each waiter was last told, and when.
+    places: HashMap<u64, (usize, Instant)>,
 }
 
 impl Pool {
@@ -392,17 +403,25 @@ impl Pool {
         self.settle(now)
     }
 
-    /// When [`Self::tick`] next has something to do: the first waiter's wait ends. None while
+    /// When [`Self::tick`] next has something to do: the first waiter's wait ends, or a place
+    /// is due to be said again ([`SAYS_A_PLACE_AGAIN_EVERY`]). A wait's end is not due while
     /// [`Shape::most_overflowing`] build past their wait, which only an end can change.
     pub fn next_due(&self) -> Option<Instant> {
-        if self.overflow.len() >= self.shape.most_overflowing() {
-            return None;
-        }
-        self.waiting
-            .iter()
-            .filter_map(|waiter| self.ages.get(&waiter.owner))
-            .map(|age| age.since + WAITS_AT_MOST)
-            .min()
+        let waits_end = (self.overflow.len() < self.shape.most_overflowing())
+            .then(|| {
+                self.waiting
+                    .iter()
+                    .filter_map(|waiter| self.ages.get(&waiter.owner))
+                    .map(|age| age.since + WAITS_AT_MOST)
+                    .min()
+            })
+            .flatten();
+        let said_again = self
+            .places
+            .values()
+            .map(|(_, said)| *said + SAYS_A_PLACE_AGAIN_EVERY)
+            .min();
+        waits_end.into_iter().chain(said_again).min()
     }
 
     /// Whether `lease` is held, waiting or building past its wait.
@@ -495,25 +514,40 @@ impl Pool {
             });
             self.met(waiter.owner, now);
         }
-        // Past their wait, oldest chat first: built narrow at once, while fewer than
-        // `most_overflowing` do. The rest keep waiting, and their places.
+        // Past their wait, oldest chat first, one per chat: built narrow at once, while fewer
+        // than `most_overflowing` do. The rest keep waiting, and their places.
         let room = self
             .shape
             .most_overflowing()
             .saturating_sub(self.overflow.len());
-        let mut past: Vec<(Instant, usize, u64)> = self
+        let mut past: Vec<(Instant, usize, u64, Owner)> = self
             .waiting
             .iter()
             .enumerate()
-            .map(|(at, waiter)| (self.since(waiter.owner, now), at, waiter.lease))
-            .filter(|(since, _, _)| now.saturating_duration_since(*since) >= WAITS_AT_MOST)
+            .map(|(at, waiter)| {
+                (
+                    self.since(waiter.owner, now),
+                    at,
+                    waiter.lease,
+                    waiter.owner,
+                )
+            })
+            .filter(|(since, ..)| now.saturating_duration_since(*since) >= WAITS_AT_MOST)
             .collect();
-        past.sort();
-        let going: Vec<u64> = past
-            .into_iter()
-            .take(room)
-            .map(|(_, _, lease)| lease)
-            .collect();
+        past.sort_by_key(|(since, at, ..)| (*since, *at));
+        // One narrow seat per chat: a chat's past-wait builds share its age, so without this
+        // one chat could take every seat while another, past its wait too, kept waiting.
+        let mut seated: Vec<Owner> = self.overflow.values().map(|(owner, _)| *owner).collect();
+        let mut going: Vec<u64> = Vec::new();
+        for (_, _, lease, owner) in past {
+            if going.len() >= room {
+                break;
+            }
+            if !seated.contains(&owner) {
+                seated.push(owner);
+                going.push(lease);
+            }
+        }
         let mut narrowed: Vec<Owner> = Vec::new();
         for lease in going {
             let Some(at) = self.waiting.iter().position(|waiter| waiter.lease == lease) else {
@@ -549,7 +583,13 @@ impl Pool {
         let held = self.held.len();
         for (place, (_, _, lease)) in order.into_iter().enumerate() {
             let place = place + 1;
-            if self.places.insert(lease, place) != Some(place) {
+            // Said where it changed, and again once a minute even where it did not: the shim
+            // reads the host's silence as the host gone.
+            let unchanged = self.places.get(&lease).is_some_and(|(said, at)| {
+                *said == place && now.saturating_duration_since(*at) < SAYS_A_PLACE_AGAIN_EVERY
+            });
+            if !unchanged {
+                self.places.insert(lease, (place, now));
                 told.push(Told {
                     lease,
                     said: Said::Place {

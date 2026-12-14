@@ -208,8 +208,10 @@ hdrhistogram = { version = "7.5", default-features = false }
 # runtime of its own, so a blocking core called from `charterd`'s or the app's async runtime
 # cannot panic the way a blocking `reqwest` does. rustls, with the operating system's own trust
 # store (a GHES behind a company CA verifies as the browser does); both are already in this
-# workspace's lockfile through the app.
-ureq = { version = "3.4", default-features = false, features = ["rustls", "platform-verifier"] }
+# workspace's lockfile through the app. Over `ring`, as everything here (`tlsroute::ureq_tls`):
+# `rustls-no-provider`, because since 3.6 the `rustls` feature brings aws-lc-rs, a C library
+# built with cmake, and moves the handshake off `ring` (`tlsroute::ring_provider`).
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # A cluster runner holds the operator's mint port to a pinned key, so it speaks TLS itself (#4207),
 # and proves its X25519 link key, which `snow` keeps to its handshake. `rustls` is already in this
 # workspace's lockfile through `ureq`; `curve25519-dalek` is a major ahead of the copy `snow` and
@@ -422,8 +424,9 @@ signal-hook = "0.4"
 # `pthread_sigmask`. Already in this workspace's lockfile. `net` is for `getifaddrs`: the egress
 # proxy and the sandbox's hosts refuse this machine's own interface addresses (#1341).
 # `resource` is for `setrlimit`: a brokered run writes no core file, which would hold its values
-# (#2047).
-nix = { version = "0.32", default-features = false, features = ["signal", "net", "resource"] }
+# (#2047). `fs` is for `mkfifo`: a chat's build runs under a private fifo jobserver of its
+# build slot's width (#9561).
+nix = { version = "0.32", default-features = false, features = ["signal", "net", "resource", "fs"] }
 # Delete on a workspace's own files (#5376) sends to the system's Trash, and never deletes for
 # good: the freedesktop.org trash on Linux (its `freedesktop` feature), `NSFileManager`'s on macOS.
 # The standard crate for it; without its default `chrono`, which only dates a Linux trash entry
