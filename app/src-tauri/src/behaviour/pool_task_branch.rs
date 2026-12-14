@@ -43,7 +43,7 @@ fn in_a_docker_pool() {
     let docker = purlis_core::dockerpool::Docker::at(
         std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
     );
-    let (target, _machine, pool) = a_window_on_a_pool_of(&image, docker);
+    let (target, machine, pool, again) = a_window_again_on_a_pool_of(&image, docker);
 
     // The person's clone, and the branch folder purlis cut in it for the task.
     let clone = target.root.join("workspaces").join(WORKSPACE).join(CLONE);
@@ -97,14 +97,21 @@ fn in_a_docker_pool() {
     pane.shows(&format!("FROM {ORIGIN}."));
     pane.shows("COMMITTED.");
 
+    // As the window's focus fetches what its pool owes.
     assert_eq!(
-        target.sessions.fetch_back(WORKSPACE, &pool),
+        again
+            .sessions_of(&target.root)
+            .fetches_back_from(&pool, WORKSPACE),
         Vec::<String>::new()
     );
     assert_eq!(
         git(&tree, &["log", "-1", "--format=%s by %an <%ae>"]),
         "the task by Person <person@example.invalid>",
-        "the task's commit is on its branch here"
+        "the task's commit is on its branch here; the runner was {:?}, and the clone holds:\n{}",
+        purlis_core::poollogins::Bound::read(&machine.config, &pool).map(|_| "the person's own"),
+        purlis_core::worktree::git::run(&clone, &["for-each-ref"], Duration::from_secs(30))
+            .expect("git runs")
+            .out
     );
     assert_eq!(git(&tree, &["status", "--porcelain"]), "");
     target.sessions.close(id).expect("it closes");
