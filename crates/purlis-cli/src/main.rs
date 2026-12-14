@@ -121,6 +121,17 @@ enum Command {
         #[arg(last = true, allow_hyphen_values = true, required = true)]
         command: Vec<std::ffi::OsString>,
     },
+    /// Run a build in this chat's build slot, under a private jobserver of the slot's width
+    /// (#9561). A chat's `cargo` shim runs it; a chat runs `cargo` as usual. For example:
+    /// `purlis build-slot cargo -- test -p purlis-core`.
+    #[command(hide = true)]
+    BuildSlot {
+        /// The build's program: `cargo`, or another build.
+        program: std::ffi::OsString,
+        /// Its arguments, after `--`.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<std::ffi::OsString>,
+    },
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
     /// session protocol. The app starts its own; this is the same host for a machine with no
@@ -3955,6 +3966,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         // plain success or failure, and clap must never be allowed to exit 2 in front of it.
         Command::Hook { .. }
         | Command::Listen { .. }
+        | Command::BuildSlot { .. }
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -5602,6 +5614,13 @@ fn main() -> ExitCode {
     if let Some(code) = purlis_core::sweep::child::delete_if_asked() {
         std::process::exit(code);
     }
+    // Run by a chat's `cargo` shim (#9561): `purlis build-slot <program> -- <args>` takes the
+    // chat's build slot and runs the program in it, under a private jobserver of the slot's
+    // width. Nothing else of the command runs: it starts with each of the chat's builds.
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::buildslots::shim::run_if_asked() {
+        std::process::exit(code);
+    }
     // FIRST, before anything that could panic, argv and clap included: a guard that crashed
     // must refuse the tool call, not allow it (#349).
     if is_a_pretooluse_call(&std::env::args_os().collect::<Vec<_>>()) {
@@ -5761,6 +5780,12 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     if let Command::Listen { port, command } = &cli.command {
         return listen::run(*port, command);
+    }
+    // Run at the top of `main` where build slots exist (#9561); clap reaches it only for its
+    // `--help`, or where they do not.
+    if matches!(&cli.command, Command::BuildSlot { .. }) {
+        voice::err("Build slots run on macOS and Linux only.");
+        return ExitCode::FAILURE;
     }
     // Needs no project: one host serves every project of this user on this device (ADR 0068).
     if let Command::Serve {
