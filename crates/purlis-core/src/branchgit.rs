@@ -1439,9 +1439,11 @@ fn in_a_nested_shell<T>(
 
 /// Whether a wrapper in front of the git `call` runs adds words of its own (`xargs git`).
 fn adds_words(call: &shellwrap::Invocation) -> bool {
-    call.layers
-        .iter()
-        .any(|at| ADDS_WORDS.contains(&base_lower(&call.taken[*at]).as_str()))
+    // Read through `layer_program`, which never panics (#9591).
+    (0..call.layers.len()).any(|k| {
+        call.layer_program(k)
+            .is_some_and(|p| ADDS_WORDS.contains(&base_lower(p).as_str()))
+    })
 }
 
 /// The wrappers that run git in the folder the line is in, with the environment and the
