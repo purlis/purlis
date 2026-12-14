@@ -2785,10 +2785,20 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
     // and every substitution of such a line to find so, and the guards ask it of each
     // substitution's text too, which was over a third of a whole verdict on a long line of
     // them, past the hook's budget each night (`stress.yml`).
-    if !cmd.contains("<<") || !cmd.contains('\n') {
+    //
+    // The walk's lexing also reports to the scopes around it: a `#` the shell may read inside
+    // a `${` ([`shellseg::met_an_unreadable_line`]), and a word split inside one
+    // ([`shellseg::on_either_reading`]). Both need a parameter brace, so a text that may hold
+    // one is walked, the reports with it.
+    if (!cmd.contains("<<") || !cmd.contains('\n')) && !may_open_a_parameter_brace(cmd) {
         return cmd.split('\n').map(command_line).collect();
     }
     walked_layout_of(cmd)
+}
+
+/// Whether `cmd` holds a `${` for [`shellseg::lex`] to open: a `$` then a `{`.
+fn may_open_a_parameter_brace(cmd: &str) -> bool {
+    cmd.contains("${")
 }
 
 /// A line of command text in [`layout_of`]'s answer, which no reading of a body changes.
@@ -4682,27 +4692,54 @@ mod tests {
         use super::*;
         use proptest::prelude::*;
 
-        /// Texts of the pieces a layout reads: openers, quotes, substitutions, pipes, comments
-        /// and continuations, with and without newlines.
+        /// The pieces a layout and the lex under it read: openers, quotes, substitutions,
+        /// parameter braces, pipes, comments and continuations.
+        const PIECES: &[&str] = &[
+            "<<", "<<-", "<<<", "'E'", "E", "\"", "\\\"", "'", "$(", ")", "`", "|", "&&", ";",
+            "\\", "#", " ", "\n", "cat", "sh -c", "bash", "x", "case", "esac", "in", "${", "${x",
+            ":-", ":+", "$", "{", "}", "\\\n",
+        ];
+
+        /// Texts the early exit may take: with no `<<`, or all on one line.
         fn texts() -> impl Strategy<Value = String> {
-            proptest::collection::vec(
-                proptest::sample::select(vec![
-                    "<<", "<<-", "<<<", "'E'", "E", "\"", "'", "$(", ")", "`", "|", "&&", ";",
-                    "\\", "#", " ", "\n", "cat", "sh -c", "bash", "x", "case", "esac", "in",
-                ]),
-                0..24,
-            )
-            .prop_map(|pieces| pieces.concat())
+            let without = |cut: &'static str| {
+                proptest::collection::vec(
+                    proptest::sample::select(
+                        PIECES
+                            .iter()
+                            .copied()
+                            .filter(|p| !p.contains(cut))
+                            .collect::<Vec<_>>(),
+                    ),
+                    0..24,
+                )
+                .prop_map(|pieces| pieces.concat())
+            };
+            prop_oneof![without("<<"), without("\n")]
+        }
+
+        /// A layout, and what the lex under it reported to the scopes around it: a line it
+        /// could not read, a `case` read as the shell reads it, a word split inside a `${…}`.
+        fn reported(
+            lay: impl FnOnce() -> Vec<LayoutLine>,
+        ) -> (Vec<LayoutLine>, Option<shellseg::Unread>, bool, bool) {
+            let (((layout, unread), cased), split) = shellseg::split_in_braces_within(|| {
+                shellseg::case_read_within(|| shellseg::unread_within(lay))
+            });
+            (layout, unread, cased, split)
         }
 
         proptest! {
-            /// A text with no `<<`, or all on one line, is laid out without the walk,
-            /// and the answer is the walk's own.
+            #![proptest_config(ProptestConfig::with_cases(4096))]
+
+            /// A text with no `<<`, or all on one line, is laid out as the walk lays it out,
+            /// with every report the walk makes.
             #[test]
-            fn is_laid_out_as_the_walk_lays_it_out(text in texts()) {
-                let shortcut = !text.contains("<<") || !text.contains('\n');
-                prop_assume!(shortcut);
-                prop_assert_eq!(layout_of(&text), walked_layout_of(&text));
+            fn is_laid_out_and_reported_as_the_walk_does(text in texts()) {
+                prop_assert_eq!(
+                    reported(|| layout_of(&text)),
+                    reported(|| walked_layout_of(&text)),
+                );
             }
         }
 
