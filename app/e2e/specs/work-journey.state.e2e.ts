@@ -39,8 +39,9 @@ import {
  * served over loopback ({@link serveTheForge}): the Work view lists an issue of `acme/app`,
  * Start a chat on this cuts its branch and starts the chat there, the chat commits (the spec
  * commits for it, in its folder), the Changes view's Push opens the request with `Closes #n`,
- * and the row's card shows the chat running, its request open, its CI failing and then that it
- * needs the person. Merging on the forge closes the issue, and the row reads closed.
+ * and the row's card shows the chat running, its request open, and then that it needs the
+ * person. Merging on the forge closes the issue, and the row reads closed. The card's CI is not
+ * read in a scenario run (see the second push).
  *
  * **Why the state run**: a chat needs the person only once its harness's turn ends, and only the
  * state run's harness reports its `Stop` (`writeReportingShell`). It reports its turn's start as
@@ -106,7 +107,7 @@ async function theWorkView(): Promise<void> {
 
 /**
  * **Waits until issue `number`'s row shows its chat's card saying `states`**, in the card's own
- * order (needs you, running, request, CI), and says what it showed instead if it never does.
+ * order (needs you, running, request), and says what it showed instead if it never does.
  * The Work model is asked again now and then by a change in the workspace (W6).
  */
 async function untilTheCardSays(
@@ -321,15 +322,17 @@ describe("an issue started in the Work view is pushed with Closes and merged (#7
     await untilTheCardSays(plane, number, ["Running", `PR #${request} open`]);
   });
 
-  it("pushes again once CI fails on the branch, keeps the one request, and the card shows CI failing", async () => {
-    await forge?.ciOnPush(branch, "test", "failure");
+  // The card's "CI failing" is not drawn in a scenario run: the run turns the window's
+  // background forge checks off for every spec (`PURLIS_NO_BACKGROUND_CHECKS`, wdio.conf.ts), so
+  // no CI is read for a folder. `workstart/tests/journey.rs` (W16) shows it in-process.
+  it("pushes again, keeps the one request, and the card still shows it", async () => {
     writeFileSync(join(folder, "login.rs"), "pub fn login() -> bool { true }\n");
     git(folder, ["commit", "--quiet", "-am", "Check the password"]);
     await push(branch, `Closes #${number}`);
     const pulls = (await forge?.github("GET", `pulls?state=all&head=acme:${branch}`)) as unknown[];
     expect(pulls).toHaveLength(1);
     await theWorkView();
-    await untilTheCardSays(plane, number, ["Running", `PR #${request} open`, "CI failing"]);
+    await untilTheCardSays(plane, number, ["Running", `PR #${request} open`]);
   });
 
   it("shows the chat needing the person once its turn ends", async () => {
@@ -343,7 +346,7 @@ describe("an issue started in the Work view is pushed with Closes and merged (#7
       { timeout: 60_000, interval: 250, timeoutMsg: "the harness never finished its turn" },
     );
     await theWorkView();
-    await untilTheCardSays(plane, number, ["Needs you", `PR #${request} open`, "CI failing"]);
+    await untilTheCardSays(plane, number, ["Needs you", `PR #${request} open`]);
   });
 
   it("reads the issue closed once its request is merged on the forge", async () => {
