@@ -6,6 +6,8 @@
 //! readies its profile there and starts on it; a commit made on that runner comes back into the
 //! desktop's clone; closing the task deletes the Claim only after that; and a task that leaves
 //! a commit on no branch and a file in the runner's home keeps its Claim, the window naming both.
+//! The task's `gh api user` and dry-run `git push` reach the desktop's stand-in forge through its
+//! route, with the person's sign-in (#8734): the runner has no token connection of its own.
 //!
 //! The profile here has no record of a key, since a recorded key or cloud sign-in reaches no pool's
 //! runner in this version: it is held to start as one the harness alone signs in.
@@ -297,6 +299,25 @@ fn a_short_task_runs_on_a_runner_of_its_own_and_its_commits_are_home_before_its_
     std::fs::create_dir_all(&clone).expect("its clone");
     std::fs::write(clone.join("README.md"), "# web\n").expect("its file");
     a_repository(&clone);
+    // The desktop's forge routes in front of a stand-in forge (#8734): a chat on a runner of its
+    // own reaches it only through them, with the person's sign-in, and the runner has no token
+    // connection of its own.
+    let forge = tempfile::tempdir().expect("the stand-in forge's folder");
+    let fake = fake_forge::FakeForge::new(forge.path());
+    let routes = tempfile::Builder::new()
+        .prefix("fr")
+        .tempdir_in("/tmp")
+        .expect("the routes' folder");
+    crate::forgeroute::install_for_a_test(
+        routes.path().to_path_buf(),
+        PathBuf::from(purlis()),
+        crate::forgeroute::stand_in::seams(
+            &fake,
+            crate::forgeroute::stand_in::Refusing::Nothing,
+            &clone,
+            &config_path,
+        ),
+    );
     purlis_core::machine::update(&config_path, |store| {
         store.remember(&root, 1);
         store
@@ -338,6 +359,40 @@ fn a_short_task_runs_on_a_runner_of_its_own_and_its_commits_are_home_before_its_
     );
     let there = there.trim().to_owned();
     assert!(!there.is_empty(), "its clone reached its runner");
+
+    // Its chat's `gh api user` and dry-run push (the stand-in `claude` of `operator/e2e/kind.sh`)
+    // reached the forge through the desktop's route, each with the person's sign-in (#8734).
+    until(
+        "the chat's gh and git push reach the desktop's forge",
+        || {
+            let seen = fake.seen();
+            let signed = |request: &purlis_core::forge::proxy::listener::UpstreamRequest| {
+                request.headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("authorization")
+                        && crate::forgeroute::stand_in::carries_the_sign_in(value)
+                })
+            };
+            let gh = seen.iter().any(|request| {
+                request.method == "GET"
+                    && request.url.ends_with("api.github.com/user")
+                    && signed(request)
+            });
+            let push = seen.iter().any(|request| {
+                request.method == "GET"
+                    && request.url.contains("acme/app.git/info/refs")
+                    && request.url.ends_with("service=git-receive-pack")
+                    && signed(request)
+            });
+            (gh && push).then_some(())
+        },
+    );
+    assert!(
+        !fake
+            .seen()
+            .iter()
+            .any(|request| request.method == "POST" && request.url.contains("git-receive-pack")),
+        "a dry run pushes nothing"
+    );
 
     // The task commits on its runner, on a branch of its own.
     let work = on_the_runner(

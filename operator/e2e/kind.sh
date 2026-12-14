@@ -276,13 +276,18 @@ CLUSTER_POOL_TEST_IMAGE=$runner CLUSTER_POOL_TEST_CONTEXT=$context \
 
 step "a short task on a runner of its own, and its commits back before its claim goes"
 # The desktop's whole path (#4569), through the app's own chats: this runner image with a stand-in
-# `claude` that signs in and waits, since no model answers here.
+# `claude` that signs in and waits, since no model answers here. Before it waits, a chat asks the
+# forge as a person's chat would: `gh api user` and a dry-run push from the workspace's clone
+# `web`, which reach the desktop's stand-in forge through its route (#8734). What they print is
+# not read: the desktop's forge says what reached it.
 harness_image=$(mktemp -d "${TMPDIR:-/tmp}/purlis-operator-e2e-harness.XXXXXX")
 supported=$(cat "$repo/tests/fixtures/harness-versions/claude.txt")
 cat >"$harness_image/claude" <<STAND_IN
 #!/bin/sh
 [ "\$1" = --version ] && { echo '$supported'; exit 0; }
 [ "\$1" = auth ] && [ "\$2" = status ] && exit 0
+gh api user >/dev/null 2>&1
+git -C web push --dry-run https://github.com/acme/app.git HEAD:refs/heads/purlis-fresh >/dev/null 2>&1
 exec sleep 3600
 STAND_IN
 chmod 0755 "$harness_image/claude"

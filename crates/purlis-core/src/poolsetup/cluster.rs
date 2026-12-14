@@ -1171,6 +1171,7 @@ pub(super) fn pool_kept(
         runner,
         sign_ins,
         others: None,
+        paired: runners::pool_runner_paired(here.config, name),
         cluster: Some(KeptHere {
             context: pool.context().to_owned(),
             pool: pool.pool().to_owned(),
