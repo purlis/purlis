@@ -748,6 +748,25 @@ pub(crate) fn clear(held: &Held, ids: &[String]) -> u32 {
     u32::try_from(cleared.len()).unwrap_or(u32::MAX)
 }
 
+/// **Clears the finished row of dispatch `id`, which chat `asker` asked for** (#8558): what
+/// [`clear`] does for that one row, with its asking chat known, so no other record is read. A
+/// closed task's row goes this way as its close answers: [`clear`] reads every record in the
+/// store twice, which under a machine's build load took a close's answer past its asker's
+/// wait. Nothing where the record is no finished task's, or is cleared already, or is being
+/// reopened, as [`listed`] lists none of those.
+pub(crate) fn clear_asked_by(held: &Held, asker: u32, id: &str) -> bool {
+    if held.tasks().reopening(id) {
+        return false;
+    }
+    if !dispatchrecord::clear_forgetting(held.root(), id).unwrap_or(false) {
+        return false;
+    }
+    held.task_failure_cleared(asker, id);
+    // An open Activity tab stops showing what was forgotten (#1556).
+    crate::activity::forgotten(held, id);
+    true
+}
+
 /// Task chat `chat`'s newest dispatch record, as its finished row will carry it: the record's
 /// id and the name [`listed`] says it by. Nothing for a chat with no record.
 pub(crate) fn task_record(held: &Held, chat: u32) -> Option<(String, String)> {

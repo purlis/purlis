@@ -240,6 +240,30 @@ slots do not stop it. CPU containment is a different tool, outside this issue. W
   most N such builds at once.
 - No chat learns which other chats are building.
 
+### Below the window (#8558)
+
+**A slotted build runs at a priority below the app's**, so the app that answers every chat
+wins the CPU from it. Slots bound how many cores the builds take; they do not decide who runs
+first when the machine is full, and on 2026-12-14, at a load of 50 to 140, the app's main thread
+woke 200 to 900 ms late for minutes at a time and a dispatch close took up to 60 s to answer.
+
+- On macOS the shim starts the build half under `taskpolicy -c utility`
+  (`background::below_the_window`), the utility QoS clamp, which every compiler the build
+  starts inherits. `taskpolicy` execs the build in its own place, so the shim's signals reach it
+  as before. Not `-b` and not `nice`: a chat's sandbox refuses the `setpriority` both call (exit
+  70), while the clamp is set as the program is spawned and needs nothing refused. Background
+  work would also be held to the efficiency cores, which would slow every build on an idle
+  machine.
+- Measured in a task chat on this 12-core Mac, with a load of 48 lanes each starting fresh
+  0.4 s busy processes back to back, as a build's rustc runs do: a fixed piece of work at
+  default priority (27 ms on its own) took 190 ms and 161 ms at the median in two runs, 343 ms
+  at most; with the load clamped, 24 ms and 27 ms. The clamped load did about 30% less work in
+  the same time, part of which is the other chats' unclamped builds now running first.
+- A process can read its base priority with `proc_pidinfo(PROC_PIDTASKINFO)`: 31 plain, 20
+  under the clamp.
+- Elsewhere the build runs plain. Where the wrapper is missing, or exits 70 having run nothing,
+  the build runs plain too.
+
 ## sccache: measured, and it does overshoot
 
 With the project's compile cache on (`[sandbox] compile-cache = "sccache"`), rustc is run by the
