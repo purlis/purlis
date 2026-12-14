@@ -48,49 +48,113 @@ pub fn sent_to_run(repo: &Path, branch: &str) -> Result<(), Refused> {
 
 /// **The commits made on a runner come onto the branch here** (#9608): each branch sent to run
 /// there ([`AT_RUNNER`]) whose fetched `refs/remotes/<pool>/<branch>` is ahead of it is fast
-/// forwarded, its folder's work tree with it, moved as [`take_over`] moves one. A branch with a
-/// commit or a change of its own here is left as it is: what the runner made stays under
-/// `refs/remotes/<pool>/`. Answers the branches that moved.
+/// forwarded with its branch folder's work tree, moved as [`take_over`] moves one. The caller
+/// asks only for a runner shown to be the person's own (the ruling of 2026-10-27).
+///
+/// **What is not moved stays under `refs/remotes/<pool>/`**, for the person to look at: a branch
+/// no work tree here is on; one with a commit or a change of its own, staged or not; and one
+/// whose commits change what runs or is read as settings here, or add a link ([`to_watch`]).
+/// One branch that cannot move holds no other back. Answers the branches that moved.
 pub fn bring_home(repo: &Path, scratch: &Path, pool: &str) -> Result<Vec<String>, Refused> {
     let mut moved = Vec::new();
     for sent in super::refs_under(repo, &[AT_RUNNER])? {
         let Some(branch) = sent.name.strip_prefix(AT_RUNNER) else {
             continue;
         };
-        let to = format!("{HEADS}{branch}");
-        let Some(here) = held(repo, &to)? else {
-            // The branch is gone here, and its note with it.
-            let _ = run(repo, &["update-ref", "-d", &sent.name]);
-            continue;
-        };
-        let Some(there) = held(repo, &format!("refs/remotes/{pool}/{branch}"))? else {
-            continue;
-        };
-        if there == here || !ancestor(repo, &here, &there) {
-            continue;
+        match come_home(repo, scratch, pool, branch, &sent.name) {
+            Ok(true) => moved.push(branch.to_owned()),
+            Ok(false) => {}
+            Err(why) => tracing::warn!("purlis: {branch} was not brought up to {pool}'s: {why}"),
         }
-        let tree = crate::worktree::fresh::checked_out_in(repo, branch)
-            .map_err(|why| Refused::Git(why.in_window()))?;
-        match tree {
-            Some(tree) => {
-                // Uncommitted work in it keeps it where it is.
-                let Ok(from) = agreed_tree(&tree, scratch, &[], &there) else {
-                    continue;
-                };
-                let to_tree = tree_of(&tree, &there)?;
-                let kept = IndexKept::of(&tree, scratch)?;
-                move_tree(&tree, &from, &to_tree, &to, &there, || kept.put_back())?;
-            }
-            None => {
-                let ran = run(repo, &["update-ref", &to, &there, &here])?;
-                if !ran.ok() {
-                    return Err(git_failed("move the branch", &ran));
-                }
-            }
-        }
-        moved.push(branch.to_owned());
     }
     Ok(moved)
+}
+
+/// [`bring_home`] of the one `branch`, noted as `note`: whether it moved.
+fn come_home(
+    repo: &Path,
+    scratch: &Path,
+    pool: &str,
+    branch: &str,
+    note: &str,
+) -> Result<bool, Refused> {
+    let to = format!("{HEADS}{branch}");
+    let Some(here) = held(repo, &to)? else {
+        // The branch is gone here, and its note with it.
+        let _ = run(repo, &["update-ref", "-d", note]);
+        return Ok(false);
+    };
+    let Some(there) = held(repo, &format!("refs/remotes/{pool}/{branch}"))? else {
+        return Ok(false);
+    };
+    if there == here || !ancestor(repo, &here, &there) {
+        return Ok(false);
+    }
+    // A branch no work tree is on may yet be one a rebase holds, so it is not moved either.
+    let Some(tree) = crate::worktree::fresh::checked_out_in(repo, branch)
+        .map_err(|why| Refused::Git(why.in_window()))?
+    else {
+        return Ok(false);
+    };
+    let staged = run(&tree, &["diff", "--cached", "--quiet", "HEAD"])?;
+    if !staged.ok() {
+        return Ok(false);
+    }
+    // Uncommitted work in it keeps it where it is.
+    let Ok(from) = agreed_tree(&tree, scratch, &[], &there) else {
+        return Ok(false);
+    };
+    let to_tree = tree_of(&tree, &there)?;
+    if !to_watch(&tree, &from, &to_tree).is_empty() {
+        tracing::info!(
+            "purlis: {branch} was left where it is: {pool}'s commits change files that run here"
+        );
+        return Ok(false);
+    }
+    // git writes over an ignored file without a word, so one in the way keeps the branch too.
+    if something_is_in_the_way(&tree, &from, &to_tree)? {
+        tracing::info!(
+            "purlis: {branch} was left where it is: {pool}'s commits add a file already here"
+        );
+        return Ok(false);
+    }
+    let kept = IndexKept::of(&tree, scratch)?;
+    move_tree(&tree, &from, &to_tree, &to, &there, || kept.put_back())?;
+    Ok(true)
+}
+
+/// Whether moving `repo`'s work tree from tree `from` to tree `to` would add a file where
+/// something already is, or under something that is no folder.
+fn something_is_in_the_way(repo: &Path, from: &str, to: &str) -> Result<bool, Refused> {
+    let added = run(
+        repo,
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--diff-filter=A",
+            "--name-only",
+            from,
+            to,
+        ],
+    )?;
+    if !added.ok() {
+        return Err(git_failed("list what would be added", &added));
+    }
+    Ok(added
+        .out
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .any(|path| {
+            let path = Path::new(path);
+            std::fs::symlink_metadata(repo.join(path)).is_ok()
+                || path.ancestors().skip(1).any(|above| {
+                    !above.as_os_str().is_empty()
+                        && std::fs::symlink_metadata(repo.join(above))
+                            .is_ok_and(|meta| !meta.is_dir())
+                })
+        }))
 }
 
 /// **A work tree as it is now**: the branch it is on, the commit, and a snapshot commit of its

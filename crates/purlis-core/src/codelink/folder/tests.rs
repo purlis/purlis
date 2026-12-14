@@ -273,3 +273,108 @@ fn a_branch_never_sent_to_run_is_not_moved_by_a_fetch() {
 
     assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), world.cut);
 }
+
+#[test]
+fn commits_that_change_what_runs_here_wait_under_the_pools_name() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    let work = commit(&stood, ".envrc");
+    world.fetch();
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), world.cut);
+    assert!(!world.tree.join(".envrc").exists());
+    assert_eq!(
+        git(&world.clone, &["rev-parse", &format!("{POOL}/{PIECE}")]),
+        work
+    );
+}
+
+#[test]
+fn a_change_only_staged_here_keeps_the_branch_where_it_is() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    commit(&stood, "task.txt");
+    world.fetch();
+    git(&world.tree, &["rm", "-q", "--cached", "newer.txt"]);
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), world.cut);
+    assert!(
+        git(&world.tree, &["status", "--porcelain"]).contains("D  newer.txt"),
+        "what was staged still is"
+    );
+}
+
+#[test]
+fn a_branch_no_folder_here_is_on_is_not_moved() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    commit(&stood, "task.txt");
+    world.fetch();
+    git(&world.tree, &["checkout", "-q", "--detach"]);
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.clone, &["rev-parse", PIECE]), world.cut);
+}
+
+#[test]
+fn a_branch_whose_folder_will_not_take_the_commits_holds_no_other_back() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    let work = commit(&stood, "task.txt");
+    // A branch sorted before the task's, whose folder has a file the runner's commit adds.
+    let other = "a-first-1a2b";
+    let second = world.tree.with_file_name(other);
+    git(
+        &world.clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            other,
+            second.to_str().unwrap(),
+            &world.cut,
+        ],
+    );
+    sent_to_run(&world.clone, other).unwrap();
+    std::fs::create_dir_all(world.clone.join(".git/info")).unwrap();
+    std::fs::write(world.clone.join(".git/info/exclude"), "clash.txt\n").unwrap();
+    std::fs::write(second.join("clash.txt"), "mine\n").unwrap();
+    git(&world.runner_clone(), &["branch", other, &world.cut]);
+    let there = world.scratch.join("there");
+    git(
+        &world.runner_clone(),
+        &["worktree", "add", "-q", there.to_str().unwrap(), other],
+    );
+    commit(&there, "clash.txt");
+    world.fetch();
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), work);
+    assert_eq!(
+        std::fs::read_to_string(second.join("clash.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[test]
+fn a_folder_left_on_another_branch_starts_no_chat() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    git(&stood, &["checkout", "-q", "-b", "elsewhere"]);
+
+    let why = stand(&world.runner, WS, &folder).expect_err("not on its branch");
+
+    assert!(why.contains(PIECE), "{why}");
+}

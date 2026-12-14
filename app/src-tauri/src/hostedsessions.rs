@@ -5408,12 +5408,12 @@ impl HostedSessions {
                 project,
                 &self.root,
                 &workspace,
-                &folder.branch,
                 &folder.repo,
+                &folder.branch,
                 &self.sent,
             )?;
         }
-        Ok(Some(folder))
+        Ok(Some(with_the_forges_email(folder)))
     }
 
     /// [`Self::moving_link`], for the tests of what moves over it.
@@ -8222,6 +8222,25 @@ pub(crate) fn open_within(
     });
     link.recv_timeout(within)
         .map_err(|_| "it did not open another link in time".to_owned())?
+}
+
+/// `folder`, committing as the email chosen for chat commits on its `origin`'s forge (#5788)
+/// where one was, as a commit on this machine is made. A test reads no setting of this machine.
+fn with_the_forges_email(folder: session::BranchFolder) -> session::BranchFolder {
+    #[cfg(not(test))]
+    if let (Some(origin), Some(config)) = (&folder.origin, purlis_core::machine::config_root()) {
+        let host = purlis_core::forge::server_of(origin);
+        if let Some((_, email)) = purlis_core::signingsetup::commit_emails_by_host(&config)
+            .into_iter()
+            .find(|(on, _)| on.eq_ignore_ascii_case(&host))
+        {
+            return session::BranchFolder {
+                email: Some(email),
+                ..folder
+            };
+        }
+    }
+    folder
 }
 
 #[cfg(test)]

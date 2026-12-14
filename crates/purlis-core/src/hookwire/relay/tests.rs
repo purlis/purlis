@@ -2349,8 +2349,14 @@ fn a_chat_in_a_branch_folder_of_this_host_commits_here_and_no_window_is_asked() 
         "the task Person"
     );
 
+    // A second chat in the folder is refused while the first still stands in it (#3901).
+    relaying.commits_in(5, &tree, None, Some("01J9OTHER0000000000000000A"));
+    std::fs::write(tree.join("done.txt"), "again\n").unwrap();
+    let second = (host.answer)(4, commit(5));
+    assert!(matches!(second, Answer::No { .. }), "{second:?}");
+
     // An ended chat's number commits nothing here any more.
     relaying.commits_nowhere(3);
-    (host.answer)(3, commit(3));
+    (host.answer)(5, commit(3));
     assert_eq!(asked.lock().unwrap().len(), 2);
 }

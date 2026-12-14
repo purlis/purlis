@@ -700,8 +700,6 @@ impl Relaying {
         }
     }
 
-    /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
-    /// looks at the asker, and tells the window once it has hung up.
     /// **Chat `number` was composed here in branch folder `folder`** (#9608), as persona
     /// `persona` with the id `chat`: its commits are made here, never asked of the window,
     /// whose machine does not hold that folder's work.
@@ -735,19 +733,24 @@ impl Relaying {
     /// the app commits with for a chat on its own machine, unsigned: the signing key stays
     /// there. `None` for any other chat, whose ask the window answers.
     fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
-        let stands = self
-            .folders
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&ask.chat)
-            .cloned()?;
+        // Every chat composed here and not ended, so one folder has one writer (#3901).
+        let (stands, live) = {
+            let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
+            let stands = folders.get(&ask.chat)?.clone();
+            let live = folders
+                .iter()
+                .filter_map(|(number, one)| {
+                    Some(crate::piececlaim::Live {
+                        id: one.chat.clone()?,
+                        chat: Some(*number),
+                        back: true,
+                        title: None,
+                    })
+                })
+                .collect();
+            (stands, live)
+        };
         let root = self.at()?;
-        let live = stands.chat.clone().map(|id| crate::piececlaim::Live {
-            id,
-            chat: Some(ask.chat),
-            back: true,
-            title: None,
-        });
         let asker = crate::gitbroker::Asker {
             chat: ask.chat,
             cwd: Some(stands.folder),
@@ -759,7 +762,7 @@ impl Relaying {
             unreadable: Vec::new(),
             config: None,
             id: stands.chat,
-            live: Some(live.into_iter().collect()),
+            live: Some(live),
             policy: None,
         };
         let identity = crate::worktree::git::Isolated::default();
@@ -778,6 +781,8 @@ impl Relaying {
         Some(answer)
     }
 
+    /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
+    /// looks at the asker, and tells the window once it has hung up.
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
         if let Ask::Commit(commit) = &ask
             && let Some(answer) = self.commit_here(commit)

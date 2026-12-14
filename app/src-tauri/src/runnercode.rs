@@ -359,62 +359,60 @@ pub(crate) fn send_ahead(
         let Some(branch) = codelink::current_branch(&repo) else {
             continue;
         };
-        let have = have_of(link, project, &rel, sent);
-        let ahead = whole_if_refused(&have, |have| {
-            let scratch = scratch()?;
-            let into = scratch.path().join("ahead.bundle");
-            codelink::bundle_branch(&repo, None, &branch, have, &into, scratch.path())
-                .map_err(|why| NotSent::from(why.to_string()))
-                .and_then(|bundled| {
-                    let bundle =
-                        (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
-                    link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
-                })
-        });
-        match ahead {
-            Ok(held) => {
-                lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
-            }
-            Err(why) => {
-                lock(sent).remove(&rel);
-                return Err(not_sent(&rel, &why));
-            }
-        }
+        send_committed(link, project, &repo, rel, &branch, sent)?;
     }
     Ok(())
 }
 
-/// **Send `branch` of `repo`'s clone in `workspace`** to the runner, for the branch folder a
-/// chat starts in there (#9608): committed work alone, with nothing checked out. It is noted
-/// here as running there, so its commits come back onto it ([`codelink::bring_home`]).
-pub(crate) fn send_branch(
+/// Send what `branch` of the clone `repo`, at `rel`, has committed, with nothing checked out on
+/// the runner, and note in `sent` what the runner then holds.
+fn send_committed(
     link: &HostLink,
     project: &str,
-    root: &Path,
-    workspace: &str,
+    repo: &Path,
+    rel: String,
     branch: &str,
-    repo: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    let rel = format!("workspaces/{workspace}/{repo}");
-    let repo = folder_of(root, &rel)?;
     let have = have_of(link, project, &rel, sent);
     let held = whole_if_refused(&have, |have| {
         let scratch = scratch()?;
-        let into = scratch.path().join("branch.bundle");
-        codelink::bundle_branch(&repo, None, branch, have, &into, scratch.path())
+        let into = scratch.path().join("ahead.bundle");
+        codelink::bundle_branch(repo, None, branch, have, &into, scratch.path())
             .map_err(|why| NotSent::from(why.to_string()))
             .and_then(|bundled| {
                 let bundle =
                     (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
                 link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
             })
-    })
-    .map_err(|why| {
-        lock(sent).remove(&rel);
-        not_sent(&rel, &why)
-    })?;
-    lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
+    });
+    match held {
+        Ok(held) => {
+            lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
+            Ok(())
+        }
+        Err(why) => {
+            lock(sent).remove(&rel);
+            Err(not_sent(&rel, &why))
+        }
+    }
+}
+
+/// **Send `branch` of the clone `clone` in `workspace`** to the runner, for the branch folder a
+/// chat starts in there (#9608): committed work alone. It is noted here as running there, so its
+/// commits come back onto it ([`codelink::bring_home`]).
+pub(crate) fn send_branch(
+    link: &HostLink,
+    project: &str,
+    root: &Path,
+    workspace: &str,
+    clone: &str,
+    branch: &str,
+    sent: &Sent,
+) -> Result<(), String> {
+    let rel = format!("workspaces/{workspace}/{clone}");
+    let repo = folder_of(root, &rel)?;
+    send_committed(link, project, &repo, rel, branch, sent)?;
     codelink::sent_to_run(&repo, branch).map_err(|why| why.to_string())
 }
 
@@ -851,10 +849,17 @@ fn fetch_clones(
             Ok(came) => {
                 // A branch that ran there takes its commits here (#9608). What does not stays
                 // under `refs/remotes/<pool>/`, so a failure is only logged.
-                if let Err(why) = folder_of(root, rel).and_then(|repo| {
-                    let scratch = scratch()?;
-                    codelink::bring_home(&repo, scratch.path(), pool).map_err(|why| why.to_string())
-                }) {
+                // Only from a runner shown to be the person's own, as Move here (2026-10-27).
+                let own = tips_in.is_some_and(|config| {
+                    purlis_core::poollogins::Bound::read(config, pool).is_ok()
+                });
+                if own
+                    && let Err(why) = folder_of(root, rel).and_then(|repo| {
+                        let scratch = scratch()?;
+                        codelink::bring_home(&repo, scratch.path(), pool)
+                            .map_err(|why| why.to_string())
+                    })
+                {
                     tracing::warn!("purlis: in {}: {why}", shown(rel));
                 }
                 if let Some(config) = tips_in {

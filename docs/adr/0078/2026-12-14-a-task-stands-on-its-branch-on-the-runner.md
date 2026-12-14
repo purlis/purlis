@@ -13,6 +13,11 @@ Amends §7 (code to the runner and back). Issue #9608.
 3. **The runner's host makes that chat's `purlis worktree commit`**, with the core code the app
    commits with on the person's machine, rather than asking the window. The commit is not signed:
    the signing key never leaves the desktop.
-4. **The desktop fast-forwards the branch as it fetches**, where the branch was sent this way,
-   the runner's is ahead of it, and nothing was committed or changed here since. Otherwise the
-   runner's commits stay under `refs/remotes/<pool>/`.
+4. **The desktop fast-forwards the branch as it fetches**, under the guards of the person's
+   ruling of 2026-10-27 on work coming back: only from a runner shown to be their own (a Docker
+   pool on this machine's own engine). It moves only a branch that was sent this way, that a work
+   tree here is on, that the runner's is ahead of, and with nothing committed, staged or changed
+   here since. Commits that change a file a tool here runs or reads as settings, or add a link,
+   are not written: naming them on a chat's tab, as Move here does, is not built for a fetch.
+   Nor are commits that add a file where one already is here, an ignored one included, which
+   git would write over. What is not moved stays under `refs/remotes/<pool>/`.

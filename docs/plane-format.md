@@ -3514,8 +3514,9 @@ the branch here.
 - **Written by** the app as it sends the branch for such a start (`codelink::sent_to_run`).
 - **Read by** the app's fetch of a runner's code (`codelink::bring_home`): a branch named here
   whose fetched `refs/remotes/<pool>/<branch>` is ahead of it is fast-forwarded, with its folder's
-  work tree, where neither has a change of its own here. A branch with no such ref is never moved
-  by a fetch.
+  work tree. Only for a runner shown to be the person's own, only where nothing was committed,
+  staged or changed here since, and only where the commits change no file that runs here and add none where a file already is. A branch
+  with no such ref is never moved by a fetch.
 - **Removed** by that fetch once the branch is gone.
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git

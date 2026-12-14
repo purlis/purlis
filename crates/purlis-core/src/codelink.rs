@@ -22,7 +22,8 @@
 //!
 //! **What the desktop takes back** ([`take_back`]): the runner's branches, under
 //! `refs/remotes/<pool>/` alone. No local branch, no work tree and no index of the desktop's is
-//! touched, so a runner never moves what the person works on here.
+//! touched by it, so a runner never moves what the person works on here. The one exception a
+//! fetch makes after it is [`bring_home`]'s, for a task's branch on the person's own runner.
 //!
 //! **How git is run for a bundle**, on both ends ([`FETCHES_WITH`]): no hooks, every object
 //! checked as it arrives, no submodule, no transport but the bundle's own file, no automatic

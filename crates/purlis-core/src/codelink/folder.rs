@@ -68,8 +68,8 @@ pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<Path
                 let how = if has { "set-url" } else { "add" };
                 keep(&clone, &["remote", how, "origin", &origin])?;
             }
-            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
-                return Ok(());
+            if std::fs::symlink_metadata(&path).is_ok() {
+                return its_own(root, workspace, folder, &path);
             }
             worktree::readd(
                 root,
@@ -88,6 +88,26 @@ pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<Path
         },
     )??;
     Ok(path)
+}
+
+/// Whether the folder already at `path` is `folder` itself, on its branch: a chat may have left
+/// it on another, or put a link in its place.
+fn its_own(root: &Path, workspace: &str, folder: &BranchFolder, path: &Path) -> Result<(), String> {
+    let stands = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+        && worktree::locate(root, path).is_some_and(|at| {
+            (at.workspace.as_str(), at.repo.as_str(), at.piece.as_str())
+                == (workspace, folder.repo.as_str(), folder.piece.as_str())
+        })
+        && super::current_branch(path).as_deref() == Some(folder.branch.as_str());
+    if stands {
+        return Ok(());
+    }
+    Err(format!(
+        "the folder {} on the runner is not on the branch {}, so no chat was started in it. \
+         Put it back on that branch there, or remove it",
+        path.display(),
+        folder.branch
+    ))
 }
 
 /// Whether `value` is one line git takes as a value and never as an option.
