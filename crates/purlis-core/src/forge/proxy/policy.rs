@@ -316,7 +316,7 @@ impl Refusal {
                 "purlis last saw this request in the forge's merge queue and cannot read from the forge whether it is there still, so a chat does not change its base: wait for the forge to answer, or ask the person to press Stop waiting on the notice in the window that names this request, once they have looked at it on the forge",
             ),
             Self::RetargetWhileQueueBeingRead => Some(
-                "purlis is still checking with the forge whether this request is queued, so a chat does not change its base yet: try again shortly",
+                "purlis is still checking with the forge whether this request is queued, so a chat does not change its base: try again shortly",
             ),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",

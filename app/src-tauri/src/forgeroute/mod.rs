@@ -2193,7 +2193,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::RetargetWhileQueueBeingRead => {
             "purlis is still checking whether the request is queued, so its base is not changed \
-             from a chat yet"
+             from a chat"
         }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
