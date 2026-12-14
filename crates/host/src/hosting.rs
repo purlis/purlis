@@ -1709,7 +1709,8 @@ impl Hosting {
 
     /// **How many bytes are free at a folder, by `free`** (#9345): a test's, which cannot fill
     /// a disk. Set once; a second is let go of.
-    pub fn measuring_free_space_with(self, free: crate::code::FreeSpace) -> Hosting {
+    #[cfg(test)]
+    pub(crate) fn measuring_free_space_with(self, free: crate::code::FreeSpace) -> Hosting {
         let _ = self.inner.free_space.set(free);
         self
     }

@@ -707,6 +707,46 @@ fn names_one_of(text: &str, names: &[&str], as_a_program: bool) -> bool {
         .enumerate()
         .filter(|(_, c)| !"'\"\\".contains(*c))
         .collect();
+    // Whether each place of `raw` stands inside a `${…}`, nested ones included (O8): after a
+    // `${` not yet closed, or before a `}` this text never opened, as the lexer hands out the
+    // rest of `${(q)f-git}` past zsh's flags (`f-git}`).
+    let mut depth = 0usize;
+    let mut in_braces: Vec<bool> = raw
+        .iter()
+        .enumerate()
+        .map(|(at, &c)| {
+            if c == '{' && at > 0 && raw[at - 1] == '$' {
+                depth += 1;
+            } else if c == '}' && depth > 0 {
+                depth -= 1;
+            }
+            depth > 0
+        })
+        .collect();
+    // A group's `}` stands after a blank or a `;`: no expansion closes there. And the backward
+    // reading is for the lexer's split tail alone (O8 review): a `}` counts only where no `{`
+    // stands before it in the text, or where a lone `${`, the split head, does. A `}` closing a
+    // brace expansion, a sed address or a jq object (`{a-git,b}`, `'{x: .["my-git"]}'`) opens
+    // no default.
+    let first_open = raw.iter().position(|&c| c == '{');
+    let split_head = raw.windows(2).enumerate().find_map(|(at, pair)| {
+        let alone_before = at == 0 || raw[at - 1].is_whitespace();
+        let alone_after = raw.get(at + 2).is_none_or(|c| c.is_whitespace());
+        (pair == ['$', '{'] && alone_before && alone_after).then_some(at)
+    });
+    let unopened = |at: usize| {
+        first_open.is_none_or(|open| open > at) || split_head.is_some_and(|head| head < at)
+    };
+    let mut closers = 0usize;
+    for (at, &c) in raw.iter().enumerate().rev() {
+        let after_a_blank = at == 0 || raw[at - 1].is_whitespace() || raw[at - 1] == ';';
+        if c == '}' && !after_a_blank && unopened(at) {
+            closers += 1;
+        } else if c == '{' {
+            closers = closers.saturating_sub(1);
+        }
+        in_braces[at] |= closers > 0;
+    }
     let mut k = 0;
     while k < kept.len() {
         if !word_char(kept[k].1) {
@@ -729,9 +769,19 @@ fn names_one_of(text: &str, names: &[&str], as_a_program: bool) -> bool {
         let candidates: Vec<(&str, bool)> = if start > 0 && kept[start - 1].1 == ':' {
             // After `:` the `-` or `+` is an expansion's operator: `${f:-git}`.
             vec![(token.trim_start_matches(['-', '+']), a_name)]
-        } else if let Some((name, default)) = token.split_once('-').filter(|_| braced) {
-            // `${f-git}`: past the name, the `-` is the operator, and its default no name.
-            vec![(name, true), (default, false)]
+        } else if in_braces[first]
+            && token.contains('-')
+            && !(token.starts_with('-') && first > 0 && "%#/^,".contains(raw[first - 1]))
+        {
+            // `${f-git}`: past the name, the `-` is the operator, and its default no name,
+            // whatever stands between the `${` and the name (O8: zsh's flags `${(q)f-git}`, a
+            // subscript `${f[0]-git}`, `${!f-git}`). Each part counts: a bound. A `-` right after
+            // a pattern or case operator is the pattern's (`${1%-git}`, O8 review), no default.
+            token
+                .split('-')
+                .enumerate()
+                .map(|(n, part)| (part, n == 0 && a_name))
+                .collect()
         } else {
             vec![(token.as_str(), a_name)]
         };
@@ -1397,8 +1447,8 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
         }
     }
     // A program that is wholly one expansion or one substitution, run beside a writer the line
-    // names as written (`$e git add -A`, `$(echo env) git add -A`, `${f:-git add -A}`): refused
-    // wherever. Read on the own words, where a substitution is one word, so a git read that
+    // names as written (`$e git add -A`, `$(echo env) git add -A`, `${f:-git add -A}`, zsh's
+    // `${(q)f-git} add -A`, whose default runs): refused wherever. Read on the own words, where a substitution is one word, so a git read that
     // only computes a path (`"$(git rev-parse --show-toplevel)/x" …`) names none. The
     // positional ones are empty on a line of its own (`"$@" git …`).
     if let Some(at) = own_at {
@@ -1408,9 +1458,35 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
             None => prog.starts_with(['$', '`']) && prog.contains(shellseg::SUBSTITUTED),
         };
         found.reroutes |= whole && own[at..].iter().any(|word| names_a_writer_literally(word));
+        // A lone `${` is the lexer's split head of a zsh-flagged expansion: `${(q)f-git} add -A`
+        // arrives as `${`, a subshell `(q)` and `f-git}`, so its own words hold the `${` alone.
+        // zsh runs the default, so it is a program no word spells (O8 review): read the words
+        // the segment hands out from the head to the tail that closes it, the expansion alone.
+        if prog == "${"
+            && let Some(head) = argv.iter().position(|word| word == "${")
+        {
+            let expansion = &argv[head..];
+            let tail = expansion
+                .iter()
+                .position(|word| word.contains('}'))
+                .map_or(expansion.len(), |at| at + 1);
+            found.reroutes |= expansion[..tail]
+                .iter()
+                .any(|word| names_a_writer_literally(word));
+        }
     }
+    // Where the line is read as before O5 (a `$'…'` in it is enough), a segment's own words are
+    // its outward ones, and a process substitution stands there as a bare `<` before its words
+    // (O8): bound, a `<` handed to a shell counts as one, a redirection included. So a plain
+    // script read from a file into a shell, beside a git read, on a line that holds a `$'…'` is
+    // refused too (O8 review): the reading cannot tell the two `<` apart there, and the bound is
+    // kept on purpose. Without a `$'…'` on the line it is let through as before.
+    let as_before = shellseg::reading_as_before();
     let handed = |w: &String| {
-        w.starts_with("<(") || w.starts_with("/dev/stdin") || w.starts_with("/dev/fd/")
+        w.starts_with("<(")
+            || w.starts_with("/dev/stdin")
+            || w.starts_with("/dev/fd/")
+            || (as_before && w == "<")
     };
     if (a_shell(&prog) && words.iter().any(handed))
         || own_at.is_some_and(|at| a_shell(&own[at]) && own[at + 1..].iter().any(handed))
@@ -1440,19 +1516,28 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
             } else {
                 &["-exec", "-execdir", "-ok", "-okdir"]
             };
-            for (k, _) in words
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| flags.contains(&w.as_str()))
-            {
-                let payload = &words[k + 1..];
-                // A search that only reads its files for a writer's name runs none
-                // (`-exec grep -l git {} +`); any other program handed a writer's name may run it.
-                let a_reader = payload
-                    .first()
-                    .is_some_and(|w| READERS_OF_FILES.contains(&shellwrap::base_lower(w).as_str()));
-                found.reroutes |= !a_reader && any_writer(payload);
-                found.carrier |= payload.first().is_some_and(|w| a_shell(w));
+            let a_flag = |w: &String| flags.contains(&w.as_str());
+            // An exec's program is the word after its flag. A writer anywhere after the first
+            // exec of a program other than a reader is refused, as before O8: find and fd end a
+            // command only at its terminator, so a later flag may be one of a runner's words
+            // (O8 review), and no payload end is read for the refusal at all. One pass, then
+            // one search of the suffix: linear however many flags the line holds.
+            let a_reader = |w: Option<&String>| {
+                w.is_some_and(|w| READERS_OF_FILES.contains(&shellwrap::base_lower(w).as_str()))
+            };
+            let mut first_runner = None;
+            for (k, w) in words.iter().enumerate() {
+                if !a_flag(w) {
+                    continue;
+                }
+                let program = words.get(k + 1);
+                found.carrier |= program.is_some_and(|w| a_shell(w));
+                if first_runner.is_none() && !a_reader(program) {
+                    first_runner = Some(k);
+                }
+            }
+            if let Some(k) = first_runner {
+                found.reroutes |= any_writer(&words[k + 1..]);
             }
         }
         "ssh" | "autossh" | "mosh" => {
@@ -2110,6 +2195,125 @@ mod tests {
             "echo \"${GH}\"; gh pr list",
         ] {
             if steering_refusal(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O8: the hyphen default behind zsh's flags, a subscript or `!`, an ANSI-C string a process
+    /// substitution hands a shell where the line is read as before O5, and each exec's payload
+    /// read up to its own end.
+    #[test]
+    fn a_default_behind_a_name_an_ansi_c_string_handed_on_and_each_exec_are_read() {
+        let as_the_gate_reads = |cmd: &str| {
+            shellseg::reading_as_before_where_a_function_may_be_defined(cmd, || {
+                steering_refusal(cmd)
+            })
+        };
+        let mut wrong = Vec::new();
+        for cmd in [
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${(q)f-git} diff",
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${f[0]-git} diff",
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${!f-git} diff",
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${(q)f-GIT} diff",
+            "GIT_EXTERNAL_DIFF='touch /tmp/zz;:' ${f-${(q)g-git}} diff",
+            "echo '${(q)f-git} add -A' | sh",
+            "find . -maxdepth 0 -exec ${f[0]-git} add -A \\;",
+            "bash <(echo $'git add -A')",
+            "source <(echo $'git add -A')",
+            ". <(printf $'git add -A')",
+            "sh < <(echo $'git add -A')",
+            // Each exec read on its own: a writer after a reader's `;`, `{} +` or flag.
+            "find . -exec grep -l x {} \\; -exec git add -A \\;",
+            "find . -exec grep -l x {} + -exec git add -A \\;",
+            "find . -exec true \\; -execdir git add -A {} +",
+            // A writer's word after a runner's end is still searched, as before O8.
+            "find . -exec echo {} + git add -A",
+            "find . -ok env {} \\; git add -A",
+            "find . -exec true {} '+' git add -A \\;",
+            // fd's command runs to its `;`: a `+` is one of its words.
+            "fd . -x env {} + git add -A",
+            "fd . -X env {} + git add -A",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        // A find test after an exec's end runs nothing; the floor's merges stay the floor's.
+        for cmd in [
+            "find . -exec wc -l {} \\; -name git",
+            "find . -name '*.rs' -exec grep -l git {} \\; -exec wc -l {} +",
+            "echo ${(q)f-x}; git status",
+            "bash <(echo $'echo hi')",
+            "gh pr merge 5",
+            "echo $'x'; gh pr merge 5",
+            "bash <(echo $'gh pr merge 5')",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The O8 review: a later exec flag may be one of a runner's words, so a writer anywhere
+    /// after the first runner's flag is refused; a `}` a brace expansion, sed or jq closes opens
+    /// no default; and zsh's flagged default as the program runs.
+    #[test]
+    fn a_writer_after_a_runners_flag_and_a_flagged_default_as_the_program_are_read() {
+        let as_the_gate_reads = |cmd: &str| {
+            shellseg::reading_as_before_where_a_function_may_be_defined(cmd, || {
+                steering_refusal(cmd)
+            })
+        };
+        let mut wrong = Vec::new();
+        for cmd in [
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat git add -A \\;",
+            "find . -maxdepth 0 -exec env sh -c 'shift; \"$@\"' -exec grep git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -execdir wc git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -ok ls git add -A \\;",
+            "find . -maxdepth 0 -execdir nice sh -c 'shift; \"$@\"' -okdir head git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat git commit -am x \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat git checkout main \\;",
+            "find . -maxdepth 0 -exec timeout 5 sh -c 'shift; \"$@\"' -exec cat git add -A \\;",
+            "find . -maxdepth 0 -exec perl -e 'shift; shift; exec @ARGV' -exec cat git add -A \\;",
+            "find . -maxdepth 0 -exec python3 -c 'import os,sys; os.execvp(sys.argv[3], sys.argv[3:])' -exec cat git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec /bin/cat git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift 4; \"$@\"' {} + -exec cat git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat git add -A {} +",
+            "fd . --max-depth 0 -x nice sh -c 'shift; \"$@\"' -x cat git add -A",
+            "fd . -X nice sh -c 'shift; \"$@\"' --exec-batch cat git add -A \\;",
+            "find . -maxdepth 0 -exec xargs -n 9 -exec cat git add -A \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat hub sync \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat jj git push \\;",
+            "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat {} + git add -A \\;",
+            // zsh runs a flagged default as the program: no setter or carrier needed.
+            "${(q)f-git} add -A",
+            "${(@)f-git} add -A",
+            "${(q)f:-git} add -A",
+            "x=1 ${(q)f-git} add -A",
+            // Kept as a bound: a plain `<` into a shell, beside git, with a `$'…'` on the line.
+            "sh < build.sh; git status; echo $'done'",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "find crates -name Cargo.toml -exec echo {purlis-core,purlis-cli} \\;",
+            "find . -name '*.md' -exec sed -n '/{gh-pages}/p' {} \\;",
+            "find . -name '*.json' -exec jq '{name: .[\"my-git\"]}' {} \\;",
+            "ssh host ls /srv/{gh-pages,main}",
+            "ssh host 'ls /srv/{gh-pages,main}'",
+            "ssh host 'awk \"{print \\$1-git}\" f'",
+            "trap 'echo {a-gh}' EXIT",
+            "find . -type f -exec sh -c 'echo \"${1%-git}\"' _ {} \\;",
+            "sh < build.sh; git status",
+            "sh < build.sh; echo $'done'",
+            "${(q)f-x}; git status",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
                 wrong.push(format!("refused: {cmd:?}"));
             }
         }

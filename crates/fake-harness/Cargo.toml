@@ -19,6 +19,9 @@ serde_json.workspace = true
 # the host does, through the same crate.
 purlis-core.workspace = true
 portable-pty.workspace = true
+# `--serve-forge` serves the fake forge over loopback for a scenario spec (#9501). fake-harness is
+# built only for tests and benchmarks, never by a workflow that ships (`tools/release-features.mjs`).
+fake-forge.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -41,6 +41,18 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     purlis_terminal::forklock::spawn(command)
 }
 
+/// [`spawn`], **the program holding a copy of `held`** ([`purlis_terminal::forklock::spawn_holding`]):
+/// an `flock` on it lasts for as long as the program does, even past this process (#9350).
+#[cfg(unix)]
+pub fn spawn_holding(
+    command: &mut Command,
+    held: std::os::fd::BorrowedFd<'_>,
+) -> io::Result<Child> {
+    counting::note_a_start(command);
+    on_the_apps_session_bus(command);
+    purlis_terminal::forklock::spawn_holding(command, held)
+}
+
 /// Puts `command` on the session bus this process was given, when it is an app running without
 /// it: [`crate::chatenv::onto_the_kept_bus`], with this process's own
 /// `DBUS_SESSION_BUS_ADDRESS` and `CHARTER_SESSION_BUS_KEPT`. On a process with its bus, which
