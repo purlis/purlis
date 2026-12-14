@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797253237879,
+  "lastUpdate": 1797254561628,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -31728,6 +31728,126 @@ window.BENCHMARK_DATA = {
             "value": 124,
             "unit": "ms",
             "extra": "median of 10 switches: 111, 131, 120, 122, 127, 120, 126, 119, 138, 128 ms; worst 138 ms; commit 79165c9397ab643e0688e6af46643fdade2a0b5d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4fd127603dc340288ccadce9df4266f2af68d6a0",
+          "message": "Guard: a writer after a runner's exec flag is refused as before, and zsh's flagged default as the program is held (O8 review round) (#9616)\n\n* Guard: a git read in a compound inside a substitution is let through (O5, part of #7056)\n\nThe plane-root branch guard (A3) refused an assignment whose value is a\ncommand substitution holding a compound (a function, a loop, a case, a\nprocess substitution) around a git read, as a command it could not read.\nIt moved no branch.\n\n- A segment whose own words are all assignments runs no program: the words\n  of its substitution that the reader hands out to it are no command of\n  its own, and each command of the substitution is judged as a segment of\n  its own (JoinedSegment::assigns_only).\n- Where the segment's own reading names git as the program after\n  assignments alone, that git is read exactly, on both of the gate's\n  readings (the second reads no case).\n- Both apply only where every git on the line only reads\n  (branchgit::reads_only); a line with a git that may write is read as\n  before.\n- The reader keeps the parentheses of a function defined with name() as\n  words of its definition inside a substitution or a subshell, as it does\n  where nothing is open, so the substitution is not read as closed there.\n- The guard oracle's Nested class draws a substitution as its outer holder\n  again. A command holding a backtick, or a case, takes a quoted $( )\n  form there, with the same draws.\n- The marker for the whole public list, which a second commit removes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EGJNHQGEG9DY89AR8PWC4J\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (O5, part of #7056)\n\nThe marker's run drew the whole public list on 3b11c544ed and passed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9EGJNHQGEG9DY89AR8PWC4J\nPurlis-Persona: steward\n\n* Guard: the arms read a function body's first command, and the read bound holds only for spelled gits (O5, part of #7056)\n\nA security fix round on #9420. A shell reader hands a function's definition\nover as one segment whose first word is the function's name, so the project\ngit, branch-folder git, root reset, clone update and rider arms read the name\nand never the body's first command. Each now reads it, wherever the function\nis defined; a move that opens a body widens where the body's next commands\nrun, and A3 walks a body from where the line is as well as from anywhere.\n\nThe read-only bound that lets a read in a compound inside a substitution\nthrough now reads the program past a definition and its wrappers, refuses a\nprogram the shell fills in or matches, or one handed a string, and any word\nthe shell fills in after a git. git branch given a name is a write whatever\n--sort or --format say, and a filled operand to a command that may write is a\nwrite. A word holding = names no function.\n\nThe marker tools/guard-oracle/whole-list.toml: this round touches reader\npaths. A second commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F7S47W6XWAX3BXAK7RV4YE\nPurlis-Persona: steward\n\n* Guard: a definition is read past only where its header opens a body (O5, part of #7056)\n\nA replay of real commands found that reading past any function header made\nprose in heredoc bodies, read as commands only as bash 3.2's hedge, look like\na definition with a simple-command body, whose next word then read as a\nprogram the shell builds: 41 commands newly refused by A3 as unreadable.\nshellwrap::past_a_definition now steps past a header only where it opens a\nbody with { or (, as bash's grammar has it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F7S47W6XWAX3BXAK7RV4YE\nPurlis-Persona: steward\n\n* Guard: a move a function body makes out of sight leaves a later write read where it was (O5, part of #7056)\n\nBranchGit's reading that stops at what it cannot see stopped at a body's\nmove it could not follow, so a write after the definition was never read.\nSuch a move runs only when the function is called: in that mode the reading\nnow goes on where it was.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F7S47W6XWAX3BXAK7RV4YE\nPurlis-Persona: steward\n\n* Guard: a function body is read from where base read it as well as where the line is (O5, part of #7056)\n\nReading a body only from where the line is, merged with anywhere, let a\nwrite in a body defined after a move in a subshell through where base\nrefused it. The body is now walked from both places, each on its own, so\nthe line's place can only add refusals.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F7S47W6XWAX3BXAK7RV4YE\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (O5, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9F7S47W6XWAX3BXAK7RV4YE\nPurlis-Persona: steward\n\n* Guard: every arm reads a function body's commands as plain commands, from where it is called (O5 round 3, part of #7056)\n\nThe shell reader hands a definition's header out once, in every spelling bash and zsh\ntake, so each arm reads the body's commands as it reads any command. A body is read\nagain from each new place its function is called from; a move inside a body changes\nthe line's place only through a call. A move inside a subshell or a substitution is\nscoped to it. A git after an assignment a substitution fills is read as written.\ngit branch and git tag listings are parsed as git parses them, braced operands count\nas filled words, and the read-only bound still holds for any line whose gits are\nnot all reads. One test runs every arm's plainly refused line through each body form.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GKV18TSAEHZTA86TE8DWB5\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker; a line with no function pays nothing for call reading (O5 round 3, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GKV18TSAEHZTA86TE8DWB5\nPurlis-Persona: steward\n\n* Guard: the header check reads each word once, an as-written reader keeps headers on, and the hidden-refs arm reads a filled assignment's git (O5 round 3, part of #7056)\n\nThe reader's header check kept where a segment's program starts and its first word no\nheader holds, so a long run of words in front of a program is read in linear time again.\nThe as-written reader the consent, rule and handoff arms compare with puts a header back\nin front of its body's first command, as a harness's matcher sees it. A segment's own\nreading no longer counts as a writer before itself. The hidden-refs arm reads each\nsegment's own words too, and zsh's one-command body also opens with zsh's other\ncommand starts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GKV18TSAEHZTA86TE8DWB5\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (O5 round 3, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9GKV18TSAEHZTA86TE8DWB5\nPurlis-Persona: steward\n\n* Guard: read a function's body apart only on a bounded line, follow a move behind a filled assignment, and git branch -v with a name makes it; the whole-list marker (O5 round 4, part of #7056)\n\nA line that defines a function and may run a body with no call it spells is read as\nbefore, its bodies from a place the guard cannot name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HZJ58W3J3ZV5QFX4J4R72S\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (O5 round 4, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HZJ58W3J3ZV5QFX4J4R72S\nPurlis-Persona: steward\n\n* Guard: a defining line whose function body may write is refused, any other read as before; options and filled assignments read as git reads them; plain lines pay nothing; the whole-list marker (O5 round 5, part of #7056)\n\nA line that defines a shell function anywhere the guards read it (the\nline, a text handed to eval, source or a shell, a here-string, a word the\nshell expands a substitution in) is refused when a text of it names a\nprogram that may write or runs one it does not spell. Any other defining\nline is read as before O5. The non-body fixes stay: git's options, filled\noperands, the move behind a filled assignment, branch -v with a name.\nThe definition scan runs only where a segment came out filled, so a plain\nline pays nothing. Adds tools/guard-oracle/whole-list.toml; the next\ncommit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9HZJ58W3J3ZV5QFX4J4R72S\nPurlis-Persona: steward\n\n* WIP O5 round 5: strict git-read exemption in a function body (explicit read list, git as its own program, no env/alias/setter anywhere on the line); red-first seen on the old exemption, green build not yet run\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9MP1W4DQ0P0N0G96V9T051M\nPurlis-Persona: steward\n\n* Guard: a git read in a function body counts as no write only strictly: an explicit list of reads, git as its own program, no pipe, redirect or assignment, and nothing on the line that sets a variable, option or alias; the whole-list marker stays (O5 round 5, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MP1W4DQ0P0N0G96V9T051M\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (O5 round 5, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MP1W4DQ0P0N0G96V9T051M\nPurlis-Persona: steward\n\n* Guard: a git the line steers by its environment, an alias, zsh's =name, a trap or a variable it sets to a writer is refused, and a setter behind a precommand modifier or redirection still sets (O6, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9NC393QHTJZR8SA4M4CVXK3\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker for O6's reader changes (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9NC393QHTJZR8SA4M4CVXK3\nPurlis-Persona: steward\n\n* Tests: the host-event tests refuse a hook skip written plainly, since a line that sets git's config through the environment now meets the caps first (O6, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9NC393QHTJZR8SA4M4CVXK3\nPurlis-Persona: steward\n\n* Guard oracle: drop O6's whole-list marker now that the marker run is clean (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NC393QHTJZR8SA4M4CVXK3\nPurlis-Persona: steward\n\n* Guard: a git hidden behind a setter's argument, a built name, a computed setter, zsh's split expansions, another spelling or a carrier is refused (O7, part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P7Y0Q50MY8ERGY2J47B3RY\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker for O7's reader changes (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P7Y0Q50MY8ERGY2J47B3RY\nPurlis-Persona: steward\n\n* Guard: a carrier is refused where it hands on git or jj, not a forge CLI or a .git path (O7, part of #7056)\n\nA forge merge handed to a shell stays the floor's to hold, unattended only, and a\nscript read from a .git folder names no git.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P7Y0Q50MY8ERGY2J47B3RY\nPurlis-Persona: steward\n\n* Guard oracle: the marker for O7's reader changes comes off (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P7Y0Q50MY8ERGY2J47B3RY\nPurlis-Persona: steward\n\n* Guard: a writer as written counts where a name stands, globs and env's prefix read in linear time, and a forge target or a grep search is let through (O7 review round, part of #7056)\n\nThe variable-name skip applies only to a token that names a writer once its case is folded,\ndecided before the quotes come out; the hyphen default is read like the colon one. A glob's\nstars fold and match by a table; env's prefix finds a later writer once. GH_/GLAB_ repo, host\nand token settings are no steering names, and a find/fd exec that only reads files may name a\nwriter. The whole-list marker for the reader change.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QNP9YHSE6W0E78KQVS4SR9\nPurlis-Persona: steward\n\n* Guard oracle: the marker for the O7 review round comes off (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QNP9YHSE6W0E78KQVS4SR9\nPurlis-Persona: steward\n\n* Guard: each find exec read to its own end, and a default behind zsh flags or an ANSI-C string handed on are held (O8, #9593, part of #7056)\n\nThe per-exec loop of the caps' carrier reading scanned every word after\neach exec flag, quadratic in the flags of one search. Each payload now ends\nat its `;`, at find's `{} +` or at the next exec flag; the words after a\nrunner's end that no exec runs are still searched, as before.\n\nA `${…}` default behind zsh's flags, a subscript or `!` is read as a\ndefault, also where the lexer hands out the rest of the expansion as its\nown word. Where the line is read as before O5, a process substitution\nstands as a bare `<` before its words: handed to a shell, it counts as a\ncarrier.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RK1NJPTYHT4G0QV8XAHGFG\nPurlis-Persona: steward\n\n* Guard oracle: the marker for the O8 round (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RK1NJPTYHT4G0QV8XAHGFG\nPurlis-Persona: steward\n\n* Guard oracle: the marker for the O8 round comes off (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RK1NJPTYHT4G0QV8XAHGFG\nPurlis-Persona: steward\n\n* Guard: a writer after a runner's exec flag is refused as before, a brace a text opens holds no default, and zsh's flagged default as the program is held (O8 review round, #9593, part of #7056)\n\nThe find/fd branch searches every word after the first exec of a program other\nthan a reader, in one linear pass: find and fd end a command only at its\nterminator, so a later exec flag may be one of a runner's own words. The\nbackward brace reading counts a closing brace only where the lexer split an\nexpansion, and a hyphen after a pattern operator is the pattern's. A lone\nsplit head as the program word reads its expansion's words for a writer.\nA plain redirection into a shell beside git, on a line holding an ANSI-C\nstring, stays refused as a documented bound.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9SKY7FX1XB4GB4VM79DVTS7\nPurlis-Persona: steward\n\n* Guard oracle: the marker for the O8 review round (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9SKY7FX1XB4GB4VM79DVTS7\nPurlis-Persona: steward\n\n* Guard oracle: the marker for the O8 review round comes off (part of #7056)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9SKY7FX1XB4GB4VM79DVTS7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T11:57:15Z",
+          "tree_id": "de45141b33a3272522f5895e1b3fed54b08297d9",
+          "url": "https://github.com/purlis/purlis/commit/4fd127603dc340288ccadce9df4266f2af68d6a0"
+        },
+        "date": 1797254544586,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 41, 43, 45, 40, 41, 38, 45 ms; worst 46 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 43, 43, 42, 44, 44, 43, 43, 44 ms; worst 55 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 51, 51, 49, 50, 52, 52, 50, 53, 50 ms; worst 53 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 48, 51, 45, 51, 48, 48, 45, 51, 45 ms; worst 51 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 38, 44, 41, 43, 42, 42, 48, 41, 36 ms; worst 48 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 304, 310, 309, 321, 324, 313, 313, 307, 318 ms; worst 324 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 69, 39, 39, 47, 64, 42, 37, 64, 43, 44 ms; worst 69 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 136,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 134, 161, 144, 153, 124, 126, 138, 131, 127 ms; worst 161 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 45, 42, 41, 42, 40, 44, 40, 40, 40 ms; worst 47 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 39, 37, 40, 40, 37, 37, 37, 40, 39 ms; worst 42 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 43, 43, 43, 41, 47, 44, 42, 41, 44 ms; worst 49 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 38, 40, 44, 37, 43, 40, 43, 45, 41 ms; worst 58 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 37, 43, 41, 42, 46, 38, 41, 44, 41 ms; worst 46 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 269, 269, 264, 279, 256, 262, 268, 259, 257 ms; worst 279 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 39, 51, 41, 40, 36, 48, 39, 43, 39 ms; worst 51 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 120, 128, 126, 128, 129, 115, 131, 129, 126 ms; worst 134 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
