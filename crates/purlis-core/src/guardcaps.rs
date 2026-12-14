@@ -1146,6 +1146,11 @@ fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) ->
     let Some(head) = argv.iter().position(|word| word == SPLIT_HEAD) else {
         return false;
     };
+    // An array's element, which zsh runs nothing of but its substitutions, read on their own:
+    // `files=(${(f)"$(git ls-files)"})` arrives as `files=`, `(`, `${`.
+    if head >= 2 && argv[head - 1] == "(" && argv[head - 2].ends_with('=') {
+        return false;
+    }
     let after = &argv[head + 1..];
     // The tail: the earliest run of `after`, within the flags' few words, that is a whole
     // segment of the line near the head's, outside the flags' subshell. A bounded number of
@@ -2473,6 +2478,9 @@ mod tests {
             "xargs -a /dev/null ${(q)f-git} add -A",
             "sudo ${(q)f-git} add -A",
             "sudo -u me ${(q)f-git} add -A",
+            // Not an array: a subshell after an empty assignment that ended its command.
+            "x=; ( ${(q)f-git} add -A )",
+            "x=\n( ${(q)f-git} add -A )",
             "doas ${(q)f-git} add -A",
             "ssh -p 22 host ${(z)f-git add -A}",
             // A printer's argument that the remote shell reads again, or a runner's.
@@ -2497,6 +2505,9 @@ mod tests {
             "echo ${(q)branch-gh-pages}; git status",
             "echo ${(j{,})arr}; git status",
             "${(q)f-x}; git status",
+            // An array's element runs nothing but its substitutions, read on their own.
+            "files=(${(f)\"$(git ls-files)\"}); echo $files",
+            "for d in a b; do lines=(${(f)\"$(git log -1)\"}); done",
         ] {
             if as_the_gate_reads(cmd).is_some() {
                 wrong.push(format!("refused: {cmd:?}"));
