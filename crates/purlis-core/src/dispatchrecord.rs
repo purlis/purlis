@@ -1892,6 +1892,12 @@ pub fn asker_last_record(root: &Path, record: &Record) -> Option<String> {
     newest.or_else(|| record.asker_last_record.clone())
 }
 
+/// **The newest session record the persona chat that worked `record` wrote** (#1513): what its
+/// row offers to open.
+pub fn worker_last_record(_root: &Path, record: &Record) -> Option<String> {
+    record.worker.session_record.clone()
+}
+
 /// Whether `recorded`, a chat as a record names it, is `chat`.
 ///
 /// **By its ULID, which a restart and a relaunch keep, and never by its number where the
@@ -2776,6 +2782,10 @@ fn parse(text: &str) -> Option<Record> {
 }
 
 fn write(root: &Path, record: &Record) -> io::Result<()> {
+    #[cfg(test)]
+    if failing_writes::now() {
+        return Err(io::Error::other("a write this test fails"));
+    }
     let path = path_of(root, &record.id).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -2791,6 +2801,25 @@ fn write(root: &Path, record: &Record) -> io::Result<()> {
     );
     wrote(root);
     written
+}
+
+/// **Makes every record write on this thread fail while it is on**: for a test of what a write
+/// that did not hold leaves (#9641).
+#[cfg(test)]
+pub(crate) mod failing_writes {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ON: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) fn set(on: bool) {
+        ON.with(|it| it.set(on));
+    }
+
+    pub(super) fn now() -> bool {
+        ON.with(Cell::get)
+    }
 }
 
 /// How many times this process has written each store, by its folder (#3932): what tells
