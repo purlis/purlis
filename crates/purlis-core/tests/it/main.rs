@@ -138,6 +138,7 @@ mod a_ci_file_push_is_held_by_the_tree_diff_of_its_tip_against_its_base;
 mod a_cli_login_is_imported_only_when_asked;
 mod a_clone_in_repos_works_as_one_at_the_root;
 mod a_closed_repo_reads_what_it_changed_once_until_it_moves;
+mod a_command_secret_exec_runs_without_dashes_is_read_as_its_program;
 mod a_command_too_big_to_check_is_refused_before_it_is_read;
 mod a_comparison_matches_git_diff;
 #[cfg(all(unix, feature = "forge-wiring"))]
