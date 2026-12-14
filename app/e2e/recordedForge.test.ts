@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   RECORDED_FORGE_VARIABLE,
+  SERVED_FORGE_VARIABLE,
   THE_RUNS_RECORDED_FORGE,
+  THE_RUNS_SERVED_FORGE,
   THE_RUNS_TREE,
   theRunsEnvironment,
 } from "./harness.js";
@@ -26,6 +28,8 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const e2eforge = () => readFileSync(join(here, "..", "src-tauri", "src", "e2eforge.rs"), "utf8");
+const crate = (name: string, file: string) =>
+  readFileSync(join(here, "..", "..", "crates", name, "src", file), "utf8");
 
 afterEach(noForgeAnswers);
 
@@ -54,5 +58,25 @@ describe("the run's recorded forge", () => {
     ]);
     const [listed] = JSON.parse(written.exchanges[1].reply.out) as { full_name: string }[];
     expect(listed.full_name).toBe("acme/plan");
+  });
+});
+
+/**
+ * The served forge's spellings (#9501, `servedForge.ts`): the variable the app reads, the flags
+ * `fake-harness` takes and the root of the server's control, each where its reader spells it.
+ */
+describe("the run's served forge", () => {
+  it("is named by the variable the e2e build reads, in every launcher's environment", () => {
+    expect(e2eforge()).toContain(`const SERVED_FORGE: &str = "${SERVED_FORGE_VARIABLE}";`);
+    expect(theRunsEnvironment(join(THE_RUNS_TREE, "plane"))[SERVED_FORGE_VARIABLE]).toBe(
+      THE_RUNS_SERVED_FORGE,
+    );
+  });
+
+  it("is started with the flags fake-harness takes, and controlled where the server listens", () => {
+    const harness = crate("fake-harness", "main.rs");
+    expect(harness).toContain("serve_forge: Option<PathBuf>");
+    expect(harness).toContain("forge_named_in: Option<PathBuf>");
+    expect(crate("fake-forge", "serve.rs")).toContain('pub const CONTROL: &str = "/_fake/";');
   });
 });
