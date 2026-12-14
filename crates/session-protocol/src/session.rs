@@ -725,9 +725,23 @@ use crate::view::{Limits, Views};
 /// word, as before. A field a host before 1.109 does not know it drops, as any. `heads_held`
 /// also answers what the runner can do ([`Answer::Code`]'s `abilities`), so the window learns
 /// it from the answer it already asks for.
+///
+/// 1.110 has a window's start of a chat on a pool's runner name the branch folder the chat
+/// stands in ([`StartProgram::branch_folder`], #9608): the runner checks the branch out in the
+/// same place in its clone, keeps the person's commit identity and the clone's `origin` there,
+/// starts the chat in it and makes that chat's commits itself. A host before 1.110 drops the
+/// field and would start the chat in the workspace's folder, so a window starts such a chat only
+/// on one of [`KNOWS_BRANCH_FOLDERS`] or later.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 109,
+    minor: 110,
+};
+
+/// The version that first starts a chat in a branch folder of its runner's clone
+/// ([`StartProgram::branch_folder`], #9608).
+pub const KNOWS_BRANCH_FOLDERS: Version = Version {
+    major: 1,
+    minor: 110,
 };
 
 /// The version that first says the typed refusals of 1.109 ([`NO_ROOM`], [`CAME_SHORT`],
@@ -2482,6 +2496,24 @@ pub enum ProfileStanding {
     CannotTell,
 }
 
+/// **The branch folder a chat stands in** (1.110, #9608), as a window names it to the runner it
+/// starts that chat on: the repo and folder name under `.worktrees/`, the branch checked out in
+/// it, and what a commit and the forge need there. No path: each end has its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchFolder {
+    pub repo: String,
+    pub piece: String,
+    pub branch: String,
+    /// The person's commit name and email, as their own commits in that clone would use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The clone's `origin`, where it is an https address with nothing but a host and a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
 /// What a [`Command::StartProgram`] asks for: the full start (1.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartProgram {
@@ -2614,6 +2646,10 @@ pub struct StartProgram {
     /// and a start of any other kind that names one is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_clone: Option<String>,
+    /// For a start a pool's runner composes, the branch folder the chat stands in (1.110,
+    /// #9608). Absent, it starts in its workspace's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_folder: Option<BranchFolder>,
 }
 
 impl StartProgram {
@@ -2648,6 +2684,7 @@ impl StartProgram {
             start: None,
             forge: None,
             probe_clone: None,
+            branch_folder: None,
         }
     }
 }

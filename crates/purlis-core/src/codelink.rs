@@ -37,8 +37,10 @@ use crate::worktree::git;
 pub mod held;
 mod moving;
 
+mod folder;
+pub use folder::{branch_folder_of, stand};
 pub use moving::{
-    MOVED, Work, bundle_work, give_work, receive_over, sent, take_over, take_work_back,
+    AT_RUNNER, MOVED, Work, bring_home, bundle_work, sent_to_run, give_work, receive_over, sent, take_over, take_work_back,
     take_work_fresh, work_of,
 };
 

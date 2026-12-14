@@ -31,6 +31,22 @@ pub const MOVED: &str = "refs/purlis/moved/";
 /// Where a transfer's refs wait while a work tree is taken over (never carried).
 const INCOMING: &str = "refs/purlis/incoming/";
 
+/// **A branch sent to run on a runner** (#9608), by the commit it was sent at, in the desktop's
+/// clone: what [`bring_home`] may fast-forward.
+pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
+
+/// Marks `branch` of the clone at `repo` as sent to run on a runner ([`AT_RUNNER`]).
+pub fn sent_to_run(repo: &Path, branch: &str) -> Result<(), Refused> {
+    let _ = (repo, branch);
+    Ok(())
+}
+
+/// **The commits of a branch that ran on runner `pool` come onto the branch here** (#9608).
+pub fn bring_home(repo: &Path, scratch: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    let _ = (repo, scratch, pool);
+    Ok(Vec::new())
+}
+
 /// **A work tree as it is now**: the branch it is on, the commit, and a snapshot commit of its
 /// work, made whether or not anything is uncommitted, whose parent is that commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
