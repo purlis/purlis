@@ -1508,9 +1508,9 @@ fn a_split_heads_payload_runs_a_writer(words: &[String], printed: bool) -> bool 
             }
         });
     }
-    words.iter().any(|w| {
-        w != SPLIT_HEAD && (names_a_writer_in(w) || a_part_names_a_writer_or_expands(w))
-    })
+    words
+        .iter()
+        .any(|w| w != SPLIT_HEAD && (names_a_writer_in(w) || a_part_names_a_writer_or_expands(w)))
 }
 
 /// The options of `ssh` that take the next word as their value.
@@ -2508,7 +2508,11 @@ mod tests {
     /// O9: a line of many split heads is read in time proportional to its length.
     #[test]
     fn a_line_of_many_flagged_expansions_is_read_in_linear_time() {
-        for shape in ["${(q)f} x; ", "nice ${(j{,})f-x} y | ", "find . -exec echo ${(q)f} \\; "] {
+        for shape in [
+            "${(q)f} x; ",
+            "nice ${(j{,})f-x} y | ",
+            "find . -exec echo ${(q)f} \\; ",
+        ] {
             let line = shape.repeat(2000);
             let began = std::time::Instant::now();
             let _ = steering_refusal(&line);
