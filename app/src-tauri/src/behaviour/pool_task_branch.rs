@@ -97,7 +97,10 @@ fn in_a_docker_pool() {
     pane.shows(&format!("FROM {ORIGIN}."));
     pane.shows("COMMITTED.");
 
-    // As the window's focus fetches what its pool owes.
+    // As a window started again fetches what its pool owes, once the task's chat has ended:
+    // the first window's links go before the second names itself.
+    target.sessions.close(id).expect("it closes");
+    again.cut();
     assert_eq!(
         again
             .sessions_of(&target.root)
@@ -114,5 +117,4 @@ fn in_a_docker_pool() {
             .out
     );
     assert_eq!(git(&tree, &["status", "--porcelain"]), "");
-    target.sessions.close(id).expect("it closes");
 }
