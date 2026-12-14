@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797202131417,
+  "lastUpdate": 1797207304101,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77238,6 +77238,48 @@ window.BENCHMARK_DATA = {
             "value": 101.461022,
             "unit": "ms",
             "extra": "median of 5 runs: 100.868, 101.455, 101.461, 101.920, 102.455 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "19f694db8e0be5a66c4277ecf20a0b077e654325",
+          "message": "Bump the operator group (4 updates), with ring's provider behind one expected deprecation (#9596)\n\nkube 5.2.0 -> 5.3.0, hyper 1.13.0 -> 1.13.1, rustls 0.23.46 -> 0.23.48 and\nhttp 1.5.0 -> 1.6.0, lockfile only. rustls 0.23.48 deprecates\nrustls::crypto::ring::default_provider, which failed the operator's build under\n-D warnings. The operator stays on ring; changing provider is a decision of its\nown.\n\nReplaces #9474.\n\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9RN9TTV19PT9F2E5269HK22\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-13T23:28:25Z",
+          "tree_id": "95d04108571dfd26996c458b132eed7b1674c86c",
+          "url": "https://github.com/purlis/purlis/commit/19f694db8e0be5a66c4277ecf20a0b077e654325"
+        },
+        "date": 1797207288509,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7529210000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.723, 0.745, 0.753, 0.762, 0.776 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.550737499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.320, 16.405, 16.551, 16.835, 16.844 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.791438,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.209, 101.604, 101.791, 102.101, 102.773 ms"
           }
         ]
       }
