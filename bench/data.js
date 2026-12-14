@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797252231292,
+  "lastUpdate": 1797255238049,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77532,6 +77532,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1713345,
             "unit": "ms",
             "extra": "median of 5 runs: 101.476, 102.170, 102.171, 102.275, 102.391 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5c63ce3f75e67094b012f582f316f8ed49652808",
+          "message": "Merge holds: the leftovers of #9585's review, with a gone ask's retarget read failing closed (#9592) (#9615)\n\n* Merge holds: a queued request found again stays queued, a dismissed Stop-waiting notice comes back, and a lock that changed as the head moved says so (#9548)\n\nThe watch let go of a queued request by equality, so a press that queued it\nagain while the watch read it open lost its entry; each finding now has its\nown number. The forge route asks the forge at once for a request whose ask\nwent before the watch looked, and tells the window again when it refuses\none the forge does not say of. An ask raised again at a moved head into the\nsame base keeps the first lock gaps it compared with. A gone entry the watch\nstops looking for is logged. Tests for the inbox-update-kept emit, the watch\nkeeping a request queued before its ask goes, and a lock read the forge gave\nno answer to.\n\nAdds the guard oracle's whole-list marker: this touches mergehold.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHFR1J6Y5DYJ15DTMCT5JX\nPurlis-Persona: steward\n\n* Merge holds: the route journey stands in for the forge the route now asks (#9548)\n\nSince a retarget of a request whose ask went asks the forge at once, the\njourney test reached the machine's real sign-ins after Don't merge and the\nfence refused it. MergeHolds takes a test-only answer in place of the forge,\nand the journey now shows both rows: carried while the forge says open,\nrefused once it says queued.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHFR1J6Y5DYJ15DTMCT5JX\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9548)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHFR1J6Y5DYJ15DTMCT5JX\nPurlis-Persona: steward\n\n* Merge holds: the leftovers of #9585's review (#9592)\n\n- The watch keeps each gone ask listed while it asks the forge, so a\n  retarget meanwhile still asks the forge itself; a request the forge\n  has queued is kept as queued before its gone entry is let go.\n- A retarget's read of a gone ask's request waits at most 3 s\n  (mergehold::landed_within), on the forge route's own thread.\n- the_watch_keeps_a_request_as_queued_before_its_ask_goes drives the\n  watch's own round.\n- The window is told which request a chat was refused for: only that\n  request's put-away Notice comes back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9RK6VQSYSDKAGHBGCM8JX4V\nPurlis-Persona: steward\n\n* Add the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9RK6VQSYSDKAGHBGCM8JX4V\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9RK6VQSYSDKAGHBGCM8JX4V\nPurlis-Persona: steward\n\n* Merge holds: a gone ask's retarget read fails closed, one read per gone ask (#9592)\n\nA retarget whose gone-ask read the forge has not answered within 3 s is refused\nas still being read (MergeWaits::QueueBeingRead), not carried. Later retargets\nwait on the same read (mergehold::LandedRead). The watch's keep is pinned at the\ncore's own removal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Add the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Merge holds: the still-being-read refusal names no deferral (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Add the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T12:43:16Z",
+          "tree_id": "a333430b45af4aa6bbf9113d9d97ddcdbf6a8f1c",
+          "url": "https://github.com/purlis/purlis/commit/5c63ce3f75e67094b012f582f316f8ed49652808"
+        },
+        "date": 1797255221697,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.698283,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.692, 0.698, 0.701, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.564198,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.396, 16.555, 16.564, 16.582, 16.668 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.65828400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.738, 102.579, 102.658, 102.723, 102.740 ms"
           }
         ]
       }
