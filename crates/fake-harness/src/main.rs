@@ -16,6 +16,7 @@
 //! and a throughput number would be measuring the wrong thing.
 
 mod acp;
+mod forge;
 #[cfg(unix)]
 mod mcp;
 mod model;
@@ -191,6 +192,16 @@ struct Args {
     #[arg(long, requires = "model", value_name = "FILE")]
     model_said: Option<PathBuf>,
 
+    /// Serve the fake forge (`crates/fake-forge`) on a port of this machine's loopback, its
+    /// bare repo made in this folder, and nothing else (`forge.rs`, #9501): what a scenario spec
+    /// puts behind the real window. Its root is written to `--forge-named-in`.
+    #[arg(long, requires = "forge_named_in", value_name = "DIR")]
+    serve_forge: Option<PathBuf>,
+
+    /// With `--serve-forge`: the file the server's root is written to, whole, once it listens.
+    #[arg(long, requires = "serve_forge", value_name = "FILE")]
+    forge_named_in: Option<PathBuf>,
+
     /// With `--grant-port`: the project, as this machine holds it.
     #[arg(long = "in", requires = "grant_port", value_name = "PROJECT")]
     project: Option<PathBuf>,
@@ -225,6 +236,9 @@ fn run(args: &Args) -> Result<(), String> {
     if let (Some(port), Some(project)) = (args.grant_port, &args.project) {
         return purlis_core::sandbox::local::grant_port(project, port)
             .map_err(|err| format!("cannot grant port {port}: {err}"));
+    }
+    if let (Some(dir), Some(named_in)) = (&args.serve_forge, &args.forge_named_in) {
+        return forge::serve(dir, named_in);
     }
     if let (Some(command), Some(said)) = (&args.model, &args.model_said) {
         return model::serve(command, said);

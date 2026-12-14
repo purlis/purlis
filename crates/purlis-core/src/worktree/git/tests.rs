@@ -2331,3 +2331,46 @@ fn a_call_that_keeps_writing_runs_past_the_stall_without_being_cut() {
         8
     );
 }
+
+/// #9501: a test build lets a network git reach a forge served on loopback over plain HTTP,
+/// and nothing else: the one-credential rule's refusal of `http` holds for every other URL.
+#[test]
+fn only_a_test_build_lets_plain_http_reach_a_loopback_forge() {
+    let allows = |args: &[&str]| loopback_http(args).is_some();
+    assert!(allows(&[
+        "push",
+        "http://127.0.0.1:4100/github.com/acme/app.git",
+        "a:b"
+    ]));
+    assert!(allows(&[
+        "push",
+        "--porcelain",
+        "http://localhost:9/x.git",
+        "a:b"
+    ]));
+    assert!(allows(&["push", "http://[::1]:9/x.git", "a:b"]));
+    assert!(!allows(&["push", "https://github.com/acme/app.git", "a:b"]));
+    assert!(!allows(&["push", "http://example.com/acme/app.git", "a:b"]));
+    assert!(!allows(&[
+        "push",
+        "http://127.0.0.1.example.com/app.git",
+        "a:b"
+    ]));
+    assert!(!allows(&["push", "http://user@127.0.0.1:9/app.git", "a:b"]));
+    assert!(
+        !allows(&["push", "--porcelain", "a:b"]),
+        "a line naming no URL"
+    );
+    assert!(
+        !allows(&[
+            "push",
+            "http://127.0.0.1:9/a.git",
+            "http://example.com/b.git"
+        ]),
+        "every URL on the line must be loopback"
+    );
+    assert_eq!(
+        loopback_http(&["push", "http://127.0.0.1:9/a.git", "a:b"]),
+        Some("protocol.http.allow=always")
+    );
+}
