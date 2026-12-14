@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797215338766,
+  "lastUpdate": 1797237797843,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77322,6 +77322,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8948225,
             "unit": "ms",
             "extra": "median of 5 runs: 100.206, 100.851, 100.895, 101.412, 102.218 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "37eec38d1191067a0b3d51c04b89bdd6d0488fbb",
+          "message": "D1 follow-up: the #9526 review's fixes (free space, disk-full tests, missing_base words, base check) (#9345) (#9532)\n\n* D1 follow-up: free space unknown on a mount that reports none, read by statfs on macOS; a missing base names only the short commits, a few in words; no base check where nothing is fetched (#9345)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n* D1 follow-up: a base with no commit short is not refused as holding 0 commits (#9345)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9JB710AKEXG2DJJPPB1F401\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T07:57:28Z",
+          "tree_id": "a5a94a4e118a770455f32b383500c2a0fb3a49e1",
+          "url": "https://github.com/purlis/purlis/commit/37eec38d1191067a0b3d51c04b89bdd6d0488fbb"
+        },
+        "date": 1797237782413,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.570017,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.562, 0.570, 0.576, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3485665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.200, 16.272, 16.349, 16.361, 16.518 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0645575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.894, 101.870, 102.065, 102.676, 102.995 ms"
           }
         ]
       }
