@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797254561628,
+  "lastUpdate": 1797255916978,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -31848,6 +31848,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 134, 120, 128, 126, 128, 129, 115, 131, 129, 126 ms; worst 134 ms; commit 4fd127603dc340288ccadce9df4266f2af68d6a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5c63ce3f75e67094b012f582f316f8ed49652808",
+          "message": "Merge holds: the leftovers of #9585's review, with a gone ask's retarget read failing closed (#9592) (#9615)\n\n* Merge holds: a queued request found again stays queued, a dismissed Stop-waiting notice comes back, and a lock that changed as the head moved says so (#9548)\n\nThe watch let go of a queued request by equality, so a press that queued it\nagain while the watch read it open lost its entry; each finding now has its\nown number. The forge route asks the forge at once for a request whose ask\nwent before the watch looked, and tells the window again when it refuses\none the forge does not say of. An ask raised again at a moved head into the\nsame base keeps the first lock gaps it compared with. A gone entry the watch\nstops looking for is logged. Tests for the inbox-update-kept emit, the watch\nkeeping a request queued before its ask goes, and a lock read the forge gave\nno answer to.\n\nAdds the guard oracle's whole-list marker: this touches mergehold.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHFR1J6Y5DYJ15DTMCT5JX\nPurlis-Persona: steward\n\n* Merge holds: the route journey stands in for the forge the route now asks (#9548)\n\nSince a retarget of a request whose ask went asks the forge at once, the\njourney test reached the machine's real sign-ins after Don't merge and the\nfence refused it. MergeHolds takes a test-only answer in place of the forge,\nand the journey now shows both rows: carried while the forge says open,\nrefused once it says queued.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHFR1J6Y5DYJ15DTMCT5JX\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9548)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHFR1J6Y5DYJ15DTMCT5JX\nPurlis-Persona: steward\n\n* Merge holds: the leftovers of #9585's review (#9592)\n\n- The watch keeps each gone ask listed while it asks the forge, so a\n  retarget meanwhile still asks the forge itself; a request the forge\n  has queued is kept as queued before its gone entry is let go.\n- A retarget's read of a gone ask's request waits at most 3 s\n  (mergehold::landed_within), on the forge route's own thread.\n- the_watch_keeps_a_request_as_queued_before_its_ask_goes drives the\n  watch's own round.\n- The window is told which request a chat was refused for: only that\n  request's put-away Notice comes back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9RK6VQSYSDKAGHBGCM8JX4V\nPurlis-Persona: steward\n\n* Add the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9RK6VQSYSDKAGHBGCM8JX4V\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9RK6VQSYSDKAGHBGCM8JX4V\nPurlis-Persona: steward\n\n* Merge holds: a gone ask's retarget read fails closed, one read per gone ask (#9592)\n\nA retarget whose gone-ask read the forge has not answered within 3 s is refused\nas still being read (MergeWaits::QueueBeingRead), not carried. Later retargets\nwait on the same read (mergehold::LandedRead). The watch's keep is pinned at the\ncore's own removal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Add the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Merge holds: the still-being-read refusal names no deferral (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Add the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9592)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SNZXP7JAN4SNNRMWGVRJ10\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T12:43:16Z",
+          "tree_id": "a333430b45af4aa6bbf9113d9d97ddcdbf6a8f1c",
+          "url": "https://github.com/purlis/purlis/commit/5c63ce3f75e67094b012f582f316f8ed49652808"
+        },
+        "date": 1797255903004,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 42, 38, 39, 40, 42, 39, 43, 39 ms; worst 46 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 44, 45, 45, 44, 42, 44, 42, 43 ms; worst 54 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 51, 44, 52, 50, 52, 49, 51, 48, 52 ms; worst 52 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 52, 48, 50, 50, 49, 45, 51, 50 ms; worst 52 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 37, 52, 44, 43, 50, 41, 42, 46, 36 ms; worst 52 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 315, 311, 310, 314, 307, 340, 318, 310, 314 ms; worst 340 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 66, 43, 36, 51, 46, 40, 35, 52, 45 ms; worst 66 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 135,
+            "unit": "ms",
+            "extra": "median of 10 switches: 146, 128, 147, 144, 135, 130, 135, 132, 135, 126 ms; worst 147 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 43, 43, 41, 40, 42, 42, 37, 62 ms; worst 62 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 37, 39, 40, 39, 39, 38, 40, 40 ms; worst 40 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 43, 42, 43, 47, 42, 40, 44 ms; worst 47 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 37, 40, 43, 39, 41, 44, 44, 45, 41 ms; worst 58 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 52, 44, 38, 46, 44, 46, 48, 51, 42 ms; worst 52 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 260, 264, 265, 255, 264, 266, 267, 286, 265 ms; worst 286 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 46, 41, 45, 41, 41, 37, 48, 41, 43 ms; worst 68 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 152, 140, 128, 126, 127, 128, 127, 135, 126, 134 ms; worst 152 ms; commit 5c63ce3f75e67094b012f582f316f8ed49652808, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
