@@ -1008,8 +1008,19 @@ mod cases {
         );
         if !scene.queue_named {
             // A forge that does not say whether the branch has a train may hide one (#9289).
+            // On GitLab's fixture the head's one pipeline runs as the machine user
+            // (`live::pipeline_at_head`): a red or never-started one is the runner's to explain.
             let Ok(Ready::Refused(why)) = &merged else {
-                panic!("a train the forge does not name is never merged past: {merged:?}");
+                panic!(
+                    "a train the forge does not name is never merged past: {merged:?}{}",
+                    match (how, &merged) {
+                        (How::Live, Ok(Ready::Red(_) | Ready::Waiting(_))) =>
+                            ". The head's pipeline did not pass: check that gitlab.com's \
+                             instance runners take the machine user's jobs (its identity is \
+                             verified), crates/purlis-core/docs/forges.md",
+                        _ => "",
+                    }
+                );
             };
             assert!(why.contains("landed by a person"), "{why}");
             spent(&over);
@@ -3073,6 +3084,75 @@ mod the_per_run_scene_by_kind {
                     "live/7-1/merge_at/head".into()
                 ]
             }
+        );
+    }
+
+    /// GitLab's `merge_when_ready` head carries one passing pipeline, as the case and its
+    /// recording have it. Its head is cut from `main`, which holds no pipeline file, and the
+    /// fixture's `charter/save` ran a pipeline. Given only that, purlis waits for checks unless
+    /// the project record it reads proves that none will run, and the fixture's Developer is
+    /// not given that proof (forge-live run 49233911744). The head's commit adds the pipeline
+    /// file beside its own file. No other case's head holds one, and the GitHub twin's case has
+    /// no sign to wait on.
+    #[test]
+    fn on_gitlab_merge_when_readys_head_adds_one_passing_pipeline_and_no_other_case_does() {
+        purlis_core::unsteered!();
+        let actions = |fixture: &Fixture| -> Vec<(String, String)> {
+            let commit = fixture.fields_of("repository/commits");
+            let of = |key: &str| -> Vec<String> {
+                commit
+                    .iter()
+                    .filter_map(|f| match f {
+                        Field::Text(n, v) if n == key => Some(v.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            of("actions[][file_path]")
+                .into_iter()
+                .zip(of("actions[][content]"))
+                .collect()
+        };
+        let ready = Fixture::new(Kind::GitLab);
+        let (got, _) = ready.make("merge_when_ready");
+        assert_eq!(got, Ok(per_run("merge_when_ready", Some(31))));
+        assert_eq!(
+            actions(&ready),
+            [
+                (
+                    "live-7-1-merge_when_ready.txt".to_string(),
+                    "the forge-live run 7-1, case merge_when_ready\n".to_string()
+                ),
+                (
+                    ".gitlab-ci.yml".to_string(),
+                    live::ONE_PASSING_JOB.to_string()
+                ),
+            ]
+        );
+        assert!(live::pipeline_at_head(Kind::GitLab, "merge_when_ready"));
+        for case in [
+            "merge_at",
+            "request_auto_merge",
+            "comment",
+            "keep_images",
+            "open_draft",
+        ] {
+            let other = Fixture::new(Kind::GitLab);
+            let _ = other.make(case);
+            assert_eq!(actions(&other).len(), 1, "{case}: one file of its own");
+            assert!(!live::pipeline_at_head(Kind::GitLab, case), "{case}");
+        }
+        // GitHub's contents API writes one file a commit, and its twin needs none.
+        assert!(!live::pipeline_at_head(Kind::GitHub, "merge_when_ready"));
+        let github = Fixture::new(Kind::GitHub);
+        let _ = github.make("merge_when_ready");
+        assert!(
+            !github
+                .calls_from(0)
+                .iter()
+                .any(|call| call.contains(".gitlab-ci.yml") || call.contains(".github")),
+            "{:?}",
+            github.calls_from(0)
         );
     }
 

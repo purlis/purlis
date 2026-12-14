@@ -396,6 +396,22 @@ pub fn plan(kind: Kind, case: &str) -> Option<Plan> {
     }
 }
 
+/// The pipeline file the head of [`pipeline_at_head`] adds: one job that passes. It runs on
+/// the head's push, as `charter/save`'s does.
+pub const ONE_PASSING_JOB: &str = "check:\n  script: [\"true\"]\n";
+
+/// Whether `case`'s per-run head on `kind` adds the pipeline file ([`ONE_PASSING_JOB`]) beside
+/// its own file, so that the head has one passing pipeline: `merge_when_ready` on GitLab.
+///
+/// That case merges a request whose one check passed. On GitLab a head cut from `main`, which
+/// holds no pipeline file, gets no pipeline. purlis then waits, because `charter/save` ran a
+/// pipeline, unless the project record it reads proves that none will run. The fixture's
+/// Developer is not given that proof (run 49233911744). GitHub's twin has no sign to wait on: no
+/// other request into its per-run base ever had a check.
+pub fn pipeline_at_head(kind: Kind, case: &str) -> bool {
+    kind == Kind::GitLab && case == "merge_when_ready"
+}
+
 /// The words the title of the issue [`make_item`] opens starts with; the sweep closes an open
 /// one a day old.
 pub const ITEM_TITLE: &str = "forge-live update";
@@ -1203,21 +1219,27 @@ fn main_at(
         .ok_or_else(|| format!("{path} names no commit: {main}"))
 }
 
-/// Adds `file`, holding `text`, to the branch `on` of the repo at `api` in one commit with
-/// `message`, and answers the commit. GitHub's is made under the account's `noreply` address;
+/// Adds `files`, each a path and the text it holds, to the branch `on` of the repo at `api` in
+/// one commit with `message`, and answers the commit. GitHub's contents API takes one file a
+/// commit, so there it is one file. GitHub's is made under the account's `noreply` address;
 /// GitLab's is the machine user's own, under its commit email, with no author named.
 fn commit_file(
     kind: Kind,
     api: &str,
     on: &str,
-    file: &str,
-    text: &str,
+    files: &[(&str, &str)],
     message: &str,
     write: &dyn Fn(&Call) -> Result<Value, String>,
 ) -> Result<String, String> {
     let (call, field) = match kind {
         Kind::GitHub => {
             use base64::Engine as _;
+            let [(file, text)] = files else {
+                return Err(format!(
+                    "GitHub commits one file at a time, not {}",
+                    files.len()
+                ));
+            };
             let call = Call::write(
                 Method::Put,
                 format!("{api}/contents/{file}"),
@@ -1238,17 +1260,18 @@ fn commit_file(
             (call, "/commit/sha")
         }
         Kind::GitLab => {
-            let call = Call::write(
-                Method::Post,
-                format!("{api}/repository/commits"),
-                vec![
-                    Field::text("branch", on),
-                    Field::text("commit_message", message),
+            let mut fields = vec![
+                Field::text("branch", on),
+                Field::text("commit_message", message),
+            ];
+            for (file, text) in files {
+                fields.extend([
                     Field::text("actions[][action]", "create"),
                     Field::text("actions[][file_path]", file),
                     Field::text("actions[][content]", text),
-                ],
-            );
+                ]);
+            }
+            let call = Call::write(Method::Post, format!("{api}/repository/commits"), fields);
             (call, "/id")
         }
     };
@@ -1338,13 +1361,21 @@ pub fn make_per_run(
     };
     branch_at(&head_branch, &main)?;
     made.branches.push(head_branch.clone());
-    // One commit more than the base: the file is the run's own and conflicts with nothing.
+    // One commit more than the base: the file is the run's own and conflicts with nothing, and
+    // where the case needs one passing pipeline at the head, the pipeline file beside it.
+    let own = (
+        format!("live-{}-{case}.txt", run.replace('/', "-")),
+        format!("the forge-live run {run}, case {case}\n"),
+    );
+    let mut files = vec![(own.0.as_str(), own.1.as_str())];
+    if pipeline_at_head(kind, case) {
+        files.push((".gitlab-ci.yml", ONE_PASSING_JOB));
+    }
     let head = commit_file(
         kind,
         &api,
         &head_branch,
-        &format!("live-{}-{case}.txt", run.replace('/', "-")),
-        &format!("the forge-live run {run}, case {case}\n"),
+        &files,
         &format!("Per-run request of {case}, run {run}"),
         write,
     )?;

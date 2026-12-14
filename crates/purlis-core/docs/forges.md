@@ -750,7 +750,17 @@ GitLab's per-run scene (G2, #8842) is the same branches and merge request in `ap
 GitLab's own API (`repository/branches`, `repository/commits`, `merge_requests`); the head's
 commit is the machine user's own, under the commit email its profile sets. The machine
 user is a Developer, who may make, merge into and delete any branch that no protected branch
-names; on the fixture only `main` is protected, so nothing is provisioned for it. A protected
+names; on the fixture only `main` is protected, so nothing is provisioned for it.
+`merge_when_ready`'s head commit adds `.gitlab-ci.yml` with one job that runs `true`, beside
+its own file, so its push gets one passing pipeline, as the case and its recording have it.
+Without it, the head (cut from `main`, with no pipeline file) gets no pipeline. purlis then
+waits for one, because `charter/save` ran a pipeline, unless the project record it reads proves
+that none will run: Auto DevOps said to be off, and the project's pipeline file named. The
+Developer is not given that proof (run 49233911744). That pipeline runs as the machine user,
+so **the machine user's identity must be verified** too, or gitlab.com's instance runners
+refuse its job and the case reads the pipeline as red. Its merge into the per-run base runs the
+job once more, on the base. GitHub's per-run head needs no workflow: no other request into its
+per-run base ever had a check, so purlis has no sign to wait on. A protected
 branch whose pattern matches `live/…` would refuse every per-run branch, and the run says so.
 Deleting a source branch closes no merge request on GitLab, as it does on GitHub, so the
 `finally` first closes each merge request still open from the run's head, the draft
@@ -783,7 +793,8 @@ sets the open request's body to the text above, opens or updates the `charter/op
 opens an issue labelled `alpha` titled `Port the picker`. Before and after that case it closes
 every open issue with that label and title, by the forge's own listing, so an issue a failed run
 left open is closed by the next one. CI on the fixture runs only when
-the operator pushes to it, never nightly.
+the operator pushes to it, except GitLab's `merge_when_ready` per-run pipeline above: one job on
+its head and one on its base, each night.
 
 Every fixture commit is made locally with the person's `noreply` address and pushed, never by
 `gh pr merge` or `gh repo create --add-readme`, which commit on GitHub's side under their primary
