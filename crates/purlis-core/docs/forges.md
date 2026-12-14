@@ -751,21 +751,24 @@ GitLab's own API (`repository/branches`, `repository/commits`, `merge_requests`)
 commit is the machine user's own, under the commit email its profile sets. The machine
 user is a Developer, who may make, merge into and delete any branch that no protected branch
 names; on the fixture only `main` is protected, so nothing is provisioned for it.
-`merge_when_ready`'s head commit adds `.gitlab-ci.yml` with one job that runs `true`, beside
-its own file, so its push gets one passing pipeline, as the case and its recording have it.
-Without it, the head (cut from `main`, with no pipeline file) gets no pipeline. purlis then
-waits for one, because `charter/save` ran a pipeline, unless the project record it reads proves
-that none will run: Auto DevOps said to be off, and the project's pipeline file named. The
-Developer is not given that proof (run 49233911744). That pipeline runs as the machine user,
-so **the machine user's identity must be verified** too, or gitlab.com's instance runners
-refuse its job and the case reads the pipeline as red. Its merge into the per-run base runs the
-job once more, on the base. GitHub's per-run head needs no workflow: no other request into its
+`merge_when_ready`'s head is given one passing commit status (`POST
+projects/:id/statuses/:sha` with `state=success`, the head branch as `ref` and a fixed `name`)
+before its request opens. GitLab keeps it as an external pipeline that passed, at the head, on
+the head branch, so it is the request's one pipeline and its head pipeline, as the case and its
+recording have it. Without it, the head (cut from `main`, with no pipeline file) gets no
+pipeline. purlis then waits for one, because `charter/save` ran a pipeline, unless the project
+record it reads proves that none will run: Auto DevOps said to be off, and the project's
+pipeline file named. The Developer is not given that proof (run 49233911744). A status runs no
+job, so it needs no runner, no verified account and no compute minutes. The free tier names no
+merge train, so the case ends refused, for a person to land, and nothing is merged into the
+per-run base. GitHub's per-run head needs no workflow: no other request into its
 per-run base ever had a check, so purlis has no sign to wait on. A protected
 branch whose pattern matches `live/…` would refuse every per-run branch, and the run says so.
 Deleting a source branch closes no merge request on GitLab, as it does on GitHub, so the
 `finally` first closes each merge request still open from the run's head, the draft
 `open_draft` opens itself among them. `keep_images` keeps its images as uploads of the project,
-with no branch: two small files a night, which only a Maintainer can delete. `enqueue_at` has
+with no branch: two small files a night, which only a Maintainer can delete. `merge_when_ready`'s
+status leaves one external pipeline record a night, which a Developer cannot delete. `enqueue_at` has
 no per-run scene on GitLab: its group holds no `queue`, and a merge train is Premium.
 
 GitLab's `update` (G3b, #8842) changes no request: its per-run scene is a milestone
@@ -793,8 +796,8 @@ sets the open request's body to the text above, opens or updates the `charter/op
 opens an issue labelled `alpha` titled `Port the picker`. Before and after that case it closes
 every open issue with that label and title, by the forge's own listing, so an issue a failed run
 left open is closed by the next one. CI on the fixture runs only when
-the operator pushes to it, except GitLab's `merge_when_ready` per-run pipeline above: one job on
-its head and one on its base, each night.
+the operator pushes to it, never nightly: GitLab's `merge_when_ready` status above is a pipeline
+record with no job.
 
 Every fixture commit is made locally with the person's `noreply` address and pushed, never by
 `gh pr merge` or `gh repo create --add-readme`, which commit on GitHub's side under their primary

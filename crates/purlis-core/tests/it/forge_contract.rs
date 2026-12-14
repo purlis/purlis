@@ -1008,16 +1008,16 @@ mod cases {
         );
         if !scene.queue_named {
             // A forge that does not say whether the branch has a train may hide one (#9289).
-            // On GitLab's fixture the head's one pipeline runs as the machine user
-            // (`live::pipeline_at_head`): a red or never-started one is the runner's to explain.
+            // On GitLab's fixture the head's one pipeline is the passing status the run set
+            // (`live::passes_at_head`): one not read as passed is the status's to explain.
             let Ok(Ready::Refused(why)) = &merged else {
                 panic!(
                     "a train the forge does not name is never merged past: {merged:?}{}",
                     match (how, &merged) {
-                        (How::Live, Ok(Ready::Red(_) | Ready::Waiting(_))) =>
-                            ". The head's pipeline did not pass: check that gitlab.com's \
-                             instance runners take the machine user's jobs (its identity is \
-                             verified), crates/purlis-core/docs/forges.md",
+                        (How::Live, Ok(Ready::Red(_) | Ready::Waiting(_) | Ready::Stalled(_))) =>
+                            ". The head's passing status was not read as its pipeline: check \
+                              the external pipeline on the request's pipelines, \
+                              crates/purlis-core/docs/forges.md",
                         _ => "",
                     }
                 );
@@ -2634,6 +2634,7 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("gitlab", "merge_when_ready", "late_failure"),
     ("gitlab", "merge_when_ready", "cancelled"),
     ("gitlab", "merge_when_ready", "skipped"),
+    ("gitlab", "merge_when_ready", "external"),
     ("gitlab", "merge_when_ready", "unrequired"),
     ("gitlab", "merge_when_ready", "queue"),
     ("gitlab", "merge_when_ready", "unknown_train"),
@@ -3087,49 +3088,52 @@ mod the_per_run_scene_by_kind {
         );
     }
 
-    /// GitLab's `merge_when_ready` head carries one passing pipeline, as the case and its
-    /// recording have it. Its head is cut from `main`, which holds no pipeline file, and the
-    /// fixture's `charter/save` ran a pipeline. Given only that, purlis waits for checks unless
-    /// the project record it reads proves that none will run, and the fixture's Developer is
-    /// not given that proof (forge-live run 49233911744). The head's commit adds the pipeline
-    /// file beside its own file. No other case's head holds one, and the GitHub twin's case has
-    /// no sign to wait on.
+    /// GitLab's `merge_when_ready` head is given one passing commit status, which GitLab keeps
+    /// as an external pipeline that passed, as the case and its recording have it. Its head is
+    /// cut from `main`, which holds no pipeline file, and the fixture's `charter/save` ran a
+    /// pipeline. Given only that, purlis waits for checks unless the project record it reads
+    /// proves that none will run, and the fixture's Developer is not given that proof (forge-live
+    /// run 49233911744). The status is set at the head's commit, on the head branch, before the
+    /// request opens, so it is the request's head pipeline. No job runs, so no runner or verified
+    /// account is needed. No other case's head is given one, and the GitHub twin's case has no
+    /// sign to wait on.
     #[test]
-    fn on_gitlab_merge_when_readys_head_adds_one_passing_pipeline_and_no_other_case_does() {
+    fn on_gitlab_merge_when_readys_head_is_given_one_passing_status_and_no_other_case_is() {
         purlis_core::unsteered!();
-        let actions = |fixture: &Fixture| -> Vec<(String, String)> {
-            let commit = fixture.fields_of("repository/commits");
-            let of = |key: &str| -> Vec<String> {
-                commit
-                    .iter()
-                    .filter_map(|f| match f {
-                        Field::Text(n, v) if n == key => Some(v.clone()),
-                        _ => None,
-                    })
-                    .collect()
-            };
-            of("actions[][file_path]")
-                .into_iter()
-                .zip(of("actions[][content]"))
-                .collect()
-        };
         let ready = Fixture::new(Kind::GitLab);
         let (got, _) = ready.make("merge_when_ready");
         assert_eq!(got, Ok(per_run("merge_when_ready", Some(31))));
         assert_eq!(
-            actions(&ready),
+            ready.calls_from(0),
             [
-                (
-                    "live-7-1-merge_when_ready.txt".to_string(),
-                    "the forge-live run 7-1, case merge_when_ready\n".to_string()
-                ),
-                (
-                    ".gitlab-ci.yml".to_string(),
-                    live::ONE_PASSING_JOB.to_string()
-                ),
+                "GET projects/fixture%2Fapi/repository/branches/main",
+                "POST projects/fixture%2Fapi/repository/branches",
+                "POST projects/fixture%2Fapi/repository/branches",
+                "POST projects/fixture%2Fapi/repository/commits",
+                &format!("POST projects/fixture%2Fapi/statuses/{HEAD}"),
+                "POST projects/fixture%2Fapi/merge_requests",
             ]
         );
-        assert!(live::pipeline_at_head(Kind::GitLab, "merge_when_ready"));
+        assert_eq!(
+            ready.fields_of(&format!("statuses/{HEAD}")),
+            [
+                Field::text("state", "success"),
+                Field::text("ref", "live/7-1/merge_when_ready/head"),
+                Field::text("name", live::PASSING_STATUS),
+            ]
+        );
+        // The head's commit holds the run's own file and nothing else: no pipeline file.
+        let commit = ready.fields_of("repository/commits");
+        assert_eq!(
+            commit
+                .iter()
+                .filter(|f| matches!(f, Field::Text(n, _) if n == "actions[][file_path]"))
+                .collect::<Vec<_>>(),
+            [&Field::text(
+                "actions[][file_path]",
+                "live-7-1-merge_when_ready.txt"
+            )]
+        );
         for case in [
             "merge_at",
             "request_auto_merge",
@@ -3139,18 +3143,20 @@ mod the_per_run_scene_by_kind {
         ] {
             let other = Fixture::new(Kind::GitLab);
             let _ = other.make(case);
-            assert_eq!(actions(&other).len(), 1, "{case}: one file of its own");
-            assert!(!live::pipeline_at_head(Kind::GitLab, case), "{case}");
+            assert!(
+                !other.calls_from(0).iter().any(|c| c.contains("/statuses/")),
+                "{case}: {:?}",
+                other.calls_from(0)
+            );
         }
-        // GitHub's contents API writes one file a commit, and its twin needs none.
-        assert!(!live::pipeline_at_head(Kind::GitHub, "merge_when_ready"));
+        // GitHub's twin is given none.
         let github = Fixture::new(Kind::GitHub);
         let _ = github.make("merge_when_ready");
         assert!(
             !github
                 .calls_from(0)
                 .iter()
-                .any(|call| call.contains(".gitlab-ci.yml") || call.contains(".github")),
+                .any(|call| call.contains("/statuses/") || call.contains(".github")),
             "{:?}",
             github.calls_from(0)
         );
@@ -5415,6 +5421,22 @@ mod merge_when_ready_scenes {
         purlis_core::unsteered!();
         for how in HOWS {
             let (backend, me, check) = scene("gitlab", "skipped", how);
+            assert_eq!(
+                backend.merge_when_ready(&me, "acme/api", &PR, &AT, SETTLED),
+                Ok(Ready::Merged)
+            );
+            check();
+        }
+    }
+
+    /// The one pipeline at the head is an external one: a commit status set through the API
+    /// (source `external`), as on forge-live's per-run head (`live::passes_at_head`). It is
+    /// judged by its status like any other, so a passed one is merged.
+    #[test]
+    fn a_gitlab_request_whose_one_pipeline_is_a_passing_external_status_is_merged() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("gitlab", "external", how);
             assert_eq!(
                 backend.merge_when_ready(&me, "acme/api", &PR, &AT, SETTLED),
                 Ok(Ready::Merged)
