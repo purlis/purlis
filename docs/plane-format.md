@@ -6430,6 +6430,23 @@ set = { PURLIS_HARNESS = "codex" }
   before each command its sandbox runs, so a bare `ssh` there takes the route; the harness's own
   `PATH` never names it. No key, agent or value is in any of the files.
 
+### `.purlis/app/ssh/chat-<pid>-*/purlis-build-slot/bin/` — a Claude Code chat's cargo shim
+
+- **Format:** one file, `cargo`, a POSIX shell script (`0700`, its folders `0700`) that runs
+  `purlis build-slot cargo -- "$@"` by the absolute path of the `purlis` beside the app, and
+  carries the line `# purlis build-slot shim (#9561)`, by which a shim is never taken for the
+  real cargo.
+- **Tier:** Machine, device-bound, rebuildable — written in the chat's own folder (the one its
+  ssh route is written in, or would be) as a Claude Code chat starts, and removed with that
+  folder when it ends, or by `tunnel::sweep_routes` where a killed app left it.
+- **Written by:** `crates/purlis-core/src/buildslots/shim.rs` (`write_shims`), from
+  `Applied::build_slot_script` (#9561). Under the app's state, which every chat is denied
+  writing.
+- **What it says:** the chat's `claude-env.sh` puts the folder first on `PATH` only where the
+  chat's sandbox refuses a touch of the shim (`path_script`), so a command the person runs with
+  `!` never builds in a slot. The shim takes the chat's build slot over its hook socket and runs
+  the real cargo under a private fifo jobserver of the slot's width (`docs/design/build-slots.md`).
+
 ### Claude Code's own files — purlis does NOT write them
 
 **Tier:** None — Claude Code's files. The one exception is purlis's `purlis plugin install`

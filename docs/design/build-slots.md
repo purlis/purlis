@@ -107,15 +107,15 @@ disk, so it is no new store (ADR 0069).
      subcommands above). Anything else is recorded as "a build". The window never shows text a
      chat wrote.
    - The host keeps the connection open, and answers `{"place": n, "held": h, "slots": N}`
-     each time the place changes and `{"granted": K}` when the slot is the shim's. Past the
+     each time the place changes, and again each minute while it waits, and `{"granted": K}` when the slot is the shim's. Past the
      20-minute wait it answers `{"overflow": 2}`; refused, `{"refused": why, "width": w}`, and
      closes.
    - **The slot is the open connection**: one host thread polls every held and waiting
      connection, and a hangup frees what it held.
 5. **The build runs under a private jobserver of K.** The shim makes a fifo in the chat's own
    temp folder and opens it read-write. It keeps that descriptor (close-on-exec) for the
-   build's whole life, both halves of a `cargo run` included, because a fifo drops its tokens
-   when its last opener closes it. It writes K − 1 tokens (cargo's implicit token makes K), and
+   build's whole life, because a fifo drops its tokens when its last opener closes it. The run
+   half of a `cargo run` gets no fifo (see "As built"). It writes K − 1 tokens (cargo's implicit token makes K), and
    names the fifo in `CARGO_MAKEFLAGS` and `MAKEFLAGS` (`--jobserver-auth=fifo:PATH`), the form
    measured above. The standard `jobserver` crate is not used to make it: its `Client::new`
    makes a pipe that is passed by descriptor number. A program between cargo and a nested
@@ -124,8 +124,9 @@ disk, so it is no new store (ADR 0069).
    - It sets `RUST_TEST_THREADS=K` and `NEXTEST_TEST_THREADS=K` where the chat has not set
      them, because test binaries size their threads from the core count and never ask a
      jobserver. nextest's processes can still run threads of their own, so this bound is soft.
-   - The shim stays cargo's parent. It forwards TERM, INT and HUP to cargo's process group and
-     exits with cargo's status. It removes the fifo as it ends.
+   - The shim stays cargo's parent, and cargo stays in the shim's process group. It forwards
+     TERM, INT and HUP sent to it alone to cargo and exits with cargo's status. It removes the
+     fifo as it ends.
 6. **A build inside a slotted build passes straight through.** A test that runs cargo, or a
    build script, inherits the fifo's name in `CARGO_MAKEFLAGS`. The shim also sets
    `PURLIS_BUILD_SLOT_FIFO` to it, for a child whose make rewrites the `MAKEFLAGS` variables. A
@@ -155,12 +156,14 @@ make -- -j8`. Its label is "a build".
     anyone narrow, so a chat past its wait takes a free slot like any other.
   - **Going narrow meets the chat's wait**, as a grant does: its next build waits from then, not
     from its first request, so a chat that keeps asking is not sent narrow for ever.
-  - **At most N builds run narrow at once, machine-wide.** A chat past its wait while N
+  - **At most N builds run narrow at once, machine-wide, one per chat.** A chat past its wait while N
     already do keeps waiting, oldest first, and goes narrow when one of them ends or is
     granted a slot when one frees, whichever comes first. **This is where the limit gives**:
     on a day when queues pass 20 minutes, up to 2N builds run, N of them 2 wide. The load then
-    stays below (N × K) + (N × 2), at most 1½ T, for every build the host holds. Past that, a
-    chat's wait can pass 20 minutes.
+    stays below (N × K) + (N × min(2, K)) for every build the host holds: 1½ T from 4 cores up,
+    and at most 2 T below that (4 on 2 cores, 5 on 3). Past that, a chat's wait can pass 20
+    minutes. A chat already building narrow is skipped for a seat, so one chat's builds, which
+    share its age, never take every seat.
 - **The host bounds what it holds:**
   - 64 waiting connections per chat (a quarter of the machine's) and 256 on the machine. A
     chat's 9th build waits like its 2nd. Past either bound, the request is refused and the
@@ -299,3 +302,106 @@ on the hook socket, the session host's one pool for all its projects, and the re
 host's answers into a width that fails open and never runs wider than a slot (`Next::of`), for
 the shim to use. A chat's leases are keyed by its project's channel and its number, since chat
 numbers are a project's own.
+
+**Part 2 is built** (`crates/purlis-core/src/buildslots/shim.rs`, `purlis build-slot`): the
+shim and its folder first on a sandboxed Claude Code chat's `PATH`. sccache's own jobserver
+is not in it: measured below, sccache 0.19 takes none. As built, against the design above:
+
+- **Where the shim lives.** `.purlis/app/ssh/chat-<pid>-*/purlis-build-slot/bin/cargo`: the
+  chat's own folder under the app's state, where its `claude-env.sh` is written, so the shim
+  goes when the chat does. `purlis` is the one beside the app, judged as a real file outside
+  every folder the chat may write, neither it nor its folder writable by group or others
+  (`judged_purlis`). The sandbox's own owner rule for sccache is not used: an app dragged into
+  `/Applications` is its owner's to write, and is the same program the chat's hooks run.
+- **The shim names itself** (`PURLIS_BUILD_SLOT_SHIM="$0"`), and carries a marker line, so the
+  real cargo is the next on `PATH` that is neither that file (by device and inode) nor any shim.
+- **cargo stays in the shim's process group**, as item 5 says (#9579's re-review, reverting a
+  group of its own from #9577's review). A SIGKILL of the shim's group, which no process can
+  catch or pass on, then ends cargo with it. In a group of its own, cargo ran on uncounted with
+  its slot freed, holding the target folder's lock, so the chat's next cargo took a slot and
+  sat blocked on that lock. The shim catches TERM, INT and HUP from before cargo starts until
+  the last half ends, so no signal falls between, and passes each sent to the shim alone on to
+  cargo's pid. A signal sent to the whole group reaches cargo directly as well, and cargo
+  passes it to its own rustc and build scripts as it does outside a slot. Where a signal ended
+  cargo, or reached the shim as cargo ended, the shim ends by that same signal, so its parent
+  reads a signal, not an exit code.
+- **The host's silence is bounded, never the wait.** The host answers a line at once, with a
+  place or a grant, so a host that says nothing for 10 s (`FIRST_ANSWER_WITHIN`) is no host:
+  the build runs unslotted, K wide. After that, the host says each waiter's place again every
+  minute (`SAYS_A_PLACE_AGAIN_EVERY`), changed or not; its polling thread wakes at least that
+  often. The shim waits as long as lines keep coming, and goes narrow only after 5 minutes with
+  none (`QUIET_AT_MOST`, from the host's last line). A deadline from the ask (22 minutes, in
+  the first version) broke the cap: a healthy host holds a build past 20 minutes while all N
+  narrow seats are taken, and every such build would have left at 22 minutes and built 2 wide,
+  uncounted (#9579's re-review). The shim still tells the chat its place only when it changes.
+  The connect is bounded by the same 10 s.
+- **`cargo run`'s run half gets no fifo** (#9577's review). Its program may start a cargo of
+  its own, which handed the fifo would read itself as nested, run at once and go uncounted. The
+  run half runs with `CARGO_BUILD_JOBS=K` and no jobserver variable, the slot and its fifo
+  already let go, so such a cargo asks for a slot of its own.
+- **What a run prints once.** `--help` or `-h` among cargo's own words runs at once, never
+  slotted. With `--message-format=json…`, `cargo run`'s build half's output is held in a temp
+  file and shown only where the build fails, because the run half prints every message again.
+  In cargo's human format the run half still replays the warnings of crates it finds fresh, so
+  a warning can be shown twice.
+- **A fifo path with whitespace is never named.** make and cargo split `MAKEFLAGS` at
+  whitespace and quote nothing, so where the chat's temp folder has whitespace in its path the
+  build runs with `CARGO_BUILD_JOBS=K` and no fifo. The build half is still marked as a slotted
+  build (`PURLIS_BUILD_SLOT_INSIDE=1`, set with or without a fifo), so a cargo started inside
+  it runs at once rather than waiting behind its own parent (#9579's re-review). The run half
+  of a `cargo run` gets neither the fifo nor the mark.
+- **The waiting chat's age.** Slice 1's fix round changes overflow; the shim only reads
+  `{"overflow": w}` as "build now, at most 2 wide" and keeps its connection open, so it does not
+  depend on how the host orders overflow.
+- **The host gone while it waits:** it tries again with a jittered backoff (200 ms doubling to
+  3.2 s) for up to 60 s, then builds at once a slot wide.
+- **Told once:** a chat building unslotted is told so once, marked in its temp folder
+  (`purlis-build-slot.unslotted`).
+
+### sccache's own jobserver, measured
+
+Measured on 2026-12-13 in a task chat on this 12-core Mac, with cargo 1.100.1 and sccache
+0.19.0, by the design's method: the crate of 120 functions with `codegen-units = 16`, built
+through `purlis build-slot cargo -- build` (`CARGO_INCREMENTAL=0`, so sccache's server runs the
+compile), `RUSTC` a wrapper that logs the jobserver the compiling rustc inherits and how many
+tokens it holds free. Each run changed the crate, so the server ran rustc on a cache miss.
+
+| the chat's sccache server started                                   | the compiling rustc's jobserver | free tokens |
+| ------------------------------------------------------------------- | ------------------------------- | ----------- |
+| as today (no jobserver handed)                                      | the server's own pipe, `3,4`    | 11          |
+| under a fifo jobserver of 4 (`--jobserver-auth=fifo:PATH`, 3 tokens) | the server's own pipe, `3,4`    | 11          |
+| under a pipe jobserver of 3 (`--jobserver-auth=R,W`, 2 tokens)       | the server's own pipe, `3,4`    | 11          |
+
+**sccache 0.19 takes no inherited jobserver, in either form.** It always makes its own pool of
+cores − 1 tokens and hands that to the rustc it runs. The fifo held no tokens after the server
+started, although the starter kept its descriptor open across the `exec`, so the server also
+seems to close the descriptors it inherits. Its binary names no variable that sizes the pool.
+The remedy the section above proposed, reading sccache's source, does not hold for the version
+on this machine, so part 2 does not ship it: a slotted build with the compile cache on is still
+bounded at about K rustc processes, each up to T threads in codegen.
+
+**Measured again in the foreground** (#9577's review, remedy 4). The review asked whether the
+daemonising start had dropped the environment or the descriptor. So the chat's server was
+started as its start script starts it, in the foreground (`SCCACHE_START_SERVER=1
+SCCACHE_NO_DAEMON=1`), with the jobserver in `CARGO_MAKEFLAGS` and `MAKEFLAGS` and its
+descriptor cleared of close-on-exec before the `exec`, by the same method:
+
+| the foreground server started under                     | the compiling rustc's jobserver | free tokens |
+| ------------------------------------------------------- | ------------------------------- | ----------- |
+| a fifo jobserver of 4 (`fifo:PATH`, 3 tokens)          | the server's own pipe, `3,5`    | 11          |
+| a pipe jobserver of 3 (`--jobserver-auth=R,W`, 2 tokens) | the server's own pipe, `3,4`    | 11          |
+
+The same null: sccache 0.19's server makes its own pool whatever it inherits, however it is
+started. Remedy 4 does not hold, and is not shipped.
+
+What could still bound it, each needing a ruling:
+
+- **Turn sccache off inside a slotted build** (the shim drops `RUSTC_WRAPPER`): the slot then
+  bounds rustc's threads exactly, as measured without sccache, and each build loses its cache.
+- **A patch to sccache** that takes an inherited jobserver over its own pool, and a pinned
+  version that has it: filed as #9578.
+- **Fewer slots while the compile cache is on**, accepting the overshoot within each.
+
+The fail-open path was also seen end to end here: the app this chat runs under does not know the
+`build_slot` line yet, so `purlis build-slot` said once "building without a build slot, 4 cores
+wide (the app did not take the request)" and built under a fifo of 4.
