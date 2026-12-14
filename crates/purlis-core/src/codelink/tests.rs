@@ -1133,6 +1133,197 @@ fn a_fresh_repository_is_checked_out_at_the_branch_with_its_uncommitted_work_and
     assert_eq!(git(&runner, &["rev-parse", "HEAD"]), fix);
 }
 
+/// **The desktop sends `fix` whole, with its uncommitted work, naming it to check out**, as a
+/// chat's start does into a runner that holds nothing.
+fn send_fix_checked_out(world: &World) -> Result<Vec<Ref>, Refused> {
+    let into = world.bundle_path("fix.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        Some((world.desktop.as_path(), &[][..])),
+        "fix",
+        &[],
+        &into,
+        &world.scratch(),
+    )?;
+    let bundle = (sent.bundled == Bundled::Wrote).then_some(into.as_path());
+    receive(
+        &world.runner_repo(),
+        bundle,
+        &sent.refs,
+        Some("refs/heads/fix"),
+    )
+}
+
+/// Whether HEAD names a commit in `repo`: a check-out finished there.
+fn born(repo: &Path) -> bool {
+    crate::testgit::run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok()
+}
+
+#[test]
+fn a_take_that_died_before_its_restore_is_checked_out_whole_by_the_next_receive() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("fix.txt"), "fixed better\n").unwrap();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    a_take_dies_before_its_restore_in_a_test(&runner);
+
+    send_fix_checked_out(&world).expect_err("the first take dies");
+    assert!(!born(&runner), "a take that died leaves HEAD unborn");
+    assert!(
+        !runner.join("new.txt").exists(),
+        "it died before its restore"
+    );
+
+    send_fix_checked_out(&world).expect("the next take");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    let read = |file: &str| std::fs::read_to_string(runner.join(file)).ok();
+    assert_eq!(read("fix.txt").as_deref(), Some("fixed better\n"));
+    assert_eq!(read("new.txt").as_deref(), Some("brand new\n"));
+}
+
+#[test]
+fn a_redo_removes_the_new_files_of_a_take_that_died_and_no_other_untracked_file() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    a_take_dies_in_a_test(&runner, DiesAt::AfterRestore);
+    send_fix_checked_out(&world).expect_err("the first take dies after its restore");
+    assert!(!born(&runner));
+    assert!(
+        runner.join("new.txt").is_file(),
+        "it died with its new file written"
+    );
+    // A file in the runner's tree that no snapshot wrote.
+    std::fs::write(runner.join("mine.txt"), "not purlis's\n").unwrap();
+
+    // The person drops the new file and changes another before the next start.
+    std::fs::remove_file(world.desktop.join("new.txt")).unwrap();
+    std::fs::write(world.desktop.join("fix.txt"), "fixed again\n").unwrap();
+    send_fix_checked_out(&world).expect("the next take");
+
+    assert!(
+        !runner.join("new.txt").exists(),
+        "the dead take's new file is gone with the snapshot that had it"
+    );
+    assert_eq!(
+        std::fs::read_to_string(runner.join("mine.txt"))
+            .ok()
+            .as_deref(),
+        Some("not purlis's\n"),
+        "an untracked file no snapshot wrote is never touched"
+    );
+    assert_eq!(
+        std::fs::read_to_string(runner.join("fix.txt"))
+            .ok()
+            .as_deref(),
+        Some("fixed again\n")
+    );
+    let status = crate::testgit::run(&runner, &["status", "--porcelain"]).out;
+    assert!(status.contains(" M fix.txt"), "{status}");
+    assert!(status.contains("?? mine.txt"), "{status}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stale_index_lock_or_head_lock_of_a_killed_git_is_cleared_while_head_is_unborn() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    a_take_dies_before_its_restore_in_a_test(&runner);
+    send_fix_checked_out(&world).expect_err("the first take dies");
+    // As a git killed outright leaves them.
+    std::fs::write(runner.join(".git/index.lock"), "").unwrap();
+    std::fs::write(runner.join(".git/HEAD.lock"), "").unwrap();
+
+    send_fix_checked_out(&world).expect("the next take clears them and checks out");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    assert!(runner.join("new.txt").is_file());
+    assert!(!runner.join(".git/index.lock").exists());
+    assert!(!runner.join(".git/HEAD.lock").exists());
+
+    // Once something is checked out, a lock there is never the take's to clear.
+    std::fs::write(runner.join(".git/index.lock"), "").unwrap();
+    send_fix_checked_out(&world).expect("a take into a repository checked out already");
+    assert!(runner.join(".git/index.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lock_file_is_cleared_only_once_no_other_take_holds_the_repository() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    a_take_dies_before_its_restore_in_a_test(&runner);
+    send_fix_checked_out(&world).expect_err("the first take dies");
+    std::fs::write(runner.join(".git/index.lock"), "").unwrap();
+
+    // Another take at work in the repository, as its lock on `.git` says.
+    let other = std::fs::File::open(runner.join(".git")).unwrap();
+    other.lock().unwrap();
+    let (done, waited) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = done.send(send_fix_checked_out(&world).map(|_| ()));
+        });
+        assert!(
+            matches!(
+                waited.recv_timeout(std::time::Duration::from_millis(500)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ),
+            "the take waits while another holds the repository"
+        );
+        assert!(
+            runner.join(".git/index.lock").exists(),
+            "and clears nothing meanwhile"
+        );
+        other.unlock().unwrap();
+        waited
+            .recv()
+            .unwrap()
+            .expect("the take goes on once the other lets go");
+    });
+    assert!(!runner.join(".git/index.lock").exists());
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+}
+
+#[test]
+fn after_a_take_the_index_knows_each_files_times_so_plumbing_sees_only_the_snapshots_changes() {
+    let world = World::new();
+    commit(&world.desktop, "keep.txt", "kept as it is\n");
+    std::fs::write(world.desktop.join("fix.txt"), "fixed better\n").unwrap();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    send_fix_checked_out(&world).expect("taken");
+
+    // Asked before anything refreshes the index, as a chat's own tooling may ask it.
+    let changed = git(&world.runner_repo(), &["diff-files", "--name-only"]);
+    assert_eq!(changed, "fix.txt", "only what the snapshot changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repository_whose_git_is_a_file_is_checked_out_with_nothing_to_clear() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    let elsewhere = world.top.join("runner/elsewhere.git");
+    git(
+        &world.top,
+        &[
+            "init",
+            "-q",
+            "-b",
+            UNBORN,
+            "--separate-git-dir",
+            elsewhere.to_str().unwrap(),
+            runner.to_str().unwrap(),
+        ],
+    );
+    assert!(runner.join(".git").is_file());
+
+    send_fix_checked_out(&world).expect("checked out");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    assert!(runner.join("new.txt").is_file());
+}
+
 #[test]
 fn a_checkout_naming_a_ref_the_transfer_does_not_carry_is_refused_and_nothing_moves() {
     let world = World::new();

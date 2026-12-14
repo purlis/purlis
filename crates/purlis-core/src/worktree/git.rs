@@ -1092,6 +1092,8 @@ fn programs_held(
         network: false,
         writes_index: false,
         system_trust: extra.system_trust,
+        #[cfg(unix)]
+        holding: None,
     };
     let listed = match config_listing(dir, &args[..at], &lister)? {
         Ok(listed) => listed,
@@ -1385,6 +1387,10 @@ struct Extra {
     writes_index: bool,
     /// Whether the variables [`is_trust`] names are kept out of [`CREDENTIAL_ENV`].
     system_trust: bool,
+    /// A file whose `flock` git holds a copy of for as long as it runs
+    /// ([`run_untimed_holding`]).
+    #[cfg(unix)]
+    holding: Option<std::fs::File>,
 }
 
 /// The work tree and git directory a call in `dir` is held to where `dir` is in a linked
@@ -1999,6 +2005,11 @@ fn spawn_with(dir: &Path, args: &[&str], extra: &Extra) -> Result<Child, GitUnav
     .stderr(Stdio::piped());
     // What a deadline or a stop ends is git and everything git started ([`group`]).
     lead(&mut cmd);
+    #[cfg(unix)]
+    if let Some(held) = &extra.holding {
+        use std::os::fd::AsFd as _;
+        return Ok(crate::forklock::spawn_holding(&mut cmd, held.as_fd())?);
+    }
     Ok(crate::forklock::spawn(&mut cmd)?)
 }
 
@@ -2232,6 +2243,34 @@ pub fn run_untimed(dir: &Path, args: &[&str]) -> Result<Run, GitUnavailable> {
     counted(dir, args, || {
         let child = spawn_with(dir, args, &extra)?;
         // `wait_with_output` reads both pipes as it waits, so it cannot deadlock on them.
+        let out = child.wait_with_output()?;
+        Ok(Run {
+            code: out.status.code(),
+            out: String::from_utf8_lossy(&out.stdout).into_owned(),
+            err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    })
+}
+
+/// [`run_untimed`], **git holding a copy of `lock`** for as long as it runs, so an `flock` taken
+/// on it lasts as long as git does, even past this process (#9350, `crate::codelink`'s
+/// check-out).
+#[cfg(unix)]
+pub(crate) fn run_untimed_holding(
+    dir: &Path,
+    args: &[&str],
+    lock: &std::fs::File,
+) -> Result<Run, GitUnavailable> {
+    let extra = Extra {
+        holding: Some(lock.try_clone()?),
+        ..Extra::default()
+    };
+    let extra = match held(dir, args, extra)? {
+        Ok(extra) => extra,
+        Err(answer) => return Ok(as_text(answer)),
+    };
+    counted(dir, args, || {
+        let child = spawn_with(dir, args, &extra)?;
         let out = child.wait_with_output()?;
         Ok(Run {
             code: out.status.code(),

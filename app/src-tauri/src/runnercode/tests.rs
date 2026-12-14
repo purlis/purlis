@@ -873,7 +873,22 @@ fn a_take_that_died_before_restore_restores_on_the_next() {
     let there = world.kept().join("workspaces/app/web");
     purlis_core::codelink::a_take_dies_before_its_restore_in_a_test(&there);
 
-    let _ = World::starts_in_app(&world.sessions);
+    World::starts_in_app(&world.sessions).expect_err("the take into web dies, and its start");
+    assert!(
+        !there.join("login.rs").exists(),
+        "the take died before its restore"
+    );
+    let mut head = Command::new("git");
+    head.arg("-C")
+        .arg(&there)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    assert!(
+        !purlis_core::forklock::output(&mut head)
+            .expect("git runs")
+            .status
+            .success(),
+        "a take that died leaves HEAD unborn"
+    );
     World::starts_in_app(&world.sessions).expect("the start after the take that died");
 
     assert_eq!(
