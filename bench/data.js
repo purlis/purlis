@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797255238049,
+  "lastUpdate": 1797257769572,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77574,6 +77574,48 @@ window.BENCHMARK_DATA = {
             "value": 102.65828400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.738, 102.579, 102.658, 102.723, 102.740 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cb2d9af1e4e12dadf573d64526b7f635d5e66803",
+          "message": "Try it on a Docker pool proves gh and git push through the desktop's sign-in (#8288, PR 3) (#9386)\n\n* Try it on a Docker pool proves gh and git push through a stand-in forge (#8288, #8734)\n\nThe parity test installs the desktop's forge routes with fake-forge behind\nthe app's listener and runs Try it on a real Docker pool: both lines pass,\ngh refused (10), push refused (20), and a clone with no commit (30), every\ncall carrying the person's sign-in and nothing pushed. The Try it chat makes\nthe same two calls first, so a chat on the pool is proved as the Probe is.\n\nA relayed link reads its runner's pairing in the config home it was opened\nwith (the app passes config_root() there already). The Forge sign-in step,\nAgent identity and the core's line now say a chat on a pool uses your\nsign-in, in place of the runner's token connection.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DV4903EQ409SS0687Y85MB\nPurlis-Persona: steward\n\n* SWITCHED OFF (#8288)\n\nThe link's pairing read from the process's config home again, and the\ncopy that names the runner's token connection: the new tests should fail.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DV4903EQ409SS0687Y85MB\nPurlis-Persona: steward\n\n* The stand-in forge's seams in a test module of the routes (#8288)\n\nThe parity test's stand-in seams move to forgeroute::stand_in, a\n#[cfg(test)] module the provisioning guard reads as a test's, so the cluster\npool's fresh-runner test can share them. The write site is the shared\nsetup's, and AgentIdentityTab's text is wrapped as Prettier wraps it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DV4903EQ409SS0687Y85MB\nPurlis-Persona: steward\n\n* A chat on a fresh runner reaches the desktop's stand-in forge with the person's sign-in (#8734)\n\nThe cluster e2e's stand-in claude makes gh api user and a dry-run push from\nthe workspace's clone before it waits, and behaviour::fresh_runner puts the\ndesktop's routes in front of the stand-in forge and waits for both, each\ncarrying the person's sign-in, with nothing pushed.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DV4903EQ409SS0687Y85MB\nPurlis-Persona: steward\n\n* The kind run starts on a change to fake-forge, which its fresh-runner test drives (#8734)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DV4903EQ409SS0687Y85MB\nPurlis-Persona: steward\n\n* Switched back on (#8288)\n\nThe link reads its runner's pairing in the config home it was opened with,\nand the copy says a chat on a pool uses your sign-in. The no-commit case\ngoes: a Probe's start sends the clone again, so a clone the runner cannot\nread is refused before it runs, and exit 30's line is poolsetuptab's tests'.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9DV4903EQ409SS0687Y85MB\nPurlis-Persona: steward\n\n* DIAGNOSTIC (#8288): Try it on a Docker pool says why its forge calls didn't arrive\n\nNot a fix. The three Try it tests on a Docker pool fail because the\nstand-in forge sees no call at all, and the desktop says why it refused\na forge stream only through tracing, which the test never printed. This\nrun, and only on failure:\n\n- installs a tracing subscriber in tried_on_a_pool, so a refused stream\n  prints its NotServed reason (or no line, if no stream reached the window);\n- has the stand-in chat keep the names, never the values, of its proxy,\n  GH_ and GIT_ variables, with gh's and git's stderr and exit codes, on the\n  runner, and prints them when the forge saw nothing.\n\nnextest shows a test's output only when it fails. The fix commit takes\nthis out, or keeps only what earns its place.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NHN3FQR7VJQ695M0PBEEZF\nPurlis-Persona: steward\n\n* A runner chat's gh keeps the settings its forge route wired (#8288)\n\nOn a runner, the Probe's start and a sandboxed chat's start added\nGH_CONFIG_DIR=$TMPDIR/forge/gh (#4354) after the wrap had already pointed it\nat the forge route's own folder, whose http_unix_socket carries gh to the\ndesktop. Two pairs of one name: the env is sorted and the later one stands,\nso which won depended on how the two paths sort. A Docker pool's route\nfolder is under the runner's home, which sorts before /tmp, so gh lost the\nroute, went to the egress proxy and was answered 403 before anything\nreached the desktop. That was the red parity run's \"gh failed on the pool's\nrunner\". forge_programs_settings_in now leaves a variable the wrap set.\n\nThe Try it test's stand-in chat pushes to the repository by its address,\nas the Probe does: the clone sent to the runner keeps no remotes. The\ndiagnostic of df4bf9480d comes out.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NHN3FQR7VJQ695M0PBEEZF\nPurlis-Persona: steward\n\n* A pool's chats use your sign-in only where its runner is paired, and GitLab access says so (#8288)\n\nTry it's Identity check said \"In a chat on a pool, gh and git push use\nyour sign-in\" whatever the pool, beside a forge line that could say the\nrunner uses its own token connection. It now says it only where this\ndesktop is paired with the pool's runner (runners::pool_runner_paired,\nread from the same rows the app finds the pool's runner by), and the\ncheck still passes without it.\n\nThe GitLab access tab still said a chat on a pool uses its runner's token\nconnection until pools can use your sign-in. It now says a chat on a pool\nuses your sign-in too, as Pool setup does: a pool chat's glab goes through\nthe same route.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NHN3FQR7VJQ695M0PBEEZF\nPurlis-Persona: steward\n\n* Story baselines for #9386\n\nDrawn by the pull request's own stories run 49235510167 and taken with\ntools/story-baselines-pull.mjs: AgentIdentityTab, GitLabAccessTab and the\npool setup's Identity step, whose copy this pull request changes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NHN3FQR7VJQ695M0PBEEZF\nPurlis-Persona: steward\n\n* Chromium story baselines for #9386\n\nA pull request's stories run WebKit alone unless its diff holds a story or\nits pictures (tools/ci-scope.mjs, stories-browsers, #7335), so the run on\nac2720815e drew only WebKit's, and the baselines commit 035e9875b4 brought\nin the Chromium run. These are that run's (49264013254) Chromium pictures of\nAgentIdentityTab, GitLabAccessTab and the pool setup's Identity step, taken\nwith tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9NHN3FQR7VJQ695M0PBEEZF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T13:28:01Z",
+          "tree_id": "f360a4cdc20e8d3135278ea9d984b5d95b802496",
+          "url": "https://github.com/purlis/purlis/commit/cb2d9af1e4e12dadf573d64526b7f635d5e66803"
+        },
+        "date": 1797257748342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7244595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.722, 0.724, 0.724, 0.738, 0.741 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.561091500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.258, 16.534, 16.561, 16.737, 17.206 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.68257,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.304, 101.419, 101.683, 101.995, 102.010 ms"
           }
         ]
       }
