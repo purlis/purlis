@@ -117,14 +117,34 @@ pub enum Base {
     Objects,
 }
 
-fn missing_base_said(reason: Base, oids: &[String]) -> String {
-    let named = oids.join(", ");
-    match reason {
-        Base::Prerequisite => format!(
+/// How many commits a missing base's sentence names: [`Refused::MissingBase`]'s `oids` carry
+/// every one.
+const BASES_NAMED: usize = 2;
+
+pub(crate) fn missing_base_said(reason: Base, oids: &[String]) -> String {
+    let named = match oids {
+        [one] => one.clone(),
+        _ => {
+            let first = oids[..oids.len().min(BASES_NAMED)].join(", ");
+            let more = oids.len().saturating_sub(BASES_NAMED);
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            format!("{} commits ({first}{more})", oids.len())
+        }
+    };
+    match (reason, oids.len()) {
+        (Base::Prerequisite, _) => format!(
             "the runner does not hold {named}, which the bundle needs, so nothing was taken"
         ),
-        Base::Objects => format!(
+        (Base::Objects, 1) => format!(
             "the runner holds {named} without all of its files, which the bundle needs, so \
+             nothing was taken"
+        ),
+        (Base::Objects, _) => format!(
+            "the runner holds {named} without all of their files, which the bundle needs, so \
              nothing was taken"
         ),
     }
@@ -953,6 +973,11 @@ fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
 /// [`Refused::MissingBase`] where not, naming the commits.
 pub(crate) fn base_held(repo: &Path, path: &Path) -> Result<(), Refused> {
     let needs = prerequisites_of(path)?;
+    // One git process where the base is whole, which is every send that lands; each commit is
+    // asked apart only where it is not, to name the ones that are short.
+    if needs.is_empty() || whole(repo, &needs)? {
+        return Ok(());
+    }
     let lacks: Vec<String> = needs
         .iter()
         .filter(|oid| !holds_commit(repo, oid))
@@ -964,20 +989,37 @@ pub(crate) fn base_held(repo: &Path, path: &Path) -> Result<(), Refused> {
             oids: lacks,
         });
     }
-    if needs.is_empty() {
-        return Ok(());
-    }
-    // Every object each prerequisite's tree names, and none of its history: what a bundle's
-    // deltas may stand on.
-    let mut args = vec!["rev-list", "--objects", "--no-walk", "--quiet"];
-    args.extend(needs.iter().map(String::as_str));
-    if run(repo, &args)?.ok() {
+    objects_refused(objects_short(repo, &needs))
+}
+
+/// The refusal of a base whose commits are all held, `short` naming those whose own objects are
+/// not.
+fn objects_refused(short: Vec<String>) -> Result<(), Refused> {
+    // The walk over all of them failed and each commit's own passed: none is short, so nothing
+    // is refused as one that holds "0 commits" (review of #9532).
+    if short.is_empty() {
         return Ok(());
     }
     Err(Refused::MissingBase {
         reason: Base::Objects,
-        oids: needs,
+        oids: short,
     })
+}
+
+/// Whether `repo` holds each of `oids` and every object its tree names, and none of its
+/// history: what a bundle's deltas may stand on. git's exit status alone.
+fn whole(repo: &Path, oids: &[String]) -> Result<bool, Refused> {
+    let mut args = vec!["rev-list", "--objects", "--no-walk", "--quiet"];
+    args.extend(oids.iter().map(String::as_str));
+    Ok(run(repo, &args)?.ok())
+}
+
+/// Of `oids`, the commits `repo` holds without every object of their trees.
+fn objects_short(repo: &Path, oids: &[String]) -> Vec<String> {
+    oids.iter()
+        .filter(|oid| !whole(repo, std::slice::from_ref(*oid)).unwrap_or(false))
+        .cloned()
+        .collect()
 }
 
 /// The refs a bundle at `path` carries, as `repo`'s git reads them.
@@ -1060,7 +1102,7 @@ pub fn receive(
                     )));
                 }
             }
-            base_held(repo, path)?;
+            let path_held = path;
             let path = path
                 .to_str()
                 .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
@@ -1069,6 +1111,8 @@ pub fn receive(
                 .filter(|head| !checked_out.contains(&head.name))
                 .collect();
             if !taken.is_empty() {
+                // Its base is stood on only where something is fetched (review of #9526).
+                base_held(repo, path_held)?;
                 let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
                 args.extend(
                     [
@@ -1129,66 +1173,183 @@ pub fn check_out_fresh(
             "`{branch}` is not a branch to check out"
         )));
     }
-    let checked_out = run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let alone = one_check_out_at_a_time(repo)?;
+    let git = |args: &[&str]| run_alone(repo, &alone, args);
+    let checked_out = git(&["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if checked_out.ok() {
         return Ok(());
     }
+    clear_what_a_killed_git_left(repo)?;
     let attr = no_attributes(repo)?;
     let quiet = ["-c", "core.attributesFile=/dev/null", attr.as_str()];
     let commit = format!("{branch}^{{commit}}");
     let mut args: Vec<&str> = quiet.to_vec();
     args.extend(["read-tree", "--reset", "-u", commit.as_str()]);
-    let ran = run(repo, &args)?;
+    let ran = git(&args)?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
     }
     #[cfg(any(test, feature = "test-support"))]
-    dies_here_in_a_test(repo)?;
+    dies_here_in_a_test(repo, DiesAt::BeforeRestore)?;
     if let Some(uncommitted) = uncommitted {
-        let source = format!("--source={uncommitted}");
+        // The index first names every file of the branch and of the snapshot, in one write, so
+        // each file the restore writes is one the index tracks: a take that dies from here until
+        // the index goes back to the branch leaves none that the next take's `read-tree --reset
+        // -u` would not remove (#9350).
         let mut args: Vec<&str> = quiet.to_vec();
-        args.extend(["restore", source.as_str(), "--worktree", "--", ":/"]);
-        let ran = run(repo, &args)?;
+        args.extend(["read-tree", commit.as_str(), uncommitted]);
+        let ran = git(&args)?;
         if !ran.ok() {
             return Err(git_failed("put the uncommitted work back", &ran));
         }
+        let source = format!("--source={uncommitted}");
+        let mut args: Vec<&str> = quiet.to_vec();
+        args.extend(["restore", source.as_str(), "--worktree", "--", ":/"]);
+        let ran = git(&args)?;
+        if !ran.ok() {
+            return Err(git_failed("put the uncommitted work back", &ran));
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        dies_here_in_a_test(repo, DiesAt::AfterRestore)?;
+        // The index back to the branch alone, so the snapshot's work is uncommitted again and
+        // its new files untracked.
+        let mut args: Vec<&str> = quiet.to_vec();
+        args.extend(["read-tree", commit.as_str()]);
+        let ran = git(&args)?;
+        if !ran.ok() {
+            return Err(git_failed("put the uncommitted work back", &ran));
+        }
+        // An index read from a tree knows no file's times: git learns them here, so plumbing a
+        // chat runs sees only the snapshot's changes, as `moving.rs`'s move does.
+        let _ = git(&["update-index", "-q", "--refresh"]);
     }
     // HEAD is born last (#9350): a take that dies before this leaves it unborn, so the next take
-    // checks the tree out again and puts the uncommitted work back.
-    let ran = run(repo, &["symbolic-ref", "HEAD", branch])?;
+    // checks the tree out again and puts the uncommitted work back. One window is left: a take
+    // that dies after the index went back to the branch and before this leaves the snapshot's
+    // new files untracked, and a redo whose snapshot dropped one keeps it (#9533).
+    let ran = git(&["symbolic-ref", "HEAD", branch])?;
     if !ran.ok() {
         return Err(git_failed("check the code out", &ran));
     }
     Ok(())
 }
 
-/// The repositories whose next take dies between writing its tree and putting the uncommitted
-/// work back ([`a_take_dies_before_its_restore_in_a_test`]).
+/// **No two check-outs into `repo` at once, in this process or another** (#9350): an `flock` on
+/// its `.git`, which the kernel lets go of only once no process holds a descriptor of it. Every
+/// git a check-out runs is handed one ([`run_alone`]), so the lock lasts for as long as this
+/// process or any of those gits lives: a git that outlives a killed `purlis serve` keeps the
+/// next take out until it ends. No file is made for it.
+#[cfg(unix)]
+fn one_check_out_at_a_time(repo: &Path) -> Result<crate::filelock::Held, Refused> {
+    let git = std::fs::File::open(repo.join(".git"))
+        .map_err(|why| Refused::Git(format!("the repository could not be opened: {why}")))?;
+    git.lock()
+        .map_err(|why| Refused::Git(format!("the repository could not be locked: {why}")))?;
+    Ok(crate::filelock::Held::locked(git))
+}
+
+/// Off unix no lock is taken: a runner's takes run on unix alone (`Moves::on_this_runner` is
+/// unix's), and without the lock [`clear_what_a_killed_git_left`] clears nothing.
+#[cfg(not(unix))]
+fn one_check_out_at_a_time(_repo: &Path) -> Result<(), Refused> {
+    Ok(())
+}
+
+/// [`run`], git holding a copy of the check-out's lock while it runs ([`one_check_out_at_a_time`]).
+#[cfg(unix)]
+fn run_alone(
+    repo: &Path,
+    alone: &crate::filelock::Held,
+    args: &[&str],
+) -> Result<git::Run, Refused> {
+    git::run_untimed_holding(repo, args, alone).map_err(git_missing)
+}
+
+/// [`run`]: off unix there is no lock to hold.
+#[cfg(not(unix))]
+fn run_alone(repo: &Path, _alone: &(), args: &[&str]) -> Result<git::Run, Refused> {
+    run(repo, args)
+}
+
+/// **The lock files a git killed outright leaves in `repo`** (#9350): `index.lock` and
+/// `HEAD.lock`, which would refuse every later check-out. Called only with
+/// [`one_check_out_at_a_time`] held and HEAD unborn. Every git a check-out runs holds that lock,
+/// so no git of another take is at work, and a lock file a take's git left is a dead one's. A
+/// chat's own git holds no such lock: HEAD unborn mostly means no check-out finished, so no chat
+/// started there, but a chat's `git checkout --orphan` makes it unborn too, and then a lock file
+/// of that chat's git would be cleared (#9533). A `.git` that is a file, not a folder, holds no
+/// lock files to clear.
+#[cfg(unix)]
+fn clear_what_a_killed_git_left(repo: &Path) -> Result<(), Refused> {
+    for name in ["index.lock", "HEAD.lock"] {
+        match std::fs::remove_file(repo.join(".git").join(name)) {
+            Ok(()) => tracing::info!("purlis: a check-out cleared {name}, left by a git killed"),
+            Err(why)
+                if matches!(
+                    why.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
+            Err(why) => {
+                return Err(Refused::Git(format!(
+                    "{name} left by an earlier take could not be cleared: {why}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Off unix nothing is cleared, since no lock says no other take is at work: a lock file left
+/// there refuses the check-out with git's own words, until it is removed.
+#[cfg(not(unix))]
+fn clear_what_a_killed_git_left(_repo: &Path) -> Result<(), Refused> {
+    Ok(())
+}
+
+/// **Where a test's take dies** ([`a_take_dies_in_a_test`]).
 #[cfg(any(test, feature = "test-support"))]
-static DIES_BEFORE_RESTORE: std::sync::Mutex<Vec<std::path::PathBuf>> =
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiesAt {
+    /// Once the branch's tree is written, before the uncommitted work is put back.
+    BeforeRestore,
+    /// Once the uncommitted work is put back, before HEAD names the branch.
+    AfterRestore,
+}
+
+/// The repositories whose next take dies, and where ([`a_take_dies_in_a_test`]).
+#[cfg(any(test, feature = "test-support"))]
+static DIES: std::sync::Mutex<Vec<(std::path::PathBuf, DiesAt)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// **For tests only**: the next take into `repo` dies once its tree is written and before the
-/// uncommitted work is put back (#9350), leaving `repo` as a runner killed there leaves it. By
-/// path, so a test's take on a thread of the host's own is reached and no other test's is.
+/// **For tests only**: the next take into `repo` dies `at` that point of its check-out (#9350),
+/// leaving `repo` as a runner killed there leaves it. By path, so a test's take on a thread of
+/// the host's own is reached and no other test's is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn a_take_dies_in_a_test(repo: &Path, at: DiesAt) {
+    DIES.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((repo.to_path_buf(), at));
+}
+
+/// [`a_take_dies_in_a_test`] once the tree is written, before the uncommitted work is put back.
 #[cfg(any(test, feature = "test-support"))]
 pub fn a_take_dies_before_its_restore_in_a_test(repo: &Path) {
-    DIES_BEFORE_RESTORE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(repo.to_path_buf());
+    a_take_dies_in_a_test(repo, DiesAt::BeforeRestore);
 }
 
 #[cfg(any(test, feature = "test-support"))]
-fn dies_here_in_a_test(repo: &Path) -> Result<(), Refused> {
-    let mut dying = DIES_BEFORE_RESTORE
+fn dies_here_in_a_test(repo: &Path, here: DiesAt) -> Result<(), Refused> {
+    let mut dying = DIES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let here = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
-    match dying.iter().position(|one| *one == here || one == repo) {
-        Some(at) => {
-            dying.remove(at);
-            Err(Refused::Git("the take died before its restore".into()))
+    let real = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    match dying
+        .iter()
+        .position(|(one, at)| *at == here && (*one == real || one == repo))
+    {
+        Some(found) => {
+            dying.remove(found);
+            Err(Refused::Git(format!("the take died at {here:?}")))
         }
         None => Ok(()),
     }
