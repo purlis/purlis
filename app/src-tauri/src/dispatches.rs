@@ -594,31 +594,36 @@ pub(crate) fn session_recorded(held: &Held, session: u32, path: &str) {
     }
 }
 
-/// **The dispatch whose worktree is to be looked at once chat `session` is closed** (#1453):
-/// the newest dispatch that chat worked on, where the app cut it a worktree that is still
-/// kept. Asked before the chat is closed, while the app still knows it; `None` where a chat
-/// started again in its place carries on, or another open chat stands in that folder.
-pub(crate) fn worktree_to_look_at(held: &Held, session: u32) -> Option<String> {
+/// **The chat whose dispatch's worktree is to be looked at once chat `session` is closed**
+/// (#1453): how its records name it, where it was handed its work. Asked before the chat is
+/// closed, while the app still knows it; the look itself is [`worktree_to_tidy`], made once the
+/// close's lock is let go (#8558).
+pub(crate) fn worktree_owner(held: &Held, session: u32) -> Option<ChatRef> {
+    held.chats().handed_from(session)?;
+    chat_ref(held, session)
+}
+
+/// **The dispatch whose worktree is to be looked at now that chat `me` has closed** (#1453):
+/// the newest dispatch that chat worked on, where the app cut it a worktree that is still kept.
+/// `None` where a chat started again in its place carries on, or another open chat stands in
+/// that folder.
+pub(crate) fn worktree_to_tidy(held: &Held, me: &ChatRef) -> Option<String> {
     use purlis_core::dispatchplace::{self, Standing, Tree};
 
-    held.chats().handed_from(session)?;
-    let me = chat_ref(held, session)?;
-    let record = dispatchrecord::latest_for(held.root(), &me)?;
+    let record = dispatchrecord::latest_for(held.root(), me)?;
     if dispatchplace::standing(held.root(), &record) != Some(Standing::Kept) {
         return None;
     }
     let tree = Tree::of(&record)?;
     let in_use = held.chats().open_now().iter().any(|open| {
-        open.session != session
-            && (open
-                .cwd
-                .as_deref()
-                .is_some_and(|cwd| tree.holds(held.root(), cwd))
-                || (me.id.is_some()
-                    && held
-                        .chats()
-                        .chat_at(open.session)
-                        .is_some_and(|other| other.id == me.id)))
+        open.cwd
+            .as_deref()
+            .is_some_and(|cwd| tree.holds(held.root(), cwd))
+            || (me.id.is_some()
+                && held
+                    .chats()
+                    .chat_at(open.session)
+                    .is_some_and(|other| other.id == me.id))
     });
     (!in_use).then_some(record.id)
 }
