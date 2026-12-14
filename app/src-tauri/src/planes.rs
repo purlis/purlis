@@ -1306,10 +1306,15 @@ impl Held {
     }
 
     /// Tells the window the queued requests the forge does not say of (#9491).
-    pub fn tell_queue_unread(&self, unread: Vec<crate::mergeholds::QueuedUnread>) {
+    pub fn tell_queue_unread(
+        &self,
+        unread: Vec<crate::mergeholds::QueuedUnread>,
+        refused: Option<crate::mergeholds::QueuedUnread>,
+    ) {
         (self.queue_unread)(crate::mergeholds::QueuedMergesUnread {
             plane: self.id.clone(),
             unread,
+            refused,
         });
     }
 

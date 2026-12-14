@@ -1125,6 +1125,24 @@ pub fn landed(
         .ok()
 }
 
+/// **[`landed`], waited for at most `within`** (#9592): what a retarget's refusal asks the forge
+/// on the forge route's own thread, so a forge that is slow to answer holds the route no longer
+/// than that. A read that comes later is `None`, never landed: it finishes on its own thread, and
+/// its answer is dropped.
+pub fn landed_within(
+    backend: std::sync::Arc<dyn crate::forge::backend::ForgeBackend>,
+    path: &str,
+    key: &MergeKey,
+    within: std::time::Duration,
+) -> Option<Landing> {
+    let path = path.to_owned();
+    let key = key.clone();
+    alongside(&backend, move |forge| landed(forge, &path, &key))
+        .recv_timeout(within)
+        .ok()
+        .flatten()
+}
+
 /// Runs `read` against `backend` on a thread of its own and hands back where its answer comes.
 /// The thread is never joined: a read that comes too late finishes, and its answer is dropped.
 /// A thread that cannot be started sends nothing, so it reads as late.

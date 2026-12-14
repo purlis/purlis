@@ -437,6 +437,39 @@ fn a_cold_head_read_slower_than_the_hooks_wait_is_read_off_the_hook() {
     assert_eq!(read.at.sha, HEAD);
 }
 
+/// #9592, 2: a retarget's read of whether a request is queued answers within its wait, as not
+/// said, where the forge is slower. Red where the route's thread waited for the forge's own
+/// timeout.
+#[test]
+fn a_landing_read_past_its_wait_is_not_said_and_does_not_wait_on() {
+    let backend = github_over(std::sync::Arc::new(Slow {
+        recorded: recorded(request_12(main_locked())),
+        slow: "",
+        late: std::time::Duration::from_secs(3),
+    }));
+    let key = MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(HEAD).unwrap(),
+        base: Base::try_from("main").unwrap(),
+    };
+    let started = std::time::Instant::now();
+
+    let landing = landed_within(
+        std::sync::Arc::from(backend),
+        "o/r",
+        &key,
+        std::time::Duration::from_millis(100),
+    );
+
+    assert_eq!(landing, None);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "waited for the forge: {:?}",
+        started.elapsed()
+    );
+}
+
 /// #9317: a head read past its wait says which read it was and how long it was waited for, so a
 /// refused merge names what to look at.
 #[test]

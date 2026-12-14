@@ -53,6 +53,12 @@ struct Fake {
     unread: Mutex<Vec<Vec<super::QueuedUnread>>>,
     /// Every outcome a chat was told (#9463).
     told: Mutex<Vec<(u32, Outcome)>>,
+    /// Which request each telling of the window named as refused, in turn (#9592).
+    refused_told: Mutex<Vec<Option<super::QueuedUnread>>>,
+    /// How long each bounded read of where the request landed was given, in turn (#9592).
+    landed_within: Mutex<Vec<std::time::Duration>>,
+    /// What a retarget of request 12 was answered as each time a stop was recorded (#9592).
+    waits_at_record: Mutex<Vec<Option<MergeWaits>>>,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -124,6 +130,9 @@ impl Fake {
             updates: Mutex::new(Vec::new()),
             unread: Mutex::new(Vec::new()),
             told: Mutex::new(Vec::new()),
+            refused_told: Mutex::new(Vec::new()),
+            landed_within: Mutex::new(Vec::new()),
+            waits_at_record: Mutex::new(Vec::new()),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -199,6 +208,8 @@ impl Project for Fake {
         })
     }
     fn record(&self, chat: u32, stop: Stop) {
+        let waits = self.holds.waits_on("github.com", 443, "o/r", 12);
+        self.waits_at_record.lock().unwrap().push(waits);
         self.recorded.lock().unwrap().push((chat, stop));
     }
     fn keep_update(&self, chat: u32, key: String, says: String) {
@@ -210,9 +221,10 @@ impl Project for Fake {
     fn moved(&self) {
         *self.redrawn.lock().unwrap() += 1;
     }
-    fn queue_unread_moved(&self) {
+    fn queue_unread_moved(&self, refused: Option<super::QueuedUnread>) {
         let unread = super::unread_shown(&self.holds);
         self.unread.lock().unwrap().push(unread);
+        self.refused_told.lock().unwrap().push(refused);
     }
     fn changes(&self, on: &OnForge, base: &str, head: &str) -> Result<Changes, String> {
         assert_eq!(
@@ -234,11 +246,22 @@ impl Project for Fake {
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
         assert_eq!(on.path, "o/r");
         assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
-        if let Some((started, answer)) = self.landed_waits.lock().unwrap().take() {
+        // Taken out first, so a read meanwhile on another thread does not wait on the lock.
+        let waits = self.landed_waits.lock().unwrap().take();
+        if let Some((started, answer)) = waits {
             started.send(()).unwrap();
             answer.recv().unwrap();
         }
         *self.landing.lock().unwrap()
+    }
+    fn landed_within(
+        &self,
+        on: &OnForge,
+        key: &MergeKey,
+        within: std::time::Duration,
+    ) -> Option<Landing> {
+        self.landed_within.lock().unwrap().push(within);
+        self.landed(on, key)
     }
 }
 
@@ -2210,8 +2233,9 @@ fn a_request_queued_again_while_the_watch_read_it_open_stays_queued() {
 }
 
 /// #9548, 5: the watch keeps a request the forge has queued before it answers where it landed,
-/// and so before the core takes its ask away: at no moment between is a retarget carried. Red
-/// where it was kept only once the watch had settled the ask.
+/// and so before the core takes its ask away: at no moment between is a retarget carried. Driven
+/// through the watch's own round (#9592, 3): as the ask's going is recorded, a retarget is
+/// already refused. Red where it was kept only once the watch had settled the ask.
 #[test]
 fn the_watch_keeps_a_request_as_queued_before_its_ask_goes() {
     purlis_core::unsteered!();
@@ -2220,15 +2244,79 @@ fn the_watch_keeps_a_request_as_queued_before_its_ask_goes() {
         answer(&project, &project.ask(12)),
         Answer::MergeHeld { .. }
     ));
-    let key = project.holds.every()[0].key.clone();
     *project.landing.lock().unwrap() = Some(Landing::Queued);
 
-    assert_eq!(super::landed_kept(&project, 4, &key), Some(Landing::Queued));
+    super::watched_once(&project);
 
-    assert_eq!(project.holds.every().len(), 1, "the ask has not gone yet");
-    assert_eq!(waits(&project), Some(MergeWaits::Asked));
-    project.holds.holds.forget(4);
-    assert_eq!(waits(&project), Some(MergeWaits::Queued), "kept already");
+    assert!(project.holds.every().is_empty(), "the ask went");
+    assert!(matches!(
+        project.recorded.lock().unwrap().last(),
+        Some((4, Stop::AskAnswered(_)))
+    ));
+    assert_eq!(
+        project.waits_at_record.lock().unwrap().last(),
+        Some(&Some(MergeWaits::Queued)),
+        "kept already as its going was recorded"
+    );
+    assert_eq!(waits(&project), Some(MergeWaits::Queued));
+}
+
+/// #9592, 1: a chat retargets a request whose ask went while the watch is asking the forge where
+/// it stands. The route still asks the forge itself, and refuses the retarget of one the forge
+/// has queued. Red where the watch held the gone asks to itself while it asked.
+#[test]
+fn a_retarget_while_the_watch_reads_a_gone_ask_is_asked_of_the_forge_at_once() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    let (started, watch_started) = channel();
+    let (answer_watch, answer_rx) = channel();
+    *project.landed_waits.lock().unwrap() = Some((started, answer_rx));
+
+    let retargeted = std::thread::scope(|scope| {
+        let project = &project;
+        let route = scope.spawn(move || {
+            watch_started.recv().expect("the watch is reading");
+            let waits = super::waits_in(project, "github.com", 443, "o/r", 12);
+            answer_watch.send(()).unwrap();
+            waits
+        });
+        super::watched_once(project);
+        route.join().expect("the route answered")
+    });
+
+    assert_eq!(retargeted, Some(MergeWaits::Queued));
+    assert_eq!(waits(&project), Some(MergeWaits::Queued));
+}
+
+/// #9592, 2: a retarget's read of whether a gone ask's request is queued is held to a short wait,
+/// for it runs on the forge route's own thread. Red where it waited for the forge's own timeout.
+#[test]
+fn a_retargets_read_of_a_gone_ask_is_held_to_a_short_wait() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+
+    assert_eq!(
+        super::waits_in(&project, "github.com", 443, "o/r", 12),
+        Some(MergeWaits::Queued)
+    );
+
+    assert_eq!(
+        *project.landed_within.lock().unwrap(),
+        [super::A_GONE_ASK_IS_READ_WITHIN]
+    );
+    assert!(super::A_GONE_ASK_IS_READ_WITHIN <= std::time::Duration::from_secs(5));
 }
 
 /// #9548, 4: the person queues the request on the forge after its ask went (Don't merge), and a
@@ -2288,7 +2376,15 @@ fn a_refusal_for_a_request_the_forge_does_not_say_of_names_it_to_the_window_agai
         Some(MergeWaits::QueueUnread)
     );
 
-    assert_eq!(*project.unread.lock().unwrap(), [named.clone(), named]);
+    assert_eq!(
+        *project.unread.lock().unwrap(),
+        [named.clone(), named.clone()]
+    );
+    assert_eq!(
+        *project.refused_told.lock().unwrap(),
+        [None, Some(named[0].clone())],
+        "the refused request is named, so only its Notice comes back (#9592, 4)"
+    );
 }
 
 /// What is logged while `f` runs.

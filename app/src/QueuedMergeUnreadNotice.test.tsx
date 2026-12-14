@@ -16,19 +16,20 @@ import { QUEUED_MERGES_UNREAD, QueuedMergeUnreadNotice } from "./QueuedMergeUnre
 
 const PLANE = "/planes/one";
 const ONE: QueuedUnread = { host: "github.com", repo: "o/r", number: 12 };
+const TWO: QueuedUnread = { host: "github.com", repo: "o/r", number: 13 };
 
 afterEach(() => {
   cleanup();
   clearMocks();
 });
 
-const told = (unread: QueuedUnread[], plane = PLANE) =>
+const told = (unread: QueuedUnread[], plane = PLANE, refused: QueuedUnread | null = null) =>
   act(async () => {
-    await emit(QUEUED_MERGES_UNREAD, { plane, unread } satisfies QueuedMergesUnread);
+    await emit(QUEUED_MERGES_UNREAD, { plane, unread, refused } satisfies QueuedMergesUnread);
   });
 
-const notice = () =>
-  document.querySelector(`[data-cause="queued-merge-unread:${PLANE}:github.com/o/r#12"]`);
+const notice = (number = 12) =>
+  document.querySelector(`[data-cause="queued-merge-unread:${PLANE}:github.com/o/r#${number}"]`);
 
 describe("a queued request the forge no longer says of", () => {
   it("is named from what the core holds", async () => {
@@ -76,7 +77,26 @@ describe("a queued request the forge no longer says of", () => {
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(notice()).toBeNull());
 
-    await told([ONE]);
+    await told([ONE], PLANE, ONE);
     await waitFor(() => expect(notice()).not.toBeNull());
+  });
+
+  // #9592, 4: only the refused request's Notice comes back; one the person put away of another
+  // request stays away, and so does every one where the list is said again for no refusal.
+  it("put away comes back only for the request a chat was refused for", async () => {
+    mockIPC((cmd) => (cmd === "queued_merges_unread" ? [] : null), { shouldMockEvents: true });
+    render(<QueuedMergeUnreadNotice plane={PLANE} />);
+    await told([ONE, TWO]);
+    await waitFor(() => expect(notice(13)).not.toBeNull());
+    for (const button of screen.getAllByRole("button", { name: "Dismiss" }))
+      await userEvent.click(button);
+    await waitFor(() => expect(notice(12) ?? notice(13)).toBeNull());
+
+    await told([ONE, TWO]);
+    expect(notice(12) ?? notice(13)).toBeNull();
+
+    await told([ONE, TWO], PLANE, TWO);
+    await waitFor(() => expect(notice(13)).not.toBeNull());
+    expect(notice(12)).toBeNull();
   });
 });

@@ -445,14 +445,21 @@ pub(crate) fn waits_in(
             .map(|one| one.at.clone())
             .collect();
         for one in gone {
-            if project.landed(&one.on, &one.key) == Some(Landing::Queued) {
+            if project.landed_within(&one.on, &one.key, A_GONE_ASK_IS_READ_WITHIN)
+                == Some(Landing::Queued)
+            {
                 holds.queue(&one.key, &one.on);
             }
         }
         waits = holds.waits_on(host, port, repo, number);
     }
     if waits == Some(MergeWaits::QueueUnread) {
-        project.queue_unread_moved();
+        let refused = holds
+            .unread()
+            .into_iter()
+            .find(|one| names(&one.key, repo, number) && is_at(&one.on, host, port))
+            .map(shown_of);
+        project.queue_unread_moved(refused);
     }
     waits
 }
@@ -490,8 +497,9 @@ pub(crate) trait Project {
     fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome);
     /// The asks may have moved.
     fn moved(&self);
-    /// The queued requests the forge does not say of are others now (#9491): the window is told.
-    fn queue_unread_moved(&self);
+    /// The queued requests the forge does not say of are others now (#9491), or a chat was
+    /// `refused` a retarget of one of them (#9592): the window is told, and of which.
+    fn queue_unread_moved(&self, refused: Option<QueuedUnread>);
     /// The changes of a request into `base` at `head` of the repo `on` names, as the forge gives
     /// them with the app's own login (Q277): what View changes shows.
     fn changes(&self, on: &OnForge, base: &str, head: &str) -> Result<Changes, String>;
@@ -502,6 +510,13 @@ pub(crate) trait Project {
     /// head, read with the app's own login ([`mergehold::landed`], #9038): nothing where it
     /// did not say.
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing>;
+    /// [`Project::landed`], waited for at most `within` ([`mergehold::landed_within`], #9592).
+    fn landed_within(
+        &self,
+        on: &OnForge,
+        key: &MergeKey,
+        within: std::time::Duration,
+    ) -> Option<Landing>;
 }
 
 impl Project for Held {
@@ -573,8 +588,8 @@ impl Project for Held {
         self.chats().asks_may_have_moved();
     }
 
-    fn queue_unread_moved(&self) {
-        self.tell_queue_unread(unread_shown(self.merge_holds()));
+    fn queue_unread_moved(&self, refused: Option<QueuedUnread>) {
+        self.tell_queue_unread(unread_shown(self.merge_holds()), refused);
     }
 
     fn changes(&self, on: &OnForge, base: &str, head: &str) -> Result<Changes, String> {
@@ -600,6 +615,24 @@ impl Project for Held {
             return said;
         }
         mergehold::landed(on.backend().as_ref(), &on.path, key)
+    }
+
+    fn landed_within(
+        &self,
+        on: &OnForge,
+        key: &MergeKey,
+        within: std::time::Duration,
+    ) -> Option<Landing> {
+        #[cfg(test)]
+        if let Some(said) = *self
+            .merge_holds()
+            .landed_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            return said;
+        }
+        mergehold::landed_within(on.backend().into(), &on.path, key, within)
     }
 }
 
@@ -706,6 +739,10 @@ pub fn opened(held: &Weak<Held>) {
     }
 }
 
+/// **The most a retarget waits on the forge for a gone ask's request** (#9592): it is read on the
+/// forge route's own thread. One the forge does not answer within it is left to the watch.
+const A_GONE_ASK_IS_READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// How often the watch reads every waiting merge ask's request from the forge (R-125).
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -774,19 +811,29 @@ fn watched_once(project: &dyn Project) -> bool {
             said => holds.looked_for(&one, said.is_some()),
         }
     }
-    // An ask that went before the watch saw where its request stood (#9491).
-    let gone = std::mem::take(&mut *holds.gone.lock().unwrap_or_else(PoisonError::into_inner));
+    // An ask that went before the watch saw where its request stood (#9491). Each stays listed
+    // while the forge is asked of it, so a retarget meanwhile asks the forge itself (#9592), and
+    // is let go, or counted unread, only once its answer is in.
+    let gone = holds
+        .gone
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     for one in gone {
-        match project.landed(&one.at.on, &one.at.key) {
-            Some(Landing::Queued) => holds.queue(&one.at.key, &one.at.on),
-            None if one.unread < UNREAD_ROUNDS => holds
-                .gone
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(InQueue {
-                    unread: one.unread + 1,
-                    ..one
-                }),
+        let landing = project.landed(&one.at.on, &one.at.key);
+        // Kept as queued before it is let go, so at no moment is it in neither list.
+        if landing == Some(Landing::Queued) {
+            holds.queue(&one.at.key, &one.at.on);
+        }
+        let mut listed = holds.gone.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = listed.iter().position(|it| *it == one) {
+            listed.remove(at);
+        }
+        match landing {
+            None if one.unread < UNREAD_ROUNDS => listed.push(InQueue {
+                unread: one.unread + 1,
+                ..one
+            }),
             None => tracing::warn!(
                 "purlis: the forge did not say for {UNREAD_ROUNDS} rounds whether #{} of {} was \
                  queued after its ask went, so purlis no longer looks",
@@ -797,7 +844,7 @@ fn watched_once(project: &dyn Project) -> bool {
         }
     }
     if holds.unread_moved() {
-        project.queue_unread_moved();
+        project.queue_unread_moved(None);
     }
     if holds.every().is_empty() {
         return holds.watched();
@@ -1697,6 +1744,9 @@ pub struct QueuedUnread {
 pub struct QueuedMergesUnread {
     pub plane: PlaneId,
     pub unread: Vec<QueuedUnread>,
+    /// **The one of them a chat was just refused a retarget of** (#9592): its Notice comes back,
+    /// though the person put it away, and only its.
+    pub refused: Option<QueuedUnread>,
 }
 
 /// Told each plane's queued requests the forge does not say of, each time they change.
@@ -1704,15 +1754,16 @@ pub type UnreadTeller = std::sync::Arc<dyn Fn(QueuedMergesUnread) + Send + Sync>
 
 /// What the window's Notice says of `holds`.
 fn unread_shown(holds: &MergeHolds) -> Vec<QueuedUnread> {
-    holds
-        .unread()
-        .into_iter()
-        .map(|one| QueuedUnread {
-            host: one.on.forge.host,
-            repo: one.on.path,
-            number: u32::try_from(one.key.number).unwrap_or(u32::MAX),
-        })
-        .collect()
+    holds.unread().into_iter().map(shown_of).collect()
+}
+
+/// How the window's Notice names `one`.
+fn shown_of(one: Queued) -> QueuedUnread {
+    QueuedUnread {
+        host: one.on.forge.host,
+        repo: one.on.path,
+        number: u32::try_from(one.key.number).unwrap_or(u32::MAX),
+    }
 }
 
 /// The queued requests of `plane` the forge does not say of now: what the window's Notice starts
@@ -1762,7 +1813,7 @@ fn stopped_waiting(project: &dyn Project, host: &str, repo: &str, number: u32) {
         }
     }
     if holds.unread_moved() {
-        project.queue_unread_moved();
+        project.queue_unread_moved(None);
     }
 }
 
