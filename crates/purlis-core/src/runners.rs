@@ -1029,6 +1029,20 @@ pub fn reachable(config_root: &Path, name: &str) -> Result<(Kept, bool), Refused
         })
 }
 
+/// **Whether this desktop is paired with pool `pool`'s runner** (#8288, #8734): a cluster pool's
+/// runner kept here, or a Docker pool's that has not answered that this desktop is out of its
+/// peers. Only then does a chat on the pool use the person's forge sign-in, through this desktop's
+/// route; otherwise it keeps the runner's token connection. Read from the same rows the app finds
+/// the pool's runner by (`forgeroute::pairings::pool_runner_of`). A store that cannot be read
+/// pairs none.
+#[must_use]
+pub fn pool_runner_paired(config_root: &Path, pool: &str) -> bool {
+    if let Ok(Some(_)) = cluster_runner_for(config_root, pool) {
+        return true;
+    }
+    runner_for(config_root, pool).is_ok_and(|kept| !kept.unpaired)
+}
+
 /// The lock every change of the file is made under, held for as long as this is: what
 /// [`crate::pools`] holds across adding or removing a pool, so another add or removal of it
 /// waits for this one.

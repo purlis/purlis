@@ -78,6 +78,7 @@ on:
       - crates/terminal/**
       - crates/same-user/**
       - crates/stand-in/**
+      - crates/fake-forge/**
   push:
     branches: [main]
     paths:
@@ -137,6 +138,7 @@ on:
       - crates/terminal/**
       - crates/same-user/**
       - crates/stand-in/**
+      - crates/fake-forge/**
   # Nightly, so a new advisory against the operator's own lock, or a change elsewhere that
   # breaks the runner image the kind run builds, is reported though nothing here changed.
   schedule:

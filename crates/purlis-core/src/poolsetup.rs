@@ -521,6 +521,10 @@ pub struct PoolFacts {
     pub others: Option<String>,
     /// Where the pool is a cluster's, what this machine keeps of it (#4494).
     pub cluster: Option<cluster::KeptHere>,
+    /// **Whether this desktop is paired with the pool's runner** (#8288,
+    /// [`runners::pool_runner_paired`]): only then does a chat on it use the person's forge
+    /// sign-in. Otherwise it keeps the runner's token connection.
+    pub paired: bool,
 }
 
 /// Everything read, before it means anything.
@@ -1284,7 +1288,14 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
         pool.as_deref(),
         steps.iter().position(|step| step.id == StepId::Try),
     ) {
-        let checks = try_checks(&steps, name, choices.tried.contains_key(name), facts.repos);
+        let paired = facts.pool.as_ref().is_some_and(|pool| pool.paired);
+        let checks = try_checks(
+            &steps,
+            name,
+            choices.tried.contains_key(name),
+            facts.repos,
+            paired,
+        );
         steps[at].checks = checks;
     }
     if let Some(check) = steps.iter_mut().find(|step| step.id == StepId::Check)
@@ -1337,7 +1348,7 @@ fn place_chosen(choices: &Choices) -> String {
 /// **What Try it checks on pool `pool`, by what the steps before it say** (#4483, Q32, C on
 /// #4469): a step that was skipped is a check that wasn't made, said as such, so the end reads
 /// "works, except for this" and never as done.
-fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check> {
+fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool, paired: bool) -> Vec<Check> {
     let state = |id| steps.iter().find(|step| step.id == id);
     let check = |about, verdict, title: String, more: Option<&str>| Check {
         about,
@@ -1409,7 +1420,8 @@ fn try_checks(steps: &[Step], pool: &str, tried: bool, repos: bool) -> Vec<Check
                 "You're signed in to your forge: {}",
                 step.line.as_deref().unwrap_or("signed in")
             ),
-            Some(POOL_CHATS_TODAY),
+            // Only where a chat on the pool uses it: Try it's forge lines say the rest.
+            paired.then_some(POOL_CHATS_USE_YOUR_SIGN_IN),
         ),
         _ => check(
             CheckOf::Identity,
@@ -1831,6 +1843,7 @@ fn pool_facts(
         sign_ins,
         others,
         cluster: None,
+        paired: runners::pool_runner_paired(here.config, name),
     })
 }
 
@@ -1981,11 +1994,11 @@ pub enum InThePicker {
 pub const NO_IDENTITY_IN_THE_PICKER: &str =
     "Setup not finished: chats start there, and you aren't signed in to your forge yet.";
 
-/// **What gh and git push use in a chat on a pool today** (#8244, ADR 0128 D9): the runner's token
-/// connection, until a runner's chat is paired with the desktop's proxy. Try it checks them
-/// itself, by a Probe on the pool's runner, where this machine is paired with it (#8288).
-pub const POOL_CHATS_TODAY: &str = "Try it checks gh and git push where your sign-in reaches the \
-     pool's runner. Until then a chat on a pool uses the runner's token connection.";
+/// **What gh and git push use in a chat on a pool** (#8288, ADR 0128 D9): the person's sign-in,
+/// through the desktop's route to the pool's runner (#8734). Try it checks both there, by a Probe,
+/// and says itself where the runner is still on its token connection.
+pub const POOL_CHATS_USE_YOUR_SIGN_IN: &str = "In a chat on a pool, gh and git push use your \
+     sign-in. Try it checks both on the pool's runner.";
 
 /// What the picker says of a pool where a chat can't start.
 pub const CANNOT_START_IN_THE_PICKER: &str =

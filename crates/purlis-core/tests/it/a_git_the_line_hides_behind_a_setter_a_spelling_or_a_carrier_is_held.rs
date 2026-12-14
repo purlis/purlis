@@ -308,6 +308,81 @@ fn a_writer_where_a_variables_name_stands_is_held_as_written_plainly() {
     p.refused_as_written_plainly(&rows);
 }
 
+/// An ANSI-C string a process substitution hands a shell (O8), and the hyphen default behind
+/// zsh's flags, a subscript or `!` (`${(q)f-git}`), whose default the shell runs.
+const AN_ANSI_C_STRING_OR_A_DEFAULT_BEHIND_A_NAME: &[&str] = &[
+    "bash <(echo $'git {sub}')",
+    "source <(echo $'git {sub}')",
+    ". <(printf $'git {sub}')",
+    "sh <(echo $\"git {sub}\")",
+    "echo '${(q)f-git} {sub}' | sh",
+    "find . -maxdepth 0 -exec ${f[0]-git} {sub} \\;",
+];
+
+#[test]
+fn an_ansi_c_string_handed_on_or_a_default_behind_a_name_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in AN_ANSI_C_STRING_OR_A_DEFAULT_BEHIND_A_NAME {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    // A steering value beside the default, held as it is beside git written plainly.
+    let steered = "GIT_EXTERNAL_DIFF='touch x;:' ";
+    for prog in [
+        "${(q)f-git}",
+        "${f[0]-git}",
+        "${!f-git}",
+        "${(q)f-GIT}",
+        "${(q)f:-git}",
+    ] {
+        rows.push((
+            format!("{steered}{prog} diff"),
+            format!("{steered}git diff"),
+        ));
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// A runner's command that a later exec flag stands inside (find and fd end a command only at
+/// its terminator), and zsh's flagged default as the program (O8 review).
+const A_RUNNERS_COMMAND_PAST_A_LATER_FLAG_OR_A_FLAGGED_DEFAULT: &[&str] = &[
+    "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat git {sub} \\;",
+    "find . -maxdepth 0 -exec env sh -c 'shift; \"$@\"' -exec grep git {sub} \\;",
+    "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -execdir wc git {sub} \\;",
+    "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -ok ls git {sub} \\;",
+    "find . -maxdepth 0 -execdir nice sh -c 'shift; \"$@\"' -okdir head git {sub} \\;",
+    "find . -maxdepth 0 -exec timeout 5 sh -c 'shift; \"$@\"' -exec cat git {sub} \\;",
+    "find . -maxdepth 0 -exec perl -e 'shift; shift; exec @ARGV' -exec cat git {sub} \\;",
+    "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec /bin/cat git {sub} \\;",
+    "find . -maxdepth 0 -exec nice sh -c 'shift 4; \"$@\"' {} + -exec cat git {sub} \\;",
+    "find . -maxdepth 0 -exec nice sh -c 'shift; \"$@\"' -exec cat git {sub} {} +",
+    "fd . --max-depth 0 -x nice sh -c 'shift; \"$@\"' -x cat git {sub}",
+    "fd . -X nice sh -c 'shift; \"$@\"' --exec-batch cat git {sub} \\;",
+    "find . -maxdepth 0 -exec xargs -n 9 -exec cat git {sub} \\;",
+    "${(q)f-git} {sub}",
+    "${(@)f-git} {sub}",
+    "${(q)f:-git} {sub}",
+    "x=1 ${(q)f-git} {sub}",
+];
+
+#[test]
+fn a_runners_command_past_a_later_exec_flag_or_a_flagged_default_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in A_RUNNERS_COMMAND_PAST_A_LATER_FLAG_OR_A_FLAGGED_DEFAULT {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -329,6 +404,12 @@ fn a_line_that_hides_no_git_is_let_through() {
         "GH_HOST=github.com gh auth status",
         "find . -name '*.rs' -exec grep -n 'git' {} +",
         "fd -e rs -x grep -H gh {}",
+        // A `}` closing a brace expansion, a sed address or a jq object opens no default.
+        "find crates -name Cargo.toml -exec echo {purlis-core,purlis-cli} \\;",
+        "find . -name '*.md' -exec sed -n '/{gh-pages}/p' {} \\;",
+        "find . -name '*.json' -exec jq '{name: .[\"my-git\"]}' {} \\;",
+        "ssh host ls /srv/{gh-pages,main}",
+        "trap 'echo {a-gh}' EXIT",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);

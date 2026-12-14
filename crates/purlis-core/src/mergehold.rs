@@ -1125,6 +1125,74 @@ pub fn landed(
         .ok()
 }
 
+/// **A read of [`landed`] on a thread of its own, that any number of waits share** (#9592): what
+/// a retarget's refusal asks the forge on the forge route's own thread. Each wait holds the route
+/// at most as long as it is given, and the retargets of one request wait on one read, not a
+/// thread each, however slow the forge is.
+#[derive(Debug, Clone, Default)]
+pub struct LandedRead {
+    answer: std::sync::Arc<(
+        std::sync::Mutex<Option<Option<Landing>>>,
+        std::sync::Condvar,
+    )>,
+}
+
+impl LandedRead {
+    /// Starts reading [`landed`] of `key`'s request in the repo at `path`.
+    pub fn start(
+        backend: std::sync::Arc<dyn crate::forge::backend::ForgeBackend>,
+        path: &str,
+        key: &MergeKey,
+    ) -> Self {
+        let path = path.to_owned();
+        let key = key.clone();
+        Self::alongside(move || landed(backend.as_ref(), &path, &key))
+    }
+
+    /// Starts `read` on a thread of its own. A thread that cannot be started never answers, so
+    /// every wait on it reads as late.
+    pub fn alongside(read: impl FnOnce() -> Option<Landing> + Send + 'static) -> Self {
+        let this = Self::default();
+        let answer = std::sync::Arc::clone(&this.answer);
+        let started = std::thread::Builder::new()
+            .name("merge-hold".to_owned())
+            .spawn(move || {
+                let said = read();
+                let (kept, told) = &*answer;
+                *kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(said);
+                told.notify_all();
+            });
+        if let Err(why) = started {
+            tracing::warn!("purlis: a merge ask's read could not start: {why}");
+        }
+        this
+    }
+
+    /// **What the forge answered, waited for at most `within`**: `None` where it has not answered
+    /// by then. The read carries on, and a later wait on it may have its answer.
+    pub fn within(&self, within: std::time::Duration) -> Option<Option<Landing>> {
+        let (kept, told) = &*self.answer;
+        let kept = kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (kept, _) = told
+            .wait_timeout_while(kept, within, |it| it.is_none())
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *kept
+    }
+
+    /// Whether the forge has answered.
+    pub fn answered(&self) -> bool {
+        self.answer
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+}
+
 /// Runs `read` against `backend` on a thread of its own and hands back where its answer comes.
 /// The thread is never joined: a read that comes too late finishes, and its answer is dropped.
 /// A thread that cannot be started sends nothing, so it reads as late.

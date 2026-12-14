@@ -1092,6 +1092,8 @@ fn programs_held(
         network: false,
         writes_index: false,
         system_trust: extra.system_trust,
+        #[cfg(unix)]
+        holding: None,
     };
     let listed = match config_listing(dir, &args[..at], &lister)? {
         Ok(listed) => listed,
@@ -1385,6 +1387,10 @@ struct Extra {
     writes_index: bool,
     /// Whether the variables [`is_trust`] names are kept out of [`CREDENTIAL_ENV`].
     system_trust: bool,
+    /// A file whose `flock` git holds a copy of for as long as it runs
+    /// ([`run_untimed_holding`]).
+    #[cfg(unix)]
+    holding: Option<std::fs::File>,
 }
 
 /// The work tree and git directory a call in `dir` is held to where `dir` is in a linked
@@ -1999,6 +2005,11 @@ fn spawn_with(dir: &Path, args: &[&str], extra: &Extra) -> Result<Child, GitUnav
     .stderr(Stdio::piped());
     // What a deadline or a stop ends is git and everything git started ([`group`]).
     lead(&mut cmd);
+    #[cfg(unix)]
+    if let Some(held) = &extra.holding {
+        use std::os::fd::AsFd as _;
+        return Ok(crate::forklock::spawn_holding(&mut cmd, held.as_fd())?);
+    }
     Ok(crate::forklock::spawn(&mut cmd)?)
 }
 
@@ -2232,6 +2243,34 @@ pub fn run_untimed(dir: &Path, args: &[&str]) -> Result<Run, GitUnavailable> {
     counted(dir, args, || {
         let child = spawn_with(dir, args, &extra)?;
         // `wait_with_output` reads both pipes as it waits, so it cannot deadlock on them.
+        let out = child.wait_with_output()?;
+        Ok(Run {
+            code: out.status.code(),
+            out: String::from_utf8_lossy(&out.stdout).into_owned(),
+            err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    })
+}
+
+/// [`run_untimed`], **git holding a copy of `lock`** for as long as it runs, so an `flock` taken
+/// on it lasts as long as git does, even past this process (#9350, `crate::codelink`'s
+/// check-out).
+#[cfg(unix)]
+pub(crate) fn run_untimed_holding(
+    dir: &Path,
+    args: &[&str],
+    lock: &std::fs::File,
+) -> Result<Run, GitUnavailable> {
+    let extra = Extra {
+        holding: Some(lock.try_clone()?),
+        ..Extra::default()
+    };
+    let extra = match held(dir, args, extra)? {
+        Ok(extra) => extra,
+        Err(answer) => return Ok(as_text(answer)),
+    };
+    counted(dir, args, || {
+        let child = spawn_with(dir, args, &extra)?;
         let out = child.wait_with_output()?;
         Ok(Run {
             code: out.status.code(),
@@ -2889,6 +2928,32 @@ fn run_network_with(
     run_network_shaped(dir, helper, args, more, false, NETWORK, (None, None))
 }
 
+/// **What lets a test build's git reach a forge served on loopback** (#9501): plain `http`,
+/// which [`NETWORK_RULE`] refuses, where every URL among `args` is `http://` to `127.0.0.1`,
+/// `localhost` or `[::1]` with no user information, and only in a test or fenced build (the
+/// scenario run's, whose served forge listens there), as `forge::http` lets a token reach one.
+/// Any other line, and every build anyone is given, keeps the refusal.
+fn loopback_http(args: &[&str]) -> Option<&'static str> {
+    if !cfg!(any(test, feature = "fenced")) {
+        return None;
+    }
+    let loopback = |url: &str| {
+        let Some(rest) = url.strip_prefix("http://") else {
+            return false;
+        };
+        let authority = rest.split('/').next().unwrap_or_default();
+        let host = if authority.starts_with("[::1]") {
+            "[::1]"
+        } else {
+            authority.split(':').next().unwrap_or_default()
+        };
+        !authority.contains('@') && matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    };
+    let mut urls = args.iter().filter(|word| word.contains("://")).peekable();
+    let any = urls.peek().is_some();
+    (any && urls.all(|url| loopback(url))).then_some("protocol.http.allow=always")
+}
+
 /// [`run_network_with`], trusting only the system where `system_trust` says so ([`is_trust`]).
 fn run_network_shaped(
     dir: &Path,
@@ -2911,6 +2976,7 @@ fn run_network_shaped(
         config.extend(route.config.iter().cloned());
         pass.extend(route.pass.iter().cloned());
     }
+    config.extend(loopback_http(args).map(str::to_owned));
     if verb(args) == Some("clone") {
         pass.push((LFS_SKIP_SMUDGE.to_owned(), "1".into()));
     }

@@ -119,9 +119,8 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
         fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
       >
         A chat on this machine works as you, through the GitLab sign-in you make once for each host
-        in Settings › You › Accounts. A chat on a pool uses its runner's token connection until
-        pools can use your sign-in. purlis sets up no new token here. You can still remove one set
-        up before.
+        in Settings › You › Accounts. A chat on a pool uses your sign-in too. purlis sets up no new
+        token here. You can still remove one set up before.
       </Notice>
       {gone && (
         <Notice cause="gitlab-access-removed" title="Removed" onDismiss={() => setGone(null)}>

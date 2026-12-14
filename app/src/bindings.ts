@@ -17319,6 +17319,11 @@ export type QuestionStep = {
 export type QueuedMergesUnread = {
 	plane: PlaneId,
 	unread: QueuedUnread[],
+	/**
+	 *  **The one of them a chat was just refused a retarget of** (#9592): its Notice comes back,
+	 *  though the person put it away, and only its.
+	 */
+	refused: QueuedUnread | null,
 };
 
 /**

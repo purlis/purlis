@@ -391,6 +391,7 @@ fn a_pool_on_another_machines_sign_ins_are_a_docker_pools() {
             sign_ins: SignIns::Read(Vec::new()),
             others: None,
             cluster: None,
+            paired: true,
         }),
         ..remote_facts(Connecting {
             trusted: Some(Pin {
