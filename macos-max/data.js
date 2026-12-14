@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797239854865,
+  "lastUpdate": 1797241741299,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -31488,6 +31488,126 @@ window.BENCHMARK_DATA = {
             "value": 132,
             "unit": "ms",
             "extra": "median of 10 switches: 136, 124, 136, 145, 132, 132, 145, 124, 126, 129 ms; worst 145 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5d954b0f780485e178069bf65983e63de13bda8e",
+          "message": "Code to runners: a died take's redo removes its new files and clears a dead git's locks (D3 follow-up) (#9550)\n\n* Code to runners D3 follow-up: tests for a died take's redo (red)\n\nA death after the restore, the dead take's new files on a redo, stale git\nlocks, a take that waits for another, both callers of check_out_fresh, and\nthe app test now pins that its first take died (part of #9350).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: a died take's redo removes its new files and clears a dead git's locks (green)\n\nThe index names the branch's files and the snapshot's before the restore,\nso a redo's read-tree --reset -u removes what a dead take added. A check-out\nholds an flock on .git (unix), and under it, with HEAD unborn, clears a\nstale index.lock or HEAD.lock. The fragment says a runner stuck under an\nearlier version stays so (part of #9350; leftovers in #9533).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: the app test reads HEAD through forklock, as clippy asks\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: tests for the review's fixes (red)\n\nThe index knows each file's times after a take; a program started holding\na lock keeps it after its starter closes the file; a repository whose .git\nis a file is checked out; the stale-lock test is unix-only.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: the review's fixes (green)\n\nAfter the index goes back to the branch, update-index --refresh gives it\neach file's times, so plumbing sees only the snapshot's changes. Every git a\ncheck-out runs holds a copy of the .git lock (forklock::spawn_holding, a dup\nunder the fork lock's write side), so a git that outlives its serve keeps\nthe next take out. A .git that is a file has nothing to clear. Comments now\nname the chat's orphan branch and the remaining death window (#9533).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T08:28:49Z",
+          "tree_id": "3af81ec6c4e7a88e851f4ab87036185680910517",
+          "url": "https://github.com/purlis/purlis/commit/5d954b0f780485e178069bf65983e63de13bda8e"
+        },
+        "date": 1797241724515,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 40, 44, 38, 39, 41, 44, 42, 42, 39 ms; worst 50 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 45, 45, 44, 44, 40, 47, 41 ms; worst 54 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 48, 47, 67, 51, 51, 51, 46, 51, 46 ms; worst 67 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 49, 50, 49, 54, 50, 50, 51, 49, 52 ms; worst 54 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 48, 42, 41, 45, 40, 42, 39, 43 ms; worst 48 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 308,
+            "unit": "ms",
+            "extra": "median of 10 switches: 305, 302, 327, 316, 302, 306, 306, 318, 310, 315 ms; worst 327 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 50, 41, 44, 44, 40, 48, 52, 40, 37 ms; worst 52 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 130, 127, 161, 129, 124, 126, 114, 124, 121 ms; worst 161 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 39, 40, 39, 54, 42, 39, 40, 42, 36 ms; worst 54 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 38, 38, 35, 39, 38, 39, 39, 37, 40 ms; worst 40 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 36, 42, 47, 42, 45, 42, 45, 42, 44 ms; worst 47 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 43, 37, 42, 40, 43, 39, 43, 41, 43 ms; worst 58 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 44, 39, 49, 45, 46, 49, 40, 47 ms; worst 49 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 260, 269, 279, 254, 264, 259, 263, 277, 252 ms; worst 279 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 50, 39, 50, 51, 43, 48, 45, 45, 43 ms; worst 51 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 130, 110, 121, 136, 128, 142, 160, 120, 126 ms; worst 160 ms; commit 5d954b0f780485e178069bf65983e63de13bda8e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
