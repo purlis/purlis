@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797257769572,
+  "lastUpdate": 1797261672418,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77616,6 +77616,48 @@ window.BENCHMARK_DATA = {
             "value": 101.68257,
             "unit": "ms",
             "extra": "median of 5 runs: 101.304, 101.419, 101.683, 101.995, 102.010 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "2606a466b538bb20c7367136e092423f76310b2f",
+          "message": "The app answers chats under build load: builds run below the window, and a close reads only its task's record (part of #8558) (#9626)\n\n* A chat's build runs below the window: the shim starts cargo under the utility QoS clamp on macOS (#8558)\n\nSlots bound how many cores chats' builds take, not who runs first. Under a load\nof fresh short-lived processes, as a build's rustc runs are, a 27 ms piece of\ndefault-priority work took 190 ms at the median; with the load clamped to\nutility, 24 ms. A chat's sandbox refuses setpriority (nice, taskpolicy -b), and\nthe clamp needs nothing refused.\n\n- background::below_the_window: taskpolicy -c utility on macOS, plain elsewhere.\n- The shim runs the build half under it, and plain where the wrapper is missing\n  or exits 70 having run nothing.\n- The real-cargo slot test's build script writes each log line in one write:\n  two scripts start together, and writeln! on a File wrote in pieces.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9T3994WCKK0NYRA1HY6CV82\nPurlis-Persona: steward\n\n* Red first: a close's answer reads every dispatch record in the store (#8558)\n\nA test-only count of whole-store reads (dispatchrecord::whole_reads_on_this_thread),\nand a test that a close clears its task's row without one. On main the close's\nanswer reads the store twice (clear_row's finished::listed, then\nfinished::clear's), so this commit's app test is red; the next commit is the fix.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9T3994WCKK0NYRA1HY6CV82\nPurlis-Persona: steward\n\n* A close clears its task's row by the task's record, and names its slow steps (#8558)\n\nThe close read every dispatch record in the store twice before it answered\n(clear_row's finished::listed, then finished::clear's). It now reads the task's\nrecord id through the store's summary while the chat is still known, and clears\nthat row alone (finished::clear_asked_by). A task whose chat had closed already\nis cleared as before.\n\nA slow close's log line now says how long it waited for the lock a dispatch is\ndecided under, closed under it, and cleared its row: today one close held its\nasker for 60 s and nothing said which step.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9T3994WCKK0NYRA1HY6CV82\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T14:29:47Z",
+          "tree_id": "b4ec88ededa99fc360d69c8edc4399e881da6dfe",
+          "url": "https://github.com/purlis/purlis/commit/2606a466b538bb20c7367136e092423f76310b2f"
+        },
+        "date": 1797261655910,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7568455000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.740, 0.753, 0.757, 0.763, 0.778 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7023845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.040, 16.475, 16.702, 16.740, 16.806 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.506249,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.792, 101.114, 101.506, 102.680, 102.838 ms"
           }
         ]
       }
