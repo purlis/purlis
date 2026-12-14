@@ -2789,16 +2789,19 @@ fn layout_of(cmd: &str) -> Vec<LayoutLine> {
     // The walk's lexing also reports to the scopes around it: a `#` the shell may read inside
     // a `${` ([`shellseg::met_an_unreadable_line`]), and a word split inside one
     // ([`shellseg::on_either_reading`]). Both need a parameter brace, so a text that may hold
-    // one is walked, the reports with it.
+    // one is walked, the reports with it. The walk joins a continued line to the next before
+    // it lexes, so a `$` with backslash-newlines between it and its `{` opens one too.
     if (!cmd.contains("<<") || !cmd.contains('\n')) && !may_open_a_parameter_brace(cmd) {
         return cmd.split('\n').map(command_line).collect();
     }
     walked_layout_of(cmd)
 }
 
-/// Whether `cmd` holds a `${` for [`shellseg::lex`] to open: a `$` then a `{`.
+/// Whether `cmd` may hold a `${` for [`shellseg::lex`] to open: a `$` then a `{`, or a `$`
+/// then a backslash-newline, which the walk takes out before it lexes, so one or more of them
+/// may stand between the `$` and its `{`.
 fn may_open_a_parameter_brace(cmd: &str) -> bool {
-    cmd.contains("${")
+    cmd.contains("${") || cmd.contains("$\\\n")
 }
 
 /// A line of command text in [`layout_of`]'s answer, which no reading of a body changes.
@@ -4693,11 +4696,13 @@ mod tests {
         use proptest::prelude::*;
 
         /// The pieces a layout and the lex under it read: openers, quotes, substitutions,
-        /// parameter braces, pipes, comments and continuations.
+        /// parameter braces, pipes, comments and continuations. A `$` continued onto the next
+        /// line before its `{` is one piece, so that every run meets such a brace with a blank
+        /// in it.
         const PIECES: &[&str] = &[
             "<<", "<<-", "<<<", "'E'", "E", "\"", "\\\"", "'", "$(", ")", "`", "|", "&&", ";",
             "\\", "#", " ", "\n", "cat", "sh -c", "bash", "x", "case", "esac", "in", "${", "${x",
-            ":-", ":+", "$", "{", "}", "\\\n",
+            ":-", ":+", "$", "{", "}", "\\\n", "$\\\n{x ",
         ];
 
         /// Texts the early exit may take: with no `<<`, or all on one line.
