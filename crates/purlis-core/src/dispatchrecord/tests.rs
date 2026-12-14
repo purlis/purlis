@@ -671,14 +671,22 @@ fn a_session_record_lists_the_dispatches_its_chat_asked_for() {
     std::thread::sleep(std::time::Duration::from_millis(3));
     let later = open(&root, a_handoff(), at("2026-10-07T14:00:00Z")).unwrap();
     let next = "workspaces/alpha/sessions/20261007-150000-again.md";
-    // Listed on it, and every dispatch the chat asked for knows it as its newest (#1513).
-    assert_eq!(session_recorded(&root, &steward(), next), 3);
+    // Listed on it, and every dispatch the chat asked for knows it as its newest (#1513),
+    // which is kept once for the chat and not written into each (#8558): only the one listed
+    // on it changes.
+    assert_eq!(session_recorded(&root, &steward(), next), 1);
     for one in [&first, &second, &later] {
         assert_eq!(
-            read(&root, &one.id).unwrap().asker_last_record.as_deref(),
+            asker_last_record(&root, &read(&root, &one.id).unwrap()).as_deref(),
             Some(next)
         );
     }
+    assert_eq!(
+        askers::wrote(&root, next).as_deref(),
+        steward().id.as_deref(),
+        "a Resume from it finds the chat that wrote it"
+    );
+    assert_eq!(askers::wrote(&root, path), None, "no longer its newest");
 
     let ids = |path: &str| -> Vec<String> {
         listed_on(&root, path)
@@ -693,6 +701,61 @@ fn a_session_record_lists_the_dispatches_its_chat_asked_for() {
         ids("workspaces/alpha/sessions/another.md"),
         Vec::<String>::new()
     );
+}
+
+/// A dispatch id minted `ago` before `now`, as [`mint`] would have minted it then.
+fn minted_before(now: jiff::Timestamp, ago: jiff::SignedDuration) -> String {
+    let ms = u64::try_from((now - ago).as_millisecond()).unwrap();
+    ulid::Ulid::from_parts(ms, distinct_bits()).to_string()
+}
+
+fn distinct_bits() -> u128 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    u128::from(NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+#[test]
+fn a_session_record_reads_and_writes_only_the_records_it_changes_8558() {
+    // #8558: a steward that had asked for hundreds of tasks wrote its session record, and the
+    // answer read every record in the store and rewrote each it had asked for, under the
+    // store's lock, until its asker gave up waiting ("os error 35").
+    let (_d, root) = project();
+    let now = jiff::Timestamp::now();
+    let hour = jiff::SignedDuration::from_hours(1);
+    let task = || Opening {
+        mode: Mode::Task,
+        ..a_handoff()
+    };
+    const ENDED: usize = 40;
+    for _ in 0..ENDED {
+        let id = minted_before(now, hour * 2);
+        open_as(&root, id.clone(), task(), at("2026-10-07T12:00:00Z")).unwrap();
+        close(&root, &id, Ending::default(), at("2026-10-07T12:30:00Z")).unwrap();
+    }
+    let first = "workspaces/alpha/sessions/first.md";
+    session_recorded_at(&root, &steward(), first, now - hour);
+    let running = minted_before(now, jiff::SignedDuration::from_mins(1));
+    open_as(&root, running.clone(), task(), at("2026-10-07T13:00:00Z")).unwrap();
+    let _ = reads::taken();
+    let wrote = writes_to(&root);
+
+    let second = "workspaces/alpha/sessions/second.md";
+    assert_eq!(session_recorded_at(&root, &steward(), second, now), 1);
+
+    let reads = reads::taken();
+    let writes = writes_to(&root) - wrote;
+    assert!(
+        reads <= 2,
+        "{reads} records read for one session record, of {ENDED} ended and one running"
+    );
+    assert_eq!(
+        writes, 1,
+        "{writes} records written: only the dispatch listed on it changes"
+    );
+    let record = read(&root, &running).unwrap();
+    assert_eq!(record.asker.session_record.as_deref(), Some(second));
+    assert_eq!(asker_last_record(&root, &record).as_deref(), Some(second));
 }
 
 #[test]

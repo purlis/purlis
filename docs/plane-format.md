@@ -360,6 +360,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`app/worktree-updates/<id>/`](#appworktree-updatesid)
   - [`app/dispatches/<id>.json` — a dispatch's record](#appdispatchesidjson--a-dispatchs-record)
   - [`app/dispatches/ended.json` — the summary of ended dispatches](#appdispatchesendedjson--the-summary-of-ended-dispatches)
+  - [`app/dispatches/askers/<ULID>.json` — each asking chat's newest session record](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record)
   - [`app/dispatches/refused-while-away.json`](#appdispatchesrefused-while-awayjson)
   - [`app/spend/<chat>.json` — what a chat's harness says its session has cost](#appspendchatjson--what-a-chats-harness-says-its-session-has-cost)
   - [`app/spend/<chat>.limit.json` — when a chat's usage limit resets](#appspendchatlimitjson--when-a-chats-usage-limit-resets)
@@ -7927,7 +7928,14 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   - `asker_last_record` — the newest session record the asking chat wrote since this
     dispatch, by its project-relative path (#1513), where `asker.session_record` keeps the
     first, which lists the dispatch on it. What a Resume of any of that chat's records is
-    matched by.
+    matched by. **Since #8558 the chat's newest is kept once, in
+    [`app/dispatches/askers/<ULID>.json`](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record),
+    and this key is written only where the record is written anyway** (the dispatch is listed
+    on the record now, or its worker wrote it): it may name an older record than the chat's
+    newest. A reader takes the chat's file where it was written after the dispatch opened, and
+    this key otherwise (`dispatchrecord::asker_last_record`). A build from before #8558 reads
+    only this key, so on it a Resume from a chat's newest record finds that chat by the
+    dispatches listed on it, or by those whose key still names it.
   - `earlier` — the reports a task sent before the one `report` holds, oldest first, as
     `[{"at": "<UTC>", "report": {…}}]`, each `report` in `report`'s shape and `at` the record's
     `ended` as it stood (#1768). A task whose report came out `blocked`, or that the person took
@@ -8277,6 +8285,29 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   (`dispatchrecord::ended::in_step`).
 - **Tier:** Clone state, rebuildable — derived from the records beside it. Deleting it costs
   one full read of the store, which writes it again; nothing else is lost.
+
+### `app/dispatches/askers/<ULID>.json` — each asking chat's newest session record
+- **What:** the newest session record a chat wrote, one file per chat by the chat's ULID
+  (#8558). Before it, each record a chat had asked for kept that itself
+  (`asker_last_record`), so every session record the chat wrote read every record in the store
+  and rewrote every one it had asked for under the store's lock; for a steward with hundreds of
+  tasks, under a build's load, its answer timed out. Now a session record reads the running
+  records, which the summary leaves to be read anyway, and of the ended ones (by the summary's
+  entries) those the chat worked and those it asked for since it last wrote a record, and it
+  writes only the records it changes, then this file. What a Resume from a record that no
+  dispatch names any longer is matched by (`dispatchrecord::askers::wrote`).
+- **Format:** JSON on one line, trailing `\n`, mode 0600, replaced whole (`rewrite::replace`)
+  under purlis's lock on `app/dispatches/`. Only a ULID's name is read or written.
+- **Keys:** `v` — `1`; `last` — the session record's project-relative path; `at` — when the
+  app wrote it, UTC. A dispatch asked for before `at` (less five minutes, for a clock that
+  moved) names a session record already, so the next record looks only at those opened since;
+  with no file, at those opened since the chat's ULID was minted. A file of another `v`, or one
+  that does not read, is read as none.
+- **Written by the app** as it writes a chat's session record, for a chat with a ULID; never
+  by a chat. **Collected by `retention`** once it has not been written for 30 days.
+- **Tier:** Clone state — beside the records it serves. Deleting it loses only the match of a
+  Resume from that chat's newest record where no dispatch is listed on it, and makes the
+  chat's next session record look at every dispatch it asked for once.
 
 ### `app/dispatches/refused-while-away.json`
 - **What:** the dispatches a chat nobody was at was refused **for lack of a standing grant**

@@ -66,6 +66,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod askers;
 pub(crate) mod ended;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
 
@@ -521,6 +522,10 @@ pub struct Record {
     /// project-relative path (#1513): what a Resume of any of its records is matched by, where
     /// [`Asker::session_record`] keeps the first, which lists the dispatch. Absent until it
     /// writes one, and for every record written before this key.
+    ///
+    /// **Since #8558 the chat's newest is kept once, in [`askers`]**, and this key is written
+    /// only where the record is written anyway, so it may name an older one: read it through
+    /// [`asker_last_record`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asker_last_record: Option<String>,
 }
@@ -1784,6 +1789,13 @@ pub fn workspace_removed(root: &Path, ws: &str) -> io::Result<LeftBehind> {
     Ok(left)
 }
 
+/// **Every dispatch chat `chat` worked**, running or ended (#8558): read through the store's
+/// summary ([`ended::ledger`]), so only the running records and those it worked are read.
+/// Newest first.
+pub fn worked_by(root: &Path, chat: &ChatRef) -> Vec<Record> {
+    ended::ledger(root).worked_by(root, chat)
+}
+
 /// The newest task whose persona chat had the id `worker`, where a record names one: what a
 /// chat reopened from a finished task is told it was ([`crate::dispatched`]).
 pub fn task_worked_by(root: &Path, worker: &str) -> Option<Record> {
@@ -1793,11 +1805,23 @@ pub fn task_worked_by(root: &Path, worker: &str) -> Option<Record> {
 }
 
 /// A chat wrote a session record at `path` (project-relative): every dispatch it asked for
-/// that names none yet is listed on it, and every one it asked for knows it as its newest
-/// ([`Record::asker_last_record`]); the dispatch it worked on names it as the persona chat's,
-/// the newest one it wrote (#1513: what a report after a relaunch names). `chat` is the
-/// app's record of the chat that wrote it. How many records changed.
+/// that names none yet is listed on it ([`Asker::session_record`]), and the chat's newest
+/// record is kept once, by its ULID ([`askers`]); the dispatch it worked on names it as the
+/// persona chat's, the newest one it wrote (#1513: what a report after a relaunch names).
+/// `chat` is the app's record of the chat that wrote it. How many records changed.
+///
+/// **It reads and writes only the records it may change** (#8558): the running ones, which
+/// the store's summary leaves to be read anyway ([`ended::ledger`]), and of the ended ones
+/// those the chat worked, and those it asked for since it last wrote a record
+/// ([`askers::since`]). Every dispatch it asked for before then names a record already. A
+/// chat with no ULID is matched by its number, which the summary does not keep for an
+/// asker, so for one the whole store is read, as before.
 pub fn session_recorded(root: &Path, chat: &ChatRef, path: &str) -> usize {
+    session_recorded_at(root, chat, path, jiff::Timestamp::now())
+}
+
+/// [`session_recorded`], written at `now`.
+pub fn session_recorded_at(root: &Path, chat: &ChatRef, path: &str, now: jiff::Timestamp) -> usize {
     let dir = dir(root);
     // A folder held past the wait: the record's links stay as they are, and nothing is written
     // unlocked.
@@ -1809,18 +1833,24 @@ pub fn session_recorded(root: &Path, chat: &ChatRef, path: &str) -> usize {
         }
     };
     let path = cut(path, MOST_PATH_BYTES);
+    let records: Vec<Record> = match chat.id.as_deref().filter(|id| an_id(id)) {
+        Some(id) => {
+            let ledger = ended::ledger(root);
+            let since = askers::since(root, id);
+            let ended = ledger
+                .ended_touched_by(chat, since)
+                .into_iter()
+                .filter_map(|ended| read(root, &ended));
+            ledger.running().iter().cloned().chain(ended).collect()
+        }
+        None => list(root),
+    };
     let mut changed = 0;
-    for mut record in list(root) {
+    for mut record in records {
         let mut touched = false;
-        if same_chat(&record.asker.chat, chat) {
-            if record.asker.session_record.is_none() {
-                record.asker.session_record = Some(path.clone());
-                touched = true;
-            }
-            if record.asker_last_record.as_deref() != Some(path.as_str()) {
-                record.asker_last_record = Some(path.clone());
-                touched = true;
-            }
+        if same_chat(&record.asker.chat, chat) && record.asker.session_record.is_none() {
+            record.asker.session_record = Some(path.clone());
+            touched = true;
         }
         if !never_a_chat(&record)
             && same_chat(&record.worker.chat, chat)
@@ -1829,11 +1859,37 @@ pub fn session_recorded(root: &Path, chat: &ChatRef, path: &str) -> usize {
             record.worker.session_record = Some(path.clone());
             touched = true;
         }
+        // A record written anyway keeps the chat's newest too, as an older build reads it.
+        if touched && same_chat(&record.asker.chat, chat) {
+            record.asker_last_record = Some(path.clone());
+        }
         if touched && write(root, &record).is_ok() {
             changed += 1;
         }
     }
+    if let Some(id) = chat.id.as_deref().filter(|id| an_id(id))
+        && let Err(why) = askers::wrote_at(root, id, &path, now)
+    {
+        tracing::warn!("purlis: a chat's newest session record was not kept ({why})");
+    }
     changed
+}
+
+/// **The newest session record the chat that asked for `record` wrote since it was asked**
+/// (#1513, #8558): the chat's own file's ([`askers`]) where it wrote one after the dispatch
+/// was opened, or else the record's own key, as an older build kept it there.
+pub fn asker_last_record(root: &Path, record: &Record) -> Option<String> {
+    let newest = record
+        .asker
+        .chat
+        .id
+        .as_deref()
+        .and_then(|id| askers::newest(root, id))
+        .filter(|newest| {
+            askers::minted(&record.id).is_none_or(|opened| newest.at.as_millisecond() >= opened)
+        })
+        .map(|newest| newest.last);
+    newest.or_else(|| record.asker_last_record.clone())
 }
 
 /// Whether `recorded`, a chat as a record names it, is `chat`.
@@ -1884,23 +1940,7 @@ impl Live {
 /// the app's own bookkeeping works on. A file that is not a record of this version is skipped
 /// and left as it is. What is put on the screen is [`drawn`]'s.
 pub fn list(root: &Path) -> Vec<Record> {
-    #[cfg(any(test, feature = "test-support"))]
-    WHOLE_READS.with(|reads| reads.set(reads.get() + 1));
     ids(root).iter().filter_map(|id| read(root, id)).collect()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// **How many times this thread has read every record of a store** ([`list`]): for a test that
-/// holds an answer to reading only the records it names (#8558). A project that has run
-/// thousands of tasks keeps thousands of records, and under a machine's build load one read of
-/// them all took seconds.
-#[cfg(any(test, feature = "test-support"))]
-pub fn whole_reads_on_this_thread() -> usize {
-    WHOLE_READS.with(std::cell::Cell::get)
 }
 
 /// **Every file of the store named as a record that is not one this build reads**, by id, with
@@ -2288,7 +2328,7 @@ pub fn sound(record: &Record) -> bool {
 
 /// The record of dispatch `id` as stored, where there is one this build reads.
 pub fn read(root: &Path, id: &str) -> Option<Record> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     reads::one();
     let path = path_of(root, id)?;
     let file = crate::contain::open_no_link(root, &path).ok()?;
@@ -2750,6 +2790,18 @@ fn wrote(root: &Path) {
     *writes.entry(dir(root)).or_default() += 1;
 }
 
+/// How many records this process has written to the store of the project at `root`
+/// ([`WRITES`]): for a test that holds a write to the records it changes (#8558).
+#[cfg(test)]
+pub(crate) fn writes_to(root: &Path) -> u64 {
+    WRITES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&dir(root))
+        .copied()
+        .unwrap_or_default()
+}
+
 /// The store as [`Running`] last saw it: which store, this process's writes to it, and its
 /// folder's time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2901,9 +2953,12 @@ fn change_held(root: &Path, id: &str, edit: impl FnOnce(&mut Record) -> bool) ->
 mod tests;
 
 /// How many record files this thread has opened through [`read`], for a test that holds a
-/// read to its cost (felt speed round 2).
-#[cfg(test)]
-pub(crate) mod reads {
+/// read to its cost (felt speed round 2): a whole-store read ([`list`]) opens every one, so a
+/// test seeds a large store and holds an answer to a count that does not grow with it (#8558).
+/// A project that has run thousands of tasks keeps thousands of records, and under a machine's
+/// build load one read of them all took seconds.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
     use std::cell::Cell;
 
     thread_local! {
@@ -2915,7 +2970,7 @@ pub(crate) mod reads {
     }
 
     /// The reads since the last call, and counting begins again.
-    pub(crate) fn taken() -> usize {
+    pub fn taken() -> usize {
         READS.with(|reads| reads.replace(0))
     }
 }

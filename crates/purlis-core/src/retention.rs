@@ -560,6 +560,21 @@ fn dispatches(plane: &Path, now: SystemTime, chats: &[crate::dispatchrecord::Liv
     if gone > 0 {
         crate::dispatchrecord::ended::in_step(plane);
     }
+    // And each asking chat's newest session record (#8558), once the chat has written none
+    // for as long as a record is kept: its dispatches have been collected, or name a record
+    // of their own. Not counted as records.
+    collect(
+        plane,
+        &[
+            crate::names::state_name(plane),
+            "app",
+            crate::dispatchrecord::DIR_NAME,
+            crate::dispatchrecord::askers::DIR_NAME,
+        ],
+        now,
+        crate::dispatchrecord::askers::ours,
+        |_, written| Some(written),
+    );
     gone
 }
 
