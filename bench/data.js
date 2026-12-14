@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797239774970,
+  "lastUpdate": 1797251891390,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77448,6 +77448,48 @@ window.BENCHMARK_DATA = {
             "value": 101.57351,
             "unit": "ms",
             "extra": "median of 5 runs: 100.788, 101.000, 101.574, 101.894, 103.302 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "79165c9397ab643e0688e6af46643fdade2a0b5d",
+          "message": "forge-live: GitLab merge_when_ready's per-run head gets one passing commit status (replaces #9607) (#9617)\n\n* forge-live: GitLab merge_when_ready's per-run head carries one passing pipeline\n\nThe live case stalled (run 49233911744): the per-run head, cut from a main\nwith no pipeline file, gets no pipeline, and purlis rightly waits on\ncharter/save's pipeline because the project record the fixture's Developer\nreads does not prove that none will run. The head's commit now adds a\none-job .gitlab-ci.yml, as the case and its recording have it. forges.md\nsays so, and that the machine user's identity must be verified for\ngitlab.com's instance runners.\n\nPart of #8842.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SR5BTJM2YEKGATZ9CCDCV9\nPurlis-Persona: steward\n\n* forge-live: GitLab merge_when_ready's head gets a passing commit status, not a CI file\n\nThe review of #9607: a one-job .gitlab-ci.yml runs as the machine user, so the case\ndepended on that account being verified for gitlab.com's instance runners. The per-run\nhead is now given one passing commit status (POST projects/:id/statuses/:sha, state\nsuccess, the head branch as ref, a fixed name) before its request opens. GitLab keeps it\nas an external pipeline with no job: no runner, no verification, no minutes. purlis judges\na GitLab pipeline by its status alone, so it reads as passed; a recorded scene with a\nsource \"external\" pipeline pins that.\n\nforges.md no longer says a job runs on the base (the free tier's case ends refused, nothing\nmerges there), and lists the one external pipeline record a night among the leftovers. The\ncase's runner hint now covers Stalled and names the status.\n\nPart of #8842.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9SXQZXDC774J4SERVSE9EKY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T11:43:47Z",
+          "tree_id": "a8f05a783fe6092c61917c7455e949f6c8e20668",
+          "url": "https://github.com/purlis/purlis/commit/79165c9397ab643e0688e6af46643fdade2a0b5d"
+        },
+        "date": 1797251882647,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6172285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.608, 0.609, 0.617, 0.618, 0.624 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.361750999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.316, 16.349, 16.362, 16.444, 16.466 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.37986049999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.982, 101.165, 101.380, 102.016, 102.615 ms"
           }
         ]
       }
