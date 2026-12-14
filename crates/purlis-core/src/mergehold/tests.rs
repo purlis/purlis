@@ -438,10 +438,10 @@ fn a_cold_head_read_slower_than_the_hooks_wait_is_read_off_the_hook() {
 }
 
 /// #9592, 2: a retarget's read of whether a request is queued answers within its wait, as not
-/// said, where the forge is slower. Red where the route's thread waited for the forge's own
-/// timeout.
+/// answered yet, where the forge is slower. Red where the route's thread waited for the forge's
+/// own timeout.
 #[test]
-fn a_landing_read_past_its_wait_is_not_said_and_does_not_wait_on() {
+fn a_landing_read_past_its_wait_is_not_answered_and_does_not_wait_on() {
     let backend = github_over(std::sync::Arc::new(Slow {
         recorded: recorded(request_12(main_locked())),
         slow: "",
@@ -455,19 +455,50 @@ fn a_landing_read_past_its_wait_is_not_said_and_does_not_wait_on() {
     };
     let started = std::time::Instant::now();
 
-    let landing = landed_within(
-        std::sync::Arc::from(backend),
-        "o/r",
-        &key,
-        std::time::Duration::from_millis(100),
-    );
+    let read = LandedRead::start(std::sync::Arc::from(backend), "o/r", &key);
+    let landing = read.within(std::time::Duration::from_millis(100));
 
-    assert_eq!(landing, None);
+    assert_eq!(landing, None, "not answered yet");
+    assert!(!read.answered());
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
         "waited for the forge: {:?}",
         started.elapsed()
     );
+}
+
+/// #9592, 4: every wait on one read has its answer, those that waited as it came and those that
+/// come after, and the forge is read once.
+#[test]
+fn every_wait_on_a_landing_read_has_its_one_answer() {
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let counted = std::sync::Arc::clone(&reads);
+    let read = LandedRead::alongside(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        answered.recv().ok()?;
+        Some(Landing::Queued)
+    });
+
+    assert_eq!(read.within(std::time::Duration::from_millis(50)), None);
+    let said = std::thread::scope(|scope| {
+        let waits: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| read.within(std::time::Duration::from_secs(30))))
+            .collect();
+        answer.send(()).unwrap();
+        waits
+            .into_iter()
+            .map(|wait| wait.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(said, [Some(Some(Landing::Queued)); 2]);
+    assert!(read.answered());
+    assert_eq!(
+        read.within(std::time::Duration::ZERO),
+        Some(Some(Landing::Queued))
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 /// #9317: a head read past its wait says which read it was and how long it was waited for, so a

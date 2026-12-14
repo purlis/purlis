@@ -65,8 +65,8 @@ use purlis_core::forge::proxy::MergeWaits;
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
-    self, Base, ByForge, HeadSha, Holds, Invalid, MergeKey, OnHost, Raised, Refreshed, Repo,
-    Request, Reread, Seen, TheLock, Watched,
+    self, Base, ByForge, HeadSha, Holds, Invalid, LandedRead, MergeKey, OnHost, Raised, Refreshed,
+    Repo, Request, Reread, Seen, TheLock, Watched,
 };
 use purlis_core::mergequeued::{self, Queued};
 
@@ -95,6 +95,9 @@ pub struct MergeHolds {
     gone: Mutex<Vec<InQueue>>,
     /// The queued requests the window was last told the forge does not say of.
     told_unread: Mutex<Vec<Queued>>,
+    /// **The read of the forge each gone ask's retargets wait on** (#9592): at most one is at the
+    /// forge for a gone ask at a time, however many retargets wait.
+    reading: Mutex<Vec<(Queued, LandedRead)>>,
     /// Whether the watch of the forge runs ([`watch`]).
     watching: AtomicBool,
     /// How many requests were found in a merge queue or train: each one's [`InQueue::found`].
@@ -401,6 +404,27 @@ impl MergeHolds {
             .unwrap_or_else(PoisonError::into_inner) = Some(landing);
     }
 
+    /// **The read of where `one` landed that a retarget waits on** (#9592): the one still at the
+    /// forge, or one `start`ed now where none is. A read that has answered is not asked again:
+    /// the next retarget reads the forge anew. Reads of requests no longer gone are dropped.
+    fn landed_read(&self, one: &Queued, start: impl FnOnce() -> LandedRead) -> LandedRead {
+        let gone: Vec<Queued> = self
+            .gone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|it| it.at.clone())
+            .collect();
+        let mut reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        reading.retain(|(at, read)| gone.contains(at) && (at != one || !read.answered()));
+        if let Some((_, read)) = reading.iter().find(|(at, _)| at == one) {
+            return read.clone();
+        }
+        let read = start();
+        reading.push((one.clone(), read.clone()));
+        read
+    }
+
     /// Only the forges of asks that still wait are kept.
     fn prune(&self) {
         let waiting = self.holds.every();
@@ -421,8 +445,10 @@ impl MergeHolds {
 ///
 /// - **An ask that went before the watch saw where its request stands** is asked of the forge
 ///   now: one the person queued on the forge after Don't merge or a chat's close is kept as
-///   queued at once, not up to a round of the watch later. A forge that does not answer leaves it
-///   to the watch, as before.
+///   queued at once, not up to a round of the watch later. A forge that answers without saying
+///   leaves it to the watch, as before; one that has not answered within
+///   [`A_GONE_ASK_IS_READ_WITHIN`] refuses the retarget as still being read
+///   ([`MergeWaits::QueueBeingRead`], #9592), and the next retarget waits on the same read.
 /// - **A refusal for a queued request the forge does not say of tells the window again**: the
 ///   refusal tells the chat to ask the person for Stop waiting, so a Notice they put away comes
 ///   back with it.
@@ -444,14 +470,19 @@ pub(crate) fn waits_in(
             .filter(|one| names(&one.at.key, repo, number) && is_at(&one.at.on, host, port))
             .map(|one| one.at.clone())
             .collect();
+        let mut unanswered = false;
         for one in gone {
-            if project.landed_within(&one.on, &one.key, A_GONE_ASK_IS_READ_WITHIN)
-                == Some(Landing::Queued)
-            {
-                holds.queue(&one.key, &one.on);
+            let read = holds.landed_read(&one, || project.read_landing(&one.on, &one.key));
+            match read.within(A_GONE_ASK_IS_READ_WITHIN) {
+                Some(Some(Landing::Queued)) => holds.queue(&one.key, &one.on),
+                Some(_) => {}
+                None => unanswered = true,
             }
         }
         waits = holds.waits_on(host, port, repo, number);
+        if waits.is_none() && unanswered {
+            waits = Some(MergeWaits::QueueBeingRead);
+        }
     }
     if waits == Some(MergeWaits::QueueUnread) {
         let refused = holds
@@ -510,13 +541,9 @@ pub(crate) trait Project {
     /// head, read with the app's own login ([`mergehold::landed`], #9038): nothing where it
     /// did not say.
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing>;
-    /// [`Project::landed`], waited for at most `within` ([`mergehold::landed_within`], #9592).
-    fn landed_within(
-        &self,
-        on: &OnForge,
-        key: &MergeKey,
-        within: std::time::Duration,
-    ) -> Option<Landing>;
+    /// Starts reading [`Project::landed`] on a thread of its own, for any number of retargets to
+    /// wait on ([`LandedRead`], #9592).
+    fn read_landing(&self, on: &OnForge, key: &MergeKey) -> LandedRead;
 }
 
 impl Project for Held {
@@ -617,12 +644,7 @@ impl Project for Held {
         mergehold::landed(on.backend().as_ref(), &on.path, key)
     }
 
-    fn landed_within(
-        &self,
-        on: &OnForge,
-        key: &MergeKey,
-        within: std::time::Duration,
-    ) -> Option<Landing> {
+    fn read_landing(&self, on: &OnForge, key: &MergeKey) -> LandedRead {
         #[cfg(test)]
         if let Some(said) = *self
             .merge_holds()
@@ -630,9 +652,9 @@ impl Project for Held {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
         {
-            return said;
+            return LandedRead::alongside(move || said);
         }
-        mergehold::landed_within(on.backend().into(), &on.path, key, within)
+        LandedRead::start(on.backend().into(), &on.path, key)
     }
 }
 
@@ -740,7 +762,8 @@ pub fn opened(held: &Weak<Held>) {
 }
 
 /// **The most a retarget waits on the forge for a gone ask's request** (#9592): it is read on the
-/// forge route's own thread. One the forge does not answer within it is left to the watch.
+/// forge route's own thread. One the forge has not answered within it is refused, as still being
+/// read, and the read carries on for the next retarget.
 const A_GONE_ASK_IS_READ_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How often the watch reads every waiting merge ask's request from the forge (R-125).

@@ -71,6 +71,9 @@ pub enum Refusal {
     /// [`Refusal::RetargetWhileQueued`], where the forge has not said for a while whether the
     /// request is queued still: only the person can settle it, in the window.
     RetargetWhileQueueUnread,
+    /// [`Refusal::RetargetWhileQueued`], where the request's merge ask went and the forge has not
+    /// yet answered whether the request was queued since (#9592): it is refused until it does.
+    RetargetWhileQueueBeingRead,
     /// A pull request or issue edit by GraphQL that asks for more than the REST write does
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
@@ -311,6 +314,9 @@ impl Refusal {
             ),
             Self::RetargetWhileQueueUnread => Some(
                 "purlis last saw this request in the forge's merge queue and cannot read from the forge whether it is there still, so a chat does not change its base: wait for the forge to answer, or ask the person to press Stop waiting on the notice in the window that names this request, once they have looked at it on the forge",
+            ),
+            Self::RetargetWhileQueueBeingRead => Some(
+                "purlis is still checking with the forge whether this request is queued, so a chat does not change its base yet: try again shortly",
             ),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
@@ -919,6 +925,9 @@ pub enum MergeWaits {
     /// The request was last seen in the queue, and the forge has not said for a while whether it
     /// is there still.
     QueueUnread,
+    /// The request's merge ask went, and the forge has not yet answered whether the request was
+    /// queued since (#9592).
+    QueueBeingRead,
 }
 
 impl MergeWaits {
@@ -928,6 +937,7 @@ impl MergeWaits {
             MergeWaits::Asked => Refusal::RetargetWhileAsked,
             MergeWaits::Queued => Refusal::RetargetWhileQueued,
             MergeWaits::QueueUnread => Refusal::RetargetWhileQueueUnread,
+            MergeWaits::QueueBeingRead => Refusal::RetargetWhileQueueBeingRead,
         }
     }
 }

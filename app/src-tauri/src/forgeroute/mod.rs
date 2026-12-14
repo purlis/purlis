@@ -2191,6 +2191,10 @@ fn refusal_words(refusal: Refusal) -> &'static str {
             "the request was last seen in a merge queue and the forge does not say whether it is \
              still there, so its base is not changed from a chat"
         }
+        Refusal::RetargetWhileQueueBeingRead => {
+            "purlis is still checking whether the request is queued, so its base is not changed \
+             from a chat yet"
+        }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
         }

@@ -55,8 +55,13 @@ struct Fake {
     told: Mutex<Vec<(u32, Outcome)>>,
     /// Which request each telling of the window named as refused, in turn (#9592).
     refused_told: Mutex<Vec<Option<super::QueuedUnread>>>,
-    /// How long each bounded read of where the request landed was given, in turn (#9592).
-    landed_within: Mutex<Vec<std::time::Duration>>,
+    /// How many reads of where a request landed a retarget started (#9592).
+    landing_reads: Mutex<usize>,
+    /// Where a test set it, the next such read answers only what is sent here (#9592).
+    landing_gate: Mutex<Option<Receiver<Option<Landing>>>>,
+    /// What a retarget of request 12 was answered as each time the forge was read of where a
+    /// request landed (#9592).
+    waits_at_landed: Mutex<Vec<Option<MergeWaits>>>,
     /// What a retarget of request 12 was answered as each time a stop was recorded (#9592).
     waits_at_record: Mutex<Vec<Option<MergeWaits>>>,
 }
@@ -131,7 +136,9 @@ impl Fake {
             unread: Mutex::new(Vec::new()),
             told: Mutex::new(Vec::new()),
             refused_told: Mutex::new(Vec::new()),
-            landed_within: Mutex::new(Vec::new()),
+            landing_reads: Mutex::new(0),
+            landing_gate: Mutex::new(None),
+            waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
         };
         fake.lists("o/r", "https://github.com/o/r");
@@ -244,6 +251,8 @@ impl Project for Fake {
         Some(2)
     }
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        let waits = self.holds.waits_on("github.com", 443, "o/r", 12);
+        self.waits_at_landed.lock().unwrap().push(waits);
         assert_eq!(on.path, "o/r");
         assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
         // Taken out first, so a read meanwhile on another thread does not wait on the lock.
@@ -254,14 +263,16 @@ impl Project for Fake {
         }
         *self.landing.lock().unwrap()
     }
-    fn landed_within(
-        &self,
-        on: &OnForge,
-        key: &MergeKey,
-        within: std::time::Duration,
-    ) -> Option<Landing> {
-        self.landed_within.lock().unwrap().push(within);
-        self.landed(on, key)
+    fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
+        assert_eq!(on.path, "o/r");
+        assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
+        *self.landing_reads.lock().unwrap() += 1;
+        let landing = *self.landing.lock().unwrap();
+        let gate = self.landing_gate.lock().unwrap().take();
+        mergehold::LandedRead::alongside(move || match gate {
+            Some(gate) => gate.recv().unwrap_or(landing),
+            None => landing,
+        })
     }
 }
 
@@ -2234,21 +2245,30 @@ fn a_request_queued_again_while_the_watch_read_it_open_stays_queued() {
 
 /// #9548, 5: the watch keeps a request the forge has queued before it answers where it landed,
 /// and so before the core takes its ask away: at no moment between is a retarget carried. Driven
-/// through the watch's own round (#9592, 3): as the ask's going is recorded, a retarget is
-/// already refused. Red where it was kept only once the watch had settled the ask.
+/// through the watch's own round (#9592, 3): right after the core lets the ask go, as it reads
+/// the next ask's request, and as the ask's going is recorded, a retarget is already refused.
+/// Red where it was kept only once the watch had settled the ask, or just before it did.
 #[test]
 fn the_watch_keeps_a_request_as_queued_before_its_ask_goes() {
     purlis_core::unsteered!();
     let project = Fake::new();
-    assert!(matches!(
-        answer(&project, &project.ask(12)),
-        Answer::MergeHeld { .. }
-    ));
+    for number in [12, 13] {
+        assert!(matches!(
+            answer(&project, &project.ask(number)),
+            Answer::MergeHeld { .. }
+        ));
+    }
     *project.landing.lock().unwrap() = Some(Landing::Queued);
+    project.waits_at_landed.lock().unwrap().clear();
 
     super::watched_once(&project);
 
-    assert!(project.holds.every().is_empty(), "the ask went");
+    assert!(project.holds.every().is_empty(), "both asks went");
+    assert_eq!(
+        *project.waits_at_landed.lock().unwrap(),
+        [Some(MergeWaits::Asked), Some(MergeWaits::Queued)],
+        "12 asked as its request was read, kept already as the core let its ask go and read 13's"
+    );
     assert!(matches!(
         project.recorded.lock().unwrap().last(),
         Some((4, Stop::AskAnswered(_)))
@@ -2294,10 +2314,13 @@ fn a_retarget_while_the_watch_reads_a_gone_ask_is_asked_of_the_forge_at_once() {
     assert_eq!(waits(&project), Some(MergeWaits::Queued));
 }
 
-/// #9592, 2: a retarget's read of whether a gone ask's request is queued is held to a short wait,
-/// for it runs on the forge route's own thread. Red where it waited for the forge's own timeout.
+/// #9592, 1 and 2: a retarget of a request whose ask went, where the forge has not answered
+/// within the short wait whether it was queued since, is refused as still being read, and after
+/// that wait, not the forge's own timeout: it runs on the forge route's own thread. Once the
+/// forge has answered that it is not queued, a retarget is carried. Red where a read past the
+/// wait was carried as not said (fail open).
 #[test]
-fn a_retargets_read_of_a_gone_ask_is_held_to_a_short_wait() {
+fn a_retarget_the_forge_has_not_answered_of_in_the_short_wait_is_refused() {
     purlis_core::unsteered!();
     let project = Fake::new();
     assert!(matches!(
@@ -2305,18 +2328,65 @@ fn a_retargets_read_of_a_gone_ask_is_held_to_a_short_wait() {
         Answer::MergeHeld { .. }
     ));
     super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
-    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    let (answer_read, read_answers) = channel();
+    *project.landing_gate.lock().unwrap() = Some(read_answers);
+    let started = std::time::Instant::now();
 
+    let waits = super::waits_in(&project, "github.com", 443, "o/r", 12);
+
+    let took = started.elapsed();
+    assert_eq!(waits, Some(MergeWaits::QueueBeingRead));
+    assert!(
+        took >= super::A_GONE_ASK_IS_READ_WITHIN
+            && took < super::A_GONE_ASK_IS_READ_WITHIN + std::time::Duration::from_secs(2),
+        "{took:?}"
+    );
+    assert!(super::A_GONE_ASK_IS_READ_WITHIN <= std::time::Duration::from_secs(5));
+    answer_read.send(Some(Landing::Open)).unwrap();
+    assert_eq!(
+        super::waits_in(&project, "github.com", 443, "o/r", 12),
+        None,
+        "the forge said it is not queued"
+    );
+}
+
+/// #9592, 4: retargets of one gone ask, while the forge has not answered of it, wait on one read
+/// of the forge, not a thread each; one the forge then answers queued is refused as queued.
+#[test]
+fn retargets_of_a_gone_ask_wait_on_one_read_of_the_forge() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
+    let (answer_read, read_answers) = channel();
+    *project.landing_gate.lock().unwrap() = Some(read_answers);
+
+    let said = std::thread::scope(|scope| {
+        let project = &project;
+        let routes: Vec<_> = (0..3)
+            .map(|_| scope.spawn(move || super::waits_in(project, "github.com", 443, "o/r", 12)))
+            .collect();
+        routes
+            .into_iter()
+            .map(|route| route.join().expect("the route answered"))
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(said, [Some(MergeWaits::QueueBeingRead); 3]);
+    assert_eq!(
+        *project.landing_reads.lock().unwrap(),
+        1,
+        "one read of the forge"
+    );
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    answer_read.send(Some(Landing::Queued)).unwrap();
     assert_eq!(
         super::waits_in(&project, "github.com", 443, "o/r", 12),
         Some(MergeWaits::Queued)
     );
-
-    assert_eq!(
-        *project.landed_within.lock().unwrap(),
-        [super::A_GONE_ASK_IS_READ_WITHIN]
-    );
-    assert!(super::A_GONE_ASK_IS_READ_WITHIN <= std::time::Duration::from_secs(5));
 }
 
 /// #9548, 4: the person queues the request on the forge after its ask went (Don't merge), and a
