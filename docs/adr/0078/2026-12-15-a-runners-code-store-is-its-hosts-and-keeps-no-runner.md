@@ -24,14 +24,23 @@ design §5 (P3).*
    send, or a forge repository's quarantine, still goes. Nothing in the store is a task's work:
    a chat neither reads nor writes it, so no task's work can be there.
 
-   *Residual, stated:* a host from before this amendment held no denial of the folder, so a
-   chat under it could have made `code-store/` and saved a task's files in it, and a host of
-   this version started later on the same runner (an SSH runner's new version beside the old,
-   or a restart in the same pod) leaves the folder out by name. This is the window every name
-   added to the left-out names has had, and `cache-homes`, which chats write, is left out by
-   name at any version. It closes once no runner runs a host from before this amendment; the
-   folder is written by no host before E3a, so a host that finds it before writing it could
-   also be made to count it, and that is left to E3a, the first writer.
+   *Residual, stated: the upgrade window.* A host from before this amendment compiles no
+   denial of the folder, and a runner can run one and then a host of this version (an SSH
+   runner's new version beside the old, or a restart in the same pod). Three things follow:
+
+   - a chat under the older host could have made `code-store/` and saved a task's files in it,
+     and the newer host's proof leaves the folder out by name;
+   - a chat the older host started, still running when the newer host first makes the store,
+     holds no denial of it, so it can read and write the store from then on;
+   - such a chat can make `code-store/` first, or a link in its place, or seed `partials/` or
+     `quarantine/` with what a writer would then take as its own.
+
+   This is the window every name added to the left-out names has had, and `cache-homes`, which
+   chats write, is left out by name at any version. It closes once no runner runs a host from
+   before this amendment, and its writers close what it lets a chat plant. **Required of the
+   first writers, E3a for `partials/` and G2 for `quarantine/`:** the host makes the store and
+   each folder in it itself, never through a link, and refuses or clears any it did not make
+   before it writes or reads one byte there.
 
 3. **The relay still carries no code stream over.** Its header said a transfer the link ended
    under "is refused, and the window sends it again". That still holds of the relay: a resume is
