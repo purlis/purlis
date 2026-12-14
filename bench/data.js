@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797273903072,
+  "lastUpdate": 1797281383366,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77700,6 +77700,48 @@ window.BENCHMARK_DATA = {
             "value": 101.21573649999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.509, 100.940, 101.216, 101.318, 102.792 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5c692d163368090d2fd8d123e859a5caf982b087",
+          "message": "Guards: read the command a secret exec runs, with or without a --, and the input xargs hands one with none (#9591) (#9632)\n\n* Floor: read a secret exec with no command without a panic (#9591)\n\nsecret exec with no -- records a wrapper layer that takes no word, so its\nindex equals taken.len(). The floor's xargs search indexed taken with it and\npanicked; read each layer's program with layer_program instead, here and in\nbranchgit's adds_words. Adds the oracle marker for the whole-list run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RK3QZBFEEK6RZY98693MQZ\nPurlis-Persona: steward\n\n* Remove the guard oracle marker (#9591)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RK3QZBFEEK6RZY98693MQZ\nPurlis-Persona: steward\n\n* Guards: read the command a secret exec runs with no -- before it (#9591, replaces #9599)\n\npurlis secret exec takes the first word after its vault that is none of its\noptions as the command, with or without a --. shellwrap::place reported every\nsuch word as a read, so the git arms and the floor never saw the command. It\nnow walks secret exec's options as the CLI parses them; a line with no command\nkeeps the CLI as its program, without a panic. Adds the guard oracle marker.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SKV5E8SZ8T03J2JTBR9GFY\nPurlis-Persona: steward\n\n* Remove the guard oracle marker (#9591)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SKV5E8SZ8T03J2JTBR9GFY\nPurlis-Persona: steward\n\n* Guards: a secret exec's first -- wins, and xargs before one with no command is unread (#9591, #9624 review round)\n\nThe CLI peels everything after the first -- off before its parser runs and\nruns that, so the guards read the command after the first -- wherever it\nfalls; the parser's walk applies only to a line with no -- at all. A command\nplaced without one may again be changed by a later --. A secret exec naming\nno command behind xargs or parallel takes their input as its command, and is\nheld as xargs env is. Marker commit: the oracle draws the whole list.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TEANT1FXNWC0NHFWDVD8D6\nPurlis-Persona: steward\n\n* Remove the guard oracle marker (#9591)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TEANT1FXNWC0NHFWDVD8D6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T19:42:49Z",
+          "tree_id": "4e7badd754d0974e3785903dcbe23ce30fe7478e",
+          "url": "https://github.com/purlis/purlis/commit/5c692d163368090d2fd8d123e859a5caf982b087"
+        },
+        "date": 1797281364816,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7163655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.651, 0.671, 0.716, 0.720, 0.730 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.657131,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.563, 16.590, 16.657, 16.664, 16.817 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.826382,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.449, 101.794, 101.826, 102.391, 102.810 ms"
           }
         ]
       }
