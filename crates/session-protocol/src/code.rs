@@ -121,8 +121,9 @@ where
 /// more window only once half of its window is read, so a sender waits on each half of it; at
 /// under 128 KiB in 30 seconds (about 4.3 KiB/s) a live but slow link waits past this bound and
 /// the send ends. No link a runner is reached over runs that slow; a bound on each write is kept
-/// so a dead one ends. A send whose window grew on a fast link and whose link then slows waits on
-/// more between grants, so its floor is higher: [`crate::link::ROOM_FOR_WINDOWS_TO_GROW`] says
+/// so a dead one ends. That holds while the stream's window is 256 KiB. Once Yamux has grown it,
+/// on a fast link or on a slow one whose buffers make its round trip read long, a send waits on
+/// more between grants and its floor is higher: [`crate::link::ROOM_FOR_WINDOWS_TO_GROW`] says
 /// how much (#9627).
 pub const STALLS_AFTER: Duration = Duration::from_secs(30);
 

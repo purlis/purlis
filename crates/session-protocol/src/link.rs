@@ -519,13 +519,16 @@ pub const MOST_STREAMS: usize = 256;
 /// While that room was nil, every stream stayed at 256 KiB: a code send over `docker exec` ran
 /// at about 4.5 MiB/s, and over SSH at 2.2 MiB/s (B2's rows, 2026-12-12). This room lets one
 /// stream reach 8.25 MiB, about 165 MiB/s over a 50 ms round trip and 25 MiB/s over 320 ms.
-/// A view never grows: its bytes in flight are held to its watermark, a quarter of 256 KiB, so
-/// its sender never spends half its window.
+/// A view rarely grows, as its watermark holds its bytes in flight to a quarter of 256 KiB; one
+/// that does holds its share of the room until it closes.
 ///
 /// **Why no more.** Yamux never shrinks a window, and grants more only once half of it is read,
-/// so a send whose window grew and whose link then slows waits on half of it between grants.
-/// At 8.25 MiB that is about 140 KiB/s held for [`crate::code::STALLS_AFTER`] before the send is
-/// cut as stalled; a larger room raises that floor with it.
+/// so a send whose window has grown waits on half of it between grants. At 8.25 MiB, a send that
+/// moves slower than about 140 KiB/s waits past [`crate::code::STALLS_AFTER`] and is cut as
+/// stalled; a larger room raises that floor with it. A window can grow on a slow link too: Yamux
+/// times the round trip by one ping every 10 s, and on a deeply buffered link that ping waits
+/// behind the bytes ahead of it, so the round trip reads long and the window doubles as if the
+/// link were fast.
 ///
 /// Only the receiving end grants a window, in Yamux's own window updates, so nothing on the wire
 /// changes: a peer of any version sends into what this end grants, and this end sends into
