@@ -125,8 +125,7 @@ impl World {
         assert_eq!(workspace, WS);
         for (branch, checkout) in [("main", true), (folder.branch.as_str(), false)] {
             let into = self.scratch.join("send.bundle");
-            let sent =
-                bundle_branch(&self.clone, None, branch, &[], &into, &self.scratch).unwrap();
+            let sent = bundle_branch(&self.clone, None, branch, &[], &into, &self.scratch).unwrap();
             let bundle = (sent.bundled == Bundled::Wrote).then_some(into.as_path());
             let checkout = checkout.then(|| format!("{HEADS}{branch}"));
             receive(

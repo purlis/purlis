@@ -10,18 +10,124 @@ use std::path::{Path, PathBuf};
 
 use purlis_session_protocol::session::BranchFolder;
 
-/// **The branch folder `cwd` is in**, in the project at `root`, as a runner is told of it: none
-/// where `cwd` is in no branch folder, or the folder is on no branch.
+use super::{git_failed, run};
+use crate::worktree::{self, git};
+
+/// **The workspace and branch folder `cwd` is in**, in the project at `root`, as a runner is
+/// told of it: none where `cwd` is in no branch folder, or the folder is on no branch. The
+/// commit name and email are the ones git would commit there with, and `origin` the clone's
+/// own, as an https address with no sign-in in it.
 pub fn branch_folder_of(root: &Path, cwd: &Path) -> Option<(String, BranchFolder)> {
-    let _ = (root, cwd);
-    None
+    let at = worktree::locate(root, cwd)?;
+    let tree = worktree::path_for(root, &at.workspace, &at.repo, &at.piece).ok()?;
+    let branch = super::current_branch(&tree)?;
+    let config = |key: &str| {
+        let ran = run(&tree, &["config", "--get", key]).ok()?;
+        ran.ok()
+            .then(|| ran.line().to_owned())
+            .filter(|value| a_value(value))
+    };
+    Some((
+        at.workspace,
+        BranchFolder {
+            repo: at.repo,
+            piece: at.piece,
+            branch,
+            name: config("user.name"),
+            email: config("user.email"),
+            origin: config("remote.origin.url").and_then(|url| https_with_no_sign_in(&url)),
+        },
+    ))
 }
 
-/// **The branch folder `folder` of `workspace`, on this runner**, checked out on its branch
-/// where it is not there yet.
+/// **The branch folder `folder` of `workspace`, on this runner**: its branch, which the
+/// desktop sent, checked out in the same place in this project's clone, with the person's
+/// commit name and email and the clone's `origin` kept in the clone. A folder already there is
+/// left as it is, with the work in it.
 pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<PathBuf, String> {
-    let _ = (root, workspace, folder);
-    Err("not yet".to_owned())
+    let (repo, piece) = (folder.repo.as_str(), folder.piece.as_str());
+    let path = worktree::path_for(root, workspace, repo, piece).map_err(|why| why.in_window())?;
+    let clone = crate::repofolder::folder(root, workspace, repo).map_err(|why| why.to_string())?;
+    let plain = git::Isolated::default();
+    crate::gitbroker::in_a_checked_clone_for(
+        root,
+        workspace,
+        repo,
+        &plain,
+        crate::gitbroker::Reaches::Local,
+        || -> Result<(), String> {
+            for (key, value) in [("user.name", &folder.name), ("user.email", &folder.email)] {
+                if let Some(value) = value.as_deref().filter(|value| a_value(value)) {
+                    keep(&clone, &["config", "--local", key, value])?;
+                }
+            }
+            if let Some(origin) = folder.origin.as_deref().and_then(https_with_no_sign_in) {
+                let has = run(&clone, &["config", "--local", "--get", "remote.origin.url"])
+                    .map_err(|why| why.to_string())?
+                    .ok();
+                let how = if has { "set-url" } else { "add" };
+                keep(&clone, &["remote", how, "origin", &origin])?;
+            }
+            if std::fs::symlink_metadata(path.join(".git")).is_ok() {
+                return Ok(());
+            }
+            worktree::readd(
+                root,
+                workspace,
+                repo,
+                piece,
+                worktree::Readd::Branch(&folder.branch),
+            )
+            .map_err(|why| why.in_window())?;
+            // The layer a cut writes into its folder, so the chat there runs with it.
+            let layered = crate::guest::wire(root, &path);
+            if !layered.complete() {
+                tracing::warn!("purlis: {}", layered.refusal(&path));
+            }
+            Ok(())
+        },
+    )??;
+    Ok(path)
+}
+
+/// Whether `value` is one line git takes as a value and never as an option.
+fn a_value(value: &str) -> bool {
+    !value.is_empty() && !value.starts_with('-') && !value.chars().any(char::is_control)
+}
+
+/// Runs the git call that keeps one setting of `clone`.
+fn keep(clone: &Path, args: &[&str]) -> Result<(), String> {
+    let ran = run(clone, args).map_err(|why| why.to_string())?;
+    if !ran.ok() {
+        return Err(git_failed("set the clone up", &ran).to_string());
+    }
+    Ok(())
+}
+
+/// `url` as an https address naming only a host and a path: an https one without its sign-in,
+/// or git's two SSH spellings rewritten; `None` for anything else.
+fn https_with_no_sign_in(url: &str) -> Option<String> {
+    let without_user = |authority: &str| {
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host)
+            .to_owned()
+    };
+    let (host, path) = if let Some(rest) = url.strip_prefix("https://") {
+        let (authority, path) = rest.split_once('/')?;
+        (without_user(authority), path)
+    } else if let Some(rest) = url.strip_prefix("ssh://") {
+        let (authority, path) = rest.split_once('/')?;
+        // SSH's port is not the web server's.
+        (without_user(authority).split(':').next()?.to_owned(), path)
+    } else if url.contains("://") {
+        return None;
+    } else {
+        // `user@host:path`.
+        let (before, path) = url.split_once(':')?;
+        (before.split_once('@')?.1.to_owned(), path)
+    };
+    super::forge_url(&format!("https://{host}/{path}")).map(str::to_owned)
 }
 
 #[cfg(test)]

@@ -2631,6 +2631,7 @@ pub(crate) fn by_its_names() -> Named {
         forge: None,
         runner: None,
         its_code_is_there: false,
+        folder: None,
         asked_to_run: crate::host::AskedToRun::default(),
         tools_allowed: None,
         plane_skills: false,

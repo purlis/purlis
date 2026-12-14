@@ -3506,6 +3506,11 @@ impl HostLink {
         self.version() >= session::KNOWS_TURNS
     }
 
+    /// Whether this host starts a chat in a branch folder of its own clone (1.110, #9608).
+    pub(crate) fn knows_branch_folders(&self) -> bool {
+        self.version() >= session::KNOWS_BRANCH_FOLDERS
+    }
+
     /// [`Self::fetch_code`], with the repository's turns among the refs answered (1.78, #5427):
     /// only of a host that [`Self::knows_turns`].
     pub(crate) fn fetch_code_with_turns(
@@ -5376,6 +5381,41 @@ impl HostedSessions {
         }
     }
 
+    /// **The branch folder a chat stands in, sent to its pool's runner** (#9608): its branch
+    /// goes beside the workspace's clones, where the runner does not hold the chat's code
+    /// already, and its start names the folder. None for a chat in no branch folder, and on a
+    /// host that shares this machine's folders.
+    fn sends_the_branch_folder(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        named: &crate::host::Named,
+    ) -> Result<Option<session::BranchFolder>, String> {
+        let stands = self
+            .kept_on_the_runner
+            .then_some(named.folder.as_deref())
+            .flatten()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd));
+        let Some((workspace, folder)) = stands else {
+            return Ok(None);
+        };
+        if !link.knows_branch_folders() {
+            return Err(OLDER_THAN_BRANCH_FOLDERS.to_owned());
+        }
+        if !named.its_code_is_there {
+            crate::runnercode::send_branch(
+                link,
+                project,
+                &self.root,
+                &workspace,
+                &folder.branch,
+                &folder.repo,
+                &self.sent,
+            )?;
+        }
+        Ok(Some(folder))
+    }
+
     /// [`Self::moving_link`], for the tests of what moves over it.
     #[cfg(test)]
     pub(crate) fn moving_link_in_a_test(&self) -> Result<(Arc<HostLink>, String), String> {
@@ -6755,6 +6795,11 @@ struct Begun {
     runner: Option<String>,
 }
 
+/// What a start of a chat in a branch folder is refused with on a runner before 1.110 (#9608).
+const OLDER_THAN_BRANCH_FOLDERS: &str = "the pool's runner is older than this app, so it can't \
+    start this chat on its branch. Nothing was started. Update the pool's runner, then start the \
+    chat again.";
+
 /// Each call is documented once, on [`SessionHost`].
 impl HostedSessions {
     /// Opens a terminal view of session `id` into `sink`, with at most `history` lines of
@@ -6949,6 +6994,7 @@ impl SessionHost for HostedSessions {
             named.its_code_is_there,
             named.workspace.as_deref(),
         )?;
+        let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
         let id = self.number_for(wanted)?;
         // The confinement the host composes for it, named to this window where its proxy is to
         // ask here (#2407), and heard before the start, so nothing its proxy does is missed.
@@ -6981,6 +7027,7 @@ impl SessionHost for HostedSessions {
             confinement: confinement.clone(),
             // Its forge route on this desktop, which its runner opens its doors from (#8734).
             forge: named.forge.clone(),
+            branch_folder,
             ..StartProgram::of(project, ProgramKind::Harness)
         };
         let unheard = |confinement: &Option<String>| {

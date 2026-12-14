@@ -37,14 +37,60 @@ pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
 
 /// Marks `branch` of the clone at `repo` as sent to run on a runner ([`AT_RUNNER`]).
 pub fn sent_to_run(repo: &Path, branch: &str) -> Result<(), Refused> {
-    let _ = (repo, branch);
+    carried(&format!("{HEADS}{branch}"))?;
+    let at = commit_of(repo, &format!("{HEADS}{branch}"))?;
+    let ran = run(repo, &["update-ref", &format!("{AT_RUNNER}{branch}"), &at])?;
+    if !ran.ok() {
+        return Err(git_failed("note that the branch runs on a runner", &ran));
+    }
     Ok(())
 }
 
-/// **The commits of a branch that ran on runner `pool` come onto the branch here** (#9608).
+/// **The commits made on a runner come onto the branch here** (#9608): each branch sent to run
+/// there ([`AT_RUNNER`]) whose fetched `refs/remotes/<pool>/<branch>` is ahead of it is fast
+/// forwarded, its folder's work tree with it, moved as [`take_over`] moves one. A branch with a
+/// commit or a change of its own here is left as it is: what the runner made stays under
+/// `refs/remotes/<pool>/`. Answers the branches that moved.
 pub fn bring_home(repo: &Path, scratch: &Path, pool: &str) -> Result<Vec<String>, Refused> {
-    let _ = (repo, scratch, pool);
-    Ok(Vec::new())
+    let mut moved = Vec::new();
+    for sent in super::refs_under(repo, &[AT_RUNNER])? {
+        let Some(branch) = sent.name.strip_prefix(AT_RUNNER) else {
+            continue;
+        };
+        let to = format!("{HEADS}{branch}");
+        let Some(here) = held(repo, &to)? else {
+            // The branch is gone here, and its note with it.
+            let _ = run(repo, &["update-ref", "-d", &sent.name]);
+            continue;
+        };
+        let Some(there) = held(repo, &format!("refs/remotes/{pool}/{branch}"))? else {
+            continue;
+        };
+        if there == here || !ancestor(repo, &here, &there) {
+            continue;
+        }
+        let tree = crate::worktree::fresh::checked_out_in(repo, branch)
+            .map_err(|why| Refused::Git(why.in_window()))?;
+        match tree {
+            Some(tree) => {
+                // Uncommitted work in it keeps it where it is.
+                let Ok(from) = agreed_tree(&tree, scratch, &[], &there) else {
+                    continue;
+                };
+                let to_tree = tree_of(&tree, &there)?;
+                let kept = IndexKept::of(&tree, scratch)?;
+                move_tree(&tree, &from, &to_tree, &to, &there, || kept.put_back())?;
+            }
+            None => {
+                let ran = run(repo, &["update-ref", &to, &there, &here])?;
+                if !ran.ok() {
+                    return Err(git_failed("move the branch", &ran));
+                }
+            }
+        }
+        moved.push(branch.to_owned());
+    }
+    Ok(moved)
 }
 
 /// **A work tree as it is now**: the branch it is on, the commit, and a snapshot commit of its

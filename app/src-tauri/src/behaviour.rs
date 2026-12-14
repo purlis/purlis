@@ -369,6 +369,7 @@ mod on_a_cluster_pool;
 mod pool_journey;
 mod pool_setup;
 mod pool_setup_try;
+mod pool_task_branch;
 mod remote_logins;
 mod runs_on_order;
 mod ssh_reconnect;
@@ -2388,6 +2389,7 @@ fn named(first_message: &str, without_sandbox: bool) -> crate::host::Named {
         forge: None,
         runner: None,
         its_code_is_there: false,
+        folder: None,
         runs_on: None,
         asked_to_run: crate::host::AskedToRun::default(),
         tools_allowed: None,

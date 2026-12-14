@@ -53,8 +53,8 @@ use std::time::{Duration, Instant};
 
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
-    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitRefused, Doing, HarnessReason, Hearing,
-    Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput,
+    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitRefused, Doing, HarnessReason,
+    Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -361,10 +361,20 @@ pub type HandOn = Box<dyn Fn(u64, &Heard) -> bool + Send + Sync + 'static>;
 /// Whether process `pid` is a window the host links now.
 pub type IsAWindow = std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync + 'static>;
 
+/// A chat composed here in a branch folder (#9608).
+#[derive(Debug, Clone)]
+struct InAFolder {
+    folder: std::path::PathBuf,
+    persona: Option<String>,
+    chat: Option<String>,
+}
+
 /// **The host's half**: hands every line its hook channel admits on to the window, and gives
 /// the hook what the window replied ([`Relaying::hearing`]).
 pub struct Relaying {
     hand_on: HandOn,
+    /// The chats composed here in a branch folder (#9608), whose commits are made here.
+    folders: Mutex<HashMap<u32, InAFolder>>,
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, Awaiting>>,
     /// Where what the window carries back is recorded, where this host keeps the event log.
@@ -455,6 +465,7 @@ impl Relaying {
     fn built(hand_on: HandOn, keeping: Option<Keeping>) -> Arc<Relaying> {
         Arc::new(Relaying {
             hand_on,
+            folders: Mutex::default(),
             next: AtomicU64::new(a_first_number()),
             waiting: Mutex::default(),
             keeping,
@@ -691,7 +702,88 @@ impl Relaying {
 
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
     /// looks at the asker, and tells the window once it has hung up.
+    /// **Chat `number` was composed here in branch folder `folder`** (#9608), as persona
+    /// `persona` with the id `chat`: its commits are made here, never asked of the window,
+    /// whose machine does not hold that folder's work.
+    pub fn commits_in(
+        &self,
+        number: u32,
+        folder: &std::path::Path,
+        persona: Option<&str>,
+        chat: Option<&str>,
+    ) {
+        let stands = InAFolder {
+            folder: folder.to_path_buf(),
+            persona: persona.map(str::to_owned),
+            chat: chat.map(str::to_owned),
+        };
+        self.folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(number, stands);
+    }
+
+    /// Chat `number` has ended: nothing commits for its number until a start says where again.
+    pub fn commits_nowhere(&self, number: u32) {
+        self.folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&number);
+    }
+
+    /// The commit `ask` of a chat composed here in a branch folder, made by the same core code
+    /// the app commits with for a chat on its own machine, unsigned: the signing key stays
+    /// there. `None` for any other chat, whose ask the window answers.
+    fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
+        let stands = self
+            .folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&ask.chat)
+            .cloned()?;
+        let root = self.at()?;
+        let live = stands.chat.clone().map(|id| crate::piececlaim::Live {
+            id,
+            chat: Some(ask.chat),
+            back: true,
+            title: None,
+        });
+        let asker = crate::gitbroker::Asker {
+            chat: ask.chat,
+            cwd: Some(stands.folder),
+            persona: stands.persona,
+            harnessed: true,
+            unsandboxed: false,
+            open: crate::gitbroker::Open::FromAsker,
+            roots_git_held: false,
+            unreadable: Vec::new(),
+            config: None,
+            id: stands.chat,
+            live: Some(live.into_iter().collect()),
+            policy: None,
+        };
+        let identity = crate::worktree::git::Isolated::default();
+        let (answer, refused) =
+            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
+        // The person hears of a commit the scan stopped, as of one on their own machine.
+        if let Some(commit_refused) = refused {
+            let line = Heard::Refused(CommitRefused {
+                chat: ask.chat,
+                commit_refused,
+            });
+            if let Err(why) = self.taken(ask.chat, &line) {
+                tracing::info!("purlis: the window was not told of a refused commit: {why}");
+            }
+        }
+        Some(answer)
+    }
+
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
+        if let Ask::Commit(commit) = &ask
+            && let Some(answer) = self.commit_here(commit)
+        {
+            return answer;
+        }
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
             browse.waited = false;

@@ -384,6 +384,40 @@ pub(crate) fn send_ahead(
     Ok(())
 }
 
+/// **Send `branch` of `repo`'s clone in `workspace`** to the runner, for the branch folder a
+/// chat starts in there (#9608): committed work alone, with nothing checked out. It is noted
+/// here as running there, so its commits come back onto it ([`codelink::bring_home`]).
+pub(crate) fn send_branch(
+    link: &HostLink,
+    project: &str,
+    root: &Path,
+    workspace: &str,
+    branch: &str,
+    repo: &str,
+    sent: &Sent,
+) -> Result<(), String> {
+    let rel = format!("workspaces/{workspace}/{repo}");
+    let repo = folder_of(root, &rel)?;
+    let have = have_of(link, project, &rel, sent);
+    let held = whole_if_refused(&have, |have| {
+        let scratch = scratch()?;
+        let into = scratch.path().join("branch.bundle");
+        codelink::bundle_branch(&repo, None, branch, have, &into, scratch.path())
+            .map_err(|why| NotSent::from(why.to_string()))
+            .and_then(|bundled| {
+                let bundle =
+                    (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
+                link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
+            })
+    })
+    .map_err(|why| {
+        lock(sent).remove(&rel);
+        not_sent(&rel, &why)
+    })?;
+    lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
+    codelink::sent_to_run(&repo, branch).map_err(|why| why.to_string())
+}
+
 /// What a send of the repository at `rel` that did not land says, `why`, a start's or one ahead
 /// of a move: one the runner may have taken (#8550) never says it did not reach it.
 pub(crate) fn not_sent(rel: &str, why: &NotSent) -> String {
@@ -815,6 +849,14 @@ fn fetch_clones(
         });
         match fetched {
             Ok(came) => {
+                // A branch that ran there takes its commits here (#9608). What does not stays
+                // under `refs/remotes/<pool>/`, so a failure is only logged.
+                if let Err(why) = folder_of(root, rel).and_then(|repo| {
+                    let scratch = scratch()?;
+                    codelink::bring_home(&repo, scratch.path(), pool).map_err(|why| why.to_string())
+                }) {
+                    tracing::warn!("purlis: in {}: {why}", shown(rel));
+                }
                 if let Some(config) = tips_in {
                     let tips: Vec<String> = came.into_iter().map(|one| one.oid).collect();
                     // Only a record: a tip not in it keeps an older runner, never loses work.

@@ -6901,6 +6901,7 @@ impl Chats {
                     &crate::host::Named {
                         runner: own_runner.clone(),
                         its_code_is_there,
+                        folder: chat.cwd.clone(),
                         asked_to_run: own_start
                             .as_ref()
                             .map(|start| start.asked_to_run.clone())
