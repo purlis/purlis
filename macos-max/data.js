@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797238475794,
+  "lastUpdate": 1797239854865,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -31368,6 +31368,126 @@ window.BENCHMARK_DATA = {
             "value": 130.5,
             "unit": "ms",
             "extra": "median of 10 switches: 116, 118, 144, 124, 133, 125, 130, 136, 131, 132 ms; worst 144 ms; commit 37eec38d1191067a0b3d51c04b89bdd6d0488fbb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0e8c01c299abece0a0464c57f6e07d1d00136268",
+          "message": "Fake forge behind the real window: a loopback server in fake-harness, the e2e transport, and #739's spec (part of #9501) (#9582)\n\n* Fake forge behind the real window: a loopback server, the e2e build's transport, and #739's spec (part of #9501)\n\nfake-forge serves FakeForge over loopback HTTP (serve.rs): /<host>/<path> is asked as\nhttps://<host>/<path>, so REST, GraphQL and git's smart HTTP share one root, with a small\n/_fake/ control surface (CI plan, clock, unknown requests). fake-harness --serve-forge runs it;\nthe scenario jobs already build fake-harness beside the app, so no workflow changes.\n\nThe e2e build's stand-in transport sends the window's forge calls to the served forge while\nthe run's PURLIS_E2E_SERVED_FORGE file names one, over the shipped Http transport with the\nsign-in's token (ApiRoot::served_at, fenced builds only), and to the recording otherwise.\n\nwork-journey.state.e2e.ts walks #739 through the built window: Work view, Start a chat on\nthis, Push with Closes #n, each card state, and the merge closing the issue.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: push through pushInsteadOf, so the origin purlis reads stays github.com's (part of #9501)\n\nThe first scenario run showed git remote get-url origin answering the server's loopback address\nunder insteadOf, which no plane declares as a forge, so the clone was never watched and the Work\nview listed nothing. pushInsteadOf rewrites only pushes.\n\nAlso: servedForge.test.ts reads Rust (RUST_READERS), and the native-transport guard names\ne2eforge.rs, whose served-forge transport the resolver's handed-over factory returns.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Work journey spec: start on the run's reporting profile; served forge's spellings held beside the recording's (part of #9501)\n\nThe spec's own project had no profile but the built-in Claude Code, so the picker asked for a\nsandbox-only profile and started nothing: it now takes the launch project's charter.local.toml,\nas every-ask-from-the-hand.state.e2e.ts does. servedForge.test.ts reads no Rust any more, so\nci.yml's list of Rust-reading vitest files stays as it is; its spelling checks moved into\nrecordedForge.test.ts, which that list already holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Work journey spec: say what the push question said when it does not say Closes, and cancel it (part of #9501)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: the e2e build routes the window's push there, in place of the run's git config (part of #9501)\n\nA push refuses a clone whose git config rewrites where pushes go (pushInsteadOf), as it should,\nso the spec's git config could not carry the push. The app's push route (Reach.route, the URL\nas printed in every other build) sends https://<host>/... to the served forge's\n<root>/<host>/... while the run serves one, in the e2e build alone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Git: a test build's push may reach a forge served on loopback over plain http (part of #9501)\n\nThe one-credential rule refuses plain http for every network git. In a test or fenced build\n(the scenario run's) a line whose every URL is http to 127.0.0.1, localhost or [::1], with no\nuser information, takes protocol.http.allow=always, as forge::http lets a token reach a\nloopback forge there. Every build anyone is given keeps the refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: the push's request is asked of it too, in the e2e build (part of #9501)\n\nThe push asks for its request as Caller::command, which the window's process sends to the\nforge's CLI. While a scenario run serves a forge, the app's backend for a repo is the served\nforge's, with a stand-in token the served forge does not check.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: its clock keeps up with the wall clock; the spec picks Closed by its segment's label (part of #9501)\n\nA CI run the fake plans moves on only as its clock does, and the window reads it as time\npasses, so the server brings its clock up to the wall clock's time every 50 ms (never back, so\na spec's own move stands). The Work view's Open/Closed choice is a segmented control whose\nradio carries no words: the spec clicks the segment's label.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Work journey spec: no CI badge in a scenario run, which turns background forge checks off (part of #9501)\n\nThe scenario run sets PURLIS_NO_BACKGROUND_CHECKS for every spec (wdio.conf.ts), so the window\nreads no folder's CI there and the card's CI failing is never drawn. The spec keeps the second\npush (one request kept) and the card's running, request and needs-you states; the CI badge stays\nshown in-process by workstart/tests/journey.rs (W16).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T08:08:31Z",
+          "tree_id": "613b1543fd64660653dc65a4d7187038a64d48da",
+          "url": "https://github.com/purlis/purlis/commit/0e8c01c299abece0a0464c57f6e07d1d00136268"
+        },
+        "date": 1797239839018,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 42, 46, 42, 40, 41, 40, 41, 42 ms; worst 49 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 64, 45, 42, 44, 42, 42, 46, 43, 43, 44 ms; worst 64 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 50, 50, 49, 51, 51, 52, 49, 53, 48 ms; worst 53 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 54, 51, 47, 51, 49, 49, 47, 52, 44 ms; worst 54 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 51, 53, 40, 50, 41, 48, 39, 45 ms; worst 53 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 310.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 304, 309, 307, 310, 323, 328, 328, 304, 317 ms; worst 328 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 47, 39, 49, 59, 49, 38, 48, 62, 50 ms; worst 66 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 144, 127, 123, 145, 126, 143, 128, 120, 123 ms; worst 145 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 39, 41, 41, 39, 42, 41, 38, 41 ms; worst 47 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 42, 39, 39, 38, 39, 37, 40, 40 ms; worst 42 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 41, 43, 43, 44, 42, 43, 42, 44 ms; worst 44 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 34, 38, 43, 39, 45, 42, 42, 40, 43 ms; worst 45 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 41, 43, 41, 39, 40, 37, 44, 59 ms; worst 59 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 258, 259, 261, 279, 256, 261, 257, 262, 278 ms; worst 279 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 48, 37, 53, 46, 41, 44, 46, 40, 54 ms; worst 54 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 132,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 124, 136, 145, 132, 132, 145, 124, 126, 129 ms; worst 145 ms; commit 0e8c01c299abece0a0464c57f6e07d1d00136268, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
