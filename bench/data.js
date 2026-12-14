@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797238562520,
+  "lastUpdate": 1797239774970,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77406,6 +77406,48 @@ window.BENCHMARK_DATA = {
             "value": 102.05464900000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.843, 101.830, 102.055, 102.124, 102.494 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "5d954b0f780485e178069bf65983e63de13bda8e",
+          "message": "Code to runners: a died take's redo removes its new files and clears a dead git's locks (D3 follow-up) (#9550)\n\n* Code to runners D3 follow-up: tests for a died take's redo (red)\n\nA death after the restore, the dead take's new files on a redo, stale git\nlocks, a take that waits for another, both callers of check_out_fresh, and\nthe app test now pins that its first take died (part of #9350).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: a died take's redo removes its new files and clears a dead git's locks (green)\n\nThe index names the branch's files and the snapshot's before the restore,\nso a redo's read-tree --reset -u removes what a dead take added. A check-out\nholds an flock on .git (unix), and under it, with HEAD unborn, clears a\nstale index.lock or HEAD.lock. The fragment says a runner stuck under an\nearlier version stays so (part of #9350; leftovers in #9533).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: the app test reads HEAD through forklock, as clippy asks\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: tests for the review's fixes (red)\n\nThe index knows each file's times after a take; a program started holding\na lock keeps it after its starter closes the file; a repository whose .git\nis a file is checked out; the stale-lock test is unix-only.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n* Code to runners D3 follow-up: the review's fixes (green)\n\nAfter the index goes back to the branch, update-index --refresh gives it\neach file's times, so plumbing sees only the snapshot's changes. Every git a\ncheck-out runs holds a copy of the .git lock (forklock::spawn_holding, a dup\nunder the fork lock's write side), so a git that outlives its serve keeps\nthe next take out. A .git that is a file has nothing to clear. Comments now\nname the chat's orphan branch and the remaining death window (#9533).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9MD8SZ0801A5FSTARMMZYRJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T08:28:49Z",
+          "tree_id": "3af81ec6c4e7a88e851f4ab87036185680910517",
+          "url": "https://github.com/purlis/purlis/commit/5d954b0f780485e178069bf65983e63de13bda8e"
+        },
+        "date": 1797239763985,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.623529,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.596, 0.604, 0.624, 0.625, 0.628 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.644282,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.434, 16.628, 16.644, 16.663, 16.825 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.57351,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.788, 101.000, 101.574, 101.894, 103.302 ms"
           }
         ]
       }
