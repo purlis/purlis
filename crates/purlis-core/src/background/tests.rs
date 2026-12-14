@@ -153,3 +153,32 @@ fn a_real_start_reads_the_program_s_output_in_the_background_class() {
         assert_eq!(refused.code(), Some(70), "taskpolicy is on every Mac");
     }
 }
+
+/// **A chat's build runs below the window on macOS** (#8558): under the utility QoS clamp, the
+/// program and its arguments after it, as `taskpolicy` execs them in its own place.
+#[test]
+fn the_class_below_the_window_is_the_utility_clamp_on_macos_and_plain_elsewhere() {
+    let program = OsString::from("/usr/bin/cargo");
+    let args = ["test", "-p", "x"].map(OsString::from).to_vec();
+    let clamped = below_the_window(Platform::MacOs, &program, &args).expect("macOS lowers it");
+    let started: Vec<String> = std::iter::once(clamped.get_program())
+        .chain(clamped.get_args())
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        started,
+        line(&[
+            TASKPOLICY,
+            "-c",
+            "utility",
+            "/usr/bin/cargo",
+            "test",
+            "-p",
+            "x"
+        ])
+    );
+    assert!(below_the_window(Platform::Linux, &program, &args).is_none());
+    assert!(below_the_window(Platform::Windows, &program, &args).is_none());
+    assert!(could_not_lower(Some(70)));
+    assert!(!could_not_lower(Some(101)) && !could_not_lower(None));
+}

@@ -381,7 +381,8 @@ const BUILD_SCRIPT: &str = r#"use std::io::Write as _;
 fn line(what: &str) {
     let path = env!("SLOT_LOG");
     let mut log = std::fs::OpenOptions::new().append(true).create(true).open(path).unwrap();
-    writeln!(log, "{what} {}", std::process::id()).unwrap();
+    // One write a line: two scripts start together, and `writeln!` on a file writes in pieces.
+    log.write_all(format!("{what} {}\n", std::process::id()).as_bytes()).unwrap();
 }
 fn main() {
     line("start");
