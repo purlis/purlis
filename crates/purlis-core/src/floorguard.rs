@@ -1084,6 +1084,9 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         !PANICS_IN_THE_READING.get(),
         "the floor panics on purpose inside its reading (a test's seam)"
     );
+    // zsh's `BRACE_CCL` makes a brace with no comma an expansion, wherever this line or one
+    // around it may turn it on (#9562's second review).
+    let _ccl = merge::BraceCcl::for_line(cmd);
     let said = floor_as_written(cmd, unattended, depth);
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;

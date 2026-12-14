@@ -92,11 +92,7 @@ impl StrictUpstream {
             .accept_encoding(AutoHeaderValue::None)
             .accept(AutoHeaderValue::None)
             .user_agent(AutoHeaderValue::None)
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
+            .tls_config(crate::tlsroute::ureq_tls())
             .build()
             .new_agent();
         Self { agent }

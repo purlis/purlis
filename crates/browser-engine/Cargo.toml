@@ -38,8 +38,11 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 # Chrome for Testing ships as a zip. Only the deflate reader, on the zlib-rs backend flate2
 # already links; the one crate it adds is typed-path, its path handling.
 zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-# The one download: core's own client and features, so the tree gains no crate.
-ureq = { version = "3.4", default-features = false, features = ["rustls", "platform-verifier"] }
+# The one download: core's own client, over `ring` as core's is (`rustls-no-provider`: since
+# 3.6 the `rustls` feature brings aws-lc-rs), with the web's roots it always checked against,
+# so the tree gains no crate.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # When a manifest was issued, read as RFC 3339.
 jiff = { workspace = true, features = ["serde"] }
 # A screenshot's blanked fields are painted over in purlis, not in the page: the engine's PNG is

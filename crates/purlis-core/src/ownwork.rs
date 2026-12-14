@@ -32,6 +32,7 @@ use jiff::SignedDuration;
 pub mod kept;
 pub mod last;
 pub mod pieces;
+pub mod running;
 
 /// **How long a background shell, or the wait for a recurring wake-up's next run, holds a
 /// chat's turn's end from the person** (#3878): one hour, the operator's ruling. Past it with no
