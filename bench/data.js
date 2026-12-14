@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797207304101,
+  "lastUpdate": 1797215338766,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77280,6 +77280,48 @@ window.BENCHMARK_DATA = {
             "value": 101.791438,
             "unit": "ms",
             "extra": "median of 5 runs: 100.209, 101.604, 101.791, 102.101, 102.773 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "fa5fe52e204c84a214a6d49ed9ca68c21b0895ad",
+          "message": "Build slots part 2: build-slot is a core word, and the pool test writes its programs before any chat starts (#9598)\n\n* Build slots: a design for machine-wide limits on chats' builds (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P159G9Y2DGHGNEQRKES8A6\nPurlis-Persona: steward\n\n* Build slots design: revised after three review rounds (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P159G9Y2DGHGNEQRKES8A6\nPurlis-Persona: steward\n\n* Build slots: the machine-wide pool and its hook line (part 1 of #9561)\n\nThe session host keeps one pool of N = T/4 slots of width K = T/N for every\nproject it holds. A chat's build_slot line on its own hook socket, admitted by\nits token, hands the connection on as the lease; one thread polls them all and\na hangup frees what it held. One slot per chat, the oldest waiting chat first,\na waiter past 20 minutes told to build 2 wide, and answers that carry counts\nonly. Next::of reads the host's answers into a width that fails open and never\nexceeds a slot's. The design doc records the sccache measurement: rustc run by\nthe chat's sccache server takes the server's own jobserver (T - 1 tokens), not\nthe slot's fifo.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9P2ND2EHA440VHCR1R0M0GH\nPurlis-Persona: steward\n\n* Build slots: a free slot before overflow, overflow meets the wait and is capped machine-wide, shared poll handles (#9567 review)\n\n- settle grants free slots before it sends anyone narrow, and going narrow meets the chat's\n  wait as a grant does, so a chat that keeps asking is no longer sent narrow for ever.\n- At most N (the slot count) builds run narrow at once machine-wide; one more past its wait\n  keeps waiting. A chat's 9th build waits (per-chat bound 64, a quarter of 256).\n- The poll thread shares Arc<UnixStream> handles in place of a try_clone per loop, and a\n  failing poll is logged once and retried every second, never spun on.\n- Design doc: the true load bound, the sccache paragraph, the stale shipping line.\n- Tests: free slot after overflow, the overflow cap, the 256 cap, a holder skipped for a\n  younger chat, T=6 and T=2, a byte after the line, Relaying::chat_went, a grant and an\n  overflow on the same tick.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PD5Z70GERZVKVGH7GVTX1S\nPurlis-Persona: steward\n\n* Build slots: a chat's cargo takes its slot and runs under a jobserver of its width (part 2 of #9561)\n\nA sandboxed Claude Code chat's cargo is a shim that runs purlis build-slot: it asks the\nhost's pool for the chat's slot over the hook socket, waits its turn, and runs the real\ncargo under a private fifo jobserver of the slot's width. The slot is the connection, so a\nkilled build frees it; with no host it builds at once, no wider than a slot. The shim's\nfolder goes first on PATH inside the chat's sandbox alone.\n\nsccache 0.19 was measured to take no inherited jobserver, so its own pool is left as it is\nand the remedy is recorded in the design for a ruling.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBVF5E07Y2JQH247ZJBQTP\nPurlis-Persona: steward\n\n* buildslots: rename Counts to SlotCounts, one Counts per core (R-280)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PT9CZ6CT4W965ACCQE9SCS\nPurlis-Persona: steward\n\n* Build slots: one narrow seat per chat, and the exact load bound (#9561, after #9567's review)\n\nA chat's past-wait builds share its age, so one settle could give that chat every narrow\nseat and leave another chat past its wait waiting. A chat already building narrow is now\nskipped for a seat. The load bound is N x K + N x min(2, K): 1.5 T from 4 cores up, and\nat most 2 T below that (4 on 2 cores, 5 on 3), where 1.5 T was said for every machine.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9PBVF5E07Y2JQH247ZJBQTP\nPurlis-Persona: steward\n\n* Build slots part 2, review fixes: bounded host silence, a fifo-free run half, signals to cargo's group (#9577's review)\n\n- A host that takes the line and says nothing for 10 s is no host: the\n  build runs unslotted, a slot wide. One silent after a place for 22\n  minutes lets it go narrow. The connect is bounded too.\n- cargo run's run half gets no fifo and CARGO_BUILD_JOBS=K, so a cargo\n  its program starts asks for its own slot.\n- TERM, INT and HUP are caught from before cargo starts and passed to\n  cargo's own process group; the command ends by the signal that ended\n  cargo.\n- --help/-h runs at once; cargo run with JSON messages holds back its\n  build half's output unless the build fails.\n- No fifo is named in MAKEFLAGS from a path with whitespace.\n- sccache remedy 4 measured in the foreground: still its own pool (#9578).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9Q1NZKMKKTY25VTNMPDADCZ\nPurlis-Persona: steward\n\n* Build slots part 2, re-review fixes: a silence window, not a ceiling; cargo in the shim's group; the nested mark without a fifo (#9579's re-review)\n\n- The host says each waiter's place again every minute, and the shim gives up only after\n  5 minutes with no line (QUIET_AT_MOST), never at a deadline from its ask: a healthy host\n  holding a build past 20 minutes while every narrow seat is taken no longer sends it narrow,\n  uncounted, at 22 minutes.\n- cargo stays in the shim's process group, as in the first version, so a SIGKILL of the group\n  ends it too; TERM, INT and HUP sent to the shim alone are passed on to cargo's pid.\n- A build half whose temp folder has whitespace (no fifo) is still marked as inside a slotted\n  build (PURLIS_BUILD_SLOT_INSIDE), so a cargo inside it runs at once; the run half is not.\n\nPart of #9561.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QHXYJ42K4SFZQ0EP8WNDS6\nPurlis-Persona: steward\n\n* Build slots: purlis build-slot --help answered by clap, the inside marker only where no fifo is named, doc comments on their items (#9586)\n\nThe usage line names `purlis build-slot`, and every_charter_command_a_message_names_is_a_command_this_binary_has\nasks `purlis build-slot --help` of the binary. The word was answered only before clap, which\ntook --help for a program. It now falls through to a hidden BuildSlot subcommand that documents it.\n\nPURLIS_BUILD_SLOT_INSIDE counts only where no fifo is named. A process that outlived its slotted\nbuild keeps the marker after the fifo is gone, and its later cargo now asks for a slot of its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9QZXNS8Z2WWS7K3AMFC8ZVE\nPurlis-Persona: steward\n\n* Build slots part 2: build-slot is a core word, and the pool test writes its programs before any chat starts\n\nThe hidden build-slot subcommand is a word the parser answers, so CORE_WORDS lists it\n(core_word_tests). chats_builds_never_run_more_at_once_than_the_pools_slots rewrote the\nshared stand-in cargo while earlier chats ran it, which fails on Linux with Text file busy;\nevery program is now written before any chat starts.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RDBYW8D8QZF70GH1T6H2VM\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (CORE_WORDS), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RRGGX14CQD5PT48GYJ2BGV\nPurlis-Persona: steward\n\n* Oracle marker removed: its run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RRGGX14CQD5PT48GYJ2BGV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T01:23:23Z",
+          "tree_id": "e1a7ed0e5a83829cb754fa23fd447d184ef16853",
+          "url": "https://github.com/purlis/purlis/commit/fa5fe52e204c84a214a6d49ed9ca68c21b0895ad"
+        },
+        "date": 1797215322410,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.556285,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.545, 0.555, 0.556, 0.569, 0.575 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3229015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.286, 16.287, 16.323, 16.353, 16.400 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8948225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.206, 100.851, 100.895, 101.412, 102.218 ms"
           }
         ]
       }
