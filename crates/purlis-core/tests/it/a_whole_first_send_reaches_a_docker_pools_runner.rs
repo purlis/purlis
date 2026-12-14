@@ -11,7 +11,7 @@
 //!   default memory and at half of it: each is taken, and the runner's cgroup counts no
 //!   out-of-memory kill;
 //! - the runner's home, on the engine's disk, filled until too little is left for the send:
-//!   refused as a full disk, with the link up;
+//!   refused `no_room` (D1, #9345), with the link up;
 //! - the runner's container stopped mid-send: the link ends under the send, in the words of
 //!   2026-12-09 (the pinning cell, which P2 turns over);
 //! - the `docker exec` that carries the link killed mid-send: the link ends, the runner runs on;
@@ -41,6 +41,10 @@ const HALF_MEMORY: u64 = DEFAULT_MEMORY / 2;
 /// What the disk cell leaves free on the runner's home: room for a runner's host and its
 /// project, not for the send.
 const ROOM_LEFT_MIB: u64 = 96;
+
+/// The code a runner short of room refuses a send with (D1, #9345: `session::NO_ROOM`, which this
+/// branch cannot name until main is merged in).
+const NO_ROOM: &str = "no_room";
 
 /// The file that fills it.
 const FILLER: &str = ".b2-filler";
@@ -214,8 +218,8 @@ fn a_generated_repository_reaches_a_fresh_runner_and_its_successor_at_half_the_m
 }
 
 /// **Docker's disk full** (D9.3's second cause): the runner's home, on the engine's disk, is
-/// filled until [`ROOM_LEFT_MIB`] is left, less than the send. The runner refuses it in words that
-/// name a full disk; the link stays up; nothing is taken. The filler goes as soon as the send
+/// filled until [`ROOM_LEFT_MIB`] is left, less than the send. The runner refuses it `no_room`, its
+/// typed refusal (D1, #9345), read by its code and never from its words; the link stays up; nothing is taken. The filler goes as soon as the send
 /// ends, and the home with the runner. A volume made beforehand of a bounded size is no way in: a
 /// runner's home is a volume made for it alone, and `Docker::make` refuses one already there.
 #[test]
@@ -287,9 +291,10 @@ fn a_runner_home_too_small_for_the_send_refuses_it_as_a_full_disk_and_the_link_s
         .err()
         .and_then(|error| error.refusal())
         .unwrap_or_else(|| panic!("the send was not refused: {}", ended.said()));
-    assert!(
-        dockerpool::names_a_full_disk(&refusal.why),
-        "the refusal names a full disk: {}",
+    assert_eq!(
+        refusal.code,
+        NO_ROOM,
+        "the refusal is `no_room`: {}",
         ended.said()
     );
     assert!(seen.running, "the runner runs on");

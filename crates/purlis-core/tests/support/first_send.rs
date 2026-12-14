@@ -89,12 +89,15 @@ pub fn purlis_history(into: &Path) -> Repo {
     let dir = into.join("purlis");
     std::fs::create_dir_all(&dir).unwrap();
     git(&dir, &["init", "-q", "-b", "main", "."]);
+    // `main` is the new repository's HEAD, unborn: git refuses to fetch into the branch HEAD names
+    // without `--update-head-ok` (run 49239653320).
     git(
         &dir,
         &[
             "fetch",
             "-q",
             "--no-tags",
+            "--update-head-ok",
             top.to_str().unwrap(),
             "HEAD:refs/heads/main",
         ],
