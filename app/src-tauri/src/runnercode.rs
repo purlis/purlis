@@ -410,7 +410,10 @@ pub(crate) fn send_branch(
     branch: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    let rel = format!("workspaces/{workspace}/{clone}");
+    let rel = clones_of(root, workspace)
+        .into_iter()
+        .find(|rel| rel.rsplit('/').next() == Some(clone))
+        .ok_or_else(|| format!("workspace {workspace} holds no repository {clone} to send"))?;
     let repo = folder_of(root, &rel)?;
     send_committed(link, project, &repo, rel, branch, sent)?;
     codelink::sent_to_run(&repo, branch).map_err(|why| why.to_string())
