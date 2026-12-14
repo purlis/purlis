@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797263066642,
+  "lastUpdate": 1797274636519,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -32208,6 +32208,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 126, 132, 126, 137, 119, 120, 135, 125, 128 ms; worst 137 ms; commit 2606a466b538bb20c7367136e092423f76310b2f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "52fe59e6f82c74f3507600f1a5945f63401a855b",
+          "message": "Guards lay out a text with no heredoc body and no parameter brace without walking it, and find a line's first substitution once (#9628)\n\n* Guards share a large text's kept segment readings instead of copying them at each ask\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Guards lay out a text with no heredoc body without walking it, and find a line's first substitution once\n\nThe whole verdict on the nightly budget's long lines of substitutions holding\nheredoc openers ran 1.0 to 2.7 s on main, over the hook's 1 s (stress.yml).\n\n- heredoc::layout_of answers a text with no `<<`, or all on one line, as\n  command lines alone, which is what the walk answered for it: no body can\n  stand in such a text. The guards ask it of the line and of each\n  substitution's text, and it was over a third of the verdict.\n- heredoc::bodies_line_by_line found whether a substitution opens before each\n  heredoc opener by copying all of the line before it, a square of a line of\n  many openers (#9136); it finds where the line's first one ends, once.\n- Proptests hold both to the readings they replace. The earlier commit's\n  shared readings are taken back: on main after O7 they moved no timing.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Changelog: a long line of substitutions is checked sooner\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (heredoc), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Oracle marker removed: the marker run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9RJJF69GK4133B15XWPCBBW\nPurlis-Persona: steward\n\n* Guards walk a text that holds a ${ even where it holds no heredoc body\n\nThe early exit in the heredoc layout returned the right lines, but dropped what the walk's\nlexing reported to the scopes around it: a comment the shell may read inside a parameter\nbrace, and a word split inside one. Both need a parameter brace, so a text that holds one is\nwalked again, and the proptest now compares those reports as well as the layout.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SM44YT1Y78M8AG5MZH8BPG\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (heredoc), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SM44YT1Y78M8AG5MZH8BPG\nPurlis-Persona: steward\n\n* Oracle marker removed: the marker run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9SM44YT1Y78M8AG5MZH8BPG\nPurlis-Persona: steward\n\n* Guards walk a text whose $ is continued onto the next line before its {\n\nThe early exit in heredoc's layout skipped a text with no ${ even where a\nbackslash-newline stood between a $ and its {. The walk joins continued\nlines before it lexes, so it read a parameter brace there and reported to\nthe scopes around it; the early exit dropped those reports. Such a text is\nwalked now, and the proptest holds the whole sequence as one piece, so it\nmeets that brace on every run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n* Proptest seed: the $, backslash-newline, { text the early exit dropped\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n* Oracle marker: this change touches a reader path (heredoc), so its run draws the guard oracle's whole list\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n* Oracle marker removed: the marker run drew the whole list clean\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9T9CJ0P234GM9386DAP01JC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T17:56:51Z",
+          "tree_id": "7b118e55faed64d40c899fe1ecc7579a1f8e950f",
+          "url": "https://github.com/purlis/purlis/commit/52fe59e6f82c74f3507600f1a5945f63401a855b"
+        },
+        "date": 1797274626733,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 40, 37, 43, 43, 41, 43, 42, 43 ms; worst 45 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 45, 42, 44, 44, 42, 42, 44 ms; worst 54 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 75, 51, 49, 52, 67, 51, 44, 52, 51, 49 ms; worst 75 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 54, 50, 49, 49, 59, 47, 51, 50, 47 ms; worst 59 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 38, 43, 38, 43, 36, 41, 42, 43, 47 ms; worst 49 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 304.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 305, 311, 304, 322, 299, 302, 305, 315, 293, 302 ms; worst 322 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 46, 38, 44, 50, 39, 52, 47, 49, 45 ms; worst 68 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 145, 125, 140, 128, 127, 125, 124, 137, 128 ms; worst 145 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 40, 39, 39, 37, 39, 39, 42, 41 ms; worst 47 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 36, 38, 41, 38, 39, 39, 38, 37 ms; worst 41 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 41, 41, 44, 40, 43, 41, 44, 41, 43 ms; worst 66 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 44, 42, 43, 42, 43, 41, 43, 44, 41 ms; worst 44 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 37, 51, 41, 49, 39, 43, 37, 42, 36 ms; worst 51 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 267, 259, 262, 282, 289, 263, 259, 262, 267, 266 ms; worst 289 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 37, 48, 39, 42, 40, 47, 38, 43, 47 ms; worst 54 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 161, 128, 122, 125, 128, 126, 128, 125, 125 ms; worst 161 ms; commit 52fe59e6f82c74f3507600f1a5945f63401a855b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
