@@ -1898,7 +1898,11 @@ fn xargs_script(
         };
     }
     let base = super::base_lower(&inv.prog);
-    if inv.prog.contains(['$', '`']) || matches!(base.as_str(), "eval" | "source" | ".") {
+    // A `secret exec` with no command takes what `xargs` appends as its command, `--` or not.
+    if inv.prog.contains(['$', '`'])
+        || matches!(base.as_str(), "eval" | "source" | ".")
+        || crate::shellwrap::is_a_secret_exec_with_no_command(inv)
+    {
         return Script::Unread("a command `xargs` builds from its input");
     }
     if !runs_a_script(&base) {

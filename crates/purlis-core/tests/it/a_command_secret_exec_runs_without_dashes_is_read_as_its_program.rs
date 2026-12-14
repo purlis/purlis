@@ -229,3 +229,145 @@ fn a_secret_exec_with_no_command_is_no_refusal() {
         }
     }
 }
+
+/// `secret exec` fronts with a plain word placed before a `--`. The CLI peels off everything
+/// after the line's FIRST `--` before its parser runs, and runs that in place of whatever the
+/// parser took as the command (`split_exec`), so the plain word before the `--` never runs.
+const FRONTS_WITH_A_WORD: &[&str] = &[
+    "purlis secret exec devops ls",
+    "charter secret exec devops ls",
+    "purlis secret exec devops --env A=k ls",
+    "purlis secret exec --env=A=k devops echo hi",
+    "purlis persona secret exec ls",
+    "purlis persona secret exec --persona ops ls",
+    "nice purlis secret exec devops ls",
+    "purlis secret exec devops true --",
+];
+
+/// Each line after `-- ` behind each front, held against the same line written plainly and
+/// behind a `secret exec` whose `--` comes straight after its vault.
+fn after_the_first_dashes(
+    fronts: &[&str],
+    lines: &[&str],
+    plain: impl Fn(&str) -> String,
+) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for front in fronts {
+        for line in lines {
+            let written = format!("{front} -- {line}");
+            pairs.push((written.clone(), plain(line)));
+            pairs.push((written, format!("purlis secret exec devops -- {line}")));
+        }
+    }
+    pairs
+}
+
+#[test]
+fn a_git_write_after_a_secret_execs_first_dashes_is_held_whatever_word_came_before_them() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&after_the_first_dashes(
+        FRONTS_WITH_A_WORD,
+        GIT_WRITES,
+        str::to_owned,
+    ));
+}
+
+#[test]
+fn a_forge_merge_or_release_after_a_secret_execs_first_dashes_is_refused_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let lines = [
+        "gh pr merge 5",
+        "sh -c 'gh pr merge 5'",
+        "gh release create v1",
+    ];
+    p.refused_where(&after_the_first_dashes(
+        FRONTS_WITH_A_WORD,
+        &lines,
+        str::to_owned,
+    ));
+}
+
+#[test]
+fn a_heredoc_shell_after_a_secret_execs_first_dashes_is_read_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let script = "bash <<'EOF'\ngit add -A\nEOF";
+    p.refused_where(&after_the_first_dashes(
+        &[
+            "purlis secret exec devops ls",
+            "nice purlis secret exec devops ls",
+        ],
+        &[script],
+        str::to_owned,
+    ));
+}
+
+#[test]
+fn a_git_write_xargs_hands_a_secret_exec_after_its_first_dashes_is_held_as_xargs_handing_it_git() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&after_the_first_dashes(
+        &["xargs purlis secret exec devops ls"],
+        GIT_WRITES,
+        |line| format!("xargs {line}"),
+    ));
+}
+
+/// A git write before the first `--` is no command the CLI runs: what follows the `--` is.
+#[test]
+fn a_git_write_before_a_secret_execs_first_dashes_is_no_refusal() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for line in [
+        "purlis secret exec devops git add -A -- ls",
+        "purlis secret exec devops git push origin --tags -- ls",
+        "charter persona secret exec git add -A -- ls",
+    ] {
+        for cell in p.cells() {
+            assert_eq!(p.refusal(line, &cell), None, "{line}");
+        }
+    }
+}
+
+/// `xargs` appends its input to the command it runs, so a `secret exec` that names no command
+/// runs what the input says, `--` or not: it is read as `xargs env` is, a command `xargs` builds
+/// from its input.
+#[test]
+fn a_secret_exec_with_no_command_behind_xargs_is_held_as_xargs_env_is() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for input in ["gh pr merge 5", "git add -A"] {
+        for runner in ["xargs", "parallel"] {
+            for front in [
+                "purlis secret exec devops --",
+                "purlis secret exec devops",
+                "purlis persona secret exec --",
+                "purlis persona secret exec",
+                "purlis secret exec",
+                "nice purlis secret exec devops --env A=k",
+            ] {
+                pairs.push((
+                    format!("echo '{input}' | {runner} {front}"),
+                    format!("echo '{input}' | {runner} env"),
+                ));
+            }
+        }
+    }
+    p.refused_where(&pairs);
+}
+
+/// A substitution in the vault slot whose output holds the `--`: the CLI runs what follows it,
+/// and the guard reads the separator wherever it falls among the words.
+#[test]
+fn a_substitution_in_the_vault_slot_that_prints_the_dashes_is_read_through_them() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let line = "purlis secret exec $(echo v -- git add -A)".to_owned();
+    p.refused_where(&[
+        (line.clone(), "git add -A".to_owned()),
+        (line, "purlis secret exec v -- git add -A".to_owned()),
+    ]);
+}

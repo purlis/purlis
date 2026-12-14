@@ -3674,7 +3674,6 @@ mod tests {
             "nice purlis secret exec",
             "env A=1 purlis secret exec --name X",
             "sudo -u x purlis secret exec",
-            "xargs purlis secret exec",
             "timeout 5 purlis persona secret exec",
         ] {
             assert_eq!(release_floor_reason(cmd, true), None, "{cmd}");
@@ -3709,8 +3708,10 @@ mod tests {
                 }
             }
         }
-        // A `--` after the command is the command's own, and does not hide it.
-        assert!(deny("purlis secret exec devops git push origin --tags -- x").is_some());
+        // The CLI runs what follows the FIRST `--`, whatever plain word came before it.
+        assert!(deny("purlis secret exec devops ls -- git push origin --tags").is_some());
+        assert!(merge_reason("purlis secret exec devops ls -- gh pr merge 5").is_some());
+        assert!(deny("purlis secret exec devops git push origin --tags -- ls").is_none());
     }
 
     /// A heredoc body nothing runs is data (#6293), and what a shell does run is still read.

@@ -443,8 +443,8 @@ struct Program {
     /// unpacks may take a later word as its value, so from there on a word with a quote or a
     /// backslash is kept as it is written, but for the middles of its runs.
     unpacks: bool,
-    /// The answer no later word changes.
-    settled: Option<Named>,
+    /// The answer no later word changes, and whether a `--` among them would.
+    settled: Option<(Named, bool)>,
     /// How many `words` there were when they were last placed alone and settled nothing.
     asked: Option<usize>,
     /// The last answer for `words` and a word after them.
@@ -479,7 +479,10 @@ impl Program {
         }
         // The word the prefix ends in.
         let tail = &chars[self.next..to];
-        if let Some(named) = &self.settled {
+        let dashes = tail == ['-', '-'];
+        if let Some((named, until_dashes)) = &self.settled
+            && !(*until_dashes && dashes)
+        {
             return named.clone();
         }
         let rest = match self.words.get(self.redirected..) {
@@ -494,9 +497,14 @@ impl Program {
             self.options = options;
             match more {
                 shellwrap::MoreWords::MayChangeIt => {}
-                shellwrap::MoreWords::ChangeNothing => self.settled = Some(named),
+                shellwrap::MoreWords::ChangeNothing => self.settled = Some((named, false)),
+                shellwrap::MoreWords::ChangeNothingBeforeDashes => {
+                    self.settled = Some((named, true));
+                }
             }
-            if let Some(named) = &self.settled {
+            if let Some((named, until_dashes)) = &self.settled
+                && !(*until_dashes && dashes)
+            {
                 return named.clone();
             }
         }
@@ -526,6 +534,9 @@ impl Program {
     fn push(&mut self, word: String) {
         self.unpacks |=
             word.starts_with("--split-string") || (word.starts_with('-') && word.contains('S'));
+        if word == "--" && matches!(self.settled, Some((_, true))) {
+            self.settled = None;
+        }
         if self.left_out(&word) {
             return;
         }

@@ -1194,9 +1194,13 @@ fn has_a_grammar(base: &str) -> bool {
 
 /// What words added after the ones [`split_env_chdir`] placed can do to the program and the
 /// wrappers it named.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum MoreWords {
     MayChangeIt,
     ChangeNothing,
+    /// A `--` among them would: a `secret exec` whose command was placed without one, since the
+    /// CLI runs what follows its first `--` whatever came before it.
+    ChangeNothingBeforeDashes,
 }
 
 /// [`MoreWords`] for `it`. The last word of the ones placed may be a word cut short.
@@ -1237,6 +1241,11 @@ pub(crate) fn more_words(it: &Invocation) -> MoreWords {
         if it.argv.len() < 4 || secret_exec_verb(&front).is_some() {
             return MoreWords::MayChangeIt;
         }
+    }
+    // A `secret exec` on the way that placed its command without a `--`: a later `--` would
+    // make what follows it the command.
+    if (0..it.layers.len()).any(|k| secret_exec_placed_without_dashes(it, k)) {
+        return MoreWords::ChangeNothingBeforeDashes;
     }
     MoreWords::ChangeNothing
 }
@@ -1579,6 +1588,32 @@ fn secret_exec_verb(toks: &VecDeque<String>) -> Option<usize> {
     }
 }
 
+/// Whether `it`'s program is the CLI's `secret exec` naming no command: it runs nothing as
+/// written, but a word put after it (`xargs` appends its input) becomes its command.
+pub(crate) fn is_a_secret_exec_with_no_command(it: &Invocation) -> bool {
+    let front: VecDeque<String> = it.argv.iter().take(4).cloned().collect();
+    crate::cliname::is_installed(&base_lower(&it.prog)) && secret_exec_verb(&front).is_some()
+}
+
+/// Whether layer `k` of `it` is a `secret exec` whose command was placed with no `--` taken.
+fn secret_exec_placed_without_dashes(it: &Invocation, k: usize) -> bool {
+    let Some(&start) = it.layers.get(k) else {
+        return false;
+    };
+    let end = it.layers.get(k + 1).copied().unwrap_or(it.taken.len());
+    let Some(words) = it.taken.get(start..end.max(start)) else {
+        return false;
+    };
+    let Some(cli) = words.first() else {
+        return false;
+    };
+    if !crate::cliname::is_installed(&base_lower(cli)) {
+        return false;
+    }
+    let front: VecDeque<String> = words.iter().take(4).cloned().collect();
+    secret_exec_verb(&front).is_some() && !words.iter().any(|w| w == "--")
+}
+
 /// The options of `secret exec` that take a value (`--env NAME=key`, `--env=NAME=key`), the
 /// persona form's `--persona` among them.
 const SECRET_EXEC_VALUE_OPTIONS: [&str; 5] =
@@ -1590,21 +1625,22 @@ const SECRET_EXEC_FLAGS: [&str; 4] = ["--stream", "--exec", "--help", "-h"];
 /// Where, in `toks`, the command a `secret exec` whose verb ends at `verb` runs starts, as the
 /// CLI's parser reads it: `None` when it names none, and runs nothing.
 ///
-/// `secret exec` takes a vault first and `persona secret exec` none. Before the command come
-/// its options, and a `--` ends them: what follows is the vault, if it is still to come, and then
-/// the command. Without a `--`, the first word that is neither an option, an option's value nor
-/// the vault starts the command, and every word after it is the command's, a `--` among them
-/// (`trailing_var_arg`, #9599). An option the CLI does not know makes it refuse the line, which
-/// then runs nothing: such a line is read as it was before #9599, its command after its first
-/// `--`.
+/// The CLI peels everything after the FIRST `--` off before its parser runs, and runs that in
+/// place of whatever the parser took as the command (`split_exec`): so wherever a `--` falls
+/// after the verb, the command starts after it (a further leading `--` is dropped by the caller),
+/// and `None` when nothing follows. Only a line with no `--` at all is walked as the parser reads
+/// it (#9599): `secret exec` takes a vault first and `persona secret exec` none, then its options,
+/// and the first word that is neither an option, an option's value nor the vault starts the
+/// command. An option the CLI does not know makes it refuse such a line, which then runs nothing.
 fn secret_exec_command(toks: &VecDeque<String>, verb: usize) -> Option<usize> {
+    if let Some(dashes) = toks.iter().skip(verb).position(|t| t == "--") {
+        let at = verb + dashes + 1;
+        let skip = usize::from(toks.get(at).is_some_and(|t| t == "--"));
+        return (at + skip < toks.len()).then_some(at);
+    }
     let mut vault_to_come = verb == 3;
     let mut at = verb;
     while let Some(word) = toks.get(at) {
-        if word == "--" {
-            at += 1 + usize::from(vault_to_come);
-            return (at < toks.len()).then_some(at);
-        }
         if word.len() > 1 && word.starts_with('-') {
             let name = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
             if SECRET_EXEC_VALUE_OPTIONS.contains(&name) {
@@ -1612,8 +1648,7 @@ fn secret_exec_command(toks: &VecDeque<String>, verb: usize) -> Option<usize> {
             } else if SECRET_EXEC_FLAGS.contains(&word.as_str()) {
                 at += 1;
             } else {
-                let dashes = toks.iter().skip(verb).position(|t| t == "--")?;
-                return Some(verb + dashes + 1).filter(|at| *at < toks.len());
+                return None;
             }
             continue;
         }
@@ -2545,8 +2580,8 @@ mod tests {
         }
     }
 
-    /// #9599: the CLI runs the first word after the vault that is none of its options, with no
-    /// `--` before it, and every word after it is the command's, a `--` among them.
+    /// #9599: with no `--` on the line, the CLI runs the first word after the vault that is none
+    /// of its options, and every word after it is the command's.
     #[test]
     fn charter_secret_exec_without_a_separator_runs_its_first_plain_word() {
         for (line, last) in [
@@ -2560,17 +2595,65 @@ mod tests {
             ("charter persona secret exec cat x", "x"),
             ("charter persona secret exec --persona ops cat x", "x"),
             // `persona secret exec` takes no vault: its first plain word is the command.
-            ("charter persona secret exec cat devops -- x", "x"),
-            ("purlis secret exec devops cat x -- y", "y"),
-            ("purlis secret exec -- devops cat x", "x"),
-            ("purlis secret exec -- devops -- cat x", "x"),
-            ("purlis secret exec --env A=k -- devops cat x", "x"),
+            ("charter persona secret exec cat devops x", "x"),
         ] {
             let it = split(line);
             assert_eq!(it.prog, "cat", "{line}");
             assert_eq!(it.argv.last().map(String::as_str), Some(last), "{line}");
             assert_eq!(it.layer_program(0), line.split(' ').next(), "{line}");
             assert!(it.reads.is_empty(), "{line}: {:?}", it.reads);
+        }
+    }
+
+    /// The CLI peels off everything after the FIRST `--` before its parser runs, and runs that
+    /// whatever the parser took as the command (`split_exec`): a `--` anywhere after the verb
+    /// wins over a plain word before it.
+    #[test]
+    fn charter_secret_exec_runs_what_follows_its_first_separator() {
+        for (line, prog, last) in [
+            ("purlis secret exec devops ls -- cat x", "cat", "x"),
+            ("charter persona secret exec ls devops -- cat x", "cat", "x"),
+            ("purlis secret exec devops cat x -- y", "y", "y"),
+            (
+                "purlis secret exec devops --env A=k ls -- cat x",
+                "cat",
+                "x",
+            ),
+            (
+                "purlis secret exec --env=A=k devops echo hi -- cat x",
+                "cat",
+                "x",
+            ),
+            ("purlis secret exec devops true -- -- cat x", "cat", "x"),
+            ("purlis secret exec devops cat -- -- y", "y", "y"),
+            // The vault slot is no exception: what follows the `--` runs.
+            ("purlis secret exec -- devops cat x", "devops", "x"),
+            ("purlis secret exec $(echo v -- cat x)", "cat", "x)"),
+        ] {
+            let it = split(line);
+            assert_eq!(it.prog, prog, "{line}");
+            assert_eq!(it.argv.last().map(String::as_str), Some(last), "{line}");
+            assert_eq!(it.layer_program(0), line.split(' ').next(), "{line}");
+        }
+    }
+
+    /// A command placed without a `--` is settled only until one comes: the CLI would run what
+    /// follows it.
+    #[test]
+    fn a_secret_exec_command_placed_without_dashes_may_be_changed_by_them() {
+        for line in [
+            "purlis secret exec devops ls",
+            "purlis secret exec devops ls -la",
+            "nice purlis persona secret exec ls x",
+        ] {
+            assert_eq!(
+                more_words(&split(line)),
+                MoreWords::ChangeNothingBeforeDashes,
+                "{line}"
+            );
+        }
+        for line in ["purlis secret exec devops -- ls", "ls -la", "nice ls"] {
+            assert_eq!(more_words(&split(line)), MoreWords::ChangeNothing, "{line}");
         }
     }
 
@@ -2584,7 +2667,7 @@ mod tests {
             "purlis secret exec devops --env A=k --stream",
             "purlis secret exec devops --env",
             "purlis secret exec devops --",
-            "purlis secret exec -- devops",
+            "purlis secret exec devops -- --",
             "purlis persona secret exec --persona ops",
         ] {
             let it = split(line);
