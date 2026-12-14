@@ -916,6 +916,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "bounds what a runner or a peer can make this machine hold",
     ),
     (
+        "crates/session-protocol/src/link.rs",
+        "ROOM_FOR_WINDOWS_TO_GROW",
+        Security,
+        "with MOST_STREAMS, bounds what a runner or a peer can make this machine buffer: room \
+         for a stream's window to grow to its link's round trip (#9627)",
+    ),
+    (
         "crates/session-protocol/src/session.rs",
         "MOST",
         Security,
