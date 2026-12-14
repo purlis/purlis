@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **GitLab's reads into the lock facts** (G11, #7214, ADR 0128): who the sign-in is, the
-//! project's default branch and the sign-in's role in it, and the project's protected branches
-//! and protected tags (`docs/research/gitlab-ci-route.md`, row 13). [`facts`] turns GitLab's
-//! answers into the same [`Facts`] GitHub's reader fills, which [`crate::forge::lock::read`]
-//! reads; nothing here decides a state. Three calls and the pages of two lists per repo: `user`,
-//! the project, its protected branches, its protected tags.
+//! project's default branch and the sign-in's role in it, the project's protected branches and
+//! protected tags (`docs/research/gitlab-ci-route.md`, row 13), and its CI route (rows 1, 2 and
+//! 5). [`facts`] turns GitLab's answers into the same [`Facts`] GitHub's reader fills, which
+//! [`crate::forge::lock::read`] reads; nothing here decides a state. Per repo: `user`, the
+//! project, the pages of its protected branches and protected tags, and, where CI/CD is on, the
+//! pages of its variables and runners and one read of each runner that is not the instance's.
 //!
 //! **A protected rule as a ruleset.** GitLab has no rulesets, enforcement modes or exclusions: a
 //! protected branch or tag rule is always in force, and it holds every ref it names still against
@@ -50,6 +51,30 @@
 //! answers one and else by its pattern ([`RulesetId`]); a group by its id, with its
 //! `access_level_description` shown; a deploy key by its id.
 //!
+//! **The CI route** ([`CiRoute`]): a branch a chat pushes is unprotected, so its pipeline gets
+//! every CI/CD variable that is not protected and runs on every runner that takes jobs from
+//! unprotected refs.
+//!
+//! - **CI/CD on**: the project's `builds_access_level`. `disabled` closes the route, and nothing
+//!   else of it is read; `enabled` or `private` (pipelines seen by members only) runs pipelines.
+//! - **Variables**: the project's own, by `key`, `protected` and `environment_scope`. A value is
+//!   never read: GitLab answers it in the list, and it is dropped unread.
+//! - **Runners**: the project's list holds its own runners, its groups' and the instance's. The
+//!   instance's (`instance_type`) are not read: their details are an administrator's, and on
+//!   gitlab.com each job gets a new machine. Each other runner's `access_level` says whether it
+//!   takes jobs from protected refs only (`ref_protected`) or from any (`not_protected`). A
+//!   runner whose details GitLab refuses to the sign-in (a group runner the person does not
+//!   own) is read as unread, which leaves the lock not locked, never as protected.
+//! - **Not read** (`Residual::CiGroupAndInstanceUnread`): the variables a project's groups and
+//!   the instance hand down, and the instance's runners. No project setting narrows the job
+//!   token (`Residual::CiJobTokenActsAsPerson`).
+//!
+//! **A project whose rules name roles only** ([`Protection::roles_only`]): no rule lists a user
+//! or a group, as on GitLab Free, where a rule names roles alone. It is said beside the state.
+//!
+//! GitLab's documentation host could not be opened from the chat that wrote the CI read, so its
+//! shapes are from the API reference as remembered, and are G10's probe's to settle (#9436).
+//!
 //! **A read that fails is a fact, and it fails closed.** A refused or failed read (a sign-in
 //! below the role a list needs, a forge that did not answer) fills [`Facts::read`] with `Err`,
 //! which reads as cannot read, never as "nothing protected". So does an answer in words these
@@ -63,11 +88,11 @@ use serde_json::Value;
 
 use super::super::backend::{Asker, Caller};
 use super::super::lock::{
-    Actor, Bypass, BypassMode, Enforcement, Facts, Level, Named, Protection, RefRules, Ruleset,
-    RulesetId, SignIn, Target,
+    Actor, Bypass, BypassMode, CiRoute, CiRunner, CiVariable, Enforcement, Facts, Level, Named,
+    Protection, RefRules, Ruleset, RulesetId, RunnerTakes, SignIn, Target,
 };
 use super::super::transport::Call;
-use super::super::{ForgeError, LIST_TIMEOUT, quote};
+use super::super::{Failure, ForgeError, LIST_TIMEOUT, quote};
 
 /// Protected rules listed a page at a time: GitLab's largest page.
 const PER_PAGE: usize = 100;
@@ -172,23 +197,34 @@ fn protection(
     };
 
     let mut rulesets = Vec::new();
+    let mut rules = Vec::new();
     let what = format!("the protected branches of {path}");
     for rule in listed(
         asker,
         caller,
         &format!("{project}/protected_branches"),
         &what,
+        "rules",
     )? {
         let ruleset = branch_rule(&rule, &default_branch, publishing, &person)
             .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
         rulesets.extend(ruleset);
+        rules.push(rule);
     }
     let what = format!("the protected tags of {path}");
-    for rule in listed(asker, caller, &format!("{project}/protected_tags"), &what)? {
+    for rule in listed(
+        asker,
+        caller,
+        &format!("{project}/protected_tags"),
+        &what,
+        "rules",
+    )? {
         let ruleset = tag_rule(&rule, &person)
             .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
         rulesets.push(ruleset);
+        rules.push(rule);
     }
+    let ci = ci_route(asker, caller, &project, path, &answer)?;
 
     Ok(Protection {
         repo_id,
@@ -197,7 +233,163 @@ fn protection(
         rulesets,
         classic: Vec::new(),
         sign_in_can_bypass: None,
+        ci: Some(ci),
+        roles_only: !rules.is_empty() && !rules.iter().any(names_a_user_or_group),
     })
+}
+
+/// Whether any access level list of a protected rule names a user or a group, which only a
+/// paid tier lets a rule do.
+fn names_a_user_or_group(rule: &Value) -> bool {
+    rule.as_object().is_some_and(|rule| {
+        rule.iter()
+            .filter(|(list, _)| list.ends_with("_access_levels"))
+            .filter_map(|(_, entries)| entries.as_array())
+            .flatten()
+            .any(|entry| entry["user_id"].is_u64() || entry["group_id"].is_u64())
+    })
+}
+
+/// **The project's CI route**, from its answer `project_answer` and, where CI/CD is on, its
+/// variables and runners (the module's doc says what each means).
+fn ci_route(
+    asker: &Asker,
+    caller: &Caller,
+    project: &str,
+    path: &str,
+    project_answer: &Value,
+) -> Result<CiRoute, ForgeError> {
+    let doing = format!("reading {path}");
+    let on = match project_answer["builds_access_level"].as_str() {
+        Some("disabled") => false,
+        Some("enabled" | "private") => true,
+        Some(other) => {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitLab said CI/CD is {other}, which purlis does not know"
+            )));
+        }
+        None => {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitLab did not say whether CI/CD is on"
+            )));
+        }
+    };
+    if !on {
+        return Ok(CiRoute {
+            on,
+            unprotected_variables: Vec::new(),
+            runners: Vec::new(),
+        });
+    }
+
+    let what = format!("the CI/CD variables of {path}");
+    let mut unprotected_variables = Vec::new();
+    for variable in listed(
+        asker,
+        caller,
+        &format!("{project}/variables"),
+        &what,
+        "variables",
+    )? {
+        let unprotected = unprotected_variable(&variable)
+            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
+        unprotected_variables.extend(unprotected);
+    }
+    unprotected_variables.sort();
+
+    let what = format!("the runners of {path}");
+    let mut runners = Vec::new();
+    for listed_runner in listed(
+        asker,
+        caller,
+        &format!("{project}/runners"),
+        &what,
+        "runners",
+    )? {
+        let runner = project_runner(&listed_runner)
+            .map_err(|why| ForgeError::new(format!("reading {what}: {why}")))?;
+        if let Some(runner) = runner {
+            let takes = runner_takes(asker, caller, path, &runner)?;
+            runners.push(CiRunner { runner, takes });
+        }
+    }
+
+    Ok(CiRoute {
+        on,
+        unprotected_variables,
+        runners,
+    })
+}
+
+/// A variable of the project's list, by key and scope, where it is not protected. Its value is
+/// never read.
+fn unprotected_variable(variable: &Value) -> Result<Option<CiVariable>, String> {
+    let key = variable["key"]
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .ok_or("GitLab named a variable with no key")?;
+    let protected = variable["protected"]
+        .as_bool()
+        .ok_or_else(|| format!("GitLab did not say whether the variable {key} is protected"))?;
+    let environment_scope = variable["environment_scope"]
+        .as_str()
+        .filter(|scope| !scope.is_empty())
+        .ok_or_else(|| format!("GitLab named no environment scope of the variable {key}"))?;
+    Ok((!protected).then(|| CiVariable {
+        key: key.to_owned(),
+        environment_scope: environment_scope.to_owned(),
+    }))
+}
+
+/// A runner of the project's list as the lock names it, or `None` for the instance's.
+fn project_runner(runner: &Value) -> Result<Option<Named>, String> {
+    let id = runner["id"]
+        .as_u64()
+        .ok_or("GitLab named a runner with no id")?;
+    match runner["runner_type"].as_str() {
+        Some("instance_type") => return Ok(None),
+        Some("group_type" | "project_type") => {}
+        Some(other) => {
+            return Err(format!(
+                "runner {id} is of a type purlis does not know: {other}"
+            ));
+        }
+        None => return Err(format!("GitLab named no type of runner {id}")),
+    }
+    let name = runner["description"]
+        .as_str()
+        .filter(|description| !description.is_empty())
+        .map_or_else(|| format!("runner {id}"), str::to_owned);
+    Ok(Some(Named { id, name }))
+}
+
+/// Which refs `runner` takes jobs from, by its details. Details GitLab refuses to the sign-in
+/// are unread; any other failure, or an access level these types do not name, fails the read.
+fn runner_takes(
+    asker: &Asker,
+    caller: &Caller,
+    path: &str,
+    runner: &Named,
+) -> Result<RunnerTakes, ForgeError> {
+    let doing = format!("reading runner {} of {path}", runner.id);
+    let call = Call::get(format!("runners/{}", runner.id), LIST_TIMEOUT);
+    let answer = match asker.ask(caller, &call, &doing) {
+        Ok(answer) => answer,
+        Err(e) if matches!(e.failure(), Failure::Forbidden | Failure::NotFound) => {
+            return Ok(RunnerTakes::Unread);
+        }
+        Err(e) => return Err(e),
+    };
+    match answer["access_level"].as_str() {
+        Some("ref_protected") => Ok(RunnerTakes::ProtectedRefs),
+        Some("not_protected") => Ok(RunnerTakes::AnyRef),
+        Some(other) => Err(ForgeError::new(format!(
+            "{doing}: GitLab named an access level purlis does not know: {other}"
+        ))),
+        None => Err(ForgeError::new(format!(
+            "{doing}: GitLab named no access level"
+        ))),
+    }
 }
 
 /// The sign-in's access level from a project's `permissions`: the higher of its own and its
@@ -220,15 +412,21 @@ fn role_in(permissions: &Value) -> Result<u64, String> {
     Ok(level)
 }
 
-/// Every entry of a protected rules list, a page at a time. A list that fills every page read is
-/// unreadable rather than cut short.
+/// Every entry of a list (protected rules, variables, runners), a page at a time, `noun` naming
+/// its entries. A list that fills every page read is unreadable rather than cut short.
 ///
 /// A page shorter than [`PER_PAGE`] is the last: no header is read, as GitLab's other paged reads
 /// here do (the transports keep `link` but not `x-next-page`, and a recording keeps neither).
 /// That assumes GitLab serves the `per_page=100` asked for: a host that caps a page lower would
 /// end the list at its first page. GitLab documents 100 as its largest page; whether a host can
 /// cap it lower is G10's probe to settle (#9436).
-fn listed(asker: &Asker, caller: &Caller, api: &str, what: &str) -> Result<Vec<Value>, ForgeError> {
+fn listed(
+    asker: &Asker,
+    caller: &Caller,
+    api: &str,
+    what: &str,
+    noun: &str,
+) -> Result<Vec<Value>, ForgeError> {
     let doing = format!("reading {what}");
     let mut all = Vec::new();
     for page in 1..=PAGES {
@@ -247,7 +445,7 @@ fn listed(asker: &Asker, caller: &Caller, api: &str, what: &str) -> Result<Vec<V
         }
     }
     Err(ForgeError::new(format!(
-        "{doing}: more than {} rules, more than purlis reads",
+        "{doing}: more than {} {noun}, more than purlis reads",
         PER_PAGE * PAGES
     )))
 }

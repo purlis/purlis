@@ -144,6 +144,28 @@ variables, protect runners, set pipeline variables to no one, turn off the job t
   setting by its key. It lists the keys and lets the person judge. Whether a person can mark a key
   as "not a secret" is a G11 decision, not this note's.
 
+## 5. What the lock reads, as built (2026-12-14)
+
+The lock row reads the route into the same lock as the protected rules
+(`crates/purlis-core/src/forge/gitlab/lock.rs`, `forge/lock.rs`'s `CiRoute`), not into a
+readiness view of its own:
+
+- **Row 1**: `builds_access_level` from the project read already made. `disabled` closes the
+  route and nothing else of it is read. An answer without the field cannot be read.
+- **Row 2**: each project variable that is not protected is a gap, named by key and environment
+  scope. A refused list makes the whole lock cannot read, as the protected tags already do (both
+  are a Maintainer's).
+- **Row 5**: each project or group runner that is `not_protected` is a gap; one whose details are
+  refused is a gap too ("unread"), never protected. Instance runners are not read.
+- **Rows 3, 4 and 6** are one stated residual (group and instance variables, the instance's
+  runners), and **row 11** another (the job token acts as the person). Rows 7, 8, 10 and 12 are
+  not read yet.
+- A project whose rules name roles only (no user, no group: GitLab Free) says so as a residual.
+
+The chat that built this could not open `docs.gitlab.com` either (refused before the network),
+so the shapes are still from memory. Every GitLab recording is hand-written; the probe below,
+run by the person (#9436), is what turns them into live recordings.
+
 ## Appendix A. Read-only probe
 
 The person runs it, **twice**: once with the fixture's owner token, once with its Developer user's

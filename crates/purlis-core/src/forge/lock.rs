@@ -22,8 +22,12 @@
 //! is named. Classic branch protection is read for its bypassers only; it locks nothing here,
 //! since the lock is the rulesets (`docs/research/forge-credential-lock.md`, section 8).
 //!
-//! **Residuals** the lock does not close ([`RESIDUALS`]) are information, accepted by default,
-//! and never move the state.
+//! **The CI route** (#7214): where a forge's reader reads it ([`CiRoute`], GitLab's), a variable
+//! that is not protected and a runner that takes jobs from any ref are gaps like any other: a
+//! pipeline on a branch a chat pushes reaches them.
+//!
+//! **Residuals** the lock does not close ([`RESIDUALS`], and those of what was read) are
+//! information, accepted by default, and never move the state.
 
 use std::collections::BTreeSet;
 
@@ -86,6 +90,58 @@ pub struct Protection {
     /// The forge's own answer to "can this sign-in bypass" (GitHub's `current_user_can_bypass`
     /// other than `never`), where it gave one.
     pub sign_in_can_bypass: Option<bool>,
+    /// **The CI route** (#7214): what a pipeline on a branch a chat pushes reaches, where this
+    /// forge's reader reads it (GitLab's). `None` where it is not read (GitHub's reader today).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<CiRoute>,
+    /// **Every protection rule read names roles only** (#7214): GitLab's rules name no user and
+    /// no group, as on GitLab Free, where a rule can name roles alone. Shown as a residual
+    /// ([`Residual::RulesNameRolesOnly`]); it moves no state, since the Maintainer role's own
+    /// gap already does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub roles_only: bool,
+}
+
+/// **What a pipeline on a chat's branch reaches** (#7214, `docs/research/gitlab-ci-route.md`):
+/// a branch a chat pushes is unprotected, so its pipeline gets every variable that is not
+/// protected and runs on every runner that takes jobs from unprotected refs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CiRoute {
+    /// Whether the project runs pipelines at all. Off, the route is closed and nothing else here
+    /// was read.
+    pub on: bool,
+    /// The project's own CI/CD variables that are not protected, by key and environment scope:
+    /// a value is never read.
+    pub unprotected_variables: Vec<CiVariable>,
+    /// The project's and its groups' runners, each with what it takes jobs from. The instance's
+    /// shared runners are not among them ([`Residual::CiGroupAndInstanceUnread`]).
+    pub runners: Vec<CiRunner>,
+}
+
+/// A CI/CD variable, by what names it: its key and its environment scope (`*` for every one).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CiVariable {
+    pub key: String,
+    pub environment_scope: String,
+}
+
+/// A runner the project's pipelines can run on, by the forge's id, and which refs it takes jobs
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CiRunner {
+    pub runner: Named,
+    pub takes: RunnerTakes,
+}
+
+/// Which refs a runner takes jobs from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunnerTakes {
+    /// Protected refs only (GitLab's `ref_protected`): no job of a chat's branch runs on it.
+    ProtectedRefs,
+    /// Any ref (GitLab's `not_protected`).
+    AnyRef,
+    /// The forge did not show it to the sign-in.
+    Unread,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -418,6 +474,13 @@ pub enum Gap {
     },
     /// An organization ruleset layers on a protected ref, and its bypass list was not shown.
     OrganizationRulesetUnread { ruleset: RulesetRef, covers: Covers },
+    /// A CI/CD variable that is not protected: a pipeline on any branch a chat pushes reads it.
+    CiVariableUnprotected { variable: CiVariable },
+    /// A runner that takes jobs from any ref: a pipeline on a chat's branch runs on it.
+    CiRunnerUnprotected { runner: Named },
+    /// A runner whose protection the forge did not show to the sign-in: read as one that may
+    /// take a chat's jobs, never as one that does not.
+    CiRunnerUnread { runner: Named },
 }
 
 /// A ref the lock must cover, as a gap names it: a branch by name, or every tag.
@@ -467,7 +530,7 @@ impl Gap {
 }
 
 /// **What the lock does not close** (slice 0), shown as information, accepted by default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Residual {
     /// A published release can be deleted, its tag surviving (R5b).
     ReleaseDelete,
@@ -484,6 +547,16 @@ pub enum Residual {
     /// merged by the chat (P8). A chat's forge route refuses it while a merge ask waits on the
     /// request (#9444), so the person's press never merges into a base they were not asked of.
     RetargetBase,
+    /// Every protection rule names roles only (GitLab Free names no user or group in a rule), so
+    /// every Maintainer is past them, and no rule can name the person alone (#7214).
+    RulesNameRolesOnly,
+    /// A pipeline on a chat's branch gets a job token that acts as the person, within the
+    /// forge's own list of what a job token may do; no project setting narrows it
+    /// (`docs/research/gitlab-ci-route.md`, row 11).
+    CiJobTokenActsAsPerson,
+    /// Only the project's own variables and runners are read: not the variables its groups or
+    /// the instance hand down, nor the instance's shared runners (rows 3, 4 and 6).
+    CiGroupAndInstanceUnread,
 }
 
 /// Every residual, the same for every repo the lock reads.
@@ -502,13 +575,31 @@ pub struct Lock {
     pub repo: String,
     pub who_acts: SignIn,
     pub state: LockState,
+    /// [`RESIDUALS`], and those of what was read ([`residuals_of`]).
+    residuals: Vec<Residual>,
 }
 
 impl Lock {
     /// The residuals shown beside the state: information, never a failure.
-    pub fn residuals(&self) -> &'static [Residual] {
-        &RESIDUALS
+    pub fn residuals(&self) -> &[Residual] {
+        &self.residuals
     }
+}
+
+/// **The residuals of a repo's protection**: [`RESIDUALS`], and, where its forge says so, that
+/// its rules name roles only and what a pipeline on a chat's branch still reaches.
+fn residuals_of(protection: Option<&Protection>) -> Vec<Residual> {
+    let mut residuals = RESIDUALS.to_vec();
+    if let Some(protection) = protection {
+        if protection.roles_only {
+            residuals.push(Residual::RulesNameRolesOnly);
+        }
+        if protection.ci.as_ref().is_some_and(|ci| ci.on) {
+            residuals.push(Residual::CiJobTokenActsAsPerson);
+            residuals.push(Residual::CiGroupAndInstanceUnread);
+        }
+    }
+    residuals
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -537,6 +628,7 @@ pub fn read(facts: &Facts, accepted: &[Gap]) -> Lock {
         repo: facts.repo.clone(),
         who_acts: facts.who_acts.clone(),
         state,
+        residuals: residuals_of(facts.read.as_ref().ok()),
     }
 }
 
@@ -712,6 +804,27 @@ fn gaps(protection: &Protection, who: &SignIn) -> Result<BTreeSet<Gap>, String> 
     }
     if protection.sign_in_can_bypass == Some(true) {
         gaps.insert(Gap::PersonCanBypass);
+    }
+    if let Some(ci) = protection.ci.as_ref().filter(|ci| ci.on) {
+        gaps.extend(
+            ci.unprotected_variables
+                .iter()
+                .map(|variable| Gap::CiVariableUnprotected {
+                    variable: variable.clone(),
+                }),
+        );
+        for CiRunner { runner, takes } in &ci.runners {
+            let runner = runner.clone();
+            match takes {
+                RunnerTakes::ProtectedRefs => {}
+                RunnerTakes::AnyRef => {
+                    gaps.insert(Gap::CiRunnerUnprotected { runner });
+                }
+                RunnerTakes::Unread => {
+                    gaps.insert(Gap::CiRunnerUnread { runner });
+                }
+            }
+        }
     }
     Ok(gaps)
 }

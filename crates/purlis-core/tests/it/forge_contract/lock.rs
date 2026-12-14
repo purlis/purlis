@@ -16,8 +16,8 @@
 
 use super::*;
 use purlis_core::forge::lock::{
-    self, Actor, BypassMode, ClassicList, Covers, Enforcement, Facts, Gap, Level, Lock, LockState,
-    Named, ProtectedRef, RulesetId, RulesetRef, Target,
+    self, Actor, BypassMode, CiVariable, ClassicList, Covers, Enforcement, Facts, Gap, Level, Lock,
+    LockState, Named, ProtectedRef, Residual, RulesetId, RulesetRef, Target,
 };
 
 /// Every lock scene recorded under `tests/forge_contract/github/`, as `lock.<scene>.json`.
@@ -84,6 +84,14 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "empty_list",
     "no_permissions",
     "page_cap",
+    "ci_off",
+    "ci_unknown",
+    "ci_protected",
+    "ci_variable",
+    "ci_runner",
+    "ci_runner_refused",
+    "ci_runner_unknown",
+    "ci_variables_refused",
 ];
 
 /// The lock scenes of `kind` (`github` or `gitlab`).
@@ -1173,6 +1181,164 @@ mod gitlab {
             );
         }
     }
+
+    /// **The CI route** (#7214, `docs/research/gitlab-ci-route.md`): a pipeline on a branch a
+    /// chat pushes gets every variable that is not protected and runs on every runner that takes
+    /// jobs from any ref. Each is a gap of the same lock, beside the rules' own.
+    mod ci {
+        use super::*;
+
+        /// The gaps of GitLab's default rules, which every CI scene keeps.
+        fn the_rules_gaps() -> Vec<Gap> {
+            vec![maintainers(main_rule()), maintainers(tags_rule())]
+        }
+
+        fn with(more: Vec<Gap>) -> LockState {
+            with_the_person(the_rules_gaps().into_iter().chain(more).collect())
+        }
+
+        fn variable(key: &str, scope: &str) -> Gap {
+            Gap::CiVariableUnprotected {
+                variable: CiVariable {
+                    key: key.to_owned(),
+                    environment_scope: scope.to_owned(),
+                },
+            }
+        }
+
+        const CI_RESIDUALS: [Residual; 2] = [
+            Residual::CiJobTokenActsAsPerson,
+            Residual::CiGroupAndInstanceUnread,
+        ];
+
+        /// CI/CD off closes the route: nothing else of it is read, no gap and no CI residual.
+        #[test]
+        fn a_gitlab_project_with_ci_off_reads_no_ci_gap_and_states_no_ci_residual() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                let lock = lock_of("ci_off", how, &[]);
+                assert_eq!(lock.state, with(vec![]));
+                for residual in CI_RESIDUALS {
+                    assert!(!lock.residuals().contains(&residual), "{residual:?}");
+                }
+            }
+        }
+
+        /// Every variable protected and every runner the project's own takes protected refs only:
+        /// the route adds no gap, and what no setting closes is still stated.
+        #[test]
+        fn gitlabs_ci_with_every_variable_and_runner_protected_adds_no_gap() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                let lock = lock_of("ci_protected", how, &[]);
+                assert_eq!(lock.state, with(vec![]));
+                for residual in CI_RESIDUALS {
+                    assert!(lock.residuals().contains(&residual), "{residual:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn a_gitlab_variable_that_is_not_protected_reads_a_gap_by_its_key_and_scope() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                assert_eq!(
+                    lock_of("ci_variable", how, &[]).state,
+                    with(vec![
+                        variable("NPM_TOKEN", "*"),
+                        variable("PROD_DB_URL", "production"),
+                    ])
+                );
+            }
+        }
+
+        #[test]
+        fn a_gitlab_runner_that_takes_jobs_from_any_ref_reads_a_gap() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                assert_eq!(
+                    lock_of("ci_runner", how, &[]).state,
+                    with(vec![Gap::CiRunnerUnprotected {
+                        runner: named(11, "build-box"),
+                    }])
+                );
+            }
+        }
+
+        /// A runner whose protection is not shown may take a chat's jobs: unread, never
+        /// protected, and the rest of the lock is still read.
+        #[test]
+        fn a_gitlab_runner_whose_details_are_refused_reads_unread_never_protected() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                assert_eq!(
+                    lock_of("ci_runner_refused", how, &[]).state,
+                    with(vec![Gap::CiRunnerUnread {
+                        runner: named(12, "runner 12"),
+                    }])
+                );
+            }
+        }
+
+        #[test]
+        fn gitlabs_ci_variables_refused_to_the_sign_in_cannot_be_read() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                cannot_read(
+                    "ci_variables_refused",
+                    how,
+                    &["CI/CD variables of acme/app", "403 Forbidden"],
+                );
+            }
+        }
+
+        #[test]
+        fn a_gitlab_runner_access_level_purlis_does_not_know_cannot_be_read() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                cannot_read(
+                    "ci_runner_unknown",
+                    how,
+                    &["runner 11 of acme/app", "ref_protected_and_tagged"],
+                );
+            }
+        }
+
+        #[test]
+        fn a_gitlab_project_that_does_not_say_whether_ci_is_on_cannot_be_read() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                cannot_read("ci_unknown", how, &["acme/app", "whether CI/CD is on"]);
+            }
+        }
+    }
+
+    /// **A project whose rules name roles only says so** (#7214): on GitLab Free a rule names
+    /// roles alone, so every Maintainer is past it and no rule can name the person alone. A rule
+    /// naming a user or a group (Premium and up) is no such project.
+    #[test]
+    fn a_gitlab_project_whose_rules_name_roles_only_says_so() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            for (scene, roles_only) in [
+                ("maintainers", true),
+                ("no_one", true),
+                ("developers_merge", true),
+                ("ci_off", true),
+                ("person_user", false),
+                ("other_user", false),
+                ("group", false),
+            ] {
+                assert_eq!(
+                    lock_of(scene, how, &[])
+                        .residuals()
+                        .contains(&Residual::RulesNameRolesOnly),
+                    roles_only,
+                    "{scene}"
+                );
+            }
+        }
+    }
 }
 
 /// **One reader** (G6b, #7207, design 7.1): on every recorded lock answer of both forges, the
@@ -1325,6 +1491,14 @@ mod agreeing {
         ("gitlab", "empty_list", Seen::Unknown),
         ("gitlab", "no_permissions", Seen::Unknown),
         ("gitlab", "page_cap", Seen::Unknown),
+        ("gitlab", "ci_off", Seen::Protects),
+        ("gitlab", "ci_unknown", Seen::Unknown),
+        ("gitlab", "ci_protected", Seen::Protects),
+        ("gitlab", "ci_variable", Seen::Protects),
+        ("gitlab", "ci_runner", Seen::Protects),
+        ("gitlab", "ci_runner_refused", Seen::Protects),
+        ("gitlab", "ci_runner_unknown", Seen::Unknown),
+        ("gitlab", "ci_variables_refused", Seen::Unknown),
     ];
 
     pub(super) fn kind(kind: &str) -> Kind {

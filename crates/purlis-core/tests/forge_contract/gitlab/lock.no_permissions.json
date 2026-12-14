@@ -30,7 +30,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\"}",
+        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"builds_access_level\":\"enabled\"}",
         "err": "",
         "status": 200
       }

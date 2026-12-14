@@ -139,6 +139,8 @@ fn protected(bypass: Vec<Bypass>, sign_in_can_bypass: Option<bool>) -> Protectio
         ],
         classic: vec![],
         sign_in_can_bypass,
+        ci: None,
+        roles_only: false,
     }
 }
 
@@ -977,4 +979,89 @@ fn a_look_that_waited_answers_with_a_read_made_after_its_own_now() {
     });
     assert_eq!(answers.asked(), ["acme/app"], "the forge was read once");
     assert_eq!(rows[0], rows[1]);
+}
+
+/// **GitLab's CI route in words** (#7214): a variable by its key and, where it has one, its
+/// environment; a runner by its description, or by its id where it has none.
+#[test]
+fn gitlabs_ci_route_gaps_are_said_by_key_and_by_runner() {
+    use purlis_core::forge::lock::CiVariable;
+    let variable = |key: &str, scope: &str| Gap::CiVariableUnprotected {
+        variable: CiVariable {
+            key: key.to_owned(),
+            environment_scope: scope.to_owned(),
+        },
+    };
+    for (gap, words) in [
+        (
+            variable("NPM_TOKEN", "*"),
+            "The CI/CD variable NPM_TOKEN is not protected, so a pipeline on a branch a chat \
+             pushes can read it.",
+        ),
+        (
+            variable("PROD_DB_URL", "production"),
+            "The CI/CD variable PROD_DB_URL (environment production) is not protected, so a \
+             pipeline on a branch a chat pushes can read it.",
+        ),
+        (
+            Gap::CiRunnerUnprotected {
+                runner: named(11, "build-box"),
+            },
+            "The runner build-box takes jobs from any branch, so a pipeline on a branch a chat \
+             pushes runs on it.",
+        ),
+        (
+            Gap::CiRunnerUnread {
+                runner: named(12, "runner 12"),
+            },
+            "purlis cannot see whether the runner with id 12 takes jobs from any branch.",
+        ),
+    ] {
+        assert_eq!(gap_words(Kind::GitLab, &gap), words);
+    }
+}
+
+/// A free-tier project whose rules name roles only says so, and the CI route's residuals are
+/// said beside the others.
+#[test]
+fn a_gitlab_project_whose_rules_name_roles_only_says_so_with_the_ci_residuals() {
+    let row = one_row(Kind::GitLab, |one| {
+        facts_of(
+            one,
+            Ok(Protection {
+                roles_only: true,
+                ci: Some(purlis_core::forge::lock::CiRoute {
+                    on: true,
+                    unprotected_variables: vec![],
+                    runners: vec![],
+                }),
+                ..protected(vec![], Some(false))
+            }),
+        )
+    });
+
+    for words in [
+        "name roles only, so every Maintainer gets past them",
+        "a job token that acts as you",
+        "not the variables its groups or the instance hand down",
+    ] {
+        assert!(
+            row.residuals.iter().any(|one| one.contains(words)),
+            "{words}: {:?}",
+            row.residuals
+        );
+    }
+    assert_eq!(row.residuals.len(), lock::RESIDUALS.len() + 3);
+}
+
+#[test]
+fn a_gitlab_sign_in_refused_the_ci_variables_cannot_read_and_says_only_a_maintainer_may() {
+    let why = cannot_read_words(
+        Kind::GitLab,
+        "reading the CI/CD variables of acme/app: 403 Forbidden",
+    );
+    assert!(
+        why.starts_with("GitLab shows a project's CI/CD variables only to a Maintainer"),
+        "{why}"
+    );
 }
