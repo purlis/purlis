@@ -330,10 +330,6 @@ pub struct ReadBursts {
 #[derive(Debug)]
 pub(crate) struct AfterClose {
     session: u32,
-    /// How a dispatch record names it as the chat that asked (#1513).
-    as_asker: Option<purlis_core::dispatchrecord::ChatRef>,
-    /// The chat it resumed, whose reports it was handed (#1546).
-    resumed_from: Option<String>,
     /// The chat whose dispatch's worktree is looked at (#1453), where it was handed one.
     worktree: Option<purlis_core::dispatchrecord::ChatRef>,
     /// Its id, where its browser timeline goes with it (#2017).
@@ -2202,11 +2198,30 @@ impl Held {
         for (task, _) in self.chats.tasks_of(session) {
             crate::dispatched::settle(self, task);
         }
+        // Nothing will prompt it again, so a report waiting for its next turn goes to the
+        // workspace it asked from, where the next chat to start reads it (charter-app#259).
+        // Under the lock, before the chats it asked are closed with it
+        // (`handoff::close_reported`): whether a report has nowhere to go is read from how its
+        // writer stands now, which that close changes.
+        let moved = purlis_core::handback::orphan_kept(&self.root, session);
+        // A task's report this chat never read is still owed to it, should the person reopen
+        // it (#1513).
+        crate::restored::unread_at_close(
+            self,
+            session,
+            as_asker.as_ref(),
+            resumed_from.as_deref(),
+            &moved,
+        );
+        let orphaned: Vec<_> = moved.into_iter().map(|(report, _)| report).collect();
         (self.tell)(gone);
+        // **A report that was still waiting for this chat now has nowhere to go** (#1448). It
+        // is kept for the workspace, and the chat that wrote it, where it is still open, is a
+        // needs-you item that says so: nobody else will read what it wrote. purlis's own word
+        // that a chat was stopped is no report, and raises none.
+        self.reports_have_nowhere_to_go(session, &orphaned);
         let after = AfterClose {
             session,
-            as_asker,
-            resumed_from,
             worktree,
             timeline,
             screen,
@@ -2221,8 +2236,6 @@ impl Held {
     pub(crate) fn closed_after(&self, after: AfterClose) {
         let AfterClose {
             session,
-            as_asker,
-            resumed_from,
             worktree,
             timeline,
             screen,
@@ -2235,26 +2248,8 @@ impl Held {
         if let Some(chat) = timeline {
             crate::chatbrowsers::timeline_closed(self, &chat);
         }
-        // Its spool key does not outlive it (V99i): what its hooks spooled is recorded first.
+        // Its spool key does not outlive it (V99i): what its hooks spooled is recorded.
         self.hooks.chat_ended(session);
-        // Nothing will prompt it again, so a report waiting for its next turn goes to the
-        // workspace it asked from, where the next chat to start reads it (charter-app#259).
-        let moved = purlis_core::handback::orphan_kept(&self.root, session);
-        // A task's report this chat never read is still owed to it, should the person reopen
-        // it (#1513).
-        crate::restored::unread_at_close(
-            self,
-            session,
-            as_asker.as_ref(),
-            resumed_from.as_deref(),
-            &moved,
-        );
-        let orphaned: Vec<_> = moved.into_iter().map(|(report, _)| report).collect();
-        // **A report that was still waiting for this chat now has nowhere to go** (#1448). It
-        // is kept for the workspace, and the chat that wrote it, where it is still open, is a
-        // needs-you item that says so: nobody else will read what it wrote. purlis's own word
-        // that a chat was stopped is no report, and raises none.
-        self.reports_have_nowhere_to_go(session, &orphaned);
         // A worktree whose branch is merged goes with its chat (#1453). On a thread of its
         // own, which holds no lock of this app's: it reads the dispatch's record and runs git,
         // and neither a close nor the thread that hears a program end waits for it.
