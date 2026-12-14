@@ -2481,6 +2481,9 @@ mod tests {
             // Not an array: a subshell after an empty assignment that ended its command.
             "x=; ( ${(q)f-git} add -A )",
             "x=\n( ${(q)f-git} add -A )",
+            // An array of the expansion, then run.
+            "x=( ${(q)f-git} add -A ); $x",
+            "x=( ${(q)f-git} add -A ); ${(@)x}",
             "doas ${(q)f-git} add -A",
             "ssh -p 22 host ${(z)f-git add -A}",
             // A printer's argument that the remote shell reads again, or a runner's.
@@ -2508,6 +2511,7 @@ mod tests {
             // An array's element runs nothing but its substitutions, read on their own.
             "files=(${(f)\"$(git ls-files)\"}); echo $files",
             "for d in a b; do lines=(${(f)\"$(git log -1)\"}); done",
+            "x=(${(q)f-git} add -A)",
         ] {
             if as_the_gate_reads(cmd).is_some() {
                 wrong.push(format!("refused: {cmd:?}"));
