@@ -1529,6 +1529,16 @@ pub(crate) fn case_read_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
     (answer, READ_A_CASE.get())
 }
 
+/// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
+/// [`on_either_reading`] asks of a reading to judge it again the old way. For tests that hold
+/// a shortcut to a reader's own reports.
+#[cfg(test)]
+pub(crate) fn split_in_braces_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
+    let _restore = KeepsOuter::new(&SPLIT_IN_BRACES);
+    let answer = read();
+    (answer, SPLIT_IN_BRACES.get())
+}
+
 /// **No `case` is read as the shell reads it while this lives** ([`on_either_reading`]), and
 /// one is again once it is dropped, a panic's unwinding included.
 struct CasesOff;
