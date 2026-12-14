@@ -65,9 +65,13 @@ fn only_the_resolver_builds_the_native_transport() {
     // `forge/apptoken/jwt_transport.rs` carries the mint of a chat's GitHub App token (#2053):
     // its requests carry the organisation App's JWT, never a sign-in token, so no account's
     // budget is theirs.
+    // `e2eforge.rs` is in the `e2e` build alone (#9501): the transport it builds for a served
+    // fake forge is the one the resolver's handed-over factory returns, so the resolver routes
+    // and meters each of its calls as it does the shipped one's.
     assert_eq!(
         builders,
         [
+            "app/src-tauri/src/e2eforge.rs",
             "crates/purlis-core/src/forge/accounts.rs",
             "crates/purlis-core/src/forge/apptoken/jwt_transport.rs",
             "crates/purlis-core/src/forge/route.rs"

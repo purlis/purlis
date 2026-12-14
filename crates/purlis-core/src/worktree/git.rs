@@ -2889,6 +2889,32 @@ fn run_network_with(
     run_network_shaped(dir, helper, args, more, false, NETWORK, (None, None))
 }
 
+/// **What lets a test build's git reach a forge served on loopback** (#9501): plain `http`,
+/// which [`NETWORK_RULE`] refuses, where every URL among `args` is `http://` to `127.0.0.1`,
+/// `localhost` or `[::1]` with no user information, and only in a test or fenced build (the
+/// scenario run's, whose served forge listens there), as `forge::http` lets a token reach one.
+/// Any other line, and every build anyone is given, keeps the refusal.
+fn loopback_http(args: &[&str]) -> Option<&'static str> {
+    if !cfg!(any(test, feature = "fenced")) {
+        return None;
+    }
+    let loopback = |url: &str| {
+        let Some(rest) = url.strip_prefix("http://") else {
+            return false;
+        };
+        let authority = rest.split('/').next().unwrap_or_default();
+        let host = if authority.starts_with("[::1]") {
+            "[::1]"
+        } else {
+            authority.split(':').next().unwrap_or_default()
+        };
+        !authority.contains('@') && matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    };
+    let mut urls = args.iter().filter(|word| word.contains("://")).peekable();
+    let any = urls.peek().is_some();
+    (any && urls.all(|url| loopback(url))).then_some("protocol.http.allow=always")
+}
+
 /// [`run_network_with`], trusting only the system where `system_trust` says so ([`is_trust`]).
 fn run_network_shaped(
     dir: &Path,
@@ -2911,6 +2937,7 @@ fn run_network_shaped(
         config.extend(route.config.iter().cloned());
         pass.extend(route.pass.iter().cloned());
     }
+    config.extend(loopback_http(args).map(str::to_owned));
     if verb(args) == Some("clone") {
         pass.push((LFS_SKIP_SMUDGE.to_owned(), "1".into()));
     }
