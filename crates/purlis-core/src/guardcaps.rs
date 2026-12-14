@@ -1122,17 +1122,35 @@ fn a_part_names_a_writer_or_expands(word: &str) -> bool {
             .any(|part| WRITERS.contains(&part.to_ascii_lowercase().as_str()))
 }
 
+/// Whether a word of a split head's command, outside its expansion, may make it a writer: it
+/// names one as a whole token (`git`, `/usr/bin/git`, not `git-lfs-check`), or it holds an
+/// expansion or a substitution, whose value the walk does not read.
+fn a_token_names_a_writer_or_expands(word: &str) -> bool {
+    word.contains(['$', '`']) || word.contains(shellseg::SUBSTITUTED) || names_a_writer_in(word)
+}
+
 /// **Whether a segment runs zsh's flagged expansion as its program, with a word that may make
 /// it a writer** (O9). A lone `${` ([`SPLIT_HEAD`]) where the program stands, behind any
 /// precommand modifier or wrapper (`nice`, `xargs`, `sudo`, as `$x` is read by
-/// [`runs_an_unspelled_program`]), is a program no word spells: zsh runs its default, and its
-/// flags, a subscript or a glued substitution can hide the writer's name from a reading of the
-/// default up to a brace. So every word of the command it runs is read, the head's segment and
-/// the tail segment the lexer hands out apart, and any that names a writer in any part or holds
-/// an expansion or a substitution refuses it ([`a_part_names_a_writer_or_expands`]). The joined
-/// words run on past the tail to the next command (`${(z)c} -v; git status`), so they are read
-/// only to the tail segment's end: the first segment of the line, not inside the flags'
-/// subshell, whose words stand in the head's after it.
+/// [`runs_an_unspelled_program`]) or assignments and arrays (`y=(a)`), or as an array's element
+/// (which a `$x` may run later), is a
+/// program no word spells: zsh runs its default, and its flags, a subscript or a glued
+/// substitution can hide the writer's name from a reading of the default up to a brace. So
+/// every word of the command it runs is read: the expansion's own words (its flags, and the
+/// tail's words up to the last that holds a `}`) in every part
+/// ([`a_part_names_a_writer_or_expands`]), the words around them as whole tokens
+/// ([`a_token_names_a_writer_or_expands`]), and any that names a writer or expands refuses it.
+///
+/// The lexer hands out the flags as a subshell and the rest as a tail segment after its `)`;
+/// the head's joined words run on past the tail into the next command (`${(z)c} -v; git
+/// status`), and a line that does not lex hands its segments out of order. So the tail is the
+/// longest segment, after a `)` and near the head's, whose words stand in the head's from a
+/// place within the flags' few words: one found at the flags' own letters (`…; q`) follows no
+/// `)`, and a longer match only reads more. No tail found: refused.
+///
+/// The one array let through is an element that is a substitution alone, unflagged by a
+/// default (`files=(${(f)"$(git ls-files)"})`): zsh runs only the substitution, which the walk
+/// reads on its own.
 fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) -> bool {
     let segment = &segments[k];
     let argv = &segment.argv;
@@ -1140,45 +1158,93 @@ fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) ->
     let in_own = command_word(own).is_some_and(|at| own[at] == SPLIT_HEAD);
     let behind_wrappers = command_word(argv)
         .is_some_and(|at| shellwrap::split_env_chdir(&argv[at..]).prog == SPLIT_HEAD);
-    if !(in_own || behind_wrappers) {
-        return false;
-    }
     let Some(head) = argv.iter().position(|word| word == SPLIT_HEAD) else {
         return false;
     };
-    // An array's element, which zsh runs nothing of but its substitutions, read on their own:
-    // `files=(${(f)"$(git ls-files)"})` arrives as `files=`, `(`, `${`.
-    if head >= 2 && argv[head - 1] == "(" && argv[head - 2].ends_with('=') {
+    if !(in_own || behind_wrappers || after_assignments_only(&argv[..head])) {
         return false;
     }
     let after = &argv[head + 1..];
-    // The tail: the earliest run of `after`, within the flags' few words, that is a whole
-    // segment of the line near the head's, outside the flags' subshell. A bounded number of
-    // neighbours and places each, so the reading stays linear however many heads a line holds.
+    if head >= 2
+        && argv[head - 1] == "("
+        && argv[head - 2].ends_with('=')
+        && a_substitution_alone(after)
+    {
+        return false;
+    }
     let near = k.saturating_sub(SPLIT_TAIL_NEAR)..segments.len().min(k + SPLIT_TAIL_NEAR + 1);
     let tail = segments[near]
         .iter()
         .filter(|other| {
             !std::ptr::eq(*other, segment)
                 && !other.argv.is_empty()
+                && other.before.as_deref() == Some(")")
                 && other.subshells <= segment.subshells
         })
         .filter_map(|other| {
             let n = other.argv.len();
-            (0..=SPLIT_FLAG_WORDS)
+            (1..=SPLIT_FLAG_WORDS)
                 .find(|&at| after.get(at..at + n) == Some(other.argv.as_slice()))
-                .map(|at| (at + n, other))
+                .map(|at| (at, at + n))
         })
-        .min_by_key(|&(end, _)| end);
-    // No tail where one was looked for: a shape the reading does not know, refused.
-    let Some((end, tail)) = tail else {
+        .max_by_key(|&(_, end)| end);
+    let Some((flags, end)) = tail else {
         return true;
     };
-    argv[..head]
+    let tail = &after[flags..end];
+    let closes = tail
         .iter()
-        .chain(&after[..end])
-        .chain(tail.own_words())
-        .any(|word| a_part_names_a_writer_or_expands(word))
+        .rposition(|w| w.contains('}'))
+        .map_or(tail.len(), |at| at + 1);
+    // The longest tail may be a later split head's on the line (`${(z)a} x; ${(z)b} y`): its
+    // words are read too, but its lone `${` is no expansion of its own.
+    after[..flags]
+        .iter()
+        .chain(&tail[..closes])
+        .any(|word| word != SPLIT_HEAD && a_part_names_a_writer_or_expands(word))
+        || argv[..head]
+            .iter()
+            .chain(&tail[closes..])
+            .any(|word| a_token_names_a_writer_or_expands(word))
+}
+
+/// Whether `words` are only assignments, an array's included (`y=(a)`, which the lexer hands out
+/// as `y=`, `(`, `a`, `)`): zsh takes such words as assignments in front of a command, so the
+/// word after them is the program.
+fn after_assignments_only(words: &[String]) -> bool {
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        if word.ends_with('=') && words.get(at + 1).is_some_and(|w| w == "(") {
+            let Some(close) = words[at + 2..].iter().position(|w| w == ")") else {
+                return false;
+            };
+            at += close + 3;
+        } else if an_assignment(word) {
+            at += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the words after an array's split head are plain flags, then one substitution that
+/// closes the expansion, then the array's `)`: `f`, `$(git ls-files)}` and `)`, as the lexer
+/// hands out `${(f)"$(git ls-files)"})`. The substitution holds no parenthesis, so its first
+/// `)` closes it and the word is that substitution and the `}` alone.
+fn a_substitution_alone(after: &[String]) -> bool {
+    let Some(at) = after.iter().position(|w| w.starts_with("$(")) else {
+        return false;
+    };
+    at > 0
+        && after[..at]
+            .iter()
+            .all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '@'))
+        && after.get(at + 1).is_some_and(|w| w == ")")
+        && after[at]
+            .strip_prefix("$(")
+            .and_then(|w| w.strip_suffix(")}"))
+            .is_some_and(|inner| !inner.contains(['(', ')', '`']))
 }
 
 /// How many segments on either side of a split head its tail is looked for among, and how many
@@ -1491,27 +1557,14 @@ fn steering_of(argv: &[String], found: &mut Steering) {
     }
 }
 
-/// Programs that print their words and run none of them (O9).
-const PRINTERS: &[&str] = &["echo", "printf"];
-
 /// Whether the words a `find -exec`, `fd -x` or `ssh` runs name a writer, where a lone `${`
 /// ([`SPLIT_HEAD`]) among them is zsh's flagged expansion (O9). Without one, a writer anywhere
-/// counts, as before. Where `printed`, every program they run only prints or reads its words,
-/// so the expansion is an argument: its tail's `}` closes it and opens no default to read back
-/// (`echo ${(q)f-gh-pages}`), and the words are read with it out. Anywhere else the expansion
-/// may be a program, and every word is read as [`a_split_head_runs_a_writer`] reads one.
-fn a_split_heads_payload_runs_a_writer(words: &[String], printed: bool) -> bool {
+/// counts, as before. With one, zsh expands the words before the runner reads them, so the
+/// expansion may be any word of the payload, an exec flag or a program among them: every word
+/// is read as [`a_split_head_runs_a_writer`] reads the expansion's own.
+fn a_split_heads_payload_runs_a_writer(words: &[String]) -> bool {
     if !words.iter().any(|w| w == SPLIT_HEAD) {
         return words.iter().any(|w| names_a_writer_in(w));
-    }
-    if printed {
-        return words.iter().any(|w| {
-            if w.contains('{') {
-                names_a_writer_in(w)
-            } else {
-                names_a_writer_in(&w.replace('}', ""))
-            }
-        });
     }
     words
         .iter()
@@ -1630,19 +1683,7 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
                 }
             }
             if let Some(k) = first_runner {
-                let suffix = &words[k + 1..];
-                // O9: an exec only of printers and readers hands a flagged expansion to no
-                // program, as their argument; any other one may run it.
-                let printed = |w: Option<&String>| {
-                    a_reader(w)
-                        || w.is_some_and(|w| PRINTERS.contains(&shellwrap::base_lower(w).as_str()))
-                };
-                let only_printed = words
-                    .iter()
-                    .enumerate()
-                    .filter(|&(_, w)| a_flag(w))
-                    .all(|(k, _)| printed(words.get(k + 1)));
-                found.reroutes |= a_split_heads_payload_runs_a_writer(suffix, only_printed);
+                found.reroutes |= a_split_heads_payload_runs_a_writer(&words[k + 1..]);
             }
         }
         "ssh" | "autossh" | "mosh" => {
@@ -1660,17 +1701,7 @@ fn carriers_of(segment: &shellseg::JoinedSegment, found: &mut Steering) {
             }
             // Past the destination, the words are the remote command.
             let payload = words.get(k + 1..).unwrap_or_default();
-            // O9: the remote shell reads the payload again, so a printer's argument stays one
-            // only where no word holds an operator or a substitution.
-            let printed = payload
-                .first()
-                .is_some_and(|w| PRINTERS.contains(&shellwrap::base_lower(w).as_str()))
-                && !payload.iter().any(|w| {
-                    w.contains([';', '&', '|', '<', '>', '\n', '`'])
-                        || w.contains("$(")
-                        || w.contains(shellseg::SUBSTITUTED)
-                });
-            found.reroutes |= a_split_heads_payload_runs_a_writer(payload, printed);
+            found.reroutes |= a_split_heads_payload_runs_a_writer(payload);
         }
         "su" | "runuser" => {
             let script = words.iter().enumerate().find_map(|(k, w)| {
@@ -2496,10 +2527,6 @@ mod tests {
             }
         }
         for cmd in [
-            "find . -name '*.rs' -exec echo ${(q)f-git} \\;",
-            "find . -exec printf '%s\\n' ${(q)f-git} \\;",
-            "ssh host echo ${(q)f-gh-pages}",
-            "ssh host printf '%s' ${(q)f-gh-pages}",
             "${(z)cmd} --version; git status",
             "${(s: :)CMD} build",
             "${(z)EDITOR} notes.md",
@@ -2511,7 +2538,6 @@ mod tests {
             // An array's element runs nothing but its substitutions, read on their own.
             "files=(${(f)\"$(git ls-files)\"}); echo $files",
             "for d in a b; do lines=(${(f)\"$(git log -1)\"}); done",
-            "x=(${(q)f-git} add -A)",
         ] {
             if as_the_gate_reads(cmd).is_some() {
                 wrong.push(format!("refused: {cmd:?}"));
@@ -2520,21 +2546,105 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// O9: a line of many split heads is read in time proportional to its length.
+    /// O9, round 2: zsh expands a runner's words before `find` or `ssh` reads them, so an
+    /// expansion printed as an argument may be the next exec flag or the remote's next command;
+    /// a later command spelled as the flags' letters is no tail; an array of the expansion may
+    /// be run by any wrapper; and a writer's name is a whole word among the arguments.
+    #[test]
+    fn a_flagged_expansion_is_read_whole_wherever_zsh_may_run_it() {
+        let as_the_gate_reads = |cmd: &str| {
+            shellseg::reading_as_before_where_a_function_may_be_defined(cmd, || {
+                steering_refusal(cmd)
+            })
+        };
+        let mut wrong = Vec::new();
+        for cmd in [
+            // A printer's argument that is find's next exec, or the remote's next command.
+            "find . -maxdepth 0 -exec echo \\; ${(q)a--exec} ${(q)f-git} add -A \\;",
+            "find . -maxdepth 0 -exec echo {} \\; ${(q)a--exec} ${(q)f-git} add -A {} +",
+            "find . -maxdepth 0 -exec printf x \\; ${(q)a--execdir} ${(q)f-git} commit -am x \\;",
+            "find . -maxdepth 0 -exec echo \\; ${(q)a--exec} ${(q)f-GIT} add -A \\;",
+            "find . -maxdepth 0 -exec echo ${(z)f-x \\; -exe${e}c ${(q)g-git} add -A \\;}",
+            "find . -maxdepth 0 -exec echo \\; ${(q)a--ok} ${(q)f-git} add -A \\;",
+            "fd . --max-depth 0 -x echo \\; ${(q)a--x} ${(q)f-git} add -A",
+            "ssh host echo '=(' ${(@)f-git} add -A ')'",
+            "ssh host echo x ${(g::)a-\\\\073} ${(@)f-git} add -A",
+            "ssh host echo =\\( ${(@)f-git} add -A \\)",
+            "ssh host printf x ${(p)a-\\n} ${(@)f-git} add -A",
+            "find . -name '*.rs' -exec echo ${(q)f-git} \\;",
+            "ssh host echo ${(q)f-gh-pages}",
+            // A later command spelled as the flags' letters.
+            "${(q)f-git} add -A; q",
+            "${(q)f-git} add -A | q",
+            "${(q)f-git} add -A && q",
+            "( ${(q)f-git} add -A ); q",
+            "${(j: :)f-git} add -A; j: :",
+            "${(q)f-git} add -A; q; q; q; q; q",
+            "${(qq)f-git} add -A; qq",
+            "nice ${(q)f-git} add -A; q",
+            "${(q)f-git} add -A; ( q ) q",
+            "${(j: :)f} git add -A; ( x ) :",
+            "${(z)cmd} x; ${(q)f-git} add -A",
+            // An array of the expansion, run by a wrapper or through the positional parameters.
+            "x=(${(q)f-git} add -A); nice $x",
+            "x=(${(q)f-git} add -A); set -- $x; \"$@\"",
+            "x=(${(q)f-git} add -A); timeout 5 $x",
+            "x=(${(q)f-git} add -A)",
+            "x=(${(q)f[${i-1}]-git} add -A); $x",
+            "x=(${(q)f-git$()} add -A); $x",
+            "x=(${(z)f-git add -A}); $x",
+            "x=(${(q)f} git add -A); nice $x",
+            "y=(a) ${(q)f-git} add -A",
+            "y=(${(q)a}) ${(q)f-git} add -A",
+            "files=(${(f)\"$(git ls-files)\"} ${(q)f-git} add -A); nice $files",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)RUNNER} git-lfs-check",
+            "${(z)BUILD} -p purlis-core",
+            "${(z)RUNNER} my-git-tool",
+            "${(z)cmd} build; git status",
+            "${(z)cmd} x; ${(z)cmd} y; git status",
+            "files=(${(f)\"$(git ls-files)\"}); echo $files",
+            "lines=(${(f)\"$(git log -1 --format=%H)\"}); echo $lines",
+            "x=(${(q)f} a b); echo $x",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O9: a line of many split heads is read in time proportional to its length: four times
+    /// the heads take about four times as long, not sixteen.
     #[test]
     fn a_line_of_many_flagged_expansions_is_read_in_linear_time() {
+        let best_of_three = |line: &str| {
+            (0..3)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    let _ = steering_refusal(line);
+                    began.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
         for shape in [
             "${(q)f} x; ",
+            "q; ${(q)f} q q q q; ",
+            "( q ) ${(q)f} q; ",
             "nice ${(j{,})f-x} y | ",
             "find . -exec echo ${(q)f} \\; ",
         ] {
-            let line = shape.repeat(2000);
-            let began = std::time::Instant::now();
-            let _ = steering_refusal(&line);
+            let n = best_of_three(&shape.repeat(250));
+            let four_n = best_of_three(&shape.repeat(1000));
             assert!(
-                began.elapsed() < std::time::Duration::from_secs(10),
-                "{shape:?}: {:?}",
-                began.elapsed()
+                four_n < n * 8 + std::time::Duration::from_millis(50),
+                "{shape:?}: {n:?} for 250, {four_n:?} for 1000"
             );
         }
     }
