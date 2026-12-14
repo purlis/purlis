@@ -9,11 +9,12 @@
 //! over it ran at about 4.5 MiB/s on CI (B2's rows, 2026-12-12), what a 256 KiB window gives once
 //! every 55 ms or so; over SSH with netem's 40 ms each way it ran at 2.2 MiB/s. Yamux grows a
 //! stream's window towards the link's bandwidth-delay product only within the room the connection
-//! leaves it, and while that room was nil every stream stayed at 256 KiB: here, about 4 MiB/s.
+//! leaves it, and while that room was nil every stream stayed at 256 KiB: here, 4.7 MiB/s.
 //!
 //! **Real time, on purpose.** Yamux measures the round trip with its own clock, so tokio's paused
 //! clock (`common::netsim`) cannot stand in. The bar sits far from both sides of it: the fixed
-//! window gives about a tenth of it, and the grown window over twice it on a loaded machine.
+//! window gives about a tenth of it, and the grown window over twice it (about 120 MiB/s, debug,
+//! on a loaded machine). It runs with the cores to itself on CI (`.config/nextest.toml`).
 //! The ends are the crate's own: the window's [`code::copy_moving`] and the runner's
 //! [`code::copy_held_to`]; the relay joins its two streams as the host's does, with
 //! `copy_bidirectional`.
@@ -91,7 +92,7 @@ async fn linked(io: (DuplexStream, DuplexStream)) -> (Link, Link) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_256_mib_send_through_the_relay_to_a_runner_50_ms_away_runs_at_50_mib_a_second() {
+async fn a_256_mib_send_through_the_relay_to_a_runner_50_ms_away_runs_at_fifty_mib_a_second() {
     // The window and its own host, on this machine; that host and the runner's, a round trip
     // apart. As in a take, each host opens the stream towards its client.
     let (mut window, windows_host) = linked(duplex(64 * 1024)).await;

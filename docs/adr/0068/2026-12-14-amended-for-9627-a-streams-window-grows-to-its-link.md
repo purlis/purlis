@@ -6,7 +6,7 @@ had no room to grow a window, and every stream was held to 256 KiB a round trip.
 pool's runner ran at about 4.5 MiB/s over `docker exec` and at 2.2 MiB/s over SSH (#9627).
 
 1. **A link's receive windows together are held to 72 MiB**: the 64 MiB as before, plus
-   `link::WINDOWS_GROW_BY` (8 MiB) that Yamux may use to grow a busy stream's window towards its
+   `link::ROOM_FOR_WINDOWS_TO_GROW` (8 MiB) that Yamux may use to grow a busy stream's window towards its
    link's bandwidth-delay product. One stream reaches at most 8.25 MiB. A view never grows,
    because its watermark keeps its bytes in flight to a quarter of 256 KiB. What a peer can make
    this end buffer stays bounded, now at 72 MiB.
@@ -24,5 +24,7 @@ pool's runner ran at about 4.5 MiB/s over `docker exec` and at 2.2 MiB/s over SS
 
 **Measured** (`a_code_send_through_a_relay_to_a_runner_a_round_trip_away_runs_at_fifty_mib_a_second`,
 debug build, in process, real time): 256 MiB from the window, through its host's relay, to a
-runner whose link has a 50 ms round trip ran at 4.7 MiB/s before this change and passes the
-test's 50 MiB/s bar after it.
+runner whose link has a 50 ms round trip, ran at 4.7 MiB/s before this change. After it, the same
+send ran at about 120 MiB/s, against the test's bar of 50 MiB/s. The test's carrier is an
+in-process pipe with a fixed 25 ms delay each way. It is not `docker exec`, so a real pool's rate
+is still measured on a pool.

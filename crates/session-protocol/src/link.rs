@@ -530,18 +530,18 @@ pub const MOST_STREAMS: usize = 256;
 /// Only the receiving end grants a window, in Yamux's own window updates, so nothing on the wire
 /// changes: a peer of any version sends into what this end grants, and this end sends into
 /// whatever a peer grants it.
-pub const WINDOWS_GROW_BY: usize = 8 * 1024 * 1024;
+pub const ROOM_FOR_WINDOWS_TO_GROW: usize = 8 * 1024 * 1024;
 
 /// The multiplexer's limits, set rather than left to its defaults (512 streams and a 1 GiB
 /// receive window across them). Each stream gets Yamux's own initial window of 256 KiB, and the
 /// whole link's receive windows together are capped at that times [`MOST_STREAMS`], 64 MiB,
-/// plus [`WINDOWS_GROW_BY`], 72 MiB: the most a peer can make this end buffer, however it opens
+/// plus [`ROOM_FOR_WINDOWS_TO_GROW`], 72 MiB: the most a peer can make this end buffer, however it opens
 /// and writes.
 fn config() -> yamux::Config {
     let mut config = yamux::Config::default();
     config.set_max_num_streams(MOST_STREAMS);
     config.set_max_connection_receive_window(Some(
-        MOST_STREAMS * yamux::DEFAULT_CREDIT as usize + WINDOWS_GROW_BY,
+        MOST_STREAMS * yamux::DEFAULT_CREDIT as usize + ROOM_FOR_WINDOWS_TO_GROW,
     ));
     config
 }

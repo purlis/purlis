@@ -917,9 +917,10 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "crates/session-protocol/src/link.rs",
-        "WINDOWS_GROW_BY",
+        "ROOM_FOR_WINDOWS_TO_GROW",
         Internal,
-        "room for a stream's window to grow to its link's round trip (#9627); with MOST_STREAMS it still bounds what a peer can make this end buffer",
+        "purlis's own tuning: room for a stream's window to grow to its link's round trip \
+         (#9627)",
     ),
     (
         "crates/session-protocol/src/session.rs",
