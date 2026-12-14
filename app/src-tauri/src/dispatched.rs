@@ -478,6 +478,8 @@ struct Timed {
     queue: std::time::Duration,
     /// A list's steps, where the ask was a list.
     list: Option<ListSteps>,
+    /// A close's steps, where the ask was a close.
+    close: Option<CloseSteps>,
 }
 
 /// An ask that took longer than this has its steps said in the log.
@@ -489,6 +491,15 @@ impl Timed {
             return;
         }
         let rest = took.saturating_sub(self.queue);
+        let close = self.close.map_or_else(String::new, |close| {
+            format!(
+                " ({} ms waiting for the lock a dispatch is decided under, {} ms closing under \
+                 it, {} ms clearing its row)",
+                close.waited.as_millis(),
+                close.closing.as_millis(),
+                close.row.as_millis()
+            )
+        });
         let steps = self.list.map_or_else(String::new, |list| {
             format!(
                 " ({} ms open rows, {} ms finished, {} ms not started{})",
@@ -504,7 +515,7 @@ impl Timed {
         });
         tracing::warn!(
             "purlis: chat {chat}'s dispatch ask ({}) took {} ms: {} ms delivering what it had \
-             queued, {} ms answering{steps}",
+             queued, {} ms answering{steps}{close}",
             what_named(what),
             took.as_millis(),
             self.queue.as_millis(),
@@ -584,7 +595,12 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }
         What::Cancel { of } => cancel(held, asker, *of).unwrap_or_else(no),
         What::Output { of } => output(held, asker, *of).unwrap_or_else(no),
-        What::Close { of } => close(held, asker, *of).unwrap_or_else(no),
+        What::Close { of } => {
+            let mut steps = CloseSteps::default();
+            let answer = close(held, asker, *of, &mut steps).unwrap_or_else(no);
+            timed.close = Some(steps);
+            answer
+        }
         What::Tell { to, text } => tell(held, asker, *to, text).unwrap_or_else(no),
         What::TellAll { text } => tell_all(held, asker, text).unwrap_or_else(no),
         What::Note { text, ack, waiting } => {
@@ -3858,9 +3874,12 @@ pub fn said(held: &Held, output: purlis_core::hookwire::TurnOutput) {
 /// **Under the lock a report is taken under**, as a cancel is: every refusal is read again
 /// under it, and the chat is closed in the same hold, so a report, a stop and this close land
 /// in one order.
-fn close(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
-    let (name, above) = {
+fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Answer, String> {
+    let asked = std::time::Instant::now();
+    let (name, above, record) = {
         let deciding = held.chats().deciding();
+        steps.waited = asked.elapsed();
+        let locked = std::time::Instant::now();
         let (from, name) = match owned(held, asker, of) {
             Ok(owned) => owned,
             Err(why) => {
@@ -3873,7 +3892,10 @@ fn close(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
                     return Err(why);
                 };
                 drop(deciding);
+                steps.closing = locked.elapsed();
+                let clearing = std::time::Instant::now();
                 clear_row(held, asker, of);
+                steps.row = clearing.elapsed();
                 return Ok(task(Answered::Closed {
                     of,
                     name: purlis_core::personas::one_line(&name),
@@ -3882,18 +3904,38 @@ fn close(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         };
         let name = purlis_core::personas::one_line(&name);
         close_refused(held, of, &from, &name)?;
+        // Its record, read while the chat is still known: its row is cleared by it below, and
+        // not by reading every record in the store (#8558).
+        let record = crate::finished::task_record(held, of).map(|(id, _)| id);
         if let Err(why) = held.close_chat_held(of, &deciding) {
             tracing::warn!(
                 "purlis: task chat {of}, closed by its asking chat, did not end cleanly ({why})"
             );
         }
-        (name, from.chat)
+        steps.closing = locked.elapsed();
+        (name, from.chat, record)
     };
     held.stops_carry_on();
     held.told_of_a_close(Some(above));
     held.tell_stop(of, crate::stopping::StopPhase::Stopped);
-    clear_row(held, asker, of);
+    let clearing = std::time::Instant::now();
+    match record {
+        Some(record) => {
+            crate::finished::clear_asked_by(held, asker, &record);
+        }
+        None => clear_row(held, asker, of),
+    }
+    steps.row = clearing.elapsed();
     Ok(task(Answered::Closed { of, name }))
+}
+
+/// How long a close's steps took (#8558), said where the ask was slow: the wait for the lock a
+/// dispatch is decided under, the close under it, and the clearing of the task's row after it.
+#[derive(Debug, Clone, Copy, Default)]
+struct CloseSteps {
+    waited: std::time::Duration,
+    closing: std::time::Duration,
+    row: std::time::Duration,
 }
 
 /// Why open task `of`, called `name`, with record `from`, is not one its asking chat may close
@@ -3933,7 +3975,9 @@ fn close_refused(held: &Held, of: u32, from: &HandedFrom, name: &str) -> Result<
     Ok(())
 }
 
-/// Clears task `of`'s finished row under the chat `asker`, where it has one.
+/// Clears task `of`'s finished row under the chat `asker`, where it has one, **by reading every
+/// record in the store**: only for a task whose chat had closed already when it was asked, so
+/// its record can no longer be named by its chat. A close names it ([`close`]).
 fn clear_row(held: &Held, asker: u32, of: u32) {
     let ids: Vec<String> = crate::finished::listed(held)
         .into_iter()
