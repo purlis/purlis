@@ -118,10 +118,12 @@ where
 /// 1 GiB at the half a second a MiB measured through `docker exec` on CI (`poollimits`).
 ///
 /// **Its floor: a link slower than about 4 KiB a second is cut as stalled.** Yamux gives a stream
-/// more window only once half of its 256 KiB is read, so a sender waits on each 128 KiB of it; at
+/// more window only once half of its window is read, so a sender waits on each half of it; at
 /// under 128 KiB in 30 seconds (about 4.3 KiB/s) a live but slow link waits past this bound and
 /// the send ends. No link a runner is reached over runs that slow; a bound on each write is kept
-/// so a dead one ends.
+/// so a dead one ends. A send whose window grew on a fast link (#9627, up to 8.25 MiB by
+/// [`crate::link::WINDOWS_GROW_BY`]) and whose link then slows below about 140 KiB/s for this
+/// long is cut too, as Yamux never shrinks a window.
 pub const STALLS_AFTER: Duration = Duration::from_secs(30);
 
 /// **Which way a bundle goes** (#8497): sent to a runner, or fetched back from one. Only its
