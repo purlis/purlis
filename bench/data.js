@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797237797843,
+  "lastUpdate": 1797238562520,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77364,6 +77364,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0645575,
             "unit": "ms",
             "extra": "median of 5 runs: 100.894, 101.870, 102.065, 102.676, 102.995 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0e8c01c299abece0a0464c57f6e07d1d00136268",
+          "message": "Fake forge behind the real window: a loopback server in fake-harness, the e2e transport, and #739's spec (part of #9501) (#9582)\n\n* Fake forge behind the real window: a loopback server, the e2e build's transport, and #739's spec (part of #9501)\n\nfake-forge serves FakeForge over loopback HTTP (serve.rs): /<host>/<path> is asked as\nhttps://<host>/<path>, so REST, GraphQL and git's smart HTTP share one root, with a small\n/_fake/ control surface (CI plan, clock, unknown requests). fake-harness --serve-forge runs it;\nthe scenario jobs already build fake-harness beside the app, so no workflow changes.\n\nThe e2e build's stand-in transport sends the window's forge calls to the served forge while\nthe run's PURLIS_E2E_SERVED_FORGE file names one, over the shipped Http transport with the\nsign-in's token (ApiRoot::served_at, fenced builds only), and to the recording otherwise.\n\nwork-journey.state.e2e.ts walks #739 through the built window: Work view, Start a chat on\nthis, Push with Closes #n, each card state, and the merge closing the issue.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: push through pushInsteadOf, so the origin purlis reads stays github.com's (part of #9501)\n\nThe first scenario run showed git remote get-url origin answering the server's loopback address\nunder insteadOf, which no plane declares as a forge, so the clone was never watched and the Work\nview listed nothing. pushInsteadOf rewrites only pushes.\n\nAlso: servedForge.test.ts reads Rust (RUST_READERS), and the native-transport guard names\ne2eforge.rs, whose served-forge transport the resolver's handed-over factory returns.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Work journey spec: start on the run's reporting profile; served forge's spellings held beside the recording's (part of #9501)\n\nThe spec's own project had no profile but the built-in Claude Code, so the picker asked for a\nsandbox-only profile and started nothing: it now takes the launch project's charter.local.toml,\nas every-ask-from-the-hand.state.e2e.ts does. servedForge.test.ts reads no Rust any more, so\nci.yml's list of Rust-reading vitest files stays as it is; its spelling checks moved into\nrecordedForge.test.ts, which that list already holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Work journey spec: say what the push question said when it does not say Closes, and cancel it (part of #9501)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: the e2e build routes the window's push there, in place of the run's git config (part of #9501)\n\nA push refuses a clone whose git config rewrites where pushes go (pushInsteadOf), as it should,\nso the spec's git config could not carry the push. The app's push route (Reach.route, the URL\nas printed in every other build) sends https://<host>/... to the served forge's\n<root>/<host>/... while the run serves one, in the e2e build alone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Git: a test build's push may reach a forge served on loopback over plain http (part of #9501)\n\nThe one-credential rule refuses plain http for every network git. In a test or fenced build\n(the scenario run's) a line whose every URL is http to 127.0.0.1, localhost or [::1], with no\nuser information, takes protocol.http.allow=always, as forge::http lets a token reach a\nloopback forge there. Every build anyone is given keeps the refusal.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: the push's request is asked of it too, in the e2e build (part of #9501)\n\nThe push asks for its request as Caller::command, which the window's process sends to the\nforge's CLI. While a scenario run serves a forge, the app's backend for a repo is the served\nforge's, with a stand-in token the served forge does not check.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Served forge: its clock keeps up with the wall clock; the spec picks Closed by its segment's label (part of #9501)\n\nA CI run the fake plans moves on only as its clock does, and the window reads it as time\npasses, so the server brings its clock up to the wall clock's time every 50 ms (never back, so\na spec's own move stands). The Work view's Open/Closed choice is a segmented control whose\nradio carries no words: the spec clicks the segment's label.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n* Work journey spec: no CI badge in a scenario run, which turns background forge checks off (part of #9501)\n\nThe scenario run sets PURLIS_NO_BACKGROUND_CHECKS for every spec (wdio.conf.ts), so the window\nreads no folder's CI there and the card's CI failing is never drawn. The spec keeps the second\npush (one request kept) and the card's running, request and needs-you states; the CI badge stays\nshown in-process by workstart/tests/journey.rs (W16).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9QHD64FEZMGKMNKDM4Z2WWN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T08:08:31Z",
+          "tree_id": "613b1543fd64660653dc65a4d7187038a64d48da",
+          "url": "https://github.com/purlis/purlis/commit/0e8c01c299abece0a0464c57f6e07d1d00136268"
+        },
+        "date": 1797238553055,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.327349,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.326, 0.327, 0.327, 0.339, 0.343 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.404321500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.083, 16.157, 16.404, 16.474, 16.613 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.05464900000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.843, 101.830, 102.055, 102.124, 102.494 ms"
           }
         ]
       }
