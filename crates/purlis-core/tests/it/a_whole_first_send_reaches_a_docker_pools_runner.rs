@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use purlis_core::dockerpool::{self, Docker, Image, Limits, Made, Runner};
 use purlis_session_protocol::hostlink::{LinkKey, Liveness, Pinned};
+use purlis_session_protocol::session::NO_ROOM;
 
 use crate::support::first_send::{
     self, Bundle, Ended, Evidence, Fault, GENERATED_MIB, PROJECT, Removes, cli, send_whole,
@@ -41,10 +42,6 @@ const HALF_MEMORY: u64 = DEFAULT_MEMORY / 2;
 /// What the disk cell leaves free on the runner's home: room for a runner's host and its
 /// project, not for the send.
 const ROOM_LEFT_MIB: u64 = 96;
-
-/// The code a runner short of room refuses a send with (D1, #9345: `session::NO_ROOM`, which this
-/// branch cannot name until main is merged in).
-const NO_ROOM: &str = "no_room";
 
 /// The file that fills it.
 const FILLER: &str = ".b2-filler";

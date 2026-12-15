@@ -315,6 +315,8 @@ pub async fn send_whole(
             most_bytes: bundle.bytes,
             within_secs: SEND_WITHIN.as_secs(),
             bytes: Some(bundle.bytes),
+            // As the window sends it (`held_for_a_send`): no name for the send.
+            send_id: None,
         }),
     );
     let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
