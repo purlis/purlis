@@ -3671,6 +3671,8 @@ struct SpelledWord {
     one_variable: bool,
     /// The literal text after its last built part.
     tail: String,
+    /// All of its literal text, quoted or not, in order.
+    literal: String,
 }
 
 impl SpelledWord {
@@ -3697,6 +3699,7 @@ fn spell(source: &str) -> SpelledWord {
         built: false,
         one_variable: false,
         tail: String::new(),
+        literal: String::new(),
     };
     let (mut literals, mut variables, mut others) = (0usize, 0usize, 0usize);
     let mut quote: Option<char> = None;
@@ -3737,6 +3740,7 @@ fn spell(source: &str) -> SpelledWord {
             (Some('\''), '\'') => quote = None,
             (Some('\''), _) => {
                 word.tail.push(c);
+                word.literal.push(c);
                 literals += 1;
             }
             (None, '\'') => quote = Some('\''),
@@ -3747,12 +3751,14 @@ fn spell(source: &str) -> SpelledWord {
                     Some(&next) if quote.is_none() || "$`\"\\\n".contains(next) => {
                         if next != '\n' {
                             word.tail.push(next);
+                            word.literal.push(next);
                             literals += 1;
                         }
                         i += 1;
                     }
                     _ => {
                         word.tail.push('\\');
+                        word.literal.push('\\');
                         literals += 1;
                     }
                 }
@@ -3802,6 +3808,7 @@ fn spell(source: &str) -> SpelledWord {
                 }
                 _ => {
                     word.tail.push('$');
+                    word.literal.push('$');
                     literals += 1;
                 }
             },
@@ -3813,6 +3820,7 @@ fn spell(source: &str) -> SpelledWord {
                     built(&mut word, false);
                 } else {
                     word.tail.push('[');
+                    word.literal.push('[');
                     literals += 1;
                 }
             }
@@ -3828,6 +3836,7 @@ fn spell(source: &str) -> SpelledWord {
                     built(&mut word, false);
                 } else {
                     word.tail.push('{');
+                    word.literal.push('{');
                     literals += 1;
                 }
             }
@@ -3837,6 +3846,7 @@ fn spell(source: &str) -> SpelledWord {
             }
             _ => {
                 word.tail.push(c);
+                word.literal.push(c);
                 literals += 1;
             }
         }
@@ -3972,6 +3982,92 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
         })
         .collect();
     out
+}
+
+/// How many words a line may hold that the shell may fill in as a `secret exec`'s `--` before
+/// [`secret_exec_separators_filled`] leaves it unread.
+const MOST_FILLED_SEPARATORS: usize = 16;
+
+/// **`text` written again for each word after a `secret exec`'s verb, and before the first `--`
+/// there, that the shell may fill in as the `--`** (#9636): the CLI runs what follows its first
+/// `--`, wherever it falls, so a guard reads the line as it runs with that word the separator.
+///
+/// A word that may be one holds a variable or a substitution and no literal text but at most
+/// two dashes (`$D`, `"$D"`, `${D}`, `-$D`, `-$E-`, `"$(echo --)"`), and words follow it. A
+/// brace expansion is written as the words it makes (`{x,--}` as `x --`) where one of them is
+/// `--`, and as `--` where it is one this does not expand. A word with other text in it
+/// (`"Bearer $T"`, `a$D`) is never the separator.
+///
+/// A line with more of them than [`MOST_FILLED_SEPARATORS`], or one whose words were not
+/// measured, is [`BuiltAs::unread`].
+pub fn secret_exec_separators_filled(text: &str) -> BuiltAs {
+    let mut out = BuiltAs::default();
+    if !text.contains("exec") || !text.contains(['$', '`', '{']) {
+        return out;
+    }
+    let mut spans: Vec<((usize, usize), String)> = Vec::new();
+    for reading in shellseg::segment_readings(text) {
+        let own = &reading.own;
+        for start in 0..own.len() {
+            if !crate::cliname::is_installed(&base_lower(&own[start])) {
+                continue;
+            }
+            let Some(verb) = shellwrap::secret_exec_verb_len(&own[start..]) else {
+                continue;
+            };
+            for k in start + verb..own.len() {
+                if own[k] == "--" {
+                    break;
+                }
+                let source = reading
+                    .own_source
+                    .get(k)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&own[k]);
+                let Some(written) = as_a_separator(source, k + 1 < own.len()) else {
+                    continue;
+                };
+                match reading.own_span.get(k).copied().flatten() {
+                    Some(span) => spans.push((span, written)),
+                    None => out.unread = true,
+                }
+            }
+        }
+    }
+    if spans.len() > MOST_FILLED_SEPARATORS {
+        out.unread = true;
+        return out;
+    }
+    spans.dedup();
+    let chars: Vec<char> = shellseg::unbacktick(text).chars().collect();
+    out.texts = spans
+        .iter()
+        .filter(|((start, end), _)| start <= end && *end <= chars.len())
+        .map(|((start, end), written)| {
+            let mut line: String = chars[..*start].iter().collect();
+            line.push_str(written);
+            line.extend(&chars[*end..]);
+            line
+        })
+        .collect();
+    out
+}
+
+/// What a word spelled `source` is written as where the shell may fill it in as a `--`
+/// ([`secret_exec_separators_filled`]), or `None` where it may not. `followed` says whether
+/// words follow it.
+fn as_a_separator(source: &str, followed: bool) -> Option<String> {
+    if !source.contains(['$', '`', '\'', '"', '\\'])
+        && let Some(made) = shellwrap::brace_words(source)
+    {
+        return match made {
+            Some(words) => words.iter().any(|w| w == "--").then(|| words.join(" ")),
+            None => Some("--".to_owned()),
+        };
+    }
+    let word = spell(source);
+    (followed && word.built && word.literal.len() <= 2 && word.literal.chars().all(|c| c == '-'))
+        .then(|| "--".to_owned())
 }
 
 /// Whether `text` may name `name` in a word other than the name of an assignment

@@ -371,3 +371,117 @@ fn a_substitution_in_the_vault_slot_that_prints_the_dashes_is_read_through_them(
         (line, "purlis secret exec v -- git add -A".to_owned()),
     ]);
 }
+
+/// `xargs` appends its input to a `secret exec` whose command was placed with no `--`, and the
+/// CLI runs what follows the first `--` it is then handed: a separator the input brings makes
+/// the input the command. It is read as `xargs env` is, a command `xargs` builds from its input
+/// (#9636).
+#[test]
+fn a_separator_xargs_hands_a_secret_exec_placed_without_one_is_held_as_xargs_env_is() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for input in ["gh pr merge 5", "git add -A"] {
+        for runner in ["xargs", "parallel"] {
+            for front in [
+                "purlis secret exec devops ls",
+                "charter secret exec devops echo hi",
+                "purlis secret exec devops --env A=k ls",
+                "purlis persona secret exec ls",
+                "nice purlis secret exec devops ls",
+            ] {
+                pairs.push((
+                    format!("echo '-- {input}' | {runner} {front}"),
+                    format!("echo '{input}' | {runner} env"),
+                ));
+            }
+        }
+    }
+    p.refused_where(&pairs);
+}
+
+/// A first word the shell may expand to nothing, behind a `secret exec`, leaves the next word
+/// the program, as it does behind `nice` (#9636).
+#[test]
+fn a_word_that_may_expand_to_nothing_behind_a_secret_exec_is_read_as_behind_nice() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for front in [
+        "purlis secret exec devops --",
+        "purlis secret exec devops",
+        "charter secret exec devops --env A=k",
+        "purlis secret exec devops ls --",
+    ] {
+        // Each such line is read once per way its words may fill in, so each word goes with
+        // one write: that keeps the test inside CI's five minutes.
+        for (word, write) in [
+            ("$E", "git add -A"),
+            ("${E}", "git push --force origin main"),
+        ] {
+            pairs.push((
+                format!("{front} {word} {write}"),
+                format!("nice {word} {write}"),
+            ));
+        }
+    }
+    p.refused_where(&pairs);
+}
+
+/// A word the shell fills in, after a `secret exec`'s command word, may be the `--` the CLI
+/// runs what follows: a variable, a brace, a quoted substitution (#9636).
+#[test]
+fn a_shell_filled_separator_after_a_secret_execs_command_word_is_read_as_one() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for front in [
+        "purlis secret exec devops ls",
+        "charter secret exec devops --env A=k echo hi",
+        "purlis persona secret exec ls",
+        "nice purlis secret exec devops ls",
+    ] {
+        for word in [
+            "$D",
+            "\"$D\"",
+            "${D}",
+            "-$D",
+            "-$E-",
+            "-${E}-",
+            "\"$(echo --)\"",
+            "\"`echo --`\"",
+            "{x,--}",
+        ] {
+            for write in [
+                "git add -A",
+                "git push --force origin main",
+                "git reset --hard HEAD~1",
+            ] {
+                pairs.push((format!("{front} {word} {write}"), (*write).to_owned()));
+            }
+        }
+    }
+    for line in [
+        "purlis secret exec devops ls {--,git,add,-A}",
+        "purlis secret exec devops ls $D git add -A -- ls",
+    ] {
+        pairs.push((line.to_owned(), "git add -A".to_owned()));
+    }
+    p.refused_where(&pairs);
+}
+
+/// A word that holds an expansion beside text other than dashes is never the separator.
+#[test]
+fn a_filled_word_with_other_text_behind_a_secret_exec_is_no_separator() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for line in [
+        "purlis secret exec devops curl -H \"Authorization: Bearer $T\" https://x",
+        "purlis secret exec devops ls a$D git add -A",
+        "purlis secret exec devops echo \"x-$D\" git add -A",
+    ] {
+        for cell in p.cells() {
+            assert_eq!(p.refusal(line, &cell), None, "{line}");
+        }
+    }
+}

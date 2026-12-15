@@ -997,12 +997,15 @@ const RESERVED: [&[u8]; 10] = [
 
 /// Whether a program, by the last segment of its path lower-cased, runs a program its operands
 /// name: one of the guards' wrappers ([`crate::shellwrap::is_wrapper`], `timeout`, `stdbuf`,
-/// `xargs`, zsh's `noglob` among them), or `eval`, `coproc`, `function` or zsh's `-`. Every word
+/// `xargs`, zsh's `noglob` among them), `eval`, `coproc`, `function` or zsh's `-`, or the CLI,
+/// whose `secret exec` runs the command its words name (#9636). Every word
 /// after one, its options and their values included, is read as one that may be the program,
 /// as taking an expansion off anywhere in a command is what the shell does where it is unset.
 fn is_a_wrapper(base: &[u8]) -> bool {
     matches!(base, b"eval" | b"coproc" | b"function" | b"-")
-        || std::str::from_utf8(base).is_ok_and(crate::shellwrap::is_wrapper)
+        || std::str::from_utf8(base).is_ok_and(|base| {
+            crate::shellwrap::is_wrapper(base) || crate::cliname::is_installed(base)
+        })
 }
 
 impl Lead {

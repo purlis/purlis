@@ -1898,10 +1898,14 @@ fn xargs_script(
         };
     }
     let base = super::base_lower(&inv.prog);
-    // A `secret exec` with no command takes what `xargs` appends as its command, `--` or not.
+    // A `secret exec` with no command takes what `xargs` appends as its command, `--` or not,
+    // and one whose command was placed with no `--` runs what follows a `--` the input brings
+    // (#9636).
     if inv.prog.contains(['$', '`'])
         || matches!(base.as_str(), "eval" | "source" | ".")
         || crate::shellwrap::is_a_secret_exec_with_no_command(inv)
+        || (at_xargs + 1..inv.layers.len())
+            .any(|k| crate::shellwrap::secret_exec_placed_without_dashes(inv, k))
     {
         return Script::Unread("a command `xargs` builds from its input");
     }
