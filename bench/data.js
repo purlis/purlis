@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797363287140,
+  "lastUpdate": 1797363974257,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78414,6 +78414,48 @@ window.BENCHMARK_DATA = {
             "value": 101.06146799999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.683, 101.055, 101.061, 101.166, 101.738 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3a0794062f04e72f92044a76a2f18d63f563c607",
+          "message": "The app answers chats while a code send to a runner goes on (#9612) (#9679)\n\n* App answers chats during a code transfer (#9612)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9XCF0T74MMH0CXY21K2CQSK\nPurlis-Persona: steward\n\n* Changelog fragment for the code-send change (#9612)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9XCF0T74MMH0CXY21K2CQSK\nPurlis-Persona: steward\n\n* A hold made again during a code send does not mark the new hold's code sent (#9612)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9XCF0T74MMH0CXY21K2CQSK\nPurlis-Persona: steward",
+          "timestamp": "2026-12-15T18:57:36Z",
+          "tree_id": "a841a829df274a1c46599353bc839fa2dc50af20",
+          "url": "https://github.com/purlis/purlis/commit/3a0794062f04e72f92044a76a2f18d63f563c607"
+        },
+        "date": 1797363959933,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5265150000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.511, 0.513, 0.527, 0.532, 0.536 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1638715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 15.998, 16.073, 16.164, 16.187, 16.243 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.914455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.342, 101.264, 101.914, 102.406, 102.494 ms"
           }
         ]
       }
