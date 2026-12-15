@@ -4877,6 +4877,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             // The asking link's, never a window's.
             Told::Pushed(Pushed::GradeStep { .. }) => {}
+            // How far a forge fetch on a runner has come (#9362): the window shows it once the
+            // forge source is on (G4), and nothing draws it until then.
+            Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
