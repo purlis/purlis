@@ -131,3 +131,38 @@ fn a_grant_written_by_hand_carries_no_seal_and_covers_nothing_whatever_its_works
     std::fs::create_dir_all(dir.path().join("workspaces/runners")).expect("made again");
     assert!(!covers(dir.path(), "steward", "runners", "ci"));
 }
+
+#[test]
+fn a_persona_removed_and_made_again_under_its_name_keeps_no_pool_grant() {
+    // Every other dispatch grant ends with its persona (`set_aside_dispatch`); this one named
+    // no persona of its own in `granted_names`, so it outlived one.
+    let dir = project(&["runners"]);
+    grant(dir.path(), &one("steward", "runners", "ci")).expect("granted");
+    grant(dir.path(), &one("devops", "runners", "ci")).expect("granted");
+    assert!(
+        local::dispatch_granted_names(dir.path()).contains(&"steward".to_owned()),
+        "a pool grant names its persona"
+    );
+    local::set_aside_dispatch(dir.path(), &|name| name == "steward").expect("set aside");
+    assert!(!covers(dir.path(), "steward", "runners", "ci"));
+    assert!(covers(dir.path(), "devops", "runners", "ci"));
+}
+
+#[test]
+fn a_pool_removed_and_added_again_under_its_name_inherits_no_grant() {
+    let dir = project(&["runners", "docs"]);
+    grant(dir.path(), &one("steward", "runners", "ci")).expect("granted");
+    grant(dir.path(), &one("devops", "docs", "ci")).expect("granted");
+    grant(dir.path(), &one("steward", "runners", "gpu")).expect("granted");
+    assert_eq!(
+        local::drop_dispatch_pool_named(dir.path(), "ci").expect("dropped"),
+        2
+    );
+    assert!(!covers(dir.path(), "steward", "runners", "ci"));
+    assert!(!covers(dir.path(), "devops", "docs", "ci"));
+    assert!(covers(dir.path(), "steward", "runners", "gpu"));
+    assert_eq!(
+        local::drop_dispatch_pool_named(dir.path(), "ci").expect("nothing left"),
+        0
+    );
+}

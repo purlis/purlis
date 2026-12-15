@@ -3265,6 +3265,11 @@ fn granted_names(held: &OnDisk) -> Vec<String> {
             add(&one.target);
         }
     }
+    // A pool grant names its asking persona too (#9677): one removed and made again under the
+    // name holds none of what the old one was given.
+    for one in &held.dispatch_pool {
+        add(&one.asking);
+    }
     names
 }
 
@@ -3460,6 +3465,8 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
                 }
             }
         }
+        // A pool grant (#9677) names no condition a record set aside could keep, so it ends.
+        held.dispatch_pool.retain(|one| !gone(&one.asking));
         for one in &out.grants {
             if !held.dispatch_dormant.contains(one) {
                 held.dispatch_dormant.push(one.clone());
@@ -3808,6 +3815,21 @@ pub fn drop_dispatch_pool(
         was = held.dispatch_pool.len() != before;
     })?;
     Ok(was)
+}
+
+/// Takes every grant for `pool` away, in every workspace and for every persona: a pool removed
+/// and added again under its name inherits none of them (#9677). How many went.
+pub fn drop_dispatch_pool_named(root: &Path, pool: &str) -> io::Result<usize> {
+    if !read(root).dispatch_pool.iter().any(|one| one.pool == pool) {
+        return Ok(0);
+    }
+    let mut gone = 0;
+    change(root, |held| {
+        let before = held.dispatch_pool.len();
+        held.dispatch_pool.retain(|one| one.pool != pool);
+        gone = before - held.dispatch_pool.len();
+    })?;
+    Ok(gone)
 }
 
 /// The text a pool grant is sealed as, with the count of times its workspace was seen gone.

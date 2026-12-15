@@ -414,11 +414,14 @@ pub fn hold(held: &Held, pool: Option<&str>, wanted: Wanted) -> Answer {
         .or_else(|| from.clone())
         .unwrap_or_else(|| "a chat".to_owned());
     let runs_on = wanted.runs_on.as_ref().map(StartChoice::word);
-    let (offers, works_in, about) = if pool.is_none() {
-        keeps_offered(held, &wanted, from.as_deref())
-    } else {
-        (Vec::new(), None, None)
-    };
+    // A dispatch heard from a runner offers no keep, by the link it came over or by the router's
+    // record of the chat (#9677).
+    let (offers, works_in, about) =
+        if pool.is_none() && heard_from_a_pool(held, wanted.chat).is_none() {
+            keeps_offered(held, &wanted, from.as_deref())
+        } else {
+            (Vec::new(), None, None)
+        };
     match held
         .runner_dispatches()
         .note(pool, from.clone(), wanted, crate::sandboxing::now_secs())
@@ -750,11 +753,35 @@ pub fn approved_keeping(
     if let Some(StartChoice::Pool(pool)) = &one.wanted.runs_on {
         match keep {
             Keep::Once => {}
-            Keep::Chat => held.runner_dispatches().let_chat_use(one.session, pool),
+            Keep::Chat => {
+                held.hooks()
+                    .record_dispatch_grant(
+                        held.root(),
+                        Some(one.session),
+                        &purlis_core::dispatchgrant::Audited {
+                            act: purlis_core::dispatchgrant::Act::Grant,
+                            asking: one.from.as_deref(),
+                            target: &format!("pool {pool}"),
+                            level: purlis_core::sandbox::grant::Level::Chat,
+                            workspace: None,
+                        },
+                    )
+                    .map_err(|why| format!("Nothing was kept or started: {why}"))?;
+                held.runner_dispatches().let_chat_use(one.session, pool);
+            }
             Keep::Persona => {
                 let workspace = crate::handoff::would_start(held, &one.wanted)?
                     .workspace
                     .ok_or_else(|| "It works in no workspace, so nothing was kept.".to_owned())?;
+                // What the card showed is what is kept: a workspace that moved since (a
+                // handoff, a worktree) is not the one the person answered for.
+                if one.works_in.as_deref() != Some(workspace.as_str()) {
+                    return Err(
+                        "It would now work in another workspace than the one asked about, so \
+                         nothing was kept or started."
+                            .to_owned(),
+                    );
+                }
                 let persona = one.from.clone().ok_or_else(|| {
                     "Its chat runs as no persona, so nothing was kept.".to_owned()
                 })?;

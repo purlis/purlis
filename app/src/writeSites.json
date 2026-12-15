@@ -191,6 +191,11 @@
       ]
     },
     {
+      "at": "runnerdispatches.rs approved_keeping",
+      "writes": "the project's dispatch grants, this machine's acceptances and nevers, and the dispatches held",
+      "by": ["approveRunnerDispatchKeeping"]
+    },
+    {
       "at": "memory: the dispatches held for the person's answer",
       "writes": "the project's dispatch grants, this machine's acceptances and nevers, and the dispatches held",
       "by": ["keepDispatchBlocked", "neverDispatch", "allowDispatch", "allowDispatchAnywhere"]

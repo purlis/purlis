@@ -223,6 +223,7 @@ pub fn remove_discarding(
     if all_gone {
         runners::forget_pool_locked(config_root, name, &locked)?;
         // Every workspace that ran its chats on it runs them on this machine again.
+        drop_dispatch_grants_of(config_root, name);
         crate::machine::update(config_root, |store| {
             for recent in &mut store.recents {
                 recent.forget_pool(name);
@@ -236,6 +237,21 @@ pub fn remove_discarding(
         })?;
     }
     Ok(removed)
+}
+
+/// **Takes the dispatch grants that name the pool `name` away in every project this machine has
+/// opened** (#9677): a pool removed and added again under its name inherits none of what the
+/// person answered for the old one. Best effort, as the record is: a grant that could not be
+/// taken away is said, and the pool's removal goes on.
+fn drop_dispatch_grants_of(config_root: &Path, name: &str) {
+    for recent in crate::machine::read(config_root).store.recents {
+        if let Err(why) = crate::sandbox::local::drop_dispatch_pool_named(&recent.plane, name) {
+            tracing::warn!(
+                "purlis: the pool grants for {name} in {} were not taken away ({why})",
+                recent.plane.display()
+            );
+        }
+    }
 }
 
 /// **Pool `name`'s Remove, where a pin change was found of it** (#6270, ADR 0123 §3): decided from
@@ -298,6 +314,7 @@ pub fn forget_untrusted(config_root: &Path, name: &str) -> Result<Vec<LeftThere>
         });
     }
     runners::forget_pool_locked(config_root, name, &locked)?;
+    drop_dispatch_grants_of(config_root, name);
     crate::machine::update(config_root, |store| {
         for recent in &mut store.recents {
             recent.forget_pool(name);
@@ -3536,6 +3553,7 @@ pub fn remove_cluster(
         runners::forget_pool_locked(config_root, name, &locked)?;
     }
     runners::forget_kubeconfig(config_root, name)?;
+    drop_dispatch_grants_of(config_root, name);
     crate::machine::update(config_root, |store| {
         for recent in &mut store.recents {
             recent.forget_pool(name);

@@ -68,6 +68,8 @@ const LANE_FILE_WRITES: &[(&str, &[&str])] = &[
         &["noticed", "judged", "persona_gone", "give_back", "remove"],
     ),
     ("dispatcharrival", &["told_gone"]),
+    // A grant for a dispatch that names a pool (#9677), in the same file.
+    ("dispatchpool", &["grant", "revoke"]),
     (
         "machine",
         &[
