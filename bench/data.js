@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797341391465,
+  "lastUpdate": 1797343878325,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78204,6 +78204,48 @@ window.BENCHMARK_DATA = {
             "value": 100.7695795,
             "unit": "ms",
             "extra": "median of 5 runs: 100.177, 100.368, 100.770, 101.469, 102.870 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "acd14f1df912dfca0ce486ca69eaced0cad90cdc",
+          "message": "Guards: pin that a secret exec command reads the same cut short as whole (#9664) (#9673)\n\n* Red: a secret exec's prefix and whole readings disagree on a later -- (#9664)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9WQCTGJKRW0FZX1RFFER4F5\nPurlis-Persona: steward\n\n* Red: pin #9664's input; red with #9656's two hunks taken out, to show the pin catches it\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9WQCTGJKRW0FZX1RFFER4F5\nPurlis-Persona: steward\n\n* Green: #9656's two changes restored; the pin of #9664's input passes (heredoc:: 30 passed)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9WQCTGJKRW0FZX1RFFER4F5\nPurlis-Persona: steward",
+          "timestamp": "2026-12-15T13:23:26Z",
+          "tree_id": "7af5db00d354b233deca2c02abeda892169cad8d",
+          "url": "https://github.com/purlis/purlis/commit/acd14f1df912dfca0ce486ca69eaced0cad90cdc"
+        },
+        "date": 1797343861326,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.557734,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.552, 0.558, 0.560, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.221979499999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.171, 16.183, 16.222, 16.280, 16.322 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.868428,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.321, 101.506, 101.868, 101.929, 103.180 ms"
           }
         ]
       }
