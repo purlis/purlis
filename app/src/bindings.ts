@@ -12545,6 +12545,23 @@ export type InvisibleMark = {
 	said: string,
 };
 
+/**
+ *  **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
+ *  chat's later dispatches to the same pool: once, for this chat, or for its persona in its
+ *  workspace. A locked policy and an unattended chat are asked as they were: this answers only
+ *  where the task runs.
+ */
+export type Keep = 
+/**  This dispatch only. */
+"once" | 
+/**  This chat's dispatches to this pool, while it runs. */
+"chat" | 
+/**
+ *  This persona's chats, for work in this workspace, to this pool: a standing grant, listed
+ *  in Settings, which Revoke takes away.
+ */
+"persona";
+
 /**  How much of the brief the record holds. */
 export type Kept = 
 /**  All of it. */
@@ -14079,13 +14096,6 @@ export type Offer = {
 };
 
 /**  One answer an ask offers. */
-/**
- *  **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
- *  chat's later dispatches to the same pool: once, for this chat, or for its persona in its
- *  workspace.
- */
-export type Keep = "once" | "chat" | "persona"
-
 export type Offered = {
 	id: string,
 	label: string,
