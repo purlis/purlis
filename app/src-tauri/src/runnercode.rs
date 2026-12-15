@@ -825,6 +825,40 @@ pub(crate) fn comes_home_from(
     !elsewhere && purlis_core::poollogins::Bound::read_with(engine, config, pool).is_ok()
 }
 
+/// **A branch started on pool `pool`'s runner is noted as running there**, where its commits may
+/// come home from it ([`comes_home_from`]); where they may not, no earlier note stands.
+pub(crate) fn notes_the_run(
+    engine: Result<std::path::PathBuf, String>,
+    config: &Path,
+    clone: &Path,
+    pool: &str,
+    branch: &str,
+) -> Result<(), String> {
+    if comes_home_from(engine, config, pool) {
+        codelink::sent_to_run(clone, pool, branch)
+    } else {
+        codelink::forget_run(clone, branch)
+    }
+    .map_err(|why| why.to_string())
+}
+
+/// **The moves owed to ended runs on `pool`**, in each clone of `workspace`, listed before any
+/// runner of the pool is asked ([`codelink::ended_runs`]).
+pub(crate) fn ended_runs(
+    root: &Path,
+    workspace: &str,
+    pool: &str,
+) -> Vec<(std::path::PathBuf, Vec<String>)> {
+    clones_of(root, workspace)
+        .iter()
+        .filter_map(|rel| folder_of(root, rel).ok())
+        .filter_map(|repo| {
+            let ended = codelink::ended_runs(&repo, pool).ok()?;
+            (!ended.is_empty()).then_some((repo, ended))
+        })
+        .collect()
+}
+
 /// [`fetch_workspace`], of the clones `clones`.
 #[allow(clippy::too_many_arguments)]
 fn fetch_clones(

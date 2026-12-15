@@ -3509,7 +3509,8 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
 A branch whose branch folder a chat was started in on a pool's runner (#9608, session protocol
 1.111), at the commit it was sent at, named `refs/purlis/at-runner/<pool>/<branch>`. It is what
 lets a fetch of that pool's code fast-forward the branch here. Once the chat closes it is
-`refs/purlis/ran-at-runner/<pool>/<branch>`: the branch may then be moved once more, and no more.
+`refs/purlis/ran-at-runner/<pool>/<branch>`: the next fetch that every runner of the pool answers
+may move the branch once more, and removes it either way.
 
 - **Tier:** Clone state — in the desktop's clone's own git, never pushed by anything purlis runs.
 - **Written by** the app as it sends the branch for such a start (`codelink::sent_to_run`).
@@ -3518,8 +3519,8 @@ lets a fetch of that pool's code fast-forward the branch here. Once the chat clo
   work tree. Only for a pool on this machine, its runner shown to be the person's own, only where nothing was committed,
   staged or changed here since, and only where the commits change no file that runs here and add none where a file already is. A branch
   with no such ref is never moved by a fetch.
-- **Removed** once its chat has closed and a fetch has moved the branch, once the branch is gone,
-  or as the branch is sent to a pool again.
+- **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
+  branch is started on a pool again.
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 

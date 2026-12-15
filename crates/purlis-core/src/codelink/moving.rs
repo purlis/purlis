@@ -44,9 +44,7 @@ pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused>
     carried(&format!("{HEADS}{branch}"))?;
     let at = commit_of(repo, &format!("{HEADS}{branch}"))?;
     // It runs on this pool alone now: a mark for another, or one a run ended on, goes.
-    for (name, _) in marks_of(repo, branch)? {
-        let _ = run(repo, &["update-ref", "-d", &name]);
-    }
+    forget_run(repo, branch)?;
     let mark = format!("{AT_RUNNER}{pool}/{branch}");
     let ran = run(repo, &["update-ref", &mark, &at])?;
     if !ran.ok() {
@@ -92,12 +90,45 @@ pub fn run_ended(root: &Path, cwd: &Path) -> Result<(), Refused> {
                 continue;
             }
             let ended = format!("{RAN_AT_RUNNER}{pool}/{branch}");
-            let ran = run(&clone, &["update-ref", &ended, &name])?;
+            let at = commit_of(&clone, &name)?;
+            // The running mark goes first: a failure between the two leaves the branch
+            // unmoved, never one that every later fetch moves.
+            let gone = run(&clone, &["update-ref", "-d", &name])?;
+            if !gone.ok() {
+                return Err(git_failed("note that the branch's run ended", &gone));
+            }
+            let ran = run(&clone, &["update-ref", &ended, &at])?;
             if !ran.ok() {
                 return Err(git_failed("note that the branch's run ended", &ran));
             }
-            let _ = run(&clone, &["update-ref", "-d", &name]);
         }
+    }
+    Ok(())
+}
+
+/// **The moves still owed to ended runs on pool `pool`** in the clone at `repo`, listed before
+/// any of its runners is asked for code: a chat that ends while they answer keeps its own.
+pub fn ended_runs(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    Ok(
+        super::refs_under(repo, &[&format!("{RAN_AT_RUNNER}{pool}/")])?
+            .into_iter()
+            .map(|mark| mark.name)
+            .collect(),
+    )
+}
+
+/// **What [`ended_runs`] listed is spent**, once every runner of the pool has answered and
+/// [`bring_home`] has had its look, whether or not anything moved.
+pub fn retire_runs(repo: &Path, ended: &[String]) {
+    for name in ended {
+        let _ = run(repo, &["update-ref", "-d", name]);
+    }
+}
+
+/// **`branch` of the clone at `repo` runs on no runner that may move it here.**
+pub fn forget_run(repo: &Path, branch: &str) -> Result<(), Refused> {
+    for (name, _) in marks_of(repo, branch)? {
+        let _ = run(repo, &["update-ref", "-d", &name]);
     }
     Ok(())
 }
@@ -120,17 +151,8 @@ pub fn bring_home(repo: &Path, scratch: &Path, pool: &str) -> Result<Vec<String>
                 continue;
             };
             match come_home(repo, scratch, pool, branch, &mark.name) {
-                Ok(came) => {
-                    if came {
-                        moved.push(branch.to_owned());
-                    }
-                    // Its run is over, and this was the one move still owed to it. A fetch
-                    // that moved nothing (a draining runner's, or one begun before the chat
-                    // ended) takes nothing from it.
-                    if came && prefix == RAN_AT_RUNNER {
-                        let _ = run(repo, &["update-ref", "-d", &mark.name]);
-                    }
-                }
+                Ok(true) => moved.push(branch.to_owned()),
+                Ok(false) => {}
                 Err(why) => {
                     tracing::warn!("purlis: {branch} was not brought up to {pool}'s: {why}");
                 }
@@ -591,8 +613,10 @@ pub fn runs_here(path: &str) -> bool {
     ];
     // As a file system that ignores case reads the name: up and down again, so a letter it
     // opens as an ASCII one (the long s, the Kelvin sign) is that one here.
+    // Down first, for the capital sharp s, which opens as `ss`.
     let lower: String = path
         .chars()
+        .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
         .collect();

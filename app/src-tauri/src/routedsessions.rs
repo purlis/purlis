@@ -413,6 +413,8 @@ struct Shared {
     /// The pools a fetch for a chat's end waits to run for: an end while one waits adds none,
     /// since the one that waits fetches what that chat did too.
     ending: Mutex<BTreeSet<String>>,
+    /// The project these chats are of.
+    root: std::sync::OnceLock<PathBuf>,
 }
 
 impl RoutedSessions {
@@ -436,7 +438,11 @@ impl RoutedSessions {
             runs_now: Arc::new(|_| true),
             linked_to: Arc::new(Vec::new),
             chats_kept: ChatsKept::default(),
-            shared: Arc::default(),
+            shared: {
+                let shared = Arc::<Shared>::default();
+                let _ = shared.root.set(root.to_path_buf());
+                shared
+            },
             every_start_on: None,
             every_start_in: None,
         }
@@ -1661,6 +1667,10 @@ fn fetch_back_pool(
             Err(why) => failed.push(why),
         }
     }
+    // Listed before any runner is asked, so a chat that ends meanwhile keeps its own.
+    let owed = shared.root.get().map_or_else(Vec::new, |root| {
+        crate::runnercode::ended_runs(root, workspace, pool)
+    });
     // Before the fetch: what ended after this may have committed since.
     failed.extend(
         draining
@@ -1679,6 +1689,12 @@ fn fetch_back_pool(
             said.into_iter()
                 .filter(|why| !why.contains(purlis_core::codelink::NO_REPOSITORY_THERE)),
         );
+    }
+    // Every runner answered and each branch has had its look: what was owed is spent (#9608).
+    if failed.is_empty() {
+        for (repo, ended) in owed {
+            purlis_core::codelink::retire_runs(&repo, &ended);
+        }
     }
     failed
 }

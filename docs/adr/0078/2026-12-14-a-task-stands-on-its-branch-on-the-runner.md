@@ -16,7 +16,7 @@ Amends §7 (code to the runner and back). Issue #9608.
 4. **The desktop fast-forwards the branch as it fetches**, under the guards of the person's
    ruling of 2026-10-27 on work coming back: only from a runner shown to be their own (a Docker
    pool on this machine's own engine). A branch is moved only by the pool it was sent to, and
-   once its chat has closed it is moved at most once more. A deletion of a file that runs
+   once its chat has closed, only by the next fetch that every runner of the pool answers. A deletion of a file that runs
    here is held like a change to one, and names are read as a file system that ignores case
    reads them. It moves only a branch that was sent this way, that a work
    tree here is on, that the runner's is ahead of, and with nothing committed, staged or changed

@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::codelink::moving::runs_here;
 use crate::codelink::{
-    AT_RUNNER, HEADS, bring_home, bundle_branch, give, receive, run_ended, sent_to_run,
+    AT_RUNNER, HEADS, bring_home, bundle_branch, ended_runs, give, receive, retire_runs, run_ended,
+    sent_to_run,
 };
 use crate::codelink::{Bundled, take_back};
 
@@ -437,31 +438,26 @@ fn once_the_tasks_chat_ends_one_more_fetch_brings_its_branch_and_no_later_one() 
     let stood = stand(&world.runner, WS, &folder).expect("it stands there");
     let first = commit(&stood, "task.txt");
     run_ended(&world.desktop, &world.tree).unwrap();
-    world.fetch();
-
-    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    world.fetch_whole();
     assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), first);
 
     commit(&stood, "later.txt");
-    world.fetch();
-    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    world.fetch_whole();
 
     assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), first);
 }
 
 #[test]
-fn a_fetch_that_brings_nothing_leaves_an_ended_task_its_one_move() {
+fn one_runners_answer_alone_leaves_an_ended_task_its_one_move() {
     let world = World::new();
     let folder = world.send();
     let stood = stand(&world.runner, WS, &folder).expect("it stands there");
     run_ended(&world.desktop, &world.tree).unwrap();
-    // A draining runner's fetch, or one begun before the chat ended: nothing new in it.
+    // A draining runner's answer, with nothing new in it: the pool's own has yet to say.
     world.fetch();
     bring_home(&world.clone, &world.scratch, POOL).unwrap();
     let work = commit(&stood, "task.txt");
-    world.fetch();
-
-    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    world.fetch_whole();
 
     assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), work);
 }
@@ -475,12 +471,56 @@ fn a_task_ended_with_its_folder_off_its_branch_is_still_moved_only_once_more() {
     git(&world.tree, &["checkout", "-q", "--detach"]);
     run_ended(&world.desktop, &world.tree).unwrap();
     git(&world.tree, &["checkout", "-q", PIECE]);
-    world.fetch();
-    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    world.fetch_whole();
     commit(&stood, "later.txt");
-    world.fetch();
-
-    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    world.fetch_whole();
 
     assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), first);
+}
+
+impl World {
+    /// A fetch that asked every runner of the pool, as the window makes it: what is owed is
+    /// listed before it asks, and spent after it.
+    fn fetch_whole(&self) {
+        let owed = ended_runs(&self.clone, POOL).unwrap();
+        self.fetch();
+        bring_home(&self.clone, &self.scratch, POOL).unwrap();
+        retire_runs(&self.clone, &owed);
+    }
+}
+
+#[test]
+fn an_owed_move_is_spent_by_the_next_fetch_even_where_nothing_moved() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    run_ended(&world.desktop, &world.tree).unwrap();
+    world.fetch_whole();
+    commit(&stood, "later.txt");
+
+    world.fetch_whole();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), world.cut);
+}
+
+#[test]
+fn a_chat_that_ends_while_a_fetch_runs_keeps_its_owed_move() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    let owed = ended_runs(&world.clone, POOL).unwrap();
+    run_ended(&world.desktop, &world.tree).unwrap();
+    retire_runs(&world.clone, &owed);
+    let work = commit(&stood, "task.txt");
+
+    world.fetch_whole();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), work);
+}
+
+#[test]
+fn a_capital_sharp_s_reads_as_the_two_letters_it_opens_as() {
+    assert!(runs_here("a/.vs\u{1e9e}/x") == runs_here("a/.vsss/x"));
+    let lower: String = "\u{1e9e}".chars().flat_map(char::to_lowercase).collect();
+    assert_eq!(lower, "\u{df}");
 }

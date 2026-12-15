@@ -41,8 +41,9 @@ mod moving;
 mod folder;
 pub use folder::{branch_folder_of, stand};
 pub use moving::{
-    AT_RUNNER, MOVED, RAN_AT_RUNNER, Work, bring_home, bundle_work, give_work, receive_over,
-    run_ended, sent, sent_to_run, take_over, take_work_back, take_work_fresh, work_of,
+    AT_RUNNER, MOVED, RAN_AT_RUNNER, Work, bring_home, bundle_work, ended_runs, forget_run,
+    give_work, receive_over, retire_runs, run_ended, sent, sent_to_run, take_over, take_work_back,
+    take_work_fresh, work_of,
 };
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.

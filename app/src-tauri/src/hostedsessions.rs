@@ -5413,15 +5413,29 @@ impl HostedSessions {
                 &self.sent,
             )?;
         }
-        // Noted as running on this pool, so its commits come back onto it, whether or not its
-        // code had to be sent: a chat moved there already has it.
-        if let Some(pool) = self.connection.pool() {
-            let clone = purlis_core::repofolder::folder(&self.root, &workspace, &folder.repo)
-                .map_err(|why| why.to_string())?;
-            purlis_core::codelink::sent_to_run(&clone, pool, &folder.branch)
-                .map_err(|why| why.to_string())?;
-        }
         Ok(Some(with_the_forges_email(folder)))
+    }
+
+    /// **A chat started in a branch folder on a pool's runner**: its branch is noted as running
+    /// there, so its commits come back onto it, whether or not its code had to be sent (a chat
+    /// moved there already has it). Only once it has started: a start that failed leaves none.
+    fn notes_the_run(&self, cwd: &Path, repo: &str, branch: &str) {
+        let (Some(pool), Some(config), Some(at)) = (
+            self.connection.pool(),
+            self.connection.runners_config(),
+            purlis_core::worktree::locate(&self.root, cwd),
+        ) else {
+            return;
+        };
+        let noted = purlis_core::repofolder::folder(&self.root, &at.workspace, repo)
+            .map_err(|why| why.to_string())
+            .and_then(|clone| {
+                let engine = purlis_core::dockerpool::Docker::engine_on_this_machine();
+                crate::runnercode::notes_the_run(engine, &config, &clone, pool, branch)
+            });
+        if let Err(why) = noted {
+            tracing::warn!("purlis: {branch}'s commits will not come back by themselves: {why}");
+        }
     }
 
     /// [`Self::moving_link`], for the tests of what moves over it.
@@ -7003,6 +7017,9 @@ impl SessionHost for HostedSessions {
             named.workspace.as_deref(),
         )?;
         let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
+        let stands = branch_folder
+            .as_ref()
+            .map(|folder| (folder.repo.clone(), folder.branch.clone()));
         let id = self.number_for(wanted)?;
         // The confinement the host composes for it, named to this window where its proxy is to
         // ask here (#2407), and heard before the start, so nothing its proxy does is missed.
@@ -7059,6 +7076,9 @@ impl SessionHost for HostedSessions {
             self.started(&link, id, start, false, announce, &named.asked_to_run)
         })
         .inspect_err(|_| unheard(&confinement))?;
+        if let (Some((repo, branch)), Some(cwd)) = (&stands, named.folder.as_deref()) {
+            self.notes_the_run(cwd, repo, branch);
+        }
         // Held from here, where the host named it to this window: dropping it, on any path, lets
         // the host end it. A host that named none tells this window nothing of it.
         let named_here =

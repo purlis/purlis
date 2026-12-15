@@ -2407,4 +2407,30 @@ fn a_tasks_commits_come_home_only_from_a_pool_on_this_machine() {
 
     assert!(super::comes_home_from(here(), config.path(), "builds"));
     assert!(!super::comes_home_from(here(), config.path(), "remote"));
+    // No pool's name can differ from another's by case alone, which would share its refs on a
+    // disk that ignores it.
+    assert!(purlis_core::runners::usable_pool_name("Builds").is_err());
+
+    // Nor is a branch noted as running on a pool its commits may not come home from, and a note
+    // from an earlier run on one they may is taken away.
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::forklock::output(
+            Command::new("git")
+                .current_dir(repo.path())
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args),
+        )
+        .unwrap();
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8(done.stdout).unwrap()
+    };
+    git(&["init", "-q", "-b", "task"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let marks = || git(&["for-each-ref", "--format=%(refname)", "refs/purlis"]);
+    super::notes_the_run(here(), config.path(), repo.path(), "builds", "task").unwrap();
+    assert_eq!(marks().trim(), "refs/purlis/at-runner/builds/task");
+    super::notes_the_run(here(), config.path(), repo.path(), "remote", "task").unwrap();
+    assert_eq!(marks().trim(), "");
 }
