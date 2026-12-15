@@ -338,3 +338,37 @@ fn what_a_profile_hands_a_chat_is_set_last() {
     );
     assert_eq!(value(&plain, "PATH").as_deref(), Some("/usr/bin:/bin"));
 }
+
+/// **A chat's harness starts as itself, never under the utility QoS clamp** (#9639). The clamp
+/// is inherited by everything the harness starts, its hook clients too, and no descendant can
+/// lift it, so every guard verdict would wait on a utility-class process. Measured on a 12-core
+/// Mac at a load of 35 to 70, a hook's round trip from a clamped harness took 2 to 8 times as
+/// long at p95 (`docs/design/build-slots.md`, "Not the whole harness"). Only a chat's builds go
+/// below the window ([`crate::background::below_the_window`]).
+#[test]
+fn a_harness_starts_as_itself_and_not_under_the_utility_clamp() {
+    let args = ["--resume".to_owned(), "x".to_owned()];
+    let spec = spec(
+        app(),
+        &Terminal {
+            program: "/usr/local/bin/claude",
+            args: &args,
+            cwd: Some("/home/me/project"),
+            size: SIZE,
+            starting: crate::chatenv::Starting {
+                harness: Some(crate::harness::Harness::ClaudeCode),
+                operator: &[],
+                strip: &[],
+                set: &[],
+                git_hooks: None,
+                declared: &[],
+            },
+            number: 7,
+            reporting: None,
+            prompt_key: None,
+        },
+    );
+
+    assert_eq!(spec.program, "/usr/local/bin/claude");
+    assert_eq!(spec.args, ["--resume", "x"].map(OsString::from));
+}
