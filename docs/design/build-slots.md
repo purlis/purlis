@@ -382,6 +382,27 @@ is not in it: measured below, sccache 0.19 takes none. As built, against the des
 - **Told once:** a chat building unslotted is told so once, marked in its temp folder
   (`purlis-build-slot.unslotted`).
 
+**Part 3 is built** (`app/src/BuildSlots.tsx`, `app/src-tauri/src/buildslots.rs`): the
+window's Builds item and the quiet-task notice. As built, against the design above:
+
+- **The host says what its pool holds** over a new read, `build_slots` (session protocol 1.110,
+  ADR 0068 as amended 2026-12-15). A build's project is named only where the asking link holds
+  it, so a window learns no other project's name, and no chat's title crosses the link: the
+  window names each build by what it holds of the chat.
+- **The Builds item** is on the status bar's right end, innermost, only while a build holds or
+  waits for a slot: `Builds 3 of 3 · 2 waiting`. It opens a popover holding a list (the popover
+  and list families): each row is the chat's name, its workspace and project, where it stands
+  and for how long ("2nd in line, waiting for 5m"), and the build's label. A row of the project
+  whose line it is goes to its chat; a build of a project not in front, or not held by this
+  window, is listed by its label and time alone ("A chat in another project"). The window asks
+  the host every 5 s while the item's line is drawn, through the window's one store of reads.
+- **The quiet-task notice** asks the host only as a note is about to be made. Where a build of
+  the task's chat waits for a slot, every note but one about a wait the task declared itself
+  becomes "waiting for a build slot (n of m)": n its best place in line, m how many builds wait
+  in all.
+- **The chat's own place** is the shim's to say on stderr, as part 2 built it ("2nd in line, 3
+  of 3 slots held"), counts only.
+
 ### sccache's own jobserver, measured
 
 Measured on 2026-12-13 in a task chat on this 12-core Mac, with cargo 1.100.1 and sccache

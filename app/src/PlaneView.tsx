@@ -336,6 +336,7 @@ import { useStaleClones } from "./StaleCloneNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
 import { clockNow } from "./rowClock";
+import { useBuildSlots } from "./BuildSlots";
 import { StatusLine, runningIn, todoCount, type Alerts } from "./StatusLine";
 import {
   closeChat,
@@ -13127,6 +13128,7 @@ export const PlaneView = memo(function PlaneView({
                 // draws no count of its own (ADR 0121 decision 1, #6004).
                 doctorListed={noticeCauses.includes(DOCTOR_LINE)}
                 onOpenSettings={(group) => openSettingsAt({ group })}
+                onOpenChat={showChat}
                 pin={pin}
                 alerts={noticesButton}
                 // Focus mode puts the status bar away, and its card with it: the notices wait in the
@@ -13918,7 +13920,9 @@ function StatusLineHere({
     }),
   );
   const state = useWorkspacePanels(workspacePanels, workspace, (one) => one, FOR_THE_LINE);
-  return <StatusLine {...line} state={state} running={running} />;
+  // The machine's build slots (#9561), asked here so a story's line is drawn without them.
+  const buildSlots = useBuildSlots();
+  return <StatusLine {...line} state={state} running={running} buildSlots={buildSlots} />;
 }
 
 /**

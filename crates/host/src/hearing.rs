@@ -42,6 +42,13 @@ pub trait Hear: Send + Sync + 'static {
         path: &Path,
         hand_on: HandOn,
     ) -> Result<Option<Arc<dyn Channel>>, String>;
+
+    /// **Who holds the machine's build slots, and who waits** (#9561): every build the pool its
+    /// channels share holds or keeps waiting, each named by the project its channel was opened
+    /// for. None where this host keeps no build slots.
+    fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
+        None
+    }
 }
 
 /// A held project's hook channel, while the host holds the project.

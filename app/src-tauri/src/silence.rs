@@ -182,6 +182,21 @@ pub fn look(held: &Held, now: Instant) {
 /// ([`Watch::asks_whether_running`], #9570), and outside its lock, since it asks the operating
 /// system.
 pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) -> Option<String>) {
+    look_knowing_slots(held, now, running, &queued_for_a_slot);
+}
+
+/// What says where a task stands in line for a build slot: its place, and how many wait.
+pub(crate) type Queued<'a> = dyn Fn(&Held, u32) -> Option<(u32, u32)> + 'a;
+
+/// [`look_with`], with `queued` saying where a task stands in line for a build slot, as its
+/// place and how many wait (#9561): asked only as a note is about to be made, so a task whose
+/// build waits for a slot is said to wait for one, not to have gone quiet.
+pub(crate) fn look_knowing_slots(
+    held: &Held,
+    now: Instant,
+    running: &dyn Fn(&Held, u32) -> Option<String>,
+    queued: &Queued<'_>,
+) {
     let tasks: Vec<(u32, u32, String)> = held
         .chats()
         .open_now()
@@ -225,6 +240,10 @@ pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) 
         );
         let Some(note) = note else {
             continue;
+        };
+        let note = match queued(held, task) {
+            Some((place, waiting)) => note.waiting_for_a_slot(place, waiting),
+            None => note,
         };
         let said = note.said(&name, task);
         let waited_on = note.waited_on().map(str::to_owned);
@@ -282,6 +301,12 @@ pub(crate) fn still_running(held: &Held, task: u32) -> Option<String> {
     own.commands_still_running(program, &conversation)
         .into_iter()
         .next()
+}
+
+/// **Where task `task` stands in line for a build slot** (#9561), asked of the host its chats
+/// run in ([`crate::host::SessionHost::build_slot_place`]).
+fn queued_for_a_slot(held: &Held, task: u32) -> Option<(u32, u32)> {
+    held.chats().sessions().build_slot_place(task)
 }
 
 fn minutes(n: u32) -> Duration {

@@ -274,6 +274,37 @@ struct Waiter {
     label: Label,
 }
 
+/// A lease held, or building past its wait, and since when.
+#[derive(Debug, Clone, Copy)]
+struct Holding {
+    owner: Owner,
+    label: Label,
+    since: Instant,
+}
+
+/// **Where a build stands in the pool**, as the window lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// It holds a slot.
+    Held,
+    /// It builds at once, narrow, past its wait ([`WAITS_AT_MOST`]).
+    Narrow,
+    /// It waits, `place` in line.
+    Waiting { place: usize },
+}
+
+/// **One build the pool holds or keeps waiting**, for the window's list (#9561): whose, what,
+/// where it stands, and for how many whole seconds it has held, built narrow, or waited. A
+/// waiter has waited from its chat's first unmet request, as its place is reckoned. Never told
+/// to a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    pub owner: Owner,
+    pub label: Label,
+    pub standing: Standing,
+    pub for_secs: u64,
+}
+
 /// When a chat's wait began, and since when it has had nothing waiting.
 #[derive(Debug, Clone, Copy)]
 struct Age {
@@ -285,10 +316,10 @@ struct Age {
 /// and answers what each lease is to be told. [`Slots`] carries it over connections.
 pub struct Pool {
     shape: Shape,
-    held: HashMap<u64, (Owner, Label)>,
+    held: HashMap<u64, Holding>,
     /// In the order they came.
     waiting: Vec<Waiter>,
-    overflow: HashMap<u64, (Owner, Label)>,
+    overflow: HashMap<u64, Holding>,
     ages: HashMap<Owner, Age>,
     /// The place each waiter was last told, and when.
     places: HashMap<u64, (usize, Instant)>,
@@ -320,7 +351,7 @@ impl Pool {
             .iter()
             .filter(|waiter| waiter.owner == owner)
             .count()
-            + self.overflow.values().filter(|(o, _)| *o == owner).count();
+            + self.overflow.values().filter(|h| h.owner == owner).count();
         let all = self.waiting.len() + self.overflow.len();
         if of_its >= MOST_WAITING_FOR_A_CHAT || all >= MOST_WAITING {
             return vec![Told {
@@ -349,10 +380,10 @@ impl Pool {
     /// **Lease `lease` ended**: its connection closed, or it was dropped. What it held is free.
     pub fn gone(&mut self, lease: u64, now: Instant) -> Vec<Told> {
         self.places.remove(&lease);
-        let owner = if let Some((owner, _)) = self.held.remove(&lease) {
-            Some(owner)
-        } else if let Some((owner, _)) = self.overflow.remove(&lease) {
-            Some(owner)
+        let owner = if let Some(holding) = self.held.remove(&lease) {
+            Some(holding.owner)
+        } else if let Some(holding) = self.overflow.remove(&lease) {
+            Some(holding.owner)
         } else if let Some(at) = self.waiting.iter().position(|w| w.lease == lease) {
             Some(self.waiting.remove(at).owner)
         } else {
@@ -369,15 +400,15 @@ impl Pool {
     /// others are to be told.
     pub fn chat_went(&mut self, owner: Owner, now: Instant) -> (Vec<u64>, Vec<Told>) {
         let mut dropped: Vec<u64> = Vec::new();
-        self.held.retain(|lease, (o, _)| {
-            let its = *o == owner;
+        self.held.retain(|lease, holding| {
+            let its = holding.owner == owner;
             if its {
                 dropped.push(*lease);
             }
             !its
         });
-        self.overflow.retain(|lease, (o, _)| {
-            let its = *o == owner;
+        self.overflow.retain(|lease, holding| {
+            let its = holding.owner == owner;
             if its {
                 dropped.push(*lease);
             }
@@ -440,18 +471,49 @@ impl Pool {
         }
     }
 
-    /// **Who holds and who waits, with each build's label**: holders first, then waiters in
-    /// the order they came. For the window's list (a later part); never told to a chat.
-    pub fn rows(&self) -> Vec<(Owner, Label, bool)> {
-        let held = self
-            .held
-            .values()
-            .map(|(owner, label)| (*owner, *label, true));
-        let waiting = self
+    /// **Who holds and who waits, at `now`**: holders first, then builds past their wait, each
+    /// longest first, then waiters in their places. For the window's list; never told to a
+    /// chat.
+    pub fn rows(&self, now: Instant) -> Vec<Row> {
+        let for_secs = |since: Instant| now.saturating_duration_since(since).as_secs();
+        let mut rows: Vec<Row> = Vec::new();
+        for (holding, standing) in [
+            (&self.held, Standing::Held),
+            (&self.overflow, Standing::Narrow),
+        ] {
+            let mut these: Vec<&Holding> = holding.values().collect();
+            these.sort_by_key(|holding| holding.since);
+            rows.extend(these.into_iter().map(|holding| Row {
+                owner: holding.owner,
+                label: holding.label,
+                standing,
+                for_secs: for_secs(holding.since),
+            }));
+        }
+        for (at, (since, waiter)) in self.in_line(now).into_iter().enumerate() {
+            rows.push(Row {
+                owner: waiter.owner,
+                label: waiter.label,
+                standing: Standing::Waiting { place: at + 1 },
+                for_secs: for_secs(since),
+            });
+        }
+        rows
+    }
+
+    /// The waiters in their places: oldest chat first, then the order they came.
+    fn in_line(&self, now: Instant) -> Vec<(Instant, &Waiter)> {
+        let mut order: Vec<(Instant, usize, &Waiter)> = self
             .waiting
             .iter()
-            .map(|waiter| (waiter.owner, waiter.label, false));
-        held.chain(waiting).collect()
+            .enumerate()
+            .map(|(at, waiter)| (self.since(waiter.owner, now), at, waiter))
+            .collect();
+        order.sort_by_key(|(since, at, _)| (*since, *at));
+        order
+            .into_iter()
+            .map(|(since, _, waiter)| (since, waiter))
+            .collect()
     }
 
     fn idle_if_nothing_waits(&mut self, owner: Owner, now: Instant) {
@@ -494,7 +556,7 @@ impl Pool {
         let mut told = Vec::new();
         // Free slots, each to the oldest waiting chat that holds none: one slot per chat.
         while self.held.len() < self.shape.slots {
-            let holding: Vec<Owner> = self.held.values().map(|(owner, _)| *owner).collect();
+            let holding: Vec<Owner> = self.held.values().map(|holding| holding.owner).collect();
             let next = self
                 .waiting
                 .iter()
@@ -505,7 +567,14 @@ impl Pool {
             let Some(at) = next else { break };
             let waiter = self.waiting.remove(at);
             self.places.remove(&waiter.lease);
-            self.held.insert(waiter.lease, (waiter.owner, waiter.label));
+            self.held.insert(
+                waiter.lease,
+                Holding {
+                    owner: waiter.owner,
+                    label: waiter.label,
+                    since: now,
+                },
+            );
             told.push(Told {
                 lease: waiter.lease,
                 said: Said::Granted {
@@ -537,7 +606,11 @@ impl Pool {
         past.sort_by_key(|(since, at, ..)| (*since, *at));
         // One narrow seat per chat: a chat's past-wait builds share its age, so without this
         // one chat could take every seat while another, past its wait too, kept waiting.
-        let mut seated: Vec<Owner> = self.overflow.values().map(|(owner, _)| *owner).collect();
+        let mut seated: Vec<Owner> = self
+            .overflow
+            .values()
+            .map(|holding| holding.owner)
+            .collect();
         let mut going: Vec<u64> = Vec::new();
         for (_, _, lease, owner) in past {
             if going.len() >= room {
@@ -555,8 +628,14 @@ impl Pool {
             };
             let waiter = self.waiting.remove(at);
             self.places.remove(&waiter.lease);
-            self.overflow
-                .insert(waiter.lease, (waiter.owner, waiter.label));
+            self.overflow.insert(
+                waiter.lease,
+                Holding {
+                    owner: waiter.owner,
+                    label: waiter.label,
+                    since: now,
+                },
+            );
             told.push(Told {
                 lease: waiter.lease,
                 said: Said::Overflow {
@@ -573,15 +652,13 @@ impl Pool {
             self.met(owner, now);
         }
         // Places: oldest chat first, then the order they came.
-        let mut order: Vec<(Instant, usize, u64)> = self
-            .waiting
-            .iter()
-            .enumerate()
-            .map(|(at, waiter)| (self.since(waiter.owner, now), at, waiter.lease))
+        let order: Vec<u64> = self
+            .in_line(now)
+            .into_iter()
+            .map(|(_, waiter)| waiter.lease)
             .collect();
-        order.sort();
         let held = self.held.len();
-        for (place, (_, _, lease)) in order.into_iter().enumerate() {
+        for (place, lease) in order.into_iter().enumerate() {
             let place = place + 1;
             // Said where it changed, and again once a minute even where it did not: the shim
             // reads the host's silence as the host gone.
@@ -602,6 +679,61 @@ impl Pool {
         }
         told
     }
+}
+
+/// **The pool as the session host answers the window** (session protocol 1.110): its shape, and
+/// each build with its project, chat, label, place and age ([`Slots::rows`]).
+#[cfg(unix)]
+pub fn listed(slots: &Slots) -> purlis_session_protocol::session::BuildSlots {
+    use purlis_session_protocol::session::{BuildSlots, BuildStanding, SlottedBuild};
+    let shape = slots.shape();
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    BuildSlots {
+        slots: count(shape.slots),
+        width: count(shape.width),
+        builds: slots
+            .rows()
+            .into_iter()
+            .map(|(project, row)| {
+                let (standing, place) = match row.standing {
+                    Standing::Held => (BuildStanding::Held, None),
+                    Standing::Narrow => (BuildStanding::Narrow, None),
+                    Standing::Waiting { place } => (BuildStanding::Waiting, Some(count(place))),
+                };
+                SlottedBuild {
+                    project,
+                    chat: row.owner.chat,
+                    label: row.label.as_str().to_owned(),
+                    standing,
+                    place,
+                    for_secs: row.for_secs,
+                }
+            })
+            .collect(),
+    }
+}
+
+/// **Where chat `chat` of `project` stands in line**, read from what the host answered
+/// ([`listed`]): its best place among its builds that wait, and how many builds wait in all.
+/// None where none of its builds waits.
+pub fn place_of(
+    slots: &purlis_session_protocol::session::BuildSlots,
+    project: &str,
+    chat: u32,
+) -> Option<(u32, u32)> {
+    use purlis_session_protocol::session::BuildStanding;
+    let waiting = || {
+        slots
+            .builds
+            .iter()
+            .filter(|build| build.standing == BuildStanding::Waiting)
+    };
+    let place = waiting()
+        .filter(|build| build.chat == chat && build.project.as_deref() == Some(project))
+        .filter_map(|build| build.place)
+        .min()?;
+    let all = u32::try_from(waiting().count()).unwrap_or(u32::MAX);
+    Some((place, all.max(place)))
 }
 
 /// What hears a `build_slot` line where nothing keeps build slots: told so, a slot wide, and

@@ -685,6 +685,15 @@ pub trait SessionHost: Send + Sync {
         said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
     }
 
+    /// **Where chat `number` stands in line for a build slot** (#9561): its place and how many
+    /// builds wait in all, where a build of its waits in its host's pool. Asked only as a quiet
+    /// note is about to be made, so a task queued for a slot is said to wait for one. None
+    /// where none of its builds waits, or its host cannot say; none here, by default.
+    fn build_slot_place(&self, number: u32) -> Option<(u32, u32)> {
+        let _ = number;
+        None
+    }
+
     /// **Chat `id` is the window's chat `chat`, by its stable id** (ADR 0066, #8926): told once
     /// the chat has started or been put back under `id`. A host that runs it under an id of its
     /// own, as for a start the window composed, which names none, answers it to

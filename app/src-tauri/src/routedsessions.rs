@@ -1709,6 +1709,11 @@ impl SessionHost for RoutedSessions {
     /// **Who is open, from this machine's host and every pool's** (H1.1): one answer once each
     /// has said, the chats of all of them; the first that cannot say makes it not known at once,
     /// by its cause, whatever the others have not said yet.
+    /// This machine's slots: a pool's runner builds in none of them.
+    fn build_slot_place(&self, number: u32) -> Option<(u32, u32)> {
+        self.here.build_slot_place(number)
+    }
+
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         let pools = self.pools();
         let one = joined(pools.len() + 1, said);

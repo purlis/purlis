@@ -1683,7 +1683,32 @@ impl crate::killswitch::Authority for Connection {
     }
 }
 
+/// **How long the window waits on its host for the build slots** (#9561): a read the status bar
+/// and the quiet look make, never worth holding either up for.
+const BUILD_SLOTS_WITHIN: Duration = Duration::from_secs(2);
+
+impl HostLink {
+    /// **Who holds the machine's build slots, and who waits** (session protocol 1.110, #9561),
+    /// waiting at most [`BUILD_SLOTS_WITHIN`]. None from a host before 1.110, which keeps none.
+    pub(crate) fn build_slots(&self) -> Result<Option<session::BuildSlots>, String> {
+        match self.call_refused_within(Command::BuildSlots, BUILD_SLOTS_WITHIN) {
+            Ok(Answer::BuildSlots(slots)) => Ok(Some(slots)),
+            Ok(other) => Err(format!(
+                "the session host answered the build slots with {other:?}"
+            )),
+            Err(refused) if refused.code == session::UNKNOWN_COMMAND => Ok(None),
+            Err(refused) => Err(refused.why),
+        }
+    }
+}
+
 impl Connection {
+    /// **The machine's build slots, from this window's own host** (#9561): what the status
+    /// bar's Builds item lists. None where the host keeps none, or is too old to say.
+    pub(crate) fn build_slots(&self) -> Result<Option<session::BuildSlots>, String> {
+        self.wait(BUILD_SLOTS_WITHIN)?.build_slots()
+    }
+
     /// Sends one of the kill switch's commands, and answers the switch as the host holds it.
     fn kill_switch_after(&self, command: Command) -> Result<session::KillSwitch, String> {
         match self.wait(LINK_WITHIN)?.call(command)? {
@@ -6825,6 +6850,26 @@ impl SessionHost for HostedSessions {
     /// Its chats run in the host: who is open is the host's to say (H1.1).
     fn answers_who_is_open(&self) -> bool {
         true
+    }
+
+    /// Asked over the link the project is held on now, and never waiting on a hold, as
+    /// [`SessionHost::ask_who_is_open`] is. A runner that keeps the project in its own checkout
+    /// builds there, in no slot of this machine's.
+    fn build_slot_place(&self, number: u32) -> Option<(u32, u32)> {
+        if self.kept_on_the_runner {
+            return None;
+        }
+        let (on, project) = {
+            let held = match self.held.try_lock() {
+                Ok(held) => held,
+                Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => return None,
+            };
+            held.as_ref().map(|on| (on.on, on.project.clone()))?
+        };
+        let link = self.link_open_now().filter(|link| link.id == on)?;
+        let slots = link.build_slots().ok()??;
+        purlis_core::buildslots::place_of(&slots, &project, number)
     }
 
     /// Asked over the link the project is held on now, and only that one: nothing is held or

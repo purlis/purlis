@@ -282,6 +282,12 @@ export const READS = {
    * drawn, since a link's tries move with nothing the core says. It reaches no machine.
    */
   poolSetupStanding: readOf("poolSetupStanding", "whileInFlight", []),
+  /**
+   * The machine's build slots (#9561): the status bar's Builds item asks it every few seconds
+   * while it is drawn (`BuildSlots.tsx`), since the session host's pool moves with nothing the
+   * core says. Every project's line shares the one ask.
+   */
+  buildSlots: readOf("buildSlots", "whileInFlight", ["focus"]),
 } as const;
 
 /** The options of one of {@link READS}, as its factory makes them: its key carries its type. */

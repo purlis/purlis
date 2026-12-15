@@ -725,9 +725,14 @@ use crate::view::{Limits, Views};
 /// word, as before. A field a host before 1.109 does not know it drops, as any. `heads_held`
 /// also answers what the runner can do ([`Answer::Code`]'s `abilities`), so the window learns
 /// it from the answer it already asks for.
+///
+/// 1.110 has a host say who holds the machine's build slots and who waits
+/// ([`Command::BuildSlots`], #9561), for the window's Builds item. A host before 1.110 refuses
+/// it `unknown_command`, which the window reads as no slots to show; a window before 1.110 never
+/// asks.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 109,
+    minor: 110,
 };
 
 /// The version that first says the typed refusals of 1.109 ([`NO_ROOM`], [`CAME_SHORT`],
@@ -1461,6 +1466,14 @@ pub enum Command {
     /// window's, as `programs_of` is ([`crate::grants::Power::ProgramsOf`]). A host before 1.104
     /// refuses it `unknown_command`, which the window reads as who is open not known.
     OpenChatsOf { project: String },
+    /// **Who holds the machine's build slots, and who waits** (1.110, #9561): every build the
+    /// host's pool holds, builds narrow past its wait, or keeps waiting, with the project its chat
+    /// is in, the chat's number there, the build's label from a closed set, its place where it
+    /// waits, and how long. Answered [`Answer::BuildSlots`]. A build's project is named only
+    /// where the link that asks holds it. The window's, as `programs_of` is
+    /// ([`crate::grants::Power::ProgramsOf`]); a link between hosts is refused it. A host
+    /// before 1.110 refuses it `unknown_command`, which the window reads as no slots to show.
+    BuildSlots,
     /// The window is quitting (1.13, ADR 0068 §2): the host ends every program it runs as a quit
     /// would, answers once they are gone, and stops. A window's link that ends without it is a
     /// crash, after which the host keeps its programs for the grace period. The window's alone
@@ -3088,6 +3101,9 @@ pub enum Answer {
     Programs(Vec<HeldProgram>),
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
+    /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
+    /// (1.110).
+    BuildSlots(BuildSlots),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -3212,6 +3228,48 @@ pub enum SignInBy {
 pub struct SignInEnded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<i32>,
+}
+
+/// **The machine's build slots**, as [`Command::BuildSlots`] answers them (1.110, #9561):
+/// how many there are, how wide each is, and every build the pool holds or keeps waiting,
+/// holders first, then builds past their wait, then waiters in their places.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildSlots {
+    pub slots: u32,
+    pub width: u32,
+    #[serde(default)]
+    pub builds: Vec<SlottedBuild>,
+}
+
+/// **One build the host's pool holds or keeps waiting** (1.110, #9561).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlottedBuild {
+    /// The project its chat is in, as the link that asks holds it; none where that link does
+    /// not hold it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Its chat's number in that project.
+    pub chat: u32,
+    /// What it is, one of a closed set (`cargo test`, `a build`): never a chat's own words.
+    pub label: String,
+    pub standing: BuildStanding,
+    /// Its place in line, from 1, where it waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<u32>,
+    /// How many whole seconds it has held its slot, built narrow, or waited.
+    pub for_secs: u64,
+}
+
+/// **Where a build stands in the host's pool** (1.110, #9561).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuildStanding {
+    /// It holds a slot.
+    Held,
+    /// It waited its longest and builds at once, narrow.
+    Narrow,
+    /// It waits its turn.
+    Waiting,
 }
 
 /// **One chat open in a held project**, as [`Command::OpenChatsOf`] answers it (1.104, H1.1).
@@ -3877,6 +3935,7 @@ wire_words!(Command {
     Browse => "browse",
     ProgramsOf => "programs_of",
     OpenChatsOf => "open_chats_of",
+    BuildSlots => "build_slots",
     Quit => "quit",
     TakeOver => "take_over",
     HandBack => "hand_back",
@@ -3963,7 +4022,9 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } => Power::ProgramsOf,
+            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } | Command::BuildSlots => {
+                Power::ProgramsOf
+            }
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
@@ -4080,6 +4141,7 @@ wire_words!(Answer {
     RelayedTo => "relayed_to",
     SignInStarted => "sign_in_started",
     SignInPrinted => "sign_in_printed",
+    BuildSlots => "build_slots",
     Done => "done",
 });
 
@@ -4537,6 +4599,8 @@ impl Lane {
             | Command::MidTurn { .. }
             // A read of what the host already holds, which waits for no move (H1.1).
             | Command::OpenChatsOf { .. }
+            // As is the machine's build slots (#9561).
+            | Command::BuildSlots
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -5293,6 +5357,14 @@ impl Client {
             .await?
         {
             Answer::OpenChats(chats) => Ok(chats),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **Who holds the machine's build slots, and who waits** (1.110, #9561).
+    pub async fn build_slots(&self) -> Result<BuildSlots, CallError> {
+        match self.call(Command::BuildSlots).await? {
+            Answer::BuildSlots(slots) => Ok(slots),
             other => Err(unexpected(&other)),
         }
     }

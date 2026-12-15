@@ -199,6 +199,14 @@ pub enum Note {
         minutes: u64,
         program: Option<String>,
     },
+    /// **Its chat waits for a build slot** (#9561), `place` in line of `waiting`, with nothing
+    /// heard from it for `minutes`: a note the app found the task's builds queued for
+    /// (`crate::buildslots`). It goes on once a slot frees, so nothing needs waking.
+    WaitingForASlot {
+        minutes: u64,
+        place: u32,
+        waiting: u32,
+    },
 }
 
 impl Note {
@@ -214,6 +222,27 @@ impl Note {
                 program: crate::doing::program(command),
             },
             note => note,
+        }
+    }
+
+    /// **It, where the task's chat waits for a build slot** (#9561), `place` in line of
+    /// `waiting`: a [`Note::WaitingForASlot`] of the same minutes, in place of any note that
+    /// would say it may have ended or be stuck. A note about a wait the task declared keeps its
+    /// own words.
+    #[must_use]
+    pub fn waiting_for_a_slot(self, place: u32, waiting: u32) -> Self {
+        let minutes = match &self {
+            Self::WaitedPast { .. } | Self::WaitingForASlot { .. } => return self,
+            Self::Quiet { minutes }
+            | Self::NoOutput { minutes }
+            | Self::OneCommand { minutes, .. }
+            | Self::StillRunning { minutes, .. }
+            | Self::RunningLong { minutes, .. } => *minutes,
+        };
+        Self::WaitingForASlot {
+            minutes,
+            place,
+            waiting,
         }
     }
 
@@ -271,6 +300,15 @@ impl Note {
                 no_output_said(*minutes),
                 program_said(program.as_deref())
             ),
+            Self::WaitingForASlot {
+                minutes,
+                place,
+                waiting,
+            } => format!(
+                "task '{name}' (chat {chat}) is waiting for a build slot ({place} of {waiting}), \
+                 nothing heard from it for {}. It goes on once a slot is free",
+                minutes_said(*minutes)
+            ),
         }
     }
 
@@ -301,6 +339,15 @@ impl Note {
                     .as_ref()
                     .map(|program| format!(" (`{program}`)"))
                     .unwrap_or_default(),
+                minutes_said(*minutes)
+            ),
+            Self::WaitingForASlot {
+                minutes,
+                place,
+                waiting,
+            } => format!(
+                "This task is waiting for a build slot ({place} of {waiting}). It has printed \
+                 nothing for {}, and goes on once a slot is free.",
                 minutes_said(*minutes)
             ),
             // Its words last, in quotation marks none of its own can close.
@@ -358,6 +405,11 @@ struct Heard {
     running: bool,
     /// What it said it waits on, and until when (#9559): no note is made before then.
     declared: Option<Declared>,
+    /// **The time its last declared wait runs to**, kept when a tool it began ends that wait
+    /// (#9648): a command noted still running is not said to have ended before then, since a
+    /// look that finds none running is no evidence it ended. A note that declares no wait
+    /// lets it go.
+    gave_until: Option<Instant>,
 }
 
 /// A wait a task declared (#9559).
@@ -408,6 +460,7 @@ impl Watch {
                 until: now + waiting.span(),
                 came_back: false,
             });
+            heard.gave_until = Some(now + waiting.span());
         }
     }
 
@@ -417,6 +470,7 @@ impl Watch {
         self.heard(task, now);
         if let Some(heard) = self.tasks.get_mut(&task) {
             heard.declared = None;
+            heard.gave_until = None;
         }
     }
 
@@ -582,6 +636,11 @@ impl Watch {
                         program: crate::doing::program(command),
                     },
                     Some(_) => return None,
+                    // Noted still running, and found running no more before the time the task
+                    // gave: no evidence it ended, so nothing flips yet (#9648).
+                    None if heard.running && heard.gave_until.is_some_and(|until| now < until) => {
+                        return None;
+                    }
                     None => Note::NoOutput { minutes },
                 })
             }
@@ -624,6 +683,113 @@ mod tests {
 
     fn minutes(n: u64) -> Duration {
         Duration::from_secs(n * 60)
+    }
+
+    /// **A command still running is not said to have ended before the task's declared time**
+    /// (#9648): a task that declared `--until 60m`, then ran a tool (which ends the declared
+    /// wait, #9559), is noted "still running" at 20 minutes; a later look that finds no command
+    /// running is no evidence it ended while the time the task gave has not passed, so nothing
+    /// flips to "may have ended" until then.
+    #[test]
+    fn a_command_still_running_does_not_flip_to_may_have_ended_before_the_declared_time_9648() {
+        let start = Instant::now();
+        let mut tasks = Watch::default();
+        let waiting = Waiting {
+            on: "ci run 1".to_owned(),
+            for_secs: 60 * 60,
+        };
+        tasks.declared(TASK, &waiting, start);
+        tasks.turn_ended(TASK, start);
+        // Woken by a message, it acks it and ends its turn again: its declared wait is over.
+        tasks.command_began(TASK, Some("purlis".to_owned()), start + minutes(1));
+        tasks.command_ended(TASK, start + minutes(1));
+        tasks.turn_ended(TASK, start + minutes(1));
+        let look = |tasks: &mut Watch, at: u64, running: Option<&str>| {
+            tasks.look_knowing(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                running,
+            )
+        };
+        assert!(matches!(
+            look(&mut tasks, 22, Some("python3 poll.py")),
+            Some(Note::StillRunning { .. })
+        ));
+        // Nothing found running at 26 minutes, inside the 60 the task gave: no flip.
+        assert_eq!(look(&mut tasks, 26, None), None);
+        assert_eq!(look(&mut tasks, 59, None), None);
+        // Past the time it gave, with nothing running, it may have ended.
+        assert_eq!(
+            look(&mut tasks, 62, None),
+            Some(Note::NoOutput { minutes: 61 })
+        );
+    }
+
+    /// With no time declared, a command found no longer running is noted as before (#9570).
+    #[test]
+    fn with_no_declared_time_a_command_no_longer_running_is_noted_as_before_9648() {
+        let start = Instant::now();
+        let mut tasks = Watch::default();
+        tasks.turn_ended(TASK, start);
+        let look = |tasks: &mut Watch, at: u64, running: Option<&str>| {
+            tasks.look_knowing(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                running,
+            )
+        };
+        assert!(look(&mut tasks, 21, Some("zsh -c loop")).is_some());
+        assert_eq!(
+            look(&mut tasks, 26, None),
+            Some(Note::NoOutput { minutes: 26 })
+        );
+    }
+
+    /// **A task queued for a build slot is said to wait for one** (#9561): not "may have ended
+    /// without waking it", the steward's most common false alarm, whatever the note was.
+    #[test]
+    fn a_quiet_task_queued_for_a_build_slot_is_said_to_wait_for_one_9561() {
+        for note in [
+            Note::NoOutput { minutes: 20 },
+            Note::Quiet { minutes: 20 },
+            Note::OneCommand {
+                minutes: 20,
+                program: Some("cargo".to_owned()),
+            },
+            Note::NoOutput { minutes: 20 }.command_still_running("cargo test"),
+        ] {
+            let queued = note.waiting_for_a_slot(2, 3);
+            assert_eq!(
+                queued,
+                Note::WaitingForASlot {
+                    minutes: 20,
+                    place: 2,
+                    waiting: 3
+                }
+            );
+            let shown = queued.in_window("build", TASK);
+            assert_eq!(
+                shown,
+                "This task is waiting for a build slot (2 of 3). It has printed nothing for 20 \
+                 minutes, and goes on once a slot is free."
+            );
+            let said = queued.said("build", TASK);
+            assert!(said.contains("waiting for a build slot (2 of 3)"), "{said}");
+            assert!(!said.contains("without waking it"), "{said}");
+            assert!(!shown.contains("without waking it"), "{shown}");
+        }
+        // Its own words about what it waits on stay its own.
+        let declared = Note::WaitedPast {
+            on: "ci run".to_owned(),
+            minutes: 20,
+        };
+        assert_eq!(declared.clone().waiting_for_a_slot(1, 1), declared);
     }
 
     #[test]

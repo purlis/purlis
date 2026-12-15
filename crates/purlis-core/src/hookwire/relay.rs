@@ -478,11 +478,13 @@ impl Relaying {
     }
 
     /// **Its chats take build slots in `slots`** (#9561), the host's one pool, which every
-    /// project's channel in it shares.
+    /// project's channel in it shares. The number this channel is known by among them, which
+    /// the host names its project by in the window's list ([`crate::buildslots::Slots::house_is`]).
     #[cfg(unix)]
-    pub fn slotting_builds_in(&self, slots: crate::buildslots::Slots) {
+    pub fn slotting_builds_in(&self, slots: crate::buildslots::Slots) -> u64 {
         let house = NEXT_HOUSE.fetch_add(1, Ordering::Relaxed);
         *lock(&self.build_slots) = Some((slots, house));
+        house
     }
 
     /// What hears a `build_slot` line here: its connection taken as the chat's lease in the
