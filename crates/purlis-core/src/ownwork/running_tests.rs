@@ -78,17 +78,22 @@ fn a_background_command_holding_its_output_file_is_still_running_until_it_ends()
         .stderr(std::process::Stdio::null());
     let mut child = crate::forklock::spawn(&mut command).expect("a command starts");
     let pieces = [piece];
-    let running = still_running(std::process::id(), &pieces, &conversation).len();
-    let elsewhere = still_running(child.id(), &pieces, &conversation).len();
+    let running = still_running(std::process::id(), &pieces, &conversation);
+    let elsewhere = still_running(child.id(), &pieces, &conversation);
     let _ = child.kill();
     let _ = child.wait();
-    let ended = still_running(std::process::id(), &pieces, &conversation).len();
-    assert_eq!(running, 1, "its command holds its output file open");
+    let ended = still_running(std::process::id(), &pieces, &conversation);
     assert_eq!(
-        elsewhere, 0,
+        running,
+        Found::Running(vec![&pieces[0]]),
+        "its command holds its output file open"
+    );
+    assert_eq!(
+        elsewhere,
+        Found::Nothing,
         "a holder that is the program itself, not below it, does not count"
     );
-    assert_eq!(ended, 0, "it has ended");
+    assert_eq!(ended, Found::Nothing, "it has ended");
 }
 
 #[test]
@@ -107,12 +112,66 @@ fn a_piece_that_is_no_shell_or_whose_file_is_not_its_own_is_not_running() {
         output: None,
         ..piece
     };
-    assert!(
+    assert_eq!(
         still_running(
             std::process::id(),
             &[monitor, elsewhere, none],
             &conversation
-        )
-        .is_empty()
+        ),
+        Found::Nothing
     );
+}
+
+/// **An `lsof` that ends 0 or 1 tells; any other end tells nothing** (#9648): a holder below
+/// the program is one running, none listed is none running, and a failure, a signal or a
+/// deadline passed is no evidence either way.
+#[test]
+fn lsof_tells_only_where_it_ends_with_its_own_answer_9648() {
+    let listed = |status: Option<i32>, out: &str| Some((status, out.to_owned()));
+    assert_eq!(
+        holding_in(listed(Some(0), "p300\n"), 100, parent),
+        Holding::Below
+    );
+    assert_eq!(
+        holding_in(listed(Some(0), "p900\n"), 100, parent),
+        Holding::NotBelow
+    );
+    assert_eq!(
+        holding_in(listed(Some(1), ""), 100, parent),
+        Holding::NotBelow
+    );
+    assert_eq!(
+        holding_in(listed(Some(2), ""), 100, parent),
+        Holding::CouldNotTell
+    );
+    assert_eq!(
+        holding_in(listed(None, "p300\n"), 100, parent),
+        Holding::CouldNotTell
+    );
+    assert_eq!(holding_in(None, 100, parent), Holding::CouldNotTell);
+}
+
+/// **No `lsof` on the machine is "could not tell"**, never "nothing holds it" (#9648).
+#[test]
+fn a_missing_lsof_could_not_tell_9648() {
+    let root = tempfile::tempdir().expect("a folder");
+    let (_, _, file) = a_shell_piece(root.path());
+    assert_eq!(
+        held_below(&["/nonexistent/lsof"], &file, std::process::id()),
+        Holding::CouldNotTell
+    );
+}
+
+/// **A look is "could not tell" only where none runs and one could not be told** (#9648): one
+/// found running is running, whatever another's look said.
+#[test]
+fn a_look_could_not_tell_only_where_none_was_found_running_9648() {
+    let root = tempfile::tempdir().expect("a folder");
+    let (conversation, piece, _) = a_shell_piece(root.path());
+    let pieces = [piece];
+    let says =
+        |holding: Holding| still_running_by(1000, &pieces, &conversation, &move |_, _| holding);
+    assert_eq!(says(Holding::Below), Found::Running(vec![&pieces[0]]));
+    assert_eq!(says(Holding::NotBelow), Found::Nothing);
+    assert_eq!(says(Holding::CouldNotTell), Found::CouldNotTell);
 }

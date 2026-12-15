@@ -43,7 +43,9 @@
 //!   command ended without waking the chat. A holder that never lets go is noted once more, as
 //!   possibly stuck, [`STILL_RUNNING_AT_MOST`] after the task was last heard from
 //!   ([`Note::RunningLong`]). So a child that keeps the file open can delay the note, never
-//!   silence it.
+//!   silence it. A look that could not tell (its `lsof` missing, failed or too slow,
+//!   [`Running::CouldNotTell`]) is no evidence the command ended: a command noted still running
+//!   is held to be still running, and noted as possibly stuck at the same time (#9648).
 //!
 //! **One note a quiet stretch**, but for a command still running, which is followed by one
 //! more. Any activity starts a new stretch; a stretch that goes on is not noted again. Plain
@@ -199,6 +201,14 @@ pub enum Note {
         minutes: u64,
         program: Option<String>,
     },
+    /// **Its chat waits for a build slot** (#9561), `place` in line of `waiting`, with nothing
+    /// heard from it for `minutes`: a note the app found the task's builds queued for
+    /// (`crate::buildslots`). It goes on once a slot frees, so nothing needs waking.
+    WaitingForASlot {
+        minutes: u64,
+        place: u32,
+        waiting: u32,
+    },
 }
 
 impl Note {
@@ -214,6 +224,27 @@ impl Note {
                 program: crate::doing::program(command),
             },
             note => note,
+        }
+    }
+
+    /// **It, where the task's chat waits for a build slot** (#9561), `place` in line of
+    /// `waiting`: a [`Note::WaitingForASlot`] of the same minutes, in place of any note that
+    /// would say it may have ended or be stuck. A note about a wait the task declared keeps its
+    /// own words.
+    #[must_use]
+    pub fn waiting_for_a_slot(self, place: u32, waiting: u32) -> Self {
+        let minutes = match &self {
+            Self::WaitedPast { .. } | Self::WaitingForASlot { .. } => return self,
+            Self::Quiet { minutes }
+            | Self::NoOutput { minutes }
+            | Self::OneCommand { minutes, .. }
+            | Self::StillRunning { minutes, .. }
+            | Self::RunningLong { minutes, .. } => *minutes,
+        };
+        Self::WaitingForASlot {
+            minutes,
+            place,
+            waiting,
         }
     }
 
@@ -271,6 +302,15 @@ impl Note {
                 no_output_said(*minutes),
                 program_said(program.as_deref())
             ),
+            Self::WaitingForASlot {
+                minutes,
+                place,
+                waiting,
+            } => format!(
+                "task '{name}' (chat {chat}) is waiting for a build slot ({place} of {waiting}), \
+                 nothing heard from it for {}. It goes on once a slot is free",
+                minutes_said(*minutes)
+            ),
         }
     }
 
@@ -301,6 +341,15 @@ impl Note {
                     .as_ref()
                     .map(|program| format!(" (`{program}`)"))
                     .unwrap_or_default(),
+                minutes_said(*minutes)
+            ),
+            Self::WaitingForASlot {
+                minutes,
+                place,
+                waiting,
+            } => format!(
+                "This task is waiting for a build slot ({place} of {waiting}). It has printed \
+                 nothing for {}, and goes on once a slot is free.",
                 minutes_said(*minutes)
             ),
             // Its words last, in quotation marks none of its own can close.
@@ -342,6 +391,33 @@ fn minutes_said(minutes: u64) -> String {
     }
 }
 
+/// **What a look at a task's background commands found** (#9570, #9648), as the app asks the
+/// operating system (`crate::ownwork::running`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Running {
+    /// One still runs below the task's program: its command line, as its harness recorded it.
+    Command(String),
+    /// None does: nothing below the task's program holds any of their output files.
+    Nothing,
+    /// purlis could not tell, its look at the operating system missing, failed or too slow: no
+    /// evidence either way.
+    CouldNotTell,
+}
+
+/// A command line where one was found, else nothing found.
+impl From<Option<&str>> for Running {
+    fn from(command: Option<&str>) -> Self {
+        command.map(str::to_owned).into()
+    }
+}
+
+/// A command line where one was found, else nothing found.
+impl From<Option<String>> for Running {
+    fn from(command: Option<String>) -> Self {
+        command.map_or(Running::Nothing, Running::Command)
+    }
+}
+
 /// What purlis has heard of one task.
 #[derive(Debug, Clone, Default)]
 struct Heard {
@@ -356,8 +432,16 @@ struct Heard {
     /// **This quiet stretch was noted as waiting on a command still running** (#9570): not yet
     /// [`Heard::noted`], so each look asks again whether it runs.
     running: bool,
+    /// The program of the command it was noted waiting on, where its line's first word names
+    /// one: what a look that could not tell notes it as possibly stuck on (#9648).
+    ran: Option<String>,
     /// What it said it waits on, and until when (#9559): no note is made before then.
     declared: Option<Declared>,
+    /// **The time its last declared wait runs to**, kept when a tool it began ends that wait
+    /// (#9648): a command noted still running is not said to have ended before then, since a
+    /// look that finds none running is no evidence it ended. A note that declares no wait
+    /// lets it go.
+    gave_until: Option<Instant>,
 }
 
 /// A wait a task declared (#9559).
@@ -408,6 +492,7 @@ impl Watch {
                 until: now + waiting.span(),
                 came_back: false,
             });
+            heard.gave_until = Some(now + waiting.span());
         }
     }
 
@@ -417,6 +502,7 @@ impl Watch {
         self.heard(task, now);
         if let Some(heard) = self.tasks.get_mut(&task) {
             heard.declared = None;
+            heard.gave_until = None;
         }
     }
 
@@ -517,7 +603,7 @@ impl Watch {
         quiet: Duration,
         one_command: Duration,
     ) -> Option<Note> {
-        self.look_knowing(task, now, at, quiet, one_command, None)
+        self.look_knowing(task, now, at, quiet, one_command, Running::Nothing)
     }
 
     /// **Whether a look at task `task` at `now` needs to know if a background command of its
@@ -536,12 +622,13 @@ impl Watch {
                 .is_some_and(|last| now.saturating_duration_since(last) >= NO_OUTPUT_AFTER)
     }
 
-    /// **[`Watch::look`], knowing `running`**: the command line of a background command of the
-    /// task's still running, where the app found one ([`Watch::asks_whether_running`]), #9570.
-    /// A task waiting on its commands with no output is then noted as waiting on one still
-    /// running, and looked at again at each look: once none runs, it is noted as having no
+    /// **[`Watch::look`], knowing `running`**: what the app found of the task's background
+    /// commands ([`Watch::asks_whether_running`], #9570), a command line of one still running
+    /// among them. A task waiting on its commands with no output is then noted as waiting on one
+    /// still running, and looked at again at each look: once none runs, it is noted as having no
     /// output after all, and once [`STILL_RUNNING_AT_MOST`] has passed with one still running,
-    /// as possibly stuck. Each of those ends the stretch's notes.
+    /// as possibly stuck. Each of those ends the stretch's notes. A look that could not tell
+    /// ([`Running::CouldNotTell`]) changes nothing of a command noted still running (#9648).
     pub fn look_knowing(
         &mut self,
         task: u32,
@@ -549,8 +636,9 @@ impl Watch {
         at: At,
         quiet: Duration,
         one_command: Duration,
-        running: Option<&str>,
+        running: impl Into<Running>,
     ) -> Option<Note> {
+        let running = running.into();
         let heard = self.tasks.get_mut(&task)?;
         if at == At::Other || heard.noted {
             return None;
@@ -571,18 +659,42 @@ impl Watch {
                 }
                 let minutes = still.as_secs() / 60;
                 // A declared wait past its time is said in its own words, as before (#9559).
-                Some(match running.filter(|_| heard.declared.is_none()) {
-                    Some(command) if !heard.running => {
+                let running = if heard.declared.is_none() {
+                    running
+                } else {
+                    Running::Nothing
+                };
+                Some(match running {
+                    Running::Command(command) if !heard.running => {
                         heard.running = true;
+                        heard.ran = crate::doing::program(&command);
                         heard.no_output = true;
-                        return Some(Note::NoOutput { minutes }.command_still_running(command));
+                        return Some(Note::NoOutput { minutes }.command_still_running(&command));
                     }
-                    Some(command) if still >= STILL_RUNNING_AT_MOST => Note::RunningLong {
-                        minutes,
-                        program: crate::doing::program(command),
-                    },
-                    Some(_) => return None,
-                    None => Note::NoOutput { minutes },
+                    Running::Command(command) if still >= STILL_RUNNING_AT_MOST => {
+                        Note::RunningLong {
+                            minutes,
+                            program: crate::doing::program(&command),
+                        }
+                    }
+                    Running::Command(_) => return None,
+                    // Noted still running, and purlis could not tell this time: no evidence it
+                    // ended, so it is held to be running still (#9648).
+                    Running::CouldNotTell if heard.running && still >= STILL_RUNNING_AT_MOST => {
+                        Note::RunningLong {
+                            minutes,
+                            program: heard.ran.clone(),
+                        }
+                    }
+                    Running::CouldNotTell if heard.running => return None,
+                    // Noted still running, and found running no more before the time the task
+                    // gave: no evidence it ended, so nothing flips yet (#9648).
+                    Running::Nothing
+                        if heard.running && heard.gave_until.is_some_and(|until| now < until) =>
+                    {
+                        return None;
+                    }
+                    Running::Nothing | Running::CouldNotTell => Note::NoOutput { minutes },
                 })
             }
             Some((since, program)) => {
@@ -624,6 +736,177 @@ mod tests {
 
     fn minutes(n: u64) -> Duration {
         Duration::from_secs(n * 60)
+    }
+
+    /// **A command still running is not said to have ended before the task's declared time**
+    /// (#9648): a task that declared `--until 60m`, then ran a tool (which ends the declared
+    /// wait, #9559), is noted "still running" at 20 minutes; a later look that finds no command
+    /// running is no evidence it ended while the time the task gave has not passed, so nothing
+    /// flips to "may have ended" until then.
+    #[test]
+    fn a_command_still_running_does_not_flip_to_may_have_ended_before_the_declared_time_9648() {
+        let start = Instant::now();
+        let mut tasks = Watch::default();
+        let waiting = Waiting {
+            on: "ci run 1".to_owned(),
+            for_secs: 60 * 60,
+        };
+        tasks.declared(TASK, &waiting, start);
+        tasks.turn_ended(TASK, start);
+        // Woken by a message, it acks it and ends its turn again: its declared wait is over.
+        tasks.command_began(TASK, Some("purlis".to_owned()), start + minutes(1));
+        tasks.command_ended(TASK, start + minutes(1));
+        tasks.turn_ended(TASK, start + minutes(1));
+        let look = |tasks: &mut Watch, at: u64, running: Option<&str>| {
+            tasks.look_knowing(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                running,
+            )
+        };
+        assert!(matches!(
+            look(&mut tasks, 22, Some("python3 poll.py")),
+            Some(Note::StillRunning { .. })
+        ));
+        // Nothing found running at 26 minutes, inside the 60 the task gave: no flip.
+        assert_eq!(look(&mut tasks, 26, None), None);
+        assert_eq!(look(&mut tasks, 59, None), None);
+        // Past the time it gave, with nothing running, it may have ended.
+        assert_eq!(
+            look(&mut tasks, 62, None),
+            Some(Note::NoOutput { minutes: 61 })
+        );
+    }
+
+    /// **A look that could not tell is no evidence a command ended** (#9648): a command noted
+    /// still running stays so while `lsof` is missing, fails or is too slow, whether or not the
+    /// task gave a time, and is noted as possibly stuck at the time one found running would be.
+    /// Only a look that finds nothing holding its file says it may have ended.
+    #[test]
+    fn a_look_that_could_not_tell_keeps_a_command_running_with_or_without_a_declared_time_9648() {
+        let start = Instant::now();
+        let look = |tasks: &mut Watch, at: u64, running: Running| {
+            tasks.look_knowing(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                running,
+            )
+        };
+        let still = || Running::Command("python3 poll.py".to_owned());
+        // No time given.
+        let mut undeclared = Watch::default();
+        undeclared.turn_ended(TASK, start);
+        // A time given, and its declared wait ended by a tool, as #9648's tasks did.
+        let mut declared = Watch::default();
+        declared.declared(
+            TASK,
+            &Waiting {
+                on: "ci run 1".to_owned(),
+                for_secs: 30 * 60,
+            },
+            start,
+        );
+        declared.turn_ended(TASK, start);
+        declared.command_began(TASK, Some("purlis".to_owned()), start);
+        declared.command_ended(TASK, start);
+        declared.turn_ended(TASK, start);
+        for tasks in [&mut undeclared, &mut declared] {
+            assert!(matches!(
+                look(tasks, 21, still()),
+                Some(Note::StillRunning { .. })
+            ));
+            assert_eq!(look(tasks, 26, Running::CouldNotTell), None);
+            assert_eq!(
+                look(tasks, 90, Running::CouldNotTell),
+                None,
+                "past any time given"
+            );
+            assert_eq!(
+                look(tasks, 121, Running::CouldNotTell),
+                Some(Note::RunningLong {
+                    minutes: 121,
+                    program: Some("python3".to_owned())
+                }),
+                "possibly stuck, as one found running would be"
+            );
+        }
+        // Not noted running before, a look that could not tell says what it said before #9570.
+        let mut unknown = Watch::default();
+        unknown.turn_ended(TASK, start);
+        assert_eq!(
+            look(&mut unknown, 21, Running::CouldNotTell),
+            Some(Note::NoOutput { minutes: 21 })
+        );
+    }
+
+    /// With no time declared, a command found no longer running is noted as before (#9570).
+    #[test]
+    fn with_no_declared_time_a_command_no_longer_running_is_noted_as_before_9648() {
+        let start = Instant::now();
+        let mut tasks = Watch::default();
+        tasks.turn_ended(TASK, start);
+        let look = |tasks: &mut Watch, at: u64, running: Option<&str>| {
+            tasks.look_knowing(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                running,
+            )
+        };
+        assert!(look(&mut tasks, 21, Some("zsh -c loop")).is_some());
+        assert_eq!(
+            look(&mut tasks, 26, None),
+            Some(Note::NoOutput { minutes: 26 })
+        );
+    }
+
+    /// **A task queued for a build slot is said to wait for one** (#9561): not "may have ended
+    /// without waking it", the steward's most common false alarm, whatever the note was.
+    #[test]
+    fn a_quiet_task_queued_for_a_build_slot_is_said_to_wait_for_one_9561() {
+        for note in [
+            Note::NoOutput { minutes: 20 },
+            Note::Quiet { minutes: 20 },
+            Note::OneCommand {
+                minutes: 20,
+                program: Some("cargo".to_owned()),
+            },
+            Note::NoOutput { minutes: 20 }.command_still_running("cargo test"),
+        ] {
+            let queued = note.waiting_for_a_slot(2, 3);
+            assert_eq!(
+                queued,
+                Note::WaitingForASlot {
+                    minutes: 20,
+                    place: 2,
+                    waiting: 3
+                }
+            );
+            let shown = queued.in_window("build", TASK);
+            assert_eq!(
+                shown,
+                "This task is waiting for a build slot (2 of 3). It has printed nothing for 20 \
+                 minutes, and goes on once a slot is free."
+            );
+            let said = queued.said("build", TASK);
+            assert!(said.contains("waiting for a build slot (2 of 3)"), "{said}");
+            assert!(!said.contains("without waking it"), "{said}");
+            assert!(!shown.contains("without waking it"), "{shown}");
+        }
+        // Its own words about what it waits on stay its own.
+        let declared = Note::WaitedPast {
+            on: "ci run".to_owned(),
+            minutes: 20,
+        };
+        assert_eq!(declared.clone().waiting_for_a_slot(1, 1), declared);
     }
 
     #[test]

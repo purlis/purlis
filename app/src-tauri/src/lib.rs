@@ -61,6 +61,7 @@ mod browserlimits;
 mod browserneedsyou;
 mod browserproof;
 mod browsers;
+mod buildslots;
 mod changes;
 mod chatbrowsers;
 mod chatcard;

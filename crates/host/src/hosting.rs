@@ -3285,6 +3285,41 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
+    /// **Who holds the machine's build slots, and who waits** (1.112, #9561): the pool its hook
+    /// channels share, each build's project, and its chat's number, named only where the link
+    /// that asks holds it, so no window learns either of a project it does not hold. Counts and
+    /// labels only: a label is one of a closed set. A link between hosts is refused: the slots
+    /// are this machine's own, and a runner's chats are no window's to list here.
+    fn build_slots(&self, peer: &Peer) -> Result<Answer, Refusal> {
+        if peer.scope() == Scope::RemoteLink {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "the build slots are answered only to a window on this machine".into(),
+                data: None,
+            });
+        }
+        let Some(mut slots) = self.inner.hear.build_slots() else {
+            return Ok(Answer::BuildSlots(session::BuildSlots {
+                slots: 0,
+                width: 0,
+                builds: Vec::new(),
+            }));
+        };
+        let state = self.state();
+        let link = link_of(peer);
+        for build in &mut slots.builds {
+            build.project = build
+                .project
+                .take()
+                .filter(|project| held_by(&state, project, link).is_some());
+            // Nor the number of a chat in a project the link does not hold.
+            if build.project.is_none() {
+                build.chat = None;
+            }
+        }
+        Ok(Answer::BuildSlots(slots))
+    }
+
     /// **Who is open in `project`** (1.104, H1.1): each chat program it has that no client has
     /// closed, running or ended, as held on this link and opened for the window that asks, by
     /// number. A browser is no chat. Its id only where its start named it, so a minted one is
@@ -4854,6 +4889,7 @@ impl session::Host for Hosting {
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
             Command::ProgramsOf { project } => self.programs_of(&project, peer),
             Command::OpenChatsOf { project } => self.open_chats_of(&project, peer),
+            Command::BuildSlots => self.build_slots(peer),
             // Only the window's link reaches this: the grants refuse every other.
             Command::NoteProgram { program, note } => self.note_program(&program, note, peer),
             // Only the window's link reaches this: the grants refuse every other.

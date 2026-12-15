@@ -15,9 +15,11 @@
 use serde_json::Value;
 
 use super::{GitLab, holding_secrets};
+use crate::forge::STATUS_TIMEOUT;
 use crate::forge::backend::Caller;
 use crate::forge::quote;
 use crate::forge::readiness::{Fact, OrgAccess, Probe, RepoFacts, RepoRead, Role, why};
+use crate::forge::transport::Call;
 
 /// GitLab's access levels.
 const DEVELOPER: u64 = 30;
@@ -36,7 +38,7 @@ impl Probe for GitLab {
             Ok(mut facts) => {
                 facts.instance_admin = self
                     .0
-                    .best_effort(caller, "user")
+                    .best_effort_call(caller, &Call::get("user", STATUS_TIMEOUT).keepable())
                     .is_some_and(|user| user["is_admin"] == Value::Bool(true));
                 RepoRead::Read(facts)
             }

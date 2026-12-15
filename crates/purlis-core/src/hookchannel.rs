@@ -572,7 +572,7 @@ impl HookChannels {
 impl purlis_host::Hear for HookChannels {
     fn open(
         &self,
-        _project: &str,
+        project: &str,
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
@@ -633,9 +633,15 @@ impl purlis_host::Hear for HookChannels {
         if cfg!(target_os = "macos") {
             relaying.handing_slots_to(&crate::hookwire::serve::beside(&socket));
         }
-        // Its chats' builds take slots in the host's one pool (#9561).
+        // Its chats' builds take slots in the host's one pool (#9561), listed for the window
+        // under this project's name.
         #[cfg(unix)]
-        relaying.slotting_builds_in(self.build_slots.clone());
+        {
+            let house = relaying.slotting_builds_in(self.build_slots.clone());
+            self.build_slots.house_is(house, project);
+        }
+        #[cfg(not(unix))]
+        let _ = project;
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
         Ok(Some(Arc::new(HookChannel {
             socket,
@@ -647,6 +653,11 @@ impl purlis_host::Hear for HookChannels {
             turns,
             reading: Mutex::new(Some(reading)),
         })))
+    }
+
+    #[cfg(unix)]
+    fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
+        Some(crate::buildslots::listed(&self.build_slots))
     }
 }
 
@@ -825,10 +836,13 @@ impl purlis_host::Channel for HookChannel {
     }
 }
 
-/// The channel stops: every line still waiting on the window is let go of, then the socket.
+/// The channel stops: every line still waiting on the window is let go of, then the socket, and
+/// the build slots forget the project it was listed under.
 impl Drop for HookChannel {
     fn drop(&mut self) {
         self.relaying.let_go();
+        #[cfg(unix)]
+        self.relaying.stops_slotting();
         drop(
             self.reading
                 .lock()

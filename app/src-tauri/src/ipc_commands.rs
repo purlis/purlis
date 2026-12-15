@@ -242,6 +242,7 @@ macro_rules! app_commands {
                 hostfailing::start_the_session_host_again,
                 silence::task_quiet,
                 silence::put_away_task_quiet,
+                buildslots::build_slots,
                 stuck::chats_noticed,
                 stuck::stuck_fine,
                 pausing::answer_pause,

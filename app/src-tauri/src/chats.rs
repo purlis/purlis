@@ -11086,14 +11086,24 @@ impl Own {
             .max()
     }
 
-    /// **The command lines of its background commands still running below its program
-    /// `program`** (#9570, [`purlis_core::ownwork::running::still_running`]), where their
-    /// output files are conversation `conversation`'s own.
-    pub(crate) fn commands_still_running(&self, program: u32, conversation: &str) -> Vec<String> {
-        purlis_core::ownwork::running::still_running(program, &self.pieces, conversation)
-            .into_iter()
-            .map(|piece| piece.what.clone())
-            .collect()
+    /// **The command line of a background command of its still running below its program
+    /// `program`** (#9570, [`purlis_core::ownwork::running::still_running`]), where its output
+    /// file is conversation `conversation`'s own; or that none is, or that purlis could not tell
+    /// (#9648).
+    pub(crate) fn commands_still_running(
+        &self,
+        program: u32,
+        conversation: &str,
+    ) -> purlis_core::silence::Running {
+        use purlis_core::ownwork::running::Found;
+        use purlis_core::silence::Running;
+        match purlis_core::ownwork::running::still_running(program, &self.pieces, conversation) {
+            Found::Running(pieces) => pieces.first().map_or(Running::Nothing, |piece| {
+                Running::Command(piece.what.clone())
+            }),
+            Found::Nothing => Running::Nothing,
+            Found::CouldNotTell => Running::CouldNotTell,
+        }
     }
 
     /// Whether every piece of it is among `named`, by its id: what an ask that named them

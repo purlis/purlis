@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use super::{Label, Owner, Pool, Shape, SlotCounts, Told};
+use super::{Label, Owner, Pool, Row, Shape, SlotCounts, Told};
 
 /// The longest the polling thread sleeps with nothing to wake it: ages that went idle are
 /// forgotten at least this often.
@@ -47,6 +47,9 @@ struct Inner {
     /// Shared with the polling thread, which polls them without a descriptor of its own.
     connections: HashMap<u64, Arc<UnixStream>>,
     next: u64,
+    /// The project each channel's number names, as its host holds it: what the window's list
+    /// names a build's project by.
+    houses: HashMap<u64, String>,
 }
 
 impl Slots {
@@ -75,6 +78,7 @@ impl Slots {
                     pool: Pool::new(shape),
                     connections: HashMap::new(),
                     next: 1,
+                    houses: HashMap::new(),
                 }),
                 clock,
                 waking,
@@ -129,6 +133,33 @@ impl Slots {
     /// What the pool holds, in counts.
     pub fn counts(&self) -> SlotCounts {
         self.lock().pool.counts()
+    }
+
+    /// **Channel `house` hears project `project`**, as its host holds it: the window's list names
+    /// that channel's builds by it. Told again, the later name stands.
+    pub fn house_is(&self, house: u64, project: &str) {
+        self.lock().houses.insert(house, project.to_owned());
+    }
+
+    /// **Channel `house` closed**: its project's name goes, so a host that held many projects
+    /// over its life keeps the names only of those it hears now. A build of it still in the
+    /// pool is listed with no project, as one of a project no window holds.
+    pub fn house_went(&self, house: u64) {
+        self.lock().houses.remove(&house);
+    }
+
+    /// **Who holds and who waits, now** ([`Pool::rows`]), each with the project its chat is in,
+    /// where its channel was named one ([`Self::house_is`]). For the window; never told to a
+    /// chat.
+    pub fn rows(&self) -> Vec<(Option<String>, Row)> {
+        let inner = self.lock();
+        let now = (self.shared.clock)();
+        inner
+            .pool
+            .rows(now)
+            .into_iter()
+            .map(|row| (inner.houses.get(&row.owner.house).cloned(), row))
+            .collect()
     }
 
     /// **Looks at the time now**: for a test that moved its clock, as the polling thread does

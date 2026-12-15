@@ -59,6 +59,15 @@ struct Fake {
     landing_reads: Mutex<usize>,
     /// Where a test set it, the next such read answers only what is sent here (#9592).
     landing_gate: Mutex<Option<Receiver<Option<Landing>>>>,
+    /// How long each retarget waited on a read of where a request landed, in turn (#9625).
+    landing_waited: Mutex<Vec<std::time::Duration>>,
+    /// Where set, each such wait runs out at once, as if the forge had not answered within it:
+    /// no test waits on the clock (#9625).
+    landing_late: Mutex<bool>,
+    /// Where set, the next such wait says here that it has begun, then waits (#9625).
+    landing_waiting: Mutex<Option<Sender<()>>>,
+    /// The last read of where a request landed a retarget started (#9625).
+    landing_read: Mutex<Option<mergehold::LandedRead>>,
     /// What a retarget of request 12 was answered as each time the forge was read of where a
     /// request landed (#9592).
     waits_at_landed: Mutex<Vec<Option<MergeWaits>>>,
@@ -138,6 +147,10 @@ impl Fake {
             refused_told: Mutex::new(Vec::new()),
             landing_reads: Mutex::new(0),
             landing_gate: Mutex::new(None),
+            landing_waited: Mutex::new(Vec::new()),
+            landing_late: Mutex::new(false),
+            landing_waiting: Mutex::new(None),
+            landing_read: Mutex::new(None),
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
         };
@@ -165,6 +178,16 @@ impl Fake {
             },
             cwd: self.clone.display().to_string(),
         }
+    }
+
+    /// Waits until the last read of where a request landed has answered, so the next retarget
+    /// reads the forge anew rather than joining it (#9625).
+    fn answered(&self) {
+        let read = self.landing_read.lock().unwrap().clone();
+        let said = read
+            .expect("a read was started")
+            .within(std::time::Duration::from_secs(60));
+        assert!(said.is_some(), "the read answered");
     }
 
     fn holds_recorded(&self) -> usize {
@@ -269,10 +292,26 @@ impl Project for Fake {
         *self.landing_reads.lock().unwrap() += 1;
         let landing = *self.landing.lock().unwrap();
         let gate = self.landing_gate.lock().unwrap().take();
-        mergehold::LandedRead::alongside(move || match gate {
+        let read = mergehold::LandedRead::alongside(move || match gate {
             Some(gate) => gate.recv().unwrap_or(landing),
             None => landing,
-        })
+        });
+        *self.landing_read.lock().unwrap() = Some(read.clone());
+        read
+    }
+    fn landed_within(
+        &self,
+        read: &mergehold::LandedRead,
+        within: std::time::Duration,
+    ) -> Option<Option<Landing>> {
+        self.landing_waited.lock().unwrap().push(within);
+        if *self.landing_late.lock().unwrap() {
+            return read.within(std::time::Duration::ZERO);
+        }
+        if let Some(waiting) = self.landing_waiting.lock().unwrap().take() {
+            waiting.send(()).unwrap();
+        }
+        read.within(within)
     }
 }
 
@@ -2330,19 +2369,20 @@ fn a_retarget_the_forge_has_not_answered_of_in_the_short_wait_is_refused() {
     super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
     let (answer_read, read_answers) = channel();
     *project.landing_gate.lock().unwrap() = Some(read_answers);
-    let started = std::time::Instant::now();
+    *project.landing_late.lock().unwrap() = true;
 
     let waits = super::waits_in(&project, "github.com", 443, "o/r", 12);
 
-    let took = started.elapsed();
     assert_eq!(waits, Some(MergeWaits::QueueBeingRead));
-    assert!(
-        took >= super::A_GONE_ASK_IS_READ_WITHIN
-            && took < super::A_GONE_ASK_IS_READ_WITHIN + std::time::Duration::from_secs(2),
-        "{took:?}"
+    assert_eq!(
+        *project.landing_waited.lock().unwrap(),
+        [super::A_GONE_ASK_IS_READ_WITHIN],
+        "waited the short wait once, on the forge route's own thread (#9625: no real clock)"
     );
     assert!(super::A_GONE_ASK_IS_READ_WITHIN <= std::time::Duration::from_secs(5));
+    *project.landing_late.lock().unwrap() = false;
     answer_read.send(Some(Landing::Open)).unwrap();
+    project.answered();
     assert_eq!(
         super::waits_in(&project, "github.com", 443, "o/r", 12),
         None,
@@ -2363,6 +2403,7 @@ fn retargets_of_a_gone_ask_wait_on_one_read_of_the_forge() {
     super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
     let (answer_read, read_answers) = channel();
     *project.landing_gate.lock().unwrap() = Some(read_answers);
+    *project.landing_late.lock().unwrap() = true;
 
     let said = std::thread::scope(|scope| {
         let project = &project;
@@ -2381,11 +2422,109 @@ fn retargets_of_a_gone_ask_wait_on_one_read_of_the_forge() {
         1,
         "one read of the forge"
     );
+    assert_eq!(
+        *project.landing_waited.lock().unwrap(),
+        [super::A_GONE_ASK_IS_READ_WITHIN; 3],
+        "each waited the short wait (#9625: no real clock)"
+    );
+    *project.landing_late.lock().unwrap() = false;
     *project.landing.lock().unwrap() = Some(Landing::Queued);
     answer_read.send(Some(Landing::Queued)).unwrap();
     assert_eq!(
         super::waits_in(&project, "github.com", 443, "o/r", 12),
         Some(MergeWaits::Queued)
+    );
+}
+
+/// #9625, 1: a retarget that joins a read of a gone ask already at the forge takes only its
+/// "queued": the read began before the retarget arrived, so any other answer may be of a time
+/// before the person queued the request, and the retarget is refused as still being read (fail
+/// closed). The next retarget reads the forge anew and is carried where it is not queued. Red
+/// where a joined read's "open" or "not said" carried the retarget.
+#[test]
+fn a_retarget_that_joins_a_read_begun_before_it_takes_only_its_queued() {
+    purlis_core::unsteered!();
+    for (joined, refused) in [
+        (Some(Landing::Open), Some(MergeWaits::QueueBeingRead)),
+        (None, Some(MergeWaits::QueueBeingRead)),
+        (Some(Landing::Queued), Some(MergeWaits::Queued)),
+    ] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        super::put_away(&project.holds, 4, &request_at(HEAD)).expect("put away");
+        let (answer_read, read_answers) = channel();
+        *project.landing_gate.lock().unwrap() = Some(read_answers);
+        *project.landing_late.lock().unwrap() = true;
+        assert_eq!(
+            super::waits_in(&project, "github.com", 443, "o/r", 12),
+            Some(MergeWaits::QueueBeingRead),
+            "{joined:?}: the first retarget's read is still at the forge"
+        );
+        *project.landing_late.lock().unwrap() = false;
+        let (waiting, waits_begun) = channel();
+        *project.landing_waiting.lock().unwrap() = Some(waiting);
+
+        let said = std::thread::scope(|scope| {
+            let project = &project;
+            let route = scope.spawn(move || {
+                let waits = super::waits_in(project, "github.com", 443, "o/r", 12);
+                // A retarget that never waited lets the test go on, to fail, not hang.
+                project.landing_waiting.lock().unwrap().take();
+                waits
+            });
+            waits_begun
+                .recv()
+                .expect("the second retarget waits on the read");
+            answer_read.send(joined).unwrap();
+            route.join().expect("the route answered")
+        });
+
+        assert_eq!(said, refused, "{joined:?}");
+        assert_eq!(
+            *project.landing_reads.lock().unwrap(),
+            1,
+            "{joined:?}: it joined the read"
+        );
+        *project.landing.lock().unwrap() = Some(Landing::Open);
+        let again = super::waits_in(&project, "github.com", 443, "o/r", 12);
+        if joined != Some(Landing::Queued) {
+            assert_eq!(again, None, "{joined:?}: a fresh read says it is open");
+            assert_eq!(*project.landing_reads.lock().unwrap(), 2, "{joined:?}");
+        }
+    }
+}
+
+/// #9625, 2: two chats' asks for the same request at the same head went, so it is listed gone
+/// twice. A retarget waits on its read once, not once for each, so the route is held at most the
+/// short wait. Red where it waited twice.
+#[test]
+fn a_request_two_chats_asks_went_for_is_waited_on_once() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project
+        .holds
+        .raised_for_a_test(4, request_at(HEAD), facts(), github());
+    project
+        .holds
+        .raised_for_a_test(5, request_at(HEAD), facts(), github());
+    project.holds.forget(4);
+    project.holds.forget(5);
+    let (_answer_read, read_answers) = channel();
+    *project.landing_gate.lock().unwrap() = Some(read_answers);
+    *project.landing_late.lock().unwrap() = true;
+
+    assert_eq!(
+        super::waits_in(&project, "github.com", 443, "o/r", 12),
+        Some(MergeWaits::QueueBeingRead)
+    );
+
+    assert_eq!(
+        *project.landing_waited.lock().unwrap(),
+        [super::A_GONE_ASK_IS_READ_WITHIN],
+        "waited once"
     );
 }
 

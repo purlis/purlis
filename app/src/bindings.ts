@@ -1481,6 +1481,17 @@ export const commands = {
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
 	/**  Puts task `session`'s quiet note away: the task goes on, and a later stretch is noted again. */
 	putAwayTaskQuiet: (plane: PlaneId, session: number) => typedError<null, string>(__TAURI_INVOKE("put_away_task_quiet", { plane, session })),
+	/**
+	 *  **Who holds the machine's build slots, and who waits, as project `plane`'s line shows them**
+	 *  (#9561): none where the session host keeps none, is too old to say, or does not run here.
+	 *  Off the window's thread: the host is waited on for at most two seconds.
+	 */
+	buildSlots: (plane: PlaneId) => typedError<{
+	/**  How many slots the machine has. */
+	slots: number,
+	/**  Holders first, then builds past their wait, then waiters in their places. */
+	builds: BuildShown[],
+} | null, string>(__TAURI_INVOKE("build_slots", { plane })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -8238,6 +8249,45 @@ export type Build =
 { kind: "dev"; of: string } | 
 /**  A version with no section and no prerelease suffix. A local build of `main` is one. */
 { kind: "unlisted" };
+
+/**
+ *  **One build the pool holds or keeps waiting.** Its chat, name and workspace only where it is
+ *  a build of the project whose line asked.
+ */
+export type BuildShown = {
+	/**  The pool's number for it, the same while it holds or waits: what its row is kept by. */
+	id: number,
+	/**  Its chat's number, where it is a build of the project that asked. */
+	chat: number | null,
+	/**  Its chat's name, where the chat is open there. */
+	name: string | null,
+	/**  The workspace its chat works in, where the chat is open there. */
+	workspace: string | null,
+	/**  What it is, from a closed set: `cargo test`, `a build`. */
+	label: string,
+	standing: BuildStanding,
+	/**  Its place in line, from 1, where it waits. */
+	place: number | null,
+	/**  How many whole seconds it has held its slot, built narrow, or waited. */
+	for_secs: number,
+};
+
+/**  **The build slots, as the Builds item lists them.** */
+export type BuildSlotsShown = {
+	/**  How many slots the machine has. */
+	slots: number,
+	/**  Holders first, then builds past their wait, then waiters in their places. */
+	builds: BuildShown[],
+};
+
+/**  **Where a build stands**, as the Builds item says it. */
+export type BuildStanding = 
+/**  It holds a slot. */
+"held" | 
+/**  It waited its longest and builds at once, narrow. */
+"narrow" | 
+/**  It waits its turn. */
+"waiting";
 
 /**  What the window is told about a launch without the session bus. */
 export type BusNotice = {

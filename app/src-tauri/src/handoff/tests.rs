@@ -12933,6 +12933,9 @@ mod cancels;
 /// message (#1981).
 mod reports_from_last_message;
 
+/// A project's Builds item names only its own builds (#9561).
+mod build_slots_shown;
+
 // A human edit told at the chat's next turn (#5409).
 mod human_edits;
 

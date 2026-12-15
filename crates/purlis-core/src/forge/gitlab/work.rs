@@ -373,7 +373,8 @@ impl GitLab {
             let call = Call::get(
                 format!("{base}{joint}per_page=100&page={page}"),
                 LIST_TIMEOUT,
-            );
+            )
+            .keepable();
             let batch: Vec<T> = self.typed(caller, &call, doing)?;
             let short = batch.len() < 100;
             out.extend(batch);
@@ -444,7 +445,8 @@ impl GitLab {
                 path.push_str(&format!("&updated_after={}", quote(&at.to_string())));
             }
             path.push_str(&format!("&per_page={PER_PAGE}&page={}", ask.page));
-            let rows: Vec<Value> = self.typed(caller, &Call::get(path, LIST_TIMEOUT), &doing)?;
+            let rows: Vec<Value> =
+                self.typed(caller, &Call::get(path, LIST_TIMEOUT).keepable(), &doing)?;
             rows.iter().map(|row| row_of(row, &doing)).collect()
         })
     }
@@ -456,7 +458,8 @@ impl GitLab {
             &Call::get(
                 format!("{}/issues/{iid}", Self::repo_of(repo)),
                 LIST_TIMEOUT,
-            ),
+            )
+            .keepable(),
             &format!("reading issue #{iid} of {repo}"),
         )
     }
@@ -573,7 +576,8 @@ impl GitLab {
             &Call::get(
                 format!("{}/milestones?iids%5B%5D={iid}", Self::repo_of(repo)),
                 LIST_TIMEOUT,
-            ),
+            )
+            .keepable(),
             doing,
         )?;
         listed
@@ -601,7 +605,8 @@ impl GitLab {
             &Call::get(
                 format!("{}/issues/{iid}/links", Self::repo_of(repo)),
                 LIST_TIMEOUT,
-            ),
+            )
+            .keepable(),
             &format!("listing what blocks #{iid} of {repo}"),
         )?;
         Ok(links
@@ -780,7 +785,8 @@ impl GitLab {
             let call = Call::get(
                 format!("{base}{joint}per_page=100&page={page}"),
                 LIST_TIMEOUT,
-            );
+            )
+            .keepable();
             let batch: Vec<Progress> = self.typed(caller, &call, &doing)?;
             let short = batch.len() < 100;
             listed.extend(batch);
@@ -801,7 +807,8 @@ impl GitLab {
                         &Call::get(
                             format!("{project}/issues_statistics?milestone={}", quote(&m.title)),
                             LIST_TIMEOUT,
-                        ),
+                        )
+                        .keepable(),
                         &format!("counting the issues of milestone {} of {repo}", m.title),
                     )
                     .inspect_err(|why| {
