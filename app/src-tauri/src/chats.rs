@@ -6901,6 +6901,7 @@ impl Chats {
                     &crate::host::Named {
                         runner: own_runner.clone(),
                         its_code_is_there,
+                        folder: chat.cwd.clone(),
                         asked_to_run: own_start
                             .as_ref()
                             .map(|start| start.asked_to_run.clone())
@@ -7307,6 +7308,25 @@ impl Chats {
         {
             crate::skilldrafts::closed_in(&self.project, &cwd);
         }
+        // Read before the chat goes; said once its program has ended, below.
+        let ran_in = gone
+            .as_ref()
+            .filter(|_| a_chat && !self.ending.load(Ordering::SeqCst))
+            .and_then(|gone| gone.chat.cwd.clone())
+            .filter(|cwd| {
+                let folder = |cwd: &Path| {
+                    purlis_core::worktree::locate(&self.project, cwd)
+                        .map(|at| (at.workspace, at.repo, at.piece))
+                };
+                let closed = folder(cwd);
+                closed.is_some()
+                    && !lock(&self.open).values().any(|one| {
+                        one.chat
+                            .cwd
+                            .as_deref()
+                            .is_some_and(|cwd| folder(cwd) == closed)
+                    })
+            });
         self.project_settings.forget(session);
         lock(&self.sizes).remove(&session);
         lock(&self.owed).remove(&session);
@@ -7405,6 +7425,14 @@ impl Chats {
             purlis_core::secrets::handedto::forget(&self.project, session);
         }
         let closed = self.sessions.close(session);
+        // A task's branch that ran on a runner is moved at most once more now (#9608). Not as
+        // the project is let go of: the chat comes back.
+        if closed.is_ok()
+            && let Some(cwd) = ran_in
+            && let Err(why) = purlis_core::codelink::run_ended(&self.project, &cwd)
+        {
+            tracing::warn!("purlis: chat {session}'s branch keeps its runner: {why}");
+        }
         self.write_it_down();
         // **The branch names of ended chats are freed** where the forge no longer lists them
         // (#9196). Not as the project is let go of: its chats have not ended.

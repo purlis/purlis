@@ -1214,3 +1214,34 @@ fn the_forge_bounds_records_are_provisional_from_the_links_measured_rates() {
         );
     }
 }
+
+/// R-095, R-096 (#9361): a file a newer purlis wrote (`version: 2`) is read where its keys are
+/// known, the forge keys among them: its `codeSource`, `forgeFloor` and `forgeMargin` act as
+/// written, an unreadable bound still holds `auto` to the link, and a key it adds costs nothing.
+#[test]
+fn a_newer_pool_code_file_is_read_for_the_forge_keys() {
+    let config = tempfile::tempdir().unwrap();
+    put(
+        config.path(),
+        r#"{"version": 2, "later": {}, "pools": {
+            "build-box": {"codeSource": "auto", "forgeFloor": 32, "sendAhead": true},
+            "laptop": {"codeSource": "auto", "forgeMargin": "wide"}
+        }}"#,
+    );
+    let codes = read(config.path());
+    assert_eq!(codes.file, File::Newer { version: 2 });
+    let source = codes.code_source("build-box");
+    assert_eq!(source.acts, CodeSource::Auto);
+    assert_eq!(source.chosen, set(serde_json::json!("auto")));
+    assert_eq!(
+        codes.forge_bounds("build-box"),
+        Some(ForgeBounds {
+            floor_mib: 32,
+            margin: 1.5
+        })
+    );
+    assert!(codes.not_read("build-box").is_empty());
+    let held = codes.code_source("laptop");
+    assert_eq!(held.acts, CodeSource::Link);
+    assert_eq!(held.held_to_link_by, Some("forgeMargin"));
+}

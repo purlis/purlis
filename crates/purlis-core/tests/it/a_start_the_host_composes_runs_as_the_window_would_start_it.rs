@@ -884,6 +884,60 @@ fn composed_starting(
     )
 }
 
+/// **#9608: a start that names a branch folder runs in it**, checked out on its branch where
+/// this machine does not hold it yet.
+#[test]
+fn a_start_that_names_a_branch_folder_runs_in_it_on_its_branch() {
+    purlis_core::unsteered!();
+    let project = Project::on("claude");
+    let clone = project.root().join("workspaces/alpha/web");
+    fs::create_dir_all(&clone).unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::forklock::output(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&clone)
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                ])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args),
+        )
+        .expect("git runs");
+        assert!(done.status.success(), "git {args:?}: {done:?}");
+    };
+    git(&["init", "-q", "-b", "main", "."]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&["branch", "task-1"]);
+    // Where it stands is what is looked at, not the sandbox around it.
+    let start = asking(|start| {
+        start.without_sandbox = true;
+        start.branch_folder = Some(session::BranchFolder {
+            repo: "web".into(),
+            piece: "task-1".into(),
+            branch: "task-1".into(),
+            name: None,
+            email: None,
+            origin: None,
+        });
+    });
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+
+    let launch = composed(&project, &start, &host).expect("composed");
+
+    let tree = project
+        .root()
+        .join("workspaces/alpha/.worktrees/web/task-1");
+    assert_eq!(launch.cwd.as_deref(), tree.to_str());
+    assert!(tree.join(".git").exists());
+}
+
 /// A start on a runner, carrying its forge route on the desktop (#8734).
 #[cfg(unix)]
 fn on_a_runner_with_its_forge_route() -> StartProgram {

@@ -1688,8 +1688,8 @@ impl crate::killswitch::Authority for Connection {
 const BUILD_SLOTS_WITHIN: Duration = Duration::from_secs(2);
 
 impl HostLink {
-    /// **Who holds the machine's build slots, and who waits** (session protocol 1.110, #9561),
-    /// waiting at most [`BUILD_SLOTS_WITHIN`]. None from a host before 1.110, which keeps none.
+    /// **Who holds the machine's build slots, and who waits** (session protocol 1.112, #9561),
+    /// waiting at most [`BUILD_SLOTS_WITHIN`]. None from a host before 1.112, which keeps none.
     pub(crate) fn build_slots(&self) -> Result<Option<session::BuildSlots>, String> {
         match self.call_refused_within(Command::BuildSlots, BUILD_SLOTS_WITHIN) {
             Ok(Answer::BuildSlots(slots)) => Ok(Some(slots)),
@@ -3531,6 +3531,11 @@ impl HostLink {
         self.version() >= session::KNOWS_TURNS
     }
 
+    /// Whether this host starts a chat in a branch folder of its own clone (1.111, #9608).
+    pub(crate) fn knows_branch_folders(&self) -> bool {
+        self.version() >= session::KNOWS_BRANCH_FOLDERS
+    }
+
     /// [`Self::fetch_code`], with the repository's turns among the refs answered (1.78, #5427):
     /// only of a host that [`Self::knows_turns`].
     pub(crate) fn fetch_code_with_turns(
@@ -3666,6 +3671,7 @@ impl HostLink {
         match self.call(Command::HeadsHeld {
             project: project.to_owned(),
             repo: repo.to_owned(),
+            waits: false,
         })? {
             Answer::Code { heads, abilities } => Ok(Some(session::HeadsHeld { heads, abilities })),
             _ => Err("the runner did not say which commits it holds".to_owned()),
@@ -3790,6 +3796,7 @@ impl HostLink {
                 within_secs: within.as_secs(),
                 // So a send given up on is never taken short (1.103, #3070).
                 bytes: bundle.is_some().then_some(size),
+                send_id: None,
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),
             stalls_after: purlis_session_protocol::code::STALLS_AFTER,
@@ -5401,6 +5408,63 @@ impl HostedSessions {
         }
     }
 
+    /// **The branch folder a chat stands in, sent to its pool's runner** (#9608): its branch
+    /// goes beside the workspace's clones, where the runner does not hold the chat's code
+    /// already, and its start names the folder. None for a chat in no branch folder, and on a
+    /// host that shares this machine's folders.
+    fn sends_the_branch_folder(
+        &self,
+        link: &Arc<HostLink>,
+        project: &str,
+        named: &crate::host::Named,
+    ) -> Result<Option<session::BranchFolder>, String> {
+        let stands = self
+            .kept_on_the_runner
+            .then_some(named.folder.as_deref())
+            .flatten()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.root, cwd));
+        let Some((workspace, folder)) = stands else {
+            return Ok(None);
+        };
+        if !link.knows_branch_folders() {
+            return Err(OLDER_THAN_BRANCH_FOLDERS.to_owned());
+        }
+        if !named.its_code_is_there {
+            crate::runnercode::send_branch(
+                link,
+                project,
+                &self.root,
+                &workspace,
+                &folder.repo,
+                &folder.branch,
+                &self.sent,
+            )?;
+        }
+        Ok(Some(with_the_forges_email(folder)))
+    }
+
+    /// **A chat started in a branch folder on a pool's runner**: its branch is noted as running
+    /// there, so its commits come back onto it, whether or not its code had to be sent (a chat
+    /// moved there already has it). Only once it has started: a start that failed leaves none.
+    fn notes_the_run(&self, cwd: &Path, repo: &str, branch: &str) {
+        let (Some(pool), Some(config), Some(at)) = (
+            self.connection.pool(),
+            self.connection.runners_config(),
+            purlis_core::worktree::locate(&self.root, cwd),
+        ) else {
+            return;
+        };
+        let noted = purlis_core::repofolder::folder(&self.root, &at.workspace, repo)
+            .map_err(|why| why.to_string())
+            .and_then(|clone| {
+                let engine = purlis_core::dockerpool::Docker::engine_on_this_machine();
+                crate::runnercode::notes_the_run(engine, &config, &clone, pool, branch)
+            });
+        if let Err(why) = noted {
+            tracing::warn!("purlis: {branch}'s commits will not come back by themselves: {why}");
+        }
+    }
+
     /// [`Self::moving_link`], for the tests of what moves over it.
     #[cfg(test)]
     pub(crate) fn moving_link_in_a_test(&self) -> Result<(Arc<HostLink>, String), String> {
@@ -6780,6 +6844,11 @@ struct Begun {
     runner: Option<String>,
 }
 
+/// What a start of a chat in a branch folder is refused with on a runner before 1.111 (#9608).
+const OLDER_THAN_BRANCH_FOLDERS: &str = "the pool's runner is older than this app, so it can't \
+    start this chat on its branch. Nothing was started. Update the pool's runner, then start the \
+    chat again.";
+
 /// Each call is documented once, on [`SessionHost`].
 impl HostedSessions {
     /// Opens a terminal view of session `id` into `sink`, with at most `history` lines of
@@ -6994,6 +7063,10 @@ impl SessionHost for HostedSessions {
             named.its_code_is_there,
             named.workspace.as_deref(),
         )?;
+        let branch_folder = self.sends_the_branch_folder(&link, &project, named)?;
+        let stands = branch_folder
+            .as_ref()
+            .map(|folder| (folder.repo.clone(), folder.branch.clone()));
         let id = self.number_for(wanted)?;
         // The confinement the host composes for it, named to this window where its proxy is to
         // ask here (#2407), and heard before the start, so nothing its proxy does is missed.
@@ -7026,6 +7099,7 @@ impl SessionHost for HostedSessions {
             confinement: confinement.clone(),
             // Its forge route on this desktop, which its runner opens its doors from (#8734).
             forge: named.forge.clone(),
+            branch_folder,
             ..StartProgram::of(project, ProgramKind::Harness)
         };
         let unheard = |confinement: &Option<String>| {
@@ -7049,6 +7123,9 @@ impl SessionHost for HostedSessions {
             self.started(&link, id, start, false, announce, &named.asked_to_run)
         })
         .inspect_err(|_| unheard(&confinement))?;
+        if let (Some((repo, branch)), Some(cwd)) = (&stands, named.folder.as_deref()) {
+            self.notes_the_run(cwd, repo, branch);
+        }
         // Held from here, where the host named it to this window: dropping it, on any path, lets
         // the host end it. A host that named none tells this window nothing of it.
         let named_here =
@@ -8220,6 +8297,25 @@ pub(crate) fn open_within(
     });
     link.recv_timeout(within)
         .map_err(|_| "it did not open another link in time".to_owned())?
+}
+
+/// `folder`, committing as the email chosen for chat commits on its `origin`'s forge (#5788)
+/// where one was, as a commit on this machine is made. A test reads no setting of this machine.
+fn with_the_forges_email(folder: session::BranchFolder) -> session::BranchFolder {
+    #[cfg(not(test))]
+    if let (Some(origin), Some(config)) = (&folder.origin, purlis_core::machine::config_root()) {
+        let host = purlis_core::forge::server_of(origin);
+        if let Some((_, email)) = purlis_core::signingsetup::commit_emails_by_host(&config)
+            .into_iter()
+            .find(|(on, _)| on.eq_ignore_ascii_case(&host))
+        {
+            return session::BranchFolder {
+                email: Some(email),
+                ..folder
+            };
+        }
+    }
+    folder
 }
 
 #[cfg(test)]

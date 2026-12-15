@@ -12556,3 +12556,48 @@ fn a_later_hibernation_s_wake_begins_another_run() {
     assert_ne!(second, first);
     assert_eq!(wake_runs(&logs), 2, "another wake run");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_close_lets_go_of_the_deciding_lock_before_it_sees_to_its_files_8558() {
+    // #8558: a close held the lock a dispatch is decided under for its whole close, its files
+    // included, and every dispatch ask (the asker's own retries of the close among them)
+    // queued behind it for up to a minute under a build's load.
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let planes = planes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let at = dir.path().join("chat");
+    std::fs::create_dir_all(&at).expect("a directory");
+    let program = stand_in::claude_code(&at, "claude", "#!/bin/sh\nexec sleep 600\n");
+    let mut record = one_chat_on(&program.display().to_string()).chats.remove(0);
+    record.cwd = Some(root.clone());
+    let session = held
+        .chats()
+        .start(&record, STARTING)
+        .expect("the chat starts");
+    let pause = std::time::Duration::from_secs(3);
+    crate::planes::tests_pause::pause_the_files_of_a_close(held.root(), pause);
+
+    let closing = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || held.close_chat(session))
+    };
+    // Until the chat is off the board: the decision is made.
+    assert!(
+        becomes(|| !held
+            .chats()
+            .open_now()
+            .iter()
+            .any(|one| one.session == session)),
+        "the chat never closed"
+    );
+    let asked = std::time::Instant::now();
+    drop(held.chats().deciding());
+    let waited = asked.elapsed();
+    closing.join().expect("the close ends").expect("it closes");
+    assert!(
+        waited < pause / 3,
+        "an ask waited {waited:?} for the lock while the close saw to its files"
+    );
+}

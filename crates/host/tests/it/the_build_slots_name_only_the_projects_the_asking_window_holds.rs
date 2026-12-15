@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The build slots name only the projects the asking window holds** (1.110, #9561): the host
+//! **The build slots name only the projects the asking window holds** (1.112, #9561): the host
 //! answers `build_slots` with its pool, each build's project named only where the link that asks
 //! holds it, so a window learns no other project's name. The pool is a stand-in here; the real
 //! one is the core's (`purlis_core::buildslots`).

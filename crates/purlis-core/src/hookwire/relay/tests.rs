@@ -2282,3 +2282,81 @@ fn a_chat_that_ends_ends_its_build_slots_in_the_hosts_pool() {
     let mut rest = Vec::new();
     assert_eq!(asker.read_to_end(&mut rest).expect("an end"), 0);
 }
+
+/// **A chat this host composed in a branch folder commits here** (#9608): the window, whose
+/// machine does not hold the folder's work, is never asked.
+#[test]
+fn a_chat_in_a_branch_folder_of_this_host_commits_here_and_no_window_is_asked() {
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let done = crate::testgit::run(dir, args);
+        assert!(done.ok(), "git {args:?} failed: {done:?}");
+        done.out.trim().to_owned()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("charter.toml"), "").unwrap();
+    let clone = root.join("workspaces/app/web");
+    std::fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q", "-b", "main", "."]);
+    git(&clone, &["config", "user.name", "Person"]);
+    git(&clone, &["config", "user.email", "person@example.invalid"]);
+    git(&clone, &["config", "commit.gpgsign", "false"]);
+    git(&clone, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let tree = root.join("workspaces/app/.worktrees/web/task-1");
+    std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "task-1",
+            tree.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(tree.join("done.txt"), "done\n").unwrap();
+    let asked: Arc<Mutex<Vec<Heard>>> = Arc::default();
+    let relaying = Relaying::new({
+        let asked = Arc::clone(&asked);
+        Box::new(move |_, heard| {
+            asked.lock().unwrap().push(heard.clone());
+            false
+        })
+    });
+    relaying.of_project_at(&root);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let commit = |chat| {
+        Ask::Commit(Box::new(CommitAsk {
+            chat,
+            message: "the task".to_owned(),
+            stage: crate::hookwire::Stage::Paths(vec!["done.txt".to_owned()]),
+            folder: None,
+        }))
+    };
+
+    // Another chat's commit is the window's to answer, and with none there nothing is made.
+    relaying.commits_in(3, &tree, None, Some("01J9CHAT000000000000000000"));
+    (host.answer)(1, commit(4));
+    assert_eq!(asked.lock().unwrap().len(), 1, "asked of the window");
+
+    let answer = (host.answer)(2, commit(3));
+
+    assert!(matches!(answer, Answer::Said { code: 0, .. }), "{answer:?}");
+    assert_eq!(asked.lock().unwrap().len(), 1, "no window was asked");
+    assert_eq!(
+        git(&tree, &["log", "-1", "--format=%s %an"]),
+        "the task Person"
+    );
+
+    // A second chat in the folder is refused while the first still stands in it (#3901).
+    relaying.commits_in(5, &tree, None, Some("01J9OTHER0000000000000000A"));
+    std::fs::write(tree.join("done.txt"), "again\n").unwrap();
+    let second = (host.answer)(4, commit(5));
+    assert!(matches!(second, Answer::No { .. }), "{second:?}");
+
+    // An ended chat's number commits nothing here any more.
+    relaying.commits_nowhere(3);
+    (host.answer)(5, commit(3));
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}

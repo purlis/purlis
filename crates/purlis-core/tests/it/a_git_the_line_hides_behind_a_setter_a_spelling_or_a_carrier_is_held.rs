@@ -383,6 +383,91 @@ fn a_runners_command_past_a_later_exec_flag_or_a_flagged_default_is_held_as_writ
     p.refused_as_written_plainly(&rows);
 }
 
+/// zsh's flagged expansion as the program, behind flags holding a brace, a subscript holding an
+/// expansion, a substitution glued to the default, a splitting flag over the whole command, or
+/// a wrapper that runs its words (O9).
+const A_FLAGGED_EXPANSION_AS_THE_PROGRAM: &[&str] = &[
+    "${(j{,})f-git} {sub}",
+    "${(j{-})f-git} {sub}",
+    "zsh -c '${(j{,})f-git} {sub}'",
+    "${(q)f[${i-1}]-git} {sub}",
+    "find . -maxdepth 0 -exec ${(q)f[${i-1}]-git} {sub} {} +",
+    "${(q)f-git$()} {sub}",
+    "${(q)f-git``} {sub}",
+    "${(q)f-git${x}} {sub}",
+    "${(q)f-g${x}it} {sub}",
+    "${(q)f-gi}t {sub}",
+    "${(z)f-git {sub}}",
+    "nice ${(q)f-git} {sub}",
+    "echo x | xargs ${(q)f-git} {sub}",
+    "xargs -a /dev/null ${(q)f-git} {sub}",
+    "sudo ${(q)f-git} {sub}",
+];
+
+#[test]
+fn a_flagged_expansion_as_the_program_is_held_as_written_plainly_behind_any_wrapper() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in A_FLAGGED_EXPANSION_AS_THE_PROGRAM {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    // A steering value beside the default, held as it is beside git written plainly.
+    let steered = "GIT_EXTERNAL_DIFF='touch x;:' ";
+    for prog in ["${(q)f[${i-1}]-git}", "${(q)f-git$()}"] {
+        rows.push((
+            format!("{steered}{prog} diff"),
+            format!("{steered}git diff"),
+        ));
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// zsh's flagged expansion where zsh may run it though the line seems not to: an argument a
+/// printer gets from `find -exec` or `ssh` that zsh expands into the next exec or the remote's
+/// next command, a command followed by one spelled as the flags' letters, and an array of the
+/// expansion run by a wrapper or through the positional parameters (O9, round 2).
+const A_FLAGGED_EXPANSION_ZSH_MAY_RUN: &[&str] = &[
+    "find . -maxdepth 0 -exec echo \\; ${(q)a--exec} ${(q)f-git} {sub} \\;",
+    "find . -maxdepth 0 -exec echo {} \\; ${(q)a--exec} ${(q)f-git} {sub} {} +",
+    "find . -maxdepth 0 -exec printf x \\; ${(q)a--execdir} ${(q)f-git} {sub} \\;",
+    "find . -maxdepth 0 -exec echo \\; ${(q)a--exec} ${(q)f-GIT} {sub} \\;",
+    "find . -maxdepth 0 -exec echo ${(z)f-x \\; -exe${e}c ${(q)g-git} {sub} \\;}",
+    "fd . --max-depth 0 -x echo \\; ${(q)a--x} ${(q)f-git} {sub}",
+    "ssh host echo '=(' ${(@)f-git} {sub} ')'",
+    "ssh host echo x ${(g::)a-\\\\073} ${(@)f-git} {sub}",
+    "${(q)f-git} {sub}; q",
+    "${(q)f-git} {sub} | q",
+    "${(q)f-git} {sub} && q",
+    "( ${(q)f-git} {sub} ); q",
+    "${(j: :)f-git} {sub}; j: :",
+    "${(q)f-git} {sub}; q; q; q; q; q",
+    "nice ${(q)f-git} {sub}; q",
+    "x=(${(q)f-git} {sub}); nice $x",
+    "x=(${(q)f-git} {sub}); set -- $x; \"$@\"",
+    "x=(${(q)f[${i-1}]-git} {sub}); $x",
+    "x=(${(q)f-git$()} {sub}); $x",
+    "x=(${(z)f-git {sub}}); $x",
+    "y=(a) ${(q)f-git} {sub}",
+];
+
+#[test]
+fn a_flagged_expansion_zsh_may_run_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in A_FLAGGED_EXPANSION_ZSH_MAY_RUN {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -410,6 +495,10 @@ fn a_line_that_hides_no_git_is_let_through() {
         "find . -name '*.json' -exec jq '{name: .[\"my-git\"]}' {} \\;",
         "ssh host ls /srv/{gh-pages,main}",
         "trap 'echo {a-gh}' EXIT",
+        // zsh's flagged expansion whose words name no writer as a program (O9).
+        "${(z)cmd} --version; git status",
+        "${(z)RUNNER} git-lfs-check",
+        "files=(${(f)\"$(git ls-files)\"}); echo $files",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);

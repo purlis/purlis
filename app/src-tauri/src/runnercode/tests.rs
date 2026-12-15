@@ -2367,3 +2367,70 @@ fn a_runner_made_again_under_its_name_reads_as_not_transferred_before() {
         "a link whose host said nothing is told by its name"
     );
 }
+
+/// **A task's commits are written here only from a pool on this machine** (#9608): a Docker pool
+/// on another machine moves nothing, whatever engine this machine has.
+#[cfg(unix)]
+#[test]
+fn a_tasks_commits_come_home_only_from_a_pool_on_this_machine() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let runner = |name: &str, n: u8| {
+        serde_json::json!({
+            "name": name, "pool": "docker", "container": format!("{n:x}").repeat(64),
+            "image": image, "user": "10001:10001", "home": "/nonexistent-home/purlis",
+            "device": format!("01JB0RUNNER000000000000000{n}"),
+            "key": format!("{n}{n}").repeat(32), "paired": 1,
+        })
+    };
+    let file = serde_json::json!({
+        "version": 1,
+        "pools": [
+            { "name": "builds", "kind": "docker", "image": image },
+            {
+                "name": "remote", "kind": "remote-docker", "image": image,
+                "route": "ssh://me@runners.example/var/run/docker.sock",
+                "pin": {
+                    "hostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINiGzfjDDJsgYLYCmdkf8Fel9sE6Ma14Y2+c33Y/qZ2n",
+                    "engine": "engine-b",
+                },
+            },
+        ],
+        "runners": [runner("builds", 1), runner("remote", 2)],
+    });
+    let config = tempfile::tempdir().unwrap();
+    let path = purlis_core::machine::dir(config.path()).join(purlis_core::machine::RUNNERS_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, file.to_string()).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let here = || Ok(std::path::PathBuf::from("/var/run/docker.sock"));
+
+    assert!(super::comes_home_from(here(), config.path(), "builds"));
+    assert!(!super::comes_home_from(here(), config.path(), "remote"));
+    // No pool's name can differ from another's by case alone, which would share its refs on a
+    // disk that ignores it.
+    assert!(purlis_core::runners::usable_pool_name("Builds").is_err());
+
+    // Nor is a branch noted as running on a pool its commits may not come home from, and a note
+    // from an earlier run on one they may is taken away.
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::forklock::output(
+            Command::new("git")
+                .current_dir(repo.path())
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args),
+        )
+        .unwrap();
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8(done.stdout).unwrap()
+    };
+    git(&["init", "-q", "-b", "task"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let marks = || git(&["for-each-ref", "--format=%(refname)", "refs/purlis"]);
+    super::notes_the_run(here(), config.path(), repo.path(), "builds", "task").unwrap();
+    assert_eq!(marks().trim(), "refs/purlis/at-runner/builds/task");
+    super::notes_the_run(here(), config.path(), repo.path(), "remote", "task").unwrap();
+    assert_eq!(marks().trim(), "");
+}

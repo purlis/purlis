@@ -726,11 +726,38 @@ use crate::view::{Limits, Views};
 /// also answers what the runner can do ([`Answer::Code`]'s `abilities`), so the window learns
 /// it from the answer it already asks for.
 ///
-/// 1.110 has a host say who holds the machine's build slots and who waits
-/// ([`Command::BuildSlots`], #9561), for the window's Builds item. A host before 1.110 refuses
-/// it `unknown_command`, which the window reads as no slots to show; a window before 1.110 never
+/// 1.110 adds [`BUSY`] (#9352): a runner's host runs one take at a time of each repository of a
+/// project, and a `take_code` or a `heads_held` that says it `waits` is refused `busy` at once
+/// where it would have waited its turn, naming the running send where that send named itself
+/// ([`CodeHeld::send_id`], [`RefusalData::send_id`]). Only a link of 1.110 or later is told it
+/// ([`KNOWS_BUSY`]). Every other caller queues for its turn, as a host before 1.110, which reads
+/// no `waits`, never says it.
+///
+/// 1.111 has a window's start of a chat on a pool's runner name the branch folder the chat
+/// stands in ([`StartProgram::branch_folder`], #9608): the runner checks the branch out in the
+/// same place in its clone, keeps the person's commit identity and the clone's `origin` there,
+/// starts the chat in it and makes that chat's commits itself. A host before 1.111 drops the
+/// field and would start the chat in the workspace's folder, so a window starts such a chat only
+/// on one of [`KNOWS_BRANCH_FOLDERS`] or later.
+///
+/// 1.112 has a host say who holds the machine's build slots and who waits
+/// ([`Command::BuildSlots`], #9561), for the window's Builds item. A host before 1.112 refuses
+/// it `unknown_command`, which the window reads as no slots to show; a window before 1.112 never
 /// asks.
 pub const VERSION: Version = Version {
+    major: 1,
+    minor: 112,
+};
+
+/// The version that first starts a chat in a branch folder of its runner's clone
+/// ([`StartProgram::branch_folder`], #9608).
+pub const KNOWS_BRANCH_FOLDERS: Version = Version {
+    major: 1,
+    minor: 111,
+};
+
+/// The version that first says [`BUSY`] (#9352): a link before is never told it.
+pub const KNOWS_BUSY: Version = Version {
     major: 1,
     minor: 110,
 };
@@ -1233,6 +1260,12 @@ pub const NOT_LINKED: &str = "not_linked";
 /// that changed keeps its own [`KEY_CHANGED`].
 pub const LINK_STOPPED: &str = "link_stopped";
 
+/// Another send of code holds this repository on the runner (1.110, #9352): a take of it is
+/// running, so this `take_code` or `heads_held`, which said it `waits`, was refused at once and
+/// nothing was taken. Its data names the running send where that send named itself
+/// ([`RefusalData::send_id`]). Said only to a link of [`KNOWS_BUSY`] or later.
+pub const BUSY: &str = "busy";
+
 /// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
 /// told [`NOT_STARTED`] in their place.
 pub const TYPED_REFUSALS: &[&str] = &[
@@ -1274,6 +1307,7 @@ pub const REFUSALS: &[&str] = &[
     MISSING_BASE,
     NOT_LINKED,
     LINK_STOPPED,
+    BUSY,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -1680,6 +1714,10 @@ pub enum Command {
         /// What the client gives this send (1.65, spec #4275): none is a host's own bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<CodeHeld>,
+        /// **The client waits on [`BUSY`] itself** (1.110, #9352): where another send holds the
+        /// repository it is refused at once rather than queued for its turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// The host writes a git bundle of `repo`'s branches back to the client (1.34, #2046): on a
     /// code stream named `transfer`, leaving out every commit `have` reaches, and shuts it once
@@ -1750,6 +1788,9 @@ pub enum Command {
         project: String,
         #[serde(default)]
         repo: String,
+        /// As [`Command::TakeCode`]'s `waits` (1.110, #9352).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
@@ -1889,6 +1930,11 @@ pub struct CodeHeld {
     /// field and still relies on git's own check of the pack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
+    /// **The client's name for this send** (1.110, #9352), the same however often it is sent
+    /// again: a second sender that names a send the runner is taking is told so
+    /// ([`RefusalData::send_id`]). A host before 1.110 reads no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<u64>,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`
@@ -2495,6 +2541,24 @@ pub enum ProfileStanding {
     CannotTell,
 }
 
+/// **The branch folder a chat stands in** (1.111, #9608), as a window names it to the runner it
+/// starts that chat on: the repo and folder name under `.worktrees/`, the branch checked out in
+/// it, and what a commit and the forge need there. No path: each end has its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchFolder {
+    pub repo: String,
+    pub piece: String,
+    pub branch: String,
+    /// The person's commit name and email, as their own commits in that clone would use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// The clone's `origin`, where it is an https address with nothing but a host and a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
 /// What a [`Command::StartProgram`] asks for: the full start (1.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartProgram {
@@ -2627,6 +2691,10 @@ pub struct StartProgram {
     /// and a start of any other kind that names one is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_clone: Option<String>,
+    /// For a start a pool's runner composes, the branch folder the chat stands in (1.111,
+    /// #9608). Absent, it starts in its workspace's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_folder: Option<BranchFolder>,
 }
 
 impl StartProgram {
@@ -2661,6 +2729,7 @@ impl StartProgram {
             start: None,
             forge: None,
             probe_clone: None,
+            branch_folder: None,
         }
     }
 }
@@ -3536,13 +3605,15 @@ impl Answer {
 impl Refusal {
     /// **This refusal, as a link of `version` is told it** (1.109, #9345): a code of
     /// [`TYPED_REFUSALS`] is [`NOT_STARTED`] to a link before [`KNOWS_TYPED_REFUSALS`], as it
-    /// was before, and its data goes. Its sentence stays.
+    /// was before, and its data goes. Its sentence stays. So is [`BUSY`] to a link before
+    /// [`KNOWS_BUSY`] (1.110, #9352).
     #[must_use]
     pub fn said_to(self, version: Version) -> Refusal {
-        if version >= KNOWS_TYPED_REFUSALS {
+        let unknown_busy = self.code == BUSY && version < KNOWS_BUSY;
+        if version >= KNOWS_TYPED_REFUSALS && !unknown_busy {
             return self;
         }
-        let code = if TYPED_REFUSALS.contains(&self.code.as_str()) {
+        let code = if unknown_busy || TYPED_REFUSALS.contains(&self.code.as_str()) {
             NOT_STARTED.to_owned()
         } else {
             self.code
@@ -3576,6 +3647,9 @@ pub struct RefusalData {
     /// The commits it is about ([`MISSING_BASE`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oids: Vec<String>,
+    /// The send that is running ([`BUSY`]), where it named itself ([`CodeHeld::send_id`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<u64>,
 }
 
 impl RefusalData {
@@ -5536,6 +5610,7 @@ impl Client {
             checkout,
             moving: false,
             held: None,
+            waits: false,
         })
         .await
     }
@@ -5558,6 +5633,7 @@ impl Client {
             checkout,
             moving: false,
             held,
+            waits: false,
         })
         .await
     }
@@ -5580,6 +5656,7 @@ impl Client {
             checkout: Some(checkout),
             moving: true,
             held: None,
+            waits: false,
         })
         .await
     }
@@ -5602,6 +5679,7 @@ impl Client {
             checkout: Some(checkout),
             moving: true,
             held,
+            waits: false,
         })
         .await
     }
@@ -5682,6 +5760,7 @@ impl Client {
             .call(Command::HeadsHeld {
                 project: project.to_owned(),
                 repo: repo.to_owned(),
+                waits: false,
             })
             .await?
         {

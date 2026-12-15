@@ -680,6 +680,8 @@ struct Inner {
     /// What moves code in a project this host keeps (#2046): the binary's, or nothing, and every
     /// transfer is refused.
     code: OnceLock<Arc<dyn crate::code::Code>>,
+    /// The order of each repository a send holds now (#9352).
+    orders: crate::code::Orders,
     /// Where this host keeps its own projects (#2046): a runner's `<data>/projects`, each in a
     /// folder named by its id. None, and a hold that names no place is refused.
     projects: OnceLock<PathBuf>,
@@ -1333,6 +1335,7 @@ impl Hosting {
                 claimed: Arc::default(),
                 relayed_notes: Arc::default(),
                 code: OnceLock::new(),
+                orders: crate::code::Orders::default(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
@@ -1696,6 +1699,11 @@ impl Hosting {
     pub fn keeping_projects_in(self, folder: PathBuf) -> Hosting {
         let _ = self.inner.projects.set(folder);
         self
+    }
+
+    /// The order of the repository at `repo` among its sends (#9352).
+    pub(crate) fn order_of(&self, repo: PathBuf) -> Arc<crate::code::Order> {
+        self.inner.orders.of(repo)
     }
 
     /// The most bytes one bundle may be on this host.
@@ -2695,6 +2703,16 @@ impl Hosting {
         }
         // Where it runs, for a start the host composed: what its project's saver waits on.
         let cwd = spec.cwd.clone();
+        // A chat in a branch folder this host made: told before the program runs, so none of its
+        // commits is asked of the window (#9608).
+        if let (Some(channel), Some(_), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
+            channel.commits_in(
+                number,
+                folder,
+                start.persona.as_deref(),
+                start.program.as_deref(),
+            );
+        }
         // Whether what it starts outside its group ends with it, kept for a crash's settling.
         let ends_strays = spec.ends_what_left_its_group;
         // How it runs sandboxed, read from what is started and the confinement that holds it
@@ -3267,7 +3285,7 @@ impl Hosting {
         Ok(Answer::Done)
     }
 
-    /// **Who holds the machine's build slots, and who waits** (1.110, #9561): the pool its hook
+    /// **Who holds the machine's build slots, and who waits** (1.112, #9561): the pool its hook
     /// channels share, each build's project named only where the link that asks holds it, so
     /// no window learns the name of a project it does not hold. Counts and labels only: a label
     /// is one of a closed set. A link between hosts is refused: the slots are this machine's
@@ -4597,12 +4615,14 @@ impl session::Host for Hosting {
                 checkout,
                 moving,
                 held,
+                waits,
             } => {
                 let way = crate::code::Way::In {
                     refs,
                     checkout,
                     moving,
                     held,
+                    waits,
                 };
                 self.move_code(&project, repo, transfer, way, peer).await
             }
@@ -4658,7 +4678,11 @@ impl session::Host for Hosting {
                 self.clones_of(&project, workspace, peer).await
             }
             Command::ReposHeld => self.repos_held().await,
-            Command::HeadsHeld { project, repo } => self.heads_held(&project, repo, peer).await,
+            Command::HeadsHeld {
+                project,
+                repo,
+                waits,
+            } => self.heads_held(&project, repo, waits, peer).await,
             Command::ReadFile {
                 program,
                 path,

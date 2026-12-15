@@ -508,8 +508,10 @@ impl Program {
                 return named.clone();
             }
         }
-        // The prefix ends in the value of an option left out, which names nothing either.
+        // The prefix ends in the value of an option left out, which names nothing either, but
+        // for a `--`, which is never left out ([`Program::left_out`]).
         if self.value_next
+            && !dashes
             && let Some(options) = &self.options
         {
             return options.named.clone();
@@ -569,7 +571,15 @@ impl Program {
     /// with its value, that moves where the program runs or what it may open and no more
     /// ([`shellwrap::OptionWord`]). The walk reads on among the same options after it, so what
     /// was true of `words` is true again of the next word.
+    ///
+    /// A `--` is never left out, not even as an option's value: a `secret exec` on the way whose
+    /// command was placed without one runs what follows the first `--` on the line, whatever
+    /// the wrapper it ran read it as (the proptest's find in CI, job 152059701032).
     fn left_out(&mut self, word: &str) -> bool {
+        if word == "--" {
+            self.value_next = false;
+            return false;
+        }
         if std::mem::take(&mut self.value_next) {
             return true;
         }
@@ -1073,6 +1083,31 @@ mod tests {
             each_prefix_agrees("parallel a=1 b=2 c=3 d=4;x e=5 f=", own_word);
             each_prefix_agrees("watch a=1 b=2 c=$(x) d=5 e=", own_word);
             each_prefix_agrees("watch a=1 b=2 c=3 d=4 e='5 f=6 g=", own_word);
+        }
+    }
+
+    /// A `secret exec` whose command was placed without a `--` runs what follows the first `--`
+    /// that comes, even where a runner it runs would read that `--` as an option, or as an
+    /// option's value, it leaves out (the proptest's find in CI, job 152059701032).
+    #[test]
+    fn a_dashes_after_a_secret_exec_command_is_never_left_out() {
+        for text in [
+            "purlis secret exec v watch -- -c ",
+            "purlis secret exec v watch -n -- -c ",
+            "purlis secret exec v watch -c -- -x x ",
+            "purlis secret exec v parallel -j -- -c ",
+            "purlis secret exec v env -i -- -c ",
+            "purlis secret exec v nice -n -- x ",
+            "purlis secret exec v ls -- -c ",
+            "purlis secret exec v watch \"--\" -c ",
+            "purlis secret exec v watch -n '--' -c ",
+            "purlis secret exec v watch -\\- -c ",
+            "purlis secret exec v flock -- env ",
+            "purlis secret exec v flock -x -- env ",
+        ] {
+            for own_word in [true, false] {
+                assert_eq!(mismatch(text, 0, own_word, &[1]), None);
+            }
         }
     }
 

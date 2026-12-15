@@ -359,29 +359,62 @@ pub(crate) fn send_ahead(
         let Some(branch) = codelink::current_branch(&repo) else {
             continue;
         };
-        let have = have_of(link, project, &rel, sent);
-        let ahead = whole_if_refused(&have, |have| {
-            let scratch = scratch()?;
-            let into = scratch.path().join("ahead.bundle");
-            codelink::bundle_branch(&repo, None, &branch, have, &into, scratch.path())
-                .map_err(|why| NotSent::from(why.to_string()))
-                .and_then(|bundled| {
-                    let bundle =
-                        (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
-                    link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
-                })
-        });
-        match ahead {
-            Ok(held) => {
-                lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
-            }
-            Err(why) => {
-                lock(sent).remove(&rel);
-                return Err(not_sent(&rel, &why));
-            }
-        }
+        send_committed(link, project, &repo, rel, &branch, sent)?;
     }
     Ok(())
+}
+
+/// Send what `branch` of the clone `repo`, at `rel`, has committed, with nothing checked out on
+/// the runner, and note in `sent` what the runner then holds.
+fn send_committed(
+    link: &HostLink,
+    project: &str,
+    repo: &Path,
+    rel: String,
+    branch: &str,
+    sent: &Sent,
+) -> Result<(), String> {
+    let have = have_of(link, project, &rel, sent);
+    let held = whole_if_refused(&have, |have| {
+        let scratch = scratch()?;
+        let into = scratch.path().join("ahead.bundle");
+        codelink::bundle_branch(repo, None, branch, have, &into, scratch.path())
+            .map_err(|why| NotSent::from(why.to_string()))
+            .and_then(|bundled| {
+                let bundle =
+                    (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
+                link.send_code(project, &rel, code_refs(bundled.refs), None, bundle)
+            })
+    });
+    match held {
+        Ok(held) => {
+            lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
+            Ok(())
+        }
+        Err(why) => {
+            lock(sent).remove(&rel);
+            Err(not_sent(&rel, &why))
+        }
+    }
+}
+
+/// **Send `branch` of the clone `clone` in `workspace`** to the runner, for the branch folder a
+/// chat starts in there (#9608): committed work alone.
+pub(crate) fn send_branch(
+    link: &HostLink,
+    project: &str,
+    root: &Path,
+    workspace: &str,
+    clone: &str,
+    branch: &str,
+    sent: &Sent,
+) -> Result<(), String> {
+    let rel = clones_of(root, workspace)
+        .into_iter()
+        .find(|rel| rel.rsplit('/').next() == Some(clone))
+        .ok_or_else(|| format!("workspace {workspace} holds no repository {clone} to send"))?;
+    let repo = folder_of(root, &rel)?;
+    send_committed(link, project, &repo, rel, branch, sent)
 }
 
 /// What a send of the repository at `rel` that did not land says, `why`, a start's or one ahead
@@ -775,6 +808,57 @@ pub(crate) fn fetch_workspace(
     )
 }
 
+/// **Whether a task's commits from pool `pool` may be written into a branch folder here**: only
+/// from a runner shown to be the person's own, as `engine`, this machine's Docker engine, and the
+/// pools under `config` say.
+pub(crate) fn comes_home_from(
+    engine: Result<std::path::PathBuf, String>,
+    config: &Path,
+    pool: &str,
+) -> bool {
+    // `Bound` answers for a pool on another machine too, where this one has a Docker socket.
+    let elsewhere = purlis_core::runners::pools(config).map_or(true, |pools| {
+        pools
+            .iter()
+            .any(|one| one.name() == pool && one.on_another_machine())
+    });
+    !elsewhere && purlis_core::poollogins::Bound::read_with(engine, config, pool).is_ok()
+}
+
+/// **A branch started on pool `pool`'s runner is noted as running there**, where its commits may
+/// come home from it ([`comes_home_from`]); where they may not, no earlier note stands.
+pub(crate) fn notes_the_run(
+    engine: Result<std::path::PathBuf, String>,
+    config: &Path,
+    clone: &Path,
+    pool: &str,
+    branch: &str,
+) -> Result<(), String> {
+    if comes_home_from(engine, config, pool) {
+        codelink::sent_to_run(clone, pool, branch)
+    } else {
+        codelink::forget_run(clone, branch)
+    }
+    .map_err(|why| why.to_string())
+}
+
+/// **The moves owed to ended runs on `pool`**, in each clone of `workspace`, listed before any
+/// runner of the pool is asked ([`codelink::ended_runs`]).
+pub(crate) fn ended_runs(
+    root: &Path,
+    workspace: &str,
+    pool: &str,
+) -> Vec<(std::path::PathBuf, Vec<String>)> {
+    clones_of(root, workspace)
+        .iter()
+        .filter_map(|rel| folder_of(root, rel).ok())
+        .filter_map(|repo| {
+            let ended = codelink::ended_runs(&repo, pool).ok()?;
+            (!ended.is_empty()).then_some((repo, ended))
+        })
+        .collect()
+}
+
 /// [`fetch_workspace`], of the clones `clones`.
 #[allow(clippy::too_many_arguments)]
 fn fetch_clones(
@@ -815,6 +899,25 @@ fn fetch_clones(
         });
         match fetched {
             Ok(came) => {
+                // A branch that ran there takes its commits here (#9608). What does not stays
+                // under `refs/remotes/<pool>/`, so a failure is only logged.
+                // Only from a runner shown to be the person's own, as Move here (2026-10-27).
+                let own = tips_in.is_some_and(|config| {
+                    comes_home_from(
+                        purlis_core::dockerpool::Docker::engine_on_this_machine(),
+                        config,
+                        pool,
+                    )
+                });
+                if own
+                    && let Err(why) = folder_of(root, rel).and_then(|repo| {
+                        let scratch = scratch()?;
+                        codelink::bring_home(&repo, scratch.path(), pool)
+                            .map_err(|why| why.to_string())
+                    })
+                {
+                    tracing::warn!("purlis: in {}: {why}", shown(rel));
+                }
                 if let Some(config) = tips_in {
                     let tips: Vec<String> = came.into_iter().map(|one| one.oid).collect();
                     // Only a record: a tip not in it keeps an older runner, never loses work.

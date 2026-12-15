@@ -6277,7 +6277,8 @@ fn closing_a_worktree_task_s_chat_takes_its_worktree_away_once_its_branch_is_mer
         "a running dispatch's worktree is never looked at"
     );
     assert_eq!(
-        crate::dispatches::worktree_to_look_at(&held, asking),
+        crate::dispatches::worktree_owner(&held, asking)
+            .and_then(|me| crate::dispatches::worktree_to_tidy(&held, &me)),
         None,
         "and the asking chat's own close looks at no worktree"
     );

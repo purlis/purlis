@@ -171,6 +171,7 @@ fn the_class_below_the_window_is_the_utility_clamp_on_macos_and_plain_elsewhere(
             TASKPOLICY,
             "-c",
             "utility",
+            "--",
             "/usr/bin/cargo",
             "test",
             "-p",

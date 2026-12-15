@@ -929,6 +929,9 @@ pub struct Stopping {
     /// The sessions to wake once the hold a close is made under is let go: a task of their
     /// Stop all tasks has left its stop, by whatever road ([`closed`], [`carry_pending`]).
     wake: Mutex<Vec<u32>>,
+    /// What each chat closed under the hold left to do to files once it is let go (#8558):
+    /// seen to by whoever held it ([`crate::planes::Held::stops_carry_on`]).
+    after_close: Mutex<Vec<crate::planes::AfterClose>>,
     /// By the task: the limit purlis stops it at (#1512), where it was purlis and not the
     /// person that began its stop. Kept until it has ended.
     limited: Mutex<HashMap<u32, purlis_core::dispatchlimits::Reached>>,
@@ -1068,6 +1071,27 @@ impl Stopping {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(acts);
+    }
+}
+
+impl Stopping {
+    /// A chat was closed under the deciding lock, and `after` is what it leaves to do once the
+    /// lock is let go (#8558).
+    pub(crate) fn after_close(&self, after: crate::planes::AfterClose) {
+        self.after_close
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(after);
+    }
+
+    /// What the chats closed since the last look left to do, in the order they closed.
+    pub(crate) fn closed_since(&self) -> Vec<crate::planes::AfterClose> {
+        std::mem::take(
+            &mut *self
+                .after_close
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 }
 
