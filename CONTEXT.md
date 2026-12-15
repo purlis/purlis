@@ -708,6 +708,15 @@ quota or config.
 _Avoid_: node pool (that is the cluster's), fleet, cluster (for the pool), warm pool (that is one
 setting of it), runner provider (that is the code)
 
+**Code send**:
+How a clone's code reaches a **Pool**'s runner as a chat starts there: what the runner does not
+already hold, over the link, as a git bundle of the branch and its uncommitted work. History a
+forge serves may instead be fetched from that forge by the runner's host, never by a chat, where a
+pool's `codeSource` code setting says `auto` and the workspace does not ask for the link alone
+(`settings.code.from_forge: false`); `link`, the default, sends everything over the link. A
+workspace's ask only narrows: it never sends what a pool would not.
+_Avoid_: upload, sync, push (that is git's, to a forge), mirror
+
 **Agent identity**:
 What a chat acts as on a forge: a GitHub App's short-lived token, or a GitLab project or group
 token. It is never a person's forge account, whose sign-in reaches no chat (ADR 0077). One view tab,

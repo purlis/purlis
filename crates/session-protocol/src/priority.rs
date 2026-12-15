@@ -39,7 +39,9 @@
 //! past a bound **everything waits, the control lane too**: Yamux cannot hand over the lane's
 //! frame while another is stuck. In use the bounds are not reached: a data frame is sent only
 //! with the other end's credit for its stream, and each view's bytes are held to its
-//! watermark, so what waits here is what the views have already been allowed in flight.
+//! watermark, so what waits here is what the views have already been allowed in flight. A code
+//! stream whose window has grown may queue up to that window, 8.25 MiB of the 16 MiB bound
+//! ([`crate::link::ROOM_FOR_WINDOWS_TO_GROW`], #9627).
 
 use std::collections::{HashMap, VecDeque};
 use std::io;

@@ -226,6 +226,7 @@ pub const PURLIS_KEEPS: &[&str] = &[
     "browser-logins",
     crate::datahome::BROWSERS,
     "cache-homes",
+    super::store::DIR,
     "codex-homes",
     "docker-settings",
     "engine-links",

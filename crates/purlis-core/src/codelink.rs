@@ -37,6 +37,7 @@ use crate::worktree::git;
 
 pub mod held;
 mod moving;
+pub mod store;
 
 mod folder;
 pub use folder::{branch_folder_of, stand};

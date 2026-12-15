@@ -510,13 +510,41 @@ fn drive<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
 /// machine (Q1), each with one view per client, and the rest is room.
 pub const MOST_STREAMS: usize = 256;
 
+/// **What the streams of one link may grow their receive windows by, together, past Yamux's
+/// 256 KiB each** (#9627): 8 MiB.
+///
+/// A stream sends at most one window a round trip. Yamux doubles a stream's window whenever its
+/// sender spends half of it in under two round trips, towards the link's bandwidth-delay
+/// product, but only within the room the connection's limit leaves past every stream's 256 KiB.
+/// While that room was nil, every stream stayed at 256 KiB: a code send over `docker exec` ran
+/// at about 4.5 MiB/s, and over SSH at 2.2 MiB/s (B2's rows, 2026-12-12). This room lets one
+/// stream reach 8.25 MiB, about 165 MiB/s over a 50 ms round trip and 25 MiB/s over 320 ms.
+/// A view rarely grows, as its watermark holds its bytes in flight to a quarter of 256 KiB; one
+/// that does holds its share of the room until it closes.
+///
+/// **Why no more.** Yamux never shrinks a window, and grants more only once half of it is read,
+/// so a send whose window has grown waits on half of it between grants. At 8.25 MiB, a send that
+/// moves slower than about 140 KiB/s waits past [`crate::code::STALLS_AFTER`] and is cut as
+/// stalled; a larger room raises that floor with it. A window can grow on a slow link too: Yamux
+/// times the round trip by one ping every 10 s, and on a deeply buffered link that ping waits
+/// behind the bytes ahead of it, so the round trip reads long and the window doubles as if the
+/// link were fast.
+///
+/// Only the receiving end grants a window, in Yamux's own window updates, so nothing on the wire
+/// changes: a peer of any version sends into what this end grants, and this end sends into
+/// whatever a peer grants it.
+pub const ROOM_FOR_WINDOWS_TO_GROW: usize = 8 * 1024 * 1024;
+
 /// The multiplexer's limits, set rather than left to its defaults (512 streams and a 1 GiB
 /// receive window across them). Each stream gets Yamux's own initial window of 256 KiB, and the
-/// whole link's receive windows together are capped at that times [`MOST_STREAMS`], 64 MiB:
-/// the most a peer can make this end buffer, however it opens and writes.
+/// whole link's receive windows together are capped at that times [`MOST_STREAMS`], 64 MiB,
+/// plus [`ROOM_FOR_WINDOWS_TO_GROW`], 72 MiB: the most a peer can make this end buffer, however it opens
+/// and writes.
 fn config() -> yamux::Config {
     let mut config = yamux::Config::default();
     config.set_max_num_streams(MOST_STREAMS);
-    config.set_max_connection_receive_window(Some(MOST_STREAMS * yamux::DEFAULT_CREDIT as usize));
+    config.set_max_connection_receive_window(Some(
+        MOST_STREAMS * yamux::DEFAULT_CREDIT as usize + ROOM_FOR_WINDOWS_TO_GROW,
+    ));
     config
 }
