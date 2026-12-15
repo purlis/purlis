@@ -92,6 +92,30 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds: the first git with --attr-source",
     ),
     (
+        "crates/host/src/code.rs",
+        "PROGRESS_EVERY",
+        Internal,
+        "how purlis waits or looks: how often a forge fetch's progress is pushed to the window, and at once where its phase changes",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "KEPT_UNUSED",
+        Internal,
+        "purlis's own tuning: how long a quarantine repository no fetch has used is kept before the host's start removes it (D6 End and repair)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "WATCHED_EVERY",
+        Internal,
+        "how purlis waits or looks: how often a running forge fetch is checked for its bytes, its time and a drop",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "MOST_PARTS",
+        Security,
+        "bounds what a window's address can make a runner's host name and make: the most parts of a repository's path",
+    ),
+    (
         "crates/purlis-core/src/codelink/held.rs",
         "MOST_REPOS",
         Security,

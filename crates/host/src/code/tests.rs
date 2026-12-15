@@ -1925,7 +1925,7 @@ async fn a_fetch_takes_its_turn_in_the_repositorys_order_with_every_take() {
 /// quarantine's repository is one, whichever clone it is for, so a second fetch of it is told
 /// `busy` while the first runs.
 #[tokio::test]
-async fn two_repositories_fetching_one_forge_repository_take_turns() {
+async fn a_quarantine_repository_is_under_the_order() {
     let runner = a_runner();
     let first = a_window(&runner).await;
     let second = a_window(&runner).await;
