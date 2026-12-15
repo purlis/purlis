@@ -5082,6 +5082,10 @@ pub struct HostedSessions {
     kept_on_the_runner: bool,
     /// What the runner held of each repository after the window last sent it (#2046).
     sent: Arc<crate::runnercode::Sent>,
+    /// **Held for the length of a code send, and never `held`** (#9612): one send of the project's
+    /// code at a time, where a start that comes meanwhile waits for it and sees it sent. Anything
+    /// else that asks for the link is answered meanwhile.
+    sending: Mutex<()>,
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
     skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
@@ -5138,6 +5142,7 @@ impl HostedSessions {
             left_unread: std::sync::atomic::AtomicBool::new(false),
             kept_on_the_runner: false,
             sent: Arc::default(),
+            sending: Mutex::default(),
             skill_runs: Arc::default(),
         }
     }
@@ -5319,11 +5324,19 @@ impl HostedSessions {
         if !self.kept_on_the_runner {
             return Ok(());
         }
-        let mut held = lock(&self.held);
-        if held
-            .as_ref()
-            .is_some_and(|on| on.on == link.id && on.code_sent)
-        {
+        let sent_on_it = || {
+            lock(&self.held)
+                .as_ref()
+                .is_some_and(|on| on.on == link.id && on.code_sent)
+        };
+        if sent_on_it() {
+            return Ok(());
+        }
+        // **Never `held` across the send** (#9612): it is the lock every request for the link
+        // waits on, and a large send keeps it for minutes. Sends take turns on `sending`, and a
+        // start that waited there finds the code sent.
+        let _turn = lock(&self.sending);
+        if sent_on_it() {
             return Ok(());
         }
         // **Nor ever to a chat's fresh runner that holds it already** (#4569): what it holds may be
@@ -5331,7 +5344,7 @@ impl HostedSessions {
         if !(self.connection.names_a_fresh_runner() && holds_its_own_code(link, project)?) {
             crate::runnercode::send(link, project, &self.root, "", &self.sent)?;
         }
-        if let Some(on) = held.as_mut().filter(|on| on.on == link.id) {
+        if let Some(on) = lock(&self.held).as_mut().filter(|on| on.on == link.id) {
             on.code_sent = true;
         }
         Ok(())

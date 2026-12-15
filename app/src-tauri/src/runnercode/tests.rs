@@ -2434,3 +2434,42 @@ fn a_tasks_commits_come_home_only_from_a_pool_on_this_machine() {
     super::notes_the_run(here(), config.path(), repo.path(), "remote", "task").unwrap();
     assert_eq!(marks().trim(), "");
 }
+
+/// **A chat's request is answered while a code send to a runner goes on** (#9612): the window's
+/// hold of the project is not kept across the send, so what asks for the link meanwhile
+/// (a dispatch, a list, a close) is answered as it is when nothing is sent, not when the send ends.
+#[test]
+fn a_request_for_the_link_is_answered_while_a_code_send_goes_on() {
+    let world = Arc::new(World::new());
+    world.sessions.hold().expect("held on the runner");
+    world.taken.hold();
+    let sending = {
+        let world = Arc::clone(&world);
+        std::thread::spawn(move || world.sessions.hold_with_the_code())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while world.taken.begun.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the runner never began the take"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let (answered, asked) = std::sync::mpsc::channel();
+    {
+        let world = Arc::clone(&world);
+        std::thread::spawn(move || {
+            let _ = answered.send(world.sessions.link_in_a_test().map(|_| ()));
+        });
+    }
+    let meanwhile = asked.recv_timeout(std::time::Duration::from_secs(5));
+    world.taken.let_go();
+    sending.join().unwrap().expect("the send ended");
+
+    assert_eq!(
+        meanwhile,
+        Ok(Ok(())),
+        "a request for the link waited for the send to end"
+    );
+}
