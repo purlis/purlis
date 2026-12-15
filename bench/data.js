@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797293010364,
+  "lastUpdate": 1797297110264,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77784,6 +77784,48 @@ window.BENCHMARK_DATA = {
             "value": 101.530125,
             "unit": "ms",
             "extra": "median of 5 runs: 100.321, 100.867, 101.530, 102.077, 102.242 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dbabc3e6b1d23299f45212666ee834e7b38503c4",
+          "message": "G1: the forge source's pool values and the workspace's settings.code are read safely, before any control (#9361) (#9645)\n\n* G1 red: tests for the forge keys' readers and the workspace's settings.code (#9361)\n\ncodeSource, forgeFloor and forgeMargin read with no control, an unreadable\nbound making codeSource act as link, and settings.code read with from_forge.\nStubs only: every new test fails here.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V8AHF6SKTBWNM4Q3M9XDVC\nPurlis-Persona: steward\n\n* G1: the forge source's pool values and the workspace's settings.code are read safely, before any control (#9361)\n\npool-code.json's codeSource (default and safe value link), forgeFloor and\nforgeMargin (values with provisional measured records from B2's link rates)\nare read with no control; an unreadable bound makes codeSource act as link.\nThe workspace's settings.code is read with from_forge; a key it does not know\nis a standing line for that key alone and refuses nothing. plane-format gains\nthe settings.code rows and CONTEXT.md gains Code send.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V8AHF6SKTBWNM4Q3M9XDVC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T00:20:10Z",
+          "tree_id": "fb2877a56ede6f7a98a634a6a603b511919ba650",
+          "url": "https://github.com/purlis/purlis/commit/dbabc3e6b1d23299f45212666ee834e7b38503c4"
+        },
+        "date": 1797297092529,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.395767,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.381, 0.389, 0.396, 0.396, 0.407 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.457296499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.419, 16.420, 16.457, 16.512, 16.757 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.672233,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.308, 100.829, 101.672, 101.874, 102.174 ms"
           }
         ]
       }
