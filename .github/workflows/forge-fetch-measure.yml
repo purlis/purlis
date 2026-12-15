@@ -1,0 +1,74 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+name: forge fetch measure
+
+# **One forge fetch, measured, by hand** (#9341, B3 of code to runners; R-011, R-013).
+#
+# `git fetch <url> <oid>` of a named public repository's default-branch tip, inside the runner
+# image (the digest in `runner-image/base.json`) on a GitHub-hosted Linux runner, with the pool's
+# default memory (4 GiB) on the container. `tools/forge-fetch-measure.sh` times each phase, finds
+# the longest stretch with nothing said, and reads the peak memory and disk of each, then fetches
+# the same oid again (connecting and negotiating alone) and a missing one (what the forge says).
+# The job's summary is the record; the numbers go to `forgeFloor` and `forgeMargin`'s records
+# (`crates/purlis-core/src/poolcode.rs`) with this run's link.
+#
+# **Evidence only, never a gate.** It runs by `workflow_dispatch` alone, never on a pull request
+# or a schedule, and nothing waits for it. It holds `contents: read` and no secret: the
+# repository is public, and the container is handed nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: A public repository of about purlis's size (3 GiB), as owner/name
+        default: NixOS/nixpkgs
+        required: true
+
+permissions: {}
+
+jobs:
+  measure:
+    name: measure a forge fetch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            runner-image/base.json
+            tools/forge-fetch-measure.sh
+          sparse-checkout-cone-mode: false
+
+      - name: What the forge says the repository weighs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          set -euo pipefail
+          kib=$(gh api "repos/$REPOSITORY" --jq .size)
+          {
+            echo "### The repository"
+            echo
+            echo "\`$REPOSITORY\`: $((kib / 1024)) MiB by the forge's own size (purlis: about 2,900 MiB)"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch one oid in a runner container
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          set -euo pipefail
+          image=$(jq -r '.fixtures["runner-base"].image.ref' runner-image/base.json)
+          out=$RUNNER_TEMP/forge-measure
+          mkdir -p "$out"
+          chmod 777 "$out"
+          docker pull --quiet "$image"
+          docker run --rm --memory 4g \
+            --volume "$PWD/tools/forge-fetch-measure.sh:/measure.sh:ro" \
+            --volume "$out:/out" \
+            --entrypoint bash "$image" /measure.sh "https://github.com/$REPOSITORY" /out
+          cat "$out/result.md" >> "$GITHUB_STEP_SUMMARY"
