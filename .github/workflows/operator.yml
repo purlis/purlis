@@ -78,6 +78,7 @@ on:
       - crates/terminal/**
       - crates/same-user/**
       - crates/stand-in/**
+      - crates/fake-forge/**
   push:
     branches: [main]
     paths:
@@ -137,6 +138,7 @@ on:
       - crates/terminal/**
       - crates/same-user/**
       - crates/stand-in/**
+      - crates/fake-forge/**
   # Nightly, so a new advisory against the operator's own lock, or a change elsewhere that
   # breaks the runner image the kind run builds, is reported though nothing here changed.
   schedule:
@@ -245,7 +247,7 @@ jobs:
       # Helm, which installs the operator's chart on the kind cluster.
       - uses: ./.github/actions/helm
       # Node, for `tools/operator-install.mjs`, which pins the install kind.sh installs (#2281).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false

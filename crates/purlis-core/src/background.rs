@@ -61,6 +61,38 @@ impl Platform {
     }
 }
 
+/// **The class below the window** (#8558): `program` with `args`, started where the app that
+/// answers the chats wins the CPU from it, and where it still runs at full speed on a machine
+/// with nothing else to do. A chat's build runs in it ([`crate::buildslots::shim`]).
+///
+/// - **macOS**: `/usr/sbin/taskpolicy -c utility <program>`, the utility QoS clamp, which every
+///   process the program starts inherits. `taskpolicy` execs the program in its own place, so
+///   the program keeps the pid it was started with. Not the background class (`-b`): a chat's
+///   sandbox refuses the `setpriority` it calls, and background work is held to the efficiency
+///   cores, which would make every build slower on an idle machine as well.
+/// - **Elsewhere**: `None`, and the program runs plain.
+///
+/// **Why a clamp and not slots alone:** a build is many short-lived compiler processes, and a
+/// process that has just started competes at the window's own priority until it has used up
+/// some CPU. Under a load of fresh 0.4 s processes on 12 cores, a 27 ms piece of the app's work
+/// took 190 ms at the median, and 24 ms with the load clamped to utility (#8558).
+pub fn below_the_window(platform: Platform, program: &OsStr, args: &[OsString]) -> Option<Command> {
+    match platform {
+        Platform::MacOs => {
+            let mut command = Command::new(TASKPOLICY);
+            command.args(["-c", "utility"]).arg(program).args(args);
+            Some(command)
+        }
+        Platform::Linux | Platform::Windows => None,
+    }
+}
+
+/// Whether `code`, the exit code of a command [`below_the_window`] wrapped, is the wrapper's own
+/// refusal to lower it ([`COULD_NOT_LOWER`]), so the program never ran and may be run plain.
+pub fn could_not_lower(code: Option<i32>) -> bool {
+    code == Some(COULD_NOT_LOWER)
+}
+
 /// **How a run went**: the command's exit code (`None` when a signal ended it), and whether it
 /// ran in the background class or, the wrapper having failed, plain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

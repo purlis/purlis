@@ -119,6 +119,15 @@ export const FAKE_FORGE_VARIABLE = "PURLIS_E2E_FAKE_FORGE";
 export const THE_RUNS_FAKE_FORGE = join(THE_RUNS_TREE, "fake-forge.json");
 
 /**
+ * The variable that names the file naming the run's served forge, `{"root": "<url>"}`, as the
+ * `e2e` build reads it (`SERVED_FORGE` in `src-tauri/src/e2eforge.rs`; `servedForge.ts`, #9501).
+ */
+export const SERVED_FORGE_VARIABLE = "PURLIS_E2E_SERVED_FORGE";
+
+/** The file every app this run launches finds its served forge in, while a spec serves one. */
+export const THE_RUNS_SERVED_FORGE = join(THE_RUNS_TREE, "served-forge.json");
+
+/**
  * The variable that names the file holding a clone's shorter stall limit, in seconds, as the
  * core's test builds read it (`stall_of_a_scenario` in `purlis-core/src/cloning.rs`).
  */
@@ -170,6 +179,9 @@ export function theRunsEnvironment(
     // The fake forge a spec clones from over the network, and the stall limit it waits out, read
     // by the `e2e` build alone (`fakeGitLab.ts`).
     [FAKE_FORGE_VARIABLE]: THE_RUNS_FAKE_FORGE,
+    // The fake forge a spec serves over loopback, with state, read by the `e2e` build alone
+    // (`servedForge.ts`, #9501): while it is named, the window's forge calls go to it.
+    [SERVED_FORGE_VARIABLE]: THE_RUNS_SERVED_FORGE,
     [CLONE_STALL_VARIABLE]: THE_RUNS_CLONE_STALL,
     ...extra,
   };

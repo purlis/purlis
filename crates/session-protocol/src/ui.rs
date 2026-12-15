@@ -314,8 +314,18 @@ pub const WINDOW_ONLY: &[&str] = &[
     "gitlab_access_list",
     "gitlab_access_remove",
     // The lock row per repo (G12a, #7208): how each repo a chat works in is protected, and who
-    // may bypass it. Read for the person's Settings alone.
+    // may bypass it. Read for the person's Settings alone. The accept press and its withdrawal
+    // (G12b) are the person's own choice of a way past the lock: no link and no chat presses
+    // either, and they are the one writer of the person's acceptances (#9449).
     "lock_shown",
+    "lock_gap_accept",
+    "lock_gap_withdraw",
+    // Withdraw all (#9507): every acceptance kept for a repo, the person's own choice too.
+    "lock_acceptances_withdraw_all",
+    // The day a repo's lock warning was seen (G12b, #9506): the window says so once it drew the
+    // Notice in a pane in sight, or the person dismissed it. A chat that could say so could keep
+    // the person from being warned.
+    "lock_warning_shown",
     // The browser sign-in to gitlab.com (#730, ADR 0077 §3): it opens the person's browser and
     // a loopback listener on this machine, and ends with a token in the keychain. No link
     // starts one or stops one.
@@ -434,6 +444,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "view_held_merge",
     "merge_held_request",
     "dont_merge_held_request",
+    // Stop waiting on a request last seen in a merge queue (#9491): a chat that pressed it could
+    // then move the base the person's press queued it into.
+    "stop_waiting_for_queued_merge",
     // Press and Don't on a tag, release, CI-file push or fork a chat asked for (ADR 0128 D8): the
     // app performs it with the person's own sign-in on the press of the window alone, twice. No
     // chat answers its own ask.
@@ -1190,9 +1203,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_limits",
     "pool_limit_check",
     "pool_limit_set",
-    // The file of every pool's code settings written anew where it cannot be read (#9343): a
-    // chat sets no code setting, so only the person's own window resets it.
+    // The file of every pool's code settings written anew where it cannot be read (#9343), and
+    // one pool's code setting set or reset (#9346): a chat sets no code setting, so only the
+    // person's own window changes them.
     "pool_code_reset",
+    "pool_code_set",
     // Signing a profile in on a pool's runner with no terminal (#4042): it runs the runner's
     // own sign-in and passes the person's code to it, so only their own window drives it.
     "pool_sign_in_start",
@@ -1765,6 +1780,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "projects_handed",
     "quit",
     "quit_cancelled",
+    // The requests last seen in a merge queue that the forge does not say of (#9491): what the
+    // window's Notice starts from.
+    "queued_merges_unread",
     "reachable_repos",
     "recent_planes",
     "relaunch_ask",
@@ -2152,6 +2170,7 @@ impl Waiting {
                         crate::session::Refusal {
                             code: crate::session::NOT_ALLOWED.into(),
                             why,
+                            data: None,
                         },
                     )));
                 }

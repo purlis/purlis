@@ -83,6 +83,9 @@ pub mod pairings;
 pub mod probe;
 pub mod prod;
 
+// The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
+#[cfg(test)]
+pub(crate) mod stand_in;
 #[cfg(test)]
 mod tests;
 
@@ -394,6 +397,12 @@ pub trait Notices: Send + Sync {
     /// A credential for `host` was given to chat `session` of `project`: a Notice told for that
     /// host no longer stands.
     fn sign_in_ok(&self, project: &Path, session: u32, host: &str);
+
+    /// **The route was given to chat `session` of `project`** for `repos`, each `(host, path)`
+    /// (G12b, #7208): the app reads each repo's lock and warns of one with a gap the person has
+    /// not accepted ([`crate::lockwarning`]). Told once the chat is open, never before; the chat
+    /// goes on whatever the lock reads. Nothing by default.
+    fn route_given(&self, _project: &Path, _session: u32, _repos: &[(String, String)]) {}
 }
 
 pub struct NoNotices;
@@ -422,9 +431,10 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
     fn forget(&self, _session: u32) {}
-    /// **Whether a merge ask of project `project` waits on request `number` of `repo` on the
-    /// forge at `host` and `port`** (#9444): asked before the route carries a chat's retarget of
-    /// it. No where the project holds no merges.
+    /// **What waits, in project `project`, of the merge of request `number` of `repo` on the
+    /// forge at `host` and `port`** (#9444): a merge ask, or the request in a merge queue
+    /// (#9491). Asked before the route carries a chat's retarget of it. Nothing where the
+    /// project holds no merges.
     fn merge_waits(
         &self,
         _project: &Path,
@@ -432,8 +442,8 @@ pub trait HeldSinks: Send + Sync {
         _port: u16,
         _repo: &str,
         _number: u64,
-    ) -> bool {
-        false
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
+        None
     }
     /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
     /// whether the person's Accept reached it, from the records its hook's answer is made from,
@@ -1403,11 +1413,14 @@ impl ForgeRoutes {
             self.forget_told(&ended);
         }
         if let Some(mut live) = gone {
+            // The listener goes first, so no new request reaches the proxy once the chat is
+            // retired; one already in flight is refused after it, and adds nothing to the
+            // forge-write log's count (#9411).
+            drop(live.bound.take());
             live.proxy.retire(&ChatId::new(run));
             if let Some(gate) = &self.seams.gate {
                 gate.leave(run);
             }
-            drop(live.bound.take());
             let _ = std::fs::remove_dir_all(&live.dir);
         }
     }
@@ -2004,6 +2017,20 @@ impl RouteGuard<'_> {
         // Its program ended before this commit: the route goes now, not at the app's exit.
         if ended {
             self.routes.stop(&self.run);
+            return;
+        }
+        // **The route is given to the chat's run** (G12b): its repos' locks are looked at, and an
+        // open one warned of, off this start.
+        let project = self
+            .routes
+            .live()
+            .get(&self.run)
+            .map(|live| live.project.clone());
+        if let (Some(project), Some(params)) = (project, self.params.as_ref()) {
+            self.routes
+                .seams
+                .notices
+                .route_given(&project, session, &params.repos);
         }
     }
 }
@@ -2159,6 +2186,17 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::MilestoneNotCarried => "the milestone is not one of the same repo's",
         Refusal::RetargetWhileAsked => {
             "a merge ask waits on the request, so its base is not changed from a chat"
+        }
+        Refusal::RetargetWhileQueued => {
+            "the request is in a merge queue, so its base is not changed from a chat"
+        }
+        Refusal::RetargetWhileQueueUnread => {
+            "the request was last seen in a merge queue and the forge does not say whether it is \
+             still there, so its base is not changed from a chat"
+        }
+        Refusal::RetargetWhileQueueBeingRead => {
+            "purlis is still checking whether the request is queued, so its base is not changed \
+             from a chat"
         }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
@@ -2564,6 +2602,25 @@ pub fn free_ended_names_later(project: &Path, held: HeldChats) {
             .remove(&project);
         tracing::warn!("purlis: ended chats' branch names were not freed ({why})");
     }
+}
+
+/// **The app's routes, made by a test with the seams it gives** (#8288): what [`install`] makes
+/// at the app's setup, in `root`, for a test that drives the window's own path to them, as Try it
+/// on a Docker pool does. Once a process: each test runs in a process of its own (nextest), and
+/// a second install panics rather than serve one test's chats through another's seams.
+#[cfg(test)]
+pub(crate) fn install_for_a_test(
+    root: PathBuf,
+    helper_exe: PathBuf,
+    seams: Seams,
+) -> &'static ForgeRoutes {
+    if ROUTES
+        .set(ForgeRoutes::new(root, helper_exe, seams))
+        .is_err()
+    {
+        panic!("this process has its forge routes already");
+    }
+    ROUTES.get().expect("installed")
 }
 
 /// The app's routes, once [`install`] has run.

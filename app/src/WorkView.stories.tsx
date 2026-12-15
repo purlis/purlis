@@ -271,8 +271,8 @@ export const Board: Story = {
     const board = canvas.getByRole("radio", { name: "Board" });
     await untilFocused(() => board, "Board");
     await waitFor(() => expect(board).toBeChecked());
-    const open = canvas.getByRole("region", { name: "Open" });
-    const closed = canvas.getByRole("region", { name: "Closed" });
+    const open = canvas.getByRole("group", { name: "Open" });
+    const closed = canvas.getByRole("group", { name: "Closed" });
     await expect(within(open).getByText("Ship the board")).toBeVisible();
     await expect(within(closed).getByText("Drop the old list")).toBeVisible();
     await expect(within(open).queryByText("Drop the old list")).toBeNull();
@@ -282,25 +282,31 @@ export const Board: Story = {
 };
 
 /**
- * **Grouped by milestone** (W7): a group per milestone, the soonest due first, each with its due
- * day and its progress (closed of all its items), then the items in no milestone. Tab reaches the
- * first milestone's first row.
+ * **Grouped by milestone** (W7): a group per milestone, those with open items first and the soonest
+ * due first, each with its due day, its count said in words and its progress (closed of all its
+ * items) as a meter, then the items in no milestone. `1.0` is shared by title across two repos and
+ * names both (#9510). The groups are named groups, never landmarks. Tab reaches the first
+ * milestone's first row.
  */
 export const Milestones: Story = {
   args: { said: { read: MILESTONE_WORK }, firstGroup: "milestone" },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
-    const due = canvas.getByRole("region", { name: "1.0, due 2026-12-31" });
-    await expect(within(due).getByRole("progressbar", { name: "Progress of 1.0" })).toHaveAttribute(
+    const due = canvas.getByRole("group", { name: "1.0, due 2026-12-31" });
+    await expect(within(due).getByRole("meter", { name: "Progress of 1.0" })).toHaveAttribute(
       "aria-valuetext",
       "2 of 3 closed",
     );
-    await expect(canvas.getByRole("region", { name: "1.1" })).toBeVisible();
-    await expect(canvas.getByRole("region", { name: "No milestone" })).toBeVisible();
-    const regions = within(canvas.getByTestId("work-by-milestone"))
-      .getAllByRole("region")
-      .map((region) => region.getAttribute("aria-label"));
-    await expect(regions).toEqual(["1.0, due 2026-12-31", "1.1", "No milestone"]);
+    await expect(within(due).getByText("In acme/api and team/app")).toBeVisible();
+    await expect(canvas.getByRole("group", { name: "1.1" })).toBeVisible();
+    await expect(canvas.getByRole("group", { name: "No milestone" })).toBeVisible();
+    const groups = within(canvas.getByTestId("work-by-milestone"));
+    await expect(groups.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "1.0, due 2026-12-31",
+      "1.1",
+      "No milestone",
+    ]);
+    await expect(groups.queryAllByRole("region")).toEqual([]);
 
     const first = () => within(due).getAllByRole("row")[1];
     await tabInto(() => first());
@@ -320,10 +326,11 @@ export const MilestonePastTheCap: Story = {
   args: { said: { read: PAST_CAP_MILESTONE_WORK }, firstGroup: "milestone" },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const past = canvas.getByRole("region", { name: "0.9" });
-    await expect(
-      within(past).getByRole("progressbar", { name: "Progress of 0.9" }),
-    ).toHaveAttribute("aria-valuetext", "12 of 12 closed");
+    const past = canvas.getByRole("group", { name: "0.9" });
+    await expect(within(past).getByRole("meter", { name: "Progress of 0.9" })).toHaveAttribute(
+      "aria-valuetext",
+      "12 of 12 closed",
+    );
     await expect(
       within(past).getByText("None of its items is among the latest 200 shown"),
     ).toBeVisible();

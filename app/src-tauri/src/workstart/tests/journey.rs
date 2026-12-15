@@ -29,9 +29,9 @@
 //! | The sweeper's reading of the folder: the RequestCache asked by `by_head` over the fake, and the CI record made from `open_on_branch` and `ci_at`, the two reads `glrefresh::state_for_repo_as` makes | the cistate file's round trip, and the merge watch's `forget` on a list change (done by hand after the merge) | `crate::reposmodel` tests of `needs_read`; `purlis_core::glrefresh` tests |
 //! | git pushes into the fake's bare repo by path, which then takes the push as one over HTTP (`FakeForge::pushed_by_path`) | git's smart HTTP into the fake | `forgewiring::journey_j4` |
 //!
-//! The scenario run (WebdriverIO) answers forge calls only from recordings, so the fake cannot
-//! stand behind the real window there yet: that needs a fake-forge server and the scenario jobs'
-//! wiring, tracked apart.
+//! The same steps through the built window, with the fake served over loopback behind it
+//! (`fake-harness --serve-forge`), are the scenario spec `e2e/specs/work-journey.state.e2e.ts`
+//! (#9501).
 
 use std::collections::BTreeSet;
 use std::io::Read as _;
@@ -135,6 +135,14 @@ impl Reads for FillOverTheFake {
         since: Since<'_>,
     ) -> Result<ItemPage, ForgeError> {
         github(&self.0).list(caller, &key.path, since)
+    }
+
+    fn milestones(
+        &self,
+        key: &WatchKey,
+        caller: &Caller,
+    ) -> Result<purlis_core::forge::backend::Milestones, ForgeError> {
+        github(&self.0).milestone_progress(caller, &key.path, true)
     }
 }
 

@@ -75,7 +75,7 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
         return have.clone();
     }
     match link.heads_held(project, rel) {
-        Ok(Some(heads)) => heads.into_iter().map(|one| one.oid).collect(),
+        Ok(Some(held)) => held.heads.into_iter().map(|one| one.oid).collect(),
         Ok(None) => Vec::new(),
         Err(why) => {
             tracing::info!(

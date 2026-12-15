@@ -399,6 +399,179 @@ fn a_task_waiting_on_its_background_command_with_no_output_for_twenty_minutes_is
 }
 
 #[test]
+fn a_task_that_declared_a_wait_is_not_noted_before_its_time_and_after_it_says_what_on_9559() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    let said = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "Waiting on ci run 12345, for up to 45 minutes.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "ci run 12345".to_owned(),
+                for_secs: 45 * 60,
+            }),
+        },
+    );
+    assert!(matches!(said, Answer::Task(_)), "{said:?}");
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    let quiet_words = |held: &Held| {
+        held.tasks()
+            .ledger()
+            .talk
+            .from_person(steward)
+            .iter()
+            .filter(|one| matches!(one, purlis_core::dispatchtalk::PersonSaid::Quiet { .. }))
+            .map(purlis_core::dispatchtalk::person_said)
+            .collect::<Vec<_>>()
+    };
+
+    // Twenty minutes with no output, which a task that declared nothing is noted for: nothing.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(30 * 60));
+    assert_eq!(held.tasks().quiet().note_of(task), None);
+    assert_eq!(quiet_words(&held), Vec::<String>::new());
+
+    // Past its time: noted, in its own words.
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(46 * 60));
+    let told = quiet_words(&held);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(&format!(
+            "task 'check prod' (chat {task}) said it was waiting on something, and the time it \
+             gave has passed"
+        )),
+        "{}",
+        told[0]
+    );
+    // Its own words, quoted as data, never in purlis's sentence.
+    assert!(told[0].contains("\n> ci run 12345\n"), "{}", told[0]);
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
+    assert!(
+        shown.starts_with("This task said it was waiting on something")
+            && shown.ends_with("in its own words: \u{201c}ci run 12345\u{201d}"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_note_that_declares_no_wait_ends_the_one_declared_before_9559() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, id, held, _steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    let declared = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "Waiting on ci run 12345, for up to 2 hours.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "ci run 12345".to_owned(),
+                for_secs: 2 * 60 * 60,
+            }),
+        },
+    );
+    assert!(matches!(declared, Answer::Task(_)), "{declared:?}");
+    let resumed = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "CI is green; building the docs.".to_owned(),
+            ack: None,
+            waiting: None,
+        },
+    );
+    assert!(matches!(resumed, Answer::Task(_)), "{resumed:?}");
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    assert!(
+        held.tasks()
+            .quiet()
+            .note_of(task)
+            .is_some_and(|shown| shown.starts_with("This task has printed nothing for 2")),
+        "noted as a task that declared nothing: {:?}",
+        held.tasks().quiet().note_of(task)
+    );
+}
+
+#[test]
+fn a_tool_a_task_begins_after_its_wait_ends_the_wait_9559() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, id, held, _steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    let declared = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "Waiting on ci run 12345, for up to 2 hours.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "ci run 12345".to_owned(),
+                for_secs: 2 * 60 * 60,
+            }),
+        },
+    );
+    assert!(matches!(declared, Answer::Task(_)), "{declared:?}");
+    // The declaring tool comes back: the wait holds.
+    crate::silence::doing(&held, task, &purlis_core::doing::Said::Ended { kind: None });
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(20 * 60));
+    assert_eq!(held.tasks().quiet().note_of(task), None);
+    // It reads a file, and goes quiet in its running turn: the wait is over.
+    crate::silence::doing(
+        &held,
+        task,
+        &purlis_core::doing::Said::Began {
+            kind: purlis_core::doing::Kind::Reading,
+            name: None,
+        },
+    );
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(40 * 60));
+    assert!(
+        held.tasks()
+            .quiet()
+            .note_of(task)
+            .is_some_and(|shown| shown.contains("has shown no activity")),
+        "noted as quiet: {:?}",
+        held.tasks().quiet().note_of(task)
+    );
+}
+
+#[test]
+fn a_wait_a_task_declares_beyond_two_hours_is_refused_and_holds_nothing_9559() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, id, held, _steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    let said = asks(
+        &held,
+        &id,
+        task,
+        What::Note {
+            text: "Back tomorrow.".to_owned(),
+            ack: None,
+            waiting: Some(purlis_core::silence::Waiting {
+                on: "the nightly".to_owned(),
+                for_secs: 2 * 60 * 60 + 1,
+            }),
+        },
+    );
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    assert!(
+        held.tasks()
+            .quiet()
+            .note_of(task)
+            .is_some_and(|shown| shown.starts_with("This task has printed nothing for 2")),
+        "noted as a task that declared nothing"
+    );
+}
+
+#[test]
 fn a_task_waiting_on_a_monitor_or_a_helper_is_not_noted_8623() {
     use std::time::{Duration, Instant};
     for in_flight in [
@@ -472,6 +645,50 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
     );
 }
 
+/// **A close is answered without reading every record in the store** (#8558): its task's row
+/// is cleared by the task's own record. A project that has run thousands of tasks keeps
+/// thousands of records, and under a machine's build load a close that read them all twice
+/// held its asker past every try it made.
+#[test]
+fn a_close_clears_its_tasks_row_without_reading_every_record_8558() {
+    use purlis_core::dispatched::{Answered, Asked, What};
+    use purlis_core::dispatchrecord::whole_reads_on_this_thread;
+    let (_plane, _host, _planes, id, held, steward, task) = a_finished_open_task();
+    let (asked, asking) = (kept(&held), id.clone());
+    let (said, whole_reads) = bounded("the close", move || {
+        let before = whole_reads_on_this_thread();
+        let said = answer(
+            &asked,
+            &asking,
+            &Tickets::default(),
+            1,
+            Ask::Task(Box::new(Asked {
+                chat: steward,
+                what: What::Close { of: task },
+            })),
+            &nothing_opens,
+        );
+        (said, whole_reads_on_this_thread() - before)
+    });
+    let Answer::Task(answered) = said else {
+        panic!("closed, not {said:?}");
+    };
+    assert!(
+        matches!(*answered, Answered::Closed { of, .. } if of == task),
+        "{answered:?}"
+    );
+    assert_eq!(
+        whole_reads, 0,
+        "the close's answer read every record in the store {whole_reads} times"
+    );
+    assert!(
+        crate::finished::listed(&held)
+            .iter()
+            .all(|row| row.chat != Some(task)),
+        "its row is cleared"
+    );
+}
+
 /// A steward chat and its task, which has reported (purlis made its report from its last
 /// message) and stays open: a finished task its asking chat may close.
 fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
@@ -524,4 +741,137 @@ fn closing_a_task_is_pre_allowed_for_claude_code_by_its_own_name() {
         purlis_core::harness::claude::DISPATCH_TASK_ALLOW
             .contains(&"Bash(purlis dispatch close *)")
     );
+}
+
+/// The quiet word chat `steward` was last given, by its number, and in words.
+fn last_quiet_word(held: &Held, steward: u32) -> Option<(u32, String)> {
+    held.tasks()
+        .ledger()
+        .talk
+        .from_person(steward)
+        .last()
+        .map(|word| (word.number(), purlis_core::dispatchtalk::person_said(word)))
+}
+
+#[test]
+fn a_task_whose_command_still_runs_is_said_to_run_and_noted_again_once_it_ends_9570() {
+    use std::cell::{Cell, RefCell};
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    // purlis can't tell here (the pretend host names no program), so the real look says nothing
+    // runs.
+    assert_eq!(crate::silence::still_running(&held, task), None);
+
+    // What the operating system answers, and how often the look asked it.
+    let holding: RefCell<Option<&str>> = RefCell::new(Some("cargo test -p x"));
+    let asked = Cell::new(0);
+    let running = |_: &Held, asked_of: u32| {
+        assert_eq!(asked_of, task);
+        asked.set(asked.get() + 1);
+        holding.borrow().map(str::to_owned)
+    };
+    let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+
+    // Inside twenty minutes nothing is asked of the operating system.
+    crate::silence::look_with(&held, at(15), &running);
+    assert_eq!(asked.get(), 0);
+    assert_eq!(last_quiet_word(&held, steward), None);
+
+    // Past them, with its command still holding its file: said to run, on its tab too.
+    crate::silence::look_with(&held, at(21), &running);
+    assert_eq!(asked.get(), 1);
+    let (first, told) = last_quiet_word(&held, steward).expect("noted");
+    assert!(told.contains("that is still running: `cargo`"), "{told}");
+    assert!(!told.contains("may have ended"), "{told}");
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
+    assert!(shown.contains("that is still running"), "{shown}");
+
+    // Each look asks again; while it runs, nothing more is said.
+    crate::silence::look_with(&held, at(40), &running);
+    assert_eq!(asked.get(), 2);
+    assert_eq!(last_quiet_word(&held, steward).map(|(n, _)| n), Some(first));
+
+    // It ended without waking the task: noted as having no output, as before #9570.
+    *holding.borrow_mut() = None;
+    crate::silence::look_with(&held, at(50), &running);
+    assert_eq!(asked.get(), 3);
+    let (second, told) = last_quiet_word(&held, steward).expect("noted");
+    assert_ne!(second, first, "a new word");
+    assert!(told.contains("may have ended without waking it"), "{told}");
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
+    assert!(shown.ends_with("Send it a message to wake it."), "{shown}");
+
+    // Noted for good: nothing is asked or said again this stretch.
+    crate::silence::look_with(&held, at(70), &running);
+    assert_eq!(asked.get(), 3);
+    assert_eq!(
+        last_quiet_word(&held, steward).map(|(n, _)| n),
+        Some(second)
+    );
+}
+
+#[test]
+fn a_task_whose_command_holds_its_file_for_two_hours_is_noted_as_possibly_stuck_9570() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    let running = |_: &Held, _: u32| Some("cargo test -p x".to_owned());
+    let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+
+    crate::silence::look_with(&held, at(21), &running);
+    let (first, _) = last_quiet_word(&held, steward).expect("noted");
+    crate::silence::look_with(&held, at(100), &running);
+    assert_eq!(last_quiet_word(&held, steward).map(|(n, _)| n), Some(first));
+    crate::silence::look_with(&held, at(125), &running);
+    let (again, told) = last_quiet_word(&held, steward).expect("noted");
+    assert_ne!(again, first, "noted again");
+    assert!(
+        told.contains("still running but may be stuck: `cargo`"),
+        "{told}"
+    );
+    assert!(told.contains("dispatch_tell wakes it"), "{told}");
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
+    assert!(shown.contains("The command may be stuck."), "{shown}");
+}
+
+#[test]
+fn a_turn_s_roster_its_hook_never_read_is_listed_again_at_the_next_turn_9570() {
+    use purlis_core::awareness::Tell;
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let listed = |working: &purlis_core::awareness::Working| -> Vec<u32> {
+        working.open_tasks.iter().map(|one| one.chat).collect()
+    };
+    assert_eq!(
+        listed(&working(&held, &id, steward, Tell::Turn)),
+        vec![task]
+    );
+    assert!(listed(&working(&held, &id, steward, Tell::Turn)).is_empty());
+
+    // Its task changes, and the turn's hook hung up before the answer was written.
+    a_turn_begins(&held, task);
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    let asked = held
+        .chats()
+        .working(
+            steward,
+            Tell::Turn,
+            &|chat| {
+                let glance = held.board().glance(chat);
+                (glance.state, glance.own_work)
+            },
+            &|_| None,
+        )
+        .expect("open");
+    let lost = held.chats().roster_since_told(steward, asked, || false);
+    assert_eq!(listed(&lost), vec![task]);
+
+    // The next turn is told the change it never had, and the one after it is not.
+    assert_eq!(
+        listed(&working(&held, &id, steward, Tell::Turn)),
+        vec![task]
+    );
+    assert!(listed(&working(&held, &id, steward, Tell::Turn)).is_empty());
 }

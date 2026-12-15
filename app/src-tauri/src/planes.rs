@@ -55,7 +55,7 @@ impl PlaneId {
     }
 
     /// The id of a root that has already been resolved.
-    fn of(root: &Path) -> Self {
+    pub(crate) fn of(root: &Path) -> Self {
         Self(root.display().to_string())
     }
 
@@ -413,6 +413,8 @@ pub struct Held {
     removal_asks: crate::removalasks::Asked,
     /// The merges its chats' hooks held, each an ask until the person answers (R-114).
     merge_holds: crate::mergeholds::MergeHolds,
+    /// Told the queued requests the forge does not say of, each time they change (#9491).
+    queue_unread: crate::mergeholds::UnreadTeller,
     /// The tags, releases, CI-file pushes and forks its chats asked for, each an ask until the
     /// person answers (one login F2, ADR 0128 D8).
     held_acts: crate::heldacts::HeldActState,
@@ -1303,7 +1305,20 @@ impl Held {
         &self.vault_refused
     }
 
-    /// Keeps an Update a task's question made (#4556, #4557).
+    /// Tells the window the queued requests the forge does not say of (#9491).
+    pub fn tell_queue_unread(
+        &self,
+        unread: Vec<crate::mergeholds::QueuedUnread>,
+        refused: Option<crate::mergeholds::QueuedUnread>,
+    ) {
+        (self.queue_unread)(crate::mergeholds::QueuedMergesUnread {
+            plane: self.id.clone(),
+            unread,
+            refused,
+        });
+    }
+
+    /// Keeps an Update a task's question (#4556, #4557) or a pressed merge (#9463) made.
     pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) {
         (self.question_updates)(self.root(), update);
     }
@@ -3988,6 +4003,10 @@ pub struct Planes {
     reconnecting: crate::reconnecting::Teller,
     /// Told each plane's fresh runners kept since their work is not all here (#4569).
     fresh_kept: crate::freshkept::Teller,
+    /// Told each plane's queued requests the forge does not say of (#9491).
+    queue_unread: crate::mergeholds::UnreadTeller,
+    /// Where each project's requests in a merge queue are kept (#9491); `None` keeps none.
+    queued_merges: Option<purlis_core::mergequeued::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
@@ -4302,6 +4321,8 @@ impl Planes {
             lost_with_the_host: Arc::new(|_| {}),
             reconnecting: Arc::new(|_| {}),
             fresh_kept: Arc::new(|_| {}),
+            queue_unread: Arc::new(|_| {}),
+            queued_merges: None,
             prerequisites_told: Arc::new(|_| {}),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
@@ -4708,6 +4729,24 @@ impl Planes {
         self
     }
 
+    /// Tells `told` each plane's queued requests the forge does not say of, each time they change,
+    /// so the window's Notice names them and offers Stop waiting (#9491).
+    pub fn telling_queue_unread(mut self, told: crate::mergeholds::UnreadTeller) -> Self {
+        self.queue_unread = told;
+        self
+    }
+
+    /// Keeps each project's requests in a merge queue in `store` (#9491), read back as it opens.
+    pub fn keeping_queued_merges(mut self, store: Option<purlis_core::mergequeued::Store>) -> Self {
+        self.queued_merges = store;
+        self
+    }
+
+    /// Where each project's requests in a merge queue are kept.
+    pub fn queued_merges(&self) -> Option<&purlis_core::mergequeued::Store> {
+        self.queued_merges.as_ref()
+    }
+
     /// Tells `told` each plane's whole list of prerequisites, after it is kept, each time it
     /// changes (ADR 0130 §2): on its open, on a change to what it is evaluated from, and after
     /// every answer.
@@ -4853,6 +4892,8 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // A request in a merge queue from before is watched on until it lands or leaves (#9491).
+        crate::mergeholds::opened(&Arc::downgrade(&held));
         // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
         if let Some(starts) = &self.sweepers {
             *held.sweeper.lock().unwrap_or_else(PoisonError::into_inner) = starts(&held);
@@ -7215,6 +7256,7 @@ impl Planes {
                 .entry(id.clone())
                 .or_default(),
         );
+        let merge_holds = crate::mergeholds::MergeHolds::kept(self.queued_merges.clone(), &root);
         Held {
             id,
             root,
@@ -7263,7 +7305,8 @@ impl Planes {
             login_grants: crate::loginasks::Grants::default(),
             secret_fills: crate::secretfills::Fills::default(),
             removal_asks: crate::removalasks::Asked::default(),
-            merge_holds: crate::mergeholds::MergeHolds::default(),
+            merge_holds,
+            queue_unread: Arc::clone(&self.queue_unread),
             held_acts: crate::heldacts::HeldActState::default(),
             browsers: crate::chatbrowsers::ChatBrowsers::default()
                 .keeping_answers(&browsers_root, self.config())

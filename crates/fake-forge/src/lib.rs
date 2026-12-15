@@ -27,6 +27,7 @@ pub use gitlab::ScriptedPipeline;
 pub mod normalise;
 pub mod scenario;
 pub mod scrub;
+pub mod serve;
 
 pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
 pub use github::model::MergeMethod;

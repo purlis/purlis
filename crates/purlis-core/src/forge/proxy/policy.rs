@@ -64,6 +64,16 @@ pub enum Refusal {
     /// call can be held to a base, so a retarget then could merge into a base the person never
     /// approved. One whose request purlis cannot name is refused too.
     RetargetWhileAsked,
+    /// **A request moved to another base while it waits in a merge queue or train** (#9491): the
+    /// person's press put it there, or purlis found it there, so it has no ask to withdraw. It
+    /// lands into whatever base it has then.
+    RetargetWhileQueued,
+    /// [`Refusal::RetargetWhileQueued`], where the forge has not said for a while whether the
+    /// request is queued still: only the person can settle it, in the window.
+    RetargetWhileQueueUnread,
+    /// [`Refusal::RetargetWhileQueued`], where the request's merge ask went and the forge has not
+    /// yet answered whether the request was queued since (#9592): it is refused until it does.
+    RetargetWhileQueueBeingRead,
     /// A pull request or issue edit by GraphQL that asks for more than the REST write does
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
@@ -298,6 +308,15 @@ impl Refusal {
             Self::LabelById => Some("name labels in the API's labels field, not by id"),
             Self::RetargetWhileAsked => Some(
                 "a merge ask waits on this request in the window, so a chat does not change its base while it waits: ask the person to withdraw the ask (Don't merge) first, or retarget once it is settled and ask for the merge again",
+            ),
+            Self::RetargetWhileQueued => Some(
+                "this request is in the forge's merge queue, so a chat does not change its base while it waits there: wait for it to land or leave the queue, then retarget it if it is still open",
+            ),
+            Self::RetargetWhileQueueUnread => Some(
+                "purlis last saw this request in the forge's merge queue and cannot read from the forge whether it is there still, so a chat does not change its base: wait for the forge to answer, or ask the person to press Stop waiting on the notice in the window that names this request, once they have looked at it on the forge",
+            ),
+            Self::RetargetWhileQueueBeingRead => Some(
+                "purlis is still checking with the forge whether this request is queued, so a chat does not change its base: try again shortly",
             ),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
@@ -891,9 +910,37 @@ pub type DispatchableWorkflows = Arc<dyn Fn(&str, &str) -> Vec<String> + Send + 
 
 /// **Whether a merge ask waits on a request** (#9444), `(host, port, repo path, number)`: asked at
 /// **every** edit that moves a request to another base, and never kept, so an ask raised a moment
-/// ago is seen at once. Yes refuses the edit ([`Refusal::RetargetWhileAsked`]). With no source,
-/// no merge is held for the chat's project, and the edit is carried.
-pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> bool + Send + Sync>;
+/// ago is seen at once. An answer refuses the edit, in the words for what waits
+/// ([`MergeWaits::refusal`]). With no source, no merge is held for the chat's project, and the
+/// edit is carried.
+pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> Option<MergeWaits> + Send + Sync>;
+
+/// **What of a request's merge waits** ([`WaitingMerges`], #9491).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeWaits {
+    /// A merge ask, on the person; or a press of one, on the forge.
+    Asked,
+    /// The request, in the forge's merge queue or train.
+    Queued,
+    /// The request was last seen in the queue, and the forge has not said for a while whether it
+    /// is there still.
+    QueueUnread,
+    /// The request's merge ask went, and the forge has not yet answered whether the request was
+    /// queued since (#9592).
+    QueueBeingRead,
+}
+
+impl MergeWaits {
+    /// What a chat's retarget of the request is refused as.
+    pub fn refusal(self) -> Refusal {
+        match self {
+            MergeWaits::Asked => Refusal::RetargetWhileAsked,
+            MergeWaits::Queued => Refusal::RetargetWhileQueued,
+            MergeWaits::QueueUnread => Refusal::RetargetWhileQueueUnread,
+            MergeWaits::QueueBeingRead => Refusal::RetargetWhileQueueBeingRead,
+        }
+    }
+}
 
 /// The kind, path segments, query and host of a request, for the hand-off of a held act.
 pub(super) type HeldRoute = (Kind, Vec<String>, Vec<(String, String)>, String);
@@ -974,9 +1021,11 @@ impl ChatPolicy {
                 graphql::Retarget::Number { path, number } => Some((path.clone(), *number)),
                 graphql::Retarget::Unnamed => None,
             };
-            match named {
-                Some((path, number)) if !waiting(host, port, &path, number) => {}
-                _ => return Err(Refusal::RetargetWhileAsked),
+            let Some((path, number)) = named else {
+                return Err(Refusal::RetargetWhileAsked);
+            };
+            if let Some(waits) = waiting(host, port, &path, number) {
+                return Err(waits.refusal());
             }
         }
         Ok(())

@@ -68,18 +68,233 @@ pub(super) fn speaks_of_merging(word: &str) -> bool {
 /// A word the shell fills in or expands, so its value is not on the command line: a parameter or
 /// command substitution, a glob, a brace expansion or a tilde.
 pub(super) fn opaque(word: &str) -> bool {
-    word.contains(['$', '`', '*', '?', '[', '~']) || brace_expansion_re().is_match(word)
+    word.contains(['$', '`', '*', '?', '[', '~']) || brace_expansion(word)
 }
 
-/// Whether a word holds a brace the shell expands ([`brace_expansion_re`]).
+/// Whether a word holds a brace the shell expands ([`brace_expansions`]).
 pub(super) fn brace_expansion(word: &str) -> bool {
-    brace_expansion_re().is_match(word)
+    brace_expansions(word).next().is_some()
 }
 
-/// `{a,b}` or `{1..3}`: a brace the shell expands. `{owner}` is a CLI placeholder, not one.
-fn brace_expansion_re() -> &'static Regex {
+std::thread_local! {
+    /// Whether the line being read may turn zsh's `BRACE_CCL` on ([`BraceCcl`]).
+    static BRACE_CCL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// **zsh's `BRACE_CCL` may be on while this lives**, where the line it was made for may turn it
+/// on ([`may_turn_on_brace_ccl`]), and as before once dropped, a panic's unwinding included. A
+/// level nested in a reading keeps the outer line's answer: `zsh -o braceccl -c '…'` names the
+/// option outside the script it runs.
+pub(super) struct BraceCcl {
+    outer: bool,
+}
+
+impl BraceCcl {
+    /// Reads `line` for the option, on top of what the reading around it already found.
+    pub(super) fn for_line(line: &str) -> Self {
+        let outer = BRACE_CCL.get();
+        BRACE_CCL.set(outer || may_turn_on_brace_ccl(line));
+        Self { outer }
+    }
+}
+
+impl Drop for BraceCcl {
+    fn drop(&mut self) {
+        BRACE_CCL.set(self.outer);
+    }
+}
+
+/// **Whether a line may turn zsh's `BRACE_CCL` on** (#9562's second review). With it on, zsh
+/// expands a brace with no comma to its characters (`{-}` is `-`, `{m}erge` is `merge`). zsh
+/// reads an option's name with case and underscores ignored, so the line is read with those and
+/// its quotes and escapes taken out: one that names the option, its `no` form included, may.
+/// So may one that sets zsh options from text it does not spell plainly: `setopt`, `unsetopt`,
+/// `emulate` or the `options` parameter in any use (their words may be built by the shell), and
+/// `set` or `zsh` given `-o`, `+o` or `--` and a word that is no plain name. The option has no
+/// one-letter flag, and nothing else on the line can turn it on; a person's own startup files
+/// are not read.
+///
+/// The words a forge CLI, git, jq or `echo` is handed are data, not read for it
+/// ([`without_data_words`]): a pull request's body or a filter that mentions `setopt` sets
+/// nothing (#9584's review).
+pub(super) fn may_turn_on_brace_ccl(line: &str) -> bool {
+    let flat = flat_for_options(&without_data_words(line));
+    flat.contains("braceccl") || sets_zsh_options_re().is_match(&flat)
+}
+
+/// `text` as zsh reads an option's name: quotes, escapes and underscores out, in lower case.
+fn flat_for_options(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Programs that never change the options of the shell that runs them, whatever their words
+/// say: each takes its words as data, and all but `echo` run in a process of their own. `print`
+/// and `printf` are not among them: their `-v` assigns a parameter, `options` included.
+const DATA_PROGRAMS: &[&str] = &["gh", "glab", "git", "jq", "echo"];
+
+/// Command words that may run text as code in the shell itself, or make a program name stand
+/// for something else there: where one is on the line, every word is read for the option.
+const RUNS_TEXT_HERE: &[&str] = &[
+    "eval",
+    "source",
+    ".",
+    "alias",
+    "function",
+    "autoload",
+    "fc",
+    "r",
+    "trap",
+    "builtin",
+    "command",
+    "noglob",
+    "nocorrect",
+    "exec",
+    "-",
+    "functions",
+    "enable",
+    "disable",
+    "sched",
+    "zle",
+    "bindkey",
+];
+
+/// **`line` (its backticks written as `$( … )`) with the words of every [`DATA_PROGRAMS`] call
+/// blanked**, for [`may_turn_on_brace_ccl`] to read. A word that holds an expansion is kept, as
+/// it may assign. The whole line is kept where it does not lex, where a command word is built by
+/// the shell or quoted, or is one of [`RUNS_TEXT_HERE`], or where the line defines a function:
+/// each may make `gh` something else, or run a call's output here. A call's output handed to an
+/// option's setter needs no more: the setter's own word is read wherever it stands.
+fn without_data_words(line: &str) -> String {
+    let text = shellseg::unbacktick(line);
+    if text.contains("()") || text.contains("( )") {
+        return text;
+    }
+    let readings = shellseg::segment_readings(line);
+    let mut chars: Vec<char> = text.chars().collect();
+    let mut blank = Vec::new();
+    for reading in &readings {
+        let Some(at) = reading
+            .own_source
+            .iter()
+            .position(|w| !shellwrap::is_env_assignment(w))
+        else {
+            continue;
+        };
+        let (Some(source), Some(Some(_))) = (reading.own_source.get(at), reading.own_span.get(at))
+        else {
+            return text;
+        };
+        if source.is_empty() || source.contains(['$', '`', '\'', '"', '\\']) {
+            return text;
+        }
+        let program = shellwrap::base_lower(source);
+        if RUNS_TEXT_HERE.contains(&program.as_str()) {
+            return text;
+        }
+        if !DATA_PROGRAMS.contains(&program.as_str()) {
+            continue;
+        }
+        for (source, span) in reading
+            .own_source
+            .iter()
+            .zip(&reading.own_span)
+            .skip(at + 1)
+        {
+            match span {
+                Some(span) if !source.contains(['$', '`']) => blank.push(*span),
+                Some(_) => {}
+                None => return text,
+            }
+        }
+    }
+    for (start, end) in blank {
+        chars
+            .get_mut(start..end)
+            .into_iter()
+            .flatten()
+            .for_each(|c| *c = ' ');
+    }
+    chars.into_iter().collect()
+}
+
+/// What sets zsh options from a word the line may build ([`may_turn_on_brace_ccl`]), read on the
+/// line with its quotes, escapes and underscores taken out and in lower case.
+fn sets_zsh_options_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\{[^{}]*(,|\.\.)[^{}]*\}").expect("compiles"))
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?:^|[^a-z0-9-])(?:setopt|unsetopt|emulate)(?:[^a-z0-9-]|$)|(?:^|[^a-z0-9-])options\s*(?:\[|\+?=)|(?:^|[^a-z0-9-])(?:set|zsh)(?:\s+(?:[-+][a-z]*o\s+[a-z0-9]+|[-+][a-z]+))*\s+(?:[-+][a-z]*o\s+[^a-z0-9\s]|--[^a-z\s])",
+        )
+        .expect("compiles")
+    })
+}
+
+/// **What zsh's brace reading makes of quoted text** (#9562's second review): a quoted or escaped
+/// `.` still counts towards a range's `..` inside an unquoted brace, and a double-quoted
+/// expansion (`expands`) may give one, since zsh expands braces after parameters. Every other
+/// quoted character, a comma or a brace included, is literal text in both shells, so it stands as
+/// plain text. bash keeps all of it literal. Never longer than the quoted text with its quotes.
+pub(super) fn quoted_for_braces(quoted: &[char], expands: bool) -> String {
+    if expands && quoted.iter().any(|&c| c == '$' || c == '`') {
+        return "..".to_owned();
+    }
+    quoted
+        .iter()
+        .map(|&c| if c == '.' { '.' } else { 'x' })
+        .collect()
+}
+
+/// **Where each brace the shell may expand starts in `text`, in characters**: `{a,b}` or
+/// `{1..3}`, read by depth from the OUTERMOST brace. A `{` with its matching `}` is one when
+/// anything between them, at any depth, holds a `,` or `..`, so a brace nested in another
+/// (`{a,{b,c}}`, `{{a,b},c}`) or holding one with no comma (`{a,b{c}}`) is read where the
+/// outer one starts, never where the innermost one does (#9562's review). That over-reads a
+/// brace that only nests one (`{{a,b}}`), which nothing plain needs. A `{` with no `}` to match
+/// it is literal, and the reading goes on after it. `{owner}` is a CLI placeholder, not one,
+/// unless the line may turn zsh's `BRACE_CCL` on ([`BraceCcl`]): then any brace that holds
+/// anything is one. The caller keeps quoted dots in `text` ([`quoted_for_braces`]).
+fn brace_expansions(text: &str) -> impl Iterator<Item = usize> {
+    let ccl = BRACE_CCL.get();
+    let chars: Vec<char> = text.chars().collect();
+    // The `}` that matches each `{`, by depth, in one pass.
+    let mut closes = vec![None; chars.len()];
+    let mut open = Vec::new();
+    for (j, &c) in chars.iter().enumerate() {
+        match c {
+            '{' => open.push(j),
+            '}' => {
+                if let Some(o) = open.pop() {
+                    closes[o] = Some(j);
+                }
+            }
+            _ => {}
+        }
+    }
+    // How many `,` and `..` come before each place, so a span's count is one subtraction.
+    let mut marks = Vec::with_capacity(chars.len() + 1);
+    marks.push(0usize);
+    for (j, &c) in chars.iter().enumerate() {
+        let mark = c == ',' || (c == '.' && chars.get(j + 1) == Some(&'.'));
+        marks.push(marks[j] + usize::from(mark));
+    }
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match closes[i] {
+            Some(close) if chars[i] == '{' => {
+                // A `..` counted before `close` ends before it too, as `close` is no `.`.
+                if marks[close] > marks[i + 1] || (ccl && close > i + 1) {
+                    found.push(i);
+                }
+                i = close + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    found.into_iter()
 }
 
 /// A placeholder a forge CLI fills in from the checkout, in an endpoint or a `-F` field: gh's
@@ -876,7 +1091,7 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
     /// The line, the reading it was read on, whether a `case` was read in it, and its name.
-    type Kept = (String, (bool, bool), bool, Option<String>);
+    type Kept = (String, (bool, bool, bool), bool, Option<String>);
     thread_local! {
         static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }
@@ -1133,13 +1348,24 @@ fn filled_in(spelled: &str, bound: Option<&str>) -> bool {
         if matches!(c, '\\' | '\'' | '"') && lead.is_none() {
             lead = Some(bare.chars().count());
         }
+        // Quoted and escaped text is literal, but its dots stay in `bare`: zsh still reads them
+        // as a range's `..` ([`quoted_for_braces`]).
         match c {
-            '\\' => i += 2,
+            '\\' => {
+                bare.push_str(&quoted_for_braces(
+                    chars.get(i + 1..i + 2).unwrap_or(&[]),
+                    false,
+                ));
+                i += 2;
+            }
             '\'' => match chars
                 .get(i + 1..)
                 .and_then(|r| r.iter().position(|&q| q == '\''))
             {
-                Some(at) => i += at + 2,
+                Some(at) => {
+                    bare.push_str(&quoted_for_braces(&chars[i + 1..i + 1 + at], false));
+                    i += at + 2;
+                }
                 // A quote that never closes is no shell line: what is left is read as quoted.
                 None => break,
             },
@@ -1180,6 +1406,7 @@ fn filled_in(spelled: &str, bound: Option<&str>) -> bool {
                         {
                             return true;
                         }
+                        bare.push_str(&quoted_for_braces(body, true));
                         i = at;
                     }
                     None => return chars[i + 1..].iter().any(|&q| q == '$' || q == '`'),
@@ -1213,11 +1440,11 @@ fn filled_in(spelled: &str, bound: Option<&str>) -> bool {
 /// Whether `bare`, the unquoted text of a word, holds a brace expansion that could begin the
 /// word or a flag: one with no plain literal start before it, or after a `-` start. A brace after
 /// plain text that is no `-` only makes more paths under that text (the same rule as a glob).
+/// Each brace is read where its outermost `{` stands ([`brace_expansions`]): a nested one that
+/// opens the word opens it, wherever its innermost comma is.
 fn brace_held(bare: &str, lead: Option<usize>) -> bool {
-    brace_expansion_re().find(bare).is_some_and(|m| {
-        let at = bare[..m.start()].chars().count();
-        at == 0 || lead.is_some_and(|lead| at >= lead) || bare.starts_with('-')
-    })
+    brace_expansions(bare)
+        .any(|at| at == 0 || lead.is_some_and(|lead| at >= lead) || bare.starts_with('-'))
 }
 
 /// The base name of a call's program if it is a forge CLI.
@@ -1512,17 +1739,11 @@ fn is_repository(segs: &[String]) -> bool {
 /// publish.
 fn api_reason(args: &[String], cmd: &str, glab_api: bool) -> Option<String> {
     let call = ApiCall::parse(args, glab_api);
-    // A word that opens with a brace expansion (or a flag with one) can make a flag or a method
-    // out of one word (`{-XPUT,repos/o/r/pulls/5/merge}`), which `ApiCall::parse` reads as one
-    // positional. A brace inside a path (`pulls/{1,2}`) only makes more paths, judged as written.
-    if args
-        .iter()
-        .any(|a| brace_expansion(a) && a.starts_with(['-', '{']))
-    {
-        return Some(format!(
-            "{UNREADABLE} An argument opens with a brace expansion, which the shell splits into words purlis does not see. {SPLIT}"
-        ));
-    }
+    // A word that opens with a brace expansion (`{-XPUT,repos/o/r/pulls/5/merge}`) can make a
+    // flag or a method out of one word, which `ApiCall::parse` reads as one positional. That is
+    // held by [`shell_filled_api_reason`], which reads each word as the lexer spelled it: these
+    // words have lost their quotes, and a brace in quotes (`--jq '{a, b}'`) is literal text that
+    // no shell expands (#9562).
     let read = call.is_read();
     if !read && call.positionals.is_empty() {
         return unreadable();
@@ -2698,4 +2919,200 @@ fn push_options(args: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{brace_expansion, filled_in, opaque};
+
+    /// A brace nested in another that opens the word is read where the outer one starts, so
+    /// the word may be a flag (#9562's review).
+    #[test]
+    fn a_nested_brace_that_opens_a_word_is_filled_in() {
+        for word in [
+            "{repos/o/r/pulls/5/merge,{-XPUT,-i}}",
+            "{-XPUT,{-i,--silent}}",
+            "{{-XPUT,-i},--silent}",
+            "{{-X,PUT},-i}",
+            "{{--method,PUT},-i}",
+            "{-i,{-XPUT,--silent}}",
+            "-{{XPUT,x},y}",
+            "''{{-XPUT,x},y}",
+        ] {
+            assert!(filled_in(word, None), "not filled in: {word}");
+        }
+    }
+
+    /// An outer brace whose element holds a brace with no comma still expands (#9562's
+    /// review).
+    #[test]
+    fn a_brace_holding_a_commaless_brace_is_filled_in() {
+        for word in [
+            "{-XPUT,-Hx:{y}}",
+            "{-XPUT,--jq={}}",
+            "{-XPUT,--jq=.{}}",
+            "{-XPUT,-q{a}}",
+            "{-XPUT,--template={{.x}}}",
+            "{-XPUT,{x}}",
+            "{{x},-XPUT}",
+        ] {
+            assert!(filled_in(word, None), "not filled in: {word}");
+            assert!(opaque(word), "not opaque: {word}");
+            assert!(brace_expansion(word), "no brace expansion: {word}");
+        }
+    }
+
+    /// What stays one plain word: a brace after a plain start, a quoted or escaped brace, a
+    /// brace with no comma or `..` at any depth, and a `{` nothing closes.
+    #[test]
+    fn a_brace_that_cannot_open_a_word_is_not_filled_in() {
+        for word in [
+            "repos/o/r/{a,{b,c}}",
+            "'{-XPUT,{x}}'",
+            "\\{-XPUT,x}",
+            "{x}",
+            "{{x}}",
+            "{-XPUT,",
+            "{owner}/{repo}",
+            "x{1..3}",
+        ] {
+            assert!(!filled_in(word, None), "filled in: {word}");
+        }
+        assert!(brace_expansion("{1..3}"));
+        assert!(!brace_expansion("{1.3}"));
+        assert!(!brace_expansion("{.}."));
+    }
+
+    /// zsh reads a `..` inside an unquoted brace as a range even where the dots are quoted or
+    /// escaped, or a double-quoted expansion gives them, so such a word may open with a flag;
+    /// bash keeps it literal (#9562's second review).
+    #[test]
+    fn a_quoted_or_escaped_dot_in_a_brace_still_makes_a_range() {
+        for word in [
+            "{-'..'-}XPUT",
+            "{-.\\.-}XPUT",
+            "{-\\.\\.-}XPUT",
+            "{-'.'.-}XPUT",
+            "{-.'.'-}XPUT",
+            "{-'.''.'-}XPUT",
+            "{-\".\".-}XPUT",
+            "{-\"$x\"-}XPUT",
+            "''{-'..'-}XPUT",
+            "{-'..'-}-method=PUT",
+        ] {
+            assert!(filled_in(word, None), "not filled in: {word}");
+        }
+    }
+
+    /// A quoted comma, a quoted brace and quoted dots that are no `..` stay literal in both
+    /// shells, and dots in quotes outside any brace are text.
+    #[test]
+    fn a_quoted_comma_or_a_quoted_brace_stays_literal() {
+        for word in [
+            "{-XPUT','x}",
+            "{-XPUT\\,x}",
+            "'{'-..-}XPUT",
+            "{-..-'}'XPUT",
+            "'{-..-}'XPUT",
+            "\"{-..-}\"XPUT",
+            "{-'.x.'-}XPUT",
+            "'..'",
+            "repos/o/r/compare/'a..b'",
+            "x{-'..'-}",
+        ] {
+            assert!(!filled_in(word, None), "filled in: {word}");
+        }
+    }
+
+    /// A line that names zsh's `BRACE_CCL` in any spelling, or sets zsh options at all, may
+    /// turn it on; a line that does neither may not.
+    #[test]
+    fn a_line_that_may_turn_brace_ccl_on_is_known() {
+        for line in [
+            "setopt braceccl; gh api x",
+            "setopt BRACE_CCL",
+            "set -o brace_ccl",
+            "setopt 'brace''ccl'",
+            "setopt brace\\_ccl",
+            "options[braceccl]=on",
+            "emulate zsh -o braceccl",
+            "zsh -o braceccl -c 'gh api x'",
+            "zsh --braceccl -c x",
+            "unsetopt nobraceccl",
+            "setopt $o; gh api x",
+            "setopt brace{_,}ccl",
+            "o=x; emulate -L zsh",
+            "zsh -fo \"$o\" -c x",
+            "set +o $o",
+        ] {
+            assert!(super::may_turn_on_brace_ccl(line), "not seen: {line}");
+        }
+        for line in [
+            "gh api repos/o/r/pulls",
+            "setopt_count=3; gh api x",
+            "gh api repos/o/r/pulls --jq '.[].options'",
+            "sort -o out.txt in.txt",
+            "curl -o out https://x",
+        ] {
+            assert!(!super::may_turn_on_brace_ccl(line), "seen: {line}");
+        }
+    }
+
+    /// What a forge CLI, git, jq or `echo` is handed is data: a body, a message or a filter that
+    /// names an option's setter sets nothing (#9584's review). It is read again wherever the line
+    /// may run text in the shell itself or make the program something else, and a setter's own
+    /// word is read wherever its argument comes from.
+    #[test]
+    fn a_data_programs_words_do_not_turn_brace_ccl_on() {
+        for line in [
+            "gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body='Run setopt braceccl'",
+            "gh api -X PATCH repos/{owner}/{repo}/pulls/5 -f body=\"We emulate it\"",
+            "gh api --paginate repos/{owner}/{repo}/issues -F per_page=100 --jq '.options[0]'",
+            "git commit -m 'emulate zsh -o braceccl' && gh api repos/{owner}/{repo}/pulls/5",
+            "x=$(gh api repos/{owner}/{repo}/pulls/5 -f body='set -o | grep x'); echo \"$x\"",
+            "gh api repos/{owner}/{repo}/pulls | jq '.options = {}'",
+            "GH_HOST=x glab api projects/:id/issues/5/notes -f body='options[x] = 1'",
+            "/usr/bin/gh api repos/{owner}/{repo}/pulls -f body='unsetopt nomatch'",
+            "gh api repos/{owner}/{repo}/pulls/5 && echo 'We emulate the old behaviour'",
+        ] {
+            assert!(!super::may_turn_on_brace_ccl(line), "seen: {line}");
+        }
+        for line in [
+            "eval \"gh api x -f b='setopt braceccl'\"",
+            "alias gh=setopt; gh braceccl",
+            "gh() { setopt \"$@\"; }; gh braceccl",
+            "function gh { setopt \"$@\" }; gh braceccl",
+            "$c api x -f b=braceccl",
+            "'gh' api x -f b=braceccl",
+            "command gh braceccl",
+            "gh api x -f b='setopt braceccl' | source /dev/stdin",
+            ". <(jq -rn '\"setopt braceccl\"')",
+            "setopt $(jq -rn '\"braceccl\"')",
+            "set -o \"$(jq -rn '\"braceccl\"')\"",
+            "gh api x -f b=\"${options[braceccl]::=on}\"",
+            "gh api x -f b='a'; setopt braceccl",
+            "printf -v 'options[braceccl]' on",
+            "print -v 'options[braceccl]' on",
+            "echo 'setopt braceccl' > f; . ./f",
+            "sched +0 \"$(echo 'setopt braceccl')\"",
+        ] {
+            assert!(super::may_turn_on_brace_ccl(line), "not seen: {line}");
+        }
+    }
+
+    /// With `BRACE_CCL` maybe on, a brace with no comma that holds anything expands (zsh makes
+    /// `{-}` a `-`); an empty `{}` stays literal. Without it, neither is an expansion.
+    #[test]
+    fn a_commaless_brace_expands_only_where_brace_ccl_may_be_on() {
+        assert!(!brace_expansion("{-}XPUT"));
+        assert!(!filled_in("{-}XPUT", None));
+        let _ccl = super::BraceCcl::for_line("setopt braceccl");
+        for word in ["{-}XPUT", "{m}erge", "repos/o/r/pulls/5/{m}erge", "{owner}"] {
+            assert!(brace_expansion(word), "no brace expansion: {word}");
+            assert!(opaque(word), "not opaque: {word}");
+        }
+        assert!(filled_in("{-}XPUT", None));
+        assert!(filled_in("-{X}PUT", None));
+        assert!(!brace_expansion("a{}b"));
+    }
 }

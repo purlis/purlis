@@ -271,6 +271,7 @@ fn a_start_refused_with_a_code_this_window_does_not_know_is_refused_in_the_hosts
     let full = Refusal {
         code: session::DEVICE_FULL.into(),
         why: "the host's sentence".into(),
+        data: None,
     };
     assert!(matches!(
         super::not_started(full, 3),
@@ -280,6 +281,7 @@ fn a_start_refused_with_a_code_this_window_does_not_know_is_refused_in_the_hosts
     let later = Refusal {
         code: "a_later_minors_code".into(),
         why: "this device runs at most 3 browsers at once".into(),
+        data: None,
     };
     match super::not_started(later, 3) {
         NotStarted::Failed(why) => assert_eq!(why, "this device runs at most 3 browsers at once"),
@@ -295,6 +297,7 @@ fn a_start_the_host_refused_no_engine_sandbox_is_not_started_for_it_whatever_its
     let refused = session::Refusal {
         code: session::NO_ENGINE_SANDBOX.into(),
         why: "worded in a way this window has never seen".into(),
+        data: None,
     };
     assert_eq!(super::not_started(refused, 3), NotStarted::NoSandbox);
 }
@@ -310,6 +313,7 @@ fn a_start_the_host_refused_for_the_engines_sandbox_is_not_started_for_it() {
             "the browser did not start: {}",
             purlis_core::browsers::sandboxing::NO_ENGINE_SANDBOX
         ),
+        data: None,
     };
     assert_eq!(super::not_started(refused, 3), NotStarted::NoSandbox);
 }
@@ -323,6 +327,7 @@ fn a_start_whose_engine_download_the_person_cancelled_is_not_a_failure() {
     let refused = Refusal {
         code: "browser_failed".into(),
         why: purlis_core::browsers::download_cancelled_said(),
+        data: None,
     };
     assert_eq!(super::not_started(refused, 3), NotStarted::Cancelled);
 }

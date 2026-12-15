@@ -478,6 +478,8 @@ struct Timed {
     queue: std::time::Duration,
     /// A list's steps, where the ask was a list.
     list: Option<ListSteps>,
+    /// A close's steps, where the ask was a close.
+    close: Option<CloseSteps>,
 }
 
 /// An ask that took longer than this has its steps said in the log.
@@ -489,6 +491,15 @@ impl Timed {
             return;
         }
         let rest = took.saturating_sub(self.queue);
+        let close = self.close.map_or_else(String::new, |close| {
+            format!(
+                " ({} ms waiting for the lock a dispatch is decided under, {} ms closing under \
+                 it, {} ms clearing its row)",
+                close.waited.as_millis(),
+                close.closing.as_millis(),
+                close.row.as_millis()
+            )
+        });
         let steps = self.list.map_or_else(String::new, |list| {
             format!(
                 " ({} ms open rows, {} ms finished, {} ms not started{})",
@@ -504,7 +515,7 @@ impl Timed {
         });
         tracing::warn!(
             "purlis: chat {chat}'s dispatch ask ({}) took {} ms: {} ms delivering what it had \
-             queued, {} ms answering{steps}",
+             queued, {} ms answering{steps}{close}",
             what_named(what),
             took.as_millis(),
             self.queue.as_millis(),
@@ -584,10 +595,17 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }
         What::Cancel { of } => cancel(held, asker, *of).unwrap_or_else(no),
         What::Output { of } => output(held, asker, *of).unwrap_or_else(no),
-        What::Close { of } => close(held, asker, *of).unwrap_or_else(no),
+        What::Close { of } => {
+            let mut steps = CloseSteps::default();
+            let answer = close(held, asker, *of, &mut steps).unwrap_or_else(no);
+            timed.close = Some(steps);
+            answer
+        }
         What::Tell { to, text } => tell(held, asker, *to, text).unwrap_or_else(no),
         What::TellAll { text } => tell_all(held, asker, text).unwrap_or_else(no),
-        What::Note { text, ack } => note(held, asker, text, *ack).unwrap_or_else(no),
+        What::Note { text, ack, waiting } => {
+            note(held, asker, text, *ack, waiting.as_ref()).unwrap_or_else(no)
+        }
         What::Deliver { id } => deliver_queued(held, asker, Some(id))
             .or_else(|| queued_on_an_older_runner(held, asker))
             .unwrap_or_else(|| what_became_of(held, asker, id)),
@@ -962,8 +980,36 @@ const NO_LIVE_TASKS: &str = "this chat has no task still working to tell: `purli
 
 /// A progress note from task `sender` to its asking chat, acknowledging instruction `ack` of
 /// that chat's where it names one (#3904). With an acknowledgement, the note may be empty: the
-/// acknowledgement is recorded, and nothing more is sent.
-fn note(held: &Held, sender: u32, said: &str, ack: Option<u32>) -> Result<Answer, String> {
+/// acknowledgement is recorded, and nothing more is sent. With `waiting`, the task declares
+/// what it waits on and for how long (#9559): once the note is taken, no quiet note is made of
+/// it before then ([`crate::silence::declared`]). Without, a wait it declared before is over
+/// ([`crate::silence::wait_ended`]).
+fn note(
+    held: &Held,
+    sender: u32,
+    said: &str,
+    ack: Option<u32>,
+    waiting: Option<&purlis_core::silence::Waiting>,
+) -> Result<Answer, String> {
+    let waiting = waiting
+        .cloned()
+        .map(purlis_core::silence::Waiting::sound)
+        .transpose()?;
+    let answer = noted_or_acknowledged(held, sender, said, ack)?;
+    match waiting {
+        Some(waiting) => crate::silence::declared(held, sender, &waiting),
+        None => crate::silence::wait_ended(held, sender),
+    }
+    Ok(answer)
+}
+
+/// [`note`], but for the wait it declares.
+fn noted_or_acknowledged(
+    held: &Held,
+    sender: u32,
+    said: &str,
+    ack: Option<u32>,
+) -> Result<Answer, String> {
     let Some(number) = ack else {
         return send_up(held, sender, Kind::Note, said);
     };
@@ -1158,7 +1204,13 @@ fn delivered_now(
     match what {
         Queued::Tell { to, text } => tell(held, sender, *to, text),
         Queued::TellAll { text } => tell_all(held, sender, text),
-        Queued::Note { text, ack } => note(held, sender, text.as_deref().unwrap_or_default(), *ack),
+        Queued::Note { text, ack, waiting } => note(
+            held,
+            sender,
+            text.as_deref().unwrap_or_default(),
+            *ack,
+            waiting.as_ref(),
+        ),
         Queued::Question { text } => send_up(held, sender, Kind::Question, text),
         Queued::Answer { to, text } => answer_it(held, sender, *to, text),
     }
@@ -2279,10 +2331,27 @@ fn noted(held: &Held, key: String, kind: purlis_core::inboxupdates::Kind, task: 
     });
 }
 
-/// Told each Update a task's question makes (#4556, #4557), with its project's root: the app
-/// keeps it ([`keep_update`]).
+/// The event a project's windows are sent once an update the app made itself is kept (#9491), so
+/// an Inbox open in any of them reads it. It carries the project.
+pub const UPDATE_KEPT: &str = "inbox-update-kept";
+
+/// Told each Update a task's question (#4556, #4557) or a pressed merge (#9463) makes, with its
+/// project's root: the app keeps it ([`keep_update`]).
 pub type UpdateTeller =
     Arc<dyn Fn(&std::path::Path, purlis_core::inboxupdates::Update) + Send + Sync>;
+
+/// **What tells the app's windows of each Update** (#9491): `keep` keeps it, then every window of
+/// its project is sent [`UPDATE_KEPT`], so an Inbox open in any of them reads it.
+pub fn telling_windows<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    keep: fn(&std::path::Path, purlis_core::inboxupdates::Update),
+) -> UpdateTeller {
+    Arc::new(move |root, update| {
+        keep(root, update);
+        let plane = crate::planes::PlaneId::of(root);
+        crate::windows::emit_for_plane(&app, &plane, UPDATE_KEPT, &plane);
+    })
+}
 
 /// Keeps `update` for the project at `root`, in this machine's Inbox.
 pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Update) {
@@ -2290,7 +2359,7 @@ pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Up
     if let Some(store) = purlis_core::inboxupdates::Store::here()
         && let Err(why) = store.note(root, vec![update], now)
     {
-        tracing::warn!("purlis: a question's Update was not kept ({why})");
+        tracing::warn!("purlis: an Inbox update was not kept ({why})");
     }
 }
 
@@ -3805,9 +3874,12 @@ pub fn said(held: &Held, output: purlis_core::hookwire::TurnOutput) {
 /// **Under the lock a report is taken under**, as a cancel is: every refusal is read again
 /// under it, and the chat is closed in the same hold, so a report, a stop and this close land
 /// in one order.
-fn close(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
-    let (name, above) = {
+fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Answer, String> {
+    let asked = std::time::Instant::now();
+    let (name, above, record) = {
         let deciding = held.chats().deciding();
+        steps.waited = asked.elapsed();
+        let locked = std::time::Instant::now();
         let (from, name) = match owned(held, asker, of) {
             Ok(owned) => owned,
             Err(why) => {
@@ -3820,7 +3892,10 @@ fn close(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
                     return Err(why);
                 };
                 drop(deciding);
+                steps.closing = locked.elapsed();
+                let clearing = std::time::Instant::now();
                 clear_row(held, asker, of);
+                steps.row = clearing.elapsed();
                 return Ok(task(Answered::Closed {
                     of,
                     name: purlis_core::personas::one_line(&name),
@@ -3829,18 +3904,38 @@ fn close(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         };
         let name = purlis_core::personas::one_line(&name);
         close_refused(held, of, &from, &name)?;
+        // Its record, read while the chat is still known: its row is cleared by it below, and
+        // not by reading every record in the store (#8558).
+        let record = crate::finished::task_record(held, of).map(|(id, _)| id);
         if let Err(why) = held.close_chat_held(of, &deciding) {
             tracing::warn!(
                 "purlis: task chat {of}, closed by its asking chat, did not end cleanly ({why})"
             );
         }
-        (name, from.chat)
+        steps.closing = locked.elapsed();
+        (name, from.chat, record)
     };
     held.stops_carry_on();
     held.told_of_a_close(Some(above));
     held.tell_stop(of, crate::stopping::StopPhase::Stopped);
-    clear_row(held, asker, of);
+    let clearing = std::time::Instant::now();
+    match record {
+        Some(record) => {
+            crate::finished::clear_asked_by(held, asker, &record);
+        }
+        None => clear_row(held, asker, of),
+    }
+    steps.row = clearing.elapsed();
     Ok(task(Answered::Closed { of, name }))
+}
+
+/// How long a close's steps took (#8558), said where the ask was slow: the wait for the lock a
+/// dispatch is decided under, the close under it, and the clearing of the task's row after it.
+#[derive(Debug, Clone, Copy, Default)]
+struct CloseSteps {
+    waited: std::time::Duration,
+    closing: std::time::Duration,
+    row: std::time::Duration,
 }
 
 /// Why open task `of`, called `name`, with record `from`, is not one its asking chat may close
@@ -3880,7 +3975,9 @@ fn close_refused(held: &Held, of: u32, from: &HandedFrom, name: &str) -> Result<
     Ok(())
 }
 
-/// Clears task `of`'s finished row under the chat `asker`, where it has one.
+/// Clears task `of`'s finished row under the chat `asker`, where it has one, **by reading every
+/// record in the store**: only for a task whose chat had closed already when it was asked, so
+/// its record can no longer be named by its chat. A close names it ([`close`]).
 fn clear_row(held: &Held, asker: u32, of: u32) {
     let ids: Vec<String> = crate::finished::listed(held)
         .into_iter()
@@ -4050,6 +4147,70 @@ mod said_kept_tests {
         assert_eq!(
             kept.last().map(Vec::as_slice),
             Some(["Is *** the right one?".to_owned()].as_slice())
+        );
+    }
+}
+
+#[cfg(test)]
+mod update_kept_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tauri::{Listener, Manager};
+
+    use super::*;
+
+    static KEPT: AtomicUsize = AtomicUsize::new(0);
+
+    fn kept(_: &std::path::Path, _: purlis_core::inboxupdates::Update) {
+        KEPT.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// #9548, 5: an Update the app keeps itself (a merge to check, #9463) is kept, then its
+    /// project's window is sent `inbox-update-kept` with the project, so its Inbox reads it. Red
+    /// where the window was not told.
+    #[test]
+    fn an_update_the_app_keeps_tells_its_projects_window_with_the_project() {
+        let app = tauri::test::mock_builder()
+            .build(tauri_context!(test = true))
+            .expect("the app builds");
+        app.manage(crate::planes::Showing::default());
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+            .build()
+            .expect("a window");
+        let root = std::path::Path::new("/projects/ours");
+        let plane = crate::planes::PlaneId::of(root);
+        app.state::<crate::planes::Showing>().in_window(
+            "main",
+            crate::planes::Holding {
+                planes: vec![plane.clone()],
+                active: Some(0),
+            },
+        );
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let into = heard.clone();
+        window.listen(UPDATE_KEPT, move |event| {
+            into.lock().unwrap().push(event.payload().to_owned());
+        });
+
+        telling_windows(app.handle().clone(), kept)(
+            root,
+            purlis_core::inboxupdates::Update {
+                key: "merge-to-check:o/r:12:0123456789abcdef0123456789abcdef01234567".to_owned(),
+                kind: purlis_core::inboxupdates::Kind::MergeToCheck,
+                at: 40,
+                session: Some(4),
+                chain: Vec::new(),
+                says: "Merged, but into nightly.".to_owned(),
+                read: false,
+                dismissed: false,
+                baselined: false,
+            },
+        );
+
+        assert_eq!(KEPT.load(Ordering::SeqCst), 1, "kept first");
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [serde_json::to_string(&plane).expect("a plane id")]
         );
     }
 }

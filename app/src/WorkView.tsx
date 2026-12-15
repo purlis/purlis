@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ListTodo, TriangleAlert } from "lucide-react";
 import { commands, type PlaneId, type WorkGroup, type WorkModel, type WorkRow } from "./bindings";
@@ -9,11 +9,10 @@ import { WorkItemPane, type ItemSaid } from "./WorkItemPane";
 import { Badge } from "./ui/badge/Badge";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
-import { ProgressBar } from "./ui/meter/Meter";
+import { Meter } from "./ui/meter/Meter";
 import { Pending } from "./ui/pending/Pending";
 import { Segment, SegmentedControl } from "./ui/choice/Radio";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
-import { useOnShownAgain } from "./projectShown";
 import { useWhileShown } from "./whileShown";
 import { useWindowFocused } from "./windowFocused";
 import { workOpened } from "./workStart";
@@ -24,8 +23,11 @@ import {
   chatStatesSaid,
   emptySaid,
   groupCappedSaid,
+  groupCountSaid,
   groupNoneSaid,
+  groupReposSaid,
   groupRows,
+  rowsByKey,
   groupSaid,
   groupsOf,
   keySaid,
@@ -127,10 +129,10 @@ export function WorkView({
   const [itemAgain, setItemAgain] = useState(0);
   const focused = useWindowFocused();
   useWhileShown(WORK_READ_AGAIN_MS, () => setAgain((was) => was + 1));
-  // The outcome bar's timer (W8): from this tab drawn, or its project back in front, to a chat
-  // started on an item.
-  useEffect(() => workOpened(plane, workspace), [plane, workspace]);
-  useOnShownAgain(() => workOpened(plane, workspace));
+  // The outcome bar's timer (W8): from this tab drawn, its project back in front or the window
+  // focused again, to a chat started on an item. `focused` moves on the last two, so a window
+  // left for hours with the view in front is not an hours-long sample (#9523).
+  useEffect(() => workOpened(plane, workspace), [plane, workspace, focused]);
   // **One ask at a time**: returning to the window says so three ways at once (shown again, the
   // focus, the watcher's sweep), and each ask starts git three times per clone. A reason to ask
   // that comes while one is in flight is answered by it; the minute's ask catches anything later.
@@ -314,21 +316,7 @@ export function WorkList({
             {...actions}
           />
         ) : (
-          <div
-            className={groupBy === "state" ? "work-groups work-board" : "work-groups"}
-            data-testid={`work-by-${groupBy}`}
-          >
-            {groupsOf(model, groupBy).map((group) => (
-              <WorkGroupSection
-                key={group.key}
-                workspace={workspace}
-                group={group}
-                rows={groupRows(model, group)}
-                progress={groupBy === "milestone"}
-                {...actions}
-              />
-            ))}
-          </div>
+          <WorkGroups workspace={workspace} model={model} groupBy={groupBy} {...actions} />
         )}
         {detail}
       </div>
@@ -371,6 +359,36 @@ function ShownChoice({
   );
 }
 
+/**
+ * **The groups on `groupBy`**: a board's columns or the milestones, each drawing its rows from one
+ * map of the model's rows, built once per model rather than once per group (#9510).
+ */
+function WorkGroups({
+  workspace,
+  model,
+  groupBy,
+  ...actions
+}: RowActions & { workspace: string; model: WorkModel; groupBy: WorkGroupBy }) {
+  const byKey = useMemo(() => rowsByKey(model), [model]);
+  return (
+    <div
+      className={groupBy === "state" ? "work-groups work-board" : "work-groups"}
+      data-testid={`work-by-${groupBy}`}
+    >
+      {groupsOf(model, groupBy).map((group) => (
+        <WorkGroupSection
+          key={group.key}
+          workspace={workspace}
+          group={group}
+          rows={groupRows(byKey, group)}
+          progress={groupBy === "milestone"}
+          {...actions}
+        />
+      ))}
+    </div>
+  );
+}
+
 /** What a row's controls do: the same in the list and in every group. */
 interface RowActions {
   onOpen: (key: string) => void;
@@ -380,7 +398,9 @@ interface RowActions {
 
 /**
  * **One group** (W7): a board's column or a milestone, named with its count (and a milestone's due
- * day), a milestone with its progress, closed of all its items, and its rows.
+ * day), a milestone with its progress, closed of all its items, the repos a shared title spans,
+ * and its rows. A named group under its heading, never a landmark: a landmark per milestone is
+ * noise to a screen reader where there are many (#9510).
  */
 function WorkGroupSection({
   workspace,
@@ -397,20 +417,32 @@ function WorkGroupSection({
 }) {
   const named = groupSaid(group);
   const capped = groupCappedSaid(group);
+  const spans = groupReposSaid(group);
+  const heading = useId();
   return (
-    <section className="work-group" aria-label={named} data-testid={`work-group-${group.key}`}>
+    <div
+      role="group"
+      className="work-group"
+      aria-labelledby={heading}
+      data-testid={`work-group-${group.key}`}
+    >
       <div className="work-group-head">
-        <h3 className="work-group-title">{named}</h3>
-        <Badge>{group.total}</Badge>
+        <h3 className="work-group-title" id={heading}>
+          {named}
+        </h3>
+        <Badge aria-hidden="true">{group.total}</Badge>
+        <span className="sr-only">{groupCountSaid(group)}</span>
         {capped !== undefined && (
           <span className="ui-text-secondary">{`Showing ${capped}, the latest changed first`}</span>
         )}
       </div>
+      {spans !== undefined && <p className="ui-text-secondary work-group-repos">{spans}</p>}
       {progress && (
-        <ProgressBar
+        <Meter
           className="work-group-progress"
           label={`Progress of ${group.title}`}
           value={group.closed}
+          minValue={0}
           maxValue={Math.max(group.total, 1)}
           valueLabel={progressSaid(group)}
         />
@@ -421,7 +453,7 @@ function WorkGroupSection({
         none={groupNoneSaid(group)}
         {...actions}
       />
-    </section>
+    </div>
   );
 }
 

@@ -15,6 +15,10 @@
 //!   background commands of its own alone (#8623), held to
 //!   [`purlis_core::silence::NO_OUTPUT_AFTER`]: what those commands write counts as activity, by
 //!   their output files' times of change, never what the files hold.
+//! - **A declared wait** ([`declared`], #9559): a task that said what it waits on and for how
+//!   long, in a progress note, is noted of nothing before then, and after, in its own words
+//!   quoted as data. A later note that declares no wait ([`wait_ended`]), or a tool it begins
+//!   once the declaring one came back ([`doing`]), ends the wait.
 //! - **A note goes two ways**: to the chat that asked, in purlis's own words, handed to its next
 //!   turn and typed a line where it may be (`dispatchtalk::Talk::quiet_word`); and to the task's
 //!   tab, a Notice in plain words of its own the person can put away ([`EVENT`], [`task_quiet`]).
@@ -108,8 +112,38 @@ pub fn heard(held: &Held, chat: u32, ended: bool) {
     }
 }
 
+/// **Task `chat` declared that it is `waiting`** (#9559), in a progress note the app took: no
+/// quiet note is made of it until that time has passed. It was heard from, so its Notice, where
+/// it had one, comes down.
+pub fn declared(held: &Held, chat: u32, waiting: &purlis_core::silence::Waiting) {
+    if !is_a_task(held, chat) {
+        return;
+    }
+    let quiet = held.tasks().quiet();
+    quiet.watch().declared(chat, waiting, Instant::now());
+    let had = quiet.notes().remove(&chat).is_some();
+    if had {
+        held.tell_task_quiet(chat, None);
+    }
+}
+
+/// **Task `chat` sent a progress note that declares no wait** (#9559): a wait it declared
+/// before is over. It was heard from, so its Notice, where it had one, comes down.
+pub fn wait_ended(held: &Held, chat: u32) {
+    if !is_a_task(held, chat) {
+        return;
+    }
+    let quiet = held.tasks().quiet();
+    quiet.watch().wait_ended(chat, Instant::now());
+    let had = quiet.notes().remove(&chat).is_some();
+    if had {
+        held.tell_task_quiet(chat, None);
+    }
+}
+
 /// A tool line of task `chat`'s own said `said`: a shell command beginning or coming back is
-/// kept as one, anything else is activity.
+/// kept as one, anything else is activity. A tool beginning ends a wait the task declared, once
+/// the tool that declared it came back (#9559).
 pub fn doing(held: &Held, chat: u32, said: &purlis_core::doing::Said) {
     use purlis_core::doing::{Kind, Said};
     if !is_a_task(held, chat) {
@@ -127,7 +161,8 @@ pub fn doing(held: &Held, chat: u32, said: &purlis_core::doing::Said) {
             Said::Ended {
                 kind: Some(Kind::Command),
             } => watch.command_ended(chat, now),
-            _ => watch.heard(chat, now),
+            Said::Began { .. } => watch.resumed(chat, now),
+            Said::Ended { .. } => watch.tool_ended(chat, now),
         }
     }
     let had = held.tasks().quiet().notes().remove(&chat).is_some();
@@ -139,6 +174,14 @@ pub fn doing(held: &Held, chat: u32, said: &purlis_core::doing::Said) {
 /// **Looks at each open task of `held`** at `now`, and notes each that has gone quiet: to the
 /// chat that asked, and on its tab.
 pub fn look(held: &Held, now: Instant) {
+    look_with(held, now, &still_running);
+}
+
+/// [`look`], with `running` saying which background command of a task is still running
+/// ([`still_running`] in the app): asked only where the watch needs to know
+/// ([`Watch::asks_whether_running`], #9570), and outside its lock, since it asks the operating
+/// system.
+pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) -> Option<String>) {
     let tasks: Vec<(u32, u32, String)> = held
         .chats()
         .open_now()
@@ -164,26 +207,41 @@ pub fn look(held: &Held, now: Instant) {
             At::Other
         };
         let limits = crate::dispatched::limits_between(held, asker, task);
-        let note = held.tasks().quiet().watch().look(
+        // A command it waits on that still runs is said to run, not to have ended, and is
+        // looked at again until it ends (#9570).
+        let asks = held
+            .tasks()
+            .quiet()
+            .watch()
+            .asks_whether_running(task, now, at);
+        let command = asks.then(|| running(held, task)).flatten();
+        let note = held.tasks().quiet().watch().look_knowing(
             task,
             now,
             at,
             minutes(limits.quiet_note_minutes),
             minutes(limits.one_command_note_minutes),
+            command.as_deref(),
         );
         let Some(note) = note else {
             continue;
         };
         let said = note.said(&name, task);
+        let waited_on = note.waited_on().map(str::to_owned);
         tracing::info!("purlis: {said}");
         let shown = note.in_window(&name, task);
         held.tasks().quiet().notes().insert(task, shown.clone());
         held.tell_task_quiet(task, Some(shown));
         {
             let mut ledger = held.tasks().ledger();
-            ledger
-                .talk
-                .quiet_word(asker, QuietWord { chat: task, said });
+            ledger.talk.quiet_word(
+                asker,
+                QuietWord {
+                    chat: task,
+                    said,
+                    waited_on,
+                },
+            );
             ledger.landed(asker, purlis_core::dispatched::Landed::Quiet(task));
         }
         crate::dispatched::told_or_settled(held, asker);
@@ -212,6 +270,18 @@ fn on_its_commands(held: &Held, task: u32, now: Instant) -> At {
         held.tell_task_quiet(task, None);
     }
     At::OnItsCommands
+}
+
+/// **The command line of a background command of task `task`'s that is still running**
+/// (#9570), where one is: a process below the task's program holds its output file open
+/// ([`purlis_core::ownwork::running`]). None where none is, or purlis cannot tell.
+pub(crate) fn still_running(held: &Held, task: u32) -> Option<String> {
+    let program = held.chats().sessions().process_id(task)?;
+    let own = held.chats().own_now(task);
+    let conversation = held.board().conversation(task).unwrap_or_default();
+    own.commands_still_running(program, &conversation)
+        .into_iter()
+        .next()
 }
 
 fn minutes(n: u32) -> Duration {

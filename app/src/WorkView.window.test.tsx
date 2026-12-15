@@ -108,7 +108,7 @@ const START_OPTIONS = {
 /** What the core answers a save: the item saved, or the words of its refusal. */
 type Saves = (change: unknown) => WorkItemFields | { refused: string };
 
-function core(model: WorkModel = SOME_WORK, saves?: Saves) {
+function core(model: WorkModel = SOME_WORK, saves?: Saves, refuseStarts = false) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
     (cmd, args) => {
@@ -154,6 +154,8 @@ function core(model: WorkModel = SOME_WORK, saves?: Saves) {
           sessions: [],
           contributed: [],
         };
+      if (refuseStarts && cmd === "start_chat_on_item")
+        throw { words: "The pool is at its limit.", limit: null };
       if (cmd === "start_chat_on_item" || cmd === "start_chat")
         return { session: 9, label: null, notices: [], agents_md: [] };
       return null;
@@ -263,13 +265,13 @@ describe("the Work view", () => {
     await opened();
 
     await userEvent.click(screen.getByRole("radio", { name: "Board" }));
-    const open = await screen.findByRole("region", { name: "Open" });
+    const open = await screen.findByRole("group", { name: "Open" });
     expect(titles(within(open).getByRole("grid"))).toEqual([
       "Ship the board",
       "Say the due day",
       "Sort by number",
     ]);
-    const closed = screen.getByRole("region", { name: "Closed" });
+    const closed = screen.getByRole("group", { name: "Closed" });
     expect(titles(within(closed).getByRole("grid"))).toEqual([
       "Draw the progress",
       "Count every item",
@@ -277,16 +279,23 @@ describe("the Work view", () => {
     ]);
 
     await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
-    const due = await screen.findByRole("region", { name: "1.0, due 2026-12-31" });
-    expect(within(due).getByRole("progressbar", { name: "Progress of 1.0" })).toHaveAttribute(
+    const due = await screen.findByRole("group", { name: "1.0, due 2026-12-31" });
+    expect(within(due).getByRole("meter", { name: "Progress of 1.0" })).toHaveAttribute(
       "aria-valuetext",
       "2 of 3 closed",
     );
+    expect(within(due).getByText("3 items")).toBeInTheDocument();
+    expect(within(due).getByText("In acme/api and team/app")).toBeInTheDocument();
+    const groups = within(screen.getByTestId("work-by-milestone"));
+    expect(groups.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "1.0, due 2026-12-31",
+      "1.1",
+      "No milestone",
+    ]);
     expect(
-      within(screen.getByTestId("work-by-milestone"))
-        .getAllByRole("region")
-        .map((region) => region.getAttribute("aria-label")),
-    ).toEqual(["1.0, due 2026-12-31", "1.1", "No milestone"]);
+      groups.queryAllByRole("region"),
+      "one landmark per milestone is noise: the groups are no landmarks",
+    ).toEqual([]);
   });
 
   it("keeps the grouping chosen across a switch to another tab and back", async () => {
@@ -294,13 +303,13 @@ describe("the Work view", () => {
     render(<App />);
     await opened();
     await userEvent.click(screen.getByRole("radio", { name: "Milestones" }));
-    await screen.findByRole("region", { name: "1.1" });
+    await screen.findByRole("group", { name: "1.1" });
 
     await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
     await waitFor(() => expect(selected()).toContain("Port the picker"));
     await userEvent.click(within(strip()).getByRole("tab", { name: /Work · alpha/ }));
 
-    await screen.findByRole("region", { name: "1.1" });
+    await screen.findByRole("group", { name: "1.1" });
     expect(screen.getByRole("radio", { name: "Milestones" })).toBeChecked();
   });
 
@@ -387,6 +396,17 @@ describe("the Work view", () => {
     expect(workStarts(asked)).toEqual([
       { kind: "work_start", ms: expect.any(Number), at: expect.any(Number) },
     ]);
+  });
+
+  it("records nothing for a start on an item the core refused", async () => {
+    const { asked } = core(SOME_WORK, undefined, true);
+    render(<App />);
+    await opened();
+
+    await startOnItem14();
+    await waitFor(() => expect(asked.some((one) => one.cmd === "start_chat_on_item")).toBe(true));
+    await screen.findByText(/The pool is at its limit/);
+    expect(workStarts(asked)).toEqual([]);
   });
 
   it("records nothing for a chat started outside it, though it was opened before", async () => {

@@ -198,7 +198,9 @@ mod killswitch;
 mod kubectl;
 mod lifecycle;
 mod live;
+mod lockpress;
 mod lockshown;
+mod lockwarning;
 mod loginasks;
 #[cfg(unix)]
 mod loginitems;
@@ -4014,6 +4016,8 @@ fn commands() -> Builder<tauri::Wry> {
         .typ::<hibernation::Changed>()
         // What `fresh-runners-kept` carries (#4569).
         .typ::<freshkept::FreshRunnersKept>()
+        // What `queued-merges-unread` carries (#9491).
+        .typ::<mergeholds::QueuedMergesUnread>()
         // What `prerequisites-changed` carries, `project_prerequisites` answers and the hook socket
         // hands a chat's `purlis`, and the event's name (ADR 0130 §2).
         .typ::<prerequisites::Prerequisites>()
@@ -5638,7 +5642,26 @@ pub fn run() {
                 // it without reading the records again (#1495). To the window holding the
                 // project only: a line carries what a chat said.
                 // A task's question closed or off its route, in the Inbox (#4556, #4557).
-                .telling_question_updates(std::sync::Arc::new(dispatched::keep_update))
+                // So is a merge to check (#9463). Every window of the project reads its Inbox again
+                // once it is kept (#9491).
+                .telling_question_updates(dispatched::telling_windows(
+                    app.handle().clone(),
+                    dispatched::keep_update,
+                ))
+                // The requests in a merge queue, kept on this machine, and those the forge no
+                // longer says of: the window's Notice offers Stop waiting (#9491).
+                .keeping_queued_merges(purlis_core::mergequeued::Store::here())
+                .telling_queue_unread({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(move |told: mergeholds::QueuedMergesUnread| {
+                        windows::emit_for_plane(
+                            &window,
+                            &told.plane.clone(),
+                            mergeholds::QUEUE_UNREAD,
+                            &told,
+                        );
+                    })
+                })
                 // A task gone quiet, on its tab (#1981).
                 .telling_task_quiet({
                     let window = app.handle().clone();

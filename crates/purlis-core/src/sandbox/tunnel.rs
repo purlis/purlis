@@ -1097,6 +1097,6 @@ fn sweep_folder(root: &Path, within: &Path, one: &str, many: &str) -> usize {
 }
 
 /// `text` in single quotes, as a POSIX shell reads one word.
-pub(super) fn sh_quoted(text: &str) -> String {
+pub(crate) fn sh_quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }

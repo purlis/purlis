@@ -12,7 +12,8 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::forge::proxy::{
-    Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, Refusal, Unanswered, WaitingMerges,
+    Kind, MergeWaits, Node, ObjectRepo, Outcome, PullHead, PullRef, Refusal, Unanswered,
+    WaitingMerges,
 };
 use serde_json::json;
 
@@ -49,6 +50,11 @@ impl ObjectRepo for Placed {
 /// chat-a's repos, where the app says a merge ask waits exactly on the requests in `waiting`,
 /// `(repo path, number)`.
 fn scene(waiting: &'static [(&'static str, u64)]) -> (Scene, Asked) {
+    scene_where(waiting, MergeWaits::Asked)
+}
+
+/// [`scene`], where what waits on each of them is `what`.
+fn scene_where(waiting: &'static [(&'static str, u64)], what: MergeWaits) -> (Scene, Asked) {
     let asked: Asked = Arc::default();
     let noted = asked.clone();
     let waits: WaitingMerges = Arc::new(move |host, port, repo, number| {
@@ -59,6 +65,7 @@ fn scene(waiting: &'static [(&'static str, u64)]) -> (Scene, Asked) {
         waiting
             .iter()
             .any(|(r, n)| r.eq_ignore_ascii_case(repo) && *n == number)
+            .then_some(what)
     });
     let objects = kept_pulls().pull("acme/app", "PR_unnumbered", 8, "acme/app", "other");
     let s = Scene::tuned(Placed(objects), move |proxy| {
@@ -159,6 +166,48 @@ fn a_retarget_of_a_request_a_merge_ask_waits_on_is_refused_on_both_forges() {
     let said = Refusal::RetargetWhileAsked.advice().unwrap();
     assert!(said.contains("merge ask waits"), "{said}");
     assert!(said.contains("Don't merge"), "{said}");
+}
+
+/// #9491: a request in a merge queue has no ask to withdraw, so a chat is told to wait for it to
+/// land or leave; and where the forge no longer says whether it is there, that the person can
+/// let it go. Neither names Don't merge, which no row offers.
+#[test]
+fn a_retarget_of_a_queued_request_is_refused_in_words_for_the_queue() {
+    purlis_core::unsteered!();
+    for (what, refusal, says) in [
+        (
+            MergeWaits::Queued,
+            Refusal::RetargetWhileQueued,
+            &["merge queue", "wait for it to land or leave"][..],
+        ),
+        (
+            MergeWaits::QueueUnread,
+            Refusal::RetargetWhileQueueUnread,
+            &["merge queue", "cannot read", "Stop waiting"][..],
+        ),
+        (
+            MergeWaits::QueueBeingRead,
+            Refusal::RetargetWhileQueueBeingRead,
+            &["still checking", "queued", "try again shortly"][..],
+        ),
+    ] {
+        let (s, _) = scene_where(&[("acme/app", 7), ("group/proj", 3)], what);
+        for out in [
+            github_rest(&s, 7, json!({"base": "nightly"})),
+            github_graphql(
+                &s,
+                json!({"pullRequestId": "PR_kwDO_1", "baseRefName": "nightly"}),
+            ),
+            gitlab_rest(&s, "", json!({"target_branch": "nightly"})),
+        ] {
+            assert!(is_refused(&out, refusal), "{what:?}: {out:?}");
+        }
+        let said = refusal.advice().unwrap();
+        for words in says {
+            assert!(said.contains(words), "{said}");
+        }
+        assert!(!said.contains("Don't merge"), "{said}");
+    }
 }
 
 /// With no merge ask waiting, the same edits are carried as before, and an edit that moves no

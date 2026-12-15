@@ -437,6 +437,70 @@ fn a_cold_head_read_slower_than_the_hooks_wait_is_read_off_the_hook() {
     assert_eq!(read.at.sha, HEAD);
 }
 
+/// #9592, 2: a retarget's read of whether a request is queued answers within its wait, as not
+/// answered yet, where the forge is slower. Red where the route's thread waited for the forge's
+/// own timeout.
+#[test]
+fn a_landing_read_past_its_wait_is_not_answered_and_does_not_wait_on() {
+    let backend = github_over(std::sync::Arc::new(Slow {
+        recorded: recorded(request_12(main_locked())),
+        slow: "",
+        late: std::time::Duration::from_secs(3),
+    }));
+    let key = MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(HEAD).unwrap(),
+        base: Base::try_from("main").unwrap(),
+    };
+    let started = std::time::Instant::now();
+
+    let read = LandedRead::start(std::sync::Arc::from(backend), "o/r", &key);
+    let landing = read.within(std::time::Duration::from_millis(100));
+
+    assert_eq!(landing, None, "not answered yet");
+    assert!(!read.answered());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "waited for the forge: {:?}",
+        started.elapsed()
+    );
+}
+
+/// #9592, 4: every wait on one read has its answer, those that waited as it came and those that
+/// come after, and the forge is read once.
+#[test]
+fn every_wait_on_a_landing_read_has_its_one_answer() {
+    let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let counted = std::sync::Arc::clone(&reads);
+    let read = LandedRead::alongside(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        answered.recv().ok()?;
+        Some(Landing::Queued)
+    });
+
+    assert_eq!(read.within(std::time::Duration::from_millis(50)), None);
+    let said = std::thread::scope(|scope| {
+        let waits: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| read.within(std::time::Duration::from_secs(30))))
+            .collect();
+        answer.send(()).unwrap();
+        waits
+            .into_iter()
+            .map(|wait| wait.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+
+    assert_eq!(said, [Some(Some(Landing::Queued)); 2]);
+    assert!(read.answered());
+    assert_eq!(
+        read.within(std::time::Duration::ZERO),
+        Some(Some(Landing::Queued))
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 /// #9317: a head read past its wait says which read it was and how long it was waited for, so a
 /// refused merge names what to look at.
 #[test]
@@ -482,10 +546,69 @@ fn a_failed_ruleset_read_is_unknown_never_none() {
     )
     .expect("the head was read");
 
-    let Ruleset::Unknown(why) = &read.facts.ruleset else {
+    let Ruleset::NotYet(why) = &read.facts.ruleset else {
         panic!("{:?}", read.facts.ruleset);
     };
     assert!(why.contains("Server Error"), "{why}");
+    assert_eq!(read.facts.ruleset.seen(), Seen::Unknown);
+}
+
+/// #9491: a lock read the forge fails on its own side, or for a spent budget, may be answered
+/// later, so the watch is to read it again; one it refuses the sign-in stands until the person
+/// changes something, and is not read again each round. #9548: so is one the forge gave no answer
+/// to at all (a reset, a timeout); a pin, seen red only with a transport failure read as lasting.
+#[test]
+fn a_lock_read_is_still_to_read_only_where_its_failure_may_pass_by_itself() {
+    let refused = |status: u16, headers: serde_json::Value| {
+        serde_json::json!({"code": 1, "status": status, "headers": headers,
+            "out": "{\"message\": \"no\"}", "err": format!("gh: no (HTTP {status})")})
+    };
+    // No answer at all: nothing recorded the rulesets list, as a reset or a timeout leaves it.
+    let mut unanswered = lock_up_to_the_rulesets(serde_json::Value::Null);
+    unanswered.pop();
+    let backend = github_over(recorded(request_12(unanswered)));
+    let read_unanswered = read(
+        std::sync::Arc::from(backend),
+        "o/r",
+        12,
+        THE_FORGE_IS_READ_WITHIN,
+        40,
+    )
+    .expect("the head was read");
+    assert!(
+        matches!(read_unanswered.facts.ruleset, Ruleset::NotYet(_)),
+        "no answer: {:?}",
+        read_unanswered.facts.ruleset
+    );
+    assert!(read_unanswered.facts.ruleset.still_to_read(), "no answer");
+    for (reply, again, what) in [
+        (refused(502, serde_json::json!([])), true, "a bad gateway"),
+        (
+            refused(429, serde_json::json!([])),
+            true,
+            "too many requests",
+        ),
+        (
+            refused(403, serde_json::json!([["x-ratelimit-remaining", "0"]])),
+            true,
+            "a spent budget",
+        ),
+        (refused(403, serde_json::json!([])), false, "no right"),
+        (refused(404, serde_json::json!([])), false, "not found"),
+    ] {
+        let backend = github_over(recorded(request_12(lock_up_to_the_rulesets(reply))));
+        let read = read(
+            std::sync::Arc::from(backend),
+            "o/r",
+            12,
+            THE_FORGE_IS_READ_WITHIN,
+            40,
+        )
+        .expect("the head was read");
+
+        assert_eq!(read.facts.ruleset.seen(), Seen::Unknown, "{what}");
+        assert_eq!(read.facts.ruleset.still_to_read(), again, "{what}");
+    }
 }
 
 /// #6960 (d): a line that is one merge asking for its help, by a literal `--help` or `-h`
@@ -946,7 +1069,7 @@ fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
     // The watch.
     let holds = Holds::default();
     asked(&holds, 4, &request(Some(PINNED)), &still, 40).expect("asked");
-    let watched = holds.watch(&|_| None, &|_| Some((at(PUSHED), facts.clone())));
+    let watched = holds.watch(&|_, _| None, &|_, _| Some((at(PUSHED), facts.clone())));
     assert_eq!(
         watched,
         [Watched::Retired(HeadMoved {
@@ -965,4 +1088,69 @@ fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
         Ok(Refreshed::Moved)
     );
     assert_eq!(holds.every()[0].key.head.as_str(), PUSHED);
+}
+
+/// #9548, 3: the lock's gaps change and the request's head moves, in one read. The ask raised at
+/// the new head in the old one's place still says the lock changed: its first gaps are the first
+/// ask's, the base being the same. Into another base, the lock is another's, and it starts over.
+/// Red where an ask raised again at a moved head took the new read's gaps as its first.
+#[test]
+fn a_lock_that_changed_as_the_head_moved_still_says_so() {
+    const WAS: &str = "0123456789abcdef0123456789abcdef01234567";
+    const NOW: &str = "89abcdef0123456789abcdef0123456789abcdef";
+    let facts = |gaps: &str| Facts {
+        title: "t".to_owned(),
+        author: "a".to_owned(),
+        checks: crate::forge::checks::Checks::unknown("not read"),
+        ruleset: Ruleset::Protects,
+        gaps: gaps.to_owned(),
+        approved_by: None,
+        squash: false,
+        read_at: 40,
+    };
+    let at = |head: &str, base: &str| MergeKey {
+        repo: Repo::try_from("o/r").unwrap(),
+        number: 12,
+        head: HeadSha::try_from(head).unwrap(),
+        base: Base::try_from(base).unwrap(),
+    };
+    let changed = |holds: &Holds| holds.every()[0].lock_changed();
+
+    // A re-read, as a press, Merge once or the watch makes.
+    let holds = Holds::default();
+    holds.raise(4, at(WAS, "main"), facts("first gaps"), 40);
+    assert_eq!(
+        holds.refresh(
+            4,
+            &at(WAS, "main"),
+            at(NOW, "main"),
+            facts("one more bypass"),
+            Reread::Presses
+        ),
+        Ok(Refreshed::Moved)
+    );
+    assert!(changed(&holds), "a re-read");
+
+    // A chat's try again at the moved head.
+    let holds = Holds::default();
+    holds.raise(4, at(WAS, "main"), facts("first gaps"), 40);
+    assert_eq!(
+        holds.raise(4, at(NOW, "main"), facts("one more bypass"), 41),
+        Raised::New
+    );
+    assert!(changed(&holds), "a try again");
+
+    // Into another base, its own lock is the first.
+    let holds = Holds::default();
+    holds.raise(4, at(WAS, "main"), facts("first gaps"), 40);
+    holds
+        .refresh(
+            4,
+            &at(WAS, "main"),
+            at(NOW, "nightly"),
+            facts("nightly's gaps"),
+            Reread::Presses,
+        )
+        .expect("moved");
+    assert!(!changed(&holds), "another base");
 }

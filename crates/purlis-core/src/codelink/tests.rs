@@ -249,6 +249,225 @@ fn a_bundle_cut_short_is_refused_and_the_runners_refs_stay_where_they_were() {
     assert_eq!(held_refs(&world.runner_repo()).unwrap(), held_before);
 }
 
+/// **A bundle whose base the runner lacks is refused `missing_base` by its prerequisite**
+/// (#9345, D8.8 of #9337): the commit the bundle was cut against is not held, which the runner
+/// finds by reading the bundle's own prerequisite lines and asking git for each commit by exit
+/// status, never by git's words; it names the commits, and nothing moves.
+#[test]
+fn a_bundle_whose_base_the_runner_lacks_is_refused_missing_base_by_its_prerequisite() {
+    let world = World::new();
+    let main = git(&world.desktop, &["rev-parse", "main"]);
+    let into = world.bundle_path("based.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        None,
+        "fix",
+        std::slice::from_ref(&main),
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+
+    let refused = receive(&world.runner_repo(), Some(&into), &sent.refs, None);
+
+    assert_eq!(
+        refused,
+        Err(Refused::MissingBase {
+            reason: Base::Prerequisite,
+            oids: vec![main],
+        })
+    );
+    assert!(held_refs(&world.runner_repo()).unwrap().is_empty());
+}
+
+/// **A bundle whose base commit the runner holds without its objects is refused `missing_base`
+/// by its objects** (#9345): git takes such a bundle and leaves a repository that cannot check
+/// it out, so the runner asks git, by exit status, whether every object of each prerequisite's
+/// tree is held before it takes anything.
+#[test]
+fn a_bundle_whose_bases_objects_the_runner_lacks_is_refused_missing_base_by_its_objects() {
+    let world = World::new();
+    let first = world.push_fix(&[]);
+    let held_before = held_refs(&world.runner_repo()).unwrap();
+    let base = named(&first, "refs/heads/fix").unwrap().oid.clone();
+    let tree = git(
+        &world.runner_repo(),
+        &["rev-parse", &format!("{base}^{{tree}}")],
+    );
+    loosened(&world.runner_repo());
+    let loose = world
+        .runner_repo()
+        .join(".git/objects")
+        .join(&tree[..2])
+        .join(&tree[2..]);
+    std::fs::remove_file(&loose).expect("the base's tree was a loose object");
+    commit(&world.desktop, "fix.txt", "fixed again\n");
+    let into = world.bundle_path("objects.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        None,
+        "fix",
+        std::slice::from_ref(&base),
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+
+    let refused = receive(&world.runner_repo(), Some(&into), &sent.refs, None);
+
+    assert_eq!(
+        refused,
+        Err(Refused::MissingBase {
+            reason: Base::Objects,
+            oids: vec![base],
+        })
+    );
+    assert_eq!(held_refs(&world.runner_repo()).unwrap(), held_before);
+}
+
+/// Every object `repo` holds in a pack, held loose instead, so a test can remove one.
+fn loosened(repo: &Path) {
+    let packs = repo.join(".git/objects/pack");
+    for entry in std::fs::read_dir(&packs).unwrap() {
+        let pack = entry.unwrap().path();
+        if pack.extension().is_none_or(|ext| ext != "pack") {
+            continue;
+        }
+        let moved = repo.with_file_name("moved.pack");
+        std::fs::rename(&pack, &moved).unwrap();
+        std::fs::remove_file(pack.with_extension("idx")).unwrap();
+        let mut unpacking = std::process::Command::new("git");
+        unpacking
+            .args(["unpack-objects", "-q"])
+            .current_dir(repo)
+            .stdin(std::fs::File::open(&moved).unwrap());
+        let unpacked = crate::forklock::status(&mut unpacking).unwrap();
+        assert!(unpacked.success());
+        std::fs::remove_file(&moved).unwrap();
+    }
+}
+
+/// **Only the prerequisites that are short are named** (#9345, review of #9526): of two base
+/// commits the runner holds, the one whose tree is gone is named, and the whole one is not.
+#[test]
+fn only_the_base_commits_whose_objects_are_short_are_named() {
+    let world = World::new();
+    let first = world.push_fix(&[]);
+    let whole = named(&first, "refs/heads/fix").unwrap().oid.clone();
+    let main = git(&world.desktop, &["rev-parse", "main"]);
+    let runner = world.runner_repo();
+    receive(
+        &runner,
+        None,
+        &[Ref {
+            name: "refs/heads/main".into(),
+            oid: main.clone(),
+        }],
+        None,
+    )
+    .unwrap();
+    loosened(&runner);
+    // `fix` was cut from `main` with a file of its own, so its tree differs from main's.
+    let tree = git(&runner, &["rev-parse", &format!("{main}^{{tree}}")]);
+    std::fs::remove_file(
+        runner
+            .join(".git/objects")
+            .join(&tree[..2])
+            .join(&tree[2..]),
+    )
+    .expect("main's tree was a loose object");
+
+    assert_eq!(objects_short(&runner, &[whole, main.clone()]), vec![main]);
+}
+
+/// **A base whose every commit is whole on its own is not refused** (#9345, review of #9532):
+/// where the walk over all of them failed and each commit's own passes, no commit is short, so
+/// nothing is refused as one that holds "0 commits"; a short one is refused naming it.
+#[test]
+fn a_base_with_no_commit_short_is_not_refused_and_a_short_one_is_named() {
+    assert_eq!(objects_refused(Vec::new()), Ok(()));
+    assert_eq!(
+        objects_refused(vec!["1".repeat(40)]),
+        Err(Refused::MissingBase {
+            reason: Base::Objects,
+            oids: vec!["1".repeat(40)],
+        })
+    );
+}
+
+/// **A missing base's sentence names a few commits, never all** (#9345, review of #9526): a
+/// person reads it in the step's line; the data carries every one.
+#[test]
+fn a_missing_bases_sentence_names_how_many_and_the_first_few() {
+    let oids: Vec<String> = (0..5).map(|digit| digit.to_string().repeat(40)).collect();
+
+    let said = missing_base_said(Base::Prerequisite, &oids);
+
+    assert!(said.contains(&oids[0]), "{said}");
+    assert!(said.contains(&oids[1]), "{said}");
+    assert!(!said.contains(&oids[2]), "{said}");
+    assert!(said.contains("5 commits"), "{said}");
+    assert!(said.contains("3 more"), "{said}");
+    let one = missing_base_said(Base::Objects, &oids[..1]);
+    assert!(!one.contains("commits"), "{one}");
+    assert!(one.contains(&oids[0]), "{one}");
+}
+
+/// **A bundle that takes nothing is not refused for its base** (#9345, review of #9526): every
+/// head it carries is checked out on the runner, so nothing is fetched and its base is never
+/// stood on.
+#[test]
+fn a_bundle_that_takes_nothing_is_not_refused_for_a_base_the_runner_lacks() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    made(&runner).unwrap();
+    let fix = git(&world.desktop, &["rev-parse", "fix"]);
+    let tree = world.project.join("workspaces/app/.worktrees/web/fix");
+    // The runner's chat has `fix` checked out, at a commit of its own, and holds no `main`.
+    git(&runner, &["checkout", "-q", "--orphan", "own"]);
+    commit(&runner, "own.txt", "the runner's own\n");
+    git(&runner, &["branch", "fix"]);
+    git(&runner, &["checkout", "-q", "--detach"]);
+    git(
+        &runner,
+        &["worktree", "add", "-q", tree.to_str().unwrap(), "fix"],
+    );
+    let main = git(&world.desktop, &["rev-parse", "main"]);
+    let into = world.bundle_path("based.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        None,
+        "fix",
+        std::slice::from_ref(&main),
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+    assert!(sent.refs.iter().any(|one| one.oid == fix));
+
+    let taken = receive(&runner, Some(&into), &sent.refs, None);
+
+    assert!(taken.is_ok(), "{taken:?}");
+}
+
+/// **The runner's binary says a missing base by its code, with its reason and commits as data**
+/// (#9345): what crosses the link to the window, which reads it by code.
+#[cfg(unix)]
+#[test]
+fn a_missing_base_is_refused_to_the_window_by_its_code_with_its_commits() {
+    use purlis_host::protocol::session;
+    let refusal = code_refused(Refused::MissingBase {
+        reason: Base::Objects,
+        oids: vec!["2".repeat(40)],
+    });
+    assert_eq!(refusal.code, session::MISSING_BASE);
+    let data = refusal.data();
+    assert_eq!(data.reason, Some(session::RefusalReason::Objects));
+    assert_eq!(data.oids, vec!["2".repeat(40)]);
+}
+
 #[test]
 fn a_bundle_that_carries_a_ref_it_did_not_name_is_refused_and_nothing_moves() {
     let world = World::new();
@@ -912,6 +1131,197 @@ fn a_fresh_repository_is_checked_out_at_the_branch_with_its_uncommitted_work_and
     );
     assert_eq!(read("fix.txt").as_deref(), Some("the runner chat's work\n"));
     assert_eq!(git(&runner, &["rev-parse", "HEAD"]), fix);
+}
+
+/// **The desktop sends `fix` whole, with its uncommitted work, naming it to check out**, as a
+/// chat's start does into a runner that holds nothing.
+fn send_fix_checked_out(world: &World) -> Result<Vec<Ref>, Refused> {
+    let into = world.bundle_path("fix.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        Some((world.desktop.as_path(), &[][..])),
+        "fix",
+        &[],
+        &into,
+        &world.scratch(),
+    )?;
+    let bundle = (sent.bundled == Bundled::Wrote).then_some(into.as_path());
+    receive(
+        &world.runner_repo(),
+        bundle,
+        &sent.refs,
+        Some("refs/heads/fix"),
+    )
+}
+
+/// Whether HEAD names a commit in `repo`: a check-out finished there.
+fn born(repo: &Path) -> bool {
+    crate::testgit::run(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok()
+}
+
+#[test]
+fn a_take_that_died_before_its_restore_is_checked_out_whole_by_the_next_receive() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("fix.txt"), "fixed better\n").unwrap();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    a_take_dies_before_its_restore_in_a_test(&runner);
+
+    send_fix_checked_out(&world).expect_err("the first take dies");
+    assert!(!born(&runner), "a take that died leaves HEAD unborn");
+    assert!(
+        !runner.join("new.txt").exists(),
+        "it died before its restore"
+    );
+
+    send_fix_checked_out(&world).expect("the next take");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    let read = |file: &str| std::fs::read_to_string(runner.join(file)).ok();
+    assert_eq!(read("fix.txt").as_deref(), Some("fixed better\n"));
+    assert_eq!(read("new.txt").as_deref(), Some("brand new\n"));
+}
+
+#[test]
+fn a_redo_removes_the_new_files_of_a_take_that_died_and_no_other_untracked_file() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    a_take_dies_in_a_test(&runner, DiesAt::AfterRestore);
+    send_fix_checked_out(&world).expect_err("the first take dies after its restore");
+    assert!(!born(&runner));
+    assert!(
+        runner.join("new.txt").is_file(),
+        "it died with its new file written"
+    );
+    // A file in the runner's tree that no snapshot wrote.
+    std::fs::write(runner.join("mine.txt"), "not purlis's\n").unwrap();
+
+    // The person drops the new file and changes another before the next start.
+    std::fs::remove_file(world.desktop.join("new.txt")).unwrap();
+    std::fs::write(world.desktop.join("fix.txt"), "fixed again\n").unwrap();
+    send_fix_checked_out(&world).expect("the next take");
+
+    assert!(
+        !runner.join("new.txt").exists(),
+        "the dead take's new file is gone with the snapshot that had it"
+    );
+    assert_eq!(
+        std::fs::read_to_string(runner.join("mine.txt"))
+            .ok()
+            .as_deref(),
+        Some("not purlis's\n"),
+        "an untracked file no snapshot wrote is never touched"
+    );
+    assert_eq!(
+        std::fs::read_to_string(runner.join("fix.txt"))
+            .ok()
+            .as_deref(),
+        Some("fixed again\n")
+    );
+    let status = crate::testgit::run(&runner, &["status", "--porcelain"]).out;
+    assert!(status.contains(" M fix.txt"), "{status}");
+    assert!(status.contains("?? mine.txt"), "{status}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stale_index_lock_or_head_lock_of_a_killed_git_is_cleared_while_head_is_unborn() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    a_take_dies_before_its_restore_in_a_test(&runner);
+    send_fix_checked_out(&world).expect_err("the first take dies");
+    // As a git killed outright leaves them.
+    std::fs::write(runner.join(".git/index.lock"), "").unwrap();
+    std::fs::write(runner.join(".git/HEAD.lock"), "").unwrap();
+
+    send_fix_checked_out(&world).expect("the next take clears them and checks out");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    assert!(runner.join("new.txt").is_file());
+    assert!(!runner.join(".git/index.lock").exists());
+    assert!(!runner.join(".git/HEAD.lock").exists());
+
+    // Once something is checked out, a lock there is never the take's to clear.
+    std::fs::write(runner.join(".git/index.lock"), "").unwrap();
+    send_fix_checked_out(&world).expect("a take into a repository checked out already");
+    assert!(runner.join(".git/index.lock").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lock_file_is_cleared_only_once_no_other_take_holds_the_repository() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    a_take_dies_before_its_restore_in_a_test(&runner);
+    send_fix_checked_out(&world).expect_err("the first take dies");
+    std::fs::write(runner.join(".git/index.lock"), "").unwrap();
+
+    // Another take at work in the repository, as its lock on `.git` says.
+    let other = std::fs::File::open(runner.join(".git")).unwrap();
+    other.lock().unwrap();
+    let (done, waited) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _ = done.send(send_fix_checked_out(&world).map(|_| ()));
+        });
+        assert!(
+            matches!(
+                waited.recv_timeout(std::time::Duration::from_millis(500)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ),
+            "the take waits while another holds the repository"
+        );
+        assert!(
+            runner.join(".git/index.lock").exists(),
+            "and clears nothing meanwhile"
+        );
+        other.unlock().unwrap();
+        waited
+            .recv()
+            .unwrap()
+            .expect("the take goes on once the other lets go");
+    });
+    assert!(!runner.join(".git/index.lock").exists());
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+}
+
+#[test]
+fn after_a_take_the_index_knows_each_files_times_so_plumbing_sees_only_the_snapshots_changes() {
+    let world = World::new();
+    commit(&world.desktop, "keep.txt", "kept as it is\n");
+    std::fs::write(world.desktop.join("fix.txt"), "fixed better\n").unwrap();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    send_fix_checked_out(&world).expect("taken");
+
+    // Asked before anything refreshes the index, as a chat's own tooling may ask it.
+    let changed = git(&world.runner_repo(), &["diff-files", "--name-only"]);
+    assert_eq!(changed, "fix.txt", "only what the snapshot changed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repository_whose_git_is_a_file_is_checked_out_with_nothing_to_clear() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("new.txt"), "brand new\n").unwrap();
+    let runner = world.runner_repo();
+    let elsewhere = world.top.join("runner/elsewhere.git");
+    git(
+        &world.top,
+        &[
+            "init",
+            "-q",
+            "-b",
+            UNBORN,
+            "--separate-git-dir",
+            elsewhere.to_str().unwrap(),
+            runner.to_str().unwrap(),
+        ],
+    );
+    assert!(runner.join(".git").is_file());
+
+    send_fix_checked_out(&world).expect("checked out");
+    assert_eq!(git(&runner, &["symbolic-ref", "HEAD"]), "refs/heads/fix");
+    assert!(runner.join("new.txt").is_file());
 }
 
 #[test]

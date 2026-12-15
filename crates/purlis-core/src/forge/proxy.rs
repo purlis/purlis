@@ -86,9 +86,9 @@ pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
     Decision, DispatchRef, DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames,
-    NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches, Refusal, RetryRef,
-    TipSource, TouchedRepo, Unanswered, WaitingMerges, follows_gitlab_ci_storage,
-    is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches,
+    Refusal, RetryRef, TipSource, TouchedRepo, Unanswered, WaitingMerges,
+    follows_gitlab_ci_storage, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -780,6 +780,8 @@ impl ForgeProxy {
     /// Whatever it enrols, the pin is read on every request and connection all the same, so a pin
     /// set later reaches the chat at once.
     pub fn enrol(&self, chat: &ChatId, repos: Vec<AllowedRepo>) -> Sentinel {
+        // A chat enrolled again after it ended has its refused writes listed afresh (#9411).
+        self.audit.chat_started(chat);
         let mut policy = ChatPolicy::new(repos);
         if let Some(tips) = &self.tips {
             policy = policy.with_tips(tips.clone());
@@ -883,7 +885,8 @@ impl ForgeProxy {
     }
 
     /// A chat ends: its sentinel stops working at once, and its policy goes, with any renewal it
-    /// was told to wait for. Its audit stays.
+    /// was told to wait for. Its audit stays, and the forge-write log is given the count of its
+    /// refusals not yet written (#9411).
     pub fn retire(&self, chat: &ChatId) {
         self.policies
             .lock()
@@ -894,6 +897,8 @@ impl ForgeProxy {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(chat);
         self.sentinels.revoke(chat);
+        // The count of its refusals the forge-write log has not had yet is written now.
+        self.audit.chat_ended(chat);
     }
 
     /// Whether `host` is the API host of one of `chat`'s GitHub repos on port 443 (see

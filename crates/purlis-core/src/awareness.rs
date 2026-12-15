@@ -325,14 +325,21 @@ pub struct Working {
     /// prompt or block cleared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back_at_work: Vec<String>,
-    /// **The chat's own tasks still open** (only for [`Tell::Turn`], #3788): said at every turn
-    /// while there is one, so a chat keeps the picture across a compaction. At most
-    /// [`MOST_ROWS`]; how many more in [`Self::more_tasks`].
+    /// **The chat's own tasks still open** (only for [`Tell::Turn`], #3788): every one, as
+    /// [`answer`] gives them. Once the app has held it to what the chat was told
+    /// ([`Working::roster_since`], #9570), only those whose state changed since its last turn,
+    /// at most [`MOST_ROWS`], with how many more changed in [`Self::more_tasks`] and how many
+    /// did not in [`Self::unchanged_tasks`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub open_tasks: Vec<OpenTask>,
     /// How many more open tasks there were than are listed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more_tasks: usize,
+    /// **How many open tasks are as the chat's last turn was told them** (#9570), and so left
+    /// out of [`Self::open_tasks`]: the roster says how many, and that `dispatch_list` shows
+    /// them all.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchanged_tasks: usize,
 }
 
 /// One of a chat's own open tasks, as its turn's roster says it (#3788): **its number, its
@@ -374,9 +381,9 @@ impl Working {
     /// by its number, name and liveness: tasks whose dispatch still runs that this app cannot
     /// reach, so the chat does not take one for a task at work, nor forget it. One whose chat
     /// never started says so, as its list row does (#8371), and not that a restart orphaned it.
-    /// Held to [`MOST_ROWS`] with the rest. Only a turn's answer carries a roster, so only it is
-    /// given these. A task known only by its dispatch record comes as number 0, which names no
-    /// chat (#3932).
+    /// Held to [`MOST_ROWS`] with the rest by [`Self::roster_since`]. Only a turn's answer
+    /// carries a roster, so only it is given these. A task known only by its dispatch record
+    /// comes as number 0, which names no chat (#3932).
     pub fn with_orphans(
         mut self,
         orphans: impl IntoIterator<Item = (u32, String, crate::dispatchliveness::Liveness)>,
@@ -390,10 +397,63 @@ impl Working {
             long: false,
             liveness: Some(liveness),
         }));
-        self.more_tasks += all.len().saturating_sub(MOST_ROWS);
-        all.truncate(MOST_ROWS);
         self.open_tasks = all;
         self
+    }
+
+    /// **Its roster as what changed since the chat's last turn** (#9570): the open tasks whose
+    /// state, prompt, liveness or restart differ from what `told` holds of them, or that it was
+    /// not told of, at most [`MOST_ROWS`] with how many more changed ([`Self::more_tasks`]),
+    /// and how many others there are ([`Self::unchanged_tasks`]). Compared before it is cut
+    /// to [`MOST_ROWS`], so a change past the cap is counted, and listed at a later turn.
+    ///
+    /// `told` is not moved: what the chat is told by it comes back as a [`RosterTold`], for
+    /// [`Told::roster_delivered`] once the answer reached the chat. A turn's answer only, once
+    /// its liveness and orphans are in ([`Self::with_liveness`], [`Self::with_orphans`]): a
+    /// start briefing clears what was told ([`answer`]), so the first turn after it lists
+    /// every task.
+    #[must_use]
+    pub fn roster_since(mut self, told: &Told) -> (Self, RosterTold) {
+        let before = &told.roster;
+        let (mut changed, unchanged): (Vec<OpenTask>, Vec<OpenTask>) =
+            std::mem::take(&mut self.open_tasks)
+                .into_iter()
+                .partition(|task| {
+                    let (key, row) = RosterRow::of(task);
+                    before.get(&key) != Some(&row)
+                });
+        let unlisted = changed.split_off(MOST_ROWS.min(changed.len()));
+        // What the chat is told now: every task as it is, but a change it is not listed,
+        // which stays as it was told, so a later turn lists it.
+        let mut now: BTreeMap<(u32, String), RosterRow> = changed
+            .iter()
+            .chain(&unchanged)
+            .map(RosterRow::of)
+            .collect();
+        for task in &unlisted {
+            let (key, _) = RosterRow::of(task);
+            if let Some(was) = before.get(&key) {
+                now.insert(key, was.clone());
+            }
+        }
+        self.more_tasks = unlisted.len();
+        self.open_tasks = changed;
+        self.unchanged_tasks = unchanged.len();
+        (self, RosterTold(now))
+    }
+}
+
+/// **What a turn's roster tells the chat** (#9570, [`Working::roster_since`]): kept as what it
+/// was told only once the turn's answer reached it ([`Told::roster_delivered`]), so an answer
+/// its hook never read is listed again at the next turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RosterTold(BTreeMap<(u32, String), RosterRow>);
+
+impl Told {
+    /// **The chat has the roster `told`**: what [`Working::roster_since`] compares its next
+    /// turn's with (#9570).
+    pub fn roster_delivered(&mut self, told: RosterTold) {
+        self.roster = told.0;
     }
 }
 
@@ -419,6 +479,37 @@ pub struct Told {
     /// Its own tasks it was told are waiting on the person, by the app's number: one leaves
     /// once it is no longer waiting, so its next prompt is told again.
     waiting: std::collections::BTreeSet<u32>,
+    /// **Its own open tasks as its last turn's roster had them** (#9570), by number and name
+    /// (an orphan known by its record alone has number 0): what [`Working::roster_since`]
+    /// compares a turn's roster with.
+    roster: BTreeMap<(u32, String), RosterRow>,
+}
+
+/// What a roster row says of a task that is news when it changes (#9570): its state, whether
+/// it is stopped on the person or long-running, whether its program runs and how it stands
+/// across a restart. Never when it was last heard from, which changes every turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RosterRow {
+    state: Doing,
+    on_the_person: bool,
+    long: bool,
+    running: Option<bool>,
+    restart: Option<crate::dispatchliveness::Restart>,
+}
+
+impl RosterRow {
+    fn of(task: &OpenTask) -> ((u32, String), Self) {
+        (
+            (task.chat, task.name.clone()),
+            Self {
+                state: task.state,
+                on_the_person: task.on_the_person,
+                long: task.long,
+                running: task.liveness.as_ref().map(|live| live.running),
+                restart: task.liveness.as_ref().map(|live| live.restart),
+            },
+        )
+    }
 }
 
 /// How far along a chat was when its reader was told of it. Coarser than [`Doing`] on purpose:
@@ -541,6 +632,10 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
     if tell != Tell::Asked {
         told.picture = now;
     }
+    // A start briefing begins the chat's picture again: its first turn lists every task.
+    if tell == Tell::Start {
+        told.roster.clear();
+    }
     let more_changes = changes.len().saturating_sub(MOST_ROWS);
     changes.truncate(MOST_ROWS);
     let (waiting_on_you, back_at_work) = match tell {
@@ -551,12 +646,12 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
         }
         Tell::Asked | Tell::Start => (Vec::new(), Vec::new()),
     };
-    let mut open_tasks = match tell {
+    // Every one: held to [`MOST_ROWS`] once compared with what the chat was told (#9570,
+    // [`Working::roster_since`]), so a change past the cap is not lost.
+    let open_tasks = match tell {
         Tell::Turn => open_tasks(known, chat),
         Tell::Asked | Tell::Start => Vec::new(),
     };
-    let more_tasks = open_tasks.len().saturating_sub(MOST_ROWS);
-    open_tasks.truncate(MOST_ROWS);
     Some(Working {
         picture,
         changes,
@@ -564,7 +659,8 @@ pub fn answer(known: &[Known], chat: u32, tell: Tell, told: &mut Told) -> Option
         waiting_on_you,
         back_at_work,
         open_tasks,
-        more_tasks,
+        more_tasks: 0,
+        unchanged_tasks: 0,
     })
 }
 
@@ -867,10 +963,45 @@ fn back_line(working: &Working) -> Option<String> {
 }
 
 /// The roster of a chat's own open tasks (#3788), said at every turn while it has one: each
-/// by number, name and state, and what to do with one instead of dispatching it again.
+/// by number, name and state, and what to do with one instead of dispatching it again. Where
+/// the app left out the tasks its last turn was told as they are (#9570), it lists the others
+/// and says how many those are; where none changed, only how many.
 fn roster_line(working: &Working) -> Option<String> {
+    let unchanged = working.unchanged_tasks;
+    let as_told = |n: usize| {
+        if n == 1 {
+            "is as your last turn was told it"
+        } else {
+            "are as your last turn was told them"
+        }
+    };
     if working.open_tasks.is_empty() {
-        return None;
+        let more = working.more_tasks;
+        if unchanged == 0 && more == 0 {
+            return None;
+        }
+        if unchanged == 0 {
+            return Some(format!(
+                "⬢ Your open tasks: {more} changed since your last turn, not listed here; `{}` \
+                 shows them all.",
+                crate::chattools::DISPATCH_LIST,
+            ));
+        }
+        let (tasks, shows) = if unchanged == 1 && more == 0 {
+            ("task", "shows it")
+        } else {
+            ("tasks", "shows them all")
+        };
+        let and_more = if more == 0 {
+            String::new()
+        } else {
+            format!(", and {more} more not listed here")
+        };
+        return Some(format!(
+            "⬢ Your {unchanged} open {tasks} {}{and_more}; `{}` {shows}.",
+            as_told(unchanged),
+            crate::chattools::DISPATCH_LIST,
+        ));
     }
     let mut said: Vec<String> = working
         .open_tasks
@@ -916,8 +1047,18 @@ fn roster_line(working: &Working) -> Option<String> {
     if working.more_tasks > 0 {
         said.push(format!("and {} more", working.more_tasks));
     }
+    let heading = if unchanged == 0 {
+        "Your open tasks"
+    } else {
+        said.push(format!(
+            "{unchanged} {} {}",
+            if unchanged == 1 { "other" } else { "others" },
+            as_told(unchanged)
+        ));
+        "Your open tasks that changed since your last turn"
+    };
     Some(format!(
-        "⬢ Your open tasks ({AS_DATA}): {}. Look after one of these with `{}`, `{}` or `{}` \
+        "⬢ {heading} ({AS_DATA}): {}. Look after one of these with `{}`, `{}` or `{}` \
          before dispatching the same work again; `{}` shows them all.",
         said.join("; "),
         crate::chattools::DISPATCH_WAIT,

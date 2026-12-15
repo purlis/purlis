@@ -225,6 +225,7 @@ fn the_other_hosts_own_refusal_is_passed_on_as_it_was_said() {
     let theirs = Refusal {
         code: session::NOT_STARTED.into(),
         why: "the harness was not found".into(),
+        data: None,
     };
     assert_eq!(refused(&CallError::Refused(theirs.clone())), theirs);
 }

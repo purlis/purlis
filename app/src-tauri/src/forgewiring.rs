@@ -1306,9 +1306,10 @@ pub(crate) fn context_in(
     context
 }
 
-/// **Whether a merge ask of the open project at `project` waits on request `number` of `repo`
-/// on the forge at `host` and `port`** (#9444): [`AppHeldSinks::merge_waits`], read from the
-/// window's [`crate::planes::Planes`]. No where the project is not open. The journey test of
+/// **What waits of the merge of request `number` of `repo` on the forge at `host` and `port`, in
+/// the project at `project`** (#9444): [`AppHeldSinks::merge_waits`], read from the window's
+/// [`crate::planes::Planes`]. Where the project is not open, only a request kept as in a merge
+/// queue waits (#9491). The journey test of
 /// the route's retarget refusal drives this, through a route and the plane's own merge holds
 /// (#9463).
 pub(crate) fn merge_waits_in(
@@ -1318,10 +1319,13 @@ pub(crate) fn merge_waits_in(
     port: u16,
     repo: &str,
     number: u64,
-) -> bool {
-    planes
-        .held_at(project)
-        .is_some_and(|held| held.merge_holds().waits_on(host, port, repo, number))
+) -> Option<purlis_core::forge::proxy::MergeWaits> {
+    match planes.held_at(project) {
+        Some(held) => crate::mergeholds::waits_in(&*held, host, port, repo, number),
+        None => planes.queued_merges().and_then(|store| {
+            crate::mergeholds::kept_queued(store, project, host, port, repo, number)
+        }),
+    }
 }
 
 impl HeldSinks for AppHeldSinks {
@@ -1347,7 +1351,14 @@ impl HeldSinks for AppHeldSinks {
         }
     }
 
-    fn merge_waits(&self, project: &Path, host: &str, port: u16, repo: &str, number: u64) -> bool {
+    fn merge_waits(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        number: u64,
+    ) -> Option<purlis_core::forge::proxy::MergeWaits> {
         use tauri::Manager as _;
         merge_waits_in(
             &self.app.state::<crate::planes::Planes>(),
@@ -1434,6 +1445,37 @@ impl Notices for AppNotices {
     fn sign_in_ok(&self, project: &Path, session: u32, host: &str) {
         if let Some(held) = self.open_at(project) {
             held.noticed().sign_in_ok(session, host);
+        }
+    }
+
+    /// **G12b**: the run's repos' locks are read off the start's thread, and the chat's pane is
+    /// told of each that is open, with `warn` where the day's warning of it was not yet seen, and
+    /// of each whose lock was not read (#9507).
+    /// Nothing is kept here: only the window, once the person saw the warning, uses up the day
+    /// (`lockwarning::lock_warning_shown`). The chat goes on.
+    fn route_given(&self, project: &Path, session: u32, repos: &[(String, String)]) {
+        let Some(held) = self.open_at(project) else {
+            return;
+        };
+        let project = project.to_owned();
+        let repos = repos.to_vec();
+        let spawned = std::thread::Builder::new()
+            .name("purlis-lock-warning".to_owned())
+            .spawn(move || {
+                let found = crate::lockwarning::look(&project, &repos, crate::lockwarning::today());
+                // A chat that closed while its locks were read is told nothing.
+                if held
+                    .chats()
+                    .open_now()
+                    .iter()
+                    .any(|open| open.session == session)
+                {
+                    held.noticed().lock_unread(session, found.unread);
+                    held.noticed().lock_open(session, found.unlocked);
+                }
+            });
+        if let Err(why) = spawned {
+            tracing::warn!("purlis: a chat's repos' locks were not read ({why})");
         }
     }
 }

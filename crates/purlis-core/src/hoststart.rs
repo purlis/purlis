@@ -861,7 +861,13 @@ fn studio_env_of(starting: &Starting<'_>) -> Option<(String, String)> {
 /// without a settings folder. A declared tool's run takes neither variable
 /// ([`crate::sandbox::tools::a_run_starts_from`]). A temporary folder of its own is made where
 /// the wrap names none; where none can be made, the programs say why themselves.
+///
+/// **A folder the wrap already set stands** (#8288): a chat wired to its forge route has
+/// `GH_CONFIG_DIR` pointed at the route's own folder, whose `http_unix_socket` is what carries
+/// its `gh` to the desktop. A second pair of the same name would win or lose by how the two paths
+/// sort.
 fn forge_programs_settings_in(wrapped: &[(String, String)]) -> Vec<(String, String)> {
+    let set = |var: &str| wrapped.iter().any(|(name, _)| name == var);
     let at = wrapped
         .iter()
         .find(|(var, _)| var == "TMPDIR")
@@ -878,8 +884,10 @@ fn forge_programs_settings_in(wrapped: &[(String, String)]) -> Vec<(String, Stri
             ("GH_CONFIG_DIR", "forge/gh"),
             ("GLAB_CONFIG_DIR", "forge/glab"),
         ]
+        .into_iter()
+        .filter(|(var, _)| !set(var))
         .map(|(var, below)| (var.to_owned(), at.join(below).display().to_string()))
-        .to_vec()
+        .collect()
     })
 }
 

@@ -3066,20 +3066,31 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // of each repo's issues, private repos' included, and what the Work view draws. No chat reads
     // it, so none learns a private repo's items through it, and none writes it, so none plants
     // an item the window then shows as the forge's.
-    // ...and the lock's two stores (G7, #7207): each repo's last lock read, and the gaps the
-    // person accepted. No chat writes them, so none accepts a way past the lock for the person
-    // or shows a repo locked that is not, and none reads them, so none learns which ways the
+    // ...and the lock's stores (G7, #7207; G12b, #7208): each repo's last lock read, the gaps the
+    // person accepted, and the day the window last warned of a repo's open lock. No chat writes
+    // them, so none accepts a way past the lock for the person, shows a repo locked that is not,
+    // or keeps the person from being warned, and none reads them, so none learns which ways the
     // person left open.
+    // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
+    // by, so no chat writes it and takes its own request off it.
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
     // chat reaches it.
+    // ...and a runner's code store (#9354, ADR 0067 as amended 2026-12-15): what an ended send
+    // brought and the forge's quarantine repositories, from which a project's clone is built. A
+    // chat that wrote it would choose what a clone holds, or plant what a credentialed fetch runs
+    // with, and one that read the quarantine would read what a forge credential fetched. Held
+    // before its host first makes it, so a chat started first finds it held once it is there.
     for data in Homes::data_homes(machine) {
         for dir in [
             crate::forgewire::OBJECT_CACHE_DIR,
             crate::work::cache::DIR,
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
+            crate::mergequeued::DIR,
+            crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
+            crate::codelink::store::DIR,
         ] {
             paths.push(Denial {
                 class: Class::Integrity,
@@ -5609,16 +5620,23 @@ impl Applied {
         // The project's compile cache (Q324), for the chat's sandboxed commands alone: in this
         // file, never on the harness's own line ([`compile_cache`]). Written whenever the cache
         // is on, with an ssh route or without one (#7935).
+        // A chat's builds take a build slot (#9561): its `cargo` shim's folder first on `PATH`,
+        // in the same file and only inside its sandbox, after everything else, so it is first.
         let compile_cache = self.compile_cache_script(at);
+        let build_slots = self.build_slot_script(at);
+        let more = match (compile_cache, build_slots) {
+            (Some(cache), Some(slots)) => Some(format!("{cache}{slots}")),
+            (cache, slots) => cache.or(slots),
+        };
         let written = if let Some(route) = self.claude_ssh_route(at.confinement) {
             let tools_first = line
                 .env
                 .iter()
                 .find(|(key, _)| key == tools::FIRST_ON_PATH)
                 .map(|(_, dir)| PathBuf::from(dir));
-            Some(route.write_claude_env(tools_first.as_deref(), compile_cache.as_deref()))
+            Some(route.write_claude_env(tools_first.as_deref(), more.as_deref()))
         } else {
-            compile_cache
+            more
                 .as_deref()
                 .zip(self.claude_env_folder(at.confinement))
                 .map(|(script, dir)| {
@@ -5660,6 +5678,38 @@ impl Applied {
         let socket = compile_cache_socket(&self.form, at)?;
         let program = declared.program(&self.chat_writes(at))?;
         Some(compile_cache::script(&program, declared, &socket))
+    }
+
+    /// **What the file Claude Code reads before each command says for build slots**
+    /// ([`crate::buildslots::shim::path_script`], #9561): the chat's `cargo` shim, written now
+    /// beside that file in the chat's own folder under the app's state, where no chat writes
+    /// ([`Self::claude_env_folder`]), its folder first on `PATH` inside the sandbox alone. The
+    /// shim runs the `purlis` the app runs beside, judged against every folder the chat may
+    /// write ([`crate::buildslots::shim::judged_purlis`]). `None` for any other chat, or where
+    /// either cannot be had: the chat then builds as before.
+    #[cfg(unix)]
+    pub fn build_slot_script(&self, at: &At<'_>) -> Option<String> {
+        let dir = self.claude_env_folder(at.confinement)?;
+        let purlis = crate::buildslots::shim::judged_purlis(
+            &tools::purlis_binary()?,
+            &self.chat_writes(at),
+        )?;
+        match crate::buildslots::shim::write_shims(dir, &purlis) {
+            Ok(bin) => Some(crate::buildslots::shim::path_script(&bin)),
+            Err(err) => {
+                tracing::warn!(
+                    "purlis: a chat's builds take no build slot: its cargo shim was not written \
+                     ({err})"
+                );
+                None
+            }
+        }
+    }
+
+    /// Off unix there is no shim: it is a POSIX shell script.
+    #[cfg(not(unix))]
+    pub fn build_slot_script(&self, _at: &At<'_>) -> Option<String> {
+        None
     }
 
     /// **Every folder a chat opened `at` may write**, as its compiled sandbox says: what a

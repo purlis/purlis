@@ -204,6 +204,7 @@ fn refusal_of(
         .unwrap_or_else(|| purlis_session_protocol::session::Refusal {
             code: String::new(),
             why: why.to_string(),
+            data: None,
         })
 }
 
@@ -2278,7 +2279,8 @@ struct Shared {
     skill_runs: Mutex<HashMap<String, crate::host::SkillRunsHeard>>,
     /// This machine's config home, where how far each project logged its runner's skill runs is
     /// kept (#4219, [`purlis_core::runnercursors`]): none, and the link reads on from the log's
-    /// end and keeps nothing, as before.
+    /// end and keeps nothing, as before. The pairing of the runner a forge stream comes from is
+    /// read there too (#8288): none, and every forge stream on the link is refused.
     cursors: Mutex<Option<PathBuf>>,
     /// The skill lines this link read, and how far each project was told them (#4219).
     skill_lines: Mutex<SkillLines>,
@@ -3102,6 +3104,7 @@ impl HostLink {
             Err(purlis_session_protocol::session::Refusal {
                 code: String::new(),
                 why: NOT_IN_TIME.to_owned(),
+                data: None,
             })
         })
     }
@@ -3127,6 +3130,7 @@ impl HostLink {
                 Some(Err(purlis_session_protocol::session::Refusal {
                     code: String::new(),
                     why: "the session host's link ended".to_owned(),
+                    data: None,
                 }))
             }
         }
@@ -3270,6 +3274,7 @@ impl HostLink {
                     return Err(session::Refusal {
                         code: String::new(),
                         why: "the session host's link ended".to_owned(),
+                        data: None,
                     });
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if was_cancelled() => {
@@ -3280,6 +3285,7 @@ impl HostLink {
                         return Err(session::Refusal {
                             code: CANCELLED.to_owned(),
                             why: START_CANCELLED.to_owned(),
+                            data: None,
                         });
                     }
                 }
@@ -3299,6 +3305,7 @@ impl HostLink {
                                 "the runner did not answer in time: {}",
                                 self.limit_said(hit)
                             ),
+                            data: None,
                         });
                     }
                 }
@@ -3309,6 +3316,7 @@ impl HostLink {
             why.refusal().cloned().unwrap_or_else(|| session::Refusal {
                 code: String::new(),
                 why: why.to_string(),
+                data: None,
             })
         });
         // A Cancel the host answers with its own refusal is a cancel, not a refused start.
@@ -3620,20 +3628,22 @@ impl HostLink {
 
     /// **The commits the host holds of `repo` in `project`** (1.100, #7866), by the branches and
     /// snapshots a take there answers: none where it holds no such repository yet, and `None`
-    /// from a host before 1.100, which cannot say.
+    /// from a host before 1.100, which cannot say. With what it can do with code (1.109, #9345):
+    /// none from a host or relay before 1.109.
     pub(crate) fn heads_held(
         &self,
         project: &str,
         repo: &str,
-    ) -> Result<Option<Vec<session::CodeRef>>, String> {
+    ) -> Result<Option<session::HeadsHeld>, String> {
         if self.version() < session::KNOWS_HEADS_HELD {
             return Ok(None);
         }
         match self.call(Command::HeadsHeld {
             project: project.to_owned(),
             repo: repo.to_owned(),
+            waits: false,
         })? {
-            Answer::Code { heads } => Ok(Some(heads)),
+            Answer::Code { heads, abilities } => Ok(Some(session::HeadsHeld { heads, abilities })),
             _ => Err("the runner did not say which commits it holds".to_owned()),
         }
     }
@@ -3756,6 +3766,7 @@ impl HostLink {
                 within_secs: within.as_secs(),
                 // So a send given up on is never taken short (1.103, #3070).
                 bytes: bundle.is_some().then_some(size),
+                send_id: None,
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),
             stalls_after: purlis_session_protocol::code::STALLS_AFTER,
@@ -4445,11 +4456,12 @@ fn within_a_frame(replied: Replied) -> serde_json::Value {
 /// to), or refused.
 async fn take_views(mut views: Acceptor, shared: Arc<Shared>, reached: Option<String>) {
     let mut viewer = Viewer::default();
-    // The runner this link reached, looked up at its first forge stream and kept for the link.
+    // The runner this link reached, looked up at its first forge stream and kept for the link,
+    // in the config home the link was opened with, the one its pool's runner is kept in (#8288).
     #[cfg(feature = "forge-wiring")]
-    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new(move || {
-        let config = purlis_core::machine::config_root()?;
-        crate::forgeroute::pairings::peer_reached(&config, reached.as_deref()?)
+    let link = Arc::new(crate::forgeroute::forwarded::LinkPeer::new({
+        let config = lock(&shared.cursors).clone();
+        move || crate::forgeroute::pairings::peer_reached(config.as_deref()?, reached.as_deref()?)
     }));
     #[cfg(not(feature = "forge-wiring"))]
     let link = reached;
@@ -6661,6 +6673,9 @@ const NOTHING_STARTED: &[&str] = &[
     session::STOPPED,
     session::KEY_CHANGED,
     session::PROFILE_CHANGED,
+    // A relay's link to the runner that is down or stopped (1.109, #9345): nothing was sent on.
+    session::NOT_LINKED,
+    session::LINK_STOPPED,
 ];
 
 /// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).

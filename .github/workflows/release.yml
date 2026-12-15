@@ -768,7 +768,7 @@ jobs:
       # `package-manager-cache: false` because setup-node caches on its own when package.json
       # names npm, and leaving out `cache:` does not stop that. A test in
       # `crates/release-manifest` holds every job here that has a secret or publishes to this.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -842,7 +842,7 @@ jobs:
       # install-action's manifest holds for it, in place of compiling it with `cargo install`
       # (which takes no checksum): one exact version, and moving to a new one is a reviewed
       # change to this line.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-auditable@0.7.6
 
@@ -2238,7 +2238,7 @@ jobs:
       # The release's own pinned binary, checked against the digest install-action's manifest
       # holds for it, in place of compiling it with `cargo install`: one exact version, as
       # `build`'s, and moving to a new one is a reviewed change to this line.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-auditable@0.7.6
       - name: The purlis binary
@@ -3060,7 +3060,7 @@ jobs:
             /*
             !**/__screenshots__/
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false

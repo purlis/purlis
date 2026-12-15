@@ -125,15 +125,55 @@ fn a_repos_acceptances_are_its_own() {
 }
 
 #[test]
-fn a_withdrawn_acceptance_leaves_the_gap_open_again() {
+fn a_gap_withdrawn_alone_reads_open_again_and_the_others_stay() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Acceptances::at(tmp.path());
-    store.withdraw(&api()).unwrap();
     store
-        .accept(&api(), API, &[bot()], at("2026-12-10T12:00:00Z"))
+        .accept(&api(), API, &[bot(), nightly()], at("2026-12-10T12:00:00Z"))
         .unwrap();
-    store.withdraw(&api()).unwrap();
+    store.withdraw_gap(&api(), API, &bot()).unwrap();
+    assert_eq!(store.gaps(&api(), API).unwrap(), [nightly()]);
+    // The last one withdrawn leaves no file behind.
+    store.withdraw_gap(&api(), API, &nightly()).unwrap();
+    assert!(!store.file_of(&api()).exists());
+    // A gap never accepted, or a store with no file, is nothing to withdraw.
+    store.withdraw_gap(&api(), API, &bot()).unwrap();
+}
+
+/// **Withdraw all** (#9507): every acceptance kept for the place goes, whether or not the lock
+/// still reads its gap, and so does the file.
+#[test]
+fn withdrawing_all_leaves_no_acceptance_and_no_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    // A store with no file has nothing to withdraw.
+    store.withdraw_all(&api()).unwrap();
+    store
+        .accept(&api(), API, &[bot(), nightly()], at("2026-12-10T12:00:00Z"))
+        .unwrap();
+    store.withdraw_all(&api()).unwrap();
     assert_eq!(store.read(&api(), API).unwrap(), []);
+    assert!(!store.file_of(&api()).exists());
+}
+
+#[test]
+fn withdrawing_all_over_a_newer_versions_file_is_refused_and_leaves_it_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |file| file["v"] = serde_json::json!(V + 1));
+    let before = std::fs::read(store.file_of(&api())).unwrap();
+    assert!(store.withdraw_all(&api()).is_err());
+    assert_eq!(std::fs::read(store.file_of(&api())).unwrap(), before);
+}
+
+#[test]
+fn a_withdrawal_over_a_newer_versions_file_is_refused_and_leaves_it_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Acceptances::at(tmp.path());
+    written_then(&store, |file| file["v"] = serde_json::json!(V + 1));
+    let before = std::fs::read(store.file_of(&api())).unwrap();
+    assert!(store.withdraw_gap(&api(), API, &bot()).is_err());
+    assert_eq!(std::fs::read(store.file_of(&api())).unwrap(), before);
 }
 
 /// What the store is for: the gaps it holds are the ones [`crate::forge::lock::read`] takes, so
@@ -149,6 +189,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
             login: "the-person".to_owned(),
             id: 1,
         },
+        passing: false,
         read: Ok(Protection {
             repo_id: API,
             default_branch: "main".to_owned(),

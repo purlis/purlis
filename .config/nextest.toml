@@ -149,3 +149,10 @@ include = [
 # test's time from it and annotates the run with the slowest tests and binaries.
 [profile.ci.junit]
 path = "junit.xml"
+
+# A code send's rate through the relay over a 50 ms round trip (#9627) is a verdict on speed in
+# real time, against a bar of 50 MiB/s, where it ran at about 120 MiB/s on a loaded machine.
+# Another test on the same cores takes from that margin, so it runs with the cores to itself.
+[[profile.ci.overrides]]
+filter = "package(purlis-session-protocol) & binary(it) & test(/^a_code_send_through_a_relay_to_a_runner_a_round_trip_away_runs_at_fifty_mib_a_second::/)"
+threads-required = "num-test-threads"

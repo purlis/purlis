@@ -14,14 +14,21 @@
 //! never in one held at a path a client named: what a desktop sends a runner lands in the
 //! runner's own folder for it, and nowhere else on the runner.
 //!
+//! **One take of a repository at a time** (#9352): each repository of a project has one order,
+//! which every take runs in. A caller that says it `waits` is refused [`session::BUSY`] at once,
+//! for a take or for `heads_held`, while a send holds the repository. A take from any other
+//! queues for its turn; its `heads_held` is answered at once.
+//!
 //! **A bundle is held to [`code::MOST_BUNDLE_BYTES`]**, and a transfer to [`TRANSFER_WITHIN`]: one
 //! past either is refused in a sentence, and what it brought is removed. **A send may be given
 //! other bounds by its client** (`held`, 1.65, spec #4275): the pool's limits on the desktop, up
 //! to [`code::HIGHEST_BUNDLE_BYTES`] and [`code::LONGEST_TRANSFER_SECS`]. What this host writes
 //! back never is: raising a limit on sends widens nothing a runner can make its desktop take.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use purlis_session_protocol::code::{self, Header};
@@ -42,6 +49,52 @@ pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
 /// whose names are a contract (#7864). Never a host, a path, a ref or a refusal's words: a
 /// refusal is named by its code.
 pub const CODE_TRANSFER_LOG: &str = "purlis::code_transfer";
+
+/// **How many bytes are free at a folder**, where that can be read (#9345): what a host measures
+/// a send of code against, which a test stands in.
+pub(crate) type FreeSpace = std::sync::Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+/// How many bytes the file system holding `folder` has free for this user, where it says, read
+/// as `purlis_core::measure::volume` reads it: `statfs` on macOS, whose `statvfs` keeps its
+/// counts in 32 bits and wraps above 16 TiB, and `statvfs` elsewhere on Unix.
+#[cfg(target_os = "macos")]
+pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    let stats = nix::sys::statfs::statfs(folder).ok()?;
+    free_of(
+        stats.blocks_available(),
+        stats.blocks(),
+        u64::from(stats.block_size()),
+    )
+}
+
+/// How many bytes the file system holding `folder` has free for this user, where it says.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    let stats = nix::sys::statvfs::statvfs(folder).ok()?;
+    free_of(
+        stats.blocks_available(),
+        stats.blocks(),
+        stats.fragment_size(),
+    )
+}
+
+/// How many bytes the file system holding `folder` has free: not read off Unix.
+#[cfg(not(unix))]
+pub(crate) fn free_at(folder: &Path) -> Option<u64> {
+    let _ = folder;
+    None
+}
+
+/// The free bytes of a file system that says `available` of its `total` blocks of `block`
+/// bytes are free.
+/// None where it says it has no blocks at all, or blocks of no size: a mount that does not
+/// answer, whose 0 would refuse every send `no_room` (review of #9526).
+fn free_of(available: u64, total: u64, block: u64) -> Option<u64> {
+    if total == 0 || block == 0 {
+        return None;
+    }
+    available.checked_mul(block)
+}
 
 /// **How a host moves code in a repository of a project it keeps** (#2046): the binary's.
 pub trait Code: Send + Sync + 'static {
@@ -184,6 +237,7 @@ pub trait Code: Send + Sync + 'static {
         Err(Refusal {
             code: session::NOT_STARTED.into(),
             why: "this session host reads no file for its window".into(),
+            data: None,
         })
     }
 
@@ -219,6 +273,7 @@ fn moves_no_chat() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: "this session host moves no chat".into(),
+        data: None,
     }
 }
 
@@ -252,6 +307,7 @@ fn moves_none() -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: "this session host moves no code".into(),
+        data: None,
     }
 }
 
@@ -259,6 +315,167 @@ fn not_started(why: impl Into<String>) -> Refusal {
     Refusal {
         code: session::NOT_STARTED.into(),
         why: why.into(),
+        data: None,
+    }
+}
+
+/// **The room a send of code has on this host** (#9345): the bytes its client named, where it
+/// named them, and how many were free where it is kept as it began, where that could be read.
+#[derive(Debug, Clone, Copy, Default)]
+struct Room {
+    needs: Option<u64>,
+    free: Option<u64>,
+}
+
+impl Room {
+    /// Refused [`session::NO_ROOM`], in `why`, with its numbers as data.
+    fn refused(self, why: impl std::fmt::Display) -> Refusal {
+        Refusal {
+            code: session::NO_ROOM.into(),
+            why: format!("there is no room for the bundle: {why}"),
+            data: session::RefusalData {
+                needs: self.needs,
+                free: self.free,
+                ..session::RefusalData::default()
+            }
+            .held(),
+        }
+    }
+
+    /// `why`, where a disk full of it is [`session::NO_ROOM`] and any other is
+    /// [`session::NOT_STARTED`] in `what` (#9345): told by the error's kind, never its words.
+    fn or_not_started(self, what: &str, why: &std::io::Error) -> Refusal {
+        if why.kind() == std::io::ErrorKind::StorageFull {
+            return self.refused(why);
+        }
+        not_started(format!("{what}: {why}"))
+    }
+
+    /// Refused at once where the client named more bytes than are free.
+    fn short(self) -> Option<Refusal> {
+        let (needs, free) = (self.needs?, self.free?);
+        (needs > free).then(|| self.refused(format!("it needs {needs} bytes and {free} are free")))
+    }
+}
+
+/// **The orders of a host's repositories** (#9352), one for each that a send holds now: an
+/// order nothing holds is forgotten as the next is asked for.
+#[derive(Default)]
+pub(crate) struct Orders(Mutex<HashMap<PathBuf, Weak<Order>>>);
+
+/// **The order of one repository** (#9352).
+#[derive(Default)]
+pub(crate) struct Order {
+    /// Held while a take runs: one at a time, in the order their bundles finished arriving.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    sends: Mutex<Sends>,
+}
+
+/// The sends of one repository that the host is taking, from before the first byte of each to
+/// the end of its take.
+#[derive(Default)]
+struct Sends {
+    /// The number the last one was given.
+    last: u64,
+    /// Each, by its number, with the id its client named it by.
+    taking: BTreeMap<u64, Option<u64>>,
+}
+
+impl Orders {
+    /// The order of the repository at `repo`.
+    pub(crate) fn of(&self, repo: PathBuf) -> Arc<Order> {
+        let mut orders = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        orders.retain(|_, order| order.strong_count() > 0);
+        if let Some(order) = orders.get(&repo).and_then(Weak::upgrade) {
+            return order;
+        }
+        let order = Arc::default();
+        orders.insert(repo, Arc::downgrade(&order));
+        order
+    }
+}
+
+impl Order {
+    /// **A send of this repository**, named `send_id` by its client, held until the claim is
+    /// dropped. One that `waits` is refused while another is held; one that doesn't is not, and
+    /// waits its turn when it takes ([`Claim::turn`]).
+    fn claim(self: Arc<Self>, send_id: Option<u64>, waits: bool) -> Result<Claim, Refusal> {
+        let mut sends = self.sends();
+        if waits {
+            sends.refuse_while_taking(send_id)?;
+        }
+        sends.last += 1;
+        let number = sends.last;
+        sends.taking.insert(number, send_id);
+        drop(sends);
+        Ok(Claim {
+            order: self,
+            number,
+        })
+    }
+
+    /// [`session::BUSY`] to a caller that `waits` while a send is held: what a `heads_held`
+    /// is told, which otherwise never waits.
+    fn refuse_if_held(&self, waits: bool) -> Result<(), Refusal> {
+        if waits {
+            self.sends().refuse_while_taking(None)?;
+        }
+        Ok(())
+    }
+
+    fn sends(&self) -> std::sync::MutexGuard<'_, Sends> {
+        self.sends.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether a command that says it `waits` is told [`session::BUSY`]: only over a link that
+/// knows the word.
+fn waits_on_busy(waits: bool, peer: &Peer) -> bool {
+    waits && peer.version() >= session::KNOWS_BUSY
+}
+
+impl Sends {
+    /// [`session::BUSY`] while any send is held: naming `send_id` where that send is one of
+    /// them, else the first that named itself.
+    fn refuse_while_taking(&self, send_id: Option<u64>) -> Result<(), Refusal> {
+        if self.taking.is_empty() {
+            return Ok(());
+        }
+        let named = || self.taking.values().copied();
+        let send_id = send_id
+            .filter(|id| named().any(|held| held == Some(*id)))
+            .or_else(|| named().flatten().next());
+        Err(Refusal {
+            code: session::BUSY.into(),
+            why: "another send of this code is running on the runner, so nothing was taken; send \
+                  again once it ends"
+                .into(),
+            data: session::RefusalData {
+                send_id,
+                ..session::RefusalData::default()
+            }
+            .held(),
+        })
+    }
+}
+
+/// **One send held in its repository's order** (#9352), let go as it is dropped.
+struct Claim {
+    order: Arc<Order>,
+    number: u64,
+}
+
+impl Claim {
+    /// Waits for the send's turn to take. Both are held until what this answers is dropped.
+    async fn turn(self) -> (tokio::sync::OwnedMutexGuard<()>, Claim) {
+        let turn = Arc::clone(&self.order.turn).lock_owned().await;
+        (turn, self)
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.order.sends().taking.remove(&self.number);
     }
 }
 
@@ -270,6 +487,8 @@ pub(crate) enum Way {
         checkout: Option<String>,
         moving: bool,
         held: Option<CodeHeld>,
+        /// Whether its client waits on [`session::BUSY`] itself (1.110, #9352).
+        waits: bool,
     },
     /// The host writes it: `give_code`, with the work tree's work where `with_work`, and the
     /// repository's turns where `with_turns` (1.78, #5427).
@@ -353,12 +572,38 @@ impl Hosting {
         peer: &Peer,
     ) -> Result<Answer, Refusal> {
         let code = self.code();
+        let kept_in = self.code_scratch(&at);
+        // Held before a byte is asked for, so a second sender that waits is told at once
+        // (#9352).
+        let claim = match &way {
+            Way::In { held, waits, .. } => Some(self.order_of(at.join(&repo)).claim(
+                held.and_then(|held| held.send_id),
+                waits_on_busy(*waits, peer),
+            )?),
+            _ => None,
+        };
+        // Measured before a byte is kept, so a send that cannot fit is refused with its numbers,
+        // never part way through (#9345).
+        let room = Room {
+            needs: match &way {
+                Way::In {
+                    held: Some(held), ..
+                } => held.bytes,
+                _ => None,
+            },
+            free: self.free_at(&kept_in),
+        };
+        if let Some(refused) = room.short() {
+            return Err(refused);
+        }
         let scratch = tempfile::Builder::new()
             .prefix(".code-")
-            .tempdir_in(self.code_scratch(&at))
-            .map_err(|why| not_started(format!("there is no room for the bundle: {why}")))?;
+            .tempdir_in(&kept_in)
+            .map_err(|why| room.or_not_started("there is no room for the bundle", &why))?;
         let file = scratch.path().join("transfer.bundle");
         let (most, within) = way.held_to(self.most_bundle());
+        // Set while a take waits its turn, so a send out of time there says what it waited on.
+        let queued = AtomicBool::new(false);
         let moved = tokio::time::timeout(within, async {
             let mut stream = peer
                 .opener()
@@ -376,8 +621,9 @@ impl Hosting {
                     checkout,
                     moving,
                     held,
+                    waits: _,
                 } => {
-                    let read = take_in(&mut stream, &file, most).await?;
+                    let read = take_in(&mut stream, &file, most, room).await?;
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -389,11 +635,23 @@ impl Hosting {
                     if let Some(named) = held.and_then(|held| held.bytes)
                         && read != named
                     {
-                        return Err(not_started(format!(
-                            "the bundle came short: {read} of its {named} bytes arrived, so \
-                             nothing was taken"
-                        )));
+                        return Err(Refusal {
+                            code: session::CAME_SHORT.into(),
+                            why: format!(
+                                "the bundle came short: {read} of its {named} bytes arrived, so \
+                                 nothing was taken"
+                            ),
+                            data: None,
+                        });
                     }
+                    // Its bytes are all here: a send that queues waits only for its take, so
+                    // its window is never left with no stream to write on.
+                    queued.store(true, Ordering::Relaxed);
+                    let turn = match claim {
+                        Some(claim) => Some(claim.turn().await),
+                        None => None,
+                    };
+                    queued.store(false, Ordering::Relaxed);
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -401,6 +659,8 @@ impl Hosting {
                     );
                     let began = std::time::Instant::now();
                     let taken = blocking(move || {
+                        // Held by the take itself, which runs on where its link ends.
+                        let _turn = turn;
                         let came = (read > 0).then_some(file.as_path());
                         let heads = match (moving, checkout) {
                             (true, Some(checkout)) => {
@@ -409,12 +669,16 @@ impl Hosting {
                             (true, None) => Err(Refusal {
                                 code: session::NOT_ALLOWED.into(),
                                 why: "a move names the branch its work tree goes onto".into(),
+                                data: None,
                             }),
                             (false, checkout) => {
                                 code.take(&at, &repo, came, &refs, checkout.as_deref())
                             }
                         }?;
-                        Ok(Answer::Code { heads })
+                        Ok(Answer::Code {
+                            heads,
+                            abilities: Vec::new(),
+                        })
                     })
                     .await;
                     tracing::info!(
@@ -446,10 +710,13 @@ impl Hosting {
                     })
                     .await?;
                     give_out(&mut stream, wrote.then_some(file.as_path()), most).await?;
-                    Ok(Answer::Code { heads })
+                    Ok(Answer::Code {
+                        heads,
+                        abilities: Vec::new(),
+                    })
                 }
                 Way::ConversationIn(carried) => {
-                    take_in(&mut stream, &file, most).await?;
+                    take_in(&mut stream, &file, most, room).await?;
                     blocking(move || code.take_conversation(&at, &carried, &file)).await?;
                     Ok(Answer::Done)
                 }
@@ -470,9 +737,19 @@ impl Hosting {
             } else {
                 format!("{secs} seconds")
             };
-            not_started(format!(
-                "the transfer took longer than {took}, so it was given up"
-            ))
+            let why = if queued.load(Ordering::Relaxed) {
+                format!(
+                    "another send of this repository was still running after {took}, so this \
+                     one was given up and nothing was taken"
+                )
+            } else {
+                format!("the transfer took longer than {took}, so it was given up")
+            };
+            Refusal {
+                code: session::OUT_OF_TIME.into(),
+                why,
+                data: None,
+            }
         })??;
         Ok(moved)
     }
@@ -508,12 +785,20 @@ impl Hosting {
         &self,
         project: &str,
         repo: String,
+        waits: bool,
         peer: &Peer,
     ) -> Result<Answer, Refusal> {
         let at = self.kept_project_held(project, peer)?;
         let code = self.code();
+        self.order_of(at.join(&repo))
+            .refuse_if_held(waits_on_busy(waits, peer))?;
         let heads = blocking(move || code.heads_held(&at, &repo)).await?;
-        Ok(Answer::Code { heads })
+        // What this host can do: a link that does not know the words is told none, where the
+        // answer is written to it (`Answer::said_to`, #9345).
+        Ok(Answer::Code {
+            heads,
+            abilities: session::ABILITIES.to_vec(),
+        })
     }
 
     /// **Every repository in the projects the host keeps** (1.69, #4569): no stream, only what
@@ -549,11 +834,13 @@ async fn blocking<T: Send + 'static>(
         .map_err(|why| not_started(format!("the transfer did not finish: {why}")))?
 }
 
-fn unread(why: code::Unread) -> Refusal {
+fn unread(why: code::Unread, room: Room) -> Refusal {
     match why {
+        code::Unread::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => room.refused(io),
         code::Unread::TooLarge { .. } => Refusal {
             code: session::TOO_LARGE.into(),
             why: why.to_string(),
+            data: None,
         },
         code::Unread::Stalled { .. } | code::Unread::Io(_) => not_started(why.to_string()),
     }
@@ -564,16 +851,17 @@ async fn take_in(
     stream: &mut purlis_session_protocol::link::Stream,
     file: &Path,
     most: u64,
+    room: Room,
 ) -> Result<u64, Refusal> {
     let mut kept = tokio::fs::File::create(file)
         .await
-        .map_err(|why| not_started(format!("the bundle could not be kept: {why}")))?;
+        .map_err(|why| room.or_not_started("the bundle could not be kept", &why))?;
     let read = code::copy_held_to(stream, &mut kept, most)
         .await
-        .map_err(unread)?;
+        .map_err(|why| unread(why, room))?;
     kept.flush()
         .await
-        .map_err(|why| not_started(format!("the bundle could not be kept: {why}")))?;
+        .map_err(|why| room.or_not_started("the bundle could not be kept", &why))?;
     Ok(read)
 }
 
@@ -589,7 +877,7 @@ async fn give_out(
             .map_err(|why| not_started(format!("the bundle could not be read: {why}")))?;
         code::copy_held_to(&mut read, stream, most)
             .await
-            .map_err(unread)?;
+            .map_err(|why| unread(why, Room::default()))?;
     }
     stream
         .shutdown()

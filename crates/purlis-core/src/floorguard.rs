@@ -1084,6 +1084,9 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
         !PANICS_IN_THE_READING.get(),
         "the floor panics on purpose inside its reading (a test's seam)"
     );
+    // zsh's `BRACE_CCL` makes a brace with no comma an expansion, wherever this line or one
+    // around it may turn it on (#9562's second review).
+    let _ccl = merge::BraceCcl::for_line(cmd);
     let said = floor_as_written(cmd, unattended, depth);
     if said.is_some() || !unattended || depth > MAX_DEPTH {
         return said;
@@ -3653,6 +3656,62 @@ mod tests {
             assert!(release_floor_reason(cmd, true).is_some(), "{cmd}");
         }
         assert_eq!(release_floor_reason("purlis skill list", true), None);
+    }
+
+    /// #9591: a `secret exec` with no command runs nothing. The floor read one as a wrapper layer
+    /// with no word taken, and panicked looking it up; it answers now, on its own and behind
+    /// other wrappers, and refuses nothing.
+    #[test]
+    fn a_secret_exec_with_no_command_is_read_without_a_panic() {
+        for cmd in [
+            "purlis secret exec",
+            "purlis secret exec -x",
+            "purlis secret exec --name X 2>&1 | head -5",
+            "charter secret exec",
+            "charter persona secret exec --persona devops",
+            "purlis secret exec devops",
+            "purlis secret exec devops --env A=k --stream",
+            "nice purlis secret exec",
+            "env A=1 purlis secret exec --name X",
+            "sudo -u x purlis secret exec",
+            "timeout 5 purlis persona secret exec",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd}");
+            assert_eq!(release_floor_reason(cmd, false), None, "{cmd}");
+            assert_eq!(merge_reason(cmd), None, "{cmd}");
+            assert!(crate::mergehold::held(cmd).is_none(), "{cmd}");
+        }
+    }
+
+    /// #9599: `secret exec` runs the first word after its vault that is none of its options, `--`
+    /// or not, so the floor refuses what it runs either way.
+    #[test]
+    fn a_secret_exec_without_dashes_is_refused_what_its_command_is() {
+        for inner in ["git tag v1", "git push origin --tags", "gh pr merge 5"] {
+            for front in [
+                "purlis secret exec devops",
+                "purlis secret exec devops --env A=k",
+                "purlis secret exec --env=A=k devops --stream",
+                "charter persona secret exec",
+                "purlis persona secret exec --persona ops --exec",
+                "nice purlis secret exec devops",
+                "env A=1 purlis secret exec devops",
+                "xargs purlis secret exec devops",
+                "timeout 5 purlis persona secret exec",
+            ] {
+                let dashed = format!("{front} -- {inner}");
+                let bare = format!("{front} {inner}");
+                assert!(deny(&dashed).is_some(), "{dashed}");
+                assert!(deny(&bare).is_some(), "{bare}");
+                if inner.starts_with("gh") {
+                    assert!(merge_reason(&bare).is_some(), "{bare}");
+                }
+            }
+        }
+        // The CLI runs what follows the FIRST `--`, whatever plain word came before it.
+        assert!(deny("purlis secret exec devops ls -- git push origin --tags").is_some());
+        assert!(merge_reason("purlis secret exec devops ls -- gh pr merge 5").is_some());
+        assert!(deny("purlis secret exec devops git push origin --tags -- ls").is_none());
     }
 
     /// A heredoc body nothing runs is data (#6293), and what a shell does run is still read.

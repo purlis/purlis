@@ -173,7 +173,11 @@ pub fn hand_over_sign_ins() {
         purlis_core::forge::signin::hand_over_for_a_test(
             HostScope::for_a_test(),
             &root,
-            Arc::new(move |_tokens: Arc<dyn purlis_core::forge::http::TokenSource>| forge.clone()),
+            Arc::new(
+                move |tokens: Arc<dyn purlis_core::forge::http::TokenSource>| {
+                    forge.with_tokens(tokens)
+                },
+            ),
             Arc::new(purlis_core::forge::cli::Cli::default()),
         );
         return;
@@ -351,7 +355,7 @@ pub(crate) fn token_check(
 ) -> Result<Arc<dyn purlis_core::forge::transport::Transport>, purlis_core::forge::ForgeError> {
     #[cfg(feature = "e2e")]
     if let Some(stand_in) = crate::e2eforge::stand_in() {
-        return Ok(stand_in);
+        return Ok(stand_in.with_tokens(tokens));
     }
     accounts::over_https(forge, tokens)
 }
