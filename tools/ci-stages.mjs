@@ -66,7 +66,7 @@ export const PR_ONLY = {
   "stories-baselines.yml":
     "it starts on a label, to commit the baselines a pull request's stories drew: a merge group has no labels and no pull request branch to commit to",
   "stress.yml":
-    "the one job a pull request runs is a timing measurement at 300,000 files that a shared queue runner would make flaky; main's push and the nightly record the rest",
+    "the one job a pull request runs is a timing measurement at 300,000 files that a shared queue runner would make flaky; main's push records the rest, and the nightly records fifty tabs",
 };
 
 /** The events a workflow triggers on, from its `on:` block. */

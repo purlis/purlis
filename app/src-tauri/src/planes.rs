@@ -325,6 +325,50 @@ pub struct ReadBursts {
 }
 
 /// What the app holds for one open plane: its board, its chats, and where it is.
+/// **What a chat's close leaves to be done once the lock it was closed under is let go**
+/// (#8558): files, never a decision. Read from the app while it still knew the chat.
+#[derive(Debug)]
+pub(crate) struct AfterClose {
+    session: u32,
+    /// The chat whose dispatch's worktree is looked at (#1453), where it was handed one.
+    worktree: Option<purlis_core::dispatchrecord::ChatRef>,
+    /// Its id, where its browser timeline goes with it (#2017).
+    timeline: Option<String>,
+    /// Its id, where its kept screen goes with it (SC-4b, #7631).
+    screen: Option<String>,
+}
+
+/// A pause a test puts in a close's files ([`Held::closed_after`]), for one project by its
+/// root: what shows whether the close's lock is held over them (#8558).
+#[cfg(test)]
+pub(crate) mod tests_pause {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    static PAUSES: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
+
+    /// Each close in the project at `root` pauses `pause` before it sees to its files.
+    pub(crate) fn pause_the_files_of_a_close(root: &Path, pause: Duration) {
+        PAUSES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((root.to_path_buf(), pause));
+    }
+
+    pub(crate) fn at_the_files_of_a_close(root: &Path) {
+        let pause = PAUSES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(at, _)| at == root)
+            .map(|(_, pause)| *pause);
+        if let Some(pause) = pause {
+            std::thread::sleep(pause);
+        }
+    }
+}
+
 pub struct Held {
     id: PlaneId,
     root: PathBuf,
@@ -1882,7 +1926,13 @@ impl Held {
 
     /// What a stop asked for while a close held the deciding lock is carried out now that it
     /// is let go (`crate::stopping::carry_pending`): ending the next chat takes that lock.
+    ///
+    /// **And first, what each close under that hold left to do to files** ([`AfterClose`],
+    /// #8558), in the order the chats closed.
     pub(crate) fn stops_carry_on(&self) {
+        for after in self.stopping.closed_since() {
+            self.closed_after(after);
+        }
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::stopping::carry_pending(&me);
         }
@@ -1922,7 +1972,11 @@ impl Held {
         // it is about, and the spool clears its folder as it ends. A chat started again in its
         // own place (`in_its_place`) goes on, and keeps its queue.
         crate::dispatched::sender_ending(self, session);
-        let closed = self.end_chat(session);
+        let (closed, after) = self.end_chat_held(session);
+        // **Its files are seen to once the lock is let go** (#8558), by whoever held it
+        // ([`Self::stops_carry_on`]): a close answered its asker only after them, and the
+        // asker's retries, each a dispatch ask, queued behind the lock.
+        self.stopping.after_close(after);
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             handoff::close_reported(&me, reported, deciding);
         }
@@ -1964,6 +2018,14 @@ impl Held {
     /// without what a close owes a persona chat. For a chat that is being started again in its
     /// own place, which is the same chat going on and not one that ended.
     fn end_chat(&self, session: u32) -> Result<(), String> {
+        let (closed, after) = self.end_chat_held(session);
+        self.closed_after(after);
+        closed
+    }
+
+    /// [`Self::end_chat`], but for what it does to files once the chat is off the board, which
+    /// it answers to be done once the lock it is closed under is let go ([`AfterClose`]).
+    fn end_chat_held(&self, session: u32) -> (Result<(), String>, AfterClose) {
         // **A stop of it is let go of before its program is ended** (#1448, D-T59-j15), and a
         // chat above it that waited for it to end waits no more. First, because the end of
         // that program is heard on another thread, which ends a chat still in a stop
@@ -1998,8 +2060,9 @@ impl Held {
         // chat started again in its place carries on. Their records stay.
         crate::finished::asker_closed(self, session);
         // And where that dispatch gave it a worktree, that is looked at once it has gone
-        // (#1453): asked now, while the app still knows the chat.
-        let worktree = crate::dispatches::worktree_to_look_at(self, session);
+        // (#1453): which chat it was is asked now, while the app still knows it, and its
+        // record is read once the lock is let go (#8558).
+        let worktree = crate::dispatches::worktree_owner(self, session);
         let gone = self.board().closed(session);
         lock_started(&self.started_on).remove(&session);
         self.typed.forget(session);
@@ -2034,14 +2097,11 @@ impl Held {
         self.browsers
             .forget(self.browser_driver.as_ref(), session, &was);
         self.browsers_listed_since(listing);
-        // Its browser timeline goes with it (#2017).
-        if let Some(chat) = self
+        // Its browser timeline goes with it (#2017), once the lock is let go.
+        let timeline = self
             .chats
             .recorded_chat(session)
-            .and_then(|chat| chat.identity.id)
-        {
-            crate::chatbrowsers::timeline_closed(self, &chat);
-        }
+            .and_then(|chat| chat.identity.id);
         // And so do its turns' refs (#5405), and this machine's copies of a runner chat's
         // (#5427): its runner's host removes its own as it forgets it.
         if let Some((id, cwd)) = self
@@ -2078,14 +2138,13 @@ impl Held {
         if gone_as_one {
             self.chats.superseded(session);
         }
-        if (hibernated || self.hibernated.drawn(session).is_some())
-            && let Some(id) = self
-                .chats
-                .recorded_chat(session)
-                .and_then(|chat| chat.identity.id)
-        {
-            purlis_core::hibernatedscreens::forget(self.root(), &id);
-        }
+        let screen = (hibernated || self.hibernated.drawn(session).is_some())
+            .then(|| {
+                self.chats
+                    .recorded_chat(session)
+                    .and_then(|chat| chat.identity.id)
+            })
+            .flatten();
         // A woken run that ends before it is heard from never read what its pane held: that is
         // handed back to the person (SC-4j, #7639).
         if let Some(back) = self.hibernated.forget(session) {
@@ -2139,10 +2198,11 @@ impl Held {
         for (task, _) in self.chats.tasks_of(session) {
             crate::dispatched::settle(self, task);
         }
-        // Its spool key does not outlive it (V99i): what its hooks spooled is recorded first.
-        self.hooks.chat_ended(session);
         // Nothing will prompt it again, so a report waiting for its next turn goes to the
         // workspace it asked from, where the next chat to start reads it (charter-app#259).
+        // Under the lock, before the chats it asked are closed with it
+        // (`handoff::close_reported`): whether a report has nowhere to go is read from how its
+        // writer stands now, which that close changes.
         let moved = purlis_core::handback::orphan_kept(&self.root, session);
         // A task's report this chat never read is still owed to it, should the person reopen
         // it (#1513).
@@ -2160,19 +2220,48 @@ impl Held {
         // needs-you item that says so: nobody else will read what it wrote. purlis's own word
         // that a chat was stopped is no report, and raises none.
         self.reports_have_nowhere_to_go(session, &orphaned);
+        let after = AfterClose {
+            session,
+            worktree,
+            timeline,
+            screen,
+        };
+        (closed, after)
+    }
+
+    /// **What a close does to files once the chat is off the board** (#8558), after the lock it
+    /// was closed under is let go, or at once for a chat ended under none
+    /// ([`Self::end_chat`]). The chat is gone already: nothing here decides anything a
+    /// dispatch, a report or a stop is decided by.
+    pub(crate) fn closed_after(&self, after: AfterClose) {
+        let AfterClose {
+            session,
+            worktree,
+            timeline,
+            screen,
+        } = after;
+        #[cfg(test)]
+        tests_pause::at_the_files_of_a_close(&self.root);
+        if let Some(id) = screen {
+            purlis_core::hibernatedscreens::forget(self.root(), &id);
+        }
+        if let Some(chat) = timeline {
+            crate::chatbrowsers::timeline_closed(self, &chat);
+        }
+        // Its spool key does not outlive it (V99i): what its hooks spooled is recorded.
+        self.hooks.chat_ended(session);
         // A worktree whose branch is merged goes with its chat (#1453). On a thread of its
         // own, which holds no lock of this app's: it reads the dispatch's record and runs git,
         // and neither a close nor the thread that hears a program end waits for it.
         // The chats still open are read here, after this one has gone: one that stands in the
         // folder or holds it keeps it (decision #7992).
-        if let Some(id) = worktree {
+        if let Some(id) = worktree.and_then(|me| crate::dispatches::worktree_to_tidy(self, &me)) {
             let root = self.root.clone();
             let open = crate::dispatches::tidy_open_chats(self);
             std::thread::spawn(move || {
                 crate::dispatches::tidy_closed(&root, &id, &open);
             });
         }
-        closed
     }
 
     /// **Start fresh** (NO-3): chat `session` started again on the plane as it is now

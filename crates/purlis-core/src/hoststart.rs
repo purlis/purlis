@@ -714,13 +714,15 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
                 .into(),
         );
     };
-    let cwd = match &start.workspace {
-        Some(workspace) => {
+    // A chat in a branch folder on the desktop stands in the same one here (#9608).
+    let cwd = match (&start.workspace, &start.branch_folder) {
+        (Some(workspace), Some(folder)) => crate::codelink::stand(root, workspace, folder)?,
+        (Some(workspace), None) => {
             crate::dispatchplace::workspace_folder(root, workspace)
                 .map_err(|refused| refused.in_window())?
                 .1
         }
-        None => root.to_path_buf(),
+        (None, _) => root.to_path_buf(),
     };
     let resume = start
         .resume

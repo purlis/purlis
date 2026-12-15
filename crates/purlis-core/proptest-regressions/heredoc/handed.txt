@@ -7,3 +7,6 @@
 cc 74c45b92706e55048acd684470bddf7e5d57aee6a61711e00f4fdf75cefc6b53 # shrinks to front = 3, pieces = [(0, 0), (83, 0), (36, 0)], blanks = 1, from = None, own_word = false, steps = [1]
 cc de13ddb54608bc8a3f1c1aafd4c28e6de9b06a66ebbdfd9f89f24e7f2935bf29 # shrinks to "watch sudo=script x=1 x=1' x=1 " from 0 to 29 (CI job 146980896026)
 cc b8a82fda5b27f2080d12876ddf2c97321093337b35ede5351081515cb6207d24 # shrinks to front = 23, pieces = [(102, 0), (64, 0)], blanks = 1, from = None, own_word = false, steps = [1]
+cc 5c735fc5f71ff0e7ef0238a1aa3e903d4c10778ae4e007b055193bb95b633d75 # shrinks to "purlis secret exec v watch -- -c " from 0 to 32 (CI job 152059701032)
+cc 4b9eaef93bc305147ed0c561d9d884af850c2df57d180c52158cac02966011a1 # shrinks to "purlis secret exec v flock -- env " from 0 to 31 (CI job 152093034314)
+cc 05b49267f02afdf33a40309d4214f6d5cd38168d596b7a0c9fc795f4b4dbef38 # shrinks to front = 33, pieces = [(83, 0), (100, 5), (111, 0)], blanks = 1, from = None, own_word = false, steps = [1, 1]

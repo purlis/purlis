@@ -189,6 +189,10 @@ impl AMachine {
     }
 
     fn window(&self) -> RoutedSessions {
+        self.window_at(Path::new("/planes/a"))
+    }
+
+    fn window_at(&self, root: &Path) -> RoutedSessions {
         let runs_on: RunsOn = {
             let setting = Arc::clone(&self.setting);
             Arc::new(move |workspace, _start| {
@@ -219,7 +223,7 @@ impl AMachine {
         };
         let store: Arc<dyn KeptPlaces> = self.store.clone();
         RoutedSessions::new(
-            Path::new("/planes/a"),
+            root,
             Box::new(self.here.clone()),
             runs_on,
             on_pools,
@@ -1917,4 +1921,44 @@ fn the_end_of_a_put_back_never_waits_on_a_fetch() {
     drop(fetch);
     window.let_go_has_run();
     assert_eq!(machine.builds.links_let_go(), 1);
+}
+
+/// **The one move a closed task's branch is owed is spent by a fetch that asked every runner**
+/// (#9608), and by no other: a runner that did not answer may hold the commits.
+#[cfg(unix)]
+#[test]
+fn an_owed_move_is_spent_only_by_a_fetch_that_every_runner_answered() {
+    let machine = AMachine::new();
+    let plane = tempfile::tempdir().expect("a directory");
+    let clone = plane.path().join("workspaces/app/web");
+    std::fs::create_dir_all(&clone).unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::forklock::output(
+            std::process::Command::new("git")
+                .current_dir(&clone)
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args),
+        )
+        .unwrap();
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&[
+        "update-ref",
+        "refs/purlis/ran-at-runner/builds/task",
+        "HEAD",
+    ]);
+    let marks = || git(&["for-each-ref", "--format=%(refname)", "refs/purlis"]);
+    let window = machine.window_at(plane.path());
+
+    machine.builds.fetch_fails_with(Some("the link went"));
+    assert!(!window.fetches_back_from("builds", "app").is_empty());
+    assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+
+    machine.builds.fetch_fails_with(None);
+    assert!(window.fetches_back_from("builds", "app").is_empty());
+    assert_eq!(marks(), "");
 }

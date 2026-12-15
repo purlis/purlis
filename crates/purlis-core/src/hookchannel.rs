@@ -748,7 +748,12 @@ impl purlis_host::Channel for HookChannel {
         }
     }
 
+    fn commits_in(&self, number: u32, folder: &Path, persona: Option<&str>, chat: Option<&str>) {
+        self.relaying.commits_in(number, folder, persona, chat);
+    }
+
     fn forget(&self, number: u32) {
+        self.relaying.commits_nowhere(number);
         self.tokens.forget(number);
         // Its turns' refs go with it (#5427).
         if let Some(turns) = &self.turns {

@@ -2703,6 +2703,16 @@ impl Hosting {
         }
         // Where it runs, for a start the host composed: what its project's saver waits on.
         let cwd = spec.cwd.clone();
+        // A chat in a branch folder this host made: told before the program runs, so none of its
+        // commits is asked of the window (#9608).
+        if let (Some(channel), Some(_), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
+            channel.commits_in(
+                number,
+                folder,
+                start.persona.as_deref(),
+                start.program.as_deref(),
+            );
+        }
         // Whether what it starts outside its group ends with it, kept for a crash's settling.
         let ends_strays = spec.ends_what_left_its_group;
         // How it runs sandboxed, read from what is started and the confinement that holds it

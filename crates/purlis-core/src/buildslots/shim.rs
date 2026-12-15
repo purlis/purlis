@@ -794,15 +794,19 @@ struct Half<'a> {
 /// passed on to it.
 ///
 /// **The build half runs below the window** (#8558, [`crate::background::below_the_window`]):
-/// the app that answers every chat wins the CPU from it. Where the wrapper is not there, or
-/// says it could not lower the program and so never ran it, the program runs plain.
+/// the app that answers every chat wins the CPU from it. Where the wrapper is not there, the
+/// program runs plain. **Its exit is the program's own, and it is never run twice**: the clamp is
+/// set as the wrapper spawns the program, so the wrapper has no refusal of its own to exit with
+/// once it has started it. Only a program that is there and may be run is wrapped
+/// ([`runnable`]): one that is not is spawned plain, and says it did not start as purlis says
+/// it, with 127, where the wrapper would have exited 66 with its own message.
 fn spawned(
     build: &Build,
     mut half: Half<'_>,
     catching: Option<&Catching>,
     say: &mut dyn FnMut(&str),
 ) -> Ended {
-    let below = if half.slotted {
+    let below = if half.slotted && runnable(&build.program) {
         crate::background::below_the_window(
             crate::background::Platform::this(),
             build.program.as_os_str(),
@@ -815,11 +819,7 @@ fn spawned(
         let stdout = half.stdout.as_ref().and_then(|file| file.try_clone().ok());
         prepared(&mut lowered, &half, stdout);
         if let Ok(child) = crate::forklock::spawn(&mut lowered) {
-            let ended = waited(child, catching);
-            if !matches!(ended, Ended::Exited(code) if crate::background::could_not_lower(Some(code)))
-            {
-                return ended;
-            }
+            return waited(child, catching);
         }
     }
     let mut command = Command::new(&build.program);
@@ -836,6 +836,14 @@ fn spawned(
             Ended::Exited(127)
         }
     }
+}
+
+/// Whether `program` is a file this user may run: what the clamp's wrapper is handed, so its
+/// own refusal to spawn a program is never what a build ends with.
+fn runnable(program: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(program)
+        .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
 }
 
 /// `command` given what `half` runs with: its jobserver or width, whether it is inside a

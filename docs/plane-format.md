@@ -254,6 +254,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`workspaces/<ws>/repos/<repo>/` — a cloned repo (guest checkout)](#workspaceswsreposrepo--a-cloned-repo-guest-checkout)
   - [`refs/purlis/turns/<chat>/<n>/start` and `…/end` — each turn of a chat, in a clone's git](#refspurlisturnschatnstart-and-end--each-turn-of-a-chat-in-a-clones-git)
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
+  - [`refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner](#refspurlisat-runnerpoolbranch--a-branch-that-runs-on-a-runner)
   - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
@@ -360,6 +361,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`app/worktree-updates/<id>/`](#appworktree-updatesid)
   - [`app/dispatches/<id>.json` — a dispatch's record](#appdispatchesidjson--a-dispatchs-record)
   - [`app/dispatches/ended.json` — the summary of ended dispatches](#appdispatchesendedjson--the-summary-of-ended-dispatches)
+  - [`app/dispatches/askers/<ULID>.json` — each asking chat's newest session record](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record)
   - [`app/dispatches/refused-while-away.json`](#appdispatchesrefused-while-awayjson)
   - [`app/spend/<chat>.json` — what a chat's harness says its session has cost](#appspendchatjson--what-a-chats-harness-says-its-session-has-cost)
   - [`app/spend/<chat>.limit.json` — when a chat's usage limit resets](#appspendchatlimitjson--when-a-chats-usage-limit-resets)
@@ -3519,6 +3521,24 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
 - **Read by** the file diff: a turn here is compared as it ended on the runner, never with this
   machine's folder, which never had its files. Undo is the runner's to carry out.
 - **Removed** when the chat is removed, with its own refs: `turns::forget`.
+
+### `refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner
+
+A branch whose branch folder a chat was started in on a pool's runner (#9608, session protocol
+1.111), at the commit it was sent at, named `refs/purlis/at-runner/<pool>/<branch>`. It is what
+lets a fetch of that pool's code fast-forward the branch here. Once the chat closes it is
+`refs/purlis/ran-at-runner/<pool>/<branch>`: the next fetch that every runner of the pool answers
+may move the branch once more, and removes it either way.
+
+- **Tier:** Clone state — in the desktop's clone's own git, never pushed by anything purlis runs.
+- **Written by** the app as it sends the branch for such a start (`codelink::sent_to_run`).
+- **Read by** the app's fetch of a runner's code (`codelink::bring_home`): a branch named here
+  for the pool fetched, whose `refs/remotes/<pool>/<branch>` is ahead of it is fast-forwarded, with its folder's
+  work tree. Only for a pool on this machine, its runner shown to be the person's own, only where nothing was committed,
+  staged or changed here since, and only where the commits change no file that runs here and add none where a file already is. A branch
+  with no such ref is never moved by a fetch.
+- **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
+  branch is started on a pool again.
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 
@@ -7944,7 +7964,14 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   - `asker_last_record` — the newest session record the asking chat wrote since this
     dispatch, by its project-relative path (#1513), where `asker.session_record` keeps the
     first, which lists the dispatch on it. What a Resume of any of that chat's records is
-    matched by.
+    matched by. **Since #8558 the chat's newest is kept once, in
+    [`app/dispatches/askers/<ULID>.json`](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record),
+    and this key is written only where the record is written anyway** (the dispatch is listed
+    on the record now, or its worker wrote it): it may name an older record than the chat's
+    newest. A reader takes the chat's file where it was written after the dispatch opened, and
+    this key otherwise (`dispatchrecord::asker_last_record`). A build from before #8558 reads
+    only this key, so on it a Resume from a chat's newest record finds that chat by the
+    dispatches listed on it, or by those whose key still names it.
   - `earlier` — the reports a task sent before the one `report` holds, oldest first, as
     `[{"at": "<UTC>", "report": {…}}]`, each `report` in `report`'s shape and `at` the record's
     `ended` as it stood (#1768). A task whose report came out `blocked`, or that the person took
@@ -8294,6 +8321,29 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   (`dispatchrecord::ended::in_step`).
 - **Tier:** Clone state, rebuildable — derived from the records beside it. Deleting it costs
   one full read of the store, which writes it again; nothing else is lost.
+
+### `app/dispatches/askers/<ULID>.json` — each asking chat's newest session record
+- **What:** the newest session record a chat wrote, one file per chat by the chat's ULID
+  (#8558). Before it, each record a chat had asked for kept that itself
+  (`asker_last_record`), so every session record the chat wrote read every record in the store
+  and rewrote every one it had asked for under the store's lock; for a steward with hundreds of
+  tasks, under a build's load, its answer timed out. Now a session record reads the running
+  records, which the summary leaves to be read anyway, and of the ended ones (by the summary's
+  entries) those the chat worked and those it asked for since it last wrote a record, and it
+  writes only the records it changes, then this file. What a Resume from a record that no
+  dispatch names any longer is matched by (`dispatchrecord::askers::wrote`).
+- **Format:** JSON on one line, trailing `\n`, mode 0600, replaced whole (`rewrite::replace`)
+  under purlis's lock on `app/dispatches/`. Only a ULID's name is read or written.
+- **Keys:** `v` — `1`; `last` — the session record's project-relative path; `at` — when the
+  app wrote it, UTC. A dispatch asked for before `at` (less five minutes, for a clock that
+  moved) names a session record already, so the next record looks only at those opened since;
+  with no file, at those opened since the chat's ULID was minted. A file of another `v`, or one
+  that does not read, is read as none.
+- **Written by the app** as it writes a chat's session record, for a chat with a ULID; never
+  by a chat. **Collected by `retention`** once it has not been written for 30 days.
+- **Tier:** Clone state — beside the records it serves. Deleting it loses only the match of a
+  Resume from that chat's newest record where no dispatch is listed on it, and makes the
+  chat's next session record look at every dispatch it asked for once.
 
 ### `app/dispatches/refused-while-away.json`
 - **What:** the dispatches a chat nobody was at was refused **for lack of a standing grant**

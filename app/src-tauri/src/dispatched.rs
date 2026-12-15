@@ -3876,7 +3876,7 @@ pub fn said(held: &Held, output: purlis_core::hookwire::TurnOutput) {
 /// in one order.
 fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Answer, String> {
     let asked = std::time::Instant::now();
-    let (name, above, record) = {
+    let (name, above, worker) = {
         let deciding = held.chats().deciding();
         steps.waited = asked.elapsed();
         let locked = std::time::Instant::now();
@@ -3904,26 +3904,39 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         };
         let name = purlis_core::personas::one_line(&name);
         close_refused(held, of, &from, &name)?;
-        // Its record, read while the chat is still known: its row is cleared by it below, and
-        // not by reading every record in the store (#8558).
-        let record = crate::finished::task_record(held, of).map(|(id, _)| id);
+        // How its records name it, read while the chat is still known: its rows are cleared
+        // by them below, once the lock is let go, and not by reading every record in the
+        // store (#8558).
+        let worker = crate::dispatches::chat_ref(held, of);
         if let Err(why) = held.close_chat_held(of, &deciding) {
             tracing::warn!(
                 "purlis: task chat {of}, closed by its asking chat, did not end cleanly ({why})"
             );
         }
         steps.closing = locked.elapsed();
-        (name, from.chat, record)
+        (name, from.chat, worker)
     };
     held.stops_carry_on();
     held.told_of_a_close(Some(above));
     held.tell_stop(of, crate::stopping::StopPhase::Stopped);
     let clearing = std::time::Instant::now();
-    match record {
-        Some(record) => {
-            crate::finished::clear_asked_by(held, asker, &record);
-        }
-        None => clear_row(held, asker, of),
+    let worked = worker
+        .map(|worker| purlis_core::dispatchrecord::worked_by(held.root(), &worker))
+        .unwrap_or_default();
+    if worked.is_empty() {
+        clear_row(held, asker, of);
+    }
+    // Every finished one it worked for this asker, as `clear_row` clears every row of it: a
+    // chat may have worked more than one (a task started again on its old conversation keeps
+    // its id).
+    let asked = crate::dispatches::chat_ref(held, asker);
+    for record in worked.iter().filter(|record| {
+        !record.running()
+            && asked
+                .as_ref()
+                .is_none_or(|asked| purlis_core::dispatchrecord::asked_by(record, asked))
+    }) {
+        crate::finished::clear_asked_by(held, asker, &record.id);
     }
     steps.row = clearing.elapsed();
     Ok(task(Answered::Closed { of, name }))

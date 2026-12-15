@@ -56,6 +56,17 @@ pub trait Channel: Send + Sync + 'static {
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.
     fn forget(&self, number: u32);
+    /// **Chat `number` stands in `folder`, a branch folder this host made for it** (#9608), as
+    /// persona `persona` with the id `chat`: its commits are made here, not asked of the window.
+    /// A channel that makes none ignores it.
+    fn commits_in(
+        &self,
+        _number: u32,
+        _folder: &Path,
+        _persona: Option<&str>,
+        _chat: Option<&str>,
+    ) {
+    }
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps
