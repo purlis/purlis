@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797324575519,
+  "lastUpdate": 1797324899561,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78036,6 +78036,48 @@ window.BENCHMARK_DATA = {
             "value": 100.84444149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.875, 99.879, 100.844, 101.683, 101.941 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0ae649bf786e205facdc2fce0860b875ea0ecec9",
+          "message": "Stress: fifty tabs leaks nothing, and it runs nightly, not on every push (#9662)\n\n* Stress: end every chat in an after, and give up the two hundred's opens at 30 minutes\n\nRun 49438994298 (macOS): threads, descriptors and sessions return to their first values after\nevery close, so 'left 191 chats running' is the 60-minute suite timeout cutting the body off\nbefore its close, not a leak. Each open costs more the more chats stand open.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9W8M1XHBDRBSFDNPPX4RHZ5\nPurlis-Persona: steward\n\n* artifact-queries forgets the todo it added, so status-line counts one under STRESS=1\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9W8M1XHBDRBSFDNPPX4RHZ5\nPurlis-Persona: steward\n\n* Stress runs nightly and by hand, not on every push to main\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9W8M1XHBDRBSFDNPPX4RHZ5\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T08:05:01Z",
+          "tree_id": "03be091abcb0e65c2d5ba8a39368edd6076a736b",
+          "url": "https://github.com/purlis/purlis/commit/0ae649bf786e205facdc2fce0860b875ea0ecec9"
+        },
+        "date": 1797324879711,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37964600000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.362, 0.370, 0.380, 0.395, 0.400 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.527904,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.429, 16.484, 16.528, 16.617, 16.655 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.97890950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.301, 101.810, 101.979, 102.522, 102.848 ms"
           }
         ]
       }
