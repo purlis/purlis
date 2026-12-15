@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797324899561,
+  "lastUpdate": 1797336284747,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78078,6 +78078,48 @@ window.BENCHMARK_DATA = {
             "value": 101.97890950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.301, 101.810, 101.979, 102.522, 102.848 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "931931655addf02675c1df475220d071ba452862",
+          "message": "A chat's harness is not clamped to utility QoS: its hooks would wait (#9639) (#9668)\n\nMeasured the hook round trip from a harness plain and under taskpolicy -c utility,\ninterleaved, under the other chats' real load on a 12-core Mac: the clamp made p95\ntwo to eight times as long, and no descendant can lift a clamp. Records the numbers\nin docs/design/build-slots.md and pins the decision with a chatspec test, seen red\nwith the clamp in place.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9WA1WN3HSNMN0JMGDVJF9VW\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T11:10:29Z",
+          "tree_id": "3759a0df12321d589b33f29fd595d7b827b17455",
+          "url": "https://github.com/purlis/purlis/commit/931931655addf02675c1df475220d071ba452862"
+        },
+        "date": 1797336271581,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.59211,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.585, 0.586, 0.592, 0.601, 0.603 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.344082,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.328, 16.344, 16.375, 16.417 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8597845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.038, 101.565, 101.860, 102.114, 102.666 ms"
           }
         ]
       }
