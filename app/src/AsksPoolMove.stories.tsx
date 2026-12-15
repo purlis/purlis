@@ -74,8 +74,13 @@ export const AnsweredInItsAsk: Story = {
     ]) {
       await expect(canvas.getByRole("button", { name })).toBeInTheDocument();
     }
-    await userEvent.tab();
-    await untilFocused(() => canvasElement.querySelector<HTMLElement>("button"), "Tab enters");
+    // The scope switch and the list come first in the tab order: Tab on until the row's own
+    // Approve has the keyboard.
+    const approve = () => canvas.getByRole("button", { name: "Approve" });
+    for (let step = 0; step < 8 && document.activeElement !== approve(); step++) {
+      await userEvent.tab();
+    }
+    await untilFocused(approve, "Tab reaches Approve");
     expectFocusInSight();
   },
 };
