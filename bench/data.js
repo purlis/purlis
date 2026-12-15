@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797344763320,
+  "lastUpdate": 1797354134010,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78288,6 +78288,48 @@ window.BENCHMARK_DATA = {
             "value": 101.844433,
             "unit": "ms",
             "extra": "median of 5 runs: 101.522, 101.703, 101.844, 101.903, 102.044 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c27bfd0dc719885f1acb985d725530f08e2c05dd",
+          "message": "Merge main into code-to-runners-b2-take-3-green-pr-9525-hvevsrxz (#9676)",
+          "timestamp": "2026-12-15T16:07:55Z",
+          "tree_id": "3ffc7e9c5161a742567d85f2a5bb505878f3d6a9",
+          "url": "https://github.com/purlis/purlis/commit/c27bfd0dc719885f1acb985d725530f08e2c05dd"
+        },
+        "date": 1797354117803,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4604665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.449, 0.459, 0.460, 0.461, 0.471 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3640495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.240, 16.335, 16.364, 16.481, 16.505 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.03345999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.693, 100.851, 101.033, 101.389, 101.716 ms"
           }
         ]
       }
