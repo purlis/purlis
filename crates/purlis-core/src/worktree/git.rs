@@ -995,7 +995,7 @@ fn common_git_dir(dir: &Path, link: Option<&(PathBuf, PathBuf)>) -> Option<PathB
 /// search. **Never more than git takes, and in places less**: a link at any of those, or a
 /// `commondir` (whose repository would be another folder's, store and all), answers no, as
 /// anything else this cannot read does. A no only holds the LFS filter.
-fn git_takes(git: &Path) -> bool {
+pub(crate) fn git_takes(git: &Path) -> bool {
     let searchable = |name: &str| {
         let folder = git.join(name);
         folder.symlink_metadata().is_ok_and(|found| found.is_dir())
