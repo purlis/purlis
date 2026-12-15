@@ -31,14 +31,15 @@ const PROJECT: &str = "01J9PRJCT00000000000000000";
 
 /// git, in `dir`, for what a test sets up or reads: never the code under test.
 fn git(dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .output()
-        .expect("git runs");
+    let out = purlis_core::forklock::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null"),
+    )
+    .expect("git runs");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).trim().to_owned(),
@@ -66,13 +67,14 @@ fn commit_with(repo: &Repository, branch: &str, listing: &str) -> String {
     let dir = repo.git_dir();
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), listing).unwrap();
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .arg("mktree")
-        .stdin(std::fs::File::open(file.path()).unwrap())
-        .output()
-        .unwrap();
+    let out = purlis_core::forklock::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .arg("mktree")
+            .stdin(std::fs::File::open(file.path()).unwrap()),
+    )
+    .unwrap();
     assert!(out.status.success());
     let tree = String::from_utf8(out.stdout).unwrap().trim().to_owned();
     let reference = format!("refs/heads/{branch}");
@@ -157,8 +159,7 @@ fn fetched(
     address: &FetchAddress,
     wants: &[ForgeWant],
     bases: &[String],
-    most: u64,
-    within: Duration,
+    (most, within): (u64, Duration),
     dropped: &AtomicBool,
     heard: &Heard,
 ) -> Result<Vec<ForgeWant>, Ended> {
@@ -190,8 +191,7 @@ fn fetch(
         address,
         wants,
         &[],
-        1 << 30,
-        Duration::from_secs(60),
+        (1 << 30, Duration::from_secs(60)),
         &AtomicBool::new(false),
         &Heard::default(),
     )
@@ -423,8 +423,7 @@ fn a_later_fetch_brings_only_what_is_new_and_lets_go_of_what_it_reaches() {
         &address,
         &[want(ForgeRole::Upstream, &older)],
         &[],
-        1 << 30,
-        Duration::from_secs(60),
+        (1 << 30, Duration::from_secs(60)),
         &AtomicBool::new(false),
         &first,
     )
@@ -437,8 +436,7 @@ fn a_later_fetch_brings_only_what_is_new_and_lets_go_of_what_it_reaches() {
         &address,
         &[want(ForgeRole::Upstream, &newer)],
         &[],
-        1 << 30,
-        Duration::from_secs(60),
+        (1 << 30, Duration::from_secs(60)),
         &AtomicBool::new(false),
         &second,
     )
@@ -493,8 +491,7 @@ fn the_clones_named_bases_are_taken_from_it_before_the_forge_is_asked() {
         &address,
         &[want(ForgeRole::Upstream, &newer)],
         std::slice::from_ref(&base),
-        1 << 30,
-        Duration::from_secs(60),
+        (1 << 30, Duration::from_secs(60)),
         &AtomicBool::new(false),
         &heard,
     )
@@ -519,8 +516,7 @@ fn a_fetch_past_its_bytes_is_ended_and_what_it_brought_removed() {
         &address,
         &[want(ForgeRole::Upstream, &big)],
         &[],
-        100_000,
-        Duration::from_secs(60),
+        (100_000, Duration::from_secs(60)),
         &AtomicBool::new(false),
         &Heard::default(),
     );
@@ -551,8 +547,7 @@ fn a_fetch_past_its_time_is_ended() {
         &address,
         &[want(ForgeRole::Upstream, &tip(&app))],
         &[],
-        1 << 30,
-        Duration::from_secs(2),
+        (1 << 30, Duration::from_secs(2)),
         &AtomicBool::new(false),
         &Heard::default(),
     );
@@ -583,8 +578,7 @@ fn a_dropped_fetch_is_ended() {
             &address,
             &[want(ForgeRole::Upstream, &tip(&app))],
             &[],
-            1 << 30,
-            Duration::from_secs(60),
+            (1 << 30, Duration::from_secs(60)),
             &dropped,
             &Heard::default(),
         )
@@ -613,8 +607,7 @@ fn the_forges_own_words_reach_nobody() {
         &address,
         &[want(ForgeRole::Upstream, &tip(&app))],
         &[],
-        1 << 30,
-        Duration::from_secs(60),
+        (1 << 30, Duration::from_secs(60)),
         &AtomicBool::new(false),
         &heard,
     );
