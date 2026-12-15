@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797323678750,
+  "lastUpdate": 1797324575519,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77994,6 +77994,48 @@ window.BENCHMARK_DATA = {
             "value": 101.45683249999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.868, 101.020, 101.457, 102.738, 103.707 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d293dc4575da3051b8af7bdcd51d52747cc29164",
+          "message": "A pool task in a worktree works on its branch on the runner (#9638)\n\n* Test: a pool task's branch folder on its runner, red against stubs (#9608)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* A pool task in a branch folder works on its branch on the runner (#9608)\n\nThe start names the folder's branch (protocol 1.110); the runner's host checks\nit out, sets the person's commit identity and the clone's origin, and makes the\nchat's 'purlis worktree commit' itself. A fetch fast-forwards the desktop branch\nwhen nothing changed here since.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* Review of #9608: a fetch writes a task's commits only within the 2026-10-27 guards\n\nOnly from the person's own Docker pool, never over staged or uncommitted work or\na file already here, and never commits that change files that run here; one\nbranch that cannot move holds no other back. A runner folder left off its branch\nstarts no chat, two chats in one folder have one writer, and the commit email is\nthe one chosen for the forge account.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* Take a sent branch's clone from the workspace's own list (#9608)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* The pool task's end-to-end test fetches the way the window does (#9608)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* The pool task's end-to-end test ends the first window before the next fetches (#9608)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* A task's branch comes home only from the pool it was sent to (#9608)\n\nFast-forward only from a pool on this machine; the runs-here check reads names\nas the file system does, and deletions count too; the at-runner mark is bound to\nits pool, and once its chat closes the branch moves at most once more. Session\nprotocol 1.111.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n* A closed task's branch is owed one fetch, and only a pool on this machine marks it (#9608)\n\nThe owed move is listed before a pool's runners are asked and spent once every\none has answered, moved or not. A branch is noted as running only after its\nstart, and only for a pool its commits may come home from.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9TTQTMJPPAF2P28691ZT02X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T07:59:42Z",
+          "tree_id": "a1f1419460c6b07fdc902092f6a8ef1df71dcf15",
+          "url": "https://github.com/purlis/purlis/commit/d293dc4575da3051b8af7bdcd51d52747cc29164"
+        },
+        "date": 1797324561260,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5659715000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.558, 0.561, 0.566, 0.572, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.221122,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.128, 16.203, 16.221, 16.242, 16.365 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.84444149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.875, 99.879, 100.844, 101.683, 101.941 ms"
           }
         ]
       }
