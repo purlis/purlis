@@ -3506,7 +3506,7 @@ impl HostLink {
         self.version() >= session::KNOWS_TURNS
     }
 
-    /// Whether this host starts a chat in a branch folder of its own clone (1.110, #9608).
+    /// Whether this host starts a chat in a branch folder of its own clone (1.111, #9608).
     pub(crate) fn knows_branch_folders(&self) -> bool {
         self.version() >= session::KNOWS_BRANCH_FOLDERS
     }
@@ -5413,6 +5413,14 @@ impl HostedSessions {
                 &self.sent,
             )?;
         }
+        // Noted as running on this pool, so its commits come back onto it, whether or not its
+        // code had to be sent: a chat moved there already has it.
+        if let Some(pool) = self.connection.pool() {
+            let clone = purlis_core::repofolder::folder(&self.root, &workspace, &folder.repo)
+                .map_err(|why| why.to_string())?;
+            purlis_core::codelink::sent_to_run(&clone, pool, &folder.branch)
+                .map_err(|why| why.to_string())?;
+        }
         Ok(Some(with_the_forges_email(folder)))
     }
 
@@ -6795,7 +6803,7 @@ struct Begun {
     runner: Option<String>,
 }
 
-/// What a start of a chat in a branch folder is refused with on a runner before 1.110 (#9608).
+/// What a start of a chat in a branch folder is refused with on a runner before 1.111 (#9608).
 const OLDER_THAN_BRANCH_FOLDERS: &str = "the pool's runner is older than this app, so it can't \
     start this chat on its branch. Nothing was started. Update the pool's runner, then start the \
     chat again.";

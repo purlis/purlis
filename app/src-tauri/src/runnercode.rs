@@ -399,8 +399,7 @@ fn send_committed(
 }
 
 /// **Send `branch` of the clone `clone` in `workspace`** to the runner, for the branch folder a
-/// chat starts in there (#9608): committed work alone. It is noted here as running there, so its
-/// commits come back onto it ([`codelink::bring_home`]).
+/// chat starts in there (#9608): committed work alone.
 pub(crate) fn send_branch(
     link: &HostLink,
     project: &str,
@@ -415,8 +414,7 @@ pub(crate) fn send_branch(
         .find(|rel| rel.rsplit('/').next() == Some(clone))
         .ok_or_else(|| format!("workspace {workspace} holds no repository {clone} to send"))?;
     let repo = folder_of(root, &rel)?;
-    send_committed(link, project, &repo, rel, branch, sent)?;
-    codelink::sent_to_run(&repo, branch).map_err(|why| why.to_string())
+    send_committed(link, project, &repo, rel, branch, sent)
 }
 
 /// What a send of the repository at `rel` that did not land says, `why`, a start's or one ahead
@@ -810,6 +808,23 @@ pub(crate) fn fetch_workspace(
     )
 }
 
+/// **Whether a task's commits from pool `pool` may be written into a branch folder here**: only
+/// from a runner shown to be the person's own, as `engine`, this machine's Docker engine, and the
+/// pools under `config` say.
+pub(crate) fn comes_home_from(
+    engine: Result<std::path::PathBuf, String>,
+    config: &Path,
+    pool: &str,
+) -> bool {
+    // `Bound` answers for a pool on another machine too, where this one has a Docker socket.
+    let elsewhere = purlis_core::runners::pools(config).map_or(true, |pools| {
+        pools
+            .iter()
+            .any(|one| one.name() == pool && one.on_another_machine())
+    });
+    !elsewhere && purlis_core::poollogins::Bound::read_with(engine, config, pool).is_ok()
+}
+
 /// [`fetch_workspace`], of the clones `clones`.
 #[allow(clippy::too_many_arguments)]
 fn fetch_clones(
@@ -854,7 +869,11 @@ fn fetch_clones(
                 // under `refs/remotes/<pool>/`, so a failure is only logged.
                 // Only from a runner shown to be the person's own, as Move here (2026-10-27).
                 let own = tips_in.is_some_and(|config| {
-                    purlis_core::poollogins::Bound::read(config, pool).is_ok()
+                    comes_home_from(
+                        purlis_core::dockerpool::Docker::engine_on_this_machine(),
+                        config,
+                        pool,
+                    )
                 });
                 if own
                     && let Err(why) = folder_of(root, rel).and_then(|repo| {

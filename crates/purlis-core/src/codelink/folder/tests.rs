@@ -7,7 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::codelink::{AT_RUNNER, HEADS, bring_home, bundle_branch, give, receive, sent_to_run};
+use crate::codelink::moving::runs_here;
+use crate::codelink::{
+    AT_RUNNER, HEADS, bring_home, bundle_branch, give, receive, run_ended, sent_to_run,
+};
 use crate::codelink::{Bundled, take_back};
 
 const WS: &str = "app";
@@ -136,7 +139,7 @@ impl World {
             )
             .unwrap();
         }
-        sent_to_run(&self.clone, &folder.branch).unwrap();
+        sent_to_run(&self.clone, POOL, &folder.branch).unwrap();
         folder
     }
 
@@ -266,7 +269,7 @@ fn a_branch_never_sent_to_run_is_not_moved_by_a_fetch() {
     world.fetch();
     git(
         &world.clone,
-        &["update-ref", "-d", &format!("{AT_RUNNER}{PIECE}")],
+        &["update-ref", "-d", &format!("{AT_RUNNER}{POOL}/{PIECE}")],
     );
 
     bring_home(&world.clone, &world.scratch, POOL).unwrap();
@@ -345,7 +348,7 @@ fn a_branch_whose_folder_will_not_take_the_commits_holds_no_other_back() {
             &world.cut,
         ],
     );
-    sent_to_run(&world.clone, other).unwrap();
+    sent_to_run(&world.clone, POOL, other).unwrap();
     std::fs::create_dir_all(world.clone.join(".git/info")).unwrap();
     std::fs::write(world.clone.join(".git/info/exclude"), "clash.txt\n").unwrap();
     std::fs::write(second.join("clash.txt"), "mine\n").unwrap();
@@ -377,4 +380,107 @@ fn a_folder_left_on_another_branch_starts_no_chat() {
     let why = stand(&world.runner, WS, &folder).expect_err("not on its branch");
 
     assert!(why.contains(PIECE), "{why}");
+}
+
+#[test]
+fn a_name_the_file_system_reads_as_one_that_runs_here_is_one_that_runs_here() {
+    // The long s and the Kelvin sign open as `s` and `k` where names ignore case.
+    for name in [
+        "package.j\u{17f}on",
+        "Ma\u{212a}efile",
+        "build.r\u{17f}",
+        "a/.vs\u{212a}ode/x",
+    ] {
+        let name = name.replace("vs\u{212a}ode", "v\u{17f}code");
+        assert!(runs_here(&name), "{name}");
+    }
+    assert!(!runs_here("src/main.rs"));
+}
+
+#[test]
+fn commits_that_delete_what_runs_here_wait_too() {
+    let world = World::new();
+    commit(&world.tree, ".envrc");
+    let base = git(&world.tree, &["rev-parse", "HEAD"]);
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    git(&stood, &["rm", "-q", ".envrc"]);
+    commit(&stood, "task.txt");
+    world.fetch();
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), base);
+    assert!(world.tree.join(".envrc").exists());
+}
+
+#[test]
+fn a_branch_sent_to_one_pool_is_not_moved_by_a_fetch_from_another() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    commit(&stood, "task.txt");
+    let into = world.scratch.join("back.bundle");
+    let (heads, bundled) = give(&world.runner_clone(), &[], &into).unwrap();
+    let bundle = (bundled == Bundled::Wrote).then_some(into.as_path());
+    take_back(&world.clone, "other", bundle, &heads).unwrap();
+
+    bring_home(&world.clone, &world.scratch, "other").unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), world.cut);
+}
+
+#[test]
+fn once_the_tasks_chat_ends_one_more_fetch_brings_its_branch_and_no_later_one() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    let first = commit(&stood, "task.txt");
+    run_ended(&world.desktop, &world.tree).unwrap();
+    world.fetch();
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), first);
+
+    commit(&stood, "later.txt");
+    world.fetch();
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), first);
+}
+
+#[test]
+fn a_fetch_that_brings_nothing_leaves_an_ended_task_its_one_move() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    run_ended(&world.desktop, &world.tree).unwrap();
+    // A draining runner's fetch, or one begun before the chat ended: nothing new in it.
+    world.fetch();
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    let work = commit(&stood, "task.txt");
+    world.fetch();
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), work);
+}
+
+#[test]
+fn a_task_ended_with_its_folder_off_its_branch_is_still_moved_only_once_more() {
+    let world = World::new();
+    let folder = world.send();
+    let stood = stand(&world.runner, WS, &folder).expect("it stands there");
+    let first = commit(&stood, "task.txt");
+    git(&world.tree, &["checkout", "-q", "--detach"]);
+    run_ended(&world.desktop, &world.tree).unwrap();
+    git(&world.tree, &["checkout", "-q", PIECE]);
+    world.fetch();
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+    commit(&stood, "later.txt");
+    world.fetch();
+
+    bring_home(&world.clone, &world.scratch, POOL).unwrap();
+
+    assert_eq!(git(&world.tree, &["rev-parse", "HEAD"]), first);
 }
