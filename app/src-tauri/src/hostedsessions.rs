@@ -3641,6 +3641,7 @@ impl HostLink {
         match self.call(Command::HeadsHeld {
             project: project.to_owned(),
             repo: repo.to_owned(),
+            waits: false,
         })? {
             Answer::Code { heads, abilities } => Ok(Some(session::HeadsHeld { heads, abilities })),
             _ => Err("the runner did not say which commits it holds".to_owned()),
@@ -3765,6 +3766,7 @@ impl HostLink {
                 within_secs: within.as_secs(),
                 // So a send given up on is never taken short (1.103, #3070).
                 bytes: bundle.is_some().then_some(size),
+                send_id: None,
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),
             stalls_after: purlis_session_protocol::code::STALLS_AFTER,

@@ -167,3 +167,29 @@ async fn a_host_names_abilities_only_to_a_peer_at_or_past_their_version() {
     let held = older.heads_held("p", "r").await.unwrap();
     assert!(held.abilities.is_empty(), "{held:?}");
 }
+
+/// **`busy` and the send it names are `not_started` to a link before 1.110** (#9352, R-057),
+/// one that knows the typed refusals of 1.109 included.
+#[test]
+fn busy_is_said_as_not_started_to_a_link_before_it() {
+    let busy = Refusal {
+        code: session::BUSY.into(),
+        why: "another send of this code is running on the runner".into(),
+        data: RefusalData {
+            send_id: Some(41),
+            ..RefusalData::default()
+        }
+        .held(),
+    };
+    let before = Version {
+        major: 1,
+        minor: 109,
+    };
+
+    let told = busy.clone().said_to(before);
+
+    assert_eq!(told.code, session::NOT_STARTED);
+    assert_eq!(told.why, busy.why);
+    assert_eq!(told.data, None);
+    assert_eq!(busy.clone().said_to(session::VERSION), busy);
+}
