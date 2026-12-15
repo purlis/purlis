@@ -64,7 +64,7 @@ impl EtagStore for MemoryEtags {
     }
 }
 
-/// An [`EtagStore`] in the machine tier: `<config>/forge-etags/native-<account>/`, one file
+/// An [`EtagStore`] in the machine tier: `<config>/forge-etags/v2/native-<account>/`, one file
 /// per request, named by the SHA-256 of its path and query. Machine, device-bound and
 /// rebuildable (`docs/plane-format.md`). A file that cannot be read or written is a miss, never
 /// an error.
@@ -82,13 +82,39 @@ pub fn root(config_root: &Path) -> PathBuf {
 /// The store's folder inside charter's directory in the config home.
 pub const DIR: &str = "forge-etags";
 
+/// **The store's layout, a folder of [`root`]** (#9674): the only entry of `root` this build
+/// reads or keeps. Builds before it kept their stores straight under `root`, and some kept a
+/// GitLab project record holding its runners registration token there; a new layout is never
+/// read in an earlier one's place, and [`sweep_earlier_layouts`] removes those.
+pub const LAYOUT: &str = "v2";
+
+/// **Remove every store an earlier layout left under the machine store `config_root`**
+/// (#9674): every entry of [`root`] but [`LAYOUT`]. The store is rebuildable, so what goes
+/// costs one full answer per request. Nothing that cannot be removed is an error: the next
+/// sweep tries again.
+pub fn sweep_earlier_layouts(config_root: &Path) {
+    let root = root(config_root);
+    for entry in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        if entry.file_name() == LAYOUT {
+            continue;
+        }
+        let path = entry.path();
+        let _ = match entry.file_type() {
+            Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
+            _ => std::fs::remove_file(&path),
+        };
+    }
+}
+
 impl EtagDir {
     /// The store for what the native transport fetched as `account`, under the machine store
     /// `config_root`. The directory names the transport as well as the account, so nothing a
     /// different identity fetched can share it.
     pub fn for_native(config_root: &Path, account: &Account) -> EtagDir {
         EtagDir {
-            dir: root(config_root).join(format!("native-{}", account.key())),
+            dir: root(config_root)
+                .join(LAYOUT)
+                .join(format!("native-{}", account.key())),
         }
     }
 
@@ -143,7 +169,7 @@ mod tests {
         let dir = EtagDir::for_native(Path::new("/c"), &account);
         assert_eq!(
             dir.dir,
-            Path::new("/c/charter/forge-etags/native-github-ghe.example.com_8443-.._me")
+            Path::new("/c/charter/forge-etags/v2/native-github-ghe.example.com_8443-.._me")
         );
     }
 

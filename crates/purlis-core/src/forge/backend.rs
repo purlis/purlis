@@ -1714,7 +1714,25 @@ impl Asker {
     ///
     /// Every write is listed in the forge-write log here, whichever transport carried it, with
     /// what came of it ([`super::writelog`], #741); a read is not.
+    ///
+    /// **A GitLab read of project records is never kept** (#9674): whatever its caller built,
+    /// a `GET` that [`super::gitlab::answers_project_records`] names is sent
+    /// [`Call::never_kept`], as a project record may hold its runners registration token. This
+    /// is the one place every read passes, so no reader can keep one by building a plain
+    /// [`Call::get`].
     pub(super) fn send(&self, caller: &Caller, call: &Call) -> Result<Reply, NoAnswer> {
+        let never_kept;
+        let call = match &call.endpoint {
+            super::transport::Endpoint::Rest { method: None, path }
+                if self.kind() == Kind::GitLab
+                    && call.conditional.kept
+                    && super::gitlab::answers_project_records(path) =>
+            {
+                never_kept = call.clone().never_kept();
+                &never_kept
+            }
+            _ => call,
+        };
         let answer = match self.transports.for_caller(caller) {
             Ok(transport) => transport.send(&self.forge, call),
             Err(refused) => Err(NoAnswer::Refused(refused.to_string())),
@@ -2077,5 +2095,89 @@ mod import_tests {
         let home = accounts_with("pat");
         let github = transports(&home, Forge::default_of(Kind::GitHub));
         assert!(github.for_caller(&Caller::chat("c1")).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod project_record_tests {
+    use super::*;
+
+    /// A transport that answers every call with `{}` and records whether the ETag store may
+    /// keep each call's answer ([`super::super::transport::Conditional::kept`]).
+    #[derive(Default)]
+    struct Recording(Mutex<Vec<(String, bool)>>);
+
+    impl Transport for Recording {
+        fn send(&self, _forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((call.path().to_owned(), call.conditional.kept));
+            Ok(Reply {
+                code: 0,
+                out: "{}".into(),
+                err: String::new(),
+                status: Some(200),
+                headers: Vec::new(),
+            })
+        }
+
+        fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+            Ok(())
+        }
+    }
+
+    /// Whether each of `paths`, read with a plain `GET` on `kind`, was sent keepable.
+    fn kept(kind: Kind, paths: &[&str]) -> Vec<(String, bool)> {
+        let recording = Arc::new(Recording::default());
+        let asker = Asker {
+            forge: Forge::default_of(kind),
+            transports: Arc::new(Fixed(recording.clone())),
+        };
+        for path in paths {
+            asker
+                .send(
+                    &Caller::window(),
+                    &Call::get(*path, super::super::LIST_TIMEOUT),
+                )
+                .unwrap();
+        }
+        recording.0.lock().unwrap().clone()
+    }
+
+    /// #9674: a GitLab project record, or a listing of them, may hold the project's runners
+    /// registration token, so every read of one is sent never kept, however it was built.
+    #[test]
+    fn every_gitlab_read_of_project_records_is_sent_never_kept() {
+        let records = [
+            "projects/acme%2Fapi",
+            "projects/42",
+            "projects?membership=true&archived=false&per_page=100&page=1",
+            "projects/acme%2Fapi/forks?per_page=100",
+            "groups/acme/projects?per_page=100&page=1&include_subgroups=true",
+            "groups/acme/shared_projects",
+            "users/octocat/projects?per_page=100&page=1&archived=false",
+            "users/octocat/starred_projects",
+            "users/octocat/contributed_projects",
+        ];
+        for (path, kept) in kept(Kind::GitLab, &records) {
+            assert!(!kept, "{path} was sent keepable");
+        }
+        let others = [
+            "user",
+            "projects/acme%2Fapi/repository/tree?per_page=100&page=1",
+            "projects/acme%2Fapi/merge_requests/7",
+            "groups/acme",
+            "users/octocat",
+        ];
+        for (path, kept) in kept(Kind::GitLab, &others) {
+            assert!(
+                kept,
+                "{path}, which holds no project record, was sent never kept"
+            );
+        }
+        for (path, kept) in kept(Kind::GitHub, &["projects/1", "user"]) {
+            assert!(kept, "GitHub's {path} was sent never kept");
+        }
     }
 }
