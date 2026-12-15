@@ -559,7 +559,7 @@ pub(crate) fn its_session_record(held: &Held, chat: u32) -> Option<String> {
     held.chats().last_record(chat).or_else(|| {
         let me = crate::dispatches::chat_ref(held, chat)?;
         let record = dispatchrecord::latest_for(held.root(), &me)?;
-        record.worker.session_record
+        dispatchrecord::worker_last_record(held.root(), &record)
     })
 }
 
