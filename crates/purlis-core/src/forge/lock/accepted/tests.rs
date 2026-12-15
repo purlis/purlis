@@ -220,6 +220,8 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
             ],
             classic: vec![],
             sign_in_can_bypass: Some(false),
+            ci: None,
+            roles_only: false,
         }),
     };
     let LockState::NotLocked { open, .. } =
@@ -489,6 +491,7 @@ fn acceptances_are_listed_with_the_names_the_lock_reads_now() {
         state: LockState::LockedExcept {
             accepted: vec![renamed.clone()],
         },
+        residuals: crate::forge::lock::RESIDUALS.to_vec(),
     };
     let written = vec![
         Accepted {

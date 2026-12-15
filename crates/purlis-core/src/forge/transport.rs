@@ -131,6 +131,10 @@ pub struct Conditional {
     /// its status alone, as the closed list does, keeps the tag only: a changed page of it can
     /// be megabytes.
     pub keep_body: bool,
+    /// Whether the store may keep anything of the answer. `false` for an answer that holds
+    /// secrets ([`Call::never_kept`]): neither its body nor its tag is stored, and no stored tag
+    /// is asked, so no file of the store ever holds such an answer.
+    pub kept: bool,
 }
 
 impl Default for Conditional {
@@ -138,6 +142,7 @@ impl Default for Conditional {
         Self {
             ask: true,
             keep_body: true,
+            kept: true,
         }
     }
 }
@@ -208,6 +213,19 @@ impl Call {
     /// The same call, sent with no `If-None-Match` ([`Conditional::ask`]).
     pub fn unconditional(mut self) -> Call {
         self.conditional.ask = false;
+        self
+    }
+
+    /// **The same call, its answer never stored** ([`Conditional::kept`]): for an answer that
+    /// holds secrets, as a CI/CD variables list holds each value and a GitLab project record may
+    /// hold its runners' registration token (#7214). Nothing of it reaches the ETag store, which
+    /// sits on disk in the machine tier, and it is asked with no `If-None-Match`.
+    pub fn never_kept(mut self) -> Call {
+        self.conditional = Conditional {
+            ask: false,
+            keep_body: false,
+            kept: false,
+        };
         self
     }
 

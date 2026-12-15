@@ -1058,6 +1058,28 @@ mod tests {
         }
     }
 
+    /// The input of a property-test failure in a merge queue (#9664), which ran on a base from
+    /// before #9656 kept every `--`: a `secret exec` whose command a later `--` names is read
+    /// at each prefix, asked at every place and at fewer, as that prefix read whole. Taking
+    /// #9656's two changes out of [`Program`] makes this fail at the prefix `… watch -- $`.
+    #[test]
+    fn a_secret_exec_command_after_a_later_dashes_is_answered_as_it_is_read_whole() {
+        for own_word in [true, false] {
+            each_prefix_agrees("purlis secret exec v watch -- $(x) ", own_word);
+        }
+        let text = "purlis secret exec v watch -- $(x) ";
+        for own_word in [true, false] {
+            for a in 1..4 {
+                for b in 1..4 {
+                    for c in 1..4 {
+                        let found = mismatch(text, 0, own_word, &[a, b, c]);
+                        assert!(found.is_none(), "{}", found.unwrap_or_default());
+                    }
+                }
+            }
+        }
+    }
+
     /// A word that is not plain, read as an option's value, is no word a runner hands a shell,
     /// so the run of assignments after it still has to keep one that is not plain (#9255).
     #[test]

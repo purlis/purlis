@@ -32,6 +32,12 @@ const BEFORE_THE_SPLIT = [
   "purlis-app --lib test(/::in_a_remote_docker_pool$/)",
 ];
 
+/** What the faults half runs since the split, after what it ran then. */
+const ADDED_SINCE = [
+  // A whole first send over SSH, cell by cell (#9340).
+  "purlis-core --test it test(/^a_whole_first_send_reaches_a_remote_docker_pools_runner::/)",
+];
+
 const HALVES = ["remote-parity-routes", "remote-parity-faults"];
 
 /**
@@ -66,14 +72,14 @@ function runsOf(id) {
     });
 }
 
-test("the two halves run every test the one remote parity job ran, none dropped and none twice", () => {
+test("the two halves run every test the one remote parity job ran, and what was added since, none dropped and none twice", () => {
   const union = HALVES.flatMap(runsOf);
-  assert.deepEqual([...union].sort(), [...BEFORE_THE_SPLIT].sort());
+  assert.deepEqual([...union].sort(), [...BEFORE_THE_SPLIT, ...ADDED_SINCE].sort());
 });
 
 test("the routes half runs the SSH, TLS, context, doctor, Podman, install and host tests; the faults half the fault and behaviour suites", () => {
   assert.deepEqual(runsOf("remote-parity-routes"), BEFORE_THE_SPLIT.slice(0, 7));
-  assert.deepEqual(runsOf("remote-parity-faults"), BEFORE_THE_SPLIT.slice(7));
+  assert.deepEqual(runsOf("remote-parity-faults"), [...BEFORE_THE_SPLIT.slice(7), ...ADDED_SINCE]);
 });
 
 test("each half runs on the one build, and compiles nothing of its own", () => {
