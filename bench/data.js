@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797369169561,
+  "lastUpdate": 1797373296562,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78498,6 +78498,48 @@ window.BENCHMARK_DATA = {
             "value": 101.39520350000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.903, 101.209, 101.395, 102.237, 102.512 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "740b22ad8130529bc669e606dbe0a25d7228aead",
+          "message": "Build slots, slice 3: the window shows who holds the slots, and a quiet task queued for one says so (#9689)\n\n* Build slots, slice 3: the window shows who holds the slots and who waits, and a quiet task queued for one says so (#9561); a command noted still running is not said to have ended before the declared time (#9648)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V2K7VX74YMJZ1XZ5EZWPXM\nPurlis-Persona: steward\n\n* Build slots story: the keyboard lands on the opened dialog, and Tab takes it into the list (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V2K7VX74YMJZ1XZ5EZWPXM\nPurlis-Persona: steward\n\n* Build slots story: its 24 baselines, as the PR's stories run drew them (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V2K7VX74YMJZ1XZ5EZWPXM\nPurlis-Persona: steward\n\n* Build slots, CI round 1: the Builds item asks on the window's beat, paused while hidden or dark, and its list asks while open; build_slots is the window's alone, counted through the door, and joins the window's lists (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V2K7VX74YMJZ1XZ5EZWPXM\nPurlis-Persona: steward\n\n* Build slots: build_slots is Unmeasured until a counts fixture holds a session host (#9561)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V2K7VX74YMJZ1XZ5EZWPXM\nPurlis-Persona: steward\n\n* Build slots: a project's line names only its own builds, and a look that could not tell is no end (#9561, #9648)\n\nThe fix round of #9650's review.\n\n- B1: build_slots takes the line's plane and names only that project's builds; every other build is a label and time alone. BuildShown loses plane and gains the pool's id, and the read is kept by plane.\n- The host sends a build's chat number only with its project (SlottedBuild.chat optional, fixture 237), and a test pins that a link between hosts is refused the slots.\n- Session protocol docs say 1.112 where they said 1.110.\n- #9648: lsof missing, failing or too slow is 'could not tell', which keeps a command noted still running, with or without a declared wait.\n- The list's 5 s beat waits while the window is dark; the item's name holds 'Builds'; rows are kept by id and only openable rows are actions.\n- The pool forgets a closed channel's project name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9X7WT8RBVRNBYDW9Z75PYDQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T21:23:36Z",
+          "tree_id": "23b1c24a1dacd614cf742e4c31ae7bc20ec47dd7",
+          "url": "https://github.com/purlis/purlis/commit/740b22ad8130529bc669e606dbe0a25d7228aead"
+        },
+        "date": 1797373281588,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.44962500000000005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.444, 0.445, 0.450, 0.452, 0.490 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.718891,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.427, 16.636, 16.719, 16.757, 16.856 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.9321305,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.654, 102.457, 102.932, 103.139, 103.543 ms"
           }
         ]
       }
