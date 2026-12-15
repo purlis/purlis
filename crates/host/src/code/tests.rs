@@ -1367,6 +1367,7 @@ struct Sending {
     repo: &'static str,
     send_id: Option<u64>,
     waits: bool,
+    within_secs: u64,
 }
 
 /// A send that says nothing of waiting, as a window before E2b sends.
@@ -1374,6 +1375,7 @@ const QUEUES: Sending = Sending {
     repo: REPO,
     send_id: None,
     waits: false,
+    within_secs: 60,
 };
 
 /// A send that waits on `busy` itself.
@@ -1400,7 +1402,7 @@ impl Window {
             moving: false,
             held: Some(session::CodeHeld {
                 most_bytes: 1024,
-                within_secs: 60,
+                within_secs: how.within_secs,
                 bytes: Some(8),
                 send_id: how.send_id,
             }),
@@ -1577,9 +1579,11 @@ async fn a_caller_that_does_not_say_it_waits_queues_for_its_turn() {
     assert_eq!(runner.recorded.taken.lock().unwrap().len(), 2);
 }
 
-/// **`heads_held` waits out a running take** (R-054), so what it answers is what that take left.
+/// **`heads_held` is answered at once to a caller that does not say it waits** (D16), as it was:
+/// a window gives up on the answer long before a large take ends, and would send the
+/// repository whole.
 #[tokio::test]
-async fn heads_held_queues_behind_a_running_take() {
+async fn heads_held_is_answered_at_once_while_a_take_runs_to_a_caller_that_does_not_wait() {
     let runner = a_runner();
     let first = a_window(&runner).await;
     let second = a_window(&runner).await;
@@ -1587,13 +1591,46 @@ async fn heads_held_queues_behind_a_running_take() {
     let running = first.has_sent(1, QUEUES).await;
     runner.recorded.gate.until_begun(1).await;
 
-    let asking = tokio::spawn(async move { second.asks_heads(false).await });
-    tokio::time::sleep(WOULD_HAVE).await;
-    assert!(runner.recorded.heads_asked.lock().unwrap().is_empty());
+    tokio::time::timeout(PATIENCE / 5, second.asks_heads(false))
+        .await
+        .expect("answered while the take still runs")
+        .expect("what it holds");
 
     runner.recorded.gate.open();
     answered(running).await.expect("the take lands");
-    answered(asking).await.expect("then what it holds");
+}
+
+/// **A queued take whose time runs out says what it waited on**, and takes nothing.
+#[tokio::test]
+async fn a_queued_take_out_of_time_says_another_send_held_the_repository() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let mut second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, QUEUES).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let refused = second
+        .is_answered(
+            2,
+            Sending {
+                within_secs: 1,
+                ..QUEUES
+            },
+        )
+        .await
+        .expect_err("out of time");
+    let refusal = refused.refusal().expect("the host refused it");
+    assert_eq!(refusal.code, session::OUT_OF_TIME, "{refusal:?}");
+    assert!(
+        refusal.why.contains("another send of this repository"),
+        "{}",
+        refusal.why
+    );
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("the first take lands");
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
 }
 
 /// **The order is one per repository** (R-054): a take of another repository is not held up.
