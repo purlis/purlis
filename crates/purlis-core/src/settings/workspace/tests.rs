@@ -1066,6 +1066,24 @@ fn a_from_forge_that_cannot_be_read_asks_for_the_link_and_is_said() {
         code_from_forge(dir.path(), "alpha"),
         FromForge::NotRead(_)
     ));
+
+    // JSON that is not an object, and `settings` that is neither an object nor null, hold no
+    // reading either: they ask for the link, never read as nothing said.
+    for text in [
+        "[1]",
+        "null",
+        "\"alpha\"",
+        r#"{"name": "alpha", "settings": 5}"#,
+        r#"{"name": "alpha", "settings": ["code"]}"#,
+    ] {
+        let dir = plane(Some(text));
+        assert!(
+            matches!(code_from_forge(dir.path(), "alpha"), FromForge::NotRead(_)),
+            "{text}"
+        );
+    }
+    let dir = plane(Some(r#"{"name": "alpha", "settings": null}"#));
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::Allowed);
 }
 
 /// R-096 (#9361): a key of `settings.code` this build does not know (a `send_ahead` a later
