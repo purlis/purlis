@@ -680,6 +680,8 @@ struct Inner {
     /// What moves code in a project this host keeps (#2046): the binary's, or nothing, and every
     /// transfer is refused.
     code: OnceLock<Arc<dyn crate::code::Code>>,
+    /// The order of each repository a send holds now (#9352).
+    orders: crate::code::Orders,
     /// Where this host keeps its own projects (#2046): a runner's `<data>/projects`, each in a
     /// folder named by its id. None, and a hold that names no place is refused.
     projects: OnceLock<PathBuf>,
@@ -1333,6 +1335,7 @@ impl Hosting {
                 claimed: Arc::default(),
                 relayed_notes: Arc::default(),
                 code: OnceLock::new(),
+                orders: crate::code::Orders::default(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
@@ -1696,6 +1699,11 @@ impl Hosting {
     pub fn keeping_projects_in(self, folder: PathBuf) -> Hosting {
         let _ = self.inner.projects.set(folder);
         self
+    }
+
+    /// The order of the repository at `repo` among its sends (#9352).
+    pub(crate) fn order_of(&self, repo: PathBuf) -> Arc<crate::code::Order> {
+        self.inner.orders.of(repo)
     }
 
     /// The most bytes one bundle may be on this host.
@@ -4566,13 +4574,14 @@ impl session::Host for Hosting {
                 checkout,
                 moving,
                 held,
-                waits: _,
+                waits,
             } => {
                 let way = crate::code::Way::In {
                     refs,
                     checkout,
                     moving,
                     held,
+                    waits,
                 };
                 self.move_code(&project, repo, transfer, way, peer).await
             }
@@ -4631,8 +4640,8 @@ impl session::Host for Hosting {
             Command::HeadsHeld {
                 project,
                 repo,
-                waits: _,
-            } => self.heads_held(&project, repo, peer).await,
+                waits,
+            } => self.heads_held(&project, repo, waits, peer).await,
             Command::ReadFile {
                 program,
                 path,

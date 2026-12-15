@@ -3510,13 +3510,15 @@ impl Answer {
 impl Refusal {
     /// **This refusal, as a link of `version` is told it** (1.109, #9345): a code of
     /// [`TYPED_REFUSALS`] is [`NOT_STARTED`] to a link before [`KNOWS_TYPED_REFUSALS`], as it
-    /// was before, and its data goes. Its sentence stays.
+    /// was before, and its data goes. Its sentence stays. So is [`BUSY`] to a link before
+    /// [`KNOWS_BUSY`] (1.110, #9352).
     #[must_use]
     pub fn said_to(self, version: Version) -> Refusal {
-        if version >= KNOWS_TYPED_REFUSALS {
+        let unknown_busy = self.code == BUSY && version < KNOWS_BUSY;
+        if version >= KNOWS_TYPED_REFUSALS && !unknown_busy {
             return self;
         }
-        let code = if TYPED_REFUSALS.contains(&self.code.as_str()) {
+        let code = if unknown_busy || TYPED_REFUSALS.contains(&self.code.as_str()) {
             NOT_STARTED.to_owned()
         } else {
             self.code

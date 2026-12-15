@@ -14,14 +14,20 @@
 //! never in one held at a path a client named: what a desktop sends a runner lands in the
 //! runner's own folder for it, and nowhere else on the runner.
 //!
+//! **One take of a repository at a time** (#9352): each repository of a project has one order,
+//! which every take runs in and `heads_held` waits in. A caller that says it `waits` is refused
+//! [`session::BUSY`] at once while another send holds the repository; every other queues for its
+//! turn.
+//!
 //! **A bundle is held to [`code::MOST_BUNDLE_BYTES`]**, and a transfer to [`TRANSFER_WITHIN`]: one
 //! past either is refused in a sentence, and what it brought is removed. **A send may be given
 //! other bounds by its client** (`held`, 1.65, spec #4275): the pool's limits on the desktop, up
 //! to [`code::HIGHEST_BUNDLE_BYTES`] and [`code::LONGEST_TRANSFER_SECS`]. What this host writes
 //! back never is: raising a limit on sends widens nothing a runner can make its desktop take.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use purlis_session_protocol::code::{self, Header};
@@ -351,6 +357,123 @@ impl Room {
     }
 }
 
+/// **The orders of a host's repositories** (#9352), one for each that a send or a read of its
+/// heads holds now: an order nothing holds is dropped.
+#[derive(Default)]
+pub(crate) struct Orders(Mutex<HashMap<PathBuf, Weak<Order>>>);
+
+/// **The order of one repository** (#9352).
+#[derive(Default)]
+pub(crate) struct Order {
+    /// Held while a take runs, and while its heads are read: one at a time, in the order asked.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    sends: Mutex<Sends>,
+}
+
+/// The sends of one repository that the host is taking, from before the first byte of each to
+/// the end of its take.
+#[derive(Default)]
+struct Sends {
+    /// The number the last one was given.
+    last: u64,
+    /// Each, by its number, with the id its client named it by.
+    taking: BTreeMap<u64, Option<u64>>,
+}
+
+impl Orders {
+    /// The order of the repository at `repo`.
+    pub(crate) fn of(&self, repo: PathBuf) -> Arc<Order> {
+        let mut orders = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        orders.retain(|_, order| order.strong_count() > 0);
+        if let Some(order) = orders.get(&repo).and_then(Weak::upgrade) {
+            return order;
+        }
+        let order = Arc::default();
+        orders.insert(repo, Arc::downgrade(&order));
+        order
+    }
+}
+
+impl Order {
+    /// **A send of this repository**, named `send_id` by its client, held until the claim is
+    /// dropped. One that `waits` is refused while another is held; one that doesn't is not, and
+    /// waits its turn when it takes ([`Claim::turn`]).
+    fn claim(self: Arc<Self>, send_id: Option<u64>, waits: bool) -> Result<Claim, Refusal> {
+        let mut sends = self.sends.lock().unwrap_or_else(PoisonError::into_inner);
+        if waits {
+            sends.refuse_while_taking(send_id)?;
+        }
+        sends.last += 1;
+        let number = sends.last;
+        sends.taking.insert(number, send_id);
+        drop(sends);
+        Ok(Claim {
+            order: self,
+            number,
+        })
+    }
+
+    /// **The turn to read what this repository holds**: after the take that runs, or
+    /// [`session::BUSY`] at once to a caller that `waits` while a send is held.
+    async fn read(&self, waits: bool) -> Result<tokio::sync::OwnedMutexGuard<()>, Refusal> {
+        if waits {
+            self.sends
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .refuse_while_taking(None)?;
+        }
+        Ok(Arc::clone(&self.turn).lock_owned().await)
+    }
+}
+
+impl Sends {
+    /// [`session::BUSY`] while any send is held: naming `send_id` where that send is one of
+    /// them, else the first that named itself.
+    fn refuse_while_taking(&self, send_id: Option<u64>) -> Result<(), Refusal> {
+        if self.taking.is_empty() {
+            return Ok(());
+        }
+        let named = || self.taking.values().copied();
+        let send_id = send_id
+            .filter(|id| named().any(|held| held == Some(*id)))
+            .or_else(|| named().flatten().next());
+        Err(Refusal {
+            code: session::BUSY.into(),
+            why: "another send of this code is running on the runner, so nothing was taken".into(),
+            data: session::RefusalData {
+                send_id,
+                ..session::RefusalData::default()
+            }
+            .held(),
+        })
+    }
+}
+
+/// **One send held in its repository's order** (#9352), let go as it is dropped.
+struct Claim {
+    order: Arc<Order>,
+    number: u64,
+}
+
+impl Claim {
+    /// Waits for the send's turn to take. Both are held until what this answers is dropped.
+    async fn turn(self) -> (tokio::sync::OwnedMutexGuard<()>, Claim) {
+        let turn = Arc::clone(&self.order.turn).lock_owned().await;
+        (turn, self)
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.order
+            .sends
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .taking
+            .remove(&self.number);
+    }
+}
+
 /// Which way a transfer's bundle goes.
 pub(crate) enum Way {
     /// The client writes it: `take_code`, taking a moving chat's work tree over where `moving`.
@@ -359,6 +482,8 @@ pub(crate) enum Way {
         checkout: Option<String>,
         moving: bool,
         held: Option<CodeHeld>,
+        /// Whether its client waits on [`session::BUSY`] itself (1.110, #9352).
+        waits: bool,
     },
     /// The host writes it: `give_code`, with the work tree's work where `with_work`, and the
     /// repository's turns where `with_turns` (1.78, #5427).
@@ -443,6 +568,15 @@ impl Hosting {
     ) -> Result<Answer, Refusal> {
         let code = self.code();
         let kept_in = self.code_scratch(&at);
+        // Held before a byte is asked for, so a second sender that waits is told at once
+        // (#9352). `busy` is for a link that knows the word: any other queues.
+        let claim = match &way {
+            Way::In { held, waits, .. } => Some(self.order_of(at.join(&repo)).claim(
+                held.and_then(|held| held.send_id),
+                *waits && peer.version() >= session::KNOWS_BUSY,
+            )?),
+            _ => None,
+        };
         // Measured before a byte is kept, so a send that cannot fit is refused with its numbers,
         // never part way through (#9345).
         let room = Room {
@@ -480,6 +614,7 @@ impl Hosting {
                     checkout,
                     moving,
                     held,
+                    waits: _,
                 } => {
                     let read = take_in(&mut stream, &file, most, room).await?;
                     tracing::info!(
@@ -502,6 +637,12 @@ impl Hosting {
                             data: None,
                         });
                     }
+                    // Its bytes are all here: a send that queues waits only for its take, so
+                    // its window is never left with no stream to write on.
+                    let turn = match claim {
+                        Some(claim) => Some(claim.turn().await),
+                        None => None,
+                    };
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -509,6 +650,8 @@ impl Hosting {
                     );
                     let began = std::time::Instant::now();
                     let taken = blocking(move || {
+                        // Held by the take itself, which runs on where its link ends.
+                        let _turn = turn;
                         let came = (read > 0).then_some(file.as_path());
                         let heads = match (moving, checkout) {
                             (true, Some(checkout)) => {
@@ -625,11 +768,20 @@ impl Hosting {
         &self,
         project: &str,
         repo: String,
+        waits: bool,
         peer: &Peer,
     ) -> Result<Answer, Refusal> {
         let at = self.kept_project_held(project, peer)?;
         let code = self.code();
-        let heads = blocking(move || code.heads_held(&at, &repo)).await?;
+        let order = self.order_of(at.join(&repo));
+        let turn = order
+            .read(waits && peer.version() >= session::KNOWS_BUSY)
+            .await?;
+        let heads = blocking(move || {
+            let _turn = turn;
+            code.heads_held(&at, &repo)
+        })
+        .await?;
         // What this host can do: a link that does not know the words is told none, where the
         // answer is written to it (`Answer::said_to`, #9345).
         Ok(Answer::Code {

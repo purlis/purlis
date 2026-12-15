@@ -522,6 +522,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         checkout: None,
         moving: false,
         held,
+        waits: false,
     };
 
     // Raised past the host's own, and never past what any send may be given.
