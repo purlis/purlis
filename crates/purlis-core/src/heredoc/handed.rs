@@ -511,7 +511,6 @@ impl Program {
         // The prefix ends in the value of an option left out, which names nothing either, but
         // for a `--`, which is never left out ([`Program::left_out`]).
         if self.value_next
-            && !dashes
             && let Some(options) = &self.options
         {
             return options.named.clone();
@@ -576,10 +575,6 @@ impl Program {
     /// command was placed without one runs what follows the first `--` on the line, whatever
     /// the wrapper it ran read it as (the proptest's find in CI, job 152059701032).
     fn left_out(&mut self, word: &str) -> bool {
-        if word == "--" {
-            self.value_next = false;
-            return false;
-        }
         if std::mem::take(&mut self.value_next) {
             return true;
         }
@@ -1064,6 +1059,18 @@ mod tests {
     fn a_secret_exec_command_after_a_later_dashes_is_answered_as_it_is_read_whole() {
         for own_word in [true, false] {
             each_prefix_agrees("purlis secret exec v watch -- $(x) ", own_word);
+        }
+        // Asked at fewer places than every one, as the property test does.
+        let text = "purlis secret exec v watch -- $(x) ";
+        for own_word in [true, false] {
+            for a in 1..4 {
+                for b in 1..4 {
+                    for c in 1..4 {
+                        let found = mismatch(text, 0, own_word, &[a, b, c]);
+                        assert!(found.is_none(), "{}", found.unwrap_or_default());
+                    }
+                }
+            }
         }
     }
 
