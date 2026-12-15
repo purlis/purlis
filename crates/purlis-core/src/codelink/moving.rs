@@ -31,6 +31,239 @@ pub const MOVED: &str = "refs/purlis/moved/";
 /// Where a transfer's refs wait while a work tree is taken over (never carried).
 const INCOMING: &str = "refs/purlis/incoming/";
 
+/// **A branch sent to run on a runner** (#9608), by the commit it was sent at, in the desktop's
+/// clone: what [`bring_home`] may fast-forward.
+pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
+
+/// [`AT_RUNNER`] once the chat that ran there has ended: the branch may be moved once more.
+pub const RAN_AT_RUNNER: &str = "refs/purlis/ran-at-runner/";
+
+/// Marks `branch` of the clone at `repo` as sent to run on pool `pool`'s runner
+/// ([`AT_RUNNER`]).
+pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused> {
+    carried(&format!("{HEADS}{branch}"))?;
+    let at = commit_of(repo, &format!("{HEADS}{branch}"))?;
+    // It runs on this pool alone now: a mark for another, or one a run ended on, goes.
+    forget_run(repo, branch)?;
+    let mark = format!("{AT_RUNNER}{pool}/{branch}");
+    let ran = run(repo, &["update-ref", &mark, &at])?;
+    if !ran.ok() {
+        return Err(git_failed("note that the branch runs on a runner", &ran));
+    }
+    Ok(())
+}
+
+/// Each mark of `branch` in `repo`, with the pool it names: running there, or ended.
+fn marks_of(repo: &Path, branch: &str) -> Result<Vec<(String, String)>, Refused> {
+    Ok(super::refs_under(repo, &[AT_RUNNER, RAN_AT_RUNNER])?
+        .into_iter()
+        .filter_map(|one| {
+            let under = one
+                .name
+                .strip_prefix(AT_RUNNER)
+                .or_else(|| one.name.strip_prefix(RAN_AT_RUNNER))?;
+            // A pool's name holds no `/`, so the branch is all that follows the first.
+            let (pool, of) = under.split_once('/')?;
+            (of == branch).then(|| (one.name.clone(), pool.to_owned()))
+        })
+        .collect())
+}
+
+/// **The chat standing in `cwd`, a branch folder of the project at `root`, has ended**: the
+/// branch sent from there is brought up to its runner's at most once more. Nothing is done for
+/// any other folder.
+pub fn run_ended(root: &Path, cwd: &Path) -> Result<(), Refused> {
+    let Some(at) = crate::worktree::locate(root, cwd) else {
+        return Ok(());
+    };
+    let Ok(clone) = crate::repofolder::folder(root, &at.workspace, &at.repo) else {
+        return Ok(());
+    };
+    // The branch it is on, and the one the folder is named after: a folder left mid-rebase, on
+    // no branch or already removed still ends the branch it was cut for.
+    let on = crate::worktree::path_for(root, &at.workspace, &at.repo, &at.piece)
+        .ok()
+        .and_then(|tree| super::current_branch(&tree));
+    for branch in on.iter().chain([&at.piece]) {
+        for (name, pool) in marks_of(&clone, branch)? {
+            if !name.starts_with(AT_RUNNER) {
+                continue;
+            }
+            let ended = format!("{RAN_AT_RUNNER}{pool}/{branch}");
+            let at = commit_of(&clone, &name)?;
+            // The running mark goes first: a failure between the two leaves the branch
+            // unmoved, never one that every later fetch moves.
+            let gone = run(&clone, &["update-ref", "-d", &name])?;
+            if !gone.ok() {
+                return Err(git_failed("note that the branch's run ended", &gone));
+            }
+            let ran = run(&clone, &["update-ref", &ended, &at])?;
+            if !ran.ok() {
+                return Err(git_failed("note that the branch's run ended", &ran));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// **The moves still owed to ended runs on pool `pool`** in the clone at `repo`, listed before
+/// any of its runners is asked for code: a chat that ends while they answer keeps its own.
+pub fn ended_runs(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    Ok(
+        super::refs_under(repo, &[&format!("{RAN_AT_RUNNER}{pool}/")])?
+            .into_iter()
+            .map(|mark| mark.name)
+            .collect(),
+    )
+}
+
+/// **What [`ended_runs`] listed is spent**, once every runner of the pool has answered and
+/// [`bring_home`] has had its look, whether or not anything moved.
+pub fn retire_runs(repo: &Path, ended: &[String]) {
+    for name in ended {
+        let _ = run(repo, &["update-ref", "-d", name]);
+    }
+}
+
+/// **`branch` of the clone at `repo` runs on no runner that may move it here.**
+pub fn forget_run(repo: &Path, branch: &str) -> Result<(), Refused> {
+    for (name, _) in marks_of(repo, branch)? {
+        let _ = run(repo, &["update-ref", "-d", &name]);
+    }
+    Ok(())
+}
+
+/// **The commits made on a runner come onto the branch here** (#9608): each branch sent to run
+/// there ([`AT_RUNNER`]) whose fetched `refs/remotes/<pool>/<branch>` is ahead of it is fast
+/// forwarded with its branch folder's work tree, moved as [`take_over`] moves one. The caller
+/// asks only for a runner shown to be the person's own (the ruling of 2026-10-27).
+///
+/// **What is not moved stays under `refs/remotes/<pool>/`**, for the person to look at: a branch
+/// no work tree here is on; one with a commit or a change of its own, staged or not; and one
+/// whose commits change what runs or is read as settings here, or add a link ([`to_watch`]).
+/// One branch that cannot move holds no other back. Answers the branches that moved.
+pub fn bring_home(repo: &Path, scratch: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    let mut moved = Vec::new();
+    for prefix in [AT_RUNNER, RAN_AT_RUNNER] {
+        let under = format!("{prefix}{pool}/");
+        for mark in super::refs_under(repo, &[&under])? {
+            let Some(branch) = mark.name.strip_prefix(&under) else {
+                continue;
+            };
+            match come_home(repo, scratch, pool, branch, &mark.name) {
+                Ok(true) => moved.push(branch.to_owned()),
+                Ok(false) => {}
+                Err(why) => {
+                    tracing::warn!("purlis: {branch} was not brought up to {pool}'s: {why}");
+                }
+            }
+        }
+    }
+    Ok(moved)
+}
+
+/// [`bring_home`] of the one `branch`, noted as `note`: whether it moved.
+fn come_home(
+    repo: &Path,
+    scratch: &Path,
+    pool: &str,
+    branch: &str,
+    note: &str,
+) -> Result<bool, Refused> {
+    let to = format!("{HEADS}{branch}");
+    let Some(here) = held(repo, &to)? else {
+        // The branch is gone here, and its note with it.
+        let _ = run(repo, &["update-ref", "-d", note]);
+        return Ok(false);
+    };
+    let Some(there) = held(repo, &format!("refs/remotes/{pool}/{branch}"))? else {
+        return Ok(false);
+    };
+    if there == here || !ancestor(repo, &here, &there) {
+        return Ok(false);
+    }
+    // A branch no work tree is on may yet be one a rebase holds, so it is not moved either.
+    let Some(tree) = crate::worktree::fresh::checked_out_in(repo, branch)
+        .map_err(|why| Refused::Git(why.in_window()))?
+    else {
+        return Ok(false);
+    };
+    let staged = run(&tree, &["diff", "--cached", "--quiet", "HEAD"])?;
+    if !staged.ok() {
+        return Ok(false);
+    }
+    // Uncommitted work in it keeps it where it is.
+    let Ok(from) = agreed_tree(&tree, scratch, &[], &there) else {
+        return Ok(false);
+    };
+    let to_tree = tree_of(&tree, &there)?;
+    if !to_watch(&tree, &from, &to_tree).is_empty()
+        || takes_away_what_runs_here(&tree, &from, &to_tree)?
+    {
+        tracing::info!(
+            "purlis: {branch} was left where it is: {pool}'s commits change files that run here"
+        );
+        return Ok(false);
+    }
+    // git writes over an ignored file without a word, so one in the way keeps the branch too.
+    if something_is_in_the_way(&tree, &from, &to_tree)? {
+        tracing::info!(
+            "purlis: {branch} was left where it is: {pool}'s commits add a file already here"
+        );
+        return Ok(false);
+    }
+    let kept = IndexKept::of(&tree, scratch)?;
+    move_tree(&tree, &from, &to_tree, &to, &there, || kept.put_back())?;
+    Ok(true)
+}
+
+/// Whether moving `repo`'s work tree from tree `from` to tree `to` would delete a file that
+/// runs or is read as settings here: its going changes what runs as much as its coming.
+fn takes_away_what_runs_here(repo: &Path, from: &str, to: &str) -> Result<bool, Refused> {
+    Ok(named_by(repo, "D", from, to)?
+        .split('\0')
+        .any(|path| !path.is_empty() && runs_here(path)))
+}
+
+/// The paths `diff-tree` names between trees `from` and `to` as changed the way `filter` says.
+fn named_by(repo: &Path, filter: &str, from: &str, to: &str) -> Result<String, Refused> {
+    let ran = run(
+        repo,
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            &format!("--diff-filter={filter}"),
+            "--name-only",
+            from,
+            to,
+        ],
+    )?;
+    if !ran.ok() {
+        return Err(git_failed("list what would change", &ran));
+    }
+    Ok(ran.out)
+}
+
+/// Whether moving `repo`'s work tree from tree `from` to tree `to` would add a file where
+/// something already is, or under something that is no folder.
+fn something_is_in_the_way(repo: &Path, from: &str, to: &str) -> Result<bool, Refused> {
+    let added = named_by(repo, "A", from, to)?;
+    Ok(added
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .any(|path| {
+            let path = Path::new(path);
+            std::fs::symlink_metadata(repo.join(path)).is_ok()
+                || path.ancestors().skip(1).any(|above| {
+                    !above.as_os_str().is_empty()
+                        && std::fs::symlink_metadata(repo.join(above))
+                            .is_ok_and(|meta| !meta.is_dir())
+                })
+        }))
+}
+
 /// **A work tree as it is now**: the branch it is on, the commit, and a snapshot commit of its
 /// work, made whether or not anything is uncommitted, whose parent is that commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -378,7 +611,15 @@ pub fn runs_here(path: &str) -> bool {
         ".goosehints",
         ".aider.conf.yml",
     ];
-    let lower = path.to_ascii_lowercase();
+    // As a file system that ignores case reads the name: up and down again, so a letter it
+    // opens as an ASCII one (the long s, the Kelvin sign) is that one here.
+    // Down first, for the capital sharp s, which opens as `ss`.
+    let lower: String = path
+        .chars()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .collect();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
     FOLDERS
         .iter()

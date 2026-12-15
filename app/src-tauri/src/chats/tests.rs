@@ -14139,3 +14139,54 @@ fn a_runner_chat_is_without_the_sandbox_only_by_the_persons_lift() {
         "a run recorded without it for this machine's want of one alone"
     );
 }
+
+/// **A task's branch that ran on a runner is owed one move once its chat closes** (#9608), and
+/// only once no chat stands in its branch folder.
+#[cfg(unix)]
+#[test]
+fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
+    let plane = tempfile::tempdir().expect("a directory");
+    let root = plane.path().canonicalize().expect("canonical");
+    let clone = root.join("workspaces/app/web");
+    let tree = root.join("workspaces/app/.worktrees/web/task");
+    std::fs::create_dir_all(&clone).unwrap();
+    std::fs::create_dir_all(tree.parent().unwrap()).unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::forklock::output(
+            std::process::Command::new("git")
+                .current_dir(&clone)
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args),
+        )
+        .unwrap();
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8(done.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "task",
+        tree.to_str().unwrap(),
+    ]);
+    purlis_core::codelink::sent_to_run(&clone, "builds", "task").unwrap();
+    let marks = || git(&["for-each-ref", "--format=%(refname)", "refs/purlis"]);
+    let host = Pretend::default();
+    let chats = Chats::on_host(Box::new(|_| {}), Box::new(host), root.clone());
+    let one = a_chat_in(&tree, "/bin/sh");
+    let first = chats.start(&one, SIZE).expect("starts");
+    let second = chats.start(&one, SIZE).expect("starts");
+
+    chats.close(first).expect("closes");
+    assert_eq!(
+        marks(),
+        "refs/purlis/at-runner/builds/task",
+        "one still stands there"
+    );
+    chats.close(second).expect("closes");
+    assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+}

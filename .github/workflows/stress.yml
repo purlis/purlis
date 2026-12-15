@@ -12,9 +12,13 @@ name: stress
 # **Since V70 a pull request does not run `fifty tabs` at all**: it is evidence only, and
 # evidence-only jobs run on `main` and nightly. The filter still decides `standing`.
 #
-# **Every push to `main` runs it, unfiltered.** That is the record for each merge, and it is
-# the backstop for everything below: a list that turns out too narrow costs a regression
-# found one merge later, never one that is not found.
+# **`fifty tabs` runs nightly and by hand, not on each push to `main`** (changed 2026-12-15).
+# It ran on every merge until then, and by December it took 100 to 224 minutes a run: the
+# opens of 200 chats cost more the more chats stood open (about 6 s a tab at ten open, past
+# 30 s at 190, on a macOS runner), so a push held two runners, macOS for hours, in the slots the
+# merge queue waits for, about 5½ runner-hours a merge for a job that is evidence only. The
+# nightly run is the record (`stress-record` still writes it, on `main`), and a run by hand
+# answers a suspect merge. The other jobs below keep their own triggers.
 #
 # Measured on `main` on 2026-09-23, three runs: 8–9.6 minutes on macOS and 6–7 on Ubuntu,
 # about sixteen runner-minutes a run and two of the twenty concurrent jobs this account
@@ -172,9 +176,13 @@ jobs:
     # tab it stopped on. STRESS=1 also starts the app under launchd's open-file limit
     # (`launchedUnderLaunchdsLimit` in `e2e/harness.ts`).
     name: fifty tabs, then two hundred (${{ matrix.os }}, evidence only)
-    # Evidence only, so on `main`, nightly and by hand, never on a pull request (V70, as in
-    # `ci.yml`). The `paths:` filter above now decides only whether a pull request runs `standing`.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # Evidence only, so nightly and by hand, never on a pull request (V70, as in `ci.yml`) and
+    # no longer on each push to `main` (see the top of this file). The `paths:` filter above now
+    # decides only whether a pull request runs `standing`.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # A run that is going to take hours is cut, not waited on: the 2026-12-15 run was killed
+    # after 103 minutes on Ubuntu and ended after 224 on macOS, and said nothing more for it.
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -283,7 +291,7 @@ jobs:
     # **Only a run on `main` records, and only this job can write.** A pull request never runs
     # `fifty tabs` (V70), so it never starts this job either and pays no runner time for it;
     # the `if:` says so again, so a pull request's run can never hold `contents: write`. A
-    # push, the nightly run and a run started by hand on `main` each record.
+    # nightly run and a run started by hand on `main` each record (a push does not run `fifty tabs`).
     #
     # **Evidence only.** A row fails nothing until its first five green runs on `main` spread
     # by at most about 7% (D-0086), so the tool reports a regression in the job summary and

@@ -40,6 +40,7 @@ fi
 case "$2" in
   forever) echo $$ > "$dir/pid"; exec sleep 60 ;;
   sleep) sleep "$3" ;;
+  seventy) exit 70 ;;
 esac
 echo "end $$" >> "$dir/log"
 "#;
@@ -296,6 +297,40 @@ fn with_the_app_gone_a_build_runs_at_once_no_wider_than_a_slot() {
             "{host}: the chat is told once that it builds unslotted"
         );
     }
+}
+
+/// **A build's exit is its own, and it runs once** (#8558, #9626's review): under the clamp below
+/// the window, a build that exits 70 is not read as the wrapper's refusal and run again plain,
+/// and a program that cannot be started says so as purlis says it, with 127, and not in the
+/// wrapper's words.
+#[test]
+fn a_build_that_exits_70_runs_once_and_a_missing_program_says_purlis_could_not_start_it() {
+    purlis_core::unsteered!();
+    let shape = Shape::of(12);
+    let dir = tempfile::tempdir().unwrap();
+    let mut said = Vec::new();
+    let code = run(&build(dir.path(), shape, &["seventy"]), None, &mut |line| {
+        said.push(line.to_owned());
+    })
+    .code();
+    assert_eq!(code, 70, "{said:?}");
+    assert_eq!(
+        read(&dir.path().join("log")).matches("start").count(),
+        1,
+        "the build ran more than once"
+    );
+
+    let gone = tempfile::tempdir().unwrap();
+    let mut missing = build(gone.path(), shape, &[]);
+    missing.program = gone.path().join("no-such-cargo");
+    let mut said = Vec::new();
+    let code = run(&missing, None, &mut |line| said.push(line.to_owned())).code();
+    assert_eq!(code, 127, "{said:?}");
+    assert!(
+        said.iter()
+            .any(|line| line.starts_with("purlis: ") && line.contains("did not start")),
+        "{said:?}"
+    );
 }
 
 /// **The run half of `cargo run` is handed no fifo** (#9577's review): its program may start a

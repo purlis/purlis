@@ -3,9 +3,17 @@
 
 //! **The background class** (R-635, I-4, design §3.5, §5.2): the one seam that starts a command
 //! at the platform's lowest priority, so the measure's `du` and the sweep's deleting child never
-//! run at normal priority, and no other code builds a wrapper of its own.
+//! run at normal priority, and no other code builds a wrapper of its own. **And the class below
+//! the window** ([`below_the_window`], #8558), which a chat's build runs in: lower than the app,
+//! not the lowest.
 //!
 //! - **macOS**: `/usr/sbin/taskpolicy -b <command>`, the background policy for CPU and I/O.
+//!   `-b` calls `setpriority` on itself before it starts the command, and exits 70 where that
+//!   is refused, having run nothing. The class below the window is `taskpolicy -c utility --
+//!   <command>`: `-c` sets a QoS clamp in the attributes it spawns the command with, and
+//!   `taskpolicy` spawns it in its own place (the command keeps its pid), so nothing is refused
+//!   before the command runs and its exit is the command's own. A command `-c` cannot spawn
+//!   (not there, not runnable) makes `taskpolicy` exit 66 with its own message.
 //! - **Linux**: `ionice -t -c3 nice -n 19 <command>`, the idle I/O class at the lowest CPU
 //!   priority. `-t` runs the command even where the I/O class cannot be set: without it `ionice`
 //!   exits 1 and never starts the command, which would read as the command's own answer.
@@ -65,11 +73,15 @@ impl Platform {
 /// answers the chats wins the CPU from it, and where it still runs at full speed on a machine
 /// with nothing else to do. A chat's build runs in it ([`crate::buildslots::shim`]).
 ///
-/// - **macOS**: `/usr/sbin/taskpolicy -c utility <program>`, the utility QoS clamp, which every
-///   process the program starts inherits. `taskpolicy` execs the program in its own place, so
-///   the program keeps the pid it was started with. Not the background class (`-b`): a chat's
-///   sandbox refuses the `setpriority` it calls, and background work is held to the efficiency
-///   cores, which would make every build slower on an idle machine as well.
+/// - **macOS**: `/usr/sbin/taskpolicy -c utility -- <program>`, the utility QoS clamp, which
+///   every process the program starts inherits. `taskpolicy` spawns the program in its own place
+///   with the clamp in its spawn attributes, so the program keeps the pid it was started with,
+///   nothing is refused first, and **its exit is the program's own**: never
+///   [`could_not_lower`]'s 70, which only `-b` exits with. A program it cannot spawn makes it exit
+///   66 with its own message, so a caller hands it only a program it has found runnable. Not
+///   the background class (`-b`): a chat's sandbox refuses the `setpriority` it calls, and
+///   background work is held to the efficiency cores, which would make every build slower on an
+///   idle machine as well.
 /// - **Elsewhere**: `None`, and the program runs plain.
 ///
 /// **Why a clamp and not slots alone:** a build is many short-lived compiler processes, and a
@@ -84,15 +96,20 @@ pub fn below_the_window(platform: Platform, program: &OsStr, args: &[OsString]) 
     match platform {
         Platform::MacOs => {
             let mut command = Command::new(TASKPOLICY);
-            command.args(["-c", "utility"]).arg(program).args(args);
+            command
+                .args(["-c", "utility", "--"])
+                .arg(program)
+                .args(args);
             Some(command)
         }
         Platform::Linux | Platform::Windows => None,
     }
 }
 
-/// Whether `code`, the exit code of a command [`below_the_window`] wrapped, is the wrapper's own
-/// refusal to lower it ([`COULD_NOT_LOWER`]), so the program never ran and may be run plain.
+/// Whether `code`, the exit code of a command the background class wrapped (`taskpolicy -b`,
+/// `ionice`), is the wrapper's own refusal to lower it ([`COULD_NOT_LOWER`]), so the program
+/// never ran and may be run plain. Never read of [`below_the_window`]'s, whose 70 is the
+/// program's own.
 pub fn could_not_lower(code: Option<i32>) -> bool {
     code == Some(COULD_NOT_LOWER)
 }

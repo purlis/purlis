@@ -247,13 +247,13 @@ wins the CPU from it. Slots bound how many cores the builds take; they do not de
 first when the machine is full, and on 2026-12-14, at a load of 50 to 140, the app's main thread
 woke 200 to 900 ms late for minutes at a time and a dispatch close took up to 60 s to answer.
 
-- On macOS the shim starts the build half under `taskpolicy -c utility`
+- On macOS the shim starts the build half under `taskpolicy -c utility -- <cargo>`
   (`background::below_the_window`), the utility QoS clamp, which every compiler the build
-  starts inherits. `taskpolicy` execs the build in its own place, so the shim's signals reach it
-  as before. Not `-b` and not `nice`: a chat's sandbox refuses the `setpriority` both call (exit
-  70), while the clamp is set as the program is spawned and needs nothing refused. Background
-  work would also be held to the efficiency cores, which would slow every build on an idle
-  machine.
+  starts inherits. `-c` puts the clamp in the attributes `taskpolicy` spawns the build with, in
+  its own place (the build keeps its pid), so the shim's signals reach it as before. Not `-b`
+  and not `nice`: a chat's sandbox refuses the `setpriority` both call (exit 70), while the
+  clamp is set as the program is spawned and needs nothing refused. Background work would also
+  be held to the efficiency cores, which would slow every build on an idle machine.
 - Measured in a task chat on this 12-core Mac, with a load of 48 lanes each starting fresh
   0.4 s busy processes back to back, as a build's rustc runs do: a fixed piece of work at
   default priority (27 ms on its own) took 190 ms and 161 ms at the median in two runs, 343 ms
@@ -261,8 +261,13 @@ woke 200 to 900 ms late for minutes at a time and a dispatch close took up to 60
   the same time, part of which is the other chats' unclamped builds now running first.
 - A process can read its base priority with `proc_pidinfo(PROC_PIDTASKINFO)`: 31 plain, 20
   under the clamp.
-- Elsewhere the build runs plain. Where the wrapper is missing, or exits 70 having run nothing,
-  the build runs plain too.
+- Elsewhere the build runs plain, and so it does where the wrapper is missing.
+- **A build's exit is its own, and it runs once.** `-c` has no refusal of its own to exit with
+  once it has spawned the build, so the shim never reads a 70 as "not lowered" and never runs
+  a build twice (`-b`'s 70 is what `background::could_not_lower` reads). A program `taskpolicy`
+  cannot spawn would make it exit 66 with its own message, so the shim wraps only a program it
+  has found to be a runnable file, and spawns any other plain, which says
+  `purlis: … did not start` and exits 127 as before.
 
 #### Not the whole harness (#9639)
 
