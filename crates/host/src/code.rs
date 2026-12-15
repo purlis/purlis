@@ -15,9 +15,9 @@
 //! runner's own folder for it, and nowhere else on the runner.
 //!
 //! **One take of a repository at a time** (#9352): each repository of a project has one order,
-//! which every take runs in and `heads_held` waits in. A caller that says it `waits` is refused
-//! [`session::BUSY`] at once while another send holds the repository; every other queues for its
-//! turn.
+//! which every take runs in. A caller that says it `waits` is refused [`session::BUSY`] at once,
+//! for a take or for `heads_held`, while a send holds the repository. A take from any other
+//! queues for its turn; its `heads_held` is answered at once.
 //!
 //! **A bundle is held to [`code::MOST_BUNDLE_BYTES`]**, and a transfer to [`TRANSFER_WITHIN`]: one
 //! past either is refused in a sentence, and what it brought is removed. **A send may be given
@@ -27,6 +27,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -357,15 +358,15 @@ impl Room {
     }
 }
 
-/// **The orders of a host's repositories** (#9352), one for each that a send or a read of its
-/// heads holds now: an order nothing holds is dropped.
+/// **The orders of a host's repositories** (#9352), one for each that a send holds now: an
+/// order nothing holds is forgotten as the next is asked for.
 #[derive(Default)]
 pub(crate) struct Orders(Mutex<HashMap<PathBuf, Weak<Order>>>);
 
 /// **The order of one repository** (#9352).
 #[derive(Default)]
 pub(crate) struct Order {
-    /// Held while a take runs, and while its heads are read: one at a time, in the order asked.
+    /// Held while a take runs: one at a time, in the order asked.
     turn: Arc<tokio::sync::Mutex<()>>,
     sends: Mutex<Sends>,
 }
@@ -399,7 +400,7 @@ impl Order {
     /// dropped. One that `waits` is refused while another is held; one that doesn't is not, and
     /// waits its turn when it takes ([`Claim::turn`]).
     fn claim(self: Arc<Self>, send_id: Option<u64>, waits: bool) -> Result<Claim, Refusal> {
-        let mut sends = self.sends.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sends = self.sends();
         if waits {
             sends.refuse_while_taking(send_id)?;
         }
@@ -413,17 +414,24 @@ impl Order {
         })
     }
 
-    /// **The turn to read what this repository holds**: after the take that runs, or
-    /// [`session::BUSY`] at once to a caller that `waits` while a send is held.
-    async fn read(&self, waits: bool) -> Result<tokio::sync::OwnedMutexGuard<()>, Refusal> {
+    /// [`session::BUSY`] to a caller that `waits` while a send is held: what a `heads_held`
+    /// is told, which otherwise never waits.
+    fn refuse_if_held(&self, waits: bool) -> Result<(), Refusal> {
         if waits {
-            self.sends
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .refuse_while_taking(None)?;
+            self.sends().refuse_while_taking(None)?;
         }
-        Ok(Arc::clone(&self.turn).lock_owned().await)
+        Ok(())
     }
+
+    fn sends(&self) -> std::sync::MutexGuard<'_, Sends> {
+        self.sends.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether a command that says it `waits` is told [`session::BUSY`]: only over a link that
+/// knows the word.
+fn waits_on_busy(waits: bool, peer: &Peer) -> bool {
+    waits && peer.version() >= session::KNOWS_BUSY
 }
 
 impl Sends {
@@ -439,7 +447,9 @@ impl Sends {
             .or_else(|| named().flatten().next());
         Err(Refusal {
             code: session::BUSY.into(),
-            why: "another send of this code is running on the runner, so nothing was taken".into(),
+            why: "another send of this code is running on the runner, so nothing was taken; send \
+                  again once it ends"
+                .into(),
             data: session::RefusalData {
                 send_id,
                 ..session::RefusalData::default()
@@ -465,12 +475,7 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        self.order
-            .sends
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .taking
-            .remove(&self.number);
+        self.order.sends().taking.remove(&self.number);
     }
 }
 
@@ -569,11 +574,11 @@ impl Hosting {
         let code = self.code();
         let kept_in = self.code_scratch(&at);
         // Held before a byte is asked for, so a second sender that waits is told at once
-        // (#9352). `busy` is for a link that knows the word: any other queues.
+        // (#9352).
         let claim = match &way {
             Way::In { held, waits, .. } => Some(self.order_of(at.join(&repo)).claim(
                 held.and_then(|held| held.send_id),
-                *waits && peer.version() >= session::KNOWS_BUSY,
+                waits_on_busy(*waits, peer),
             )?),
             _ => None,
         };
@@ -597,6 +602,8 @@ impl Hosting {
             .map_err(|why| room.or_not_started("there is no room for the bundle", &why))?;
         let file = scratch.path().join("transfer.bundle");
         let (most, within) = way.held_to(self.most_bundle());
+        // Set while a take waits its turn, so a send out of time there says what it waited on.
+        let queued = AtomicBool::new(false);
         let moved = tokio::time::timeout(within, async {
             let mut stream = peer
                 .opener()
@@ -639,10 +646,12 @@ impl Hosting {
                     }
                     // Its bytes are all here: a send that queues waits only for its take, so
                     // its window is never left with no stream to write on.
+                    queued.store(true, Ordering::Relaxed);
                     let turn = match claim {
                         Some(claim) => Some(claim.turn().await),
                         None => None,
                     };
+                    queued.store(false, Ordering::Relaxed);
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -728,9 +737,17 @@ impl Hosting {
             } else {
                 format!("{secs} seconds")
             };
+            let why = if queued.load(Ordering::Relaxed) {
+                format!(
+                    "another send of this repository was still running after {took}, so this \
+                     one was given up and nothing was taken"
+                )
+            } else {
+                format!("the transfer took longer than {took}, so it was given up")
+            };
             Refusal {
                 code: session::OUT_OF_TIME.into(),
-                why: format!("the transfer took longer than {took}, so it was given up"),
+                why,
                 data: None,
             }
         })??;
@@ -773,15 +790,9 @@ impl Hosting {
     ) -> Result<Answer, Refusal> {
         let at = self.kept_project_held(project, peer)?;
         let code = self.code();
-        let order = self.order_of(at.join(&repo));
-        let turn = order
-            .read(waits && peer.version() >= session::KNOWS_BUSY)
-            .await?;
-        let heads = blocking(move || {
-            let _turn = turn;
-            code.heads_held(&at, &repo)
-        })
-        .await?;
+        self.order_of(at.join(&repo))
+            .refuse_if_held(waits_on_busy(waits, peer))?;
+        let heads = blocking(move || code.heads_held(&at, &repo)).await?;
         // What this host can do: a link that does not know the words is told none, where the
         // answer is written to it (`Answer::said_to`, #9345).
         Ok(Answer::Code {
