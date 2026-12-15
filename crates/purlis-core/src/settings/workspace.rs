@@ -259,10 +259,9 @@ impl FromForge {
 }
 
 /// **What `workspace` says of a pool's runners taking its history from the forge** (#9361):
-/// `settings.code.from_forge`. [`FromForge::NotRead`] where `workspace.json` cannot be read, or
-/// its `from_forge` or `settings.code` is not as written; a key beside it that this build does not
-/// know changes nothing, nor does a `settings` that is not an object, which holds no `code` (it is
-/// refused on its own).
+/// `settings.code.from_forge`. [`FromForge::NotRead`] where `workspace.json` cannot be read or is
+/// not a JSON object, or its `settings`, `settings.code` or `from_forge` is not as written; a key
+/// beside `from_forge` that this build does not know changes nothing.
 pub fn code_from_forge(plane: &Path, workspace: &str) -> FromForge {
     let file = named(workspace);
     let held = match Plane::open(plane).workspace(workspace) {
@@ -282,7 +281,22 @@ pub fn code_from_forge(plane: &Path, workspace: &str) -> FromForge {
             ))
         };
     };
-    table_of(&doc).map_or(FromForge::Allowed, |table| from_forge_in(&table, &file))
+    // A manifest that is not an object, or whose `settings` are neither an object nor null, holds
+    // no reading of its own ask, so it is not read as one that asks nothing.
+    match doc.as_object().map(|doc| doc.get(KEY)) {
+        None => FromForge::NotRead(format!(
+            "{file} is not a JSON object, so whether its runners may take history from the forge \
+             is not known"
+        )),
+        Some(None | Some(Json::Null)) => FromForge::Allowed,
+        Some(Some(Json::Object(_))) => {
+            table_of(&doc).map_or(FromForge::Allowed, |table| from_forge_in(&table, &file))
+        }
+        Some(Some(_)) => FromForge::NotRead(format!(
+            "{KEY} in {file} is not an object, so whether its runners may take history from the \
+             forge is not known"
+        )),
+    }
 }
 
 /// What the settings `top` of the manifest `file` say of history from the forge.
