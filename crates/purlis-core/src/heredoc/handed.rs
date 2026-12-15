@@ -1058,6 +1058,15 @@ mod tests {
         }
     }
 
+    /// A `secret exec` whose command a later `--` names is read, at each prefix, as that prefix
+    /// read whole (#9664): the incremental and the whole reading disagreed about it.
+    #[test]
+    fn a_secret_exec_command_after_a_later_dashes_is_answered_as_it_is_read_whole() {
+        for own_word in [true, false] {
+            each_prefix_agrees("purlis secret exec v watch -- $(x) ", own_word);
+        }
+    }
+
     /// A word that is not plain, read as an option's value, is no word a runner hands a shell,
     /// so the run of assignments after it still has to keep one that is not plain (#9255).
     #[test]
