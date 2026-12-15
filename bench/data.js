@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797338427513,
+  "lastUpdate": 1797341391465,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78162,6 +78162,48 @@ window.BENCHMARK_DATA = {
             "value": 101.669193,
             "unit": "ms",
             "extra": "median of 5 runs: 100.897, 101.595, 101.669, 102.091, 102.773 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "75b4973a6e2a1a96f2c80cce93a16a6d9b8611ae",
+          "message": "A dev-lane runner image: the Dockerfile, check script, ADR and changelog fragment (#9610) (#9671)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9WQBJAZ9TW7K4BYEAW4KXN7\nPurlis-Persona: steward",
+          "timestamp": "2026-12-15T12:40:02Z",
+          "tree_id": "197b4856876c952e0517d4afa85aa27ab2372db1",
+          "url": "https://github.com/purlis/purlis/commit/75b4973a6e2a1a96f2c80cce93a16a6d9b8611ae"
+        },
+        "date": 1797341375368,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5652010000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.553, 0.565, 0.570, 0.574 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.391533,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.211, 16.364, 16.392, 16.415, 16.477 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.7695795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.177, 100.368, 100.770, 101.469, 102.870 ms"
           }
         ]
       }
