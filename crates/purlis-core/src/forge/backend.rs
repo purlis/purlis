@@ -1770,6 +1770,31 @@ impl Asker {
         read_json(&answer.out, answer.status).map_err(|e| malformed(kind, &answer, doing, &e))
     }
 
+    /// **As [`Asker::ask`], for an answer that holds secrets** (#7214: a CI/CD variables list,
+    /// whose entries carry their values): an answer that is not JSON is said to be so without
+    /// its first line, which [`Asker::ask`]'s error quotes and a lock read caches and shows.
+    pub(super) fn ask_holding_secrets(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        doing: &str,
+    ) -> Result<Value, ForgeError> {
+        let kind = self.kind();
+        let answer = self.sent(caller, call, doing)?;
+        if !answer.ok() {
+            return Err(ForgeError::answered(
+                &answer,
+                format!("{doing} failed: {}", answer.said(kind)),
+            ));
+        }
+        read_json(&answer.out, answer.status).map_err(|e| {
+            ForgeError::new(format!(
+                "{doing}: {} answered malformed JSON: {e}",
+                kind.cli()
+            ))
+        })
+    }
+
     /// Send a write and keep the forge's refusal apart from a transport that could not answer:
     /// the outer error is "no answer", the inner one is the forge's own words.
     pub(super) fn said(

@@ -755,6 +755,20 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
             "purlis cannot see whether {} takes jobs from any branch.",
             named_words("runner", "runner", &runner.name),
         ),
+        Gap::CiJobTokenPushes => "A CI/CD job's token may push to this repo, so a pipeline on a \
+             branch a chat pushes can push as you, past purlis's branch rules."
+            .into(),
+        Gap::CiGroupVariablesUnread { group } => format!(
+            "purlis cannot see whether the group {}, or a group above it, hands this project's \
+             pipelines a CI/CD variable that is not protected.",
+            group.name
+        ),
+        Gap::CiProtectedBranchPattern { rule } => format!(
+            "The protected branch rule {} can match a branch a chat makes. That branch is then \
+             protected, so its pipelines, a merge request's included, get the protected CI/CD \
+             variables and runners.",
+            rule.pattern
+        ),
     }
 }
 
@@ -780,12 +794,21 @@ pub(crate) fn residual_words(kind: Kind, residual: Residual) -> String {
              Premium or Ultimate."
             .into(),
         Residual::CiJobTokenActsAsPerson => "A pipeline on a chat's branch gets a job token that \
-             acts as you, within what GitLab lets a job token do. No project setting narrows it."
+             acts as you, within what GitLab lets a job token do. Only turning CI/CD off closes \
+             it, and only turning off its push narrows it. A tag it makes under a protected tag \
+             rule you may create under is protected, so its pipeline gets the protected CI/CD \
+             variables and runners."
             .into(),
-        Residual::CiGroupAndInstanceUnread => "purlis reads this project's own CI/CD variables \
-             and runners, not the variables its groups or the instance hand down, nor the \
-             instance's shared runners."
+        Residual::CiInstanceUnread => "purlis does not read the CI/CD variables the instance \
+             hands down, nor the instance's shared runners."
             .into(),
+        Residual::CiRouteUnread => format!(
+            "purlis does not read which secrets and runners a {} on a chat's branch reaches.",
+            match kind {
+                Kind::GitHub => "workflow",
+                Kind::GitLab => "pipeline",
+            }
+        ),
     }
 }
 

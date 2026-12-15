@@ -30,7 +30,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"builds_access_level\":\"enabled\"}",
+        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"builds_access_level\":\"enabled\",\"ci_push_repository_for_job_token_allowed\":false,\"namespace\":{\"id\":5,\"name\":\"acme\",\"path\":\"acme\",\"kind\":\"user\",\"full_path\":\"acme\"}}",
         "err": "",
         "status": 200
       }

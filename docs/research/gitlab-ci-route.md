@@ -151,16 +151,43 @@ The lock row reads the route into the same lock as the protected rules
 readiness view of its own:
 
 - **Row 1**: `builds_access_level` from the project read already made. `disabled` closes the
-  route and nothing else of it is read. An answer without the field cannot be read.
+  route and nothing else of it is read; `enabled` and `private` (pipelines seen by members only)
+  are on. An answer without the field, or with a word not among these three, cannot be read.
 - **Row 2**: each project variable that is not protected is a gap, named by key and environment
   scope. A refused list makes the whole lock cannot read, as the protected tags already do (both
-  are a Maintainer's).
+  are a Maintainer's). A list that is not JSON says so without quoting any of it: the answer holds
+  values, and the words are cached and shown. A variable whose answer has no `protected` cannot
+  be read.
+- **Row 3**: a project whose namespace is a group (`namespace.kind`) gets its groups' variables,
+  which are not read: one gap names the group as unread, never as closed. A user's project has
+  none. A namespace kind purlis does not know cannot be read.
 - **Row 5**: each project or group runner that is `not_protected` is a gap; one whose details are
-  refused is a gap too ("unread"), never protected. Instance runners are not read.
-- **Rows 3, 4 and 6** are one stated residual (group and instance variables, the instance's
-  runners), and **row 11** another (the job token acts as the person). Rows 7, 8, 10 and 12 are
-  not read yet.
+  refused or not found is a gap too ("unread"), never protected, and one whose details fail
+  otherwise (a 5xx) makes the lock cannot read. A refused runners list, a runner type purlis does
+  not know, or an access level it does not know cannot be read. Instance runners are not read.
+- **Row 8**: `ci_push_repository_for_job_token_allowed` from the project read. `true` is a gap
+  (a job on a chat's branch pushes as the person); an answer without it cannot be read.
+- **Row 13, as far as it touches the route**: "protected" closes a variable or a runner only
+  while a chat cannot make a protected ref. Each protected branch rule a branch other than the
+  ones the lock covers can match (a wildcard, or another branch's name) is a gap while CI/CD is
+  on: a branch a chat makes under it is protected, so its pipelines, a merge request's from it
+  included, get the protected variables and runners. The proxy does not know the forge's
+  patterns (#9296), so the difference is shown as open. The tag route is said with row 11: a tag
+  the job token makes under a protected tag rule the person may create under is protected too.
+- **Rows 4 and 6** are one stated residual (the instance's variables and runners), and **row
+  11** another (the job token acts as the person; within the project only turning CI/CD off
+  closes it and only row 8 narrows it). **Rows 7, 10 and 12 are not read yet**: who may set
+  pipeline variables, who may reach this project with their job token, and protected
+  environments.
+- **Push rules and code-owner approval** (Premium) are not read, and need not be for the lock:
+  each only adds a restriction to a push or a merge, so neither can open a way the rules read
+  here close.
 - A project whose rules name roles only (no user, no group: GitLab Free) says so as a residual.
+  A rule naming a deploy key still names roles only in this sense.
+- Every list (protected rules, variables, runners) is read until a page comes back empty, never
+  stopped at a short page, since a host may serve fewer than the 100 asked. A list still not
+  empty after three pages cannot be read, and says so.
+- GitHub's reader does not read its CI route; its lock says so as a residual.
 
 The chat that built this could not open `docs.gitlab.com` either (refused before the network),
 so the shapes are still from memory. Every GitLab recording is hand-written; the probe below,

@@ -30,7 +30,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"permissions\":{\"project_access\":{\"access_level\":40,\"notification_level\":3},\"group_access\":null},\"builds_access_level\":\"enabled\"}",
+        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"permissions\":{\"project_access\":{\"access_level\":40,\"notification_level\":3},\"group_access\":null},\"builds_access_level\":\"enabled\",\"ci_push_repository_for_job_token_allowed\":false,\"namespace\":{\"id\":5,\"name\":\"acme\",\"path\":\"acme\",\"kind\":\"user\",\"full_path\":\"acme\"}}",
         "err": "",
         "status": 200
       }
@@ -57,6 +57,23 @@
         "endpoint": {
           "rest": {
             "method": null,
+            "path": "projects/acme%2Fapp/protected_branches?per_page=100&page=2"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
             "path": "projects/acme%2Fapp/protected_tags?per_page=100&page=1"
           }
         },
@@ -74,6 +91,23 @@
         "endpoint": {
           "rest": {
             "method": null,
+            "path": "projects/acme%2Fapp/protected_tags?per_page=100&page=2"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
             "path": "projects/acme%2Fapp/variables?per_page=100&page=1"
           }
         },
@@ -82,6 +116,23 @@
       "reply": {
         "code": 0,
         "out": "[{\"variable_type\":\"env_var\",\"key\":\"DEPLOY_TOKEN\",\"value\":\"stand-in\",\"protected\":true,\"masked\":true,\"hidden\":false,\"raw\":false,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"NPM_TOKEN\",\"value\":\"stand-in\",\"protected\":false,\"masked\":true,\"hidden\":false,\"raw\":false,\"environment_scope\":\"*\",\"description\":null},{\"variable_type\":\"env_var\",\"key\":\"PROD_DB_URL\",\"value\":\"stand-in\",\"protected\":false,\"masked\":true,\"hidden\":false,\"raw\":false,\"environment_scope\":\"production\",\"description\":null}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapp/variables?per_page=100&page=2"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[]",
         "err": "",
         "status": 200
       }

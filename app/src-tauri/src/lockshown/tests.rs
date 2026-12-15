@@ -348,7 +348,14 @@ fn the_residuals_are_shown_in_each_forges_words() {
     let github = one_row(Kind::GitHub, locked);
     let gitlab = one_row(Kind::GitLab, locked);
 
-    assert_eq!(github.residuals.len(), lock::RESIDUALS.len());
+    // GitHub's CI route is not read, and its lock says so (#7214).
+    assert_eq!(github.residuals.len(), lock::RESIDUALS.len() + 1);
+    assert!(
+        github
+            .residuals
+            .iter()
+            .any(|one| one.contains("a workflow on a chat's branch reaches"))
+    );
     assert!(
         github
             .residuals
@@ -1016,6 +1023,29 @@ fn gitlabs_ci_route_gaps_are_said_by_key_and_by_runner() {
             },
             "purlis cannot see whether the runner with id 12 takes jobs from any branch.",
         ),
+        (
+            Gap::CiJobTokenPushes,
+            "A CI/CD job's token may push to this repo, so a pipeline on a branch a chat pushes \
+             can push as you, past purlis's branch rules.",
+        ),
+        (
+            Gap::CiGroupVariablesUnread {
+                group: named(7, "acme"),
+            },
+            "purlis cannot see whether the group acme, or a group above it, hands this \
+             project's pipelines a CI/CD variable that is not protected.",
+        ),
+        (
+            Gap::CiProtectedBranchPattern {
+                rule: purlis_core::forge::lock::ProtectedPattern {
+                    id: 2,
+                    pattern: "release/*".to_owned(),
+                },
+            },
+            "The protected branch rule release/* can match a branch a chat makes. That branch \
+             is then protected, so its pipelines, a merge request's included, get the protected \
+             CI/CD variables and runners.",
+        ),
     ] {
         assert_eq!(gap_words(Kind::GitLab, &gap), words);
     }
@@ -1032,8 +1062,11 @@ fn a_gitlab_project_whose_rules_name_roles_only_says_so_with_the_ci_residuals() 
                 roles_only: true,
                 ci: Some(purlis_core::forge::lock::CiRoute {
                     on: true,
+                    job_token_pushes: false,
                     unprotected_variables: vec![],
                     runners: vec![],
+                    group: None,
+                    protected_patterns: vec![],
                 }),
                 ..protected(vec![], Some(false))
             }),
@@ -1043,7 +1076,9 @@ fn a_gitlab_project_whose_rules_name_roles_only_says_so_with_the_ci_residuals() 
     for words in [
         "name roles only, so every Maintainer gets past them",
         "a job token that acts as you",
-        "not the variables its groups or the instance hand down",
+        "Only turning CI/CD off closes it, and only turning off its push narrows it",
+        "A tag it makes under a protected tag rule you may create under is protected",
+        "the CI/CD variables the instance hands down",
     ] {
         assert!(
             row.residuals.iter().any(|one| one.contains(words)),

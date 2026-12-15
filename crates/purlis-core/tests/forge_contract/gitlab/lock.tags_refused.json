@@ -30,7 +30,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"permissions\":{\"project_access\":{\"access_level\":30,\"notification_level\":3},\"group_access\":null},\"builds_access_level\":\"enabled\"}",
+        "out": "{\"id\":3,\"path_with_namespace\":\"acme/app\",\"default_branch\":\"main\",\"visibility\":\"private\",\"permissions\":{\"project_access\":{\"access_level\":30,\"notification_level\":3},\"group_access\":null},\"builds_access_level\":\"enabled\",\"ci_push_repository_for_job_token_allowed\":false,\"namespace\":{\"id\":5,\"name\":\"acme\",\"path\":\"acme\",\"kind\":\"user\",\"full_path\":\"acme\"}}",
         "err": "",
         "status": 200
       }
@@ -48,6 +48,23 @@
       "reply": {
         "code": 0,
         "out": "[{\"id\":1,\"name\":\"main\",\"push_access_levels\":[{\"id\":1,\"access_level\":40,\"access_level_description\":\"Maintainers\",\"user_id\":null,\"group_id\":null,\"deploy_key_id\":null}],\"merge_access_levels\":[{\"id\":1,\"access_level\":40,\"access_level_description\":\"Maintainers\",\"user_id\":null,\"group_id\":null,\"deploy_key_id\":null}],\"allow_force_push\":false,\"code_owner_approval_required\":false}]",
+        "err": "",
+        "status": 200
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapp/protected_branches?per_page=100&page=2"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[]",
         "err": "",
         "status": 200
       }

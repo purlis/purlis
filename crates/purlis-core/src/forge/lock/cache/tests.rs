@@ -144,3 +144,22 @@ fn the_cache_file_is_readable_by_its_user_alone() {
         .mode();
     assert_eq!(mode & 0o077, 0, "{mode:o}");
 }
+
+/// **A file written before the CI route was read** (#7214): `v` 2 kept a GitLab repo's facts
+/// with no `ci`, which reads as a route not read rather than one with nothing open. It reads as
+/// no entry, and the next read writes it again.
+#[test]
+fn a_gitlab_read_cached_before_its_ci_route_was_read_reads_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    let app = Place::gitlab("gitlab.com", "acme/api").unwrap();
+    let text = serde_json::json!({
+        "v": 2,
+        "place": app,
+        "read_at": "2026-12-10T12:00:00Z",
+        "facts": facts(),
+    })
+    .to_string();
+    std::fs::write(cache.file_of(&app), text).unwrap();
+    assert_eq!(cache.read(&app).unwrap(), None);
+}
