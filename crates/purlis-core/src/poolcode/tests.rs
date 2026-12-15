@@ -185,8 +185,8 @@ fn code_tries_is_read_from_1_to_10_with_3_its_default_and_its_safe_value() {
 /// checked from the first key; a key with no record is caught.
 #[test]
 fn every_pool_code_key_has_a_measured_record() {
-    assert!(!KEYS.is_empty(), "checked from the first key");
-    for key in KEYS.iter().chain(KEYS_HERE) {
+    assert!(!READ.is_empty(), "checked from the first key");
+    for key in READ.iter().chain(KEYS_HERE) {
         assert_eq!(no_record(key), None, "{}", key.name);
     }
     let unmeasured = Key {
@@ -589,7 +589,7 @@ fn a_pool_removed_while_the_file_is_unreadable_and_added_again_starts_from_defau
 /// set; the keys these tests make are held to it beside the keys this build ships.
 #[test]
 fn every_key_accepts_its_default_and_its_safe_value() {
-    for key in KEYS.iter().chain(KEYS_HERE) {
+    for key in READ.iter().chain(KEYS_HERE) {
         assert!((key.accepts)(&(key.default)()), "{}'s default", key.name);
         assert!((key.accepts)(&(key.safe)()), "{}'s safe value", key.name);
         let choices = (key.choices)();
@@ -1012,4 +1012,236 @@ fn resetting_a_key_forgets_that_key_alone() {
     let why = reset_key_with(config, "build-box", "someTries", KEYS_HERE).unwrap_err();
     assert!(why.contains("could not read pool-code.json"), "{why}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+}
+
+/// Puts a file whose one pool, `build-box`, holds `entry`.
+fn one_pool(config: &Path, entry: serde_json::Value) {
+    put(
+        config,
+        &serde_json::json!({"version": 1, "pools": {"build-box": entry}}).to_string(),
+    );
+}
+
+fn names(keys: &[Key]) -> Vec<&'static str> {
+    keys.iter().map(|key| key.name).collect()
+}
+
+/// R-096 (#9361): `codeSource`, `forgeFloor` and `forgeMargin` are read, and none has a control
+/// yet: the Code group, `purlis pool code` and its set know `codeTries` alone, and `codeSource`'s
+/// control comes with the behaviour it changes (G3b). `forgeFloor` and `forgeMargin` never get one.
+#[test]
+fn the_forge_keys_are_read_and_none_has_a_control() {
+    assert_eq!(
+        names(READ),
+        ["codeTries", "codeSource", "forgeFloor", "forgeMargin"]
+    );
+    assert_eq!(names(KEYS), ["codeTries"]);
+    let config = tempfile::tempdir().unwrap();
+    for key in ["codeSource", "forgeFloor", "forgeMargin"] {
+        let refused = super::set(config.path(), "build-box", key, "8").unwrap_err();
+        assert!(
+            refused.contains("has no code setting named") && refused.contains(key),
+            "{refused}"
+        );
+        assert!(reset_key(config.path(), "build-box", key).is_err(), "{key}");
+    }
+    assert!(!crate::machine::dir(config.path()).join(FILE).exists());
+}
+
+/// R-096 (#9361): `codeSource` is read with default `link` and safe value `link`: a pool with no
+/// value, a value it does not take and a file that cannot be read all go over the link, and only
+/// the person's `auto` acts as `auto`.
+#[test]
+fn code_source_is_read_with_default_link_and_safe_value_link() {
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let source = |config: &Path| read(config).code_source("build-box");
+    let link = |from| InForce {
+        value: serde_json::json!("link"),
+        from,
+    };
+
+    let none = source(config);
+    assert_eq!(none.acts, CodeSource::Link);
+    assert_eq!(none.chosen, link(Source::Default));
+    assert_eq!(none.held_to_link_by, None);
+
+    one_pool(config, serde_json::json!({"codeSource": "auto"}));
+    let auto = source(config);
+    assert_eq!(auto.acts, CodeSource::Auto);
+    assert_eq!(auto.chosen, set(serde_json::json!("auto")));
+    assert_eq!(auto.held_to_link_by, None);
+
+    one_pool(config, serde_json::json!({"codeSource": "link"}));
+    let chosen = source(config);
+    assert_eq!(chosen.acts, CodeSource::Link);
+    assert_eq!(chosen.chosen, set(serde_json::json!("link")));
+
+    for bad in [
+        serde_json::json!("forge"),
+        serde_json::json!(true),
+        serde_json::json!({"auto": 1}),
+    ] {
+        one_pool(config, serde_json::json!({"codeSource": bad}));
+        let unread = source(config);
+        assert_eq!(unread.acts, CodeSource::Link, "{bad}");
+        assert_eq!(
+            unread.chosen,
+            link(Source::CouldNotBeRead(NotRead::BadValue)),
+            "{bad}"
+        );
+    }
+
+    put(config, "not json");
+    let unreadable = source(config);
+    assert_eq!(unreadable.acts, CodeSource::Link);
+    assert_eq!(unreadable.chosen, link(Source::FileUnreadable));
+}
+
+/// R-095 (#9361): `forgeFloor` and `forgeMargin` are values with measured records, not controls,
+/// and an unreadable one makes `codeSource` act as `link` for that pool alone, saying which.
+#[test]
+fn an_unreadable_forge_floor_makes_code_source_act_as_link() {
+    let config = tempfile::tempdir().unwrap();
+    put(
+        config.path(),
+        r#"{"version": 1, "pools": {
+            "build-box": {"codeSource": "auto", "forgeFloor": "lots"},
+            "laptop": {"codeSource": "auto"}
+        }}"#,
+    );
+    let codes = read(config.path());
+    assert_eq!(codes.forge_bounds("build-box"), None);
+    let source = codes.code_source("build-box");
+    assert_eq!(source.acts, CodeSource::Link);
+    assert_eq!(source.chosen, set(serde_json::json!("auto")));
+    assert_eq!(source.held_to_link_by, Some("forgeFloor"));
+    assert_eq!(codes.code_source("laptop").acts, CodeSource::Auto);
+}
+
+/// R-095 (#9361): as `forgeFloor`, an unreadable `forgeMargin` makes `codeSource` act as `link`;
+/// on `link` already, nothing but the person holds it there.
+#[test]
+fn an_unreadable_forge_margin_makes_code_source_act_as_link() {
+    let config = tempfile::tempdir().unwrap();
+    one_pool(
+        config.path(),
+        serde_json::json!({"codeSource": "auto", "forgeMargin": 0.5}),
+    );
+    let source = read(config.path()).code_source("build-box");
+    assert_eq!(source.acts, CodeSource::Link);
+    assert_eq!(source.held_to_link_by, Some("forgeMargin"));
+
+    one_pool(
+        config.path(),
+        serde_json::json!({"codeSource": "link", "forgeMargin": 0.5}),
+    );
+    let source = read(config.path()).code_source("build-box");
+    assert_eq!(source.acts, CodeSource::Link);
+    assert_eq!(source.held_to_link_by, None);
+}
+
+/// R-095 (#9361): `forgeFloor` is a whole number of MiB from 0 to 65,536 (the most Largest code
+/// sent to a runner can be), default 8; `forgeMargin` a number from 1 to 100, default 1.5. Each is
+/// read as the person wrote it, and a value either does not take costs only that key.
+#[test]
+fn forge_floor_and_margin_are_read_with_their_defaults() {
+    let config = tempfile::tempdir().unwrap();
+    assert_eq!(
+        read(config.path()).forge_bounds("build-box"),
+        Some(ForgeBounds {
+            floor_mib: 8,
+            margin: 1.5
+        })
+    );
+    one_pool(
+        config.path(),
+        serde_json::json!({"forgeFloor": 32, "forgeMargin": 2}),
+    );
+    let codes = read(config.path());
+    assert_eq!(
+        codes.forge_bounds("build-box"),
+        Some(ForgeBounds {
+            floor_mib: 32,
+            margin: 2.0
+        })
+    );
+    assert!(codes.not_read("build-box").is_empty());
+
+    let key = |name| READ.iter().find(|key| key.name == name).unwrap();
+    let floor = key("forgeFloor");
+    for takes in [serde_json::json!(0), serde_json::json!(65_536)] {
+        assert!((floor.accepts)(&takes), "{takes}");
+    }
+    for refused in [
+        serde_json::json!(-1),
+        serde_json::json!(1.5),
+        serde_json::json!(65_537),
+        serde_json::json!("8"),
+    ] {
+        assert!(!(floor.accepts)(&refused), "{refused}");
+    }
+    let margin = key("forgeMargin");
+    for takes in [
+        serde_json::json!(1),
+        serde_json::json!(1.25),
+        serde_json::json!(100),
+    ] {
+        assert!((margin.accepts)(&takes), "{takes}");
+    }
+    for refused in [
+        serde_json::json!(0.99),
+        serde_json::json!(0),
+        serde_json::json!(100.5),
+        serde_json::json!("1.5"),
+    ] {
+        assert!(!(margin.accepts)(&refused), "{refused}");
+    }
+}
+
+/// R-095 (#9361): the records of `forgeFloor` and `forgeMargin` say they are provisional, from
+/// the link's rates B2 measured, until a forge fetch is measured beside them.
+#[test]
+fn the_forge_bounds_records_are_provisional_from_the_links_measured_rates() {
+    for name in ["forgeFloor", "forgeMargin"] {
+        let key = READ.iter().find(|key| key.name == name).unwrap();
+        let record = key.measured;
+        assert!(record.chosen_because.contains("provisional"), "{name}");
+        assert!(
+            record.found.contains("0.22") && record.found.contains("0.46"),
+            "{name}: {}",
+            record.found
+        );
+    }
+}
+
+/// R-095, R-096 (#9361): a file a newer purlis wrote (`version: 2`) is read where its keys are
+/// known, the forge keys among them: its `codeSource`, `forgeFloor` and `forgeMargin` act as
+/// written, an unreadable bound still holds `auto` to the link, and a key it adds costs nothing.
+#[test]
+fn a_newer_pool_code_file_is_read_for_the_forge_keys() {
+    let config = tempfile::tempdir().unwrap();
+    put(
+        config.path(),
+        r#"{"version": 2, "later": {}, "pools": {
+            "build-box": {"codeSource": "auto", "forgeFloor": 32, "sendAhead": true},
+            "laptop": {"codeSource": "auto", "forgeMargin": "wide"}
+        }}"#,
+    );
+    let codes = read(config.path());
+    assert_eq!(codes.file, File::Newer { version: 2 });
+    let source = codes.code_source("build-box");
+    assert_eq!(source.acts, CodeSource::Auto);
+    assert_eq!(source.chosen, set(serde_json::json!("auto")));
+    assert_eq!(
+        codes.forge_bounds("build-box"),
+        Some(ForgeBounds {
+            floor_mib: 32,
+            margin: 1.5
+        })
+    );
+    assert!(codes.not_read("build-box").is_empty());
+    let held = codes.code_source("laptop");
+    assert_eq!(held.acts, CodeSource::Link);
+    assert_eq!(held.held_to_link_by, Some("forgeMargin"));
 }

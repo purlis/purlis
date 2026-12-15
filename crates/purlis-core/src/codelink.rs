@@ -22,7 +22,8 @@
 //!
 //! **What the desktop takes back** ([`take_back`]): the runner's branches, under
 //! `refs/remotes/<pool>/` alone. No local branch, no work tree and no index of the desktop's is
-//! touched, so a runner never moves what the person works on here.
+//! touched by it, so a runner never moves what the person works on here. The one exception a
+//! fetch makes after it is [`bring_home`]'s, for a task's branch on the person's own runner.
 //!
 //! **How git is run for a bundle**, on both ends ([`FETCHES_WITH`]): no hooks, every object
 //! checked as it arrives, no submodule, no transport but the bundle's own file, no automatic
@@ -36,9 +37,13 @@ use crate::worktree::git;
 
 pub mod held;
 mod moving;
+pub mod store;
 
+mod folder;
+pub use folder::{branch_folder_of, stand};
 pub use moving::{
-    MOVED, Work, bundle_work, give_work, receive_over, sent, take_over, take_work_back,
+    AT_RUNNER, MOVED, RAN_AT_RUNNER, Work, bring_home, bundle_work, ended_runs, forget_run,
+    give_work, receive_over, retire_runs, run_ended, sent, sent_to_run, take_over, take_work_back,
     take_work_fresh, work_of,
 };
 
