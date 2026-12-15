@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797298529593,
+  "lastUpdate": 1797305995501,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77868,6 +77868,48 @@ window.BENCHMARK_DATA = {
             "value": 101.586309,
             "unit": "ms",
             "extra": "median of 5 runs: 100.994, 101.162, 101.586, 101.725, 102.438 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d381e0cf88658ab58ba9a0c258d50a55538edd6e",
+          "message": "G1 follow-up: a workspace manifest or settings that is not an object asks for the link (part of #9337) (#9652)\n\n* G1 follow-up red: a manifest or settings that is not an object asks for the link; the forge keys in a newer pool-code file (part of #9337)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V8AHF6SKTBWNM4Q3M9XDVC\nPurlis-Persona: steward\n\n* G1 follow-up: a manifest or settings that is not an object asks for the link (part of #9337)\n\ncode_from_forge read valid JSON that is not an object, and a settings that is\nneither an object nor null, as Allowed: fail-open. Both are now NotRead.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V8AHF6SKTBWNM4Q3M9XDVC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T02:52:35Z",
+          "tree_id": "3fbfad33a506e821408c4898a7c106b2ed397e3c",
+          "url": "https://github.com/purlis/purlis/commit/d381e0cf88658ab58ba9a0c258d50a55538edd6e"
+        },
+        "date": 1797305979014,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.688815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.687, 0.688, 0.689, 0.717, 0.719 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.713656,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.629, 16.639, 16.714, 16.742, 16.920 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.06346450000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.051, 101.106, 102.063, 102.328, 102.559 ms"
           }
         ]
       }
