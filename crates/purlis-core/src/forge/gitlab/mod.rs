@@ -61,10 +61,16 @@ pub(super) fn holding_secrets(path: impl Into<String>) -> Call {
 pub(super) fn answers_project_records(path: &str) -> bool {
     let path = path.split_once('?').map_or(path, |(path, _)| path);
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
-    let _ = (GROUP_READS, one_segment_id as fn(&str) -> bool);
     match segments.as_slice() {
-        ["projects"] | ["projects", _] | ["projects", _, "forks"] => true,
-        ["groups", _, listing] => matches!(*listing, "projects" | "shared_projects"),
+        ["projects"] => true,
+        ["projects", id, rest @ ..] if one_segment_id(id) => {
+            matches!(rest, [] | ["forks"])
+        }
+        // A raw-slashed project path: whatever follows may be the project's own name.
+        ["projects", ..] => true,
+        ["groups", _] => true,
+        ["groups", .., listing] if matches!(*listing, "projects" | "shared_projects") => true,
+        ["groups", _, read, ..] => !GROUP_READS.contains(read),
         ["users", _, listing] => matches!(
             *listing,
             "projects" | "starred_projects" | "contributed_projects"

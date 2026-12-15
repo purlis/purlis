@@ -1734,7 +1734,8 @@ impl Asker {
             super::transport::Endpoint::Rest { method: None, path }
                 if self.kind() == Kind::GitLab
                     && call.conditional.kept
-                    && super::gitlab::answers_project_records(path) =>
+                    && (!call.conditional.keepable
+                        || super::gitlab::answers_project_records(path)) =>
             {
                 never_kept = call.clone().never_kept();
                 &never_kept
