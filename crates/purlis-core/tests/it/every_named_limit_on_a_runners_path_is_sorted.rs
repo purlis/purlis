@@ -314,6 +314,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "the most purlis reads or writes of its own file of each pool's code settings (#9342)",
     ),
     (
+        "crates/purlis-core/src/poolcode.rs",
+        "FORGE_FLOOR_MIB",
+        Internal,
+        "the default of pool-code.json's forgeFloor, a value with a measured record and no control (D4.0, #9361)",
+    ),
+    (
+        "crates/purlis-core/src/poolcode.rs",
+        "FORGE_MARGIN_TIMES",
+        Internal,
+        "the default of pool-code.json's forgeMargin, a value with a measured record and no control (D4.0, #9361)",
+    ),
+    (
         "crates/purlis-core/src/pools.rs",
         "ORPHAN_AFTER",
         Internal,
