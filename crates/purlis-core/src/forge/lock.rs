@@ -592,6 +592,12 @@ pub enum Residual {
     /// ([`Gap::CiJobTokenPushes`]) narrows it. A tag it makes under a protected tag rule the
     /// person may create under is a protected ref, whose pipeline gets the protected variables
     /// and runners.
+    ///
+    /// The same token reaches more than the repository, none of it closed by "protected": the
+    /// project's Secure Files, GitLab-kept Terraform state, pushes to the container and package
+    /// registries, a release (which makes its tag where none exists), and OIDC `id_tokens`,
+    /// which a cloud trust policy that does not pin a protected ref honours from a chat's branch
+    /// (`docs/research/gitlab-ci-route.md`, section 4).
     CiJobTokenActsAsPerson,
     /// The variables the instance hands down and the instance's shared runners are not read
     /// (rows 4 and 6). A group's variables are a gap ([`Gap::CiGroupVariablesUnread`]).

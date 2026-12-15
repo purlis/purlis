@@ -163,3 +163,24 @@ fn a_gitlab_read_cached_before_its_ci_route_was_read_reads_as_no_entry() {
     std::fs::write(cache.file_of(&app), text).unwrap();
     assert_eq!(cache.read(&app).unwrap(), None);
 }
+
+/// **A GitLab read at this version with no CI route** (#7214): `None` reads as a route not read,
+/// a residual alone, never a gap, so a file that lost it would read open by shape. It reads as
+/// no entry; a GitLab read that could not be read, and a GitHub read, which has no CI route, read
+/// back as written.
+#[test]
+fn a_gitlab_read_with_no_ci_route_reads_as_no_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = LockCache::at(tmp.path());
+    let app = Place::gitlab("gitlab.com", "acme/api").unwrap();
+    cache.write(&app, &last_read()).unwrap();
+    assert_eq!(cache.read(&app).unwrap(), None);
+
+    let mut unread = last_read();
+    unread.facts.read = Err("GitLab did not answer".to_owned());
+    cache.write(&app, &unread).unwrap();
+    assert_eq!(cache.read(&app).unwrap(), Some(unread));
+
+    cache.write(&api(), &last_read()).unwrap();
+    assert_eq!(cache.read(&api()).unwrap(), Some(last_read()));
+}

@@ -72,12 +72,15 @@ impl LockCache {
     }
 
     /// **`place`'s last lock read**: `None` before one, and for a file that is not one this cache
-    /// wrote for `place`, or whose facts are another repo's. An error only where the file is
-    /// there and cannot be read.
+    /// wrote for `place`, whose facts are another repo's, or that holds a GitLab repo read
+    /// without its CI route. An error only where the file is there and cannot be read.
     pub fn read(&self, place: &Place) -> io::Result<Option<LastRead>> {
         Ok(stored::read::<File>(&self.dir, place)?
             .filter(|file| {
-                file.v == V && &file.place == place && names(place, &file.last.facts.repo)
+                file.v == V
+                    && &file.place == place
+                    && names(place, &file.last.facts.repo)
+                    && !ci_missing(place, &file.last.facts)
             })
             .map(|file| file.last))
     }
@@ -95,6 +98,18 @@ impl LockCache {
             },
         )
     }
+}
+
+/// **Whether `facts` read a GitLab repo but hold no CI route** (#7214): GitLab's reader always
+/// reads one, and `None` means "not read", which the lock takes as a residual alone, so such a
+/// file would read with no CI gap at all. Nothing writes one at this version; it reads as no
+/// entry, and the next read writes it again.
+fn ci_missing(place: &Place, facts: &Facts) -> bool {
+    place.as_str().starts_with("gitlab:")
+        && facts
+            .read
+            .as_ref()
+            .is_ok_and(|protection| protection.ci.is_none())
 }
 
 /// Whether `place` (`github:github.com/acme/api`) is the repo `repo` (`acme/api`) names.

@@ -106,6 +106,11 @@ pub(crate) const GITLAB_SCENES: &[&str] = &[
     "ci_runner_failing",
     "ci_runner_type_unknown",
     "ci_variable_unprotected_unknown",
+    "ci_pattern_other_branch",
+    "ci_pattern_star",
+    "ci_off_wide_rule",
+    "ci_variables_page_cap",
+    "ci_runners_page_cap",
 ];
 
 /// The lock scenes of `kind` (`github` or `gitlab`).
@@ -1348,6 +1353,9 @@ mod gitlab {
             }
         }
 
+        /// A refused variables list says its status alone, never the answer's words: an answer
+        /// that holds secrets is not quoted even when it fails (the recording's words are
+        /// GitLab's `403 Forbidden`).
         #[test]
         fn gitlabs_ci_variables_refused_to_the_sign_in_cannot_be_read() {
             purlis_core::unsteered!();
@@ -1355,8 +1363,13 @@ mod gitlab {
                 cannot_read(
                     "ci_variables_refused",
                     how,
-                    &["CI/CD variables of acme/app", "403 Forbidden"],
+                    &["CI/CD variables of acme/app", "HTTP 403"],
                 );
+                let LockState::CannotRead(why) = lock_of("ci_variables_refused", how, &[]).state
+                else {
+                    unreachable!()
+                };
+                assert!(!why.contains("Forbidden"), "{why}");
             }
         }
 
@@ -1393,7 +1406,7 @@ mod gitlab {
                 cannot_read(
                     "ci_job_token_unknown",
                     how,
-                    &["acme/app", "whether a job token may push"],
+                    &["acme/app", "whether a job token may push", "may be too old"],
                 );
             }
         }
@@ -1455,6 +1468,87 @@ mod gitlab {
                             pattern: "release/*".to_owned(),
                         },
                     }])
+                );
+            }
+        }
+
+        /// A rule that names another branch exactly is as wide as a wildcard: a chat that makes
+        /// that branch makes it protected.
+        #[test]
+        fn a_gitlab_protected_branch_rule_naming_another_branch_exactly_reads_a_gap() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                assert_eq!(
+                    lock_of("ci_pattern_other_branch", how, &[]).state,
+                    with(vec![Gap::CiProtectedBranchPattern {
+                        rule: ProtectedPattern {
+                            id: 2,
+                            pattern: "develop".to_owned(),
+                        },
+                    }])
+                );
+            }
+        }
+
+        /// `*` covers the default branch, and every branch a chat makes too: it is a gap
+        /// beside the rule's own.
+        #[test]
+        fn a_gitlab_protected_branch_rule_star_that_covers_the_default_still_reads_a_gap() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                let state = lock_of("ci_pattern_star", how, &[]).state;
+                let LockState::NotLocked { open, .. } = &state else {
+                    panic!("{state:?}");
+                };
+                assert!(
+                    open.contains(&Gap::CiProtectedBranchPattern {
+                        rule: ProtectedPattern {
+                            id: 2,
+                            pattern: "*".to_owned(),
+                        },
+                    }),
+                    "{open:?}"
+                );
+            }
+        }
+
+        /// CI/CD off: a protected branch gets no pipeline, so a rule wider than the lock opens
+        /// no CI route.
+        #[test]
+        fn a_gitlab_rule_wider_than_the_lock_with_ci_off_reads_no_ci_gap() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                let state = lock_of("ci_off_wide_rule", how, &[]).state;
+                let LockState::NotLocked { open, .. } = &state else {
+                    panic!("{state:?}");
+                };
+                assert!(
+                    !open
+                        .iter()
+                        .any(|gap| matches!(gap, Gap::CiProtectedBranchPattern { .. })),
+                    "{open:?}"
+                );
+            }
+        }
+
+        /// A variables or runners list not empty past its last page read is unreadable, never
+        /// cut short.
+        #[test]
+        fn a_gitlab_ci_list_past_the_page_cap_cannot_be_read() {
+            purlis_core::unsteered!();
+            for how in HOWS {
+                cannot_read(
+                    "ci_variables_page_cap",
+                    how,
+                    &[
+                        "CI/CD variables of acme/app",
+                        "more than 3 pages of variables",
+                    ],
+                );
+                cannot_read(
+                    "ci_runners_page_cap",
+                    how,
+                    &["runners of acme/app", "more than 3 pages of runners"],
                 );
             }
         }
@@ -1793,6 +1887,11 @@ mod agreeing {
         ("gitlab", "ci_runner_failing", Seen::Unknown),
         ("gitlab", "ci_runner_type_unknown", Seen::Unknown),
         ("gitlab", "ci_variable_unprotected_unknown", Seen::Unknown),
+        ("gitlab", "ci_pattern_other_branch", Seen::Protects),
+        ("gitlab", "ci_pattern_star", Seen::Protects),
+        ("gitlab", "ci_off_wide_rule", Seen::Protects),
+        ("gitlab", "ci_variables_page_cap", Seen::Unknown),
+        ("gitlab", "ci_runners_page_cap", Seen::Unknown),
     ];
 
     pub(super) fn kind(kind: &str) -> Kind {

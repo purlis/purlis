@@ -28,6 +28,18 @@ use super::{
 
 pub(super) mod lock;
 mod making;
+
+/// **A `GET` of a record that may hold secrets** (#7214), never stored ([`Call::never_kept`]):
+/// the native transport's ETag store is on disk, and would keep the body.
+///
+/// - **A project**: GitLab answers its runners' registration token (`runners_token`) to a
+///   Maintainer, on versions that still have one.
+/// - **The instance's application settings**: they hold its integrations' keys, answered to an
+///   administrator.
+/// - **A runner's details**: older versions answered its token in them.
+pub(super) fn holding_secrets(path: impl Into<String>) -> Call {
+    Call::get(path, LIST_TIMEOUT).never_kept()
+}
 mod read;
 mod readiness;
 // `read` calls the boards listing; the rest of the work items wait for their first caller
@@ -445,7 +457,7 @@ impl Repos for GitLab {
         let path = repo.path_with_namespace.as_str();
         let api = format!("projects/{}", quote(path));
         let doing = format!("reading {path}");
-        let answer = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let answer = self.0.ask(caller, &holding_secrets(api), &doing)?;
         let visibility = answer["visibility"]
             .as_str()
             .and_then(Visibility::parse)
@@ -1099,9 +1111,7 @@ impl Requests for GitLab {
     ) -> Result<AutoMerge, ForgeError> {
         let project = format!("projects/{}", quote(path));
         let doing = format!("reading how {path} merges");
-        let settings = self
-            .0
-            .ask(caller, &Call::get(&project, LIST_TIMEOUT), &doing)?;
+        let settings = self.0.ask(caller, &holding_secrets(&project), &doing)?;
         let Some(train) = self.train_of(caller, &settings) else {
             return Err(ForgeError::new(train_unknown(&doing)));
         };
@@ -1182,7 +1192,7 @@ impl Requests for GitLab {
         let project = format!("projects/{}", quote(path));
         let settings = self.0.ask(
             caller,
-            &Call::get(&project, LIST_TIMEOUT),
+            &holding_secrets(&project),
             &format!("reading how {path} merges"),
         )?;
         let squash = matches!(
@@ -1367,9 +1377,7 @@ impl Requests for GitLab {
     ) -> Result<bool, ForgeError> {
         let repo = format!("projects/{}", quote(path));
         let doing = format!("reading whether {path} lands through a merge train");
-        let settings = self
-            .0
-            .ask(caller, &Call::get(&repo, LIST_TIMEOUT), &doing)?;
+        let settings = self.0.ask(caller, &holding_secrets(repo), &doing)?;
         self.train_of(caller, &settings)
             .ok_or_else(|| ForgeError::new(train_unknown(&doing)))
     }

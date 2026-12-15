@@ -1771,8 +1771,16 @@ impl Asker {
     }
 
     /// **As [`Asker::ask`], for an answer that holds secrets** (#7214: a CI/CD variables list,
-    /// whose entries carry their values): an answer that is not JSON is said to be so without
-    /// its first line, which [`Asker::ask`]'s error quotes and a lock read caches and shows.
+    /// whose entries carry their values). Nothing of the answer leaves this function but the
+    /// JSON it returns:
+    ///
+    /// - **It is never stored**: the call is sent [`Call::never_kept`], whatever it was built
+    ///   as, so the native transport's ETag store, on disk, keeps neither its body nor its tag.
+    /// - **A failure says only its status or exit**, never the answer's words: a call that
+    ///   printed the list and then failed would otherwise put it in the error, which a lock read
+    ///   caches and shows.
+    /// - **An answer that is not JSON** is said to be so without its first line, which
+    ///   [`Asker::ask`]'s error quotes.
     pub(super) fn ask_holding_secrets(
         &self,
         caller: &Caller,
@@ -1780,11 +1788,18 @@ impl Asker {
         doing: &str,
     ) -> Result<Value, ForgeError> {
         let kind = self.kind();
-        let answer = self.sent(caller, call, doing)?;
+        let call = call.clone().never_kept();
+        let answer = self.sent(caller, &call, doing)?;
         if !answer.ok() {
+            let how = match answer.status {
+                Some(status) => format!("the forge answered HTTP {status}"),
+                None => format!("{} exited {}", kind.cli(), answer.code),
+            };
             return Err(ForgeError::answered(
                 &answer,
-                format!("{doing} failed: {}", answer.said(kind)),
+                format!(
+                    "{doing} failed: {how}; its words are not shown, as the answer may hold secrets"
+                ),
             ));
         }
         read_json(&answer.out, answer.status).map_err(|e| {

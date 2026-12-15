@@ -58,7 +58,9 @@
 //! - **CI/CD on**: the project's `builds_access_level`. `disabled` closes the route, and nothing
 //!   else of it is read; `enabled` or `private` (pipelines seen by members only) runs pipelines.
 //! - **Variables**: the project's own, by `key`, `protected` and `environment_scope`. A value is
-//!   never read: GitLab answers it in the list, and it is dropped unread.
+//!   never read: GitLab answers it in the list, and it is dropped unread. The list is never
+//!   stored and never quoted ([`Asker::ask_holding_secrets`]), and the project record, which may
+//!   hold `runners_token`, is never stored either ([`super::holding_secrets`]).
 //! - **Runners**: the project's list holds its own runners, its groups' and the instance's. The
 //!   instance's (`instance_type`) are not read: their details are an administrator's, and on
 //!   gitlab.com each job gets a new machine. Each other runner's `access_level` says whether it
@@ -186,7 +188,7 @@ fn protection(
 ) -> Result<Protection, ForgeError> {
     let project = format!("projects/{}", quote(path));
     let doing = format!("reading {path}");
-    let answer = asker.ask(caller, &Call::get(&project, LIST_TIMEOUT), &doing)?;
+    let answer = asker.ask(caller, &super::holding_secrets(&project), &doing)?;
     let default_branch = answer["default_branch"]
         .as_str()
         .filter(|branch| !branch.is_empty())
@@ -356,7 +358,8 @@ fn ci_route(
         .as_bool()
         .ok_or_else(|| {
             ForgeError::new(format!(
-                "{doing}: GitLab did not say whether a job token may push to it"
+                "{doing}: GitLab did not say whether a job token may push to it; \
+                 this GitLab may be too old to have the setting"
             ))
         })?;
     let group = group_of(&project_answer["namespace"])
@@ -447,7 +450,7 @@ fn runner_takes(
     runner: &Named,
 ) -> Result<RunnerTakes, ForgeError> {
     let doing = format!("reading runner {} of {path}", runner.id);
-    let call = Call::get(format!("runners/{}", runner.id), LIST_TIMEOUT);
+    let call = super::holding_secrets(format!("runners/{}", runner.id));
     let answer = match asker.ask(caller, &call, &doing) {
         Ok(answer) => answer,
         Err(e) if matches!(e.failure(), Failure::Forbidden | Failure::NotFound) => {
@@ -816,6 +819,33 @@ mod tests {
         let odd =
             json!({"id": "5", "name": "v*", "create_access_levels": maintainers_may_create()});
         assert!(tag_rule(&odd, &person()).is_err());
+    }
+
+    /// **Which protected branch rules are wider than the lock** (#9296): any rule a branch a
+    /// chat makes could fall under. Only a rule naming exactly a branch the lock covers is not.
+    #[test]
+    fn a_gitlab_branch_rule_is_wider_than_the_lock_unless_it_names_a_covered_branch_exactly() {
+        let publishing = ["pages".to_owned()];
+        for (pattern, wider) in [
+            ("main", false),
+            ("pages", false),
+            ("develop", true),
+            ("Main", true),
+            ("*", true),
+            ("main*", true),
+            ("release/*", true),
+            ("pages/*", true),
+        ] {
+            let rule = json!({"id": 2, "name": pattern});
+            assert_eq!(
+                wider_than_the_lock(&rule, "main", &publishing),
+                wider.then(|| ProtectedPattern {
+                    id: 2,
+                    pattern: pattern.to_owned(),
+                }),
+                "{pattern}"
+            );
+        }
     }
 
     #[test]

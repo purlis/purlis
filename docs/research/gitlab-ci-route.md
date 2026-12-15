@@ -136,7 +136,18 @@ variables, protect runners, set pipeline variables to no one, turn off the job t
   the person's identity and GitLab's fixed endpoint list. No project setting narrows that list
   within the project [verify]. What it can reach is bounded by the person's own rights, including
   protected tags [verify]. A project whose people have tag-creating rights should protect its tag
-  patterns for a role above the people who use purlis, or accept this.
+  patterns for a role above the people who use purlis, or accept this. The same residual holds
+  more than the repository [verify each against the probe, #9436]:
+  - **Project Secure Files**: any job downloads them with its job token, and they have no
+    protected flag.
+  - **Terraform state** kept by GitLab: a job token reads and writes it.
+  - **The container and package registries**: a job token pushes to them.
+  - **OIDC `id_tokens`**: a job on any branch mints one. A cloud trust policy that does not pin
+    `ref_protected` (or the ref) hands its cloud credentials to a chat's branch.
+  - **A release, and the tag it makes**: a release on a tag that does not exist creates the tag
+    as the job's user, under the person's protected-tag rights.
+
+  None of these moves the lock's state today: they are named in `Residual::CiJobTokenActsAsPerson`.
 - **Row 9, other projects.** What this project's job token reaches elsewhere is set by the other
   projects, which the person may not maintain.
 - **Row 14, a runner's host.** Nothing in the API says what a self-managed runner's machine holds.
@@ -156,8 +167,10 @@ readiness view of its own:
 - **Row 2**: each project variable that is not protected is a gap, named by key and environment
   scope. A refused list makes the whole lock cannot read, as the protected tags already do (both
   are a Maintainer's). A list that is not JSON says so without quoting any of it: the answer holds
-  values, and the words are cached and shown. A variable whose answer has no `protected` cannot
-  be read.
+  values, and the words are cached and shown. A refused list says its status alone, for the same
+  reason. **Nothing of the list is stored**: the native transport's ETag store, which is on disk,
+  keeps neither its body nor its tag, and the project record, which may hold `runners_token`, is
+  not kept either. A variable whose answer has no `protected` cannot be read.
 - **Row 3**: a project whose namespace is a group (`namespace.kind`) gets its groups' variables,
   which are not read: one gap names the group as unread, never as closed. A user's project has
   none. A namespace kind purlis does not know cannot be read.
@@ -166,7 +179,8 @@ readiness view of its own:
   otherwise (a 5xx) makes the lock cannot read. A refused runners list, a runner type purlis does
   not know, or an access level it does not know cannot be read. Instance runners are not read.
 - **Row 8**: `ci_push_repository_for_job_token_allowed` from the project read. `true` is a gap
-  (a job on a chat's branch pushes as the person); an answer without it cannot be read.
+  (a job on a chat's branch pushes as the person); an answer without it cannot be read, and says
+  that the GitLab may be too old to have the setting.
 - **Row 13, as far as it touches the route**: "protected" closes a variable or a runner only
   while a chat cannot make a protected ref. Each protected branch rule a branch other than the
   ones the lock covers can match (a wildcard, or another branch's name) is a gap while CI/CD is
