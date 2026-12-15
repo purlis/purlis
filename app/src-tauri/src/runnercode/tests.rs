@@ -2473,3 +2473,42 @@ fn a_request_for_the_link_is_answered_while_a_code_send_goes_on() {
         "a request for the link waited for the send to end"
     );
 }
+
+/// **A hold made again while a code send goes on does not mark the new hold's code sent** (#9612):
+/// the relay holds the project on the runner after the one gone, which has none of what the send
+/// carried, so the send that ends after it is made again and the next start skips nothing the new
+/// runner lacks.
+#[test]
+fn a_hold_made_again_during_a_code_send_is_sent_the_code_again() {
+    let world = Arc::new(World::new());
+    world.sessions.hold().expect("held on the runner");
+    world.taken.hold();
+    let sending = {
+        let world = Arc::clone(&world);
+        std::thread::spawn(move || world.sessions.hold_with_the_code())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while world.taken.begun.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the runner never began the take"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    // A runner of the hold goes: the next request holds the project again, on the same link.
+    let config = tempfile::tempdir().unwrap();
+    world
+        .sessions
+        .a_runner_of_the_hold_goes_in_a_test(config.path());
+    world.sessions.link_in_a_test().expect("held again");
+    let asked = world.taken.heads_asked();
+    world.taken.let_go();
+    sending.join().unwrap().expect("the send ended");
+    World::starts_in_app(&world.sessions).expect("the next start");
+
+    assert!(
+        world.taken.heads_asked() > asked,
+        "the code was not sent again to the hold made after the send began"
+    );
+}

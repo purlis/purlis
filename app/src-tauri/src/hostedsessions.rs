@@ -5112,7 +5112,14 @@ struct Held {
     runners: Vec<String>,
     /// Whether the project's own code went on this hold ([`HostedSessions::sends_the_code`]).
     code_sent: bool,
+    /// Which hold this is (#9612): dealt anew at each, so a send that ends after the project was
+    /// held again on the same link, which the runner behind it may not be, marks nothing
+    /// ([`HostedSessions::sends_the_code`]).
+    hold: u64,
 }
+
+/// The next number a [`Held`] is dealt.
+static HOLDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl HostedSessions {
     /// The chats of the project at `root`, run in the host `connection` reaches.
@@ -5339,15 +5346,37 @@ impl HostedSessions {
         if sent_on_it() {
             return Ok(());
         }
-        // **Nor ever to a chat's fresh runner that holds it already** (#4569): what it holds may be
-        // the only copy of its task's work, which this machine's branches would move.
-        if !(self.connection.names_a_fresh_runner() && holds_its_own_code(link, project)?) {
-            crate::runnercode::send(link, project, &self.root, "", &self.sent)?;
+        // The hold the send is for. A hold made again on this link while it goes on
+        // ([`held_on`]: a runner gone, or a start with the link down) forgets what was sent, and
+        // the relay may hold the project on a runner that has none of it.
+        let hold_of = || {
+            lock(&self.held)
+                .as_ref()
+                .filter(|on| on.on == link.id)
+                .map(|on| on.hold)
+        };
+        // Once more at most: a hold made again during the second send too is the runner not
+        // settling, and the start is refused as one is while a runner comes back.
+        for _ in 0..2 {
+            let began_on = hold_of();
+            // **Nor ever to a chat's fresh runner that holds it already** (#4569): what it holds
+            // may be the only copy of its task's work, which this machine's branches would move.
+            if !(self.connection.names_a_fresh_runner() && holds_its_own_code(link, project)?) {
+                crate::runnercode::send(link, project, &self.root, "", &self.sent)?;
+            }
+            match lock(&self.held).as_mut().filter(|on| on.on == link.id) {
+                Some(on) if Some(on.hold) == began_on => {
+                    on.code_sent = true;
+                    return Ok(());
+                }
+                // Held again meanwhile: what the send recorded is of the runner before. Forgotten,
+                // so the next send asks the runner it is on what it holds.
+                Some(_) => crate::runnercode::forget(&self.sent),
+                // Held on no link, or another: what this send was for is gone.
+                None => return Ok(()),
+            }
         }
-        if let Some(on) = lock(&self.held).as_mut().filter(|on| on.on == link.id) {
-            on.code_sent = true;
-        }
-        Ok(())
+        Err(THE_RUNNER_COMES_BACK.to_owned())
     }
 
     /// [`Self::link`], with the project's code sent, for what puts a chat there.
@@ -5355,6 +5384,16 @@ impl HostedSessions {
         let (link, project) = self.link()?;
         self.sends_the_code(&link, &project)?;
         Ok((link, project))
+    }
+
+    /// **A runner this hold names is gone from where this machine keeps its runners**, so the
+    /// next request for the link holds the project again on the same link ([`held_on`], #9612).
+    #[cfg(test)]
+    pub(crate) fn a_runner_of_the_hold_goes_in_a_test(&self, config: &Path) {
+        self.connection.runners_in(config.to_path_buf());
+        if let Some(on) = lock(&self.held).as_mut() {
+            on.runners.push("gone".to_owned());
+        }
     }
 
     /// [`Self::link`], for the tests that ask the runner over it (#9344).
@@ -5974,6 +6013,7 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         on: link.id,
         runners,
         code_sent: false,
+        hold: HOLDS.fetch_add(1, Ordering::SeqCst),
     });
     // Held: a mark that a runner would not hold it goes (#2846).
     crate::notheld::held(root);
