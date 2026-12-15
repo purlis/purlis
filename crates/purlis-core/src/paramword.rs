@@ -1017,30 +1017,26 @@ fn is_the_cli(base: &[u8]) -> bool {
 }
 
 /// Whether the word whose zsh modifiers begin at `k` ([`zsh_modifier_at`]) may give nothing
-/// where its variable is unset and have another word after it in its command, which would then
-/// stand in its place. zsh gives `.` for `:h` and the folder for `:a` and `:A` of nothing, and a
-/// word with plain text after its modifiers is that text at least; a substitution modifier, or
-/// an expansion or a quote after them, is not read, and may.
+/// and have another word after it in its command, which would then stand in its place. Every
+/// modifier may give nothing: zsh 5.9 gives no word for `:a` and `:A` of an unset or empty
+/// variable, nor for any modifier of an empty array, so no letter is trusted to fill the word.
+/// A word with plain text after its modifiers is that text at least, and a word that ends its
+/// command has nothing after it to stand in its place; a substitution modifier, or an expansion
+/// or a quote after them, is not read, and may.
 fn modified_word_may_vanish_before_another(src: &[char], mut k: usize) -> bool {
-    let mut may_give_nothing = false;
     while zsh_modifier_at(src, k) {
-        match src[k + 1] {
-            's' | 'g' | '&' => return true,
-            'h' | 'a' | 'A' => {}
-            _ => may_give_nothing = true,
+        if matches!(src[k + 1], 's' | 'g' | '&') {
+            return true;
         }
         k += 2;
     }
     match src.get(k) {
         None => false,
         Some(c) if c.is_alphanumeric() || "/.-_:@,+=%~".contains(*c) => false,
-        Some(' ' | '\t' | ';' | '&' | '|' | '\n' | ')') => {
-            may_give_nothing
-                && !matches!(
-                    src[k..].iter().find(|c| !matches!(c, ' ' | '\t')),
-                    None | Some(';' | '&' | '|' | '\n' | ')')
-                )
-        }
+        Some(' ' | '\t' | ';' | '&' | '|' | '\n' | ')') => !matches!(
+            src[k..].iter().find(|c| !matches!(c, ' ' | '\t')),
+            None | Some(';' | '&' | '|' | '\n' | ')')
+        ),
         Some(_) => true,
     }
 }
@@ -1553,14 +1549,19 @@ mod tests {
         }
     }
 
-    /// The CLI's own words are read where a zsh modifier stands after a `$name` that zsh never
-    /// takes away, or that no word follows (#9636 round 2), and one that zsh may take away
-    /// before another word, which the CLI may then run, is still not read.
+    /// The CLI's own words are read where a zsh modifier stands in a word with plain text after
+    /// it, or that no word follows (#9636 round 2). A bare modified word before another word is
+    /// still not read, whatever its letters: zsh 5.9 gives no word for `:a` or `:A` of an unset
+    /// or empty variable, nor for `:h` of an empty array (#9636 round 3), and the CLI may then
+    /// run the word after it.
     #[test]
     fn a_modified_word_of_the_clis_own_is_read_where_it_cannot_make_another_the_command() {
         for cmd in [
-            "purlis dispatch note $id:h x",
             "purlis secret exec v -- rsync x $HOST:a/",
+            "purlis secret exec v -- rsync x $HOST:A/ dest",
+            "purlis secret exec v -- scp f $H:h/x y",
+            "purlis secret exec v -- scp f $H:a",
+            "purlis secret exec v -- scp f $H:A; ls",
             "purlis secret exec v -- scp f $H:t",
             "purlis secret exec v -- scp f $H:t; ls",
             "purlis secret exec v -- rsync -a $SRC:t/ dest",
@@ -1569,6 +1570,13 @@ mod tests {
         }
         for cmd in [
             "purlis secret exec v $E:t git add -A",
+            "purlis secret exec v -- $E:a git add -A",
+            "purlis secret exec v -- $E:A git add -A",
+            "purlis secret exec v -- $E:h git add -A",
+            "purlis secret exec v -- $E:h:h git add -A",
+            "purlis secret exec v -- $E:a:A git add -A",
+            "purlis secret $E:h exec v -- git add -A",
+            "purlis dispatch note $id:h x",
             "purlis secret exec v $E:s/x/y/ git add -A",
             "purlis secret exec v $E:t\"\" git add -A",
             "nice purlis secret exec v $E:h git add -A",

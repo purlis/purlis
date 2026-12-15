@@ -4030,36 +4030,66 @@ const MOST_FILLED_SEPARATORS: usize = 16;
 /// of them than [`MOST_FILLED_SEPARATORS`], or one whose words were not measured, is
 /// [`BuiltAs::unread`].
 pub fn secret_exec_separators_filled(text: &str) -> BuiltAs {
+    let by_level = secret_exec_separators_filled_by_level(text);
+    BuiltAs {
+        texts: by_level.own.into_iter().chain(by_level.nested).collect(),
+        unread: by_level.unread,
+    }
+}
+
+/// [`secret_exec_separators_filled`], with the texts written from the line's own words kept
+/// apart from those written from a text it nests: a substitution in double quotes, or a text
+/// it hands a shell to run. A merge hold answers a merge in a nested text as it answers that
+/// merge written plainly there, which names no request it can ask about (#9636 round 3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilledByLevel {
+    /// The line written again for each word of its own that may be the `--`.
+    pub own: Vec<String>,
+    /// Each nested text written again for each word of its own that may be the `--`.
+    pub nested: Vec<String>,
+    /// As [`BuiltAs::unread`].
+    pub unread: bool,
+}
+
+/// [`secret_exec_separators_filled`], by level ([`FilledByLevel`]).
+pub fn secret_exec_separators_filled_by_level(text: &str) -> FilledByLevel {
     if !may_fill_a_separator(text) {
-        return BuiltAs::default();
+        return FilledByLevel::default();
     }
     let read = Heredocs::of(text);
-    let found = std::cell::RefCell::new(BuiltAs::default());
-    let in_level = |level: &str| {
-        let mut found = found.borrow_mut();
-        if found.unread || !may_fill_a_separator(level) {
+    let own = std::cell::RefCell::new(BuiltAs::default());
+    let nested = std::cell::RefCell::new(BuiltAs::default());
+    let in_level = |level: &str, its_own: bool| {
+        let (mut own, mut nested) = (own.borrow_mut(), nested.borrow_mut());
+        if own.unread || nested.unread || !may_fill_a_separator(level) {
             return;
         }
-        filled_where_its_words_stand(level, &mut found);
+        filled_where_its_words_stand(level, if its_own { &mut own } else { &mut nested });
         let quoted = crate::shellsubst::in_double_quotes(level);
         // A scan that cannot read the text to its end gives the bodies it read: the line is
         // read whole by every arm as well, which refuses it unread where it may name git.
         for body in &quoted.bodies {
             if may_fill_a_separator(body) {
-                filled_where_its_words_stand(body, &mut found);
+                filled_where_its_words_stand(body, &mut nested);
             }
         }
     };
-    in_level(text);
+    in_level(text, true);
     let too_deep = crate::consentspelling::in_shell_strings_at_every_level_by(&read, &|inner| {
-        in_level(&inner.text);
+        in_level(&inner.text, false);
         None::<()>
     });
-    let mut out = found.into_inner();
-    out.unread |= too_deep.is_some();
-    if out.texts.len() > MOST_FILLED_SEPARATORS {
+    let (own, nested) = (own.into_inner(), nested.into_inner());
+    let mut out = FilledByLevel {
+        own: own.texts,
+        nested: nested.texts,
+        unread: own.unread || nested.unread || too_deep.is_some(),
+    };
+    if out.own.len() + out.nested.len() > MOST_FILLED_SEPARATORS {
         out.unread = true;
-        out.texts.truncate(MOST_FILLED_SEPARATORS);
+        out.own.truncate(MOST_FILLED_SEPARATORS);
+        out.nested
+            .truncate(MOST_FILLED_SEPARATORS.saturating_sub(out.own.len()));
     }
     out
 }

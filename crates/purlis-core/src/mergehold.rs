@@ -283,7 +283,9 @@ pub enum Held {
 /// The line is read as written and on each line with its `${…}` words taken
 /// ([`crate::paramword::with_defaults_taken`]), and on each line with a word the shell may fill
 /// in as a `secret exec`'s `--` written as one ([`crate::heredoc::secret_exec_separators_filled`],
-/// #9636 round 2), and what they hold put together as two readings' are ([`held_on_both`]).
+/// #9636 round 2), and what they hold put together as two readings' are ([`held_on_both`]). A
+/// merge so written in a text the line nests is [`Held::Unreadable`], as that merge written
+/// plainly there is (#9636 round 3).
 ///
 /// **A line no reading can read whole is held as [`Held::Unreadable`]** (#8657 round 3), on
 /// its own and not only behind the gate: a part whose end cannot be found may hide a merge
@@ -307,16 +309,22 @@ pub fn held(cmd: &str) -> Option<Held> {
         });
         // And with each word the shell may fill in as a `secret exec`'s `--` written as one, as
         // the gate reads it (#9636 round 2): the CLI runs what follows it, and the gate leaves
-        // a merge there to the hold.
-        let filled = crate::heredoc::secret_exec_separators_filled(cmd);
+        // a merge there to the hold. A merge in a text the line nests (a substitution in double
+        // quotes, a text handed to a shell) is held as that merge written plainly there is: as
+        // one it cannot name the request of (#9636 round 3).
+        let filled = crate::heredoc::secret_exec_separators_filled_by_level(cmd);
         if filled.unread {
             crate::shellseg::met_an_unreadable_line();
         }
-        filled.texts.iter().fold(held, |held, line| {
+        let held = filled.own.iter().fold(held, |held, line| {
             held_on_both(
                 held,
                 crate::shellseg::on_both_readings(|| held_once(line), held_on_both),
             )
+        });
+        filled.nested.iter().fold(held, |held, text| {
+            let nested = crate::shellseg::on_both_readings(|| held_once(text), held_on_both);
+            held_on_both(held, nested.map(|_| Held::Unreadable))
         })
     });
     if unread == Some(crate::shellseg::Unread::NoEnd) {

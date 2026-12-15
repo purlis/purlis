@@ -529,12 +529,67 @@ fn in_an_app_started_chat(p: &Project, cmd: &str) -> Vec<bool> {
     refused_or_held
 }
 
+/// Set on the child [`the_merge_tests_run_with_a_stand_in_cli_on_path`] starts.
+const STAND_IN_CLI: &str = "SECRET_EXEC_MERGE_TESTS_STAND_IN_CLI";
+
+/// The floor reads the CLI's words only where `PATH` finds the CLI, and a CI runner has none,
+/// where every merge below is unread whether the merge hold reads the filled `--` or not
+/// (#9636 round 3). So the merge tests run in a child with a stand-in named like the CLI first
+/// on a `PATH` that holds nothing else of this machine's.
+#[cfg(unix)]
+#[test]
+fn the_merge_tests_run_with_a_stand_in_cli_on_path() {
+    purlis_core::unsteered!();
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let bin = std::fs::canonicalize(dir.path()).expect("the folder resolves");
+    for name in ["purlis", "charter"] {
+        let stand_in = bin.join(name);
+        std::fs::write(&stand_in, "#!/bin/sh\nexit 0\n").expect("write the stand-in");
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755))
+            .expect("make the stand-in runnable");
+    }
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let here = "a_command_secret_exec_runs_without_dashes_is_read_as_its_program";
+    purlis_core::testrun::rerun(
+        &[
+            &format!("{here}::a_merge_behind_a_shell_filled_separator_is_held_as_written_plainly"),
+            &format!(
+                "{here}::a_merge_behind_a_shell_filled_separator_in_a_shell_string_is_held_as_written_plainly"
+            ),
+        ],
+        &[
+            ("PATH", std::ffi::OsStr::new(&path)),
+            (STAND_IN_CLI, bin.as_os_str()),
+        ],
+    );
+}
+
+/// Whether this is the child [`the_merge_tests_run_with_a_stand_in_cli_on_path`] started, with
+/// its stand-in the CLI `PATH` finds.
+fn with_the_stand_in_on_path() -> bool {
+    let Some(bin) = std::env::var_os(STAND_IN_CLI) else {
+        return false;
+    };
+    let found = std::env::split_paths(&std::env::var_os("PATH").expect("PATH is set"))
+        .find(|dir| dir.join("purlis").is_file());
+    assert_eq!(
+        found.as_deref(),
+        Some(Path::new(&bin)),
+        "the stand-in is first"
+    );
+    true
+}
+
 /// A merge behind a word the shell may fill in as a `secret exec`'s `--` is held as the merge
 /// written plainly is, so a chat the app started is refused it, or asks for it, as it is the
-/// merge itself (#9636, round 2).
+/// merge itself (#9636, round 2). Run by [`the_merge_tests_run_with_a_stand_in_cli_on_path`].
 #[test]
 fn a_merge_behind_a_shell_filled_separator_is_held_as_written_plainly() {
     purlis_core::unsteered!();
+    if !with_the_stand_in_on_path() {
+        return;
+    }
     let p = Project::new();
     let mut missed = Vec::new();
     for word in ["$D", "\"$D\"", "{x,--}", "\"$(echo --)\""] {
@@ -549,10 +604,7 @@ fn a_merge_behind_a_shell_filled_separator_is_held_as_written_plainly() {
             let plain = purlis_core::mergehold::held(merge);
             assert!(plain.is_some(), "{merge:?} is held");
             let held = purlis_core::mergehold::held(&line);
-            // As the merge itself is, or refused unread with nobody asked: where the floor
-            // cannot find the command word on `PATH`, the line as written is read as a merge
-            // it cannot name.
-            if held != plain && held != Some(purlis_core::mergehold::Held::Unreadable) {
+            if held != plain {
                 missed.push(format!(
                     "{line:?} is held as {held:?}, where {merge:?} is held as {plain:?}"
                 ));
@@ -639,17 +691,50 @@ fn a_shell_filled_separator_in_a_text_handed_to_a_shell_is_read_as_one() {
     p.refused_where(&pairs);
 }
 
-/// A merge in such a text is held as the merge itself (#9636, round 2).
+/// A merge in such a text is held as the merge written plainly in the same text is: as one
+/// that names no request purlis can ask about (#9636, rounds 2 and 3). Run by
+/// [`the_merge_tests_run_with_a_stand_in_cli_on_path`].
 #[test]
 fn a_merge_behind_a_shell_filled_separator_in_a_shell_string_is_held_as_written_plainly() {
     purlis_core::unsteered!();
-    for line in [
-        "bash -c 'purlis secret exec devops ls $D gh pr merge 5'",
-        "echo \"$(purlis secret exec devops ls {x,--} gh pr merge 5)\"",
-    ] {
-        assert!(
-            purlis_core::mergehold::held(line).is_some(),
-            "{line:?} is held"
-        );
+    if !with_the_stand_in_on_path() {
+        return;
     }
+    let mut missed = Vec::new();
+    for (line, plain) in [
+        (
+            "bash -c 'purlis secret exec devops ls $D gh pr merge 5'",
+            "bash -c 'gh pr merge 5'",
+        ),
+        (
+            "sh -c \"purlis secret exec devops ls {x,--} gh pr merge 5\"",
+            "sh -c \"gh pr merge 5\"",
+        ),
+        (
+            "watch 'purlis secret exec devops ls $D gh pr merge 5'",
+            "watch 'gh pr merge 5'",
+        ),
+        (
+            "bash <<< 'purlis secret exec devops ls $D gh pr merge 5'",
+            "bash <<< 'gh pr merge 5'",
+        ),
+        (
+            "echo \"$(purlis secret exec devops ls {x,--} gh pr merge 5)\"",
+            "echo \"$(gh pr merge 5)\"",
+        ),
+        (
+            "x=\"$(purlis secret exec devops ls $D gh pr merge 5)\"",
+            "x=\"$(gh pr merge 5)\"",
+        ),
+    ] {
+        let plain_held = purlis_core::mergehold::held(plain);
+        assert!(plain_held.is_some(), "{plain:?} is held");
+        let held = purlis_core::mergehold::held(line);
+        if held != plain_held {
+            missed.push(format!(
+                "{line:?} is held as {held:?}, where {plain:?} is held as {plain_held:?}"
+            ));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
