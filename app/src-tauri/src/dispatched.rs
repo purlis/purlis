@@ -2791,7 +2791,13 @@ fn report_on_disk(
         .and_then(|chat| chat.identity.resumed_from);
     let asker = crate::dispatches::chat_ref(held, asker)?;
     let records = purlis_core::dispatchrecord::list(held.root());
-    purlis_core::dispatchrestart::report_on_disk(&records, &asker, resumed_from.as_deref(), of)
+    purlis_core::dispatchrestart::report_on_disk(
+        held.root(),
+        &records,
+        &asker,
+        resumed_from.as_deref(),
+        of,
+    )
 }
 
 /// The tasks under chat `asker`: the ones still open, in the order they were started, then

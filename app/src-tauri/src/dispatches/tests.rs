@@ -5,6 +5,13 @@ use purlis_core::dispatchrecord::{Asker, Changed, Mode, Place, Report, Usage, Wo
 
 use super::*;
 
+/// [`super::row`] for a record with no project behind it: its session record is the one the
+/// record names.
+fn row(record: &Record, open: &[OpenChat], now: jiff::Timestamp) -> DispatchRow {
+    let mut last = dispatchrecord::LastRecords::new(Path::new("/nonexistent-plane"));
+    super::row(record, open, now, &mut last)
+}
+
 fn at(time: &str) -> jiff::Timestamp {
     str::parse::<jiff::Timestamp>(time).unwrap()
 }
@@ -183,7 +190,7 @@ fn a_row_never_opens_another_chat_that_was_dealt_its_chat_s_number() {
         },
         ..a_record()
     };
-    let row = super::row(&numbered, &namesakes, at("2026-10-07T12:04:30Z"));
+    let row = self::row(&numbered, &namesakes, at("2026-10-07T12:04:30Z"));
     assert_eq!(row.open_session, Some(7));
     assert_eq!(row.asker_key, "#3");
 }
@@ -212,7 +219,7 @@ fn a_dispatch_that_has_not_ended_and_whose_chat_is_not_open_is_not_said_to_be_ru
         }),
         ..a_record()
     };
-    let row = super::row(&ended, &[], at("2026-10-09T00:00:00Z"));
+    let row = self::row(&ended, &[], at("2026-10-09T00:00:00Z"));
     assert_eq!(
         (row.outcome.as_str(), row.duration.as_str()),
         ("stopped", "1m 0s")

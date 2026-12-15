@@ -12576,28 +12576,20 @@ fn a_close_lets_go_of_the_deciding_lock_before_it_sees_to_its_files_8558() {
         .chats()
         .start(&record, STARTING)
         .expect("the chat starts");
-    let pause = std::time::Duration::from_secs(3);
-    crate::planes::tests_pause::pause_the_files_of_a_close(held.root(), pause);
+    let gate = crate::planes::tests_pause::hold_the_files_of_a_close(held.root());
 
     let closing = {
         let held = Arc::clone(&held);
         std::thread::spawn(move || held.close_chat(session))
     };
-    // Until the chat is off the board: the decision is made.
-    assert!(
-        becomes(|| !held
-            .chats()
-            .open_now()
-            .iter()
-            .any(|one| one.session == session)),
-        "the chat never closed"
-    );
-    let asked = std::time::Instant::now();
-    drop(held.chats().deciding());
-    let waited = asked.elapsed();
+    // Ordered by the close's own steps, not by a time it takes (#9641): the close is held at
+    // its files until the lock has been taken.
+    gate.reached();
+    let taken = becomes(|| held.chats().try_deciding().is_some());
+    gate.open();
     closing.join().expect("the close ends").expect("it closes");
     assert!(
-        waited < pause / 3,
-        "an ask waited {waited:?} for the lock while the close saw to its files"
+        taken,
+        "an ask could not take the lock while the close saw to its files"
     );
 }

@@ -338,33 +338,75 @@ pub(crate) struct AfterClose {
     screen: Option<String>,
 }
 
-/// A pause a test puts in a close's files ([`Held::closed_after`]), for one project by its
+/// A gate a test puts before a close's files ([`Held::closed_after`]), for one project by its
 /// root: what shows whether the close's lock is held over them (#8558).
 #[cfg(test)]
 pub(crate) mod tests_pause {
     use std::path::{Path, PathBuf};
-    use std::sync::Mutex;
-    use std::time::Duration;
+    use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-    static PAUSES: Mutex<Vec<(PathBuf, Duration)>> = Mutex::new(Vec::new());
+    /// **A close held at its files until its test lets it on** (#9641): what the test does
+    /// while the close is there is ordered by the close's own step, not by a time it takes.
+    #[derive(Default)]
+    pub(crate) struct Gate {
+        /// Whether a close has reached its files, and whether it may go on.
+        state: Mutex<(bool, bool)>,
+        moved: Condvar,
+    }
 
-    /// Each close in the project at `root` pauses `pause` before it sees to its files.
-    pub(crate) fn pause_the_files_of_a_close(root: &Path, pause: Duration) {
-        PAUSES
+    impl Gate {
+        /// Waits until a close has reached its files. A minute is only how long a close that
+        /// never gets there is waited for before its test fails.
+        pub(crate) fn reached(&self) {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let (state, _) = self
+                .moved
+                .wait_timeout_while(state, std::time::Duration::from_secs(60), |(reached, _)| {
+                    !*reached
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            assert!(state.0, "no close reached its files");
+        }
+
+        /// Lets the close on.
+        pub(crate) fn open(&self) {
+            self.state.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
+            self.moved.notify_all();
+        }
+
+        fn wait_at(&self) {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.0 = true;
+            self.moved.notify_all();
+            drop(
+                self.moved
+                    .wait_while(state, |(_, open)| !*open)
+                    .unwrap_or_else(PoisonError::into_inner),
+            );
+        }
+    }
+
+    static GATES: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+
+    /// Each close in the project at `root` waits at its files until the answer is opened.
+    pub(crate) fn hold_the_files_of_a_close(root: &Path) -> Arc<Gate> {
+        let gate = Arc::new(Gate::default());
+        GATES
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((root.to_path_buf(), pause));
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((root.to_path_buf(), Arc::clone(&gate)));
+        gate
     }
 
     pub(crate) fn at_the_files_of_a_close(root: &Path) {
-        let pause = PAUSES
+        let gate = GATES
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .find(|(at, _)| at == root)
-            .map(|(_, pause)| *pause);
-        if let Some(pause) = pause {
-            std::thread::sleep(pause);
+            .map(|(_, gate)| Arc::clone(gate));
+        if let Some(gate) = gate {
+            gate.wait_at();
         }
     }
 }

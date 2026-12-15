@@ -88,6 +88,10 @@ impl Platform {
 /// process that has just started competes at the window's own priority until it has used up
 /// some CPU. Under a load of fresh 0.4 s processes on 12 cores, a 27 ms piece of the app's work
 /// took 190 ms at the median, and 24 ms with the load clamped to utility (#8558).
+///
+/// **Never a chat's whole harness** (#9639): its hook clients would inherit the clamp, which no
+/// descendant can lift, and a hook's round trip took two to eight times as long at p95 under
+/// load (`docs/design/build-slots.md`, "Not the whole harness").
 pub fn below_the_window(platform: Platform, program: &OsStr, args: &[OsString]) -> Option<Command> {
     match platform {
         Platform::MacOs => {

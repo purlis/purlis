@@ -199,15 +199,15 @@ pub fn answer(held: &Held, plane: &PlaneId, workspace: &str, asked: Asked) -> Va
         let record = crate::dispatches::chat_ref(held, *session)
             .and_then(|me| ledger.latest_for(held.root(), &me));
         chat.session_record = record
-            .and_then(|r| r.worker.session_record)
+            .and_then(|r| purlis_core::dispatchrecord::worker_last_record(held.root(), &r))
             .and_then(|path| chats::record_file(&path, workspace));
     }
     let open: Vec<Chat> = open.into_iter().map(|(_, chat)| chat).collect();
     if !asked.history {
-        return chats::answer(&open, &[], workspace, asked);
+        return chats::answer(held.root(), &open, &[], workspace, asked);
     }
     with_records(plane, held.root(), begun, |records| {
-        chats::answer(&open, records, workspace, asked)
+        chats::answer(held.root(), &open, records, workspace, asked)
     })
 }
 

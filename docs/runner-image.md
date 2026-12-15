@@ -155,6 +155,55 @@ the chat's persona, `gh` on a runner is simply not signed in. A persona's tool n
 the program and the pool's image, which a pool gives its runner as `PURLIS_POOL_IMAGE`. Only the
 runner's host reads that variable.
 
+## The dev-lane image
+
+A **dev-lane image** is purlis's runner image with a build toolchain added, for a pool whose
+chats build and test a repository, purlis's own first among them (#9610). It is a layer on the
+runner image, which a pool opts into. The runner image itself carries no compiler, so a pool
+that only runs chats does not carry one either. Its source is
+[`runner-image/dev.Dockerfile`](../runner-image/dev.Dockerfile), built on a runner image named
+by digest, from a build context that holds only the repository's `rust-toolchain.toml`:
+
+```bash
+mkdir dev-context && cp rust-toolchain.toml dev-context/
+docker build --file runner-image/dev.Dockerfile \
+  --build-arg RUNNER=ghcr.io/purlis/purlis-runner@sha256:<digest> dev-context
+```
+
+It adds:
+
+- **Rust at the toolchain `rust-toolchain.toml` names**, with its components (rustfmt and
+  clippy). rustup reads the file while the image is built, so a bump of the file is a bump of
+  the image, and is then removed. The toolchain's own `bin` is on `PATH`, through
+  `/usr/local/rust`, because a chat keeps `PATH` and not `RUSTUP_HOME`. The root is read-only
+  on a pool and the image has no rustup, so a project that names another toolchain builds with
+  this one.
+- **`build-essential` and `pkg-config`**, which purlis's crates' build scripts call, and
+  **`curl`**.
+- **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
+  version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
+  its `package-lock.json`. Corepack comes with Node.
+
+**Caches stay on the pool's volume.** `CARGO_HOME` is not set, so cargo keeps its registry in
+the runner's home, which is the runner's own volume. A sandboxed chat's caches are in its
+project's cache home, under purlis's data home on the same volume. A build's `target/` is in the
+project's clone, on that volume too. Each of these outlives the chat, so the second build of a
+project downloads and compiles only what changed. A chat reaches crates.io and the npm registry
+through its sandbox's *Toolchains* preset. The image needs nothing from `static.rust-lang.org`
+at run time.
+
+**It is still a runner image.** It keeps the contract, runs as the same user (10001), and has no
+credential built in. `runner-image.yml` builds it on each architecture's candidate on a pull
+request and checks it with the contract and with
+[`tools/runner-image-dev-check.sh`](../tools/runner-image-dev-check.sh). That script runs the
+image as a Docker pool runs a runner, with no network and with only `PATH` and `HOME` in its
+environment. It asks for each program at the repository's versions and compiles a C program and
+a crate. Then a second runner on the same home volume has to find that build fresh.
+
+**Not yet:** nothing publishes the dev-lane image, so a pool cannot follow it to the desktop's
+version, and Pool setup does not offer it. Until then, a team builds it as above, pushes it, and
+names it by digest, as a team's own image.
+
 ## The contract
 
 Any runner image, purlis's own or a team's, holds all of this.

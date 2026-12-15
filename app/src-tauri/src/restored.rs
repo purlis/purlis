@@ -552,14 +552,14 @@ pub(crate) fn refuse_twice(
 }
 
 /// **The session record chat `chat` wrote**, by its project-relative path: the one the app noted
-/// in this launch, else the newest its dispatch record names (#1456, #1513). The app's note is
-/// kept in memory and is gone after a relaunch; the record is not.
+/// in this launch, else the newest its dispatch record's chat wrote (#1456, #1513,
+/// [`dispatchrecord::worker_last_record`]: the record's own key names its first, #9641). The
+/// app's note is kept in memory and is gone after a relaunch; the record is not.
 pub(crate) fn its_session_record(held: &Held, chat: u32) -> Option<String> {
     held.chats().last_record(chat).or_else(|| {
         let me = crate::dispatches::chat_ref(held, chat)?;
-        dispatchrecord::latest_for(held.root(), &me)?
-            .worker
-            .session_record
+        let record = dispatchrecord::latest_for(held.root(), &me)?;
+        dispatchrecord::worker_last_record(held.root(), &record)
     })
 }
 
