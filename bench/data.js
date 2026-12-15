@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797373296562,
+  "lastUpdate": 1797376802904,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78540,6 +78540,48 @@ window.BENCHMARK_DATA = {
             "value": 102.9321305,
             "unit": "ms",
             "extra": "median of 5 runs: 100.654, 102.457, 102.932, 103.139, 103.543 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fd9770e34ab530d555e48ba049af640cc6e4ec75",
+          "message": "GitLab's ETag store keeps only reads marked keepable; a group's record is never kept (#9685) (#9691)\n\n* GitLab ETag store: tests that only reads marked keepable are kept, and a group's record never (#9685), red\n\nThe tests, the Call::keepable mark on GitLab's reads and the v3 store\nlayout, with Asker::send still on the old never-keep list, so the new\ntests are seen to fail: an unmarked GitLab GET and groups/<g> are still\nsent keepable. The next commit inverts the rule.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9XKDWMGV1TDSHJCW6PC34W4\nPurlis-Persona: steward\n\n* GitLab ETag store keeps only reads marked keepable; a group's record and raw-slash project paths are never kept (#9685)\n\nAsker::send now sends every GitLab GET its caller did not build\nCall::keepable as never kept, so a new endpoint is never stored by\ndefault; the reads that gain from ETags (merge requests, issues,\npipelines, jobs, milestones, user, protected rules, runner lists, the\ntree and the closed list) are marked where each is built. A marked read\nof project records is still never kept, and that set now holds a\ngroup's own record (groups/<g>, which may hold its runners registration\ntoken) and project or group paths spelt with raw slashes. The store's\nlayout moves to v3, so a v2 store that kept a group record is swept.\nThe transport's docs note that the held-act and trust reads bypass\nAsker::send on storeless transports, and must be never kept if moved.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9XKDWMGV1TDSHJCW6PC34W4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T22:23:59Z",
+          "tree_id": "e709e47fee72e1ab3fd67a3559ed6b8b4d12d720",
+          "url": "https://github.com/purlis/purlis/commit/fd9770e34ab530d555e48ba049af640cc6e4ec75"
+        },
+        "date": 1797376786675,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3412045,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.334, 0.341, 0.341, 0.342, 0.355 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2760035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.052, 16.270, 16.276, 16.440, 16.507 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.271759,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.257, 100.855, 101.272, 101.314, 101.366 ms"
           }
         ]
       }
