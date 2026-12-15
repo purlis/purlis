@@ -682,6 +682,8 @@ struct Inner {
     code: OnceLock<Arc<dyn crate::code::Code>>,
     /// The order of each repository a send holds now (#9352).
     orders: crate::code::Orders,
+    /// The forge fetches running now, by their send (#9362): what a `code_drop` ends.
+    fetches: crate::code::Fetches,
     /// Where this host keeps its own projects (#2046): a runner's `<data>/projects`, each in a
     /// folder named by its id. None, and a hold that names no place is refused.
     projects: OnceLock<PathBuf>,
@@ -1336,6 +1338,7 @@ impl Hosting {
                 relayed_notes: Arc::default(),
                 code: OnceLock::new(),
                 orders: crate::code::Orders::default(),
+                fetches: crate::code::Fetches::default(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
@@ -1704,6 +1707,16 @@ impl Hosting {
     /// The order of the repository at `repo` among its sends (#9352).
     pub(crate) fn order_of(&self, repo: PathBuf) -> Arc<crate::code::Order> {
         self.inner.orders.of(repo)
+    }
+
+    /// The forge fetches running on this host (#9362).
+    pub(crate) fn fetches(&self) -> &crate::code::Fetches {
+        &self.inner.fetches
+    }
+
+    /// Tells `pushed` to the link `link` alone, where it subscribed: whether it had room.
+    pub(crate) fn tell_one_link(&self, link: u64, pushed: Pushed) -> bool {
+        tell_link(&mut self.state(), link, pushed)
     }
 
     /// The most bytes one bundle may be on this host.
@@ -4642,6 +4655,29 @@ impl session::Host for Hosting {
                 repo,
                 waits,
             } => self.heads_held(&project, repo, waits, peer).await,
+            Command::FetchForge {
+                project,
+                repo,
+                address,
+                wants,
+                bases,
+                most_bytes,
+                within_secs,
+                send_id,
+                waits,
+            } => {
+                let asked = crate::code::FetchAsked {
+                    address,
+                    wants,
+                    bases,
+                    most_bytes,
+                    within_secs,
+                    send_id,
+                    waits,
+                };
+                self.fetch_forge(&project, repo, asked, peer).await
+            }
+            Command::CodeDrop { send_id } => Ok(self.code_drop(send_id)),
             Command::ReadFile {
                 program,
                 path,

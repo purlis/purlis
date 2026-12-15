@@ -201,6 +201,30 @@ pub trait Code: Send + Sync + 'static {
         Err(moves_none())
     }
 
+    /// **Where the quarantine keeps the forge repository at `address`** (1.112, #9362): what a
+    /// host orders fetches of it by, made of the address's parsed parts. Refused for an
+    /// address no fetch is made from. A binary that fetches nothing refuses it.
+    fn forge_repository(&self, address: &str) -> Result<PathBuf, Refusal> {
+        let _ = address;
+        Err(moves_none())
+    }
+
+    /// **Fetch `fetch`'s wants from a forge into the quarantine, then into the repository at
+    /// `repo` in the project at `project`** (1.112, #9362, D6 of #9337): answers the wants the
+    /// repository holds after it, each as `refs/purlis/forge/<role>`; one the forge does not
+    /// serve costs only itself. Ends as soon as [`ForgeFetch::dropped`] is raised, at
+    /// [`ForgeFetch::until`], and past [`ForgeFetch::most_bytes`] ([`session::OVER_SIZE`]). A
+    /// binary that fetches nothing refuses it.
+    fn fetch_forge(
+        &self,
+        project: &Path,
+        repo: &str,
+        fetch: &ForgeFetch<'_>,
+    ) -> Result<Vec<session::ForgeWant>, Refusal> {
+        let _ = (project, repo, fetch);
+        Err(moves_none())
+    }
+
     /// **A program is about to start on this host, which keeps its projects in `projects`**
     /// (#4781): told before each, so what a task leaves outside its project since the first is
     /// known as its own, after the host starts again too (#4933). Refused, the program does not
@@ -253,6 +277,26 @@ pub trait Code: Send + Sync + 'static {
         let _ = (project, workspace, repos);
         BTreeMap::new()
     }
+}
+
+/// **One forge fetch, as the host hands it to its binary** (1.112, #9362).
+pub struct ForgeFetch<'a> {
+    /// The confirmed forge repository's address, as the window named it.
+    pub address: &'a str,
+    /// The commits wanted, each with its role.
+    pub wants: &'a [session::ForgeWant],
+    /// The commits the clone holds that the wants stand on, as the window named them.
+    pub bases: &'a [String],
+    /// The most bytes the forge may send.
+    pub most_bytes: u64,
+    /// When it is out of time.
+    pub until: std::time::Instant,
+    /// Raised by a `code_drop` naming its send, or as its time runs out.
+    pub dropped: &'a AtomicBool,
+    /// Told how far it has come, numbers and a phase alone.
+    pub told: &'a (dyn Fn(u64, session::FetchPhase) + Sync),
+    /// The id of the project it is for.
+    pub project: &'a str,
 }
 
 /// **A conversation a moving chat carries** (1.44, #2048): what `take_conversation` and
@@ -478,6 +522,74 @@ impl Drop for Claim {
         self.order.sends().taking.remove(&self.number);
     }
 }
+
+/// **The forge fetches running on a host, by their send** (#9362, D10.7 of #9337): what a
+/// `code_drop` naming a send raises.
+#[derive(Default)]
+pub(crate) struct Fetches(Mutex<HashMap<u64, Vec<Arc<AtomicBool>>>>);
+
+impl Fetches {
+    /// A fetch of `send_id` runs until what this answers is dropped; raised, it ends.
+    fn running(&self, send_id: u64) -> Running<'_> {
+        let dropped = Arc::new(AtomicBool::new(false));
+        self.held()
+            .entry(send_id)
+            .or_default()
+            .push(Arc::clone(&dropped));
+        Running {
+            fetches: self,
+            send_id,
+            dropped,
+        }
+    }
+
+    /// Ends every fetch of `send_id` that runs: whether one did.
+    pub(crate) fn end(&self, send_id: u64) -> bool {
+        let held = self.held();
+        let running = held.get(&send_id).map(Vec::as_slice).unwrap_or_default();
+        for one in running {
+            one.store(true, Ordering::SeqCst);
+        }
+        !running.is_empty()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Vec<Arc<AtomicBool>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One forge fetch [`Fetches`] holds, let go of as it is dropped.
+struct Running<'a> {
+    fetches: &'a Fetches,
+    send_id: u64,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut held = self.fetches.held();
+        if let Some(running) = held.get_mut(&self.send_id) {
+            running.retain(|one| !Arc::ptr_eq(one, &self.dropped));
+            if running.is_empty() {
+                held.remove(&self.send_id);
+            }
+        }
+    }
+}
+
+/// **What a `fetch_forge` asks** (1.112, #9362), its project and repository apart.
+pub(crate) struct FetchAsked {
+    pub(crate) address: String,
+    pub(crate) wants: Vec<session::ForgeWant>,
+    pub(crate) bases: Vec<String>,
+    pub(crate) most_bytes: u64,
+    pub(crate) within_secs: u64,
+    pub(crate) send_id: u64,
+    pub(crate) waits: bool,
+}
+
+/// **How often a fetch's progress is told** at most: a phase that changes is told at once.
+pub const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
 /// Which way a transfer's bundle goes.
 pub(crate) enum Way {
@@ -754,6 +866,109 @@ impl Hosting {
         Ok(moved)
     }
 
+    /// **Fetch from a forge into the quarantine, then into `repo` of `project`** (1.112, #9362,
+    /// D6 of #9337): held in the repository's order, and in the forge repository's, with every
+    /// take ([`session::BUSY`] at once to a caller that `waits`); ended past its time, its bytes,
+    /// or a `code_drop` of its send; its progress told to the link that asked, numbers and a
+    /// phase alone. Answers the wants the repository holds after it, never one it did not ask.
+    pub(crate) async fn fetch_forge(
+        &self,
+        project: &str,
+        repo: String,
+        asked: FetchAsked,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
+        let at = self.kept_project_held(project, peer)?;
+        let code = self.code();
+        let forge = code.forge_repository(&asked.address)?;
+        let waits = waits_on_busy(asked.waits, peer);
+        let send_id = asked.send_id;
+        // Both held before anything is fetched, so a second sender that waits is told at once.
+        let claim = self
+            .order_of(at.join(&repo))
+            .claim(Some(send_id), waits)?;
+        let quarantined = self.order_of(forge).claim(Some(send_id), waits)?;
+        let running = self.fetches().running(send_id);
+        let within = Duration::from_secs(asked.within_secs.min(code::LONGEST_TRANSFER_SECS));
+        let until = std::time::Instant::now() + within;
+        tracing::info!(
+            target: CODE_TRANSFER_LOG,
+            send = send_id,
+            wants = asked.wants.len(),
+            "purlis: a forge fetch started"
+        );
+        let turns = tokio::time::timeout(within, async {
+            let repo_turn = claim.turn().await;
+            let forge_turn = quarantined.turn().await;
+            (repo_turn, forge_turn)
+        })
+        .await
+        .map_err(|_| Refusal {
+            code: session::OUT_OF_TIME.into(),
+            why: "another send of this code was still running when the fetch's time ran out, so \
+                  nothing was fetched"
+                .into(),
+            data: None,
+        })?;
+        let dropped = Arc::clone(&running.dropped);
+        let told = Told::to(self.clone(), peer.link(), send_id);
+        let wants = asked.wants.clone();
+        let project_id = project.to_owned();
+        let fetched = blocking(move || {
+            // Held by the fetch itself, which runs on where its link ends.
+            let _turns = turns;
+            let tell = |bytes: u64, phase: session::FetchPhase| told.tell(bytes, phase);
+            code.fetch_forge(
+                &at,
+                &repo,
+                &ForgeFetch {
+                    address: &asked.address,
+                    wants: &asked.wants,
+                    bases: &asked.bases,
+                    most_bytes: asked.most_bytes.min(code::HIGHEST_BUNDLE_BYTES),
+                    until,
+                    dropped: &dropped,
+                    told: &tell,
+                    project: &project_id,
+                },
+            )
+        })
+        .await;
+        drop(running);
+        tracing::info!(
+            target: CODE_TRANSFER_LOG,
+            send = send_id,
+            outcome = match &fetched {
+                Ok(_) => "fetched",
+                Err(refusal) => refusal.code.as_str(),
+            },
+            "purlis: a forge fetch ended"
+        );
+        let held = fetched?;
+        // What the binary answers is held to what was asked: a want never asked is no answer.
+        if let Some(stray) = held.iter().find(|one| !wants.contains(one)) {
+            return Err(not_started(format!(
+                "the fetch answered {} as `{}`, which was not asked, so nothing is held from it",
+                stray.oid,
+                stray.role.word()
+            )));
+        }
+        Ok(Answer::ForgeFetched { held })
+    }
+
+    /// **Ends the forge fetch of send `send_id`**, where one runs (1.112, #9362): it ends and is
+    /// refused, what it was bringing removed. Nothing where none runs.
+    pub(crate) fn code_drop(&self, send_id: u64) -> Answer {
+        if self.fetches().end(send_id) {
+            tracing::info!(
+                target: CODE_TRANSFER_LOG,
+                send = send_id,
+                "purlis: a forge fetch was dropped"
+            );
+        }
+        Answer::Done
+    }
+
     /// **The clones a project the host keeps holds in `workspace`** (1.51, #3811): no stream,
     /// only the folder names the binary reads, and where each came from to a link of 1.54 or
     /// later (#3985).
@@ -822,6 +1037,48 @@ impl Hosting {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(std::env::temp_dir)
+    }
+}
+
+/// **How a forge fetch's progress is told** to the link that asked (#9362): at most every
+/// [`PROGRESS_EVERY`], and at once where its phase changes.
+struct Told {
+    hosting: Hosting,
+    link: u64,
+    send_id: u64,
+    last: Mutex<Option<(std::time::Instant, session::FetchPhase, u64)>>,
+}
+
+impl Told {
+    fn to(hosting: Hosting, link: u64, send_id: u64) -> Told {
+        Told {
+            hosting,
+            link,
+            send_id,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn tell(&self, bytes: u64, phase: session::FetchPhase) {
+        let now = std::time::Instant::now();
+        {
+            let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((at, was, told)) = *last
+                && was == phase
+                && (told == bytes || now.duration_since(at) < PROGRESS_EVERY)
+            {
+                return;
+            }
+            *last = Some((now, phase, bytes));
+        }
+        self.hosting.tell_one_link(
+            self.link,
+            session::Pushed::CodeFetchProgress {
+                send_id: self.send_id,
+                bytes,
+                phase,
+            },
+        );
     }
 }
 
