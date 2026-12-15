@@ -157,7 +157,7 @@ struct Person {
 
 fn who(asker: &Asker, caller: &Caller) -> Result<Person, ForgeError> {
     let doing = "reading who the sign-in is";
-    let user = asker.ask(caller, &Call::get("user", LIST_TIMEOUT), doing)?;
+    let user = asker.ask(caller, &Call::get("user", LIST_TIMEOUT).keepable(), doing)?;
     let login = user["username"]
         .as_str()
         .filter(|login| !login.is_empty())
@@ -521,7 +521,9 @@ fn listed(
         let call = Call::get(
             format!("{api}?per_page={PER_PAGE}&page={page}"),
             LIST_TIMEOUT,
-        );
+        )
+        // Kept unless it holds secrets: `ask_holding_secrets` sends it never kept.
+        .keepable();
         let answer = match quoted {
             Quoted::Yes => asker.ask(caller, &call, &doing)?,
             Quoted::Never => asker.ask_holding_secrets(caller, &call, &doing)?,

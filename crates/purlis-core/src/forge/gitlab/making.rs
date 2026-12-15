@@ -27,7 +27,9 @@ use super::super::backend::{
     Caller, Fork, ForkPlace, MadeRepo, Making, NewRepo, OwnerKind, RepoOwner, Visibility,
 };
 use super::super::transport::{Call, Field, Method, Reply};
-use super::super::{Failure, ForgeError, ForgeRef, Kind, listed_id, listed_str, quote};
+use super::super::{
+    Failure, ForgeError, ForgeRef, Kind, LIST_TIMEOUT, listed_id, listed_str, quote,
+};
 use super::GitLab;
 
 /// Whether `reply` is GitLab saying there is nothing at the path asked.
@@ -35,11 +37,16 @@ fn not_there(reply: &Reply) -> bool {
     reply.status == Some(404) || reply.both().contains("HTTP 404")
 }
 
+/// The sign-in's own record, marked [`Call::keepable`]: it holds no secret.
+fn the_sign_in() -> Call {
+    Call::get("user", LIST_TIMEOUT).keepable()
+}
+
 impl Making for GitLab {
     fn owners_to_create_under(&self, caller: &Caller) -> Result<Vec<RepoOwner>, ForgeError> {
-        let me = self
-            .0
-            .strict(caller, "user", "reading who this GitLab account is")?;
+        let me =
+            self.0
+                .strict_call(caller, &the_sign_in(), "reading who this GitLab account is")?;
         let login = listed_str(&me, "username");
         if login.is_empty() {
             return Err(ForgeError::new(
@@ -162,9 +169,9 @@ impl Making for GitLab {
     }
 
     fn fork_for(&self, caller: &Caller, path: &str) -> Result<ForkPlace, ForgeError> {
-        let me = self
-            .0
-            .strict(caller, "user", "reading who this GitLab account is")?;
+        let me =
+            self.0
+                .strict_call(caller, &the_sign_in(), "reading who this GitLab account is")?;
         let login = listed_str(&me, "username");
         if login.is_empty() {
             return Err(ForgeError::new(
