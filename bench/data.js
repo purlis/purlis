@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797305995501,
+  "lastUpdate": 1797308218789,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77910,6 +77910,48 @@ window.BENCHMARK_DATA = {
             "value": 102.06346450000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.051, 101.106, 102.063, 102.328, 102.559 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cfc406303b07f164c83905f99772b1e2a4fecd99",
+          "message": "A runner takes one send of a repository at a time, and says busy (E2a) (#9653)\n\n* test(#9352): a runner takes one send of a repository at a time, and says busy (red)\n\nProtocol 1.110's rows (busy, send_id, waits) are here as words the host does not yet act on.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9VKXPVY04NY1K76ZQH4AC7Q\nPurlis-Persona: steward\n\n* feat(#9352): a runner takes one send of a repository at a time, and says busy\n\nA caller that says it waits, over a link of 1.110, is refused busy at once\nwhile another send holds the repository. Every other queues: its bytes are\nread as they come and only its take waits (D16).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9VKXPVY04NY1K76ZQH4AC7Q\nPurlis-Persona: steward\n\n* test(#9352): heads_held answers at once to a caller that does not wait, and a queued take out of time says why (red)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9VKXPVY04NY1K76ZQH4AC7Q\nPurlis-Persona: steward\n\n* fix(#9352): heads_held answers at once to a caller that does not wait, and a queued take out of time says why\n\nA window gives up on heads_held after its answer wait, far less than a large\ntake, and then sends the repository whole (D16, narrowed).\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9VKXPVY04NY1K76ZQH4AC7Q\nPurlis-Persona: steward\n\n* test(#9352): a queued take out of time lets go of its claim; say the order takes are run in\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9VKXPVY04NY1K76ZQH4AC7Q\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T03:26:22Z",
+          "tree_id": "aa7b86ed9b72a4e60228f07ecb836ef2adc99282",
+          "url": "https://github.com/purlis/purlis/commit/cfc406303b07f164c83905f99772b1e2a4fecd99"
+        },
+        "date": 1797308202144,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.691495,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.672, 0.690, 0.691, 0.714, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.565161,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.196, 16.526, 16.565, 16.641, 16.738 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.03427399999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.122, 101.849, 102.034, 102.341, 102.483 ms"
           }
         ]
       }
