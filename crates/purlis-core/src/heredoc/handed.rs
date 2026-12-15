@@ -511,6 +511,7 @@ impl Program {
         // The prefix ends in the value of an option left out, which names nothing either, but
         // for a `--`, which is never left out ([`Program::left_out`]).
         if self.value_next
+            && !dashes
             && let Some(options) = &self.options
         {
             return options.named.clone();
@@ -575,6 +576,10 @@ impl Program {
     /// command was placed without one runs what follows the first `--` on the line, whatever
     /// the wrapper it ran read it as (the proptest's find in CI, job 152059701032).
     fn left_out(&mut self, word: &str) -> bool {
+        if word == "--" {
+            self.value_next = false;
+            return false;
+        }
         if std::mem::take(&mut self.value_next) {
             return true;
         }
@@ -1053,14 +1058,15 @@ mod tests {
         }
     }
 
-    /// A `secret exec` whose command a later `--` names is read, at each prefix, as that prefix
-    /// read whole (#9664): the incremental and the whole reading disagreed about it.
+    /// The input of a property-test failure in a merge queue (#9664), which ran on a base from
+    /// before #9656 kept every `--`: a `secret exec` whose command a later `--` names is read
+    /// at each prefix, asked at every place and at fewer, as that prefix read whole. Taking
+    /// #9656's two changes out of [`Program`] makes this fail at the prefix `… watch -- $`.
     #[test]
     fn a_secret_exec_command_after_a_later_dashes_is_answered_as_it_is_read_whole() {
         for own_word in [true, false] {
             each_prefix_agrees("purlis secret exec v watch -- $(x) ", own_word);
         }
-        // Asked at fewer places than every one, as the property test does.
         let text = "purlis secret exec v watch -- $(x) ";
         for own_word in [true, false] {
             for a in 1..4 {
