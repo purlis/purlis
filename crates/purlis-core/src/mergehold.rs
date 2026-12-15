@@ -281,8 +281,9 @@ pub enum Held {
 /// **A help is no merge** (#6960): a line that [`asks_for_help`] is not held in any mode.
 ///
 /// The line is read as written and on each line with its `${…}` words taken
-/// ([`crate::paramword::with_defaults_taken`]), and what they hold put together as two
-/// readings' are ([`held_on_both`]).
+/// ([`crate::paramword::with_defaults_taken`]), and on each line with a word the shell may fill
+/// in as a `secret exec`'s `--` written as one ([`crate::heredoc::secret_exec_separators_filled`],
+/// #9636 round 2), and what they hold put together as two readings' are ([`held_on_both`]).
 ///
 /// **A line no reading can read whole is held as [`Held::Unreadable`]** (#8657 round 3), on
 /// its own and not only behind the gate: a part whose end cannot be found may hide a merge
@@ -298,10 +299,23 @@ pub fn held(cmd: &str) -> Option<Held> {
             crate::shellseg::met_an_unreadable_line();
             return held;
         };
-        lines.iter().fold(held, |held, taken| {
+        let held = lines.iter().fold(held, |held, taken| {
             held_on_both(
                 held,
                 crate::shellseg::on_both_readings(|| held_once(taken), held_on_both),
+            )
+        });
+        // And with each word the shell may fill in as a `secret exec`'s `--` written as one, as
+        // the gate reads it (#9636 round 2): the CLI runs what follows it, and the gate leaves
+        // a merge there to the hold.
+        let filled = crate::heredoc::secret_exec_separators_filled(cmd);
+        if filled.unread {
+            crate::shellseg::met_an_unreadable_line();
+        }
+        filled.texts.iter().fold(held, |held, line| {
+            held_on_both(
+                held,
+                crate::shellseg::on_both_readings(|| held_once(line), held_on_both),
             )
         })
     });

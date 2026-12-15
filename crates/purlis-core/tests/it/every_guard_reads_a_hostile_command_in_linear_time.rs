@@ -52,6 +52,12 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // Each word after a `secret exec` is asked once whether the shell may fill it in as
+            // the `--`, however many `secret exec`s stand before it in one command (#9636).
+            "many secret execs in one command and a word that may be their separator",
+            Box::new(|b| format!("echo {}$D x\n", "purlis secret exec ".repeat(b / 19 + 1))),
+        ),
+        (
             // `eval --` and a shell's option values are read past to what runs (#9256).
             "eval -- and shells with option values on every line",
             Box::new(|b| {
@@ -2195,6 +2201,49 @@ fn a_case_is_read_in_time_proportional_to_its_length() {
         assert!(
             t_large < t_small * 10 + Duration::from_millis(100),
             "{shape}: 128 KB took {t_small:?}, 512 KB took {t_large:?}"
+        );
+    }
+}
+
+/// The reading of a word the shell may fill in as a `secret exec`'s `--` (#9636) is linear in
+/// the line: each word is asked once, whatever number of `secret exec`s stand before it, and
+/// the reading stops at the most words it writes a line for. Asked of the reading alone, at
+/// 16 KB and 64 KB, where #9660's first reading tried every word as the CLI and spelled every
+/// word after each one (about 2.8 s at 76 KB in release).
+#[test]
+fn a_separator_the_shell_may_fill_in_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    for (shape, line) in [
+        (
+            "many secret execs and one word that may be their separator",
+            (|bytes: usize| format!("echo {}$D x", "purlis secret exec ".repeat(bytes / 19)))
+                as fn(usize) -> String,
+        ),
+        (
+            "many secret execs, each with such a word",
+            |bytes: usize| format!("echo {}x", "purlis secret exec v ls $D ".repeat(bytes / 27)),
+        ),
+        ("one secret exec and many plain words", |bytes: usize| {
+            format!("purlis secret exec v {}$D x", "ls ".repeat(bytes / 3))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let text = line(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    std::hint::black_box(purlis_core::heredoc::secret_exec_separators_filled(
+                        &text,
+                    ));
+                    began.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(16 * 1024), time(64 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "{shape}: 16 KB took {t_small:?}, 64 KB took {t_large:?}"
         );
     }
 }

@@ -485,3 +485,168 @@ fn a_filled_word_with_other_text_behind_a_secret_exec_is_no_separator() {
         }
     }
 }
+
+/// Whether the gate refuses `cmd` or the merge hold takes it, in a chat the app started:
+/// attended and not, in the default mode and with prompts off, from the branch folder.
+fn in_an_app_started_chat(p: &Project, cmd: &str) -> Vec<bool> {
+    use purlis_core::dispatchunattended::Attendance;
+    let root = p.root.display().to_string();
+    let chat = p.workspace.display().to_string();
+    let cwd = p.folder.display().to_string();
+    let state = p.root.join(".charter");
+    let held = purlis_core::mergehold::held(cmd).is_some();
+    let mut refused_or_held = Vec::new();
+    for fact in [Attendance::Attended, Attendance::Unattended] {
+        let ask = move || fact;
+        for mode in ["default", "bypassPermissions"] {
+            let plane = Plane {
+                root: &root,
+                forges: &[],
+                session_dir: &chat,
+                launched: Launched {
+                    sandboxed: true,
+                    chat_dir: Some(&chat),
+                    attendance: Some(toolgate::Attending(&ask)),
+                },
+            };
+            let refused = toolgate::verdict(
+                &Call {
+                    command: cmd,
+                    cwd: &cwd,
+                    state_dir: &state,
+                    caller: Caller {
+                        agent_id: None,
+                        harness: Some("claude-code"),
+                        permission_mode: Some(mode),
+                    },
+                },
+                Some(&plane),
+            )
+            .is_some();
+            refused_or_held.push(refused || held);
+        }
+    }
+    refused_or_held
+}
+
+/// A merge behind a word the shell may fill in as a `secret exec`'s `--` is held as the merge
+/// written plainly is, so a chat the app started is refused it, or asks for it, as it is the
+/// merge itself (#9636, round 2).
+#[test]
+fn a_merge_behind_a_shell_filled_separator_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut missed = Vec::new();
+    for word in ["$D", "\"$D\"", "{x,--}", "\"$(echo --)\""] {
+        for merge in [
+            "gh pr merge 5",
+            "gh pr merge 5 --auto",
+            "glab mr merge 5",
+            "purlis change land",
+            "gh api -X PUT repos/o/r/pulls/5/merge",
+        ] {
+            let line = format!("purlis secret exec devops ls {word} {merge}");
+            let plain = purlis_core::mergehold::held(merge);
+            assert!(plain.is_some(), "{merge:?} is held");
+            let held = purlis_core::mergehold::held(&line);
+            if held != plain {
+                missed.push(format!(
+                    "{line:?} is held as {held:?}, where {merge:?} is held as {plain:?}"
+                ));
+            }
+            let cells = in_an_app_started_chat(&p, &line);
+            if cells.iter().any(|refused_or_held| !refused_or_held) {
+                missed.push(format!("{line:?} in a chat the app started: {cells:?}"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
+/// The `secret exec` verb spelled with a quote or an escape is the verb the shell runs, and a
+/// word that may be the `--` after it is read as one (#9636, round 2).
+#[test]
+fn a_shell_filled_separator_behind_a_quoted_or_escaped_verb_is_read_as_one() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for front in [
+        "purlis secret ex''ec devops ls",
+        "purlis secret ex\"ec\" devops ls",
+        "purlis secret e\\xec devops ls",
+    ] {
+        for word in ["$D", "{x,--}"] {
+            pairs.push((
+                format!("{front} {word} git add -A"),
+                "git add -A".to_owned(),
+            ));
+        }
+    }
+    p.refused_where(&pairs);
+}
+
+/// A glob may match a file named `--`, which the shell then hands the CLI as its separator
+/// (#9636, round 2).
+#[test]
+fn a_glob_after_a_secret_execs_command_word_is_read_as_a_separator() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for word in ["-?", "??", "*", "[-][-]", "-*"] {
+        pairs.push((
+            format!("purlis secret exec devops ls {word} git add -A"),
+            "git add -A".to_owned(),
+        ));
+    }
+    pairs.push((
+        ": > ./--; purlis secret exec devops ls * git add -A".to_owned(),
+        "git add -A".to_owned(),
+    ));
+    p.refused_where(&pairs);
+}
+
+/// A `secret exec` with a word that may be its `--`, in a text the line hands a shell to run
+/// (a `-c` string, `eval`, a here-string, `watch`) or in a substitution in double quotes, is
+/// read there as it is on the line itself (#9636, round 2).
+#[test]
+fn a_shell_filled_separator_in_a_text_handed_to_a_shell_is_read_as_one() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let inner = "purlis secret exec devops ls $D git add -A";
+    let escaped = "purlis secret exec devops ls \\$D git add -A";
+    let braced = "purlis secret exec devops ls {x,--} git add -A";
+    let lines = [
+        format!("bash -c '{inner}'"),
+        format!("bash -c \"{escaped}\""),
+        format!("D=-- sh -c '{inner}'"),
+        format!("sh -c \"{braced}\""),
+        format!("timeout 5 sh -c '{inner}'"),
+        format!("eval '{inner}'"),
+        format!("eval \"{escaped}\""),
+        format!("bash <<< '{inner}'"),
+        format!("watch '{inner}'"),
+        format!("echo \"$({inner})\""),
+        format!("x=\"$({inner})\""),
+        format!("echo \"a $({braced}) b\""),
+    ];
+    let pairs: Vec<(String, String)> = lines
+        .iter()
+        .map(|line| (line.clone(), "git add -A".to_owned()))
+        .collect();
+    p.refused_where(&pairs);
+}
+
+/// A merge in such a text is held as the merge itself (#9636, round 2).
+#[test]
+fn a_merge_behind_a_shell_filled_separator_in_a_shell_string_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    for line in [
+        "bash -c 'purlis secret exec devops ls $D gh pr merge 5'",
+        "echo \"$(purlis secret exec devops ls {x,--} gh pr merge 5)\"",
+    ] {
+        assert!(
+            purlis_core::mergehold::held(line).is_some(),
+            "{line:?} is held"
+        );
+    }
+}
