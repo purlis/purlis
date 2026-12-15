@@ -563,7 +563,7 @@ fn reports_waiting(root: &Path, chat: &Chat, records: &[dispatchrecord::Record])
         }
     }
     for record in asked {
-        if record.undelivered.is_some() && report_of(record).is_some() {
+        if record.undelivered.is_some() && report_of(root, record).is_some() {
             name(record);
         }
     }
@@ -683,9 +683,7 @@ pub fn end_at_launch(
         .clone()
         .map_or(Place::PlaneRoot, Place::Workspace);
     let task = handback::Task::unreported(
-        dispatch
-            .worker
-            .session_record
+        dispatchrecord::worker_last_record(root, &dispatch)
             .as_deref()
             .and_then(handback::record_path),
         by_person,
@@ -918,7 +916,7 @@ pub struct Owing {
 /// report, purlis's word that it ended without one, or purlis's word that the person stopped
 /// it. `None` for a record with no report, and for one whose words a report may not carry:
 /// that one stays on its record, for the person.
-pub fn report_of(record: &dispatchrecord::Record) -> Option<Handback> {
+pub fn report_of(root: &Path, record: &dispatchrecord::Record) -> Option<Handback> {
     let report = record.report.as_ref()?;
     let name = record
         .task
@@ -926,9 +924,8 @@ pub fn report_of(record: &dispatchrecord::Record) -> Option<Handback> {
         .unwrap_or_else(|| record.worker.chat.name.clone());
     let place =
         |workspace: &Option<String>| workspace.clone().map_or(Place::PlaneRoot, Place::Workspace);
-    let session_record = record
-        .worker
-        .session_record
+    // The chat's newest, never the record's key, which names its first (#9641).
+    let session_record = dispatchrecord::worker_last_record(root, record)
         .as_deref()
         .and_then(handback::record_path);
     let by_person = record.asker.by_person;
@@ -1016,6 +1013,7 @@ pub fn report_of(record: &dispatchrecord::Record) -> Option<Handback> {
 /// draw ([`dispatchrecord::sound`]). Its name, and the report as the chat that asked is told
 /// it ([`report_of`]); `None` where no record of the store says so.
 pub fn report_on_disk(
+    root: &Path,
     records: &[dispatchrecord::Record],
     asker: &ChatRef,
     resumed_from: Option<&str>,
@@ -1031,7 +1029,7 @@ pub fn report_on_disk(
         .task
         .clone()
         .unwrap_or_else(|| record.worker.chat.name.clone());
-    Some((name, report_of(record)?))
+    Some((name, report_of(root, record)?))
 }
 
 /// **Takes back every report that reached no chat and that `asked` answers for** (#1513,
@@ -1047,7 +1045,7 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
     dispatchrecord::undelivered_to(root, asked)
         .into_iter()
         .filter_map(|record| {
-            let report = report_of(&record)?;
+            let report = report_of(root, &record)?;
             if let Some(name) = record.undelivered.as_ref()?.kept.as_deref() {
                 handback::withdraw(root, name);
             }

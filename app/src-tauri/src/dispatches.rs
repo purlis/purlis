@@ -955,8 +955,14 @@ pub(crate) struct OpenChat {
     pub id: Option<String>,
 }
 
-/// `record` as its row, given the chats open now and the time.
-pub(crate) fn row(record: &Record, open: &[OpenChat], now: jiff::Timestamp) -> DispatchRow {
+/// `record` as its row, given the chats open now and the time. `last` reads the worker's newest
+/// session record (#9641), each chat's file once however many rows name it.
+pub(crate) fn row(
+    record: &Record,
+    open: &[OpenChat],
+    now: jiff::Timestamp,
+    last: &mut dispatchrecord::LastRecords,
+) -> DispatchRow {
     let worker = &record.worker.chat;
     // By the chat's id, which a restart keeps; by its number only for a record with no id.
     let open_session = open
@@ -1028,7 +1034,8 @@ pub(crate) fn row(record: &Record, open: &[OpenChat], now: jiff::Timestamp) -> D
             .as_ref()
             .and_then(dispatchrecord::Report::changed_said_masked),
         open_session,
-        session_record: record.worker.session_record.clone(),
+        // The chat's newest: the record's own key names its first (#9641).
+        session_record: last.worker(record),
         // Read from the project by the caller that lists rows ([`worktree_row`]).
         worktree: None,
     }
@@ -1196,15 +1203,14 @@ pub(crate) fn rows(held: &Held) -> Dispatches {
     let open = open_chats(held);
     let now = jiff::Timestamp::now();
     let drawn = dispatchrecord::drawn(held.root());
+    let mut last = dispatchrecord::LastRecords::new(held.root());
     Dispatches {
         rows: drawn
             .records
             .iter()
             .map(|record| DispatchRow {
                 worktree: worktree_row(held.root(), record),
-                // The chat's newest, kept once in its file (#9641).
-                session_record: dispatchrecord::worker_last_record(held.root(), record),
-                ..row(record, &open, now)
+                ..row(record, &open, now, &mut last)
             })
             .collect(),
         not_started: not_started_rows(held),
@@ -1625,10 +1631,11 @@ pub(crate) struct DispatchMade {
 /// not ended is running.
 pub(crate) fn made_on(root: &Path, path: &str, open: &[OpenChat]) -> Vec<DispatchMade> {
     let now = jiff::Timestamp::now();
+    let mut last = dispatchrecord::LastRecords::new(root);
     dispatchrecord::listed_on(root, path)
         .iter()
         .map(|record| {
-            let row = row(record, open, now);
+            let row = row(record, open, now, &mut last);
             DispatchMade {
                 persona: row.persona,
                 task: row.task,

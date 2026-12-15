@@ -18,9 +18,11 @@
 //! - **Never a word a chat wrote**: no transcript, prompt, brief, report or message, and
 //!   nothing from a vault. A name, a persona, a harness, a state and times.
 
+use std::path::Path;
+
 use serde_json::{Map, Value, json};
 
-use crate::dispatchrecord::Record;
+use crate::dispatchrecord::{LastRecords, Record};
 use crate::state::State;
 
 /// How many ended dispatches `history` lists when no `limit` is given.
@@ -399,6 +401,7 @@ fn ended_worker(
     (at, record): (usize, &Record),
     ids: &RecordedIds,
     workspace: &str,
+    last: &mut LastRecords,
 ) -> (Chat, (Mark, &'static str)) {
     let outcome = record.report.as_ref().map(|r| r.outcome.word());
     let said = if record.did_not_start || failed_outcome(outcome) {
@@ -431,8 +434,9 @@ fn ended_worker(
         facts: Facts::default(),
         started: stamped(&record.started),
         last_activity: record.ended.as_deref().and_then(stamped),
-        session_record: worker
-            .session_record
+        // The chat's newest: the record's own key names its first (#9641).
+        session_record: last
+            .worker(record)
             .as_deref()
             .and_then(|path| record_file(path, workspace)),
     };
@@ -472,7 +476,14 @@ enum Listed {
 /// dispatches of `records` that are not open, the one that ended last first, each followed by
 /// the chat that asked it where that one is listed nowhere else. Each chat is listed once: one
 /// first listed as an asker, and later found as an ended dispatch's worker, is listed as that.
-pub fn answer(open: &[Chat], records: &[Record], workspace: &str, asked: Asked) -> Value {
+/// An ended dispatch's worker's session record is its newest, read from the project at `root`.
+pub fn answer(
+    root: &Path,
+    open: &[Chat],
+    records: &[Record],
+    workspace: &str,
+    asked: Asked,
+) -> Value {
     let here = |ws: &Option<String>| ws.as_deref() == Some(workspace);
     let mut listed: std::collections::HashMap<String, Listed> = std::collections::HashMap::new();
     let mut chats: Vec<Value> = Vec::new();
@@ -489,12 +500,13 @@ pub fn answer(open: &[Chat], records: &[Record], workspace: &str, asked: Asked) 
         // Stable, so dispatches that ended in one second keep the store's order.
         ended.sort_by_key(|(_, r)| std::cmp::Reverse(ended_at(r)));
         let ids = RecordedIds::of(open, records);
+        let mut last = LastRecords::new(root);
         let mut workers = 0;
         for dispatch in ended {
             if workers == asked.limit {
                 break;
             }
-            let (worker, said) = ended_worker(dispatch, &ids, workspace);
+            let (worker, said) = ended_worker(dispatch, &ids, workspace, &mut last);
             let shown = row(&worker, said, false, workspace);
             match listed.get(&worker.id).copied() {
                 Some(Listed::AsItself) => continue,

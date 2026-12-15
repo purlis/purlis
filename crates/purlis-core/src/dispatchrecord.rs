@@ -1914,12 +1914,7 @@ pub fn session_recorded_at(root: &Path, chat: &ChatRef, path: &str, now: jiff::T
 /// the chat's newest on the record and never writes the chat's file, so after a downgrade and
 /// an upgrade the record's key may be the newer.
 pub fn asker_last_record(root: &Path, record: &Record) -> Option<String> {
-    newest_since(
-        root,
-        &record.asker.chat,
-        &record.id,
-        record.asker_last_record.as_deref(),
-    )
+    LastRecords::new(root).asker(record)
 }
 
 /// **The newest session record the persona chat that worked `record` wrote** (#1513, #9641):
@@ -1927,33 +1922,66 @@ pub fn asker_last_record(root: &Path, record: &Record) -> Option<String> {
 /// the dispatch was opened, or else the record's [`Worker::session_record`], which names the
 /// first it wrote there (or its newest, as a build before #9641 kept it): the newer of the two,
 /// as [`asker_last_record`] reads.
+///
+/// **Never read [`Worker::session_record`] for the chat's newest**: since #9641 it is its
+/// first. Many records at once read through one [`LastRecords`].
 pub fn worker_last_record(root: &Path, record: &Record) -> Option<String> {
-    if never_a_chat(record) {
-        return record.worker.session_record.clone();
-    }
-    newest_since(
-        root,
-        &record.worker.chat,
-        &record.id,
-        record.worker.session_record.as_deref(),
-    )
+    LastRecords::new(root).worker(record)
 }
 
-/// The newest session record `chat` wrote since dispatch `id` was opened: its file's, where it
-/// was written since, or `kept`, the record's own key, where that is the newer or the file
-/// says nothing.
-fn newest_since(root: &Path, chat: &ChatRef, id: &str, kept: Option<&str>) -> Option<String> {
-    let file = chat
-        .id
-        .as_deref()
-        .and_then(|chat| askers::newest(root, chat))
-        .filter(|newest| {
-            askers::minted(id).is_none_or(|opened| newest.at.as_millisecond() >= opened)
-        })
-        .map(|newest| newest.last);
-    match (file, kept) {
-        (Some(file), Some(kept)) if written_after(kept, &file) => Some(kept.to_owned()),
-        (file, kept) => file.or_else(|| kept.map(str::to_owned)),
+/// [`asker_last_record`] and [`worker_last_record`] for many records at once (#9641): each
+/// chat's own file ([`askers`]) is read once, however many of the records name the chat.
+pub struct LastRecords<'a> {
+    root: &'a Path,
+    read: std::collections::HashMap<String, Option<askers::Newest>>,
+}
+
+impl<'a> LastRecords<'a> {
+    /// None read yet, in the project at `root`.
+    pub fn new(root: &'a Path) -> Self {
+        LastRecords {
+            root,
+            read: std::collections::HashMap::new(),
+        }
+    }
+
+    /// [`asker_last_record`].
+    pub fn asker(&mut self, record: &Record) -> Option<String> {
+        let kept = record.asker_last_record.as_deref();
+        self.newest_since(&record.asker.chat, &record.id, kept)
+    }
+
+    /// [`worker_last_record`].
+    pub fn worker(&mut self, record: &Record) -> Option<String> {
+        if never_a_chat(record) {
+            return record.worker.session_record.clone();
+        }
+        let kept = record.worker.session_record.as_deref();
+        self.newest_since(&record.worker.chat, &record.id, kept)
+    }
+
+    /// The newest session record `chat` wrote since dispatch `id` was opened: its file's, where
+    /// it was written since, or `kept`, the record's own key, where that is the newer or the
+    /// file says nothing.
+    fn newest_since(&mut self, chat: &ChatRef, id: &str, kept: Option<&str>) -> Option<String> {
+        let root = self.root;
+        let file = chat
+            .id
+            .as_deref()
+            .and_then(|chat| {
+                self.read
+                    .entry(chat.to_owned())
+                    .or_insert_with(|| askers::newest(root, chat))
+                    .clone()
+            })
+            .filter(|newest| {
+                askers::minted(id).is_none_or(|opened| newest.at.as_millisecond() >= opened)
+            })
+            .map(|newest| newest.last);
+        match (file, kept) {
+            (Some(file), Some(kept)) if written_after(kept, &file) => Some(kept.to_owned()),
+            (file, kept) => file.or_else(|| kept.map(str::to_owned)),
+        }
     }
 }
 

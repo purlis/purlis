@@ -204,10 +204,10 @@ pub fn answer(held: &Held, plane: &PlaneId, workspace: &str, asked: Asked) -> Va
     }
     let open: Vec<Chat> = open.into_iter().map(|(_, chat)| chat).collect();
     if !asked.history {
-        return chats::answer(&open, &[], workspace, asked);
+        return chats::answer(held.root(), &open, &[], workspace, asked);
     }
     with_records(plane, held.root(), begun, |records| {
-        chats::answer(&open, records, workspace, asked)
+        chats::answer(held.root(), &open, records, workspace, asked)
     })
 }
 

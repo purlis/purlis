@@ -933,6 +933,67 @@ fn a_session_record_reads_and_writes_only_the_dispatches_its_chat_worked_that_it
     }
 }
 
+/// A task `devops` worked and reported on, then the two session records it wrote after it, an
+/// hour apart, as #9641 keeps them: the record's key names the first, the chat's file its newest.
+fn a_task_reported_then_two_session_records(root: &Path) -> (Record, &'static str) {
+    let now = jiff::Timestamp::now();
+    let hour = jiff::SignedDuration::from_hours(1);
+    let id = minted_before(now, hour * 2);
+    let task = Opening {
+        mode: Mode::Task,
+        ..a_handoff()
+    };
+    open_as(root, id.clone(), task, at("2026-10-07T12:00:00Z")).unwrap();
+    let ending = Ending {
+        report: Some(done("healthy")),
+        usage: None,
+    };
+    close(root, &id, ending, at("2026-10-07T12:30:00Z")).unwrap();
+    let first = "workspaces/beta/sessions/20261007-130000-first.md";
+    let second = "workspaces/beta/sessions/20261007-150000-second.md";
+    session_recorded_at(root, &devops(), first, now - hour);
+    session_recorded_at(root, &devops(), second, now);
+    let record = read(root, &id).unwrap();
+    assert_eq!(record.worker.session_record.as_deref(), Some(first));
+    (record, second)
+}
+
+#[test]
+fn a_restored_report_names_the_persona_chat_s_second_session_record_not_its_first() {
+    // #9641's review: the record's key names the chat's first since #9641, and a report rebuilt
+    // from the record (after a relaunch, or taken back) read it as the chat's newest.
+    let (_d, root) = project();
+    let (record, second) = a_task_reported_then_two_session_records(&root);
+
+    let told = crate::dispatchrestart::report_of(&root, &record).expect("its report");
+
+    assert_eq!(
+        told.task.and_then(|task| task.record).as_deref(),
+        Some(second)
+    );
+}
+
+#[test]
+fn the_chats_feed_names_an_ended_persona_chat_s_second_session_record_not_its_first() {
+    // #9641's review: the `purlis.chats` feed's ended worker chats read the record's key.
+    let (_d, root) = project();
+    a_task_reported_then_two_session_records(&root);
+    let asked = crate::catalogue::chats::Asked {
+        history: true,
+        limit: crate::catalogue::chats::HISTORY_DEFAULT,
+    };
+
+    let data = crate::catalogue::chats::answer(&root, &[], &list(&root), "beta", asked);
+
+    let named: Vec<&str> = data["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|chat| chat["session_record"].as_str())
+        .collect();
+    assert_eq!(named, ["20261007-150000-second.md"]);
+}
+
 #[test]
 fn the_persona_chat_s_own_session_record_is_named_on_its_dispatch() {
     let (_d, root) = project();
@@ -3649,7 +3710,7 @@ fn a_drawing_hands_history_a_task_once_it_ended_after_it_was_drawn_running() {
     };
     let listed = |drawing: &mut Drawing, now| -> Vec<(String, String)> {
         let records = &drawing.drawn_at(&root, now).records;
-        crate::catalogue::chats::answer(&[], records, "beta", asked)["chats"]
+        crate::catalogue::chats::answer(&root, &[], records, "beta", asked)["chats"]
             .as_array()
             .unwrap()
             .iter()

@@ -325,6 +325,12 @@ fn the_chats_answer_is_of_its_own_shape() {
         history: false,
         limit: chats::HISTORY_DEFAULT,
     };
-    let data = chats::answer(&open, &[], "alpha", asked);
+    let data = chats::answer(
+        std::path::Path::new("/nonexistent-plane"),
+        &open,
+        &[],
+        "alpha",
+        asked,
+    );
     fits(&(query("chats").result)(), &data, "chats");
 }

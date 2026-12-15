@@ -7811,7 +7811,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   chat with a ULID, whose newest is kept once in its
   [`app/dispatches/askers/<ULID>.json`](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record);
   a reader takes the newer of the two by their file names' stamps,
-  `dispatchrecord::worker_last_record`, and a build before #9641 wrote the newest here); `task` — the task's name, absent where the
+  `dispatchrecord::worker_last_record`, and a build before #9641 wrote the newest here. A build
+  from before #9641 reads only this key, so on it a persona chat's row, its restored report and
+  the `purlis.chats` feed name the first record it wrote for the dispatch, not its newest);
+  `task` — the task's name, absent where the
   dispatch gave none; `place` — where it worked: `workspace` (absent for the project's root),
   `folder` (relative to the project, `.` for its root, or absolute for one outside it),
   `worktree` (`{"repo", "piece", "branch"?, "removed"?, "kept"?}`, absent unless the dispatch gave it
