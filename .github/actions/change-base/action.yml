@@ -10,7 +10,7 @@
 #   the pull request is one commit; the base is fetched by its SHA instead;
 # - a push or a nightly: the commit before it.
 #
-# The job's checkout must have `fetch-depth: 2`.
+# The job's checkout must have `fetch-depth: 2`, or `0` to keep every commit.
 name: Change base
 description: Names and fetches the commit a pull request, a merge group or a push is measured against.
 outputs:
@@ -27,7 +27,13 @@ runs:
       run: |
         set -euo pipefail
         if [ -n "$GROUP_BASE" ]; then
-          git fetch --no-tags --depth=1 origin "$GROUP_BASE"
+          # `--depth` on a complete clone makes it shallow: a job that checked out every commit
+          # (`parity`, whose first-send cells send purlis's whole history) keeps them.
+          if [ "$(git rev-parse --is-shallow-repository)" = false ]; then
+            git fetch --no-tags origin "$GROUP_BASE"
+          else
+            git fetch --no-tags --depth=1 origin "$GROUP_BASE"
+          fi
           sha="$GROUP_BASE"
         else
           sha="$(git rev-parse HEAD^1)"
