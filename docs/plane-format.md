@@ -254,6 +254,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`workspaces/<ws>/repos/<repo>/` — a cloned repo (guest checkout)](#workspaceswsreposrepo--a-cloned-repo-guest-checkout)
   - [`refs/purlis/turns/<chat>/<n>/start` and `…/end` — each turn of a chat, in a clone's git](#refspurlisturnschatnstart-and-end--each-turn-of-a-chat-in-a-clones-git)
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
+  - [`refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner](#refspurlisat-runnerpoolbranch--a-branch-that-runs-on-a-runner)
   - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
@@ -3505,6 +3506,24 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
 - **Read by** the file diff: a turn here is compared as it ended on the runner, never with this
   machine's folder, which never had its files. Undo is the runner's to carry out.
 - **Removed** when the chat is removed, with its own refs: `turns::forget`.
+
+### `refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner
+
+A branch whose branch folder a chat was started in on a pool's runner (#9608, session protocol
+1.111), at the commit it was sent at, named `refs/purlis/at-runner/<pool>/<branch>`. It is what
+lets a fetch of that pool's code fast-forward the branch here. Once the chat closes it is
+`refs/purlis/ran-at-runner/<pool>/<branch>`: the next fetch that every runner of the pool answers
+may move the branch once more, and removes it either way.
+
+- **Tier:** Clone state — in the desktop's clone's own git, never pushed by anything purlis runs.
+- **Written by** the app as it sends the branch for such a start (`codelink::sent_to_run`).
+- **Read by** the app's fetch of a runner's code (`codelink::bring_home`): a branch named here
+  for the pool fetched, whose `refs/remotes/<pool>/<branch>` is ahead of it is fast-forwarded, with its folder's
+  work tree. Only for a pool on this machine, its runner shown to be the person's own, only where nothing was committed,
+  staged or changed here since, and only where the commits change no file that runs here and add none where a file already is. A branch
+  with no such ref is never moved by a fetch.
+- **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
+  branch is started on a pool again.
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 

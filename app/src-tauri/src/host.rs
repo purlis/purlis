@@ -139,6 +139,9 @@ pub struct Named {
     /// Whether its runner holds its code from an earlier start: a chat's fresh runner holds the
     /// only copy of its work, which sending this machine's branches over would undo (#4569).
     pub its_code_is_there: bool,
+    /// The folder it stands in here: where that is a branch folder, a pool's runner starts it in
+    /// the same one of its own (#9608).
+    pub folder: Option<std::path::PathBuf>,
     pub chat: Option<String>,
     pub run: Option<String>,
     pub profile: Option<String>,
