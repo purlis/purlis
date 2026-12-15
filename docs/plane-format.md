@@ -5384,6 +5384,7 @@ write into this folder cannot make its own text arrive as the person's.
   `entries`, each `{kind, text, generation, mac}`. The kinds are `mine` (a pair of `dispatch_mine`,
   `asking -> target`), `any` (a name of `dispatch_any`), `mine-in` (an entry of `dispatch_mine_in`,
   `asking -> target in workspace #seen`, its count of the workspace seen gone sealed with it),
+  `mine-pool` (an entry of `dispatch_pool`, `asking -> pool <name> in workspace #seen`),
   `seen`, `any-seen` and `seen-in` (the same of the acceptances `dispatch_seen`,
   `dispatch_any_seen` and `dispatch_seen_in`), `dormant` and `aside` (a grant and an acceptance
   set aside). **A seal follows an answer the app moves between lists of one side only where the
@@ -7318,6 +7319,15 @@ down rather than read off the code.
   grant the project puts back later is a new one, told again. A file on disk that merely
   lacks the grant takes nothing off. Losing this list widens nothing: the grant is then waiting, as a
   teammate's new one is;
+  `dispatch_pool` — the grants you made for a dispatch that **names a pool** (#9677), each
+  `{"asking": persona, "workspace": name, "pool": name, "seen": n}`: chats running as `asking`,
+  for work in `workspace`, may start on `pool` without the person being asked again. It answers
+  only the question where a dispatch runs; the dispatch's own grant to its target persona, and
+  a locked policy, are asked as they were. A key of its own, so a build that does not know it
+  reads no grant. Counted only while its seal holds and its workspace is the one it was made for
+  (`seen`, as `dispatch_mine_in`'s is). **Tier:** Machine (syncable). Written by **Allow for
+  this persona in this workspace** on a held dispatch to a pool, taken away by Revoke in
+  Settings;
   `dispatch_mine_in` — the dispatch grants you made that hold **in one workspace only** (#1505;
   ADR 0090 as amended), each `{"asking": persona, "target": persona or "*", "any"?: true,
   "workspace": name, "seen": n}`: chats running as `asking` may dispatch to `target` for a task

@@ -13543,6 +13543,60 @@ fn a_chats_dispatch_to_a_place_the_person_refused_it_is_refused_without_asking_a
     );
 }
 
+/// **A pool the person let a chat use is not asked about again** (#9677): after Approve kept for
+/// the chat, its next dispatch to the same pool is decided as any dispatch is, with no hold, and
+/// another pool still asks.
+#[test]
+fn a_chats_dispatch_to_a_pool_it_was_let_use_is_not_held_and_another_pool_still_is() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds", "tests"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let dispatched = |runs_on: &str| {
+        let ticket = ticket(&held, &id, &tickets, asking);
+        let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+            unreachable!("a dispatch");
+        };
+        ask.runs_on = Some(runs_on.to_owned());
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {})
+    };
+    assert!(matches!(
+        dispatched("pool:builds"),
+        Answer::HeldToMove { .. }
+    ));
+    let waiting = held.runner_dispatches().every()[0].id;
+    assert!(
+        held.runner_dispatches().every()[0]
+            .offers
+            .contains(&crate::runnerdispatches::Keep::Chat),
+        "a chat may be let use the pool"
+    );
+    crate::runnerdispatches::approved_keeping(
+        &held,
+        &id,
+        waiting,
+        crate::runnerdispatches::Keep::Chat,
+        &|_| {},
+    )
+    .ok();
+    let after = held.runner_dispatches().every().len();
+
+    let again = dispatched("pool:builds");
+
+    assert!(
+        !matches!(again, Answer::HeldToMove { .. }),
+        "no hold for a pool it was let use: {again:?}"
+    );
+    assert_eq!(held.runner_dispatches().every().len(), after, "nobody is asked");
+    assert!(
+        matches!(dispatched("pool:tests"), Answer::HeldToMove { .. }),
+        "another pool still asks"
+    );
+}
+
 /// **A dispatch naming a pool this machine doesn't keep is refused before anyone is asked**
 /// (#4965): no start could take it, so it starts nothing, holds nothing, and the chat is told why
 /// in words, as a word purlis can't read is. A pool this machine keeps still waits for Approve.

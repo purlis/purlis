@@ -66,6 +66,22 @@ fn refused_before_said(runs_on: &StartChoice) -> String {
 const WAITS_NO_MORE: &str = "That dispatch waits no more: it was answered already, or its chat \
      closed. Nothing was started.";
 
+/// **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
+/// chat's later dispatches to the same pool: once, for this chat, or for its persona in its
+/// workspace. A locked policy and an unattended chat are asked as they were: this answers only
+/// where the task runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum Keep {
+    /// This dispatch only.
+    Once,
+    /// This chat's dispatches to this pool, while it runs.
+    Chat,
+    /// This persona's chats, for work in this workspace, to this pool: a standing grant, listed
+    /// in Settings, which Revoke takes away.
+    Persona,
+}
+
 /// One open or dispatch held for the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldDispatch {
@@ -80,6 +96,16 @@ pub struct HeldDispatch {
     pub wanted: Wanted,
     /// When it began to wait, in seconds since 1970.
     pub since: u64,
+    /// **How long an Approve may be kept**, for a dispatch held because it names a pool (#9677):
+    /// the app's own reading when it was held, never the chat's word. Empty where the person may
+    /// only Approve or Refuse it (a dispatch heard from a pool's runner, or one to no pool).
+    pub offers: Vec<Keep>,
+    /// The workspace it would work in, as the app read it when it was held (#9677); none for a
+    /// dispatch heard from a pool, or one that works at the project's root.
+    pub works_in: Option<String>,
+    /// What else its card says of it, as the app read it when it was held: where it works and
+    /// the profile it would start on (#9677).
+    pub about: Option<String>,
 }
 
 impl HeldDispatch {
@@ -100,12 +126,15 @@ impl HeldDispatch {
             // Where it asks to run, where it named a place (#4536): the levels' answer is the
             // tab's to say, as it is read when the person opens it.
             None => format!(
-                "to start the task '{}'{as_whom}{}",
+                "to start the task '{}'{as_whom}{}{}",
                 self.wanted.name,
                 self.wanted
                     .runs_on
                     .as_ref()
-                    .map_or_else(String::new, |_| format!(" {}", moves_said(&self.wanted)))
+                    .map_or_else(String::new, |_| format!(" {}", moves_said(&self.wanted))),
+                self.about
+                    .as_ref()
+                    .map_or_else(String::new, |about| format!(" ({about})"))
             ),
         };
         let brief = purlis_core::shown::one_line(&self.wanted.brief, 240);
@@ -132,6 +161,8 @@ struct Inner {
     /// The places each chat asked to run its work and the person refused (#4862): a later
     /// dispatch of that chat to one of them is refused without asking, until the chat closes.
     refused_moves: Vec<(u32, StartChoice)>,
+    /// The pools the person let a chat's dispatches run on, while the chat runs (#9677).
+    chat_pools: Vec<(u32, String)>,
 }
 
 impl Inner {
@@ -222,8 +253,43 @@ impl RunnerDispatches {
             from,
             wanted,
             since: now,
+            offers: Vec::new(),
+            works_in: None,
+            about: None,
         });
         Ok(id)
+    }
+
+    /// Sets what Approve of held dispatch `id` may be kept as, and what its card says of it
+    /// (#9677).
+    pub fn describe(
+        &self,
+        id: u32,
+        offers: Vec<Keep>,
+        works_in: Option<String>,
+        about: Option<String>,
+    ) {
+        if let Some(one) = self.lock().held.iter_mut().find(|one| one.id == id) {
+            one.offers = offers;
+            one.works_in = works_in;
+            one.about = about;
+        }
+    }
+
+    /// Whether the person let chat `session`'s dispatches run on `pool` (#9677).
+    pub fn chat_may_use(&self, session: u32, pool: &str) -> bool {
+        self.lock()
+            .chat_pools
+            .iter()
+            .any(|(chat, one)| *chat == session && one == pool)
+    }
+
+    /// Lets chat `session`'s dispatches run on `pool`, until it closes (#9677).
+    pub fn let_chat_use(&self, session: u32, pool: &str) {
+        let mut inner = self.lock();
+        if !inner.chat_pools.iter().any(|(chat, one)| *chat == session && one == pool) {
+            inner.chat_pools.push((session, pool.to_owned()));
+        }
     }
 
     /// Every dispatch held, oldest first.
@@ -287,6 +353,17 @@ impl RunnerDispatches {
                 inner.refused_moves.push((started, place));
             }
         }
+        let pools: Vec<String> = inner
+            .chat_pools
+            .iter()
+            .filter(|(chat, _)| *chat == session)
+            .map(|(_, pool)| pool.clone())
+            .collect();
+        for pool in pools {
+            if !inner.chat_pools.iter().any(|(chat, one)| *chat == started && *one == pool) {
+                inner.chat_pools.push((started, pool));
+            }
+        }
     }
 
     /// Chat `session` has closed: its held dispatches, and the places it was refused, go with it.
@@ -294,6 +371,7 @@ impl RunnerDispatches {
         let mut inner = self.lock();
         inner.held.retain(|one| one.session != session);
         inner.refused_moves.retain(|(chat, _)| *chat != session);
+        inner.chat_pools.retain(|(chat, _)| *chat != session);
     }
 }
 
@@ -328,11 +406,18 @@ pub fn hold(held: &Held, pool: Option<&str>, wanted: Wanted) -> Answer {
         .or_else(|| from.clone())
         .unwrap_or_else(|| "a chat".to_owned());
     let runs_on = wanted.runs_on.as_ref().map(StartChoice::word);
+    let (offers, works_in, about) = if pool.is_none() {
+        keeps_offered(held, &wanted, from.as_deref())
+    } else {
+        (Vec::new(), None, None)
+    };
     match held
         .runner_dispatches()
         .note(pool, from.clone(), wanted, crate::sandboxing::now_secs())
     {
-        Ok(_) => {
+        Ok(id) => {
+            held.runner_dispatches()
+                .describe(id, offers, works_in, about);
             held.chats().asks_may_have_moved();
             match (pool, runs_on) {
                 (None, Some(runs_on)) => Answer::HeldToMove { to, runs_on },
@@ -364,6 +449,68 @@ pub fn hold(held: &Held, pool: Option<&str>, wanted: Wanted) -> Answer {
             ),
         },
     }
+}
+
+/// **Which answers to a dispatch that names a pool may be kept** (#9677): once always; for the
+/// chat, for any pool it names; for its persona in the workspace it would work in, where the
+/// chat runs as one and that workspace is there. Nothing kept where policy locks dispatch: the
+/// dispatch would be refused whatever is kept, so only the one answer is shown.
+fn keeps_offered(
+    held: &Held,
+    wanted: &Wanted,
+    from: Option<&str>,
+) -> (Vec<Keep>, Option<String>, Option<String>) {
+    if !matches!(wanted.runs_on, Some(StartChoice::Pool(_))) {
+        return (Vec::new(), None, None);
+    }
+    let Ok(would) = crate::handoff::would_start(held, wanted) else {
+        return (Vec::new(), None, None);
+    };
+    let about = match &would.profile {
+        Some(profile) => format!("works in {}, on profile {profile}", would.works),
+        None => format!("works in {}", would.works),
+    };
+    let works_in = would.workspace.clone();
+    let locks = purlis_core::sandbox::policy::Locks::of(held.root());
+    let target = would.to.as_deref().or(from).unwrap_or_default();
+    if locks.dispatch_refused(from, target).is_some() {
+        return (vec![Keep::Once], works_in, Some(about));
+    }
+    let mut offers = vec![Keep::Once, Keep::Chat];
+    if let (Some(persona), Some(workspace), Some(StartChoice::Pool(pool))) =
+        (from, would.workspace.as_deref(), &wanted.runs_on)
+        && purlis_core::dispatchpool::PoolGrant::new(persona, workspace, pool).is_ok()
+        && purlis_core::dispatchwithin::Seen::read(held.root()).is_there(workspace)
+    {
+        offers.push(Keep::Persona);
+    }
+    (offers, works_in, Some(about))
+}
+
+/// **Whether a dispatch that names a pool is already answered** (#9677): the person let its chat
+/// use that pool, or let its persona use it for the workspace it works in. Only that question is
+/// answered: its grant to the persona it names, a locked policy and the limits are decided as
+/// they were.
+pub(crate) fn pool_allowed(held: &Held, wanted: &Wanted) -> bool {
+    let Some(StartChoice::Pool(pool)) = &wanted.runs_on else {
+        return false;
+    };
+    if held.runner_dispatches().chat_may_use(wanted.chat, pool) {
+        return true;
+    }
+    let Some(persona) = held
+        .chats()
+        .recorded_chat(wanted.chat)
+        .and_then(|chat| chat.persona)
+    else {
+        return false;
+    };
+    crate::handoff::would_start(held, wanted)
+        .ok()
+        .and_then(|would| would.workspace)
+        .is_some_and(|workspace| {
+            purlis_core::dispatchpool::covers(held.root(), &persona, &workspace, pool)
+        })
 }
 
 /// **A held open or dispatch whole, as its own tab draws it**: what Approve would start, read
@@ -534,6 +681,95 @@ pub async fn approve_runner_dispatch(
         planes.arrived(it);
     }
     Ok(said)
+}
+
+/// **Approve** on a held dispatch to a pool, kept as `keep` says (#9677): pressed on its Ask.
+/// Window-only. `keep` must be one the held dispatch offered.
+#[tauri::command]
+#[specta::specta]
+pub async fn approve_runner_dispatch_keeping(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    id: u32,
+    keep: Keep,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    let (said, arrivals) = crate::answer(
+        "approve_runner_dispatch_keeping",
+        "starting a dispatch to a pool",
+        move || {
+            let arrivals = Mutex::new(Vec::new());
+            let said = approved_keeping(&held, &plane, id, keep, &|it| {
+                arrivals
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(it);
+            });
+            let arrivals = arrivals
+                .into_inner()
+                .unwrap_or_else(PoisonError::into_inner);
+            said.map(|said| (said, arrivals))
+        },
+    )
+    .await?;
+    for it in arrivals {
+        planes.arrived(it);
+    }
+    Ok(said)
+}
+
+/// [`approved`], first keeping the answer as `keep` says. Nothing is kept, and nothing started,
+/// where the dispatch did not offer `keep` or the grant cannot be written: it keeps waiting.
+pub fn approved_keeping(
+    held: &Held,
+    plane: &PlaneId,
+    id: u32,
+    keep: Keep,
+    arrived: &(dyn Fn(Arrived) + Send + Sync),
+) -> Result<String, String> {
+    let one = held
+        .runner_dispatches()
+        .every()
+        .into_iter()
+        .find(|one| one.id == id)
+        .ok_or_else(|| WAITS_NO_MORE.to_owned())?;
+    if keep != Keep::Once && !one.offers.contains(&keep) {
+        return Err("That answer is not offered for this dispatch, so nothing was kept or started."
+            .to_owned());
+    }
+    if let Some(StartChoice::Pool(pool)) = &one.wanted.runs_on {
+        match keep {
+            Keep::Once => {}
+            Keep::Chat => held.runner_dispatches().let_chat_use(one.session, pool),
+            Keep::Persona => {
+                let workspace = crate::handoff::would_start(held, &one.wanted)?
+                    .workspace
+                    .ok_or_else(|| "It works in no workspace, so nothing was kept.".to_owned())?;
+                let persona = one
+                    .from
+                    .clone()
+                    .ok_or_else(|| "Its chat runs as no persona, so nothing was kept.".to_owned())?;
+                let grant = purlis_core::dispatchpool::PoolGrant::new(&persona, &workspace, pool)?;
+                let target = format!("pool {pool}");
+                held.hooks()
+                    .record_dispatch_grant(
+                        held.root(),
+                        Some(one.session),
+                        &purlis_core::dispatchgrant::Audited {
+                            act: purlis_core::dispatchgrant::Act::Grant,
+                            asking: Some(&persona),
+                            target: &target,
+                            level: purlis_core::sandbox::grant::Level::You,
+                            workspace: Some(&workspace),
+                        },
+                    )
+                    .map_err(|why| format!("Nothing was kept or started: {why}"))?;
+                purlis_core::dispatchpool::grant(held.root(), &grant)
+                    .map_err(|why| format!("Nothing was kept or started: {why}"))?;
+            }
+        }
+    }
+    approved(held, plane, id, arrived)
 }
 
 /// [`approve_runner_dispatch`]'s work, for project `held`: taken out, and decided as a chat of

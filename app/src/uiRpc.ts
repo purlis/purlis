@@ -2234,6 +2234,7 @@ export const commands = {
 	dismissRunnerWrite: __WINDOW_ONLY_RESULT,
 	runnerDispatch: __WINDOW_ONLY_RESULT,
 	approveRunnerDispatch: __WINDOW_ONLY_RESULT,
+	approveRunnerDispatchKeeping: __WINDOW_ONLY_RESULT,
 	refuseRunnerDispatch: __WINDOW_ONLY_RESULT,
 	setChatsRunOn: __WINDOW_ONLY_RESULT,
 	followProjectChatsRunOn: __WINDOW_ONLY_RESULT,
@@ -3891,6 +3892,11 @@ export type AskSource =
  *  person's Approve.
  */
 "runner-dispatch" | 
+/**
+ *  **A dispatch of a chat of this machine that names a pool to run on** (#9677): held for the
+ *  person, who answers it in the ask itself, once or kept for the chat or its persona.
+ */
+"pool-move" | 
 /**  A prompt shown in the harness's own terminal that purlis holds nothing for. */
 "terminal" | 
 /**  A chat whose turn ended with the next move the person's. */

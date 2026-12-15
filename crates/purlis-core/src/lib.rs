@@ -82,6 +82,7 @@ pub mod dispatchplace;
 pub mod dispatchprofiles;
 pub mod dispatchqueue;
 pub mod dispatchrecord;
+pub mod dispatchpool;
 pub mod dispatchrestart;
 pub mod dispatchstart;
 pub mod dispatchtalk;

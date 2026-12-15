@@ -531,6 +531,7 @@ export const SOURCE_SAID: Record<Shown["source"], string> = {
   "proposed-change": "Proposes a change for you to apply",
   "runner-write": "Asks, from a pool's runner, to change this project",
   "runner-dispatch": "Asks, from a pool's runner, to start a chat here",
+  "pool-move": "Asks to run a task on a pool",
   "sign-in": "Asks you to sign a profile in",
   "sandbox-only": "Asks you to make a sandbox-only profile",
   "old-harness-plugins": "Old harness plugin settings, ignored now",

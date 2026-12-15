@@ -50,6 +50,7 @@ const GROUP_OF = {
   "proposed-change": "consent",
   "runner-write": "consent",
   "runner-dispatch": "consent",
+  "pool-move": "consent",
   "sign-in": "consent",
   "old-harness-plugins": "consent",
   signing: "consent",

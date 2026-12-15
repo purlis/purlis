@@ -321,7 +321,8 @@ fn named(root: &Path) -> Vec<String> {
     let kept = local::dispatch_mine_in(root)
         .into_iter()
         .chain(local::dispatch_seen_in(root))
-        .map(|one| one.workspace);
+        .map(|one| one.workspace)
+        .chain(local::dispatch_mine_pool(root).into_iter().map(|one| one.workspace));
     for name in kept.chain(committed_at(root).into_iter().map(|one| one.workspace)) {
         if crate::contain::workspace_name_ok(&name) && !names.contains(&name) {
             names.push(name);
