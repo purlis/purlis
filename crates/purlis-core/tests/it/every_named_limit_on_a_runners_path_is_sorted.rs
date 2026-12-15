@@ -53,10 +53,110 @@ const TREES: &[&str] = &[
     "crates/session-protocol/src/session.rs",
     "crates/host/src/reach.rs",
     "crates/host/src/relay.rs",
+    "crates/host/src/code.rs",
+    "crates/host/src/code",
+    "crates/purlis-core/src/codelink.rs",
+    "crates/purlis-core/src/codelink",
 ];
 
 /// Every one: its file, its name, its group, and why.
 const SORTED: &[(&str, &str, Group, &str)] = &[
+    (
+        "crates/host/src/code.rs",
+        "TRANSFER_WITHIN",
+        Security,
+        "how long a send that names no bounds of its own holds a runner's transfer; a pool's codeSendTime is given with each send (1.65), up to LONGEST_TRANSFER_SECS",
+    ),
+    (
+        "crates/purlis-core/src/codelink.rs",
+        "BASES_NAMED",
+        Internal,
+        "how many commits a sentence names: the refusal carries every one",
+    ),
+    (
+        "crates/purlis-core/src/codelink.rs",
+        "ORIGIN_MOST",
+        Security,
+        "bounds what a peer can make a runner hold: the longest origin URL a clone is named or given with (#3985)",
+    ),
+    (
+        "crates/purlis-core/src/codelink.rs",
+        "SNAPSHOT_WITHIN",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/purlis-core/src/codelink.rs",
+        "ATTR_SOURCE_SINCE",
+        Internal,
+        "what the format or a tool holds: the first git with --attr-source",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_REPOS",
+        Security,
+        "bounds what a task's files make a runner's check walk or hold; past it the list is not whole, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_FOLDERS",
+        Security,
+        "bounds what a task's files make a runner's check walk or hold; past it the list is not whole, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_STASHES",
+        Security,
+        "bounds what a task's files make a runner's check walk or hold; past it the list is not whole, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_NAMED_OUTSIDE",
+        Internal,
+        "how many files a sentence names: the rest are counted",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_DEPTH",
+        Security,
+        "keeps the folders a walk holds open far under a process's limit, however deep a task nests them; deeper ones are said, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_SAID_OUTSIDE",
+        Internal,
+        "how many sentences a runner gives: the rest are counted",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "CHANGED_WITHIN",
+        Internal,
+        "what the system's clock holds: how coarsely a file system stamps a change",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "LOOK_WITHIN",
+        Internal,
+        "how long a fresh runner's check runs before it stops and keeps the runner: measured on CI (2026-11-05), a bound that fails closed",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_IMAGE_FOLDERS",
+        Security,
+        "bounds the one look through a runner's image for where its user may write; past it the look is not whole, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_OWN_FILES",
+        Security,
+        "bounds what a runner keeps to look at again; past it what it found is not whole, which keeps the runner",
+    ),
+    (
+        "crates/purlis-core/src/codelink/held.rs",
+        "MOST_CHANGED",
+        Security,
+        "bounds what a task's files make a runner's check walk or hold; past it the list is not whole, which keeps the runner",
+    ),
     (
         "app/src-tauri/src/hostedsessions.rs",
         "LINK_WITHIN",

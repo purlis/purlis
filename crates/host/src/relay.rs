@@ -55,8 +55,10 @@
 //! **Code is relayed for the window alone** (1.34, #2046): `take_code` and `give_code` are sent
 //! on for a `local-ui` client, and the code stream the other host opens for one is joined to a
 //! stream on that client's link under the same header, byte for byte both ways, as it comes. A
-//! code stream is never parked or carried over: a transfer the link ended under is refused, and
-//! the window sends it again.
+//! code stream is never parked or carried over here: a transfer the link ended under is refused,
+//! and the window sends again on a new stream. What the runner keeps of the ended one is its
+//! host's, in its code store (`purlis_core::codelink::store`), which no chat reaches, never the
+//! relay's.
 //!
 //! **A runner chat's browser runs on the runner, relayed for the window alone** (1.38, #2050):
 //! its start, its views, its chat's acts, the person driving it and a login purlis performs in

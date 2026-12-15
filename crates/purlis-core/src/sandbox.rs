@@ -3076,6 +3076,11 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
     // chat reaches it.
+    // ...and a runner's code store (#9354, ADR 0067 as amended 2026-12-15): what an ended send
+    // brought and the forge's quarantine repositories, from which a project's clone is built. A
+    // chat that wrote it would choose what a clone holds, or plant what a credentialed fetch runs
+    // with, and one that read the quarantine would read what a forge credential fetched. Held
+    // before its host first makes it, so a chat started first finds it held once it is there.
     for data in Homes::data_homes(machine) {
         for dir in [
             crate::forgewire::OBJECT_CACHE_DIR,
@@ -3085,6 +3090,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::mergequeued::DIR,
             crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
+            crate::codelink::store::DIR,
         ] {
             paths.push(Denial {
                 class: Class::Integrity,
