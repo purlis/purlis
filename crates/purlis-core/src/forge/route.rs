@@ -216,6 +216,7 @@ impl Resolver {
     /// what an earlier layout of them left there ([`super::etag::sweep_earlier_layouts`],
     /// #9674).
     pub fn etags_in(mut self, config_root: &Path) -> Resolver {
+        super::etag::sweep_earlier_layouts(config_root);
         self.etags = Etags::Machine(config_root.to_path_buf());
         self
     }

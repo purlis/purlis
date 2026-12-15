@@ -1721,7 +1721,18 @@ impl Asker {
     /// is the one place every read passes, so no reader can keep one by building a plain
     /// [`Call::get`].
     pub(super) fn send(&self, caller: &Caller, call: &Call) -> Result<Reply, NoAnswer> {
-        let _ = super::gitlab::answers_project_records;
+        let never_kept;
+        let call = match &call.endpoint {
+            super::transport::Endpoint::Rest { method: None, path }
+                if self.kind() == Kind::GitLab
+                    && call.conditional.kept
+                    && super::gitlab::answers_project_records(path) =>
+            {
+                never_kept = call.clone().never_kept();
+                &never_kept
+            }
+            _ => call,
+        };
         let answer = match self.transports.for_caller(caller) {
             Ok(transport) => transport.send(&self.forge, call),
             Err(refused) => Err(NoAnswer::Refused(refused.to_string())),
