@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797337037245,
+  "lastUpdate": 1797339126808,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -33526,6 +33526,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 127, 127, 129, 129, 148, 129, 131, 119, 126 ms; worst 148 ms; commit 931931655addf02675c1df475220d071ba452862, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7e2bf392c7db6c094410d1bc012b00c80d1d7584",
+          "message": "Dispatch records after #9633's review: every reader of a persona chat's session record reads its newest (#9641) (#9666)\n\n* A chat's build runs below the window: the shim starts cargo under the utility QoS clamp on macOS (#8558)\n\nSlots bound how many cores chats' builds take, not who runs first. Under a load\nof fresh short-lived processes, as a build's rustc runs are, a 27 ms piece of\ndefault-priority work took 190 ms at the median; with the load clamped to\nutility, 24 ms. A chat's sandbox refuses setpriority (nice, taskpolicy -b), and\nthe clamp needs nothing refused.\n\n- background::below_the_window: taskpolicy -c utility on macOS, plain elsewhere.\n- The shim runs the build half under it, and plain where the wrapper is missing\n  or exits 70 having run nothing.\n- The real-cargo slot test's build script writes each log line in one write:\n  two scripts start together, and writeln! on a File wrote in pieces.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9T3994WCKK0NYRA1HY6CV82\nPurlis-Persona: steward\n\n* Red first: a close's answer reads every dispatch record in the store (#8558)\n\nA test-only count of whole-store reads (dispatchrecord::whole_reads_on_this_thread),\nand a test that a close clears its task's row without one. On main the close's\nanswer reads the store twice (clear_row's finished::listed, then\nfinished::clear's), so this commit's app test is red; the next commit is the fix.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9T3994WCKK0NYRA1HY6CV82\nPurlis-Persona: steward\n\n* A close clears its task's row by the task's record, and names its slow steps (#8558)\n\nThe close read every dispatch record in the store twice before it answered\n(clear_row's finished::listed, then finished::clear's). It now reads the task's\nrecord id through the store's summary while the chat is still known, and clears\nthat row alone (finished::clear_asked_by). A task whose chat had closed already\nis cleared as before.\n\nA slow close's log line now says how long it waited for the lock a dispatch is\ndecided under, closed under it, and cleared its row: today one close held its\nasker for 60 s and nothing said which step.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9T3994WCKK0NYRA1HY6CV82\nPurlis-Persona: steward\n\n* A session record reads and writes only the dispatch records it changes (#8558)\n\nA chat's session record read every record in the store and rewrote each\nrecord the chat had ever asked for (asker_last_record), under the store's\nlock. A steward with hundreds of tasks rewrote hundreds of files before\nthe answer, which timed out under a build's load (os error 35).\n\n- session_recorded reads the running records and, through the ended\n  summary, only the ended ones the chat worked or asked for since its\n  last record. It writes only the records it changes.\n- The chat's newest record is kept once, in\n  app/dispatches/askers/<ULID>.json (plane-format.md, Clone state), and\n  read through dispatchrecord::asker_last_record and askers::wrote (a\n  Resume). Retention collects the file after 30 days unwritten.\n- One read counter for tests: the per-file reads module, now under\n  test-support; the whole-store counter is gone. The close test from\n  #9626 becomes a store-size test: 300 seeded records, and the close's\n  answer must read fewer than 30.\n\nMeasured: one session record in a store of 3,000 ended dispatches took\n30 to 38 s at the median before, and 0.5 to 1.3 s after, at loads of 5\nto 77.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TDFCZE8R5PMG463481WSQB\nPurlis-Persona: steward\n\n* The build-slot shim's clamp: a build runs once, and a missing program says so as purlis says it (#8558, #9626's review)\n\n- taskpolicy -c sets the QoS clamp in its spawn attributes and spawns\n  the build in its own place, so it has no refusal of its own to exit\n  with: the shim no longer reads a 70 as \"not lowered\" and runs the\n  build again plain. Only -b's 70 is read that way.\n- A program taskpolicy cannot spawn made it exit 66 with its own\n  message. The shim now wraps only a runnable file, so a missing\n  program says \"purlis: ... did not start\" and exits 127 as before.\n- taskpolicy -c utility -- <program>: the program is never read as a\n  flag.\n- background.rs's header and docs/design/build-slots.md say what -c\n  does.\n\nRed first, locally: on the previous shim a build exiting 70 ran twice.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TDFCZE8R5PMG463481WSQB\nPurlis-Persona: steward\n\n* Red first: a close holds the deciding lock while it sees to its files (#8558)\n\nA test-only pause in a close's files (planes::tests_pause), placed where\nthe close moves its kept reports and records its spool, and a test that a\ndispatch ask is let through while that runs. On this commit the close\ndoes all of it under the lock a dispatch is decided under, so the ask\nwaits out the pause and the test is red; the next commit is the fix.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TDFCZE8R5PMG463481WSQB\nPurlis-Persona: steward\n\n* A close lets go of the deciding lock before it sees to its files, and reads its task's records after (#8558, #9626's review)\n\nThe close made its decision and did its file IO under one hold of the\nlock a dispatch is decided under, so every dispatch ask, the asker's own\nretries of the close included, waited for the IO.\n\n- end_chat is split: end_chat_held keeps the decision (stops, the owed\n  report, the record's end, the chat off the board, waiters settled);\n  an AfterClose value carries the IO (the spool, kept reports moved to\n  the workspace, unread reports marked, the worktree look-up, the kept\n  screen and browser timeline). close_chat_held queues it, and\n  stops_carry_on, which every caller runs once the lock is let go, does\n  it. A close under no lock does it at once.\n- The worktree look-up is split the same way: worktree_owner under the\n  lock, worktree_to_tidy (a ledger read) after.\n- A dispatch close takes only the task's chat_ref under the lock, and\n  reads its records (dispatchrecord::worked_by) after (review 2a). It\n  clears every finished one this asker asked for, as clear_row did\n  (review 2b).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TDFCZE8R5PMG463481WSQB\nPurlis-Persona: steward\n\n* A close's kept reports are handed on under its lock, before the chats it asked close with it (#8558)\n\nMoving them after the lock let handoff::close_reported, which runs under\nit, change how a reporting task stood first, so a report its asker never\nread raised a needs-you item on a task that was ending at it\n(a_report_still_waiting_when_its_asker_closes_raises_no_item_on_a_task_ending_at_it,\nred in CI on the previous head). Whether a report has nowhere to go is a\ndecision, so orphan_kept, unread_at_close and reports_have_nowhere_to_go\nrun under the lock again, in their old order. Only the spool, the kept\nscreen, the browser timeline and the worktree look-up wait for it to be\nlet go.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9TDFCZE8R5PMG463481WSQB\nPurlis-Persona: steward\n\n* Red first: dispatch records after #9633's review (#9641)\n\nFour tests that fail on the base: a dispatch whose record write failed is\nnever listed again once it has ended; a record written over at its task's\nstart drops the session record that listed it; a downgrade's newer key loses\nto the chat's older file; and a persona chat's session record reads and\nrewrites every dispatch it ever worked. The close's lock test is ordered by\na gate the close waits at, not by a three-second pause.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V89BNKV77RM631YXCD39MA\nPurlis-Persona: steward\n\n* Dispatch records after #9633's review: failed writes, write-overs, downgrades and the worker side (#9641)\n\n- A session record's write that fails holds the chat's file back: its\n  unlisted_from is when the earliest such dispatch was opened, so the next\n  record looks at it again.\n- A record written over at a worktree task's start (or its failed start)\n  keeps the session record its asking chat listed it on in between.\n- asker_last_record takes the newer of the chat's file and the record's key\n  by their file names' stamps, as a downgrade can leave the key the newer.\n- The worker side reads and writes as the asker side does: a dispatch a chat\n  with a ULID worked names the first record it wrote there, and its newest is\n  read from the chat's file (worker_last_record), so each session record\n  reads only the dispatches opened since and writes none it does not change.\n- The changelog fragment says what moved after a close's lock and what did\n  not.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V89BNKV77RM631YXCD39MA\nPurlis-Persona: steward\n\n* Red first: a report after a relaunch names a persona chat's newest session record (#9641)\n\nThe fix of #9651's review routes the four readers of a dispatch record's worker key, which\nnames a chat's first session record since #9641, through worker_last_record: the catalogue's\nended worker chats, the reports dispatchrestart rebuilds from a record, and the Dispatches\nrow. Each chat's own file is read once per refresh (LastRecords). This commit leaves\nrestored.rs's its_session_record on the raw key, so the app's new relaunch test is seen red\nin CI; the next commit routes it too.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VPDX16P419XVXPNAXFYTJ1\nPurlis-Persona: steward\n\n* A report after a relaunch names a persona chat's newest session record (#9641)\n\nrestored.rs's its_session_record read the dispatch record's worker key, which names a chat's\nfirst session record since #9641. It reads worker_last_record now, as the other readers do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VPDX16P419XVXPNAXFYTJ1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T11:48:34Z",
+          "tree_id": "7c17ba6768aead715503b5cb95c041b29401b87b",
+          "url": "https://github.com/purlis/purlis/commit/7e2bf392c7db6c094410d1bc012b00c80d1d7584"
+        },
+        "date": 1797339117885,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 37, 38, 41, 40, 41, 44, 41 ms; worst 46 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 45, 42, 42, 43, 44, 43, 45, 45, 45 ms; worst 52 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 50, 51, 51, 50, 51, 50, 50, 48, 52 ms; worst 55 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 55, 50, 49, 46, 50, 47, 50, 51, 49 ms; worst 55 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 40, 42, 42, 36, 46, 44, 38, 44 ms; worst 47 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 306.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 305, 311, 303, 317, 305, 307, 306, 308, 301, 342 ms; worst 342 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 47, 41, 46, 42, 49, 42, 42, 45, 52 ms; worst 52 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 125, 153, 130, 126, 124, 130, 122, 142, 121 ms; worst 153 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 41, 41, 38, 42, 46, 43, 37, 40 ms; worst 46 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 40, 35, 37, 38, 38, 38, 37, 38 ms; worst 40 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 38, 38, 44, 40, 45, 43, 43, 40, 43 ms; worst 45 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 43, 43, 41, 43, 41, 41, 42, 44, 40 ms; worst 44 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 56, 46, 42, 42, 38, 42, 37, 52, 37 ms; worst 56 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 263, 260, 262, 258, 258, 264, 282, 259, 255 ms; worst 282 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 48, 43, 52, 47, 42, 52, 44, 42, 51 ms; worst 52 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 142, 114, 135, 124, 123, 131, 128, 133, 128 ms; worst 142 ms; commit 7e2bf392c7db6c094410d1bc012b00c80d1d7584, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
