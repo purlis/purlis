@@ -247,7 +247,6 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
         Class::Model,
         &[
             "asks_waiting",
-            "build_slots",
             "chat_network",
             "chat_work_item",
             "chats_plane_updated",
@@ -333,6 +332,9 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "browser_limits",
             "browser_viewed",
             "browsers_at_quit",
+            // Asks the session host, which the counts fixture keeps none of, so it answers before
+            // the door there; counted once a fixture holds a host (#9561).
+            "build_slots",
             "cancel_engine_download",
             "chat_blocks",
             "chat_branch_folder_skills",
