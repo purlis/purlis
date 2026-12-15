@@ -366,7 +366,7 @@ pub(crate) struct Orders(Mutex<HashMap<PathBuf, Weak<Order>>>);
 /// **The order of one repository** (#9352).
 #[derive(Default)]
 pub(crate) struct Order {
-    /// Held while a take runs: one at a time, in the order asked.
+    /// Held while a take runs: one at a time, in the order their bundles finished arriving.
     turn: Arc<tokio::sync::Mutex<()>>,
     sends: Mutex<Sends>,
 }

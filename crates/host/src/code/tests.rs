@@ -1631,6 +1631,10 @@ async fn a_queued_take_out_of_time_says_another_send_held_the_repository() {
     runner.recorded.gate.open();
     answered(running).await.expect("the first take lands");
     assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
+    second
+        .is_answered(3, WAITS)
+        .await
+        .expect("the queued send's claim was let go");
 }
 
 /// **The order is one per repository** (R-054): a take of another repository is not held up.
