@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797344621389,
+  "lastUpdate": 1797346309144,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -33886,6 +33886,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 137, 133, 129, 131, 127, 123, 121, 123, 143, 127 ms; worst 143 ms; commit acd14f1df912dfca0ce486ca69eaced0cad90cdc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "795a27a334c7e3c117d0d1246fa6688c6a93f972",
+          "message": "GitLab's lock reads its CI route, and an answer holding secrets is never stored (part of #7214) (#9672)\n\n* GitLab's lock reads its CI route: protected variables and runners, and says when rules name roles only (part of #7214)\n\nThe GitLab read now asks builds_access_level, the project's CI/CD\nvariables and its group and project runners, beside the protected\nbranches and tags, into the same lock states the GitHub read gives.\nAn unprotected variable, a runner taking jobs from any ref, or a runner\nwhose details are refused is an acceptable gap; a refused variables list\nor an unknown CI state or access level cannot be read. Rules that name\nno user or group add a residual saying so (free tier). The window's\nlock row words each new gap and residual.\n\nRecordings are hand-written; live ones wait on #9436.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TZ8YX1WE2QX16NFKK0CYFG\nPurlis-Persona: steward\n\n* plane-format: the lock cache's v3 carries GitLab's CI route; the CI gaps' identities (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* GitLab's lock: the job token's push, group variables and protected patterns wider than the lock are gaps; lists end on an empty page; a variables list is never quoted (part of #7214)\n\nFix round of #9642's review. The job token's push (row 8) is read and fails closed when\nabsent; a protected branch rule a chat's branch can match is a gap (#9296), so protected is\nno longer read as closed; a project in a group reads its group variables unread; GitHub's\nlock says its CI route is not read. The lock cache moves to v3. A malformed variables answer\nis reported without its first line, which could hold a value.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* The app's bindings carry the merge ask's note on the CI gaps (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* An answer holding secrets is never kept in the ETag store (part of #7214)\n\nThe native transport's ETag store, on disk in the machine tier, kept the\nwhole body of any 200 GET with an etag, below the lock reader's\nQuoted::Never: so a GitLab lock read left the CI/CD variables list,\nvalues included, in a file. A call built Call::never_kept is now neither\nstored nor asked after, and ask_holding_secrets sets it itself. The\nproject record (runners_token on older GitLab), the instance's\napplication settings and a runner's details are read never-kept too.\n\nAlso: a failed secret-holding read says only its status or exit; a\ncached GitLab read with no CI route reads as no entry; the job token's\nmissing field says the GitLab may be too old; new rows for protected\npatterns (another branch exactly, *, CI off) and the variables and\nrunners page caps; the job token residual names its other reaches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9WBNGYG208HMRH3CNP1FDPR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T13:37:17Z",
+          "tree_id": "184959d01822209088fbd641b194b4d598a96a1e",
+          "url": "https://github.com/purlis/purlis/commit/795a27a334c7e3c117d0d1246fa6688c6a93f972"
+        },
+        "date": 1797346293171,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 56, 39, 41, 44, 42, 39, 43 ms; worst 56 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 44, 43, 43, 45, 44, 43, 42, 47, 43 ms; worst 53 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 66, 49, 50, 49, 52, 51, 51, 50, 51 ms; worst 66 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 62, 49, 54, 50, 46, 49, 47, 50, 44, 49 ms; worst 62 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 48, 43, 45, 37, 47, 44, 51, 41 ms; worst 51 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307,
+            "unit": "ms",
+            "extra": "median of 10 switches: 305, 307, 311, 304, 299, 315, 307, 299, 307, 321 ms; worst 321 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 47, 48, 41, 43, 41, 37, 48, 69 ms; worst 69 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 138, 119, 127, 125, 135, 122, 125, 127, 127, 125 ms; worst 138 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 40, 43, 40, 40, 42, 41, 40, 43 ms; worst 45 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 40, 38, 41, 38, 37, 36, 39, 41 ms; worst 41 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 39, 43, 42, 45, 42, 44, 41, 43 ms; worst 45 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 45, 42, 43, 41, 42, 41, 44, 41, 43 ms; worst 45 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 43, 44, 46, 40, 44, 43, 51, 40 ms; worst 51 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 265, 257, 258, 268, 262, 281, 259, 262, 263 ms; worst 281 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 69, 43, 40, 41, 49, 50, 51, 39, 49, 51 ms; worst 69 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 132,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 121, 147, 132, 133, 146, 128, 121, 145, 128 ms; worst 147 ms; commit 795a27a334c7e3c117d0d1246fa6688c6a93f972, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
