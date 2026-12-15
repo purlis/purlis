@@ -725,9 +725,22 @@ use crate::view::{Limits, Views};
 /// word, as before. A field a host before 1.109 does not know it drops, as any. `heads_held`
 /// also answers what the runner can do ([`Answer::Code`]'s `abilities`), so the window learns
 /// it from the answer it already asks for.
+///
+/// 1.110 adds [`BUSY`] (#9352): a runner's host runs one take at a time of each repository of a
+/// project, and a `take_code` or a `heads_held` that says it `waits` is refused `busy` at once
+/// where it would have waited its turn, naming the running send where that send named itself
+/// ([`CodeHeld::send_id`], [`RefusalData::send_id`]). Only a link of 1.110 or later is told it
+/// ([`KNOWS_BUSY`]). Every other caller queues for its turn, as a host before 1.110, which reads
+/// no `waits`, never says it.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 109,
+    minor: 110,
+};
+
+/// The version that first says [`BUSY`] (#9352): a link before is never told it.
+pub const KNOWS_BUSY: Version = Version {
+    major: 1,
+    minor: 110,
 };
 
 /// The version that first says the typed refusals of 1.109 ([`NO_ROOM`], [`CAME_SHORT`],
@@ -1228,6 +1241,12 @@ pub const NOT_LINKED: &str = "not_linked";
 /// that changed keeps its own [`KEY_CHANGED`].
 pub const LINK_STOPPED: &str = "link_stopped";
 
+/// Another send of code holds this repository on the runner (1.110, #9352): a take of it is
+/// running, so this `take_code` or `heads_held`, which said it `waits`, was refused at once and
+/// nothing was taken. Its data names the running send where that send named itself
+/// ([`RefusalData::send_id`]). Said only to a link of [`KNOWS_BUSY`] or later.
+pub const BUSY: &str = "busy";
+
 /// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
 /// told [`NOT_STARTED`] in their place.
 pub const TYPED_REFUSALS: &[&str] = &[
@@ -1269,6 +1288,7 @@ pub const REFUSALS: &[&str] = &[
     MISSING_BASE,
     NOT_LINKED,
     LINK_STOPPED,
+    BUSY,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -1667,6 +1687,10 @@ pub enum Command {
         /// What the client gives this send (1.65, spec #4275): none is a host's own bound.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         held: Option<CodeHeld>,
+        /// **The client waits on [`BUSY`] itself** (1.110, #9352): where another send holds the
+        /// repository it is refused at once rather than queued for its turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// The host writes a git bundle of `repo`'s branches back to the client (1.34, #2046): on a
     /// code stream named `transfer`, leaving out every commit `have` reaches, and shuts it once
@@ -1737,6 +1761,9 @@ pub enum Command {
         project: String,
         #[serde(default)]
         repo: String,
+        /// As [`Command::TakeCode`]'s `waits` (1.110, #9352).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
@@ -1876,6 +1903,11 @@ pub struct CodeHeld {
     /// field and still relies on git's own check of the pack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<u64>,
+    /// **The client's name for this send** (1.110, #9352), the same however often it is sent
+    /// again: a second sender that names a send the runner is taking is told so
+    /// ([`RefusalData::send_id`]). A host before 1.110 reads no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<u64>,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`
@@ -3478,13 +3510,15 @@ impl Answer {
 impl Refusal {
     /// **This refusal, as a link of `version` is told it** (1.109, #9345): a code of
     /// [`TYPED_REFUSALS`] is [`NOT_STARTED`] to a link before [`KNOWS_TYPED_REFUSALS`], as it
-    /// was before, and its data goes. Its sentence stays.
+    /// was before, and its data goes. Its sentence stays. So is [`BUSY`] to a link before
+    /// [`KNOWS_BUSY`] (1.110, #9352).
     #[must_use]
     pub fn said_to(self, version: Version) -> Refusal {
-        if version >= KNOWS_TYPED_REFUSALS {
+        let unknown_busy = self.code == BUSY && version < KNOWS_BUSY;
+        if version >= KNOWS_TYPED_REFUSALS && !unknown_busy {
             return self;
         }
-        let code = if TYPED_REFUSALS.contains(&self.code.as_str()) {
+        let code = if unknown_busy || TYPED_REFUSALS.contains(&self.code.as_str()) {
             NOT_STARTED.to_owned()
         } else {
             self.code
@@ -3518,6 +3552,9 @@ pub struct RefusalData {
     /// The commits it is about ([`MISSING_BASE`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oids: Vec<String>,
+    /// The send that is running ([`BUSY`]), where it named itself ([`CodeHeld::send_id`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<u64>,
 }
 
 impl RefusalData {
@@ -5464,6 +5501,7 @@ impl Client {
             checkout,
             moving: false,
             held: None,
+            waits: false,
         })
         .await
     }
@@ -5486,6 +5524,7 @@ impl Client {
             checkout,
             moving: false,
             held,
+            waits: false,
         })
         .await
     }
@@ -5508,6 +5547,7 @@ impl Client {
             checkout: Some(checkout),
             moving: true,
             held: None,
+            waits: false,
         })
         .await
     }
@@ -5530,6 +5570,7 @@ impl Client {
             checkout: Some(checkout),
             moving: true,
             held,
+            waits: false,
         })
         .await
     }
@@ -5610,6 +5651,7 @@ impl Client {
             .call(Command::HeadsHeld {
                 project: project.to_owned(),
                 repo: repo.to_owned(),
+                waits: false,
             })
             .await?
         {
