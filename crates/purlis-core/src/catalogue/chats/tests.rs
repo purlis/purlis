@@ -6,6 +6,18 @@ use serde_json::{Value, json};
 use super::*;
 use crate::state::State;
 
+/// [`super::answer`] for records with no project behind them: each chat's session record is
+/// the one its record names.
+fn answer(open: &[Chat], records: &[Record], workspace: &str, asked: Asked) -> Value {
+    super::answer(
+        Path::new("/nonexistent-plane"),
+        open,
+        records,
+        workspace,
+        asked,
+    )
+}
+
 /// A chat at rest in `alpha`, the person's own, with an id.
 fn chat(id: &str, name: &str) -> Chat {
     Chat {

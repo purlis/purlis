@@ -18771,6 +18771,11 @@ export type RuleShown = {
 /**
  *  **Whether a ruleset protects a merge's base** (R-147), as its row shows it and its Merge hands
  *  back (R-150).
+ * 
+ *  It says nothing of the CI route (#7214): a lock whose only gaps are CI gaps (a variable or a
+ *  runner a pipeline on a chat's branch reaches) still shows `Protects`, since none of them
+ *  uncovers the base. The press is held to those gaps all the same, through the digest of the
+ *  lock's gaps it is bound to.
  */
 export type RulesetShown = 
 /**  A ruleset protects it. */

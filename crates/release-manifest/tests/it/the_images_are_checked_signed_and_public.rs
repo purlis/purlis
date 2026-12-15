@@ -60,6 +60,9 @@ const RUNNER: Image = Image {
         "tools/runner-image-*",
         "tools/image-registry*",
         "tools/fixture-images*",
+        // The dev-lane image's toolchain follows these two (#9610).
+        "rust-toolchain.toml",
+        ".nvmrc",
         ".github/workflows/runner-image.yml",
     ],
     package: "purlis-runner",

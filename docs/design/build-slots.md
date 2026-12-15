@@ -269,6 +269,32 @@ woke 200 to 900 ms late for minutes at a time and a dispatch close took up to 60
   has found to be a runnable file, and spawns any other plain, which says
   `purlis: … did not start` and exits 127 as before.
 
+#### Not the whole harness (#9639)
+
+**A chat's harness is not started under the clamp**, though that would also put the chat's
+other heavy tools (node, vitest, python) below the window. The clamp is inherited by everything
+the harness starts, its hook clients too, and a clamp cannot be lifted by a descendant
+(`taskpolicy -c` only lowers), so each guard verdict would wait on a utility-class process.
+
+Measured on 2026-12-15 in a task chat on this 12-core Mac, under the other chats' real load: a
+server at the app's priority answering a 2 KiB line after 2 ms of work, and a "harness" process,
+plain or under `taskpolicy -c utility`, starting the hook client 150 times one after another.
+The client was either a small program doing the socket round trip or the installed `purlis`
+binary (`--version`, its start alone). Eight rounds of each, plain and clamped interleaved; the
+median of the rounds' percentiles, in ms:
+
+| client | load | plain p50 / p95 | clamped p50 / p95 |
+|---|---|---|---|
+| socket round trip | 48 to 71 | 6.3 / 14.6 | 15.7 / 108.3 |
+| `purlis` start | 48 to 71 | 12.5 / 30.2 | 20.7 / 240.2 |
+| socket round trip | 33 to 49 | 5.0 / 6.3 | 6.7 / 15.2 |
+| `purlis` start | 33 to 49 | 9.2 / 11.8 | 14.5 / 27.9 |
+
+The best rounds agree at p50 (4.8 to 4.9 ms either way for the socket round trip), so the cost
+is in the tail, which is where a guard verdict under load is felt: two to eight times as long at
+p95. Heavy non-cargo work in a chat stays at default priority until it can be clamped without
+its hooks.
+
 ## sccache: measured, and it does overshoot
 
 With the project's compile cache on (`[sandbox] compile-cache = "sccache"`), rustc is run by the

@@ -85,6 +85,8 @@ impl LockReads for Forge {
                 ],
                 classic: vec![],
                 sign_in_can_bypass: Some(false),
+                ci: None,
+                roles_only: false,
             }),
         };
         Facts {

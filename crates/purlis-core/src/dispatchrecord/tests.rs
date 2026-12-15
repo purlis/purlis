@@ -759,6 +759,242 @@ fn a_session_record_reads_and_writes_only_the_records_it_changes_8558() {
 }
 
 #[test]
+fn a_dispatch_whose_record_could_not_be_written_is_listed_on_the_next_session_record_9641() {
+    // #9641: the chat's file moved past a dispatch whose write failed, so no later session
+    // record looked at it again once it had ended.
+    let (_d, root) = project();
+    let now = jiff::Timestamp::now();
+    let hour = jiff::SignedDuration::from_hours(1);
+    let asked = minted_before(now, hour * 2);
+    open_as(
+        &root,
+        asked.clone(),
+        a_handoff(),
+        at("2026-10-07T12:00:00Z"),
+    )
+    .unwrap();
+    close(&root, &asked, Ending::default(), at("2026-10-07T12:30:00Z")).unwrap();
+    let first = "workspaces/alpha/sessions/20261007-130000-first.md";
+
+    failing_writes::set(true);
+    let changed = session_recorded_at(&root, &steward(), first, now - hour);
+    failing_writes::set(false);
+    assert_eq!(changed, 0, "its write failed");
+    assert_eq!(read(&root, &asked).unwrap().asker.session_record, None);
+
+    let second = "workspaces/alpha/sessions/20261007-150000-second.md";
+    assert_eq!(session_recorded_at(&root, &steward(), second, now), 1);
+    assert_eq!(
+        read(&root, &asked).unwrap().asker.session_record.as_deref(),
+        Some(second),
+        "the dispatch is listed on the record after the one whose write failed"
+    );
+}
+
+/// A worktree task's record as it is opened before its cut ([`before_its_start`]): its chat
+/// has a number and no id yet.
+fn opened_before_the_cut() -> Opening {
+    Opening {
+        mode: Mode::Task,
+        worker: Worker {
+            chat: ChatRef {
+                chat: 12,
+                id: None,
+                name: "the fix".to_owned(),
+                persona: Some("devops".to_owned()),
+            },
+            harness: None,
+            profile: Some("work".to_owned()),
+            session_record: None,
+        },
+        place: Place {
+            worktree: Some(Worktree {
+                repo: "purlis".to_owned(),
+                piece: "the-fix".to_owned(),
+                branch: Some("the-fix".to_owned()),
+                removed: None,
+                kept: Vec::new(),
+            }),
+            ..a_handoff().place
+        },
+        ..a_handoff()
+    }
+}
+
+#[test]
+fn a_record_written_over_at_its_chat_s_start_keeps_the_session_record_that_lists_it_9641() {
+    // #9641: the record opened before a worktree task's cut is written over when its chat
+    // starts (or fails to). Its asking chat may write a session record in between, which lists
+    // it; the write-over dropped that, and the chat's file had moved past the dispatch, so no
+    // later record listed it either.
+    let (_d, root) = project();
+    let id = mint();
+    open_as(
+        &root,
+        id.clone(),
+        opened_before_the_cut(),
+        at("2026-10-07T12:00:00Z"),
+    )
+    .unwrap();
+    assert!(before_its_start(&read(&root, &id).unwrap()));
+    let path = "workspaces/alpha/sessions/20261007-120100-rollout.md";
+    assert_eq!(session_recorded(&root, &steward(), path), 1);
+
+    let started = Opening {
+        worker: Worker {
+            chat: ChatRef {
+                id: Some("01K6W0RKER000000000000000C".to_owned()),
+                ..opened_before_the_cut().worker.chat
+            },
+            harness: Some("claude".to_owned()),
+            ..opened_before_the_cut().worker
+        },
+        ..opened_before_the_cut()
+    };
+    open_as(&root, id.clone(), started, at("2026-10-07T12:02:00Z")).unwrap();
+
+    let record = read(&root, &id).unwrap();
+    assert_eq!(
+        record.worker.harness.as_deref(),
+        Some("claude"),
+        "written over"
+    );
+    assert_eq!(
+        record.asker.session_record.as_deref(),
+        Some(path),
+        "still listed on the record its chat wrote before the start"
+    );
+    assert_eq!(asker_last_record(&root, &record).as_deref(), Some(path));
+}
+
+#[test]
+fn a_record_an_older_build_named_a_newer_session_record_on_is_read_as_newer_9641() {
+    // #9641: after a downgrade, a build from before #8558 keeps a chat's newest record on each
+    // dispatch it asked for and never writes the chat's file. Back on this build, the file
+    // was preferred, though it named an older record.
+    let (_d, root) = project();
+    let opened = open(&root, a_handoff(), at("2026-10-07T12:00:00Z")).unwrap();
+    let older = "workspaces/alpha/sessions/20261007-130000-before-the-downgrade.md";
+    session_recorded(&root, &steward(), older);
+    let newer = "workspaces/alpha/sessions/20261008-090000-on-the-older-build.md";
+    change(&root, &opened.id, |record| {
+        record.asker_last_record = Some(newer.to_owned());
+        true
+    })
+    .unwrap();
+
+    let record = read(&root, &opened.id).unwrap();
+    assert_eq!(asker_last_record(&root, &record).as_deref(), Some(newer));
+
+    // And the file where it is the newer.
+    let newest = "workspaces/alpha/sessions/20261009-090000-back-on-this-build.md";
+    session_recorded(&root, &steward(), newest);
+    let record = read(&root, &opened.id).unwrap();
+    assert_eq!(asker_last_record(&root, &record).as_deref(), Some(newest));
+}
+
+#[test]
+fn a_session_record_reads_and_writes_only_the_dispatches_its_chat_worked_that_it_changes_9641() {
+    // #9641, as #8558 for the asker: every session record a persona chat wrote rewrote every
+    // dispatch it had ever worked, to name it as the newest.
+    let (_d, root) = project();
+    let now = jiff::Timestamp::now();
+    let hour = jiff::SignedDuration::from_hours(1);
+    const WORKED: usize = 30;
+    let mut worked = Vec::new();
+    for _ in 0..WORKED {
+        let id = minted_before(now, hour * 2);
+        open_as(&root, id.clone(), a_handoff(), at("2026-10-07T12:00:00Z")).unwrap();
+        close(&root, &id, Ending::default(), at("2026-10-07T12:30:00Z")).unwrap();
+        worked.push(id);
+    }
+    let first = "workspaces/beta/sessions/20261007-130000-first.md";
+    assert_eq!(
+        session_recorded_at(&root, &devops(), first, now - hour),
+        WORKED
+    );
+    let _ = reads::taken();
+    let wrote = writes_to(&root);
+
+    let second = "workspaces/beta/sessions/20261007-150000-second.md";
+    session_recorded_at(&root, &devops(), second, now);
+
+    let reads = reads::taken();
+    let writes = writes_to(&root) - wrote;
+    assert!(
+        reads <= 2,
+        "{reads} records read for one session record of a chat that worked {WORKED}"
+    );
+    assert_eq!(writes, 0, "{writes} records written: none of them changes");
+    for id in &worked {
+        let record = read(&root, id).unwrap();
+        assert_eq!(record.worker.session_record.as_deref(), Some(first));
+        assert_eq!(worker_last_record(&root, &record).as_deref(), Some(second));
+    }
+}
+
+/// A task `devops` worked and reported on, then the two session records it wrote after it, an
+/// hour apart, as #9641 keeps them: the record's key names the first, the chat's file its newest.
+fn a_task_reported_then_two_session_records(root: &Path) -> (Record, &'static str) {
+    let now = jiff::Timestamp::now();
+    let hour = jiff::SignedDuration::from_hours(1);
+    let id = minted_before(now, hour * 2);
+    let task = Opening {
+        mode: Mode::Task,
+        ..a_handoff()
+    };
+    open_as(root, id.clone(), task, at("2026-10-07T12:00:00Z")).unwrap();
+    let ending = Ending {
+        report: Some(done("healthy")),
+        usage: None,
+    };
+    close(root, &id, ending, at("2026-10-07T12:30:00Z")).unwrap();
+    let first = "workspaces/beta/sessions/20261007-130000-first.md";
+    let second = "workspaces/beta/sessions/20261007-150000-second.md";
+    session_recorded_at(root, &devops(), first, now - hour);
+    session_recorded_at(root, &devops(), second, now);
+    let record = read(root, &id).unwrap();
+    assert_eq!(record.worker.session_record.as_deref(), Some(first));
+    (record, second)
+}
+
+#[test]
+fn a_restored_report_names_the_persona_chat_s_second_session_record_not_its_first() {
+    // #9641's review: the record's key names the chat's first since #9641, and a report rebuilt
+    // from the record (after a relaunch, or taken back) read it as the chat's newest.
+    let (_d, root) = project();
+    let (record, second) = a_task_reported_then_two_session_records(&root);
+
+    let told = crate::dispatchrestart::report_of(&root, &record).expect("its report");
+
+    assert_eq!(
+        told.task.and_then(|task| task.record).as_deref(),
+        Some(second)
+    );
+}
+
+#[test]
+fn the_chats_feed_names_an_ended_persona_chat_s_second_session_record_not_its_first() {
+    // #9641's review: the `purlis.chats` feed's ended worker chats read the record's key.
+    let (_d, root) = project();
+    a_task_reported_then_two_session_records(&root);
+    let asked = crate::catalogue::chats::Asked {
+        history: true,
+        limit: crate::catalogue::chats::HISTORY_DEFAULT,
+    };
+
+    let data = crate::catalogue::chats::answer(&root, &[], &list(&root), "beta", asked);
+
+    let named: Vec<&str> = data["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|chat| chat["session_record"].as_str())
+        .collect();
+    assert_eq!(named, ["20261007-150000-second.md"]);
+}
+
+#[test]
 fn the_persona_chat_s_own_session_record_is_named_on_its_dispatch() {
     let (_d, root) = project();
     let opened = open(&root, a_handoff(), at("2026-10-07T12:00:00Z")).unwrap();
@@ -2530,9 +2766,15 @@ fn the_persona_chat_s_newest_session_record_is_the_one_its_dispatch_names() {
     session_recorded(&root, &devops(), "workspaces/beta/sessions/first.md");
     session_recorded(&root, &devops(), "workspaces/beta/sessions/second.md");
 
+    // The record names the first it wrote; the newest is kept once, in the chat's file
+    // (#9641).
     let record = read(&root, &opened.id).unwrap();
     assert_eq!(
         record.worker.session_record.as_deref(),
+        Some("workspaces/beta/sessions/first.md")
+    );
+    assert_eq!(
+        worker_last_record(&root, &record).as_deref(),
         Some("workspaces/beta/sessions/second.md")
     );
     assert!(sound(&record));
@@ -3468,7 +3710,7 @@ fn a_drawing_hands_history_a_task_once_it_ended_after_it_was_drawn_running() {
     };
     let listed = |drawing: &mut Drawing, now| -> Vec<(String, String)> {
         let records = &drawing.drawn_at(&root, now).records;
-        crate::catalogue::chats::answer(&[], records, "beta", asked)["chats"]
+        crate::catalogue::chats::answer(&root, &[], records, "beta", asked)["chats"]
             .as_array()
             .unwrap()
             .iter()

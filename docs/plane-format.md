@@ -2022,18 +2022,26 @@ and its tab says so (#3787).
   file per repo, named as `item-cache/<hash>.json` names its files: `<hash>` is the SHA-256, in
   lower-case hex, of the repo's place (`github:github.com/acme/api`), so no name from a forge
   reaches a path. One JSON object: `v`
-  (2), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
+  (3), `place`, `read_at` (when the forge was read, RFC 3339), `facts` (what the person's
   sign-in read of the repo's rulesets and protection: `repo`, `who_acts` (the sign-in's `login`,
   shown only, and the forge's `id` of its user, by which a bypass list names the person, #9449),
   and `read`, either
   `{"Ok": …}` with the forge's own id of the repo (`repo_id`), the rulesets (each with the
-  forge's own `id`), classic protection and the forge's own "can this sign-in bypass", or
+  forge's own `id`), classic protection, the forge's own "can this sign-in bypass", `ci` (#7214: the CI route
+  GitLab's reader reads, absent where a forge's reader does not read it, as GitHub's: `on`,
+  `job_token_pushes`, `unprotected_variables` by `key` and `environment_scope`, never a value,
+  `runners`, each a runner by `id` and `name` with `takes` (`ProtectedRefs`, `AnyRef` or
+  `Unread`), `group`, the group the project is in by `id` and `name` (`null` for a user's
+  project), and `protected_patterns`, each protected branch rule that a branch other than the
+  ones the lock covers can match, by `id` and `pattern`) and `roles_only` (`true` where every
+  protection rule names roles only, absent otherwise), or
   `{"Err": "<why it could not be read>"}`, and `passing`, `true` where that failure may pass by
   itself (the forge did not answer, or failed on its own side) and absent otherwise, #9491), as
   `purlis_core::forge::lock`'s types as serde writes them, so a renamed variant, or a file of an older shape (before #9434 a ruleset had no
   `id` and the facts no `repo_id`; `v` 1, before #9449, named a user by a bare text, classic
-  protection's actors with no list, and GitHub's deploy key bypass with no keys), reads as no
-  entry. A GitHub deploy key bypass is read with the repo's write keys only on a ruleset whose
+  protection's actors with no list, and GitHub's deploy key bypass with no keys; `v` 2, before
+  #7214's CI route, had no `ci` for a GitLab repo, which would read as a route not read), reads
+  as no entry. A GitHub deploy key bypass is read with the repo's write keys only on a ruleset whose
   bypass list the lock reads (one that covers a ref the lock covers); elsewhere it carries `[]`
   and no gap shows it. It keeps no lock state: the
   state is `forge::lock::read` of `facts` with the acceptances held now, so an accept or a
@@ -2076,6 +2084,13 @@ and its tab says so (#3787).
   the branch `~DEFAULT_BRANCH` named when read where a pattern is that (else `null`), so a
   ruleset widened to more refs, or a new default branch, reads open again. A classic protection
   bypass names its `list`: `PullRequestAllowance`, `PushRestriction` or `AdminsNotEnforced`.
+  The CI route's gaps (#7214): a variable is named by its `key` and `environment_scope` both
+  (`{"CiVariableUnprotected": {"variable": {"key": "NPM_TOKEN", "environment_scope": "*"}}}`), so
+  the same key in another scope reads open again; a runner (`CiRunnerUnprotected`,
+  `CiRunnerUnread`) and the group whose variables are not read (`CiGroupVariablesUnread`) by the
+  forge's id, as a user is; a protected branch rule wider than the lock
+  (`CiProtectedBranchPattern`) by its `id` and `pattern` both; and the job token's push
+  (`CiJobTokenPushes`) by itself.
 - **Access:** no chat reads or writes it: the sandbox holds `lock-accepted` in every spelling of
   the data home, for every harness (`sandbox::kept_by_purlis`). A chat that wrote it could
   accept a way past the lock for the person; one that read it would learn which ways the
@@ -7828,7 +7843,14 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   `session_record` (the asking chat's session record, once it wrote one after this dispatch,
   by its project-relative path); `persona` — the persona dispatched to, absent for none;
   `worker` — the persona chat: `chat`, `id`, `name`, `persona`, `harness`, `profile`, and
-  `session_record` (its own: the newest it wrote, #1513); `task` — the task's name, absent where the
+  `session_record` (its own, #1513: since #9641 the first it wrote after this dispatch, for a
+  chat with a ULID, whose newest is kept once in its
+  [`app/dispatches/askers/<ULID>.json`](#appdispatchesaskersulidjson--each-asking-chats-newest-session-record);
+  a reader takes the newer of the two by their file names' stamps,
+  `dispatchrecord::worker_last_record`, and a build before #9641 wrote the newest here. A build
+  from before #9641 reads only this key, so on it a persona chat's row, its restored report and
+  the `purlis.chats` feed name the first record it wrote for the dispatch, not its newest);
+  `task` — the task's name, absent where the
   dispatch gave none; `place` — where it worked: `workspace` (absent for the project's root),
   `folder` (relative to the project, `.` for its root, or absolute for one outside it),
   `worktree` (`{"repo", "piece", "branch"?, "removed"?, "kept"?}`, absent unless the dispatch gave it
@@ -7954,7 +7976,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     and this key is written only where the record is written anyway** (the dispatch is listed
     on the record now, or its worker wrote it): it may name an older record than the chat's
     newest. A reader takes the chat's file where it was written after the dispatch opened, and
-    this key otherwise (`dispatchrecord::asker_last_record`). A build from before #8558 reads
+    this key otherwise, or where this key's file name has the later stamp, as a build before
+    #8558 left it after a downgrade (`dispatchrecord::asker_last_record`, #9641). A build from before #8558 reads
     only this key, so on it a Resume from a chat's newest record finds that chat by the
     dispatches listed on it, or by those whose key still names it.
   - `earlier` — the reports a task sent before the one `report` holds, oldest first, as
@@ -8309,19 +8332,22 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 
 ### `app/dispatches/askers/<ULID>.json` — each asking chat's newest session record
 - **What:** the newest session record a chat wrote, one file per chat by the chat's ULID
-  (#8558). Before it, each record a chat had asked for kept that itself
+  (#8558), whether it asked for dispatches or worked them (#9641). Before it, each record a chat had asked for kept that itself
   (`asker_last_record`), so every session record the chat wrote read every record in the store
   and rewrote every one it had asked for under the store's lock; for a steward with hundreds of
   tasks, under a build's load, its answer timed out. Now a session record reads the running
   records, which the summary leaves to be read anyway, and of the ended ones (by the summary's
-  entries) those the chat worked and those it asked for since it last wrote a record, and it
-  writes only the records it changes, then this file. What a Resume from a record that no
+  entries) those the chat asked for or worked since it last wrote a record, and it writes only
+  the records it changes, then this file. A dispatch the chat worked names the first record it
+  wrote there (`worker.session_record`), and its newest is read here. What a Resume from a record that no
   dispatch names any longer is matched by (`dispatchrecord::askers::wrote`).
 - **Format:** JSON on one line, trailing `\n`, mode 0600, replaced whole (`rewrite::replace`)
   under purlis's lock on `app/dispatches/`. Only a ULID's name is read or written.
 - **Keys:** `v` — `1`; `last` — the session record's project-relative path; `at` — when the
-  app wrote it, UTC. A dispatch asked for before `at` (less five minutes, for a clock that
-  moved) names a session record already, so the next record looks only at those opened since;
+  app wrote it, UTC; `unlisted_from` — absent unless a dispatch's record could not be written
+  as this one was: when the earliest such dispatch was opened, UTC (#9641). A dispatch asked
+  for or worked before `unlisted_from`, or else `at` (less five minutes, for a clock that
+  moved), names a session record already, so the next record looks only at those opened since;
   with no file, at those opened since the chat's ULID was minted. A file of another `v`, or one
   that does not read, is read as none.
 - **Written by the app** as it writes a chat's session record, for a chat with a ULID; never

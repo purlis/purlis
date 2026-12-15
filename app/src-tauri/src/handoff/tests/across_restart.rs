@@ -617,6 +617,34 @@ fn a_task_s_report_after_a_restart_names_the_session_record_it_wrote_before_it()
     );
 }
 
+#[test]
+fn a_task_s_report_after_a_restart_names_the_second_session_record_it_wrote_not_its_first() {
+    // #9641's review: the dispatch record's key names a chat's first session record since
+    // #9641, and a report after a relaunch read it as the chat's newest.
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_working_task();
+    let first = writes_its_record(&held, task);
+    let second = writes_its_record(&held, task);
+    assert_ne!(first, second, "two records");
+    assert_eq!(
+        record_of(&held, task).worker.session_record.as_deref(),
+        Some(first.as_str()),
+        "the record's key names the first"
+    );
+    let at_quit = quits(&held);
+
+    let (_relaunched, _planes, again, held, _opened) =
+        launches_again(&plane, (host.clone(), planes, held), &at_quit);
+    works(&held, task);
+    reports(&held, &again, task);
+
+    let told = purlis_core::handback::take(held.root(), For::Chat(steward));
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        told[0].task.as_ref().and_then(|task| task.record.clone()),
+        Some(second)
+    );
+}
+
 // ---- review of #1513: an unread record, a stop of every agent, resume then report ---------------
 
 #[test]
