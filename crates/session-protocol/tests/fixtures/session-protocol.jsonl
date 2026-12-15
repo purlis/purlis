@@ -311,4 +311,4 @@
 {"reply":{"re":235,"refused":{"code":"busy","why":"another send of this code is running on the runner, so nothing was taken","data":{"send_id":41}}}}
 {"call":{"id":236,"command":"heads_held","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","waits":true}}
 {"call":{"id":237,"command":"build_slots"}}
-{"reply":{"re":237,"ok":{"build_slots":{"slots":3,"width":4,"builds":[{"project":"01J9PRJCT00000000000000000","chat":4,"label":"cargo test","standing":"held","for_secs":754},{"chat":7,"label":"cargo build","standing":"narrow","for_secs":41},{"project":"01J9PRJCT00000000000000000","chat":12,"label":"a build","standing":"waiting","place":1,"for_secs":320}]}}}}
+{"reply":{"re":237,"ok":{"build_slots":{"slots":3,"width":4,"builds":[{"id":3,"project":"01J9PRJCT00000000000000000","chat":4,"label":"cargo test","standing":"held","for_secs":754},{"id":5,"label":"cargo build","standing":"narrow","for_secs":41},{"id":8,"project":"01J9PRJCT00000000000000000","chat":12,"label":"a build","standing":"waiting","place":1,"for_secs":320}]}}}}

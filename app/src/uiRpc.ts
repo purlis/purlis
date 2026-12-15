@@ -4671,15 +4671,18 @@ export type Build =
 /**  A version with no section and no prerelease suffix. A local build of `main` is one. */
 { kind: "unlisted" };
 
-/**  **One build the pool holds or keeps waiting.** */
+/**
+ *  **One build the pool holds or keeps waiting.** Its chat, name and workspace only where it is
+ *  a build of the project whose line asked.
+ */
 export type BuildShown = {
-	/**  The project its chat is in, where this window holds it. */
-	plane: PlaneId | null,
-	/**  Its chat's number there, where this window holds the project. */
+	/**  The pool's number for it, the same while it holds or waits: what its row is kept by. */
+	id: number,
+	/**  Its chat's number, where it is a build of the project that asked. */
 	chat: number | null,
-	/**  Its chat's name, where the chat is open in this window. */
+	/**  Its chat's name, where the chat is open there. */
 	name: string | null,
-	/**  The workspace its chat works in, where the chat is open in this window. */
+	/**  The workspace its chat works in, where the chat is open there. */
 	workspace: string | null,
 	/**  What it is, from a closed set: `cargo test`, `a build`. */
 	label: string,

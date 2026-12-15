@@ -299,6 +299,8 @@ pub enum Standing {
 /// to a chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
+    /// Its lease: the pool's number for it, the same while it holds, builds narrow or waits.
+    pub lease: u64,
     pub owner: Owner,
     pub label: Label,
     pub standing: Standing,
@@ -481,9 +483,10 @@ impl Pool {
             (&self.held, Standing::Held),
             (&self.overflow, Standing::Narrow),
         ] {
-            let mut these: Vec<&Holding> = holding.values().collect();
-            these.sort_by_key(|holding| holding.since);
-            rows.extend(these.into_iter().map(|holding| Row {
+            let mut these: Vec<(&u64, &Holding)> = holding.iter().collect();
+            these.sort_by_key(|(lease, holding)| (holding.since, **lease));
+            rows.extend(these.into_iter().map(|(lease, holding)| Row {
+                lease: *lease,
                 owner: holding.owner,
                 label: holding.label,
                 standing,
@@ -492,6 +495,7 @@ impl Pool {
         }
         for (at, (since, waiter)) in self.in_line(now).into_iter().enumerate() {
             rows.push(Row {
+                lease: waiter.lease,
                 owner: waiter.owner,
                 label: waiter.label,
                 standing: Standing::Waiting { place: at + 1 },
@@ -681,7 +685,7 @@ impl Pool {
     }
 }
 
-/// **The pool as the session host answers the window** (session protocol 1.110): its shape, and
+/// **The pool as the session host answers the window** (session protocol 1.112): its shape, and
 /// each build with its project, chat, label, place and age ([`Slots::rows`]).
 #[cfg(unix)]
 pub fn listed(slots: &Slots) -> purlis_session_protocol::session::BuildSlots {
@@ -701,8 +705,9 @@ pub fn listed(slots: &Slots) -> purlis_session_protocol::session::BuildSlots {
                     Standing::Waiting { place } => (BuildStanding::Waiting, Some(count(place))),
                 };
                 SlottedBuild {
+                    id: row.lease,
                     project,
-                    chat: row.owner.chat,
+                    chat: Some(row.owner.chat),
                     label: row.label.as_str().to_owned(),
                     standing,
                     place,
@@ -729,7 +734,7 @@ pub fn place_of(
             .filter(|build| build.standing == BuildStanding::Waiting)
     };
     let place = waiting()
-        .filter(|build| build.chat == chat && build.project.as_deref() == Some(project))
+        .filter(|build| build.chat == Some(chat) && build.project.as_deref() == Some(project))
         .filter_map(|build| build.place)
         .min()?;
     let all = u32::try_from(waiting().count()).unwrap_or(u32::MAX);

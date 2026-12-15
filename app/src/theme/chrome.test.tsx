@@ -835,7 +835,7 @@ const DIALOGS: Opened[] = [
             slots: 2,
             builds: [
               {
-                plane: "/home/dev/one",
+                id: 1,
                 chat: 3,
                 name: "steward",
                 workspace: "ide",
@@ -845,7 +845,7 @@ const DIALOGS: Opened[] = [
                 for_secs: 90,
               },
               {
-                plane: null,
+                id: 2,
                 chat: null,
                 name: null,
                 workspace: null,
@@ -858,7 +858,7 @@ const DIALOGS: Opened[] = [
           }}
         />,
       );
-      await userEvent.click(screen.getByRole("button", { name: /^Build slots:/ }));
+      await userEvent.click(screen.getByRole("button", { name: /^Builds:/ }));
     },
   },
   {

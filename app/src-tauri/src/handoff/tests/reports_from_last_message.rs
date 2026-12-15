@@ -783,15 +783,18 @@ fn a_task_whose_command_still_runs_is_said_to_run_and_noted_again_once_it_ends_9
     its_turn_ends_waiting_on(&held, task, one_background_command());
     // purlis can't tell here (the pretend host names no program), so the real look says nothing
     // runs.
-    assert_eq!(crate::silence::still_running(&held, task), None);
+    assert_eq!(
+        crate::silence::still_running(&held, task),
+        purlis_core::silence::Running::CouldNotTell
+    );
 
     // What the operating system answers, and how often the look asked it.
     let holding: RefCell<Option<&str>> = RefCell::new(Some("cargo test -p x"));
     let asked = Cell::new(0);
-    let running = |_: &Held, asked_of: u32| {
+    let running = |_: &Held, asked_of: u32| -> purlis_core::silence::Running {
         assert_eq!(asked_of, task);
         asked.set(asked.get() + 1);
-        holding.borrow().map(str::to_owned)
+        holding.borrow().map(str::to_owned).into()
     };
     let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
 
@@ -839,7 +842,8 @@ fn a_task_whose_command_holds_its_file_for_two_hours_is_noted_as_possibly_stuck_
     let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    let running = |_: &Held, _: u32| Some("cargo test -p x".to_owned());
+    let running =
+        |_: &Held, _: u32| purlis_core::silence::Running::Command("cargo test -p x".to_owned());
     let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
 
     crate::silence::look_with(&held, at(21), &running);
@@ -907,7 +911,7 @@ fn a_quiet_task_queued_for_a_build_slot_is_said_to_wait_for_one_9561() {
     let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    let running = |_: &Held, _: u32| None;
+    let running = |_: &Held, _: u32| purlis_core::silence::Running::Nothing;
     let asked = Cell::new(0);
     let queued = |_: &Held, asked_of: u32| {
         assert_eq!(asked_of, task);

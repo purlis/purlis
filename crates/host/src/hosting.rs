@@ -3286,10 +3286,10 @@ impl Hosting {
     }
 
     /// **Who holds the machine's build slots, and who waits** (1.112, #9561): the pool its hook
-    /// channels share, each build's project named only where the link that asks holds it, so
-    /// no window learns the name of a project it does not hold. Counts and labels only: a label
-    /// is one of a closed set. A link between hosts is refused: the slots are this machine's
-    /// own, and a runner's chats are no window's to list here.
+    /// channels share, each build's project, and its chat's number, named only where the link
+    /// that asks holds it, so no window learns either of a project it does not hold. Counts and
+    /// labels only: a label is one of a closed set. A link between hosts is refused: the slots
+    /// are this machine's own, and a runner's chats are no window's to list here.
     fn build_slots(&self, peer: &Peer) -> Result<Answer, Refusal> {
         if peer.scope() == Scope::RemoteLink {
             return Err(Refusal {
@@ -3312,6 +3312,10 @@ impl Hosting {
                 .project
                 .take()
                 .filter(|project| held_by(&state, project, link).is_some());
+            // Nor the number of a chat in a project the link does not hold.
+            if build.project.is_none() {
+                build.chat = None;
+            }
         }
         Ok(Answer::BuildSlots(slots))
     }

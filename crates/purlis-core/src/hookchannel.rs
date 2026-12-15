@@ -836,10 +836,13 @@ impl purlis_host::Channel for HookChannel {
     }
 }
 
-/// The channel stops: every line still waiting on the window is let go of, then the socket.
+/// The channel stops: every line still waiting on the window is let go of, then the socket, and
+/// the build slots forget the project it was listed under.
 impl Drop for HookChannel {
     fn drop(&mut self) {
         self.relaying.let_go();
+        #[cfg(unix)]
+        self.relaying.stops_slotting();
         drop(
             self.reading
                 .lock()

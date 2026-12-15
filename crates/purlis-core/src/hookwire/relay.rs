@@ -921,6 +921,15 @@ impl Relaying {
         }
     }
 
+    /// **This channel stops** (#9561): the pool forgets the project its builds were listed
+    /// under ([`crate::buildslots::Slots::house_went`]).
+    #[cfg(unix)]
+    pub fn stops_slotting(&self) {
+        if let Some((slots, house)) = lock(&self.build_slots).clone() {
+            slots.house_went(house);
+        }
+    }
+
     /// **Chat `chat` went** (#4374): what starts again under its number asks with no pace.
     pub fn chat_went(&self, chat: u32) {
         self.port_paced.chat_went(chat);

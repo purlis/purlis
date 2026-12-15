@@ -1500,13 +1500,13 @@ pub enum Command {
     /// window's, as `programs_of` is ([`crate::grants::Power::ProgramsOf`]). A host before 1.104
     /// refuses it `unknown_command`, which the window reads as who is open not known.
     OpenChatsOf { project: String },
-    /// **Who holds the machine's build slots, and who waits** (1.110, #9561): every build the
+    /// **Who holds the machine's build slots, and who waits** (1.112, #9561): every build the
     /// host's pool holds, builds narrow past its wait, or keeps waiting, with the project its chat
     /// is in, the chat's number there, the build's label from a closed set, its place where it
     /// waits, and how long. Answered [`Answer::BuildSlots`]. A build's project is named only
     /// where the link that asks holds it. The window's, as `programs_of` is
     /// ([`crate::grants::Power::ProgramsOf`]); a link between hosts is refused it. A host
-    /// before 1.110 refuses it `unknown_command`, which the window reads as no slots to show.
+    /// before 1.112 refuses it `unknown_command`, which the window reads as no slots to show.
     BuildSlots,
     /// The window is quitting (1.13, ADR 0068 §2): the host ends every program it runs as a quit
     /// would, answers once they are gone, and stops. A window's link that ends without it is a
@@ -3171,7 +3171,7 @@ pub enum Answer {
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
-    /// (1.110).
+    /// (1.112).
     BuildSlots(BuildSlots),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
@@ -3299,7 +3299,7 @@ pub struct SignInEnded {
     pub code: Option<i32>,
 }
 
-/// **The machine's build slots**, as [`Command::BuildSlots`] answers them (1.110, #9561):
+/// **The machine's build slots**, as [`Command::BuildSlots`] answers them (1.112, #9561):
 /// how many there are, how wide each is, and every build the pool holds or keeps waiting,
 /// holders first, then builds past their wait, then waiters in their places.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3310,15 +3310,20 @@ pub struct BuildSlots {
     pub builds: Vec<SlottedBuild>,
 }
 
-/// **One build the host's pool holds or keeps waiting** (1.110, #9561).
+/// **One build the host's pool holds or keeps waiting** (1.112, #9561).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlottedBuild {
+    /// The pool's number for it, the same while it holds a slot, builds narrow or waits, and
+    /// never another build's while the host runs: what a window keeps its row by.
+    pub id: u64,
     /// The project its chat is in, as the link that asks holds it; none where that link does
     /// not hold it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// Its chat's number in that project.
-    pub chat: u32,
+    /// Its chat's number in that project; none where [`Self::project`] is none, so a chat of a
+    /// project the asking link does not hold is not counted out to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<u32>,
     /// What it is, one of a closed set (`cargo test`, `a build`): never a chat's own words.
     pub label: String,
     pub standing: BuildStanding,
@@ -3329,7 +3334,7 @@ pub struct SlottedBuild {
     pub for_secs: u64,
 }
 
-/// **Where a build stands in the host's pool** (1.110, #9561).
+/// **Where a build stands in the host's pool** (1.112, #9561).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BuildStanding {
@@ -5435,7 +5440,7 @@ impl Client {
         }
     }
 
-    /// **Who holds the machine's build slots, and who waits** (1.110, #9561).
+    /// **Who holds the machine's build slots, and who waits** (1.112, #9561).
     pub async fn build_slots(&self) -> Result<BuildSlots, CallError> {
         match self.call(Command::BuildSlots).await? {
             Answer::BuildSlots(slots) => Ok(slots),

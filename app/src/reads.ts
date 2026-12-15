@@ -283,10 +283,11 @@ export const READS = {
    */
   poolSetupStanding: readOf("poolSetupStanding", "whileInFlight", []),
   /**
-   * The machine's build slots (#9561): the status bar's Builds item asks it again on a beat while
-   * the window is shown and its project in front (`BuildSlots.tsx`, `whileShown.ts`), since the
-   * session host's pool moves with nothing the core says. Every project's line shares the one ask,
-   * and nothing else (a focus, a switch between projects) asks it.
+   * The machine's build slots, as a project's line shows them (#9561): the status bar's Builds
+   * item asks it again on a beat while the window is shown and drawn and its project in front
+   * (`BuildSlots.tsx`, `whileShown.ts`), since the session host's pool moves with nothing the
+   * core says. Kept by project: each answer names that project's own builds alone. Nothing else
+   * (a focus, a switch between projects) asks it.
    */
   buildSlots: readOf("buildSlots", "whileInFlight", [], { followed: true }),
 } as const;

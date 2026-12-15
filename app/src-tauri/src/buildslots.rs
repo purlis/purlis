@@ -3,16 +3,19 @@
 
 //! **The machine's build slots, as the window shows them** (#9561, part 3 of
 //! `docs/design/build-slots.md`): the status bar's Builds item lists who holds a slot and who
-//! waits, each by its chat, workspace and project, with the build's label and how long.
+//! waits, with the build's label and how long, and names the chat of each build of the project
+//! whose line it stands on.
 //!
 //! The pool is the session host's ([`purlis_core::buildslots`]); this asks the window's own host
-//! (session protocol 1.110) and names each build by what this window holds of its chat. A build
-//! of a project this window does not hold is listed by its label and time alone: the host names
-//! no project the asking link does not hold, and a chat's name is never sent between projects.
-//! Nothing here is written anywhere.
+//! (session protocol 1.112) and names a build only by what the project in front holds of its
+//! chat. A build of any other project, one this window holds too among them, is listed by its
+//! label and time alone: a status line says nothing of a project that is not its own, and the
+//! host names no project the asking link does not hold, nor a chat of one. Nothing here is
+//! written anywhere.
 
-use crate::planes::{PlaneId, Planes};
+use crate::planes::{Held, PlaneId, Planes};
 use purlis_session_protocol::session;
+use std::sync::Arc;
 
 /// **The build slots, as the Builds item lists them.**
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -35,16 +38,17 @@ pub enum BuildStanding {
     Waiting,
 }
 
-/// **One build the pool holds or keeps waiting.**
+/// **One build the pool holds or keeps waiting.** Its chat, name and workspace only where it is
+/// a build of the project whose line asked.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct BuildShown {
-    /// The project its chat is in, where this window holds it.
-    pub plane: Option<PlaneId>,
-    /// Its chat's number there, where this window holds the project.
+    /// The pool's number for it, the same while it holds or waits: what its row is kept by.
+    pub id: u32,
+    /// Its chat's number, where it is a build of the project that asked.
     pub chat: Option<u32>,
-    /// Its chat's name, where the chat is open in this window.
+    /// Its chat's name, where the chat is open there.
     pub name: Option<String>,
-    /// The workspace its chat works in, where the chat is open in this window.
+    /// The workspace its chat works in, where the chat is open there.
     pub workspace: Option<String>,
     /// What it is, from a closed set: `cargo test`, `a build`.
     pub label: String,
@@ -55,39 +59,43 @@ pub struct BuildShown {
     pub for_secs: u32,
 }
 
-/// **`slots` as the window shows them**: each build of a project in `open` named by what that
-/// project holds of its chat, any other by its label and time alone.
-pub(crate) fn shown(
-    slots: session::BuildSlots,
-    open: &[(PlaneId, String, std::sync::Arc<crate::planes::Held>)],
-) -> BuildSlotsShown {
+/// The project a line asks for, with the name the session host holds it by.
+pub(crate) struct InFront {
+    key: String,
+    held: Arc<Held>,
+}
+
+impl InFront {
+    /// The project `held`, by the name the host holds it by: read from its project's files, so
+    /// off the window's thread. None where it has no name to hold it by.
+    pub(crate) fn of(held: Arc<Held>) -> Option<Self> {
+        let key = purlis_core::scaffold::planefile::id_to_hold_by(held.root()).ok()?;
+        Some(Self { key, held })
+    }
+}
+
+/// **`slots` as project `front`'s line shows them**: each of its builds named by what it holds
+/// of the build's chat, every other by its label and time alone.
+pub(crate) fn shown(slots: session::BuildSlots, front: Option<&InFront>) -> BuildSlotsShown {
     let builds = slots
         .builds
         .into_iter()
         .map(|build| {
-            let held = build
-                .project
-                .as_deref()
-                .and_then(|project| open.iter().find(|(_, key, _)| key == project));
-            let (plane, chat, name, workspace) = match held {
-                Some((plane, _, held)) => {
-                    let chats = held.chats();
+            let its = front.filter(|front| build.project.as_deref() == Some(front.key.as_str()));
+            let (chat, name, workspace) = match (its, build.chat) {
+                (Some(front), Some(chat)) => {
+                    let chats = front.held.chats();
                     let workspace = chats
                         .open_now()
                         .into_iter()
-                        .find(|one| one.session == build.chat)
+                        .find(|one| one.session == chat)
                         .and_then(|one| one.workspace);
-                    (
-                        Some(plane.clone()),
-                        Some(build.chat),
-                        chats.shown_name(build.chat),
-                        workspace,
-                    )
+                    (Some(chat), chats.shown_name(chat), workspace)
                 }
-                None => (None, None, None, None),
+                _ => (None, None, None),
             };
             BuildShown {
-                plane,
+                id: u32::try_from(build.id).unwrap_or(u32::MAX),
                 chat,
                 name,
                 workspace,
@@ -108,27 +116,15 @@ pub(crate) fn shown(
     }
 }
 
-/// Each project open in this window, with the name the session host holds it by: read off the
-/// window's thread, as each name is read from its project's files.
-fn keyed(
-    open: Vec<(PlaneId, std::sync::Arc<crate::planes::Held>)>,
-) -> Vec<(PlaneId, String, std::sync::Arc<crate::planes::Held>)> {
-    open.into_iter()
-        .filter_map(|(plane, held)| {
-            let key = purlis_core::scaffold::planefile::id_to_hold_by(held.root()).ok()?;
-            Some((plane, key, held))
-        })
-        .collect()
-}
-
-/// **Who holds the machine's build slots, and who waits** (#9561): none where the session host
-/// keeps none, is too old to say, or does not run here. Off the window's thread: the host is
-/// waited on for at most two seconds.
+/// **Who holds the machine's build slots, and who waits, as project `plane`'s line shows them**
+/// (#9561): none where the session host keeps none, is too old to say, or does not run here.
+/// Off the window's thread: the host is waited on for at most two seconds.
 #[tauri::command]
 #[specta::specta]
 pub async fn build_slots(
     app: tauri::AppHandle,
     planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
 ) -> Result<Option<BuildSlotsShown>, String> {
     #[cfg(unix)]
     {
@@ -137,29 +133,110 @@ pub async fn build_slots(
             return Ok(None);
         };
         let connection = host.connection();
-        let open: Vec<_> = planes
-            .open_now()
-            .into_iter()
-            .filter_map(|plane| Some((plane.clone(), planes.held(&plane).ok()?)))
-            .collect();
+        // Only the project whose line asks: no other project's chat is named on its line.
+        let held = planes.held(&plane).ok();
         crate::answer("build_slots", "who holds the build slots", move || {
             let Some(slots) = connection.build_slots()? else {
                 return Ok(None);
             };
-            Ok(Some(shown(slots, &keyed(open))))
+            Ok(Some(shown(slots, held.and_then(InFront::of).as_ref())))
         })
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, planes);
+        let _ = (app, planes, plane);
         Ok(None)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A build in the host's answer: `project` as the host names it to this window.
+    pub(crate) fn slotted(
+        id: u64,
+        project: Option<&str>,
+        chat: Option<u32>,
+        standing: session::BuildStanding,
+        place: Option<u32>,
+    ) -> session::SlottedBuild {
+        session::SlottedBuild {
+            id,
+            project: project.map(str::to_owned),
+            chat,
+            label: "cargo test".to_owned(),
+            standing,
+            place,
+            for_secs: 95,
+        }
+    }
+
+    /// **Of two projects the window holds, the line of the one in front names only its own
+    /// build** (#9650's review): the host names both projects to the window, and the other's
+    /// build reaches this line with nothing of its project, its root, or its chat's number.
+    /// No chat is open, so no name is read: the named case is
+    /// `handoff::tests::build_slots_shown`, which a sandboxed run cannot start.
+    #[test]
+    fn of_two_held_projects_the_line_in_front_carries_nothing_of_the_other() {
+        let project = |dir: &tempfile::TempDir| {
+            let root = std::fs::canonicalize(dir.path()).expect("canonical");
+            std::fs::write(root.join(purlis_core::plane::MANIFEST), "").expect("a plane");
+            root
+        };
+        let (one, other) = (
+            tempfile::tempdir().expect("a folder"),
+            tempfile::tempdir().expect("a folder"),
+        );
+        let (one, other) = (project(&one), project(&other));
+        let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
+        let front = planes.held(&planes.open(&one)).expect("held");
+        let behind = planes.held(&planes.open(&other)).expect("held");
+        let key = |held: &Held| {
+            purlis_core::scaffold::planefile::id_to_hold_by(held.root()).expect("its name")
+        };
+        let (front_key, behind_key) = (key(&front), key(&behind));
+        let slots = session::BuildSlots {
+            slots: 1,
+            width: 4,
+            builds: vec![
+                slotted(
+                    1,
+                    Some(&front_key),
+                    Some(4),
+                    session::BuildStanding::Held,
+                    None,
+                ),
+                slotted(
+                    2,
+                    Some(&behind_key),
+                    Some(7),
+                    session::BuildStanding::Waiting,
+                    Some(1),
+                ),
+            ],
+        };
+        let said = shown(slots, InFront::of(front).as_ref());
+        assert_eq!(said.builds[0].chat, Some(4), "its own build's chat");
+        assert_eq!(
+            (
+                said.builds[1].chat,
+                &said.builds[1].name,
+                &said.builds[1].workspace
+            ),
+            (None, &None, &None),
+            "the other held project's build is its label and time alone"
+        );
+        let wire = serde_json::to_string(&said).expect("serialised");
+        for leaked in [
+            behind_key.as_str(),
+            behind.root().to_str().expect("utf-8"),
+            "\"chat\":7",
+        ] {
+            assert!(!wire.contains(leaked), "{leaked:?} is on the wire: {wire}");
+        }
+    }
 
     /// **A build of a project this window does not hold is listed by its label and time
     /// alone** (#9561): no chat, name or workspace of another project's is guessed at.
@@ -169,49 +246,33 @@ mod tests {
             slots: 3,
             width: 4,
             builds: vec![
-                session::SlottedBuild {
-                    project: None,
-                    chat: 4,
-                    label: "cargo test".to_owned(),
-                    standing: session::BuildStanding::Held,
-                    place: None,
-                    for_secs: 95,
-                },
-                session::SlottedBuild {
-                    project: Some("not-open-here".to_owned()),
-                    chat: 7,
-                    label: "a build".to_owned(),
-                    standing: session::BuildStanding::Waiting,
-                    place: Some(1),
-                    for_secs: 30,
-                },
+                slotted(1, None, None, session::BuildStanding::Held, None),
+                slotted(
+                    2,
+                    Some("not-open-here"),
+                    Some(7),
+                    session::BuildStanding::Waiting,
+                    Some(1),
+                ),
             ],
         };
-        let shown = shown(slots, &[]);
+        let shown = shown(slots, None);
         assert_eq!(shown.slots, 3);
+        let alone = |id, standing, place| BuildShown {
+            id,
+            chat: None,
+            name: None,
+            workspace: None,
+            label: "cargo test".to_owned(),
+            standing,
+            place,
+            for_secs: 95,
+        };
         assert_eq!(
             shown.builds,
             vec![
-                BuildShown {
-                    plane: None,
-                    chat: None,
-                    name: None,
-                    workspace: None,
-                    label: "cargo test".to_owned(),
-                    standing: BuildStanding::Held,
-                    place: None,
-                    for_secs: 95,
-                },
-                BuildShown {
-                    plane: None,
-                    chat: None,
-                    name: None,
-                    workspace: None,
-                    label: "a build".to_owned(),
-                    standing: BuildStanding::Waiting,
-                    place: Some(1),
-                    for_secs: 30,
-                },
+                alone(1, BuildStanding::Held, None),
+                alone(2, BuildStanding::Waiting, Some(1)),
             ]
         );
     }

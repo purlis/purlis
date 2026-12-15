@@ -141,6 +141,13 @@ impl Slots {
         self.lock().houses.insert(house, project.to_owned());
     }
 
+    /// **Channel `house` closed**: its project's name goes, so a host that held many projects
+    /// over its life keeps the names only of those it hears now. A build of it still in the
+    /// pool is listed with no project, as one of a project no window holds.
+    pub fn house_went(&self, house: u64) {
+        self.lock().houses.remove(&house);
+    }
+
     /// **Who holds and who waits, now** ([`Pool::rows`]), each with the project its chat is in,
     /// where its channel was named one ([`Self::house_is`]). For the window; never told to a
     /// chat.

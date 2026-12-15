@@ -12,10 +12,12 @@
 //! the chat says nothing about it. Each holder's parents are read in this process
 //! (`purlis_same_user::Parents`), never from what the chat printed.
 //!
-//! **Only positive evidence says "still running"**: an `lsof` that is missing, fails or takes
-//! longer than [`crate::restartends::DEADLINE`], a file that is gone or not the chat's own, and
-//! a command whose process left the chat's tree all answer no, and the note says what it said
-//! before, that the command may have ended.
+//! **Only positive evidence says "still running", and only positive evidence says "ended"**: a
+//! file that is gone or not the chat's own, and a command whose process left the chat's tree,
+//! answer that nothing runs. An `lsof` that is missing, fails or takes longer than
+//! [`crate::restartends::DEADLINE`] answers that purlis could not tell ([`Found::CouldNotTell`],
+//! #9648), which the quiet look reads as no change: a command it noted still running is not
+//! said to have ended on it.
 
 use std::path::Path;
 
@@ -40,38 +42,103 @@ pub fn any_below(holders: &[u32], program: u32, parent: impl Fn(u32) -> Option<u
         .any(|&holder| holder != program && purlis_same_user::walk(holder, program, &parent))
 }
 
-/// **The background shells of `pieces` still running below the chat's program `program`**,
-/// each by the file its output goes to, where that file is conversation `conversation`'s own.
-pub fn still_running<'a>(program: u32, pieces: &'a [Piece], conversation: &str) -> Vec<&'a Piece> {
-    pieces
-        .iter()
-        .filter(|piece| piece.kind == Kind::Shell)
-        .filter(|piece| {
-            piece
-                .output
-                .as_deref()
-                .and_then(|output| {
-                    super::last::own_file(Path::new(output), conversation, &piece.id)
-                })
-                .is_some_and(|real| held_below(&real, program))
-        })
-        .collect()
+/// **What `lsof` said of one output file**, for the chat's program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holding {
+    /// A process below the chat's program holds it open.
+    Below,
+    /// None does: `lsof` listed no such process.
+    NotBelow,
+    /// `lsof` is missing, failed or took too long: no evidence either way.
+    CouldNotTell,
 }
 
-/// Whether a process below `program` holds `file` open, as `lsof` lists it.
-fn held_below(file: &Path, program: u32) -> bool {
-    let Some(lsof) = ["/usr/sbin/lsof", "/usr/bin/lsof"]
-        .into_iter()
-        .find(|path| Path::new(path).exists())
-    else {
-        return false;
+/// **`lsof`'s answer for one file, read**: `answered` as [`crate::restartends::within`] gives
+/// it, none where it did not end in time or could not start. Its status 0 lists holders, and 1
+/// says nothing holds it (`-w` keeps a file it cannot read from it); any other end, or none, is
+/// a failure that tells nothing.
+pub fn holding_in(
+    answered: Option<(Option<i32>, String)>,
+    program: u32,
+    parent: impl Fn(u32) -> Option<u32>,
+) -> Holding {
+    match answered {
+        Some((Some(0 | 1), listed)) => {
+            if any_below(&holders_in(&listed), program, parent) {
+                Holding::Below
+            } else {
+                Holding::NotBelow
+            }
+        }
+        _ => Holding::CouldNotTell,
+    }
+}
+
+/// **What a look at a chat's background shells found.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found<'a> {
+    /// These still run below the chat's program.
+    Running(Vec<&'a Piece>),
+    /// None does.
+    Nothing,
+    /// None was found running, and of at least one purlis could not tell.
+    CouldNotTell,
+}
+
+/// **The background shells of `pieces` still running below the chat's program `program`**,
+/// each by the file its output goes to, where that file is conversation `conversation`'s own.
+pub fn still_running<'a>(program: u32, pieces: &'a [Piece], conversation: &str) -> Found<'a> {
+    still_running_by(program, pieces, conversation, &|file, program| {
+        held_below(LSOF, file, program)
+    })
+}
+
+/// [`still_running`], with `held` saying what `lsof` says of each file.
+pub fn still_running_by<'a>(
+    program: u32,
+    pieces: &'a [Piece],
+    conversation: &str,
+    held: &dyn Fn(&Path, u32) -> Holding,
+) -> Found<'a> {
+    let mut running = Vec::new();
+    let mut could_not_tell = false;
+    for piece in pieces.iter().filter(|piece| piece.kind == Kind::Shell) {
+        let Some(real) = piece
+            .output
+            .as_deref()
+            .and_then(|output| super::last::own_file(Path::new(output), conversation, &piece.id))
+        else {
+            continue;
+        };
+        match held(&real, program) {
+            Holding::Below => running.push(piece),
+            Holding::NotBelow => {}
+            Holding::CouldNotTell => could_not_tell = true,
+        }
+    }
+    match (running.is_empty(), could_not_tell) {
+        (false, _) => Found::Running(running),
+        (true, true) => Found::CouldNotTell,
+        (true, false) => Found::Nothing,
+    }
+}
+
+/// Where `lsof` may be, in the order looked at.
+const LSOF: &[&str] = &["/usr/sbin/lsof", "/usr/bin/lsof"];
+
+/// What `lsof`, the first of `lsof` that exists, says of a process below `program` holding
+/// `file` open.
+fn held_below(lsof: &[&str], file: &Path, program: u32) -> Holding {
+    let Some(lsof) = lsof.iter().find(|path| Path::new(path).exists()) else {
+        return Holding::CouldNotTell;
     };
-    // `-w`: no warnings; `-F p`: one `p<pid>` line for each process holding it. Its status is
-    // not read: 1 says nothing holds it, and anything it failed to list is no evidence.
+    // `-w`: no warnings; `-F p`: one `p<pid>` line for each process holding it.
     let mut command = std::process::Command::new(lsof);
     command.args(["-w", "-nP", "-F", "p", "--"]).arg(file);
-    crate::restartends::within(&mut command, crate::restartends::DEADLINE).is_some_and(
-        |(_, listed)| any_below(&holders_in(&listed), program, purlis_same_user::Parents::of),
+    holding_in(
+        crate::restartends::within(&mut command, crate::restartends::DEADLINE),
+        program,
+        purlis_same_user::Parents::of,
     )
 }
 

@@ -13920,8 +13920,9 @@ function StatusLineHere({
     }),
   );
   const state = useWorkspacePanels(workspacePanels, workspace, (one) => one, FOR_THE_LINE);
-  // The machine's build slots (#9561), asked here so a story's line is drawn without them.
-  const buildSlots = useBuildSlots();
+  // The machine's build slots, as this project's line shows them (#9561), asked here so a
+  // story's line is drawn without them.
+  const buildSlots = useBuildSlots(line.plane);
   return <StatusLine {...line} state={state} running={running} buildSlots={buildSlots} />;
 }
 

@@ -5,7 +5,8 @@
  * **The machine's build slots, on the status bar** (#9561): the Builds item, `3 of 3 · 2
  * waiting`, opened from the keyboard into its list of who holds a slot and who waits, each by
  * its chat, workspace and project, its build and how long. A row of this project's goes to its
- * chat; a build of a project this window does not show is listed by its build and time alone.
+ * chat; a build of any other project, one the window holds too among them, is listed by its
+ * build and time alone, and opens nothing.
  * Held to axe, walked by the keyboard and compared with its baseline
  * (`docs/component-stories.md`). The list draws outside its frame, so the pictures are the
  * page's.
@@ -19,12 +20,13 @@ import { untilFocused, untilFocusWithin } from "./stories.testkit";
 
 const PLANE = "/p/purlis-demo";
 
-/** Three slots held, one build past its wait, and two waiting, one of another project's. */
+/** Three slots held, two waiting, one of each pair another project's, as this project's line has
+ *  them: the host names no other project's chat to it. */
 const SLOTS: BuildSlotsShown = {
   slots: 3,
   builds: [
     {
-      plane: PLANE,
+      id: 1,
       chat: 4,
       name: "steward",
       workspace: "smart-ide",
@@ -34,7 +36,7 @@ const SLOTS: BuildSlotsShown = {
       for_secs: 754,
     },
     {
-      plane: PLANE,
+      id: 2,
       chat: 9,
       name: "slice 3: build slots",
       workspace: "smart-ide",
@@ -44,7 +46,7 @@ const SLOTS: BuildSlotsShown = {
       for_secs: 95,
     },
     {
-      plane: null,
+      id: 3,
       chat: null,
       name: null,
       workspace: null,
@@ -54,7 +56,7 @@ const SLOTS: BuildSlotsShown = {
       for_secs: 41,
     },
     {
-      plane: PLANE,
+      id: 4,
       chat: 12,
       name: "reviewer",
       workspace: "docs",
@@ -64,7 +66,7 @@ const SLOTS: BuildSlotsShown = {
       for_secs: 320,
     },
     {
-      plane: null,
+      id: 5,
       chat: null,
       name: null,
       workspace: null,
@@ -123,7 +125,7 @@ type Story = StoryObj<typeof meta>;
 export const WhoHoldsAndWhoWaits: Story = {
   play: async ({ canvas, userEvent }) => {
     const item = canvas.getByTestId("status-builds");
-    await expect(item).toHaveAccessibleName("Build slots: 3 of 3 · 2 waiting");
+    await expect(item).toHaveAccessibleName("Builds: 3 of 3 · 2 waiting");
     await expect(item).toHaveTextContent("Builds");
     await expect(item).toHaveTextContent("3 of 3 · 2 waiting");
     item.focus();
