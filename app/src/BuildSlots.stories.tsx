@@ -140,8 +140,12 @@ export const WhoHoldsAndWhoWaits: Story = {
     await expect(rows[2]).toHaveTextContent("A chat in another project");
     await expect(rows[3]).toHaveTextContent("1st in line, waiting for 5m");
     await expect(rows[4]).toHaveTextContent("2nd in line, waiting for 12s");
-    // The keyboard is in the list, on its first row; ↓ moves to the next.
-    await untilFocusWithin(() => list, "the list, opened");
+    // The keyboard lands on the dialog; Tab takes it into the list, on its first row, and ↓
+    // moves to the next.
+    const dialog = screen.getByRole("dialog", { name: "Build slots" });
+    await untilFocused(() => dialog, "the list, opened");
+    await userEvent.tab();
+    await untilFocusWithin(() => list, "the list, tabbed into");
     await userEvent.keyboard("{ArrowDown}");
     await untilFocused(() => rows[1], "the second row");
     // Enter on a row of this project's goes to its chat, and the list closes.
