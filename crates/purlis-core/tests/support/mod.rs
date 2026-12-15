@@ -11,6 +11,8 @@
 //! is not a defect in the helper.
 #![allow(dead_code)]
 
+#[cfg(unix)]
+pub mod first_send;
 pub mod folders;
 pub mod forge_cli;
 #[cfg(all(unix, feature = "forge-wiring"))]
@@ -22,6 +24,8 @@ pub mod held_acts;
 pub mod one_login;
 pub mod outage;
 pub mod real_infra;
+#[cfg(unix)]
+pub mod remote_docker;
 pub mod remote_rig;
 pub mod shipped;
 
