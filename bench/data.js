@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797363974257,
+  "lastUpdate": 1797369169561,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78456,6 +78456,48 @@ window.BENCHMARK_DATA = {
             "value": 101.914455,
             "unit": "ms",
             "extra": "median of 5 runs: 100.342, 101.264, 101.914, 102.406, 102.494 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "933a9ac8ca428e2ecff802e948b61846f8ceb24e",
+          "message": "Seed a successor runner from its predecessor; fix the refusal test's fixture and rustfmt (F1a, #9670) (#9670)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9XH61MFZ82E7AWJPE5CNRTF\nPurlis-Persona: steward",
+          "timestamp": "2026-12-15T20:22:52Z",
+          "tree_id": "c741c89ba8023ea73ed4a9fd5e07f34fd2e57295",
+          "url": "https://github.com/purlis/purlis/commit/933a9ac8ca428e2ecff802e948b61846f8ceb24e"
+        },
+        "date": 1797369153546,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5604979999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.553, 0.555, 0.560, 0.565, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.277079999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.134, 16.180, 16.277, 16.280, 16.303 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.39520350000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.903, 101.209, 101.395, 102.237, 102.512 ms"
           }
         ]
       }
