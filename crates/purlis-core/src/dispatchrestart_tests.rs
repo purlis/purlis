@@ -801,7 +801,7 @@ fn what_purlis_said_in_a_task_s_place_is_rebuilt_in_purlis_s_shape() {
     .unwrap();
     let record = dispatchrecord::read(&root, &made.id).unwrap();
 
-    let told = report_of(&record).expect("a report");
+    let told = report_of(&root, &record).expect("a report");
 
     // The fixed sentence, never the record's longer text: a file that claims purlis's voice
     // in any other words is dropped when it is read.
@@ -815,7 +815,7 @@ fn what_purlis_said_in_a_task_s_place_is_rebuilt_in_purlis_s_shape() {
 fn a_task_the_person_stopped_is_told_as_a_stop_and_one_still_running_as_nothing() {
     let (_d, root) = project();
     let made = dispatched(&root);
-    assert_eq!(report_of(&made), None, "still running");
+    assert_eq!(report_of(&root, &made), None, "still running");
     dispatchrecord::close_by(
         &root,
         &made.id,
@@ -832,7 +832,7 @@ fn a_task_the_person_stopped_is_told_as_a_stop_and_one_still_running_as_nothing(
     )
     .unwrap();
 
-    let told = report_of(&dispatchrecord::read(&root, &made.id).unwrap()).expect("a word");
+    let told = report_of(&root, &dispatchrecord::read(&root, &made.id).unwrap()).expect("a word");
 
     assert!(told.task.is_none() && told.summary.is_empty());
     assert_eq!(
@@ -992,7 +992,7 @@ fn a_report_that_is_no_task_s_marks_nothing_at_close() {
     let moved = handback::orphan_kept(&root, STEWARD);
     assert_eq!(unread_at_close(&root, &the_steward_ref(), None, &moved), 0);
     // And another chat's close marks nothing of the steward chat's tasks.
-    handback::leave(&root, For::Chat(5), &report_of(&record).unwrap()).unwrap();
+    handback::leave(&root, For::Chat(5), &report_of(&root, &record).unwrap()).unwrap();
     let moved = handback::orphan_kept(&root, 5);
     let other = ChatRef {
         chat: 5,
@@ -1611,7 +1611,7 @@ fn a_wait_reads_the_report_its_record_keeps_by_the_asker_s_id() {
         ..ChatRef::default()
     };
 
-    let (name, report) = report_on_disk(&records, &steward, None, TASK).expect("its report");
+    let (name, report) = report_on_disk(&root, &records, &steward, None, TASK).expect("its report");
 
     assert_eq!(name, "check prod");
     assert_eq!(report.summary, "The rollout is healthy.");
@@ -1620,10 +1620,13 @@ fn a_wait_reads_the_report_its_record_keeps_by_the_asker_s_id() {
         id: Some(OTHER_ID.to_owned()),
         ..steward.clone()
     };
-    assert_eq!(report_on_disk(&records, &other, None, TASK), None);
-    assert_eq!(report_on_disk(&records, &steward, None, TASK + 1), None);
+    assert_eq!(report_on_disk(&root, &records, &other, None, TASK), None);
+    assert_eq!(
+        report_on_disk(&root, &records, &steward, None, TASK + 1),
+        None
+    );
     // The chat that resumed the steward chat reads it too.
-    assert!(report_on_disk(&records, &other, Some(STEWARD_ID), TASK).is_some());
+    assert!(report_on_disk(&root, &records, &other, Some(STEWARD_ID), TASK).is_some());
 }
 
 #[test]
@@ -1639,7 +1642,7 @@ fn a_wait_reads_nothing_from_a_cleared_row() {
     };
 
     assert_eq!(
-        report_on_disk(&dispatchrecord::list(&root), &steward, None, TASK),
+        report_on_disk(&root, &dispatchrecord::list(&root), &steward, None, TASK),
         None
     );
 }
@@ -1761,7 +1764,7 @@ fn a_launch_that_finds_a_tasks_runner_gone_ends_it_with_its_runner() {
     assert_eq!(record.conversation.as_deref(), Some("conv-7"));
     assert!(dispatchrecord::sound(&record));
     assert_eq!(
-        report_of(&record).map(|report| report.summary),
+        report_of(&root, &record).map(|report| report.summary),
         Some(handback::ENDED_WITH_ITS_RUNNER.to_owned())
     );
 }
@@ -1805,7 +1808,7 @@ fn a_launch_that_finds_a_tasks_runner_left_behind_ends_it_as_left_behind() {
     assert!(record.ended_left_behind(), "{record:?}");
     assert!(!record.ended_with_its_runner(), "its runner is not gone");
     assert_eq!(
-        report_of(&record).map(|report| report.summary),
+        report_of(&root, &record).map(|report| report.summary),
         Some(handback::ENDED_LEFT_BEHIND.to_owned())
     );
 }
