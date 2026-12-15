@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797282110115,
+  "lastUpdate": 1797293676161,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -32566,6 +32566,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 125, 129, 153, 130, 115, 131, 124, 122, 158, 129 ms; worst 158 ms; commit 5c692d163368090d2fd8d123e859a5caf982b087, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f739c6cc3d603a0af9241ead7de58e8373e980e9",
+          "message": "A code send to a pool runner is no longer held to one 256 KiB window a round trip (#9627) (#9637)\n\n* A code send through the relay to a runner 50 ms away is held to 50 MiB/s (red: #9627)\n\nThe kept test for #9627: 256 MiB from the window, through its host's relay,\nto a runner whose link has a real 50 ms round trip, with the crate's own\ncopy_moving and copy_held_to at the ends. On main it fails at 4.7 MiB/s,\nthe rate B2 measured over docker exec.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TTMKMZT5N2X3W5V37ZDR1M\nPurlis-Persona: steward\n\n* A stream's window grows to its link: a code send leaves 256 KiB a round trip (#9627)\n\nCause: link::config() set Yamux's connection receive window to exactly\nMOST_STREAMS x 256 KiB, which left Yamux's window auto-tuning no room, so\nevery stream stayed at 256 KiB and a send ran at 256 KiB per round trip:\n4.5 MiB/s over docker exec, 2.2 MiB/s over SSH. Not tokio::io::copy's buffer\nnor the relay's copy_bidirectional: a bare link runs at about 1 GiB/s\nin-process with them.\n\nlink::WINDOWS_GROW_BY (8 MiB) is the room. One stream reaches 8.25 MiB;\na view never grows. Receiver side only, so nothing on the wire changes.\nThe cost is a stall floor of about 140 KiB/s for a send whose window grew\nand whose link then slows; ADR 0068 and 0078 amendments record both.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TTMKMZT5N2X3W5V37ZDR1M\nPurlis-Persona: steward\n\n* Record #9627: ADR 0068 and 0078 amendments and the changelog fragment\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TTMKMZT5N2X3W5V37ZDR1M\nPurlis-Persona: steward\n\n* Review fixes for #9627: ROOM_FOR_WINDOWS_TO_GROW, which end needs the version, measured numbers\n\nRenamed the room so it does not read as a step. code.rs points at the\nroom's own paragraph instead of restating its figures. The changelog says a\nsend speeds up once the runner runs this version, without the overclaim.\nADR 0068's amendment gives the measured 120 MiB/s and says the carrier is not\ndocker exec. The rate test runs with CI's cores to itself, as the repo's\nother speed verdicts do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TTMKMZT5N2X3W5V37ZDR1M\nPurlis-Persona: steward\n\n* Review fixes for #9637 (Fable F1-F4): a window can grow on a slow link too, and the room is a Security bound\n\nF1: a window can also grow on a slow, deeply buffered link, since Yamux\ntimes the round trip by one ping every 10 s that waits behind queued bytes;\nlink.rs, code.rs and both ADR amendments say so, and #9640 takes scaling the\nstall bound with the window. F2: a view rarely grows, and one that does holds\nits room until it closes. F3: priority.rs says a grown code stream may queue\nup to 8.25 MiB of the 16 MiB bound. F4: ROOM_FOR_WINDOWS_TO_GROW is Security,\na summand of what a peer can make this machine buffer. F5: ADR 0068 item 3 now\nsays a grown stream can put up to 8.25 MiB in the transport's buffers ahead of\na control frame.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TTMKMZT5N2X3W5V37ZDR1M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-14T22:37:20Z",
+          "tree_id": "c2556ba46e4cf8427b8aecf883b67de349ce103f",
+          "url": "https://github.com/purlis/purlis/commit/f739c6cc3d603a0af9241ead7de58e8373e980e9"
+        },
+        "date": 1797293668287,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 40, 39, 41, 40, 42, 41, 44, 38 ms; worst 45 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 43, 44, 45, 45, 44, 42, 44, 42, 43 ms; worst 53 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 50, 50, 51, 51, 52, 50, 51, 50, 52 ms; worst 55 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 51, 46, 52, 46, 50, 45, 51, 46, 50 ms; worst 52 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 42, 43, 46, 37, 53, 43, 52, 40 ms; worst 53 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 305.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 306, 305, 308, 305, 303, 318, 300, 305, 317 ms; worst 318 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 40, 37, 42, 49, 46, 76, 41, 46, 48 ms; worst 76 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 127, 128, 124, 125, 119, 123, 127, 127, 126, 143 ms; worst 143 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 37, 41, 40, 38, 43, 40, 41, 40, 43 ms; worst 46 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 38, 34, 39, 39, 37, 51, 38, 42 ms; worst 51 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 37, 40, 43, 41, 45, 42, 44, 42, 44 ms; worst 46 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 42, 39, 42, 39, 43, 39, 43, 40, 43 ms; worst 57 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 44, 41, 46, 43, 37, 45, 45, 41 ms; worst 46 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 272, 257, 285, 267, 258, 264, 263, 257, 256, 266 ms; worst 285 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 47, 50, 49, 50, 41, 40, 50, 42, 44 ms; worst 52 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 116, 115, 131, 127, 123, 124, 143, 126, 120, 124 ms; worst 143 ms; commit f739c6cc3d603a0af9241ead7de58e8373e980e9, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
