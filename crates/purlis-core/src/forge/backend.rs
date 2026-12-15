@@ -1715,11 +1715,19 @@ impl Asker {
     /// Every write is listed in the forge-write log here, whichever transport carried it, with
     /// what came of it ([`super::writelog`], #741); a read is not.
     ///
-    /// **A GitLab read of project records is never kept** (#9674): whatever its caller built,
-    /// a `GET` that [`super::gitlab::answers_project_records`] names is sent
-    /// [`Call::never_kept`], as a project record may hold its runners registration token. This
-    /// is the one place every read passes, so no reader can keep one by building a plain
-    /// [`Call::get`].
+    /// **GitLab's ETag store keeps only what its caller marked keepable** (#9685): a GitLab
+    /// `GET` not built [`Call::keepable`] is sent [`Call::never_kept`], so a new endpoint is
+    /// never kept by default. **And a GitLab read of project records is never kept** (#9674),
+    /// even one marked keepable: a `GET` that [`super::gitlab::answers_project_records`] names
+    /// (a project, a group's own record, or a listing of them), as each may hold a runners
+    /// registration token. This is the one place every read passes, so no reader can keep one
+    /// by building a plain [`Call::get`]. GitHub's reads are kept as their callers built them.
+    ///
+    /// **Reads that do not pass here** carry their own transports: the held-act reads
+    /// ([`super::held`]) and the trust reads ([`super::confirmed`]) send through a transport
+    /// built with no ETag store, so nothing they read is kept. If either ever moves onto the
+    /// resolver's transport, its reads must be sent [`Call::never_kept`] (a held act's record
+    /// and a trust read's answer are what a merge is decided on, and are read whole each time).
     pub(super) fn send(&self, caller: &Caller, call: &Call) -> Result<Reply, NoAnswer> {
         let never_kept;
         let call = match &call.endpoint {
@@ -1870,7 +1878,18 @@ impl Asker {
         path: &str,
         what_failed: &str,
     ) -> Result<Value, ForgeError> {
-        self.found(caller, path, what_failed, |_| false)
+        self.strict_call(caller, &Call::get(path, super::LIST_TIMEOUT), what_failed)
+    }
+
+    /// As [`Asker::strict`], for a `call` its caller built (on GitLab, one marked
+    /// [`Call::keepable`]).
+    pub(super) fn strict_call(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        what_failed: &str,
+    ) -> Result<Value, ForgeError> {
+        self.found_call(caller, call, what_failed, |_| false)
             .map(|found| found.unwrap_or(Value::Null))
     }
 
@@ -1883,7 +1902,25 @@ impl Asker {
         what_failed: &str,
         missing: impl Fn(&Reply) -> bool,
     ) -> Result<Option<Value>, ForgeError> {
-        let answer = match self.send(caller, &Call::get(path, super::LIST_TIMEOUT)) {
+        self.found_call(
+            caller,
+            &Call::get(path, super::LIST_TIMEOUT),
+            what_failed,
+            missing,
+        )
+    }
+
+    /// As [`Asker::found`], for a `call` its caller built (on GitLab, one marked
+    /// [`Call::keepable`]).
+    pub(super) fn found_call(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        what_failed: &str,
+        missing: impl Fn(&Reply) -> bool,
+    ) -> Result<Option<Value>, ForgeError> {
+        let path = call.path();
+        let answer = match self.send(caller, call) {
             Ok(answer) => answer,
             Err(NoAnswer::Timeout(why)) => {
                 return Err(ForgeError::transport(format!(
@@ -1934,9 +1971,13 @@ impl Asker {
 
     /// Best-effort JSON GET. `None` on **every** failure. Python's `_api` on both backends.
     pub(super) fn best_effort(&self, caller: &Caller, path: &str) -> Option<Value> {
-        let answer = self
-            .send(caller, &Call::get(path, super::STATUS_TIMEOUT))
-            .ok()?;
+        self.best_effort_call(caller, &Call::get(path, super::STATUS_TIMEOUT))
+    }
+
+    /// As [`Asker::best_effort`], for a `call` its caller built (on GitLab, one marked
+    /// [`Call::keepable`]).
+    pub(super) fn best_effort_call(&self, caller: &Caller, call: &Call) -> Option<Value> {
+        let answer = self.send(caller, call).ok()?;
         if !answer.ok() || answer.out.trim().is_empty() {
             return None;
         }
@@ -2127,26 +2168,26 @@ mod project_record_tests {
         }
     }
 
-    /// Whether each of `paths`, read with a plain `GET` on `kind`, was sent keepable.
-    fn kept(kind: Kind, paths: &[&str]) -> Vec<(String, bool)> {
+    /// Whether each of `paths`, read with a `GET` on `kind`, was sent so the store may keep it:
+    /// built [`Call::keepable`] where `marked`, a plain [`Call::get`] otherwise.
+    fn kept(kind: Kind, paths: &[&str], marked: bool) -> Vec<(String, bool)> {
         let recording = Arc::new(Recording::default());
         let asker = Asker {
             forge: Forge::default_of(kind),
             transports: Arc::new(Fixed(recording.clone())),
         };
         for path in paths {
-            asker
-                .send(
-                    &Caller::window(),
-                    &Call::get(*path, super::super::LIST_TIMEOUT),
-                )
-                .unwrap();
+            let call = Call::get(*path, super::super::LIST_TIMEOUT);
+            let call = if marked { call.keepable() } else { call };
+            asker.send(&Caller::window(), &call).unwrap();
         }
         recording.0.lock().unwrap().clone()
     }
 
-    /// #9674: a GitLab project record, or a listing of them, may hold the project's runners
-    /// registration token, so every read of one is sent never kept, however it was built.
+    /// #9674, #9685: a GitLab project record, a group's own record, or a listing of projects,
+    /// may hold a runners registration token, so every read of one is sent never kept, even one
+    /// its caller marked keepable. A project or group path spelt with raw slashes is read so
+    /// too.
     #[test]
     fn every_gitlab_read_of_project_records_is_sent_never_kept() {
         let records = [
@@ -2159,25 +2200,50 @@ mod project_record_tests {
             "users/octocat/projects?per_page=100&page=1&archived=false",
             "users/octocat/starred_projects",
             "users/octocat/contributed_projects",
+            "groups/acme",
+            "groups/acme%2Fplatform",
+            "groups/42?with_projects=true",
+            "projects/acme/api",
+            "projects/acme/platform/api",
+            "projects/acme/api/forks",
+            "groups/acme/platform",
+            "groups/acme/platform/projects",
         ];
-        for (path, kept) in kept(Kind::GitLab, &records) {
-            assert!(!kept, "{path} was sent keepable");
+        for (path, kept) in kept(Kind::GitLab, &records, true) {
+            assert!(!kept, "{path}, marked keepable, was sent keepable");
         }
         let others = [
             "user",
             "projects/acme%2Fapi/repository/tree?per_page=100&page=1",
             "projects/acme%2Fapi/merge_requests/7",
-            "groups/acme",
+            "projects/42/pipelines?per_page=20",
+            "groups/acme%2Fplatform/milestones?per_page=100&page=1",
+            "groups/acme/iterations?state=all",
             "users/octocat",
         ];
-        for (path, kept) in kept(Kind::GitLab, &others) {
+        for (path, kept) in kept(Kind::GitLab, &others, true) {
             assert!(
                 kept,
-                "{path}, which holds no project record, was sent never kept"
+                "{path}, marked keepable and holding no project record, was sent never kept"
             );
         }
-        for (path, kept) in kept(Kind::GitHub, &["projects/1", "user"]) {
+        for (path, kept) in kept(Kind::GitHub, &["projects/1", "user"], false) {
             assert!(kept, "GitHub's {path} was sent never kept");
+        }
+    }
+
+    /// #9685: GitLab's store keeps only what its caller marked keepable, so a read nobody
+    /// marked, a new endpoint's, is sent never kept, whatever it reads.
+    #[test]
+    fn a_gitlab_read_its_caller_did_not_mark_keepable_is_sent_never_kept() {
+        let unmarked = [
+            "user",
+            "projects/acme%2Fapi/merge_requests/7",
+            "projects/acme%2Fapi/some_new_endpoint",
+            "groups?min_access_level=30&per_page=100&page=1",
+        ];
+        for (path, kept) in kept(Kind::GitLab, &unmarked, false) {
+            assert!(!kept, "{path}, not marked keepable, was sent keepable");
         }
     }
 }
