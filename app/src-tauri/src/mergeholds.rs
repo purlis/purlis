@@ -405,9 +405,10 @@ impl MergeHolds {
     }
 
     /// **The read of where `one` landed that a retarget waits on** (#9592): the one still at the
-    /// forge, or one `start`ed now where none is. A read that has answered is not asked again:
-    /// the next retarget reads the forge anew. Reads of requests no longer gone are dropped.
-    fn landed_read(&self, one: &Queued, start: impl FnOnce() -> LandedRead) -> LandedRead {
+    /// forge, or one `start`ed now where none is, and whether it is the first: **joined**, begun
+    /// before this retarget arrived (#9625). A read that has answered is not asked again: the
+    /// next retarget reads the forge anew. Reads of requests no longer gone are dropped.
+    fn landed_read(&self, one: &Queued, start: impl FnOnce() -> LandedRead) -> (LandedRead, bool) {
         let gone: Vec<Queued> = self
             .gone
             .lock()
@@ -418,11 +419,11 @@ impl MergeHolds {
         let mut reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
         reading.retain(|(at, read)| gone.contains(at) && (at != one || !read.answered()));
         if let Some((_, read)) = reading.iter().find(|(at, _)| at == one) {
-            return read.clone();
+            return (read.clone(), true);
         }
         let read = start();
         reading.push((one.clone(), read.clone()));
-        read
+        (read, false)
     }
 
     /// Only the forges of asks that still wait are kept.
@@ -449,6 +450,10 @@ impl MergeHolds {
 ///   leaves it to the watch, as before; one that has not answered within
 ///   [`A_GONE_ASK_IS_READ_WITHIN`] refuses the retarget as still being read
 ///   ([`MergeWaits::QueueBeingRead`], #9592), and the next retarget waits on the same read.
+///   **A retarget that joins a read begun before it takes only its "queued"** (#9625): any other
+///   answer may be of a time before the person queued the request, so it is refused as still
+///   being read, and the next retarget reads the forge anew. A request two chats' asks went for
+///   is read and waited on once.
 /// - **A refusal for a queued request the forge does not say of tells the window again**: the
 ///   refusal tells the chat to ask the person for Stop waiting, so a Notice they put away comes
 ///   back with it.
@@ -468,13 +473,21 @@ pub(crate) fn waits_in(
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|one| names(&one.at.key, repo, number) && is_at(&one.at.on, host, port))
-            .map(|one| one.at.clone())
-            .collect();
+            .fold(Vec::new(), |mut each, one| {
+                // Two chats' asks at one key are listed gone twice (#9625).
+                if !each.contains(&one.at) {
+                    each.push(one.at.clone());
+                }
+                each
+            });
         let mut unanswered = false;
         for one in gone {
-            let read = holds.landed_read(&one, || project.read_landing(&one.on, &one.key));
-            match read.within(A_GONE_ASK_IS_READ_WITHIN) {
+            let (read, joined) =
+                holds.landed_read(&one, || project.read_landing(&one.on, &one.key));
+            match project.landed_within(&read, A_GONE_ASK_IS_READ_WITHIN) {
                 Some(Some(Landing::Queued)) => holds.queue(&one.key, &one.on),
+                // A joined read may say it is open as of before the person queued it (#9625).
+                Some(_) if joined => unanswered = true,
                 Some(_) => {}
                 None => unanswered = true,
             }
@@ -544,6 +557,15 @@ pub(crate) trait Project {
     /// Starts reading [`Project::landed`] on a thread of its own, for any number of retargets to
     /// wait on ([`LandedRead`], #9592).
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> LandedRead;
+    /// **What `read` answered, waited for at most `within`** ([`LandedRead::within`]): the wait
+    /// a retarget gives a gone ask's read (#9625), so a test stands in for the clock.
+    fn landed_within(
+        &self,
+        read: &LandedRead,
+        within: std::time::Duration,
+    ) -> Option<Option<Landing>> {
+        read.within(within)
+    }
 }
 
 impl Project for Held {
