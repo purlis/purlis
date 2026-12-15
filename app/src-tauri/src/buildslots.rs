@@ -108,13 +108,13 @@ pub(crate) fn shown(
     }
 }
 
-/// Each project open in this window, with the name the session host holds it by.
-fn open_projects(planes: &Planes) -> Vec<(PlaneId, String, std::sync::Arc<crate::planes::Held>)> {
-    planes
-        .open_now()
-        .into_iter()
-        .filter_map(|plane| {
-            let held = planes.held(&plane).ok()?;
+/// Each project open in this window, with the name the session host holds it by: read off the
+/// window's thread, as each name is read from its project's files.
+fn keyed(
+    open: Vec<(PlaneId, std::sync::Arc<crate::planes::Held>)>,
+) -> Vec<(PlaneId, String, std::sync::Arc<crate::planes::Held>)> {
+    open.into_iter()
+        .filter_map(|(plane, held)| {
             let key = purlis_core::scaffold::planefile::id_to_hold_by(held.root()).ok()?;
             Some((plane, key, held))
         })
@@ -130,27 +130,31 @@ pub async fn build_slots(
     app: tauri::AppHandle,
     planes: tauri::State<'_, Planes>,
 ) -> Result<Option<BuildSlotsShown>, String> {
-    let Some(slots) = asked(&app).await? else {
-        return Ok(None);
-    };
-    Ok(Some(shown(slots, &open_projects(&planes))))
-}
-
-#[cfg(unix)]
-async fn asked(app: &tauri::AppHandle) -> Result<Option<session::BuildSlots>, String> {
-    use tauri::Manager;
-    let Some(host) = app.try_state::<crate::sessionhost::SessionHost>() else {
-        return Ok(None);
-    };
-    let connection = host.connection();
-    tauri::async_runtime::spawn_blocking(move || connection.build_slots())
+    #[cfg(unix)]
+    {
+        use tauri::Manager;
+        let Some(host) = app.try_state::<crate::sessionhost::SessionHost>() else {
+            return Ok(None);
+        };
+        let connection = host.connection();
+        let open: Vec<_> = planes
+            .open_now()
+            .into_iter()
+            .filter_map(|plane| Some((plane.clone(), planes.held(&plane).ok()?)))
+            .collect();
+        crate::answer("build_slots", "who holds the build slots", move || {
+            let Some(slots) = connection.build_slots()? else {
+                return Ok(None);
+            };
+            Ok(Some(shown(slots, &keyed(open))))
+        })
         .await
-        .map_err(|why| why.to_string())?
-}
-
-#[cfg(not(unix))]
-async fn asked(_: &tauri::AppHandle) -> Result<Option<session::BuildSlots>, String> {
-    Ok(None)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, planes);
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

@@ -203,6 +203,10 @@ pub struct Server {
 /// `workspace_tree` and `workspace_file` do the same for a workspace's own files (#5375).
 pub const WINDOW_ONLY: &[&str] = &[
     "answer_ask",
+    // Who holds this machine's build slots and who waits (#9561): this machine's own load, asked
+    // of its own session host, which refuses a remote link the same question. A link's window
+    // asks its own machine's host.
+    "build_slots",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.

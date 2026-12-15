@@ -699,17 +699,7 @@ export const commands = {
 	/**  Task `session`'s quiet note for its tab, where it has one. */
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
 	putAwayTaskQuiet: __WINDOW_ONLY_RESULT,
-	/**
-	 *  **Who holds the machine's build slots, and who waits** (#9561): none where the session host
-	 *  keeps none, is too old to say, or does not run here. Off the window's thread: the host is
-	 *  waited on for at most two seconds.
-	 */
-	buildSlots: () => typedError<{
-	/**  How many slots the machine has. */
-	slots: number,
-	/**  Holders first, then builds past their wait, then waiters in their places. */
-	builds: BuildShown[],
-} | null, string>(__TAURI_INVOKE("build_slots")),
+	buildSlots: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,

@@ -247,6 +247,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
         Class::Model,
         &[
             "asks_waiting",
+            "build_slots",
             "chat_network",
             "chat_work_item",
             "chats_plane_updated",

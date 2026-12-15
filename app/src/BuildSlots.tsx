@@ -16,10 +16,13 @@
  * - **Asked of the host every few seconds while drawn** ({@link BUILDS_ASKED_EVERY}), through the
  *   window's one store of reads (`reads.ts`): every project's line shares the one ask.
  */
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Hammer } from "lucide-react";
 import type { BuildShown, BuildSlotsShown, PlaneId } from "./bindings";
-import { READS, useRead } from "./reads";
+import { READS, readAgain, useRead } from "./reads";
+import { everyWhileShown } from "./whileShown";
+import { useProjectShown } from "./projectShown";
+import { whenDrawing } from "./whenDrawing";
 import { projectName } from "./projectName";
 import { StatusItem } from "./ui/status/StatusItem";
 import { PopoverDialog, PopoverTrigger } from "./ui/popover/Popover";
@@ -27,8 +30,14 @@ import { List, ListRow } from "./ui/list/List";
 import { RowDescription, RowLabel, RowTrail } from "./ui/list/Row";
 import { Badge } from "./ui/badge/Badge";
 
-/** How often the Builds item asks the host again while it is drawn, in ms. */
-export const BUILDS_ASKED_EVERY = 5_000;
+/**
+ * How often the Builds item asks the host again while the window is shown, in ms: the count in
+ * the status bar, as current as the alerts reading is (`alerts.ts`).
+ */
+export const BUILDS_ASKED_EVERY = 60_000;
+
+/** How often its list asks again while it is open, in ms, so its times and places move. */
+export const BUILDS_ASKED_WHILE_OPEN = 5_000;
 
 /** **How long, in a person's words**: `45s`, `3m`, `1h 5m`. */
 export function lastedSaid(seconds: number): string {
@@ -97,12 +106,21 @@ function whereSaid(build: BuildShown): string | undefined {
 
 /** **The machine's build slots, asked again every {@link BUILDS_ASKED_EVERY} while drawn.** */
 export function useBuildSlots(): BuildSlotsShown | null | undefined {
-  const [tick, setTick] = useState(0);
+  // Nothing tells the window a slot moved, so it is read again on a beat, paused while the window
+  // is hidden or its project is behind another (`whileShown.ts`), and owed once while it is
+  // visible and dark (`whenDrawing.ts`). Not asked as a project comes back to the front: the
+  // slots are the machine's, the same for every project, and held across a switch.
+  const shown = useProjectShown();
   useEffect(() => {
-    const every = window.setInterval(() => setTick((was) => was + 1), BUILDS_ASKED_EVERY);
-    return () => window.clearInterval(every);
-  }, []);
-  return useRead(READS.buildSlots(), tick);
+    if (!shown) return;
+    return everyWhileShown(BUILDS_ASKED_EVERY, () => whenDrawing(askBuildsAgain));
+  }, [shown]);
+  return useRead(READS.buildSlots());
+}
+
+/** The beat's ask: one function, so beats owed while the window is dark are one ask. */
+function askBuildsAgain(): void {
+  readAgain(READS.buildSlots());
 }
 
 /**
@@ -139,38 +157,69 @@ export function BuildsItem({
       </StatusItem>
       <PopoverDialog aria-label="Build slots" side="top" align="end" layout="list">
         {({ close }) => (
-          <List
-            aria-label="Builds holding or waiting for a slot"
-            size="md"
-            className="build-slots"
-            onAction={(key) => {
-              const build = slots.builds[Number(key)];
-              if (build === undefined || !here(build) || build.chat === null) return;
-              close();
-              onOpenChat?.(build.chat);
-            }}
-          >
-            {slots.builds.map((build, at) => (
-              <ListRow
-                key={at}
-                id={String(at)}
-                textValue={`${whoseSaid(build)}, ${build.label}, ${standingSaid(build)}`}
-                data-testid="build-slot-row"
-              >
-                <RowLabel>{whoseSaid(build)}</RowLabel>
-                <RowDescription>
-                  {[whereSaid(build), standingSaid(build)].filter(Boolean).join(" · ")}
-                </RowDescription>
-                <RowTrail>
-                  <Badge variant={build.standing === "waiting" ? "waiting" : "neutral"}>
-                    {build.label}
-                  </Badge>
-                </RowTrail>
-              </ListRow>
-            ))}
-          </List>
+          <BuildsList
+            slots={slots}
+            opens={(build) => (here(build) ? build.chat : null)}
+            close={close}
+            onOpenChat={onOpenChat}
+          />
         )}
       </PopoverDialog>
     </PopoverTrigger>
+  );
+}
+
+/**
+ * **The list of who holds and who waits, while it is open**: asked again at once and on a
+ * shorter beat, so the times and places it shows move while the person reads them.
+ */
+function BuildsList({
+  slots,
+  opens,
+  close,
+  onOpenChat,
+}: {
+  slots: BuildSlotsShown;
+  /** The chat a row opens, where it is one of this project's. */
+  opens: (build: BuildShown) => number | null;
+  close: () => void;
+  onOpenChat?: (session: number) => void;
+}) {
+  useEffect(() => {
+    askBuildsAgain();
+    return everyWhileShown(BUILDS_ASKED_WHILE_OPEN, askBuildsAgain);
+  }, []);
+  return (
+    <List
+      aria-label="Builds holding or waiting for a slot"
+      size="md"
+      className="build-slots"
+      onAction={(key) => {
+        const build = slots.builds[Number(key)];
+        const chat = build === undefined ? null : opens(build);
+        if (chat === null) return;
+        close();
+        onOpenChat?.(chat);
+      }}
+    >
+      {slots.builds.map((build, at) => (
+        <ListRow
+          key={at}
+          id={String(at)}
+          textValue={`${whoseSaid(build)}, ${build.label}, ${standingSaid(build)}`}
+          data-testid="build-slot-row"
+        >
+          <RowLabel>{whoseSaid(build)}</RowLabel>
+          <RowDescription>
+            {[whereSaid(build), standingSaid(build)].filter(Boolean).join(" · ")}
+          </RowDescription>
+          <RowTrail>
+            <Badge variant={build.standing === "waiting" ? "waiting" : "neutral"}>
+              {build.label}
+            </Badge>
+          </RowTrail>
+        </ListRow>
+      ))}
+    </List>
   );
 }

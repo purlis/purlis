@@ -189,6 +189,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "BUILD_SLOTS_WITHIN",
+        Internal,
+        "how long the window waits for the host to say who holds the build slots (#9561)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "LOOKS_FOR_A_CANCEL_EVERY",
         Internal,
         "how purlis waits or looks",

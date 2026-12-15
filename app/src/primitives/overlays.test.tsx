@@ -283,8 +283,9 @@ describe("every overlay in the window", () => {
     // switchers (#2916). A refused tab name's went with the box on the strip (#5343). And a
     // closed chat's card, beside the palette's finished row (#6214). And the list of secrets
     // purlis filled, from a browser's count of them (#6937), and the list of its downloads,
-    // from their count (#6990).
-    expect(families.filter(({ tag }) => /Popover/.test(tag)).length).toBe(7);
+    // from their count (#6990). And the status bar's list of who holds the build slots and who
+    // waits (#9561).
+    expect(families.filter(({ tag }) => /Popover/.test(tag)).length).toBe(8);
   });
 
   it("draws every button and field inside one with the shared control", () => {

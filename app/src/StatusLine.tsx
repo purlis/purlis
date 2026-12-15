@@ -360,7 +360,7 @@ export function StatusLine({
       item: <Health doctor={doctor} onOpenSettings={onOpenSettings} counted={!doctorListed} />,
     });
   // The machine's build slots, only while a build holds or waits for one (#9561).
-  if (buildSlots && buildSlots.builds.length > 0)
+  if (Array.isArray(buildSlots?.builds) && buildSlots.builds.length > 0)
     items.push({
       id: "purlis.builds",
       name: "Builds",
