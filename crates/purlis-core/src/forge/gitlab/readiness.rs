@@ -14,11 +14,10 @@
 
 use serde_json::Value;
 
-use super::GitLab;
+use super::{GitLab, holding_secrets};
 use crate::forge::backend::Caller;
+use crate::forge::quote;
 use crate::forge::readiness::{Fact, OrgAccess, Probe, RepoFacts, RepoRead, Role, why};
-use crate::forge::transport::Call;
-use crate::forge::{LIST_TIMEOUT, quote};
 
 /// GitLab's access levels.
 const DEVELOPER: u64 = 30;
@@ -29,7 +28,7 @@ impl Probe for GitLab {
     fn repo(&self, caller: &Caller, path: &str) -> RepoRead {
         let api = format!("projects/{}", quote(path));
         let doing = format!("reading {path}");
-        let project = match self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing) {
+        let project = match self.0.ask(caller, &holding_secrets(api), &doing) {
             Ok(project) => project,
             Err(e) => return RepoRead::Unknown(why(&e)),
         };
@@ -47,11 +46,10 @@ impl Probe for GitLab {
 
     fn user_apps(&self, caller: &Caller) -> Fact<bool> {
         let doing = "reading the instance's application settings";
-        match self.0.ask(
-            caller,
-            &Call::get("application/settings", LIST_TIMEOUT),
-            doing,
-        ) {
+        match self
+            .0
+            .ask(caller, &holding_secrets("application/settings"), doing)
+        {
             Err(e) => Fact::Unknown(format!(
                 "only an instance administrator can read it ({})",
                 why(&e)
@@ -66,7 +64,7 @@ impl Probe for GitLab {
     fn ci_token(&self, caller: &Caller, path: &str) -> Fact<bool> {
         let api = format!("projects/{}", quote(path));
         let doing = format!("reading the CI job token settings of {path}");
-        match self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing) {
+        match self.0.ask(caller, &holding_secrets(api), &doing) {
             Err(e) => Fact::Unknown(why(&e)),
             Ok(project) => project["ci_push_repository_for_job_token_allowed"]
                 .as_bool()

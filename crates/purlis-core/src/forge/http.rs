@@ -291,7 +291,8 @@ impl Http {
     /// Send `call`, with the stored ETag where `ask` and one is kept.
     fn sent_asking(&self, call: &Call, ask: bool) -> Result<Sent, String> {
         let (method, url, body) = self.request_of(call)?;
-        let conditional = method == http::Method::GET;
+        // An answer never kept is not asked after either: nothing of it is in the store.
+        let conditional = method == http::Method::GET && call.conditional.kept;
         let stored = match (&self.etags, conditional && ask) {
             (Some(store), true) => store.get(&stored_key(call)),
             _ => None,
@@ -408,30 +409,40 @@ impl Http {
         }
         let reply = reply_of(call, status, out, headers);
         if conditional
-            && reply.ok()
-            && status == 200
-            && let (Some(store), Some(etag)) = (&self.etags, reply.header("etag"))
-            // An answer wanted whole but too large to keep is not kept at all: a tag alone would
-            // cost every later read a `304` and the same request again.
-            && (!call.conditional.keep_body || reply.out.len() <= MOST_KEPT)
+            && let Some(store) = &self.etags
+            && let Some(kept) = to_keep(call, status, &reply)
         {
-            let whole = call.conditional.keep_body;
-            store.put(
-                &stored_key(call),
-                Stored {
-                    etag: etag.to_string(),
-                    link: reply.header("link").map(str::to_string),
-                    body: if whole {
-                        reply.out.clone()
-                    } else {
-                        String::new()
-                    },
-                    whole,
-                },
-            );
+            store.put(&stored_key(call), kept);
         }
         Ok(Sent::Reply(reply))
     }
+}
+
+/// **What the ETag store keeps of `call`'s answer**, if anything: a `200` with an `etag`, its
+/// body beside the tag where the call wants it whole. An answer that holds secrets
+/// ([`Call::never_kept`]) is never kept, neither its body nor its tag (#7214): the store is on
+/// disk, and the secret-holding read is the one place that says so.
+fn to_keep(call: &Call, status: u16, reply: &Reply) -> Option<Stored> {
+    if !call.conditional.kept || !reply.ok() || status != 200 {
+        return None;
+    }
+    let etag = reply.header("etag")?;
+    let whole = call.conditional.keep_body;
+    // An answer wanted whole but too large to keep is not kept at all: a tag alone would cost
+    // every later read a `304` and the same request again.
+    if whole && reply.out.len() > MOST_KEPT {
+        return None;
+    }
+    Some(Stored {
+        etag: etag.to_string(),
+        link: reply.header("link").map(str::to_string),
+        body: if whole {
+            reply.out.clone()
+        } else {
+            String::new()
+        },
+        whole,
+    })
 }
 
 /// **The key `call`'s answer is kept under**: its path and query, and a tag-only read's apart
@@ -773,6 +784,33 @@ mod tests {
     impl TokenSource for Fixed {
         fn token(&self) -> Result<SecretString, ForgeError> {
             Ok(SecretString::from(self.0))
+        }
+    }
+
+    /// **An answer that holds secrets is never kept** (#7214): a `200` with an `etag`, which
+    /// any other read keeps, whole or as its tag, keeps nothing for a call built
+    /// [`Call::never_kept`], whatever else it asks.
+    #[test]
+    fn an_answer_never_kept_leaves_nothing_for_the_etag_store() {
+        let value = "stand-in-variable-value";
+        let reply = Reply {
+            code: 0,
+            out: format!(r#"[{{"key":"DEPLOY_TOKEN","value":"{value}"}}]"#),
+            err: String::new(),
+            status: Some(200),
+            headers: vec![("etag".to_owned(), "W/\"1\"".to_owned())],
+        };
+        let get = || Call::get("projects/acme%2Fapp/variables", super::super::LIST_TIMEOUT);
+        let whole = to_keep(&get(), 200, &reply).expect("the positive control: kept whole");
+        assert!(whole.body.contains(value));
+        assert!(to_keep(&get().tag_only(), 200, &reply).is_some());
+        for call in [
+            get().never_kept(),
+            get().never_kept().tag_only(),
+            get().unconditional().never_kept(),
+        ] {
+            assert!(!call.conditional.ask, "no stored tag is asked after");
+            assert_eq!(to_keep(&call, 200, &reply), None);
         }
     }
 
