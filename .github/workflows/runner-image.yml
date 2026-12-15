@@ -189,7 +189,7 @@ jobs:
             runner: ubuntu-24.04-arm
             syft_sha256: c46d5e4c28e12aa4c5becfaa343ef1c7f89045b6b895f2c21d471c62db09c706
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     # `attestations: read` is for checking the base's provenance before anything is built on it.
     permissions:
       attestations: read
@@ -353,6 +353,28 @@ jobs:
           done
       - name: The example of a team's own image keeps the contract
         run: node tools/runner-image-contract.mjs purlis-runner-team-example:candidate
+
+      # **The dev-lane image** (#9610): `runner-image/dev.Dockerfile` on this image, with only
+      # the repository's `rust-toolchain.toml` in its context. Built on Docker's own builder, which
+      # sees the image loaded above. It is still a runner image, so it keeps the contract, and as a
+      # Docker pool runs it, it builds: `tools/runner-image-dev-check.sh`. Not on a release's run:
+      # nothing publishes it yet, and the runner image a release names never waits on it.
+      - name: Build the dev-lane image on this one
+        if: env.PUBLISH != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dev-context"
+          cp rust-toolchain.toml "$RUNNER_TEMP/dev-context/"
+          docker buildx build --builder default --file runner-image/dev.Dockerfile \
+            --build-arg RUNNER=purlis-runner:candidate --tag purlis-runner-dev:candidate \
+            "$RUNNER_TEMP/dev-context"
+          docker history --format '{{.Size}}  {{.CreatedBy}}' purlis-runner-dev:candidate | cut -c1-120
+      - name: The dev-lane image keeps the contract
+        if: env.PUBLISH != 'true'
+        run: node tools/runner-image-contract.mjs --carries gh,glab purlis-runner-dev:candidate
+      - name: A dev-lane runner builds as a Docker pool runs it
+        if: env.PUBLISH != 'true'
+        run: tools/runner-image-dev-check.sh purlis-runner-dev:candidate
 
       - name: Sign in to the registry
         if: env.PUBLISH == 'true'
