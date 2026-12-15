@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797343878325,
+  "lastUpdate": 1797344763320,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78246,6 +78246,48 @@ window.BENCHMARK_DATA = {
             "value": 101.868428,
             "unit": "ms",
             "extra": "median of 5 runs: 101.321, 101.506, 101.868, 101.929, 103.180 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "795a27a334c7e3c117d0d1246fa6688c6a93f972",
+          "message": "GitLab's lock reads its CI route, and an answer holding secrets is never stored (part of #7214) (#9672)\n\n* GitLab's lock reads its CI route: protected variables and runners, and says when rules name roles only (part of #7214)\n\nThe GitLab read now asks builds_access_level, the project's CI/CD\nvariables and its group and project runners, beside the protected\nbranches and tags, into the same lock states the GitHub read gives.\nAn unprotected variable, a runner taking jobs from any ref, or a runner\nwhose details are refused is an acceptable gap; a refused variables list\nor an unknown CI state or access level cannot be read. Rules that name\nno user or group add a residual saying so (free tier). The window's\nlock row words each new gap and residual.\n\nRecordings are hand-written; live ones wait on #9436.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TZ8YX1WE2QX16NFKK0CYFG\nPurlis-Persona: steward\n\n* plane-format: the lock cache's v3 carries GitLab's CI route; the CI gaps' identities (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* GitLab's lock: the job token's push, group variables and protected patterns wider than the lock are gaps; lists end on an empty page; a variables list is never quoted (part of #7214)\n\nFix round of #9642's review. The job token's push (row 8) is read and fails closed when\nabsent; a protected branch rule a chat's branch can match is a gap (#9296), so protected is\nno longer read as closed; a project in a group reads its group variables unread; GitHub's\nlock says its CI route is not read. The lock cache moves to v3. A malformed variables answer\nis reported without its first line, which could hold a value.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* The app's bindings carry the merge ask's note on the CI gaps (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* An answer holding secrets is never kept in the ETag store (part of #7214)\n\nThe native transport's ETag store, on disk in the machine tier, kept the\nwhole body of any 200 GET with an etag, below the lock reader's\nQuoted::Never: so a GitLab lock read left the CI/CD variables list,\nvalues included, in a file. A call built Call::never_kept is now neither\nstored nor asked after, and ask_holding_secrets sets it itself. The\nproject record (runners_token on older GitLab), the instance's\napplication settings and a runner's details are read never-kept too.\n\nAlso: a failed secret-holding read says only its status or exit; a\ncached GitLab read with no CI route reads as no entry; the job token's\nmissing field says the GitLab may be too old; new rows for protected\npatterns (another branch exactly, *, CI off) and the variables and\nrunners page caps; the job token residual names its other reaches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9WBNGYG208HMRH3CNP1FDPR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T13:37:17Z",
+          "tree_id": "184959d01822209088fbd641b194b4d598a96a1e",
+          "url": "https://github.com/purlis/purlis/commit/795a27a334c7e3c117d0d1246fa6688c6a93f972"
+        },
+        "date": 1797344749258,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6852365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.661, 0.681, 0.685, 0.695, 0.696 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.409855,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.251, 16.345, 16.410, 16.478, 16.498 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.844433,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.522, 101.703, 101.844, 101.903, 102.044 ms"
           }
         ]
       }
