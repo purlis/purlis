@@ -96,6 +96,18 @@ const ROUND_BUDGET = 4 * 60_000;
 const OPEN_TARGET_BUDGET = 10 * 60_000;
 
 /**
+ * How long the opens may go on before the test gives up on them and says how far they got.
+ * **Not a leak, a cost that grows with the chats open** (run 49438994298, macOS, 2026-12-15):
+ * ten tabs took about 65 s with none or ten open, 150 s for ten at 100 open and 400 s for ten
+ * at 190, while threads, descriptors and sessions all fell back to their first values once the
+ * chats were ended. The two hundred needed over an hour to open, so the suite's {@link BUDGET}
+ * cut the test off before it reached its close, and the file's guard then counted 191 chats
+ * "left running". Giving up here, with the chats still open, lets the `after` below end
+ * them, so the run says "the opens stopped at N" and leaves nothing behind.
+ */
+const OPEN_GIVE_UP = 30 * 60_000;
+
+/**
  * How long the picker may take to offer Start while the two hundred open. Its rows' details are
  * read before it offers a button (#4736), and on a macOS runner on 2026-11-07 that took past
  * the twenty seconds every other spec gives it once 190 chats were open (#5586, #5615). The time
@@ -302,6 +314,13 @@ describe("fifty tabs over and over, then two hundred at once", function () {
   // usually takes. On the suite rather than in a test body: see BUDGET. It is each test's.
   this.timeout(BUDGET);
 
+  // Whatever a test left open, ended through the window whether the test passed, failed or was
+  // cut off by its timeout: the file's guard counts a chat a failed test never reached its
+  // close for as a leak, which on 2026-12-15 made a slow open read as "left 191 chats running".
+  after(async () => {
+    await closeEveryTab(OPEN_TARGET);
+  });
+
   it("opens fifty tabs with no pause, closes them all, three times, alive and usable throughout", async () => {
     const started = theApp();
     await closeEveryTab();
@@ -389,6 +408,12 @@ describe("fifty tabs over and over, then two hundred at once", function () {
         look(started, 0, `${opened + 1} of ${OPEN_TARGET} open`, began);
       }
       const spent = Date.now() - began;
+      if (spent > OPEN_GIVE_UP) {
+        throw new Error(
+          `only ${opened + 1} of ${OPEN_TARGET} chats opened in ${spent / 1000}s: each open costs ` +
+            "more the more chats stand open (see logs/stress.jsonl); the chats are ended after",
+        );
+      }
       if (spent > OPEN_TARGET_BUDGET && !openMissed) {
         openMissed = true;
         budgetMissed(
