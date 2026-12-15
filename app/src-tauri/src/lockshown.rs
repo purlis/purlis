@@ -738,6 +738,37 @@ pub(crate) fn gap_words(kind: Kind, gap: &Gap) -> String {
             "The organization's {rule} {} applies here, and purlis cannot see who may bypass it.",
             ruleset.name
         ),
+        Gap::CiVariableUnprotected { variable } => format!(
+            "The CI/CD variable {}{} is not protected, so a pipeline on a branch a chat pushes \
+             can read it.",
+            variable.key,
+            match variable.environment_scope.as_str() {
+                "*" => String::new(),
+                scope => format!(" (environment {scope})"),
+            },
+        ),
+        Gap::CiRunnerUnprotected { runner } => format!(
+            "{} takes jobs from any branch, so a pipeline on a branch a chat pushes runs on it.",
+            capital(&named_words("runner", "runner", &runner.name)),
+        ),
+        Gap::CiRunnerUnread { runner } => format!(
+            "purlis cannot see whether {} takes jobs from any branch.",
+            named_words("runner", "runner", &runner.name),
+        ),
+        Gap::CiJobTokenPushes => "A CI/CD job's token may push to this repo, so a pipeline on a \
+             branch a chat pushes can push as you, past purlis's branch rules."
+            .into(),
+        Gap::CiGroupVariablesUnread { group } => format!(
+            "purlis cannot see whether the group {}, or a group above it, hands this project's \
+             pipelines a CI/CD variable that is not protected.",
+            group.name
+        ),
+        Gap::CiProtectedBranchPattern { rule } => format!(
+            "The protected branch rule {} can match a branch a chat makes. That branch is then \
+             protected, so its pipelines, a merge request's included, get the protected CI/CD \
+             variables and runners.",
+            rule.pattern
+        ),
     }
 }
 
@@ -758,6 +789,26 @@ pub(crate) fn residual_words(kind: Kind, residual: Residual) -> String {
         Residual::RetargetBase => {
             format!("A chat can point a {request} at a protected branch. It still cannot merge it.")
         }
+        Residual::RulesNameRolesOnly => "This project's protection rules name roles only, so \
+             every Maintainer gets past them. A rule can name users or groups only on GitLab \
+             Premium or Ultimate."
+            .into(),
+        Residual::CiJobTokenActsAsPerson => "A pipeline on a chat's branch gets a job token that \
+             acts as you, within what GitLab lets a job token do. Only turning CI/CD off closes \
+             it, and only turning off its push narrows it. A tag it makes under a protected tag \
+             rule you may create under is protected, so its pipeline gets the protected CI/CD \
+             variables and runners."
+            .into(),
+        Residual::CiInstanceUnread => "purlis does not read the CI/CD variables the instance \
+             hands down, nor the instance's shared runners."
+            .into(),
+        Residual::CiRouteUnread => format!(
+            "purlis does not read which secrets and runners a {} on a chat's branch reaches.",
+            match kind {
+                Kind::GitHub => "workflow",
+                Kind::GitLab => "pipeline",
+            }
+        ),
     }
 }
 
@@ -773,6 +824,10 @@ pub(crate) fn cannot_read_words(kind: Kind, why: &str) -> String {
         Kind::GitLab if refused && why.contains("protected branches") => Some(
             "GitLab shows a project's protected branches only to a Maintainer, and your sign-in \
              is not one here.",
+        ),
+        Kind::GitLab if refused && why.contains("CI/CD variables") => Some(
+            "GitLab shows a project's CI/CD variables only to a Maintainer, and your sign-in is \
+             not one here.",
         ),
         Kind::GitHub if refused && why.contains("ruleset") => Some(
             "GitHub shows a ruleset's bypass list only to someone who can edit it, and your \

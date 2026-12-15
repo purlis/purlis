@@ -38,6 +38,12 @@ pub struct Newest {
     pub last: String,
     /// When it was written, as the app saw it.
     pub at: jiff::Timestamp,
+    /// **Where a dispatch's record could not be written as this one was** (#9641): the time
+    /// the earliest such dispatch was opened. Every dispatch the chat asked for or worked that
+    /// was opened before it names a session record; one opened since may not, and the next
+    /// record looks at it again ([`since`]). Absent where every write held, and `at` says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlisted_from: Option<jiff::Timestamp>,
 }
 
 /// The folder of the project at `root`.
@@ -75,13 +81,15 @@ pub fn newest(root: &Path, id: &str) -> Option<Newest> {
         .filter(|newest| newest.v == VERSION)
 }
 
-/// Chat `id` wrote the session record at `path` at `at`. Under the store's lock, which the
-/// caller holds.
+/// Chat `id` wrote the session record at `path` at `at`; `unlisted_from` is when the earliest
+/// dispatch was opened whose record could not be written to name it ([`Newest::unlisted_from`]).
+/// Under the store's lock, which the caller holds.
 pub(super) fn wrote_at(
     root: &Path,
     id: &str,
     path: &str,
     at: jiff::Timestamp,
+    unlisted_from: Option<jiff::Timestamp>,
 ) -> std::io::Result<()> {
     let file = path_of(root, id).ok_or_else(|| {
         std::io::Error::new(
@@ -94,6 +102,7 @@ pub(super) fn wrote_at(
         v: VERSION,
         last: path.to_owned(),
         at,
+        unlisted_from: unlisted_from.filter(|from| *from < at),
     })
     .map_err(std::io::Error::other)?;
     crate::rewrite::replace(
@@ -118,14 +127,15 @@ pub fn wrote(root: &Path, path: &str) -> Option<String> {
         .find(|id| newest(root, id).is_some_and(|newest| newest.last == path))
 }
 
-/// **The earliest a dispatch chat `id` asked for may have been opened and still name no
-/// session record**, in Unix milliseconds: when the chat last wrote one, where its file says,
-/// or else when the chat itself was minted (its ULID's time), since it asked for nothing
-/// before it was. Less [`super::END_SKEW`] either way, for a clock that moved. `None` where
+/// **The earliest a dispatch chat `id` asked for or worked may have been opened and still name
+/// no session record**, in Unix milliseconds: when the chat last wrote one, where its file says
+/// (or, where a record's write failed then, when the earliest such dispatch was opened,
+/// #9641), or else when the chat itself was minted (its ULID's time), since it asked for
+/// nothing before it was. Less [`super::END_SKEW`] either way, for a clock that moved. `None` where
 /// neither can be told, and every dispatch it asked for is looked at.
 pub(super) fn since(root: &Path, id: &str) -> Option<i64> {
     let from = match newest(root, id) {
-        Some(newest) => newest.at.as_millisecond(),
+        Some(newest) => newest.unlisted_from.unwrap_or(newest.at).as_millisecond(),
         None => i64::try_from(ulid::Ulid::from_string(id).ok()?.timestamp_ms()).ok()?,
     };
     Some(from.saturating_sub(i64::try_from(super::END_SKEW.as_millis()).unwrap_or(i64::MAX)))

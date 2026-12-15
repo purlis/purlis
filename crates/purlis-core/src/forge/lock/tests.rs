@@ -85,6 +85,8 @@ fn the_person_alone() -> Protection {
         ],
         classic: vec![],
         sign_in_can_bypass: None,
+        ci: None,
+        roles_only: false,
     }
 }
 
