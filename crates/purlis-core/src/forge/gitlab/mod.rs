@@ -40,6 +40,30 @@ mod making;
 pub(super) fn holding_secrets(path: impl Into<String>) -> Call {
     Call::get(path, LIST_TIMEOUT).never_kept()
 }
+
+/// **Whether a REST `GET` of `path` answers GitLab project records** (#9674): a project, or a
+/// listing of them. Each may hold the project's runners registration token (`runners_token`)
+/// for a Maintainer, so [`super::backend::Asker::send`] sends every such read
+/// [`Call::never_kept`], however its caller built it. The path is read without its query, each
+/// project id or namespace quoted into one segment, as every caller here spells it:
+///
+/// - `projects`, `projects/<id>` and `projects/<id>/forks`;
+/// - `groups/<group>/projects` and `groups/<group>/shared_projects`;
+/// - `users/<user>/projects`, `users/<user>/starred_projects` and
+///   `users/<user>/contributed_projects`.
+pub(super) fn answers_project_records(path: &str) -> bool {
+    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match segments.as_slice() {
+        ["projects"] | ["projects", _] | ["projects", _, "forks"] => true,
+        ["groups", _, listing] => matches!(*listing, "projects" | "shared_projects"),
+        ["users", _, listing] => matches!(
+            *listing,
+            "projects" | "starred_projects" | "contributed_projects"
+        ),
+        _ => false,
+    }
+}
 mod read;
 mod readiness;
 // `read` calls the boards listing; the rest of the work items wait for their first caller

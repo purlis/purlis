@@ -212,7 +212,9 @@ impl Resolver {
         self
     }
 
-    /// Keep the ETag stores in the machine tier under `config_root` (ADR 0069).
+    /// Keep the ETag stores in the machine tier under `config_root` (ADR 0069), first removing
+    /// what an earlier layout of them left there ([`super::etag::sweep_earlier_layouts`],
+    /// #9674).
     pub fn etags_in(mut self, config_root: &Path) -> Resolver {
         self.etags = Etags::Machine(config_root.to_path_buf());
         self
