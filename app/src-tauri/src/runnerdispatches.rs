@@ -287,7 +287,11 @@ impl RunnerDispatches {
     /// Lets chat `session`'s dispatches run on `pool`, until it closes (#9677).
     pub fn let_chat_use(&self, session: u32, pool: &str) {
         let mut inner = self.lock();
-        if !inner.chat_pools.iter().any(|(chat, one)| *chat == session && one == pool) {
+        if !inner
+            .chat_pools
+            .iter()
+            .any(|(chat, one)| *chat == session && one == pool)
+        {
             inner.chat_pools.push((session, pool.to_owned()));
         }
     }
@@ -360,7 +364,11 @@ impl RunnerDispatches {
             .map(|(_, pool)| pool.clone())
             .collect();
         for pool in pools {
-            if !inner.chat_pools.iter().any(|(chat, one)| *chat == started && *one == pool) {
+            if !inner
+                .chat_pools
+                .iter()
+                .any(|(chat, one)| *chat == started && *one == pool)
+            {
                 inner.chat_pools.push((started, pool));
             }
         }
@@ -734,8 +742,10 @@ pub fn approved_keeping(
         .find(|one| one.id == id)
         .ok_or_else(|| WAITS_NO_MORE.to_owned())?;
     if keep != Keep::Once && !one.offers.contains(&keep) {
-        return Err("That answer is not offered for this dispatch, so nothing was kept or started."
-            .to_owned());
+        return Err(
+            "That answer is not offered for this dispatch, so nothing was kept or started."
+                .to_owned(),
+        );
     }
     if let Some(StartChoice::Pool(pool)) = &one.wanted.runs_on {
         match keep {
@@ -745,10 +755,9 @@ pub fn approved_keeping(
                 let workspace = crate::handoff::would_start(held, &one.wanted)?
                     .workspace
                     .ok_or_else(|| "It works in no workspace, so nothing was kept.".to_owned())?;
-                let persona = one
-                    .from
-                    .clone()
-                    .ok_or_else(|| "Its chat runs as no persona, so nothing was kept.".to_owned())?;
+                let persona = one.from.clone().ok_or_else(|| {
+                    "Its chat runs as no persona, so nothing was kept.".to_owned()
+                })?;
                 let grant = purlis_core::dispatchpool::PoolGrant::new(&persona, &workspace, pool)?;
                 let target = format!("pool {pool}");
                 held.hooks()

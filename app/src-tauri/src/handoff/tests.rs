@@ -13590,7 +13590,11 @@ fn a_chats_dispatch_to_a_pool_it_was_let_use_is_not_held_and_another_pool_still_
         !matches!(again, Answer::HeldToMove { .. }),
         "no hold for a pool it was let use: {again:?}"
     );
-    assert_eq!(held.runner_dispatches().every().len(), after, "nobody is asked");
+    assert_eq!(
+        held.runner_dispatches().every().len(),
+        after,
+        "nobody is asked"
+    );
     assert!(
         matches!(dispatched("pool:tests"), Answer::HeldToMove { .. }),
         "another pool still asks"

@@ -4084,7 +4084,9 @@ fn revoke(root: &Path, store: &Store, id: &str, audit: Audit<'_>) -> Result<(), 
             if !purlis_core::sandbox::local::dispatch_mine_pool(root)
                 .iter()
                 .any(|kept| {
-                    kept.asking == one.asking && kept.workspace == one.workspace && kept.pool == one.pool
+                    kept.asking == one.asking
+                        && kept.workspace == one.workspace
+                        && kept.pool == one.pool
                 })
             {
                 return Err(gone());

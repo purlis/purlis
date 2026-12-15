@@ -3782,10 +3782,15 @@ pub fn dispatch_mine_pool(root: &Path) -> Vec<PoolIn> {
 
 /// Keeps `grant` among your pool grants, in one write, sealed as the person's answer of now.
 pub fn keep_dispatch_pool(root: &Path, grant: &PoolIn) -> io::Result<()> {
-    change_sealing(root, &[(DispatchKind::MinePool, pool_text(grant))], |held| {
-        held.dispatch_pool.retain(|one| !one.is(&grant.asking, &grant.workspace, &grant.pool));
-        held.dispatch_pool.push(grant.clone());
-    })
+    change_sealing(
+        root,
+        &[(DispatchKind::MinePool, pool_text(grant))],
+        |held| {
+            held.dispatch_pool
+                .retain(|one| !one.is(&grant.asking, &grant.workspace, &grant.pool));
+            held.dispatch_pool.push(grant.clone());
+        },
+    )
 }
 
 /// Takes the pool grant of `asking` in `workspace` for `pool` away. Whether it was there.
@@ -3798,7 +3803,8 @@ pub fn drop_dispatch_pool(
     let mut was = false;
     change(root, |held| {
         let before = held.dispatch_pool.len();
-        held.dispatch_pool.retain(|one| !one.is(asking, workspace, pool));
+        held.dispatch_pool
+            .retain(|one| !one.is(asking, workspace, pool));
         was = held.dispatch_pool.len() != before;
     })?;
     Ok(was)
