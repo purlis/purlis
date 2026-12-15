@@ -101,6 +101,7 @@ const LOCAL_READS: &[&str] = &[
     "confirmed_hosts",
     "confirmed_levels",
     "dispatch_mine_in",
+    "dispatch_mine_pool",
     "grantable_folders",
     "granted_listens",
     "granted_ports",

@@ -114,7 +114,9 @@ fn a_grant_is_said_with_its_persona_workspace_and_pool() {
 }
 
 #[test]
-fn a_grant_written_by_hand_without_its_seen_count_covers_nothing_once_the_workspace_was_remade() {
+fn a_grant_written_by_hand_carries_no_seal_and_covers_nothing_whatever_its_workspace_does() {
+    // Only the app's own write seals a grant as the person's answer (ADR 0069): one typed into
+    // the file counts at no time, in a workspace that is there or one made again.
     let dir = project(&["runners"]);
     let path = local::path(dir.path());
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("made");
@@ -123,7 +125,7 @@ fn a_grant_written_by_hand_without_its_seen_count_covers_nothing_once_the_worksp
         r#"{"dispatch_pool":[{"asking":"steward","workspace":"runners","pool":"ci","seen":0}]}"#,
     )
     .expect("written");
-    assert!(covers(dir.path(), "steward", "runners", "ci"));
+    assert!(!covers(dir.path(), "steward", "runners", "ci"));
     std::fs::remove_dir_all(dir.path().join("workspaces/runners")).expect("removed");
     assert!(!covers(dir.path(), "steward", "runners", "ci"));
     std::fs::create_dir_all(dir.path().join("workspaces/runners")).expect("made again");

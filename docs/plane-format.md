@@ -7325,7 +7325,8 @@ down rather than read off the code.
   only the question where a dispatch runs; the dispatch's own grant to its target persona, and
   a locked policy, are asked as they were. A key of its own, so a build that does not know it
   reads no grant. Counted only while its seal holds and its workspace is the one it was made for
-  (`seen`, as `dispatch_mine_in`'s is). **Tier:** Machine (syncable). Written by **Allow for
+  (`seen`, as `dispatch_mine_in`'s is). In the Machine tier, syncable, as its neighbours are
+  (ADR 0069). Written by **Allow for
   this persona in this workspace** on a held dispatch to a pool, taken away by Revoke in
   Settings;
   `dispatch_mine_in` — the dispatch grants you made that hold **in one workspace only** (#1505;
