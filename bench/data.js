@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797297110264,
+  "lastUpdate": 1797298529593,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -77826,6 +77826,48 @@ window.BENCHMARK_DATA = {
             "value": 101.672233,
             "unit": "ms",
             "extra": "median of 5 runs: 100.308, 100.829, 101.672, 101.874, 102.174 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "dae9bd7ec79e099a8fdd41ef0ac7e6e03d2b9fcf",
+          "message": "The runner's code store is held from every chat before it exists, and keeps no fresh runner (E3b) (#9644)\n\n* Red: the runner's code store is held from every chat before it exists, and keeps no fresh runner (#9354)\n\nTests first, each seen red:\n- sandbox::tests::the_runners_code_store_never_reaches_a_chat: <data>/code-store is in no harness's denial\n- codelink::held::tests::a_fresh_runner_that_resumed_a_send_still_goes: its partials and quarantine are said as a task's files\n- every_store_the_plane_format_names_in_the_data_home_is_left_out_of_its_walk: the new plane-format row is not in PURLIS_KEEPS\n- every_named_limit_on_a_runners_path_has_a_group: host code.rs and codelink* added to TREES, their consts unsorted\n- a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it: the store tried from inside the Linux wrap (Linux CI only)\n\ncodelink::store names the folder and its two stores so the tests compile.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V7Z83C81G741P8X8FBYMY8\nPurlis-Persona: steward\n\n* Green: the runner's code store is held from every chat before it exists, and keeps no fresh runner (#9354)\n\n- sandbox.rs: <data>/code-store/ joins the data-home stores held from every chat\n  (Class::Integrity, read and write, everything below it, every spelling of the data home),\n  compiled before the folder exists.\n- codelink::held::PURLIS_KEEPS names code-store, so a runner that kept a partial or a\n  quarantine still goes.\n- every_named_limit_on_a_runners_path_is_sorted: the 16 consts of host code.rs and codelink*\n  sorted.\n- relay.rs: the header says what the runner keeps of an ended transfer is its host's, never\n  the relay's.\n- ADR 0067 and ADR 0078 amended (2026-12-15), plane-format row (Machine, device-bound,\n  rebuildable), changelog fragment.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V7Z83C81G741P8X8FBYMY8\nPurlis-Persona: steward\n\n* Review: the waiting chat tries the quarantine too, and no chat moves or links its own folder into the store's place (#9354)\n\nThe code review's findings: the chat running as the store is made now also reads a quarantine\nfile and makes a repository there; before the store exists, a rename of a folder the chat\nprepared and a hard link onto its path are refused. ADR 0078's amendment states the residual of\na code-store a chat made under a host from before this denial.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V7Z83C81G741P8X8FBYMY8\nPurlis-Persona: steward\n\n* Review: ADR 0078's amendment states the whole upgrade window and what it asks of the store's first writers (#9354)\n\nFable's review of #9644: a chat started by a host from before the denial holds none once a newer\nhost makes the store, and could make the store, a link in its place or a seeded folder first.\nE3a and G2 make the store themselves, through no link, and refuse or clear one they did not make.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V7Z83C81G741P8X8FBYMY8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T00:46:56Z",
+          "tree_id": "fbe1ca0f0f7c0fe188699546fd1a5f6468ae2381",
+          "url": "https://github.com/purlis/purlis/commit/dae9bd7ec79e099a8fdd41ef0ac7e6e03d2b9fcf"
+        },
+        "date": 1797298513283,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7178175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.693, 0.712, 0.718, 0.719, 0.763 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5635625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.298, 16.306, 16.564, 16.677, 16.832 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.586309,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.994, 101.162, 101.586, 101.725, 102.438 ms"
           }
         ]
       }
