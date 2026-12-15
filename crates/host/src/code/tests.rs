@@ -63,6 +63,68 @@ struct Recorded {
     files_read: Arc<Mutex<Vec<FileAsked>>>,
     /// What its take refuses, where a test makes it refuse (#9345).
     take_refuses: Arc<Mutex<Option<Refusal>>>,
+    /// The takes a test holds running (#9352).
+    gate: Gate,
+}
+
+/// **Takes held running** (#9352): while shut, each take waits here before it ends.
+#[derive(Default, Clone)]
+struct Gate {
+    at: Arc<(Mutex<GateAt>, std::sync::Condvar)>,
+}
+
+#[derive(Default)]
+struct GateAt {
+    shut: bool,
+    /// The takes that have begun.
+    begun: usize,
+    /// Those not yet ended, and the most there were at once.
+    running: usize,
+    most_at_once: usize,
+}
+
+impl Gate {
+    fn shut(&self) {
+        self.at.0.lock().unwrap().shut = true;
+    }
+
+    fn open(&self) {
+        self.at.0.lock().unwrap().shut = false;
+        self.at.1.notify_all();
+    }
+
+    /// One take, held while the gate is shut, for at most [`PATIENCE`].
+    fn pass(&self) {
+        let mut at = self.at.0.lock().unwrap();
+        at.begun += 1;
+        at.running += 1;
+        at.most_at_once = at.most_at_once.max(at.running);
+        let (mut at, _) = self
+            .at
+            .1
+            .wait_timeout_while(at, PATIENCE, |at| at.shut)
+            .unwrap();
+        at.running -= 1;
+    }
+
+    fn begun(&self) -> usize {
+        self.at.0.lock().unwrap().begun
+    }
+
+    fn most_at_once(&self) -> usize {
+        self.at.0.lock().unwrap().most_at_once
+    }
+
+    /// Waits until `takes` takes have begun.
+    async fn until_begun(&self, takes: usize) {
+        tokio::time::timeout(PATIENCE, async {
+            while self.begun() < takes {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the take began");
+    }
 }
 
 /// One file read for the window, as the runner's binary was handed it.
@@ -112,6 +174,7 @@ impl Code for Recorded {
             return Err(refusal);
         }
         let bytes = bundle.map(|path| std::fs::read(path).unwrap());
+        self.gate.pass();
         self.taken.lock().unwrap().push((
             project.to_path_buf(),
             repo.to_owned(),
@@ -451,6 +514,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
             most_bytes,
             within_secs: 60,
             bytes: None,
+            send_id: None,
         })
     };
     let way = |held| Way::In {
@@ -468,6 +532,7 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         most_bytes: 1,
         within_secs: u64::MAX,
         bytes: None,
+        send_id: None,
     }));
     assert_eq!(
         long.held_to(8).1,
@@ -499,6 +564,7 @@ async fn a_send_past_what_its_client_gave_is_refused_too_large_over_the_link() {
             most_bytes: 8,
             within_secs: 60,
             bytes: None,
+            send_id: None,
         }),
     );
     let writing = async {
@@ -533,6 +599,7 @@ async fn a_send_that_comes_short_of_the_length_its_client_named_takes_nothing() 
             most_bytes: 1024,
             within_secs: 60,
             bytes: Some(9),
+            send_id: None,
         }),
     );
     let writing = async {
@@ -567,6 +634,7 @@ async fn a_send_that_brings_the_length_its_client_named_is_taken() {
             most_bytes: 1024,
             within_secs: 60,
             bytes: Some(4),
+            send_id: None,
         }),
     );
     let writing = async {
@@ -600,6 +668,7 @@ async fn a_send_out_of_the_time_its_client_gave_takes_nothing() {
                 most_bytes: 1024,
                 within_secs: 0,
                 bytes: None,
+                send_id: None,
             }),
         ),
     )
@@ -637,6 +706,7 @@ async fn a_runner_short_of_room_for_a_send_refuses_it_no_room_with_what_it_needs
                 most_bytes: 1024,
                 within_secs: 60,
                 bytes: Some(9),
+                send_id: None,
             }),
         ),
     )
@@ -672,6 +742,7 @@ async fn a_send_the_runner_has_room_for_is_taken() {
             most_bytes: 1024,
             within_secs: 60,
             bytes: Some(4),
+            send_id: None,
         }),
     );
     let writing = async {
@@ -751,6 +822,7 @@ async fn a_runner_says_todays_not_started_and_no_abilities_to_an_older_peer() {
             most_bytes: 1024,
             within_secs: 60,
             bytes: Some(9),
+            send_id: None,
         }),
     );
     let writing = async {
@@ -1261,4 +1333,344 @@ fn a_file_system_that_reports_no_blocks_has_no_free_space_known() {
     assert_eq!(free_of(7, 100, 0), None);
     assert_eq!(free_of(0, 100, 4096), Some(0));
     assert_eq!(free_of(10, 100, 4096), Some(40960));
+}
+
+/// How long a test gives the runner to do what it must not do: answer a queued caller, or begin
+/// its take.
+const WOULD_HAVE: Duration = Duration::from_millis(200);
+
+/// What one window of the runner holds: its link, and the streams the runner opens on it.
+struct Window {
+    client: Client,
+    streams: Acceptor,
+}
+
+/// A window of `runner`, through its desktop's relay, holding the project.
+async fn a_window(runner: &Runner) -> Window {
+    let (client, streams) = through_the_relay(Scope::LocalUi, runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    Window { client, streams }
+}
+
+/// A window linked straight to `runner`, speaking `version`, holding the project.
+async fn a_window_speaking(runner: &Runner, version: Version) -> Window {
+    let link = as_scope_speaking(Scope::LocalUi, runner.host.clone(), version).await;
+    let (client, streams, _events) = Client::new(link);
+    client.hold_project(PROJECT, "").await.unwrap();
+    Window { client, streams }
+}
+
+/// How one send names itself and waits.
+#[derive(Clone, Copy)]
+struct Sending {
+    repo: &'static str,
+    send_id: Option<u64>,
+    waits: bool,
+}
+
+/// A send that says nothing of waiting, as a window before E2b sends.
+const QUEUES: Sending = Sending {
+    repo: REPO,
+    send_id: None,
+    waits: false,
+};
+
+/// A send that waits on `busy` itself.
+const WAITS: Sending = Sending {
+    waits: true,
+    ..QUEUES
+};
+
+impl Window {
+    /// One send of `how`: its bytes go on the code stream where the runner opens one, and
+    /// `written` is told once they have; then the runner's answer.
+    async fn sends(
+        &mut self,
+        transfer: u64,
+        how: Sending,
+        written: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> Result<Answer, CallError> {
+        let asked = self.client.call(session::Command::TakeCode {
+            project: PROJECT.into(),
+            repo: how.repo.into(),
+            transfer,
+            refs: vec![fix()],
+            checkout: None,
+            moving: false,
+            held: Some(session::CodeHeld {
+                most_bytes: 1024,
+                within_secs: 60,
+                bytes: Some(8),
+                send_id: how.send_id,
+            }),
+            waits: how.waits,
+        });
+        tokio::pin!(asked);
+        tokio::select! {
+            answered = &mut asked => return answered,
+            mut stream = code_stream(&mut self.streams, transfer) => {
+                stream.write_all(b"a bundle").await.unwrap();
+                stream.shutdown().await.unwrap();
+                if let Some(written) = written {
+                    let _ = written.send(());
+                }
+            }
+        }
+        asked.await
+    }
+
+    /// [`Self::sends`], which must be answered within [`PATIENCE`].
+    async fn is_answered(&mut self, transfer: u64, how: Sending) -> Result<Answer, CallError> {
+        tokio::time::timeout(PATIENCE, self.sends(transfer, how, None))
+            .await
+            .expect("answered at once")
+    }
+
+    /// [`Self::sends`] on a task of its own, once its bytes are with the runner.
+    async fn has_sent(
+        mut self,
+        transfer: u64,
+        how: Sending,
+    ) -> tokio::task::JoinHandle<Result<Answer, CallError>> {
+        let (written, wrote) = tokio::sync::oneshot::channel();
+        let sending = tokio::spawn(async move { self.sends(transfer, how, Some(written)).await });
+        tokio::time::timeout(PATIENCE, wrote)
+            .await
+            .expect("the runner opened the code stream")
+            .expect("the send's bytes were written");
+        sending
+    }
+
+    async fn asks_heads(&self, waits: bool) -> Result<Answer, CallError> {
+        self.client
+            .call(session::Command::HeadsHeld {
+                project: PROJECT.into(),
+                repo: REPO.into(),
+                waits,
+            })
+            .await
+    }
+}
+
+fn busy(answered: Result<Answer, CallError>) -> Refusal {
+    let refused = answered.expect_err("refused");
+    let refusal = refused.refusal().expect("the host refused it").clone();
+    assert_eq!(refusal.code, session::BUSY, "{refusal:?}");
+    refusal
+}
+
+async fn answered(
+    sending: tokio::task::JoinHandle<Result<Answer, CallError>>,
+) -> Result<Answer, CallError> {
+    tokio::time::timeout(PATIENCE, sending)
+        .await
+        .expect("answered")
+        .unwrap()
+}
+
+/// **A second take while one runs is told `busy` at once** (R-054, #9352): nothing of it is
+/// opened or taken, its `heads_held` is told the same, and the first take lands.
+#[tokio::test]
+async fn a_second_take_while_one_runs_gets_busy_at_once() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let mut second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, WAITS).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let refusal = busy(second.is_answered(2, WAITS).await);
+    assert_eq!(refusal.data().send_id, None, "{refusal:?}");
+    busy(
+        tokio::time::timeout(PATIENCE, second.asks_heads(true))
+            .await
+            .expect("answered at once"),
+    );
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("the first take lands");
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
+    second
+        .is_answered(3, WAITS)
+        .await
+        .expect("the repository is free again");
+}
+
+/// **A send is held for while its bytes still come**, not only while its take runs: a second
+/// sender is told before it sends a byte.
+#[tokio::test]
+async fn a_second_take_while_the_first_still_sends_gets_busy() {
+    let runner = a_runner();
+    let mut first = a_window(&runner).await;
+    let mut second = a_window(&runner).await;
+    let asked = first.client.call(session::Command::TakeCode {
+        project: PROJECT.into(),
+        repo: REPO.into(),
+        transfer: 1,
+        refs: vec![fix()],
+        checkout: None,
+        moving: false,
+        held: None,
+        waits: false,
+    });
+    tokio::pin!(asked);
+    // The stream is open and nothing is written on it yet.
+    let mut stream = tokio::select! {
+        answered = &mut asked => panic!("answered before its bytes: {answered:?}"),
+        stream = code_stream(&mut first.streams, 1) => stream,
+    };
+
+    busy(second.is_answered(2, WAITS).await);
+
+    stream.shutdown().await.unwrap();
+    tokio::time::timeout(PATIENCE, asked)
+        .await
+        .unwrap()
+        .expect("the first take lands");
+}
+
+/// **A second sender naming a send the runner is taking is told `busy` with it** (R-055), and
+/// so is one naming another send, so it knows the running one is not its own.
+#[tokio::test]
+async fn a_second_sender_of_a_running_send_id_gets_busy_with_it() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let mut second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let named = |send_id| Sending {
+        send_id: Some(send_id),
+        ..WAITS
+    };
+    let running = first.has_sent(1, named(41)).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    for send_id in [41, 42] {
+        let refusal = busy(second.is_answered(2, named(send_id)).await);
+        assert_eq!(refusal.data().send_id, Some(41), "{refusal:?}");
+    }
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("the first take lands");
+}
+
+/// **A caller that does not say it waits queues for its turn** (D16): its bytes go at once, as
+/// its window gives up on a stream the runner does not open, and its take runs after the first.
+#[tokio::test]
+async fn a_caller_that_does_not_say_it_waits_queues_for_its_turn() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, QUEUES).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let queued = second.has_sent(2, QUEUES).await;
+    tokio::time::sleep(WOULD_HAVE).await;
+    assert!(!queued.is_finished(), "it waits its turn");
+    assert_eq!(runner.recorded.gate.begun(), 1, "one take at a time");
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("the first take lands");
+    answered(queued).await.expect("then the second");
+    assert_eq!(runner.recorded.gate.most_at_once(), 1);
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 2);
+}
+
+/// **`heads_held` waits out a running take** (R-054), so what it answers is what that take left.
+#[tokio::test]
+async fn heads_held_queues_behind_a_running_take() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, QUEUES).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let asking = tokio::spawn(async move { second.asks_heads(false).await });
+    tokio::time::sleep(WOULD_HAVE).await;
+    assert!(runner.recorded.heads_asked.lock().unwrap().is_empty());
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("the take lands");
+    answered(asking).await.expect("then what it holds");
+}
+
+/// **The order is one per repository** (R-054): a take of another repository is not held up.
+#[tokio::test]
+async fn a_take_of_another_repository_is_not_held_up() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, WAITS).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let other = second
+        .has_sent(
+            2,
+            Sending {
+                repo: "workspaces/app/api",
+                ..WAITS
+            },
+        )
+        .await;
+    runner.recorded.gate.until_begun(2).await;
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("web lands");
+    answered(other).await.expect("api lands");
+}
+
+/// The last version that is never told `busy` (#9352).
+const BEFORE_BUSY: Version = Version {
+    major: 1,
+    minor: 109,
+};
+
+/// **`busy` is never said to a link older than 1.110** (R-057): such a peer queues for its
+/// turn, though it says it waits, and its send lands.
+#[tokio::test]
+async fn busy_is_never_said_to_an_older_peer_which_queues_and_still_works() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let older = a_window_speaking(&runner, BEFORE_BUSY).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, QUEUES).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let queued = older.has_sent(2, WAITS).await;
+    tokio::time::sleep(WOULD_HAVE).await;
+    assert!(!queued.is_finished(), "it waits its turn");
+    assert_eq!(runner.recorded.gate.begun(), 1, "one take at a time");
+
+    runner.recorded.gate.open();
+    answered(running).await.expect("the first take lands");
+    answered(queued).await.expect("then the older peer's");
+}
+
+/// **The order is held until the take ends, not until its link does** (design §3.1): a send
+/// whose link ended under its take is still `busy` to the next.
+#[tokio::test]
+async fn a_take_whose_link_ended_holds_its_repository_until_it_ends() {
+    let runner = a_runner();
+    let first = a_window_speaking(&runner, session::VERSION).await;
+    let mut second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let running = first.has_sent(1, QUEUES).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    // The window and its link go.
+    running.abort();
+    let _ = running.await;
+    tokio::time::sleep(WOULD_HAVE).await;
+    busy(second.is_answered(2, WAITS).await);
+
+    runner.recorded.gate.open();
+    tokio::time::timeout(PATIENCE, async {
+        while second.is_answered(3, WAITS).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("free once the take ends");
 }
