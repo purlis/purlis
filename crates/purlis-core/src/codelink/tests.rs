@@ -2210,3 +2210,391 @@ fn a_bundle_from_the_runner_cut_short_anywhere_is_refused_and_nothing_moves() {
     assert!(unsent.is_err(), "{unsent:?}");
     assert_eq!(git(&world.desktop, &["for-each-ref", "refs/remotes/"]), "");
 }
+
+// **A successor runner seeded from its predecessor** (#9358, D13): one repository of a project,
+// from one runner's home to another's on the same host.
+
+/// The repository every seed below is of.
+#[cfg(unix)]
+const SEEDED: &str = "workspaces/app/web";
+
+/// A successor runner's held project, of the same id as the predecessor's, made empty.
+#[cfg(unix)]
+fn a_successor(world: &World) -> PathBuf {
+    let into = world.top.join("successor/projects/01J9PRJCT00000000000000000");
+    std::fs::create_dir_all(&into).unwrap();
+    into
+}
+
+/// Each entry's name in `dir`, sorted; none where it is not there.
+#[cfg(unix)]
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// Every path under `dir`, relative to it, sorted.
+#[cfg(unix)]
+fn everything_in(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(at) = left.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            found.push(path.strip_prefix(dir).unwrap().display().to_string());
+            if entry.file_type().unwrap().is_dir() {
+                left.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// An executable script at `path` that leaves `mark` behind when it runs.
+#[cfg(unix)]
+fn a_planted_script(path: &Path, mark: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `path` moved to `elsewhere`, a link to it left in its place.
+#[cfg(unix)]
+fn linked_away(path: &Path, elsewhere: &Path) {
+    std::fs::rename(path, elsewhere).unwrap();
+    std::os::unix::fs::symlink(elsewhere, path).unwrap();
+}
+
+/// R-083: only `refs/heads/*` cross, by the hardened fetch, and the successor then takes a send
+/// cut against them.
+#[cfg(unix)]
+#[test]
+fn a_seed_carries_the_predecessors_branches_alone_and_nothing_a_chat_planted_follows() {
+    let world = World::new();
+    std::fs::write(world.desktop.join("wip.txt"), "uncommitted\n").unwrap();
+    let pushed = world.push_fix(&[]);
+    let snapshot = format!("{SNAPSHOTS}fix");
+    assert!(named(&pushed, &snapshot).is_some(), "{pushed:?}");
+    let predecessor = world.runner_repo();
+    let fix = named(&pushed, "refs/heads/fix").unwrap().oid.clone();
+    git(&predecessor, &["update-ref", "refs/heads/other", &fix]);
+    git(&predecessor, &["update-ref", "refs/remotes/origin/fix", &fix]);
+    git(&predecessor, &["update-ref", "refs/purlis/forge/fix", &fix]);
+    git(&predecessor, &["tag", "planted", &fix]);
+    let mark = world.top.join("planted-ran");
+    let planted = world.top.join("planted-hooks");
+    for hook in [
+        "post-checkout",
+        "post-update",
+        "pre-auto-gc",
+        "reference-transaction",
+    ] {
+        a_planted_script(&predecessor.join(".git/hooks").join(hook), &mark);
+        a_planted_script(&planted.join(hook), &mark);
+    }
+    let packs = world.top.join("planted-pack-objects");
+    a_planted_script(&packs, &mark);
+    for (key, value) in [
+        ("core.hooksPath", planted.to_str().unwrap()),
+        ("uploadpack.packObjectsHook", packs.to_str().unwrap()),
+        ("alias.planted", "status"),
+        ("remote.origin.url", "https://example.invalid/planted.git"),
+    ] {
+        git(&predecessor, &["config", key, value]);
+    }
+    std::fs::create_dir_all(predecessor.join(".git/info")).unwrap();
+    std::fs::write(
+        predecessor.join(".git/info/attributes"),
+        "* filter=planted\n",
+    )
+    .unwrap();
+    std::fs::write(predecessor.join("planted.txt"), "a work tree file\n").unwrap();
+    let successor = a_successor(&world);
+
+    let seeded = seed(&world.project, &successor, SEEDED).unwrap();
+
+    let at = repo_in(&successor, SEEDED).unwrap();
+    let heads = git(
+        &predecessor,
+        &[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/heads/",
+        ],
+    );
+    assert_eq!(
+        git(&at, &["for-each-ref", "--format=%(objectname) %(refname)"]),
+        heads,
+        "only the predecessor's branches are on the successor"
+    );
+    assert_eq!(seeded, Seeded::Branches(held_refs(&at).unwrap()));
+    assert!(named(&held_refs(&at).unwrap(), &snapshot).is_none());
+    for key in [
+        "core.hooksPath",
+        "uploadpack.packObjectsHook",
+        "alias.planted",
+        "remote.origin.url",
+    ] {
+        let got = crate::testgit::run(&at, &["config", "--get", key]);
+        assert!(!got.ok(), "{key} followed: {got:?}");
+    }
+    assert!(!at.join(".git/hooks/post-checkout").exists());
+    assert!(!at.join(".git/info/attributes").exists());
+    assert!(!mark.exists(), "something planted in the predecessor ran");
+    assert_eq!(names_in(&at), [".git"], "no work tree file follows");
+    assert_eq!(
+        git(&at, &["symbolic-ref", "HEAD"]),
+        format!("{HEADS}{UNBORN}")
+    );
+
+    // The first send to the successor carries only what changed, and checks out there.
+    commit(&world.desktop, "fix.txt", "more\n");
+    let have: Vec<String> = held_refs(&at)
+        .unwrap()
+        .into_iter()
+        .map(|one| one.oid)
+        .collect();
+    let into = world.bundle_path("after-seed.bundle");
+    let sent = bundle_branch(
+        &world.desktop,
+        Some((world.desktop.as_path(), &[][..])),
+        "fix",
+        &have,
+        &into,
+        &world.scratch(),
+    )
+    .unwrap();
+    assert_eq!(sent.bundled, Bundled::Wrote);
+    assert!(!prerequisites_of(&into).unwrap().is_empty(), "sent whole");
+    receive(&at, Some(&into), &sent.refs, Some("refs/heads/fix")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(at.join("fix.txt")).unwrap(),
+        "more\n"
+    );
+}
+
+/// R-082: both ends resolve through [`repo_in`], so a link on either is never seeded through.
+#[cfg(unix)]
+#[test]
+fn a_link_anywhere_from_the_project_down_to_the_repository_is_not_seeded() {
+    for linked in [
+        "workspaces",
+        "workspaces/app",
+        SEEDED,
+        "workspaces/app/web/.git",
+    ] {
+        let world = World::new();
+        world.push_fix(&[]);
+        let successor = a_successor(&world);
+        linked_away(&world.project.join(linked), &world.top.join("elsewhere"));
+
+        let seeded = seed(&world.project, &successor, SEEDED);
+
+        assert!(
+            matches!(seeded, Err(Refused::NotAllowed(_))),
+            "the predecessor's {linked}: {seeded:?}"
+        );
+        assert!(
+            names_in(&successor).is_empty(),
+            "the predecessor's {linked}"
+        );
+    }
+
+    // A `.git` that names another folder as the repository is no repository of its own.
+    let world = World::new();
+    world.push_fix(&[]);
+    let successor = a_successor(&world);
+    let git_dir = world.runner_repo().join(".git");
+    let elsewhere = world.top.join("elsewhere.git");
+    std::fs::rename(&git_dir, &elsewhere).unwrap();
+    std::fs::write(&git_dir, format!("gitdir: {}\n", elsewhere.display())).unwrap();
+    let seeded = seed(&world.project, &successor, SEEDED);
+    assert!(matches!(seeded, Err(Refused::NotAllowed(_))), "{seeded:?}");
+    assert!(names_in(&successor).is_empty());
+
+    for linked in ["workspaces", "workspaces/app", SEEDED] {
+        let world = World::new();
+        world.push_fix(&[]);
+        let successor = a_successor(&world);
+        let place = successor.join(linked);
+        std::fs::create_dir_all(&place).unwrap();
+        let elsewhere = world.top.join("elsewhere");
+        linked_away(&place, &elsewhere);
+        let before = everything_in(&elsewhere);
+
+        let seeded = seed(&world.project, &successor, SEEDED);
+
+        assert!(
+            matches!(seeded, Err(Refused::NotAllowed(_))),
+            "the successor's {linked}: {seeded:?}"
+        );
+        assert_eq!(
+            everything_in(&elsewhere),
+            before,
+            "the successor's {linked}: written through the link"
+        );
+    }
+
+    // The project's own repository goes over the link alone (D12).
+    let world = World::new();
+    let successor = a_successor(&world);
+    git(&world.project, &["init", "-q", "-b", "main", "."]);
+    commit(&world.project, "README", "own\n");
+    let seeded = seed(&world.project, &successor, "");
+    assert!(matches!(seeded, Err(Refused::NotAllowed(_))), "{seeded:?}");
+    assert!(names_in(&successor).is_empty());
+}
+
+/// R-084: a seed runs only into a repository that does not exist yet on the successor.
+#[cfg(unix)]
+#[test]
+fn an_existing_repository_on_the_successor_is_left_alone() {
+    let world = World::new();
+    world.push_fix(&[]);
+
+    // A repository there, in either of a workspace's two places.
+    let successor = a_successor(&world);
+    let theirs = successor.join("workspaces/app/repos/web");
+    std::fs::create_dir_all(&theirs).unwrap();
+    git(&theirs, &["init", "-q", "-b", "main", "."]);
+    commit(&theirs, "theirs.txt", "theirs\n");
+    std::fs::write(theirs.join("untracked.txt"), "untracked\n").unwrap();
+    assert_eq!(repo_in(&successor, SEEDED).unwrap(), theirs);
+    let refs = git(&theirs, &["for-each-ref"]);
+    let config = std::fs::read_to_string(theirs.join(".git/config")).unwrap();
+
+    assert_eq!(
+        seed(&world.project, &successor, SEEDED).unwrap(),
+        Seeded::LeftAlone
+    );
+    assert_eq!(git(&theirs, &["for-each-ref"]), refs);
+    assert_eq!(
+        std::fs::read_to_string(theirs.join(".git/config")).unwrap(),
+        config
+    );
+    assert_eq!(names_in(&theirs), [".git", "theirs.txt", "untracked.txt"]);
+    assert_eq!(names_in(&successor.join("workspaces/app")), ["repos"]);
+
+    // A folder that is no repository yet: a take may be making it.
+    let world = World::new();
+    world.push_fix(&[]);
+    let successor = a_successor(&world);
+    let making = repo_in(&successor, SEEDED).unwrap();
+    std::fs::create_dir_all(&making).unwrap();
+    std::fs::write(making.join("arriving"), "").unwrap();
+
+    assert_eq!(
+        seed(&world.project, &successor, SEEDED).unwrap(),
+        Seeded::LeftAlone
+    );
+    assert_eq!(names_in(&making), ["arriving"]);
+    assert_eq!(names_in(&successor.join("workspaces/app")), ["web"]);
+}
+
+/// R-084: a seed another is making now is left to it, and one a killed seed left half made is
+/// cleared and made again.
+#[cfg(unix)]
+#[test]
+fn a_seed_another_is_making_is_left_to_it_and_one_left_half_made_is_made_again() {
+    let world = World::new();
+    world.push_fix(&[]);
+    let successor = a_successor(&world);
+    let at = repo_in(&successor, SEEDED).unwrap();
+    let staged = seed::staged_beside(&at);
+    std::fs::create_dir_all(&staged).unwrap();
+    let held = std::fs::File::open(&staged).unwrap();
+    held.lock().unwrap();
+
+    assert_eq!(
+        seed(&world.project, &successor, SEEDED).unwrap(),
+        Seeded::LeftAlone
+    );
+    assert!(!at.exists());
+    assert!(names_in(&staged).is_empty(), "the other's seed was touched");
+
+    // That seed was killed: what it left is cleared, and the seed is made.
+    drop(held);
+    let mark = world.top.join("left-ran");
+    a_planted_script(&staged.join(".git/hooks/post-update"), &mark);
+    std::fs::write(staged.join("left.txt"), "left\n").unwrap();
+
+    let seeded = seed(&world.project, &successor, SEEDED).unwrap();
+
+    assert_eq!(seeded, Seeded::Branches(held_refs(&at).unwrap()));
+    assert!(named(&held_refs(&at).unwrap(), "refs/heads/fix").is_some());
+    assert!(!staged.exists());
+    assert_eq!(names_in(&at), [".git"]);
+    assert!(!at.join(".git/hooks").exists());
+    assert!(!mark.exists());
+    assert_eq!(names_in(&successor.join("workspaces/app")), ["web"]);
+}
+
+/// R-083: every object is checked as it crosses, and a seed refused leaves nothing behind.
+#[cfg(unix)]
+#[test]
+fn a_seed_whose_objects_fail_their_checks_makes_nothing_and_leaves_nothing_behind() {
+    let world = World::new();
+    let pushed = world.push_fix(&[]);
+    let predecessor = world.runner_repo();
+    let fix = named(&pushed, "refs/heads/fix").unwrap().oid.clone();
+    let blob_file = world.top.join("blob");
+    std::fs::write(&blob_file, "planted\n").unwrap();
+    let blob = git(
+        &predecessor,
+        &["hash-object", "-w", blob_file.to_str().unwrap()],
+    );
+    // A tree with an entry named `.git`, which git's checks refuse.
+    let mut tree = b"100644 .git\0".to_vec();
+    tree.extend(
+        (0..blob.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&blob[at..at + 2], 16).unwrap()),
+    );
+    let tree_file = world.top.join("tree");
+    std::fs::write(&tree_file, tree).unwrap();
+    let tree = git(
+        &predecessor,
+        &[
+            "hash-object",
+            "-w",
+            "-t",
+            "tree",
+            "--literally",
+            tree_file.to_str().unwrap(),
+        ],
+    );
+    let bad = git(
+        &predecessor,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            &fix,
+            "-m",
+            "a .git in a tree",
+        ],
+    );
+    git(&predecessor, &["update-ref", "refs/heads/bad", &bad]);
+    let successor = a_successor(&world);
+
+    let seeded = seed(&world.project, &successor, SEEDED);
+
+    assert!(seeded.is_err(), "{seeded:?}");
+    let at = repo_in(&successor, SEEDED).unwrap();
+    assert!(!at.exists());
+    assert_eq!(names_in(at.parent().unwrap()), Vec::<String>::new());
+}

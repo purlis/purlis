@@ -36,12 +36,16 @@ use crate::worktree::git;
 
 pub mod held;
 mod moving;
+#[cfg(unix)]
+pub mod seed;
 pub mod store;
 
 pub use moving::{
     MOVED, Work, bundle_work, give_work, receive_over, sent, take_over, take_work_back,
     take_work_fresh, work_of,
 };
+#[cfg(unix)]
+pub use seed::{Seeded, seed};
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.
 pub const SNAPSHOTS: &str = "refs/purlis/snapshots/";
