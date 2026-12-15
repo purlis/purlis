@@ -185,7 +185,7 @@ fn a_settings_key_no_reader_reads_is_refused() {
         refusals(text, "alpha"),
         vec![
             "settings.colour in workspaces/alpha/workspace.json is not read — a workspace's \
-             settings hold extensions, harness_skills, theme, skills, runners \
+             settings hold extensions, harness_skills, theme, skills, runners, code \
              and nothing else"
                 .to_owned()
         ]
@@ -996,4 +996,139 @@ fn a_leave_out_list_with_one_bad_entry_never_reads_as_empty() {
     // And none at all names nothing.
     let dir = plane(None);
     assert_eq!(send_leaves_out(dir.path(), "alpha"), Ok(Vec::new()));
+}
+
+/// A manifest charter wrote, whose `settings` are `settings`.
+fn with_settings(settings: serde_json::Value) -> String {
+    charters(serde_json::json!({
+        "name": "alpha",
+        "repos": [{"name": "widget"}],
+        "settings": settings,
+    }))
+}
+
+/// R-096 (#9361): the `settings.code` reader ships with `from_forge`: none, `true` and a
+/// `settings.code` with no `from_forge` let a pool's runners take history from the forge, and
+/// `false` asks for the link.
+#[test]
+fn settings_code_is_read_with_from_forge() {
+    let dir = plane(None);
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::Allowed);
+    let dir = plane(Some(&old()));
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::Allowed);
+    for (code, asked) in [
+        (serde_json::json!({}), FromForge::Allowed),
+        (serde_json::json!({"from_forge": true}), FromForge::Allowed),
+        (serde_json::json!({"from_forge": false}), FromForge::AsksNot),
+        (serde_json::json!({"from_forge": null}), FromForge::Allowed),
+    ] {
+        let text = with_settings(serde_json::json!({"code": code}));
+        let dir = plane(Some(&text));
+        assert_eq!(code_from_forge(dir.path(), "alpha"), asked, "{code}");
+        assert_eq!(refusals(&text, "alpha"), Vec::<String>::new(), "{code}");
+    }
+    assert!(FromForge::Allowed.allows());
+    assert!(!FromForge::AsksNot.allows());
+}
+
+/// R-096 (#9361): a `from_forge` that is not true or false is a standing line, and asks for
+/// the link, as does a `settings.code` that is not an object and a manifest that cannot be read:
+/// a workspace's ask for less is never lost for want of a reading.
+#[test]
+fn a_from_forge_that_cannot_be_read_asks_for_the_link_and_is_said() {
+    let text = with_settings(serde_json::json!({"code": {"from_forge": "no"}}));
+    let dir = plane(Some(&text));
+    let FromForge::NotRead(why) = code_from_forge(dir.path(), "alpha") else {
+        panic!("read as an answer");
+    };
+    assert!(
+        why.starts_with(
+            "settings.code.from_forge in workspaces/alpha/workspace.json is not true or false"
+        ),
+        "{why}"
+    );
+    assert_eq!(refusals(&text, "alpha"), vec![why]);
+    assert!(!FromForge::NotRead(String::new()).allows());
+
+    let text = with_settings(serde_json::json!({"code": ["from_forge"]}));
+    let dir = plane(Some(&text));
+    let FromForge::NotRead(why) = code_from_forge(dir.path(), "alpha") else {
+        panic!("read as an answer");
+    };
+    assert!(
+        why.starts_with("settings.code in workspaces/alpha/workspace.json is not an object"),
+        "{why}"
+    );
+    assert_eq!(refusals(&text, "alpha"), vec![why]);
+
+    let dir = plane(Some("{ not json"));
+    assert!(matches!(
+        code_from_forge(dir.path(), "alpha"),
+        FromForge::NotRead(_)
+    ));
+}
+
+/// R-096 (#9361): a key of `settings.code` this build does not know (a `send_ahead` a later
+/// purlis wrote) is a standing line for that key alone, and refuses nothing: `from_forge` is
+/// still read, and a save of anything else goes through and keeps it.
+#[test]
+fn a_settings_code_key_this_build_does_not_know_is_a_standing_line_and_refuses_nothing() {
+    let text = with_settings(serde_json::json!({
+        "code": {"from_forge": false, "send_ahead": false},
+    }));
+    assert_eq!(
+        refusals(&text, "alpha"),
+        vec![
+            "settings.code.send_ahead in workspaces/alpha/workspace.json is not read — a \
+             workspace's code is {\"from_forge\": true or false}"
+                .to_owned()
+        ]
+    );
+    let dir = plane(Some(&text));
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::AsksNot);
+    save(dir.path(), "alpha", Some(&text), &[off()]).unwrap();
+    let after: serde_json::Value = serde_json::from_str(&on_disk(dir.path())).unwrap();
+    assert_eq!(
+        after["settings"]["code"],
+        serde_json::json!({"from_forge": false, "send_ahead": false})
+    );
+}
+
+/// R-096 (#9361): `from_forge` is saved by the Workspace level's own save, the path its switch
+/// takes (G3b), and read back; taking it out leaves the manifest as it was.
+#[test]
+fn from_forge_is_saved_and_read_back() {
+    let dir = plane(Some(&old()));
+    save(
+        dir.path(),
+        "alpha",
+        Some(&old()),
+        &[at(&["code", "from_forge"], Some(Value::Bool(false)))],
+    )
+    .unwrap();
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::AsksNot);
+    let now = on_disk(dir.path());
+    save(
+        dir.path(),
+        "alpha",
+        Some(&now),
+        &[at(&["code", "from_forge"], None)],
+    )
+    .unwrap();
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::Allowed);
+    assert_eq!(on_disk(dir.path()), old());
+}
+
+/// R-096 (#9361, D10 of r2 D): an older build's own write keeps a `settings.code` it does not
+/// read: a purlis before the reader holds the whole table as a standing line, and its save of
+/// another setting writes the table back as it was.
+#[test]
+fn an_older_builds_own_write_keeps_a_settings_code_it_does_not_read() {
+    let code = serde_json::json!({"from_forge": false, "send_ahead": false, "later": {"x": 1}});
+    let text = with_settings(serde_json::json!({"code": code}));
+    let dir = plane(Some(&text));
+    save(dir.path(), "alpha", Some(&text), &[off()]).unwrap();
+    let after: serde_json::Value = serde_json::from_str(&on_disk(dir.path())).unwrap();
+    assert_eq!(after["settings"]["code"], code);
+    assert_eq!(after["settings"]["extensions"]["stats"]["enabled"], false);
 }

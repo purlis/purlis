@@ -36,6 +36,7 @@ use crate::worktree::git;
 
 pub mod held;
 mod moving;
+pub mod store;
 
 pub use moving::{
     MOVED, Work, bundle_work, give_work, receive_over, sent, take_over, take_work_back,

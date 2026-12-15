@@ -1898,7 +1898,11 @@ fn xargs_script(
         };
     }
     let base = super::base_lower(&inv.prog);
-    if inv.prog.contains(['$', '`']) || matches!(base.as_str(), "eval" | "source" | ".") {
+    // A `secret exec` with no command takes what `xargs` appends as its command, `--` or not.
+    if inv.prog.contains(['$', '`'])
+        || matches!(base.as_str(), "eval" | "source" | ".")
+        || crate::shellwrap::is_a_secret_exec_with_no_command(inv)
+    {
         return Script::Unread("a command `xargs` builds from its input");
     }
     if !runs_a_script(&base) {
@@ -2108,11 +2112,10 @@ impl<'a> Handed<'a> {
                 startup.push(assigned.clone());
             }
         }
-        let layer = |l: &usize| super::base_lower(&inv.taken[*l]);
-        if let Some(at_xargs) = inv
-            .layers
-            .iter()
-            .position(|l| matches!(layer(l).as_str(), "xargs" | "parallel"))
+        // Read through `layer_program`, which never panics (#9591).
+        let layer = |k: usize| inv.layer_program(k).map(super::base_lower);
+        if let Some(at_xargs) = (0..inv.layers.len())
+            .position(|k| matches!(layer(k).as_deref(), Some("xargs" | "parallel")))
         {
             return xargs_script(&inv, at_xargs, &source_of);
         }

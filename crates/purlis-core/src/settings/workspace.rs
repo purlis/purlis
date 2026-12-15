@@ -45,6 +45,7 @@ pub const READ: &[&str] = &[
     project::theme::TABLE,
     SKILLS,
     RUNNERS,
+    CODE,
 ];
 
 /// The table that holds what a workspace turned off of the project skills granted to it
@@ -226,6 +227,127 @@ pub fn runners_refused(top: &toml::Table, file: &str) -> Vec<Refusal> {
         .collect()
 }
 
+/// The table that holds what a workspace asks of how its code reaches a pool's runner (D3 of
+/// the code-to-runners design, #9361): `settings.code`. It only asks for less, never more, and is
+/// read by every build that has the behaviour each key narrows, so each key ships with it: the
+/// reader with `from_forge`. A key it does not know (a later purlis's) is a standing line for that
+/// key alone and refuses nothing ([`code_refused`]). A workspace's alone.
+pub const CODE: &str = "code";
+
+/// The key in [`CODE`] that, `false`, asks that a pool's runners take this workspace's history
+/// over the link alone, never from the forge.
+pub const FROM_FORGE: &str = "from_forge";
+
+/// **What a workspace says of a pool's runners taking its history from the forge** (#9361).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromForge {
+    /// It says nothing, or `true`: each pool's `codeSource` chooses.
+    Allowed,
+    /// `from_forge: false`: over the link alone.
+    AsksNot,
+    /// What it says could not be read, with why: over the link alone, so an ask for less is never
+    /// lost for want of a reading.
+    NotRead(String),
+}
+
+impl FromForge {
+    /// Whether a pool's runners may take this workspace's history from the forge.
+    #[must_use]
+    pub fn allows(&self) -> bool {
+        matches!(self, FromForge::Allowed)
+    }
+}
+
+/// **What `workspace` says of a pool's runners taking its history from the forge** (#9361):
+/// `settings.code.from_forge`. [`FromForge::NotRead`] where `workspace.json` cannot be read, or
+/// its `from_forge` or `settings.code` is not as written; a key beside it that this build does not
+/// know changes nothing, nor does a `settings` that is not an object, which holds no `code` (it is
+/// refused on its own).
+pub fn code_from_forge(plane: &Path, workspace: &str) -> FromForge {
+    let file = named(workspace);
+    let held = match Plane::open(plane).workspace(workspace) {
+        Ok(held) => held,
+        Err(why) => return FromForge::NotRead(why.to_string()),
+    };
+    let (doc, owner) = held.manifest();
+    let Some(doc) = doc else {
+        // As `send_leaves_out`: only a manifest that is not there at all says nothing.
+        let there = std::fs::symlink_metadata(held.dir().join(FILE)).is_ok();
+        return if owner == Ownership::Absent && !there {
+            FromForge::Allowed
+        } else {
+            FromForge::NotRead(format!(
+                "{file} cannot be read, so whether its runners may take history from the forge \
+                 is not known"
+            ))
+        };
+    };
+    table_of(&doc).map_or(FromForge::Allowed, |table| from_forge_in(&table, &file))
+}
+
+/// What the settings `top` of the manifest `file` say of history from the forge.
+fn from_forge_in(top: &toml::Table, file: &str) -> FromForge {
+    let Some(code) = top.get(CODE) else {
+        return FromForge::Allowed;
+    };
+    if !code.is_table() {
+        return FromForge::NotRead(code_not_an_object(file));
+    }
+    match code.get(FROM_FORGE) {
+        None | Some(toml::Value::Boolean(true)) => FromForge::Allowed,
+        Some(toml::Value::Boolean(false)) => FromForge::AsksNot,
+        Some(_) => FromForge::NotRead(from_forge_not_a_bool(file)),
+    }
+}
+
+fn code_shape() -> String {
+    format!("a workspace's {CODE} is {{\"{FROM_FORGE}\": true or false}}")
+}
+
+fn code_not_an_object(file: &str) -> String {
+    format!(
+        "{KEY}.{CODE} in {file} is not an object, so its runners take history over the link — {}",
+        code_shape()
+    )
+}
+
+fn from_forge_not_a_bool(file: &str) -> String {
+    format!(
+        "{KEY}.{CODE}.{FROM_FORGE} in {file} is not true or false, so its runners take history \
+         over the link — {}",
+        code_shape()
+    )
+}
+
+/// What a workspace's `settings.code` holds that [`code_from_forge`] would not read (#9361): a
+/// key but `from_forge`, which a later purlis may have written and which this one leaves as it
+/// is; a `from_forge` that is not true or false; and a `settings.code` that is not an object. Each
+/// is a standing line for that key alone, refused by a save only where the save adds it.
+pub fn code_refused(top: &toml::Table, file: &str) -> Vec<Refusal> {
+    let Some(table) = top.get(CODE) else {
+        return Vec::new();
+    };
+    let Some(table) = table.as_table() else {
+        return vec![Refusal::at(code_not_an_object(file), &[CODE])];
+    };
+    table
+        .iter()
+        .filter_map(|(key, value)| {
+            let why = if key != FROM_FORGE {
+                format!(
+                    "{KEY}.{CODE}.{key} in {file} is not read — {}",
+                    code_shape()
+                )
+            } else if !value.is_bool() {
+                from_forge_not_a_bool(file)
+            } else {
+                return None;
+            };
+            Some(Refusal::at(why, &[CODE, key.as_str()]))
+        })
+        .collect()
+}
+
 /// The file as a sentence names it: `workspaces/<ws>/workspace.json`.
 pub fn named(workspace: &str) -> String {
     format!("workspaces/{workspace}/{FILE}")
@@ -332,6 +454,7 @@ pub fn standing(text: &str, workspace: &str) -> Vec<Refusal> {
         out.extend(project::theme::keyed_in_workspace(&table, &file));
         out.extend(skills_refused(&table, &file));
         out.extend(runners_refused(&table, &file));
+        out.extend(code_refused(&table, &file));
     }
     out
 }
