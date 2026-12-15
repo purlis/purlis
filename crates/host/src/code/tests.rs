@@ -291,7 +291,9 @@ impl Code for Recorded {
             address: fetch.address.to_owned(),
             wants: fetch.wants.to_vec(),
             most_bytes: fetch.most_bytes,
-            within: fetch.until.saturating_duration_since(std::time::Instant::now()),
+            within: fetch
+                .until
+                .saturating_duration_since(std::time::Instant::now()),
         });
         for bytes in [0, 10, 20, 30] {
             (fetch.told)(bytes, session::FetchPhase::Fetching);
@@ -1837,7 +1839,10 @@ impl Window {
     }
 
     /// [`Self::fetches`] on a task of its own.
-    fn has_begun_fetching(self, how: Fetching) -> tokio::task::JoinHandle<Result<Answer, CallError>> {
+    fn has_begun_fetching(
+        self,
+        how: Fetching,
+    ) -> tokio::task::JoinHandle<Result<Answer, CallError>> {
         tokio::spawn(async move { self.fetches(how).await })
     }
 }
@@ -1864,7 +1869,11 @@ async fn the_window_fetches_from_a_forge_through_a_runner_and_no_other_client_ma
     assert_eq!(fetched[0].wants, vec![upstream('a')]);
     // Never more than the most a bundle may carry (R-104), and never longer than a transfer.
     assert_eq!(fetched[0].most_bytes, code::HIGHEST_BUNDLE_BYTES);
-    assert!(fetched[0].within <= Duration::from_secs(60), "{:?}", fetched[0].within);
+    assert!(
+        fetched[0].within <= Duration::from_secs(60),
+        "{:?}",
+        fetched[0].within
+    );
 
     for scope in [Scope::Terminal, Scope::FleetMcp] {
         let (client, _streams) = through_the_relay(scope, &runner).await;
@@ -1971,7 +1980,11 @@ async fn a_code_drop_of_a_fetchs_send_ends_it() {
     .await
     .expect("the fetch began");
 
-    dropping.client.code_drop(99).await.expect("a drop of nothing is answered");
+    dropping
+        .client
+        .code_drop(99)
+        .await
+        .expect("a drop of nothing is answered");
     dropping.client.code_drop(FETCHES.send_id).await.unwrap();
 
     let refused = answered(fetching).await.expect_err("ended");
@@ -2033,8 +2046,7 @@ async fn a_fetchs_progress_is_told_to_the_link_that_asked_and_no_other() {
         .unwrap();
 
     let mut told = Vec::new();
-    while let Ok(Some(event)) =
-        tokio::time::timeout(Duration::from_millis(200), heard.recv()).await
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(200), heard.recv()).await
     {
         if let session::Told::Pushed(session::Pushed::CodeFetchProgress {
             send_id,

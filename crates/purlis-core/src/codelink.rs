@@ -2014,7 +2014,10 @@ impl Moves {
                 std::time::SystemTime::now(),
             );
             if removed > 0 {
-                tracing::info!(removed, "purlis: forge repositories no project uses were removed");
+                tracing::info!(
+                    removed,
+                    "purlis: forge repositories no project uses were removed"
+                );
             }
         }
         Moves {

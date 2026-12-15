@@ -884,9 +884,7 @@ impl Hosting {
         let waits = waits_on_busy(asked.waits, peer);
         let send_id = asked.send_id;
         // Both held before anything is fetched, so a second sender that waits is told at once.
-        let claim = self
-            .order_of(at.join(&repo))
-            .claim(Some(send_id), waits)?;
+        let claim = self.order_of(at.join(&repo)).claim(Some(send_id), waits)?;
         let quarantined = self.order_of(forge).claim(Some(send_id), waits)?;
         let running = self.fetches().running(send_id);
         let within = Duration::from_secs(asked.within_secs.min(code::LONGEST_TRANSFER_SECS));

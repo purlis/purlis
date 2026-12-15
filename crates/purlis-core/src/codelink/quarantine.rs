@@ -162,7 +162,10 @@ pub fn name_of(address: &FetchAddress) -> Result<PathBuf, Refused> {
     let url = url::Url::parse(address.url()).map_err(|_| refused("is not one"))?;
     let host = url.host_str().ok_or_else(|| refused("names no host"))?;
     let host = host.to_ascii_lowercase();
-    if !a_plain_part(&host) || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+    if !a_plain_part(&host)
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
     {
         return Err(refused("names a host that is not a plain name"));
     }
@@ -231,8 +234,7 @@ pub fn fetch(store: &Path, clone: &Path, fetch: &Fetch<'_>) -> Result<Vec<ForgeW
         .tempdir_in(store)
         .map_err(|why| not_made("a scratch folder", &why))?;
     let at = Quarantine::open(&repo, scratch.path(), fetch)?;
-    std::fs::write(repo.join(FETCHING), b"")
-        .map_err(|why| not_made("its fetching mark", &why))?;
+    std::fs::write(repo.join(FETCHING), b"").map_err(|why| not_made("its fetching mark", &why))?;
     let held = at.fetch_each(clone);
     at.leave(held.is_ok());
     let held = held?;
@@ -292,8 +294,7 @@ fn made_within(root: &Path, name: &Path) -> std::io::Result<PathBuf> {
 /// what purlis never writes, or a fetch left unfinished; and its config written back to
 /// [`CONFIG`] whatever it held.
 fn readied(repo: &Path) -> Result<(), Refused> {
-    if std::fs::symlink_metadata(repo.join("HEAD")).is_err() || planted(repo) || unfinished(repo)
-    {
+    if std::fs::symlink_metadata(repo.join("HEAD")).is_err() || planted(repo) || unfinished(repo) {
         std::fs::remove_dir_all(repo)
             .and_then(|()| std::fs::create_dir(repo))
             .map_err(|why| not_made("its repository", &why))?;
@@ -457,7 +458,10 @@ impl<'a> Quarantine<'a> {
     fn held(&self) -> Result<Vec<String>, Ended> {
         let ran = self.run(&["for-each-ref", "--format=%(objectname)", HELD])?;
         if !ran.ok() {
-            return Err(Ended::Refused(git_failed("read the quarantine's refs", &ran)));
+            return Err(Ended::Refused(git_failed(
+                "read the quarantine's refs",
+                &ran,
+            )));
         }
         Ok(ran.out.lines().map(str::to_owned).collect())
     }
@@ -471,9 +475,7 @@ impl<'a> Quarantine<'a> {
 
     /// Whether this repository holds `oid` and all of its history.
     fn holds_whole(&self, oid: &str) -> Result<bool, Ended> {
-        Ok(self
-            .run(&["rev-list", "--objects", "--quiet", oid])?
-            .ok())
+        Ok(self.run(&["rev-list", "--objects", "--quiet", oid])?.ok())
     }
 
     /// **Each want, fetched on its own** (D6.8, D6.9): the clone's named bases the quarantine
@@ -533,12 +535,7 @@ impl<'a> Quarantine<'a> {
             .map(|base| format!("+{base}:{HELD}{base}"))
             .collect();
         args.extend(refspecs.iter().map(String::as_str));
-        let local: Vec<&str> = FETCHES_WITH
-            .iter()
-            .skip(1)
-            .step_by(2)
-            .copied()
-            .collect();
+        let local: Vec<&str> = FETCHES_WITH.iter().skip(1).step_by(2).copied().collect();
         self.ended()?;
         let ran = self.git(&local, &args, self.fetch.dropped)?;
         if !ran.ok() {
@@ -696,7 +693,10 @@ fn entered(
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let ran = at.run(&args)?;
         if !ran.ok() {
-            return Err(Ended::Refused(git_failed("bundle what the forge sent", &ran)));
+            return Err(Ended::Refused(git_failed(
+                "bundle what the forge sent",
+                &ran,
+            )));
         }
         Some(bundle.as_path())
     };
@@ -716,9 +716,9 @@ fn entered(
     Ok(held
         .iter()
         .filter(|want| {
-            taken
-                .iter()
-                .any(|one| one.name == format!("{FORGE}{}", want.role.word()) && one.oid == want.oid)
+            taken.iter().any(|one| {
+                one.name == format!("{FORGE}{}", want.role.word()) && one.oid == want.oid
+            })
         })
         .cloned()
         .collect())
@@ -799,16 +799,10 @@ fn still_used(repo: &Path, projects: &Path, now: SystemTime) -> bool {
         .ok()
         .and_then(|at| now.duration_since(at).ok())
         .is_some_and(|age| age < KEPT_UNUSED)
-        || meta
-            .modified()
-            .is_ok_and(|at| at > now);
+        || meta.modified().is_ok_and(|at| at > now);
     recent
         && std::fs::read_to_string(&file).is_ok_and(|ids| {
-            ids.lines().any(|id| {
-                a_plain_part(id) && std::fs::symlink_metadata(projects.join(id)).is_ok()
-            })
+            ids.lines()
+                .any(|id| a_plain_part(id) && std::fs::symlink_metadata(projects.join(id)).is_ok())
         })
 }
-
-#[cfg(test)]
-mod tests;

@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use fixture_forge::{Forge, Repository};
-use purlis_core::codelink::quarantine::{self, Ended, Fetch, FORGE, HELD};
+use purlis_core::codelink::quarantine::{self, Ended, FORGE, Fetch, HELD};
 use purlis_core::codelink::store;
 use purlis_core::forge::fetchaddress::FetchAddress;
 use purlis_host::protocol::session::{FetchPhase, ForgeRole, ForgeWant};
@@ -141,7 +141,13 @@ struct Heard(Mutex<Vec<(u64, FetchPhase)>>);
 
 impl Heard {
     fn most(&self) -> u64 {
-        self.0.lock().unwrap().iter().map(|(b, _)| *b).max().unwrap_or(0)
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(b, _)| *b)
+            .max()
+            .unwrap_or(0)
     }
 }
 
@@ -174,7 +180,11 @@ fn fetched(
 }
 
 /// [`fetched`], with room and time enough and nothing dropped.
-fn fetch(runner: &Runner, address: &FetchAddress, wants: &[ForgeWant]) -> Result<Vec<ForgeWant>, Ended> {
+fn fetch(
+    runner: &Runner,
+    address: &FetchAddress,
+    wants: &[ForgeWant],
+) -> Result<Vec<ForgeWant>, Ended> {
     fetched(
         runner,
         address,
@@ -210,7 +220,10 @@ fn tip(repo: &Repository) -> String {
 
 /// The refs `dir` holds under `under`, as `<oid> <name>` lines.
 fn refs(dir: &Path, under: &str) -> String {
-    must(dir, &["for-each-ref", "--format=%(objectname) %(refname)", under])
+    must(
+        dir,
+        &["for-each-ref", "--format=%(objectname) %(refname)", under],
+    )
 }
 
 #[test]
@@ -235,7 +248,13 @@ fn a_fetch_lands_in_the_forge_repositorys_own_quarantine_then_in_the_clone() {
     // The clone holds it as its forge ref, and nothing of the quarantine's names.
     assert_eq!(refs(&runner.clone, FORGE), format!("{oid} {FORGE}upstream"));
     assert_eq!(refs(&runner.clone, HELD), "");
-    assert!(git(&runner.clone, &["cat-file", "-e", &format!("{oid}^{{commit}}")]).0);
+    assert!(
+        git(
+            &runner.clone,
+            &["cat-file", "-e", &format!("{oid}^{{commit}}")]
+        )
+        .0
+    );
 }
 
 #[test]
@@ -293,7 +312,12 @@ fn a_forge_outside_the_images_store_is_not_trusted() {
     let runner = Runner::new();
     let unvouched = FetchAddress::new(&forge.url(&app)).unwrap();
 
-    let held = fetch(&runner, &unvouched, &[want(ForgeRole::Upstream, &tip(&app))]).unwrap();
+    let held = fetch(
+        &runner,
+        &unvouched,
+        &[want(ForgeRole::Upstream, &tip(&app))],
+    )
+    .unwrap();
 
     assert!(held.is_empty(), "nothing is held from an untrusted forge");
     assert_eq!(refs(&runner.clone, FORGE), "");
@@ -333,7 +357,10 @@ fn a_tag_and_a_submodule_are_never_fetched() {
         &format!("100644 blob {modules}\t.gitmodules\n160000 commit {first}\tsub\n"),
     );
     must(app.git_dir(), &["tag", "v1", &oid]);
-    must(app.git_dir(), &["tag", "-a", "v2", "-m", "annotated", &first]);
+    must(
+        app.git_dir(),
+        &["tag", "-a", "v2", "-m", "annotated", &first],
+    );
     let runner = Runner::new();
 
     let held = fetch(&runner, &address, &[want(ForgeRole::Upstream, &oid)]).unwrap();
@@ -344,7 +371,10 @@ fn a_tag_and_a_submodule_are_never_fetched() {
     assert_eq!(refs(&runner.clone, "refs/tags/"), "");
     assert!(!quarantined.join("modules").exists());
     assert!(
-        forge.requests().iter().all(|request| request.contains("acme/app")),
+        forge
+            .requests()
+            .iter()
+            .all(|request| request.contains("acme/app")),
         "{:?}",
         forge.requests()
     );
@@ -415,8 +445,16 @@ fn a_later_fetch_brings_only_what_is_new_and_lets_go_of_what_it_reaches() {
     .unwrap();
 
     assert_eq!(held, [want(ForgeRole::Upstream, &newer)]);
-    assert!(first.most() > 200_000, "the first brought the file: {}", first.most());
-    assert!(second.most() < 20_000, "the second only what is new: {}", second.most());
+    assert!(
+        first.most() > 200_000,
+        "the first brought the file: {}",
+        first.most()
+    );
+    assert!(
+        second.most() < 20_000,
+        "the second only what is new: {}",
+        second.most()
+    );
     // The held ref the new one reaches is let go of.
     let quarantined = runner.quarantined(&address);
     assert_eq!(refs(&quarantined, HELD), format!("{newer} {HELD}{newer}"));
@@ -463,7 +501,11 @@ fn the_clones_named_bases_are_taken_from_it_before_the_forge_is_asked() {
     .unwrap();
 
     assert_eq!(held, [want(ForgeRole::Upstream, &newer)]);
-    assert!(heard.most() < 20_000, "the forge sent only what is new: {}", heard.most());
+    assert!(
+        heard.most() < 20_000,
+        "the forge sent only what is new: {}",
+        heard.most()
+    );
 }
 
 #[test]
@@ -516,7 +558,11 @@ fn a_fetch_past_its_time_is_ended() {
     );
 
     assert_eq!(ended, Err(Ended::OutOfTime));
-    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 #[test]
@@ -545,7 +591,11 @@ fn a_dropped_fetch_is_ended() {
     });
 
     assert_eq!(ended, Err(Ended::Dropped));
-    assert!(began.elapsed() < Duration::from_secs(20), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        began.elapsed()
+    );
 }
 
 #[test]
@@ -609,7 +659,11 @@ fn what_was_planted_in_the_quarantine_is_not_read() {
 
 #[test]
 fn a_planted_hook_attributes_or_alternate_makes_the_repository_again() {
-    for plant in ["hooks/reference-transaction", "info/attributes", "objects/info/alternates"] {
+    for plant in [
+        "hooks/reference-transaction",
+        "info/attributes",
+        "objects/info/alternates",
+    ] {
         let (_forge, app, address) = forge();
         let runner = Runner::new();
         fetch(&runner, &address, &[want(ForgeRole::Upstream, &tip(&app))]).unwrap();
@@ -637,7 +691,11 @@ fn a_planted_hook_attributes_or_alternate_makes_the_repository_again() {
 
 #[test]
 fn a_fetch_a_kill_left_unfinished_makes_the_repository_again() {
-    for left in ["packed-refs.lock", "objects/pack/tmp_pack_x1y2z3", "purlis-fetching"] {
+    for left in [
+        "packed-refs.lock",
+        "objects/pack/tmp_pack_x1y2z3",
+        "purlis-fetching",
+    ] {
         let (_forge, app, address) = forge();
         let runner = Runner::new();
         fetch(&runner, &address, &[want(ForgeRole::Upstream, &tip(&app))]).unwrap();
@@ -650,7 +708,10 @@ fn a_fetch_a_kill_left_unfinished_makes_the_repository_again() {
         let held = fetch(&runner, &address, &[want(ForgeRole::Upstream, &newer)]).unwrap();
 
         assert_eq!(held, [want(ForgeRole::Upstream, &newer)], "{left}");
-        assert!(!marked.exists(), "{left}: made again, its lock never broken in place");
+        assert!(
+            !marked.exists(),
+            "{left}: made again, its lock never broken in place"
+        );
         assert!(!quarantined.join(left).exists(), "{left}");
     }
 }
@@ -682,10 +743,23 @@ fn a_store_the_host_did_not_make_is_cleared_and_no_link_is_followed() {
         0,
         "nothing was written through the link"
     );
-    let host_folder = runner.store.join(store::QUARANTINE).join(format!("localhost_{port}"));
-    assert!(!std::fs::symlink_metadata(&host_folder).unwrap().is_symlink());
+    let host_folder = runner
+        .store
+        .join(store::QUARANTINE)
+        .join(format!("localhost_{port}"));
+    assert!(
+        !std::fs::symlink_metadata(&host_folder)
+            .unwrap()
+            .is_symlink()
+    );
     assert!(runner.store.join(store::MADE).is_file());
-    assert!(runner.store.join(store::QUARANTINE).join(store::MADE).is_file());
+    assert!(
+        runner
+            .store
+            .join(store::QUARANTINE)
+            .join(store::MADE)
+            .is_file()
+    );
 }
 
 #[test]
@@ -728,9 +802,17 @@ fn a_planted_global_or_system_config_is_never_read() {
         ),
     )
     .unwrap();
-    std::fs::write(planted.path().join(".gitconfig"), std::fs::read(&config).unwrap()).unwrap();
+    std::fs::write(
+        planted.path().join(".gitconfig"),
+        std::fs::read(&config).unwrap(),
+    )
+    .unwrap();
     std::fs::create_dir_all(planted.path().join("git")).unwrap();
-    std::fs::write(planted.path().join("git/config"), std::fs::read(&config).unwrap()).unwrap();
+    std::fs::write(
+        planted.path().join("git/config"),
+        std::fs::read(&config).unwrap(),
+    )
+    .unwrap();
     purlis_core::testrun::rerun(
         &[child],
         &[

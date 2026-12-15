@@ -44,7 +44,9 @@ static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// is used only where it is a folder, no link, holding the mark, and is otherwise removed whole
 /// and made again. `root`'s own folder, purlis's data home, is made where it is not there.
 pub fn made(root: &Path, store: &str) -> std::io::Result<PathBuf> {
-    let _making = MAKING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _making = MAKING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(data) = root.parent() {
         std::fs::create_dir_all(data)?;
     }
