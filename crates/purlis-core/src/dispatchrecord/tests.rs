@@ -2705,9 +2705,15 @@ fn the_persona_chat_s_newest_session_record_is_the_one_its_dispatch_names() {
     session_recorded(&root, &devops(), "workspaces/beta/sessions/first.md");
     session_recorded(&root, &devops(), "workspaces/beta/sessions/second.md");
 
+    // The record names the first it wrote; the newest is kept once, in the chat's file
+    // (#9641).
     let record = read(&root, &opened.id).unwrap();
     assert_eq!(
         record.worker.session_record.as_deref(),
+        Some("workspaces/beta/sessions/first.md")
+    );
+    assert_eq!(
+        worker_last_record(&root, &record).as_deref(),
         Some("workspaces/beta/sessions/second.md")
     );
     assert!(sound(&record));

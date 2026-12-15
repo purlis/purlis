@@ -1202,6 +1202,8 @@ pub(crate) fn rows(held: &Held) -> Dispatches {
             .iter()
             .map(|record| DispatchRow {
                 worktree: worktree_row(held.root(), record),
+                // The chat's newest, kept once in its file (#9641).
+                session_record: dispatchrecord::worker_last_record(held.root(), record),
                 ..row(record, &open, now)
             })
             .collect(),

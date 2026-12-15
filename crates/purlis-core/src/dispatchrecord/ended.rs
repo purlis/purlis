@@ -206,21 +206,21 @@ impl Ledger {
         worked
     }
 
-    /// **The ended dispatches a session record chat `chat` wrote may change** (#8558), by id:
-    /// those it worked, and those it asked for that were opened at or after `asked_since`
-    /// (Unix milliseconds; `None` for all it asked for). An entry that names no asking chat's
-    /// ULID was asked for by a chat matched by its number ([`super::same_chat`]), so it is
-    /// named too, within the same bound. For a chat with a ULID: a chat with none is matched by
-    /// number, which the summary does not keep for the asker.
-    pub(super) fn ended_touched_by(&self, chat: &ChatRef, asked_since: Option<i64>) -> Vec<String> {
+    /// **The ended dispatches a session record chat `chat` wrote may change** (#8558, #9641), by
+    /// id: those it asked for or worked that were opened at or after `since` (Unix
+    /// milliseconds; `None` for all of them). An entry that names no asking chat's ULID was
+    /// asked for by a chat matched by its number ([`super::same_chat`]), so it is named too,
+    /// within the same bound. For a chat with a ULID: a chat with none is matched by number,
+    /// which the summary does not keep for the asker.
+    pub(super) fn ended_touched_by(&self, chat: &ChatRef, since: Option<i64>) -> Vec<String> {
         self.ended
             .iter()
             .filter(|entry| {
-                let asked = (entry.asker_id.is_none() || entry.asker_id == chat.id)
-                    && asked_since.is_none_or(|since| {
+                let asked = entry.asker_id.is_none() || entry.asker_id == chat.id;
+                (asked || entry.worked_by(chat))
+                    && since.is_none_or(|since| {
                         super::askers::minted(&entry.id).is_none_or(|minted| minted >= since)
-                    });
-                asked || entry.worked_by(chat)
+                    })
             })
             .map(|entry| entry.id.clone())
             .collect()

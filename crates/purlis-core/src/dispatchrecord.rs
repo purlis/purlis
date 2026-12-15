@@ -704,7 +704,8 @@ pub fn open(root: &Path, opening: Opening, now: jiff::Timestamp) -> io::Result<R
 /// #1472): the app writes it as the dispatch is let through, before git cuts anything, so an
 /// app that quits between the cut and the start leaves a worktree a dispatch lists. Once the
 /// chat starts, or its start is refused, the record it then opens under that id is written
-/// over that one. Nothing else is ever written over.
+/// over that one, keeping the session record its asking chat listed it on in between. Nothing
+/// else is ever written over.
 pub fn open_as(
     root: &Path,
     id: String,
@@ -754,11 +755,22 @@ pub fn open_as(
     let dir = dir(root);
     crate::rewrite::create_dir_all(&dir)?;
     let _held = crate::rewrite::Lock::bounded(&dir)?;
-    if read(root, &record.id).is_some_and(|there| !before_its_start(&there)) {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "a dispatch record is written once, and this id has one",
-        ));
+    let mut record = record;
+    if let Some(there) = read(root, &record.id) {
+        if !before_its_start(&there) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "a dispatch record is written once, and this id has one",
+            ));
+        }
+        // **The session record that lists it stays** (#9641): its asking chat may have written
+        // one between the record before the cut and this, and the chat's file has moved past
+        // the dispatch since, so no later record would list it.
+        if same_chat(&there.asker.chat, &record.asker.chat) {
+            record.asker.session_record =
+                record.asker.session_record.or(there.asker.session_record);
+            record.asker_last_record = record.asker_last_record.or(there.asker_last_record);
+        }
     }
     write(root, &record)?;
     Ok(record)
@@ -1806,16 +1818,18 @@ pub fn task_worked_by(root: &Path, worker: &str) -> Option<Record> {
 
 /// A chat wrote a session record at `path` (project-relative): every dispatch it asked for
 /// that names none yet is listed on it ([`Asker::session_record`]), and the chat's newest
-/// record is kept once, by its ULID ([`askers`]); the dispatch it worked on names it as the
-/// persona chat's, the newest one it wrote (#1513: what a report after a relaunch names).
-/// `chat` is the app's record of the chat that wrote it. How many records changed.
+/// record is kept once, by its ULID ([`askers`]); a dispatch it worked that names none of its
+/// records yet names this one as the persona chat's, and its newest is read through
+/// [`worker_last_record`] (#1513: what a report after a relaunch names; #9641). `chat` is the
+/// app's record of the chat that wrote it. How many records changed.
 ///
-/// **It reads and writes only the records it may change** (#8558): the running ones, which
-/// the store's summary leaves to be read anyway ([`ended::ledger`]), and of the ended ones
-/// those the chat worked, and those it asked for since it last wrote a record
-/// ([`askers::since`]). Every dispatch it asked for before then names a record already. A
-/// chat with no ULID is matched by its number, which the summary does not keep for an
-/// asker, so for one the whole store is read, as before.
+/// **It reads and writes only the records it may change** (#8558, #9641): the running ones,
+/// which the store's summary leaves to be read anyway ([`ended::ledger`]), and of the ended
+/// ones those it asked for or worked since it last wrote a record ([`askers::since`]). Every
+/// dispatch it asked for or worked before then names a record already; one whose write failed
+/// holds that bound back until it is written. A chat with no ULID is matched by its number,
+/// which the summary does not keep for an asker, so for one the whole store is read, and each
+/// dispatch it worked names its newest, as before.
 pub fn session_recorded(root: &Path, chat: &ChatRef, path: &str) -> usize {
     session_recorded_at(root, chat, path, jiff::Timestamp::now())
 }
@@ -1845,7 +1859,14 @@ pub fn session_recorded_at(root: &Path, chat: &ChatRef, path: &str, now: jiff::T
         }
         None => list(root),
     };
+    // A chat with a ULID has its newest kept in its own file ([`askers`]): a dispatch it worked
+    // is named once, and read through [`worker_last_record`] (#9641). One with none is matched
+    // by number and has no file, so each it worked names its newest, as before.
+    let kept_once = chat.id.as_deref().is_some_and(an_id);
     let mut changed = 0;
+    // When the earliest dispatch was opened whose write failed: the chat's file does not move
+    // past it, so the next record looks at it again (#9641).
+    let mut unlisted_from: Option<i64> = None;
     for mut record in records {
         let mut touched = false;
         if same_chat(&record.asker.chat, chat) && record.asker.session_record.is_none() {
@@ -1854,7 +1875,11 @@ pub fn session_recorded_at(root: &Path, chat: &ChatRef, path: &str, now: jiff::T
         }
         if !never_a_chat(&record)
             && same_chat(&record.worker.chat, chat)
-            && record.worker.session_record.as_deref() != Some(path.as_str())
+            && if kept_once {
+                record.worker.session_record.is_none()
+            } else {
+                record.worker.session_record.as_deref() != Some(path.as_str())
+            }
         {
             record.worker.session_record = Some(path.clone());
             touched = true;
@@ -1863,12 +1888,18 @@ pub fn session_recorded_at(root: &Path, chat: &ChatRef, path: &str, now: jiff::T
         if touched && same_chat(&record.asker.chat, chat) {
             record.asker_last_record = Some(path.clone());
         }
-        if touched && write(root, &record).is_ok() {
+        if !touched {
+            continue;
+        }
+        if write(root, &record).is_ok() {
             changed += 1;
+        } else if let Some(opened) = askers::minted(&record.id) {
+            unlisted_from = Some(unlisted_from.map_or(opened, |from| from.min(opened)));
         }
     }
+    let unlisted_from = unlisted_from.and_then(|from| jiff::Timestamp::from_millisecond(from).ok());
     if let Some(id) = chat.id.as_deref().filter(|id| an_id(id))
-        && let Err(why) = askers::wrote_at(root, id, &path, now)
+        && let Err(why) = askers::wrote_at(root, id, &path, now, unlisted_from)
     {
         tracing::warn!("purlis: a chat's newest session record was not kept ({why})");
     }
@@ -1878,24 +1909,62 @@ pub fn session_recorded_at(root: &Path, chat: &ChatRef, path: &str, now: jiff::T
 /// **The newest session record the chat that asked for `record` wrote since it was asked**
 /// (#1513, #8558): the chat's own file's ([`askers`]) where it wrote one after the dispatch
 /// was opened, or else the record's own key, as an older build kept it there.
+///
+/// **Of the two, the newer by its file name's stamp** (#9641): a build from before #8558 keeps
+/// the chat's newest on the record and never writes the chat's file, so after a downgrade and
+/// an upgrade the record's key may be the newer.
 pub fn asker_last_record(root: &Path, record: &Record) -> Option<String> {
-    let newest = record
-        .asker
-        .chat
-        .id
-        .as_deref()
-        .and_then(|id| askers::newest(root, id))
-        .filter(|newest| {
-            askers::minted(&record.id).is_none_or(|opened| newest.at.as_millisecond() >= opened)
-        })
-        .map(|newest| newest.last);
-    newest.or_else(|| record.asker_last_record.clone())
+    newest_since(
+        root,
+        &record.asker.chat,
+        &record.id,
+        record.asker_last_record.as_deref(),
+    )
 }
 
-/// **The newest session record the persona chat that worked `record` wrote** (#1513): what its
-/// row offers to open.
-pub fn worker_last_record(_root: &Path, record: &Record) -> Option<String> {
-    record.worker.session_record.clone()
+/// **The newest session record the persona chat that worked `record` wrote** (#1513, #9641):
+/// what its row offers to open. The chat's own file's ([`askers`]) where it wrote one after
+/// the dispatch was opened, or else the record's [`Worker::session_record`], which names the
+/// first it wrote there (or its newest, as a build before #9641 kept it): the newer of the two,
+/// as [`asker_last_record`] reads.
+pub fn worker_last_record(root: &Path, record: &Record) -> Option<String> {
+    if never_a_chat(record) {
+        return record.worker.session_record.clone();
+    }
+    newest_since(
+        root,
+        &record.worker.chat,
+        &record.id,
+        record.worker.session_record.as_deref(),
+    )
+}
+
+/// The newest session record `chat` wrote since dispatch `id` was opened: its file's, where it
+/// was written since, or `kept`, the record's own key, where that is the newer or the file
+/// says nothing.
+fn newest_since(root: &Path, chat: &ChatRef, id: &str, kept: Option<&str>) -> Option<String> {
+    let file = chat
+        .id
+        .as_deref()
+        .and_then(|chat| askers::newest(root, chat))
+        .filter(|newest| {
+            askers::minted(id).is_none_or(|opened| newest.at.as_millisecond() >= opened)
+        })
+        .map(|newest| newest.last);
+    match (file, kept) {
+        (Some(file), Some(kept)) if written_after(kept, &file) => Some(kept.to_owned()),
+        (file, kept) => file.or_else(|| kept.map(str::to_owned)),
+    }
+}
+
+/// Whether the session record at `path` was written after the one at `than`, by the stamp
+/// each file's name begins with (`YYYYMMDD-HHMMSS-…`). `false` where either has none.
+fn written_after(path: &str, than: &str) -> bool {
+    let stamp = |path: &str| {
+        let name = path.rsplit('/').next()?;
+        crate::sessionrecord::is_record_name(name).then(|| name[..15].to_owned())
+    };
+    matches!((stamp(path), stamp(than)), (Some(path), Some(than)) if path > than)
 }
 
 /// Whether `recorded`, a chat as a record names it, is `chat`.
