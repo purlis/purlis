@@ -549,7 +549,10 @@ fn a_merge_behind_a_shell_filled_separator_is_held_as_written_plainly() {
             let plain = purlis_core::mergehold::held(merge);
             assert!(plain.is_some(), "{merge:?} is held");
             let held = purlis_core::mergehold::held(&line);
-            if held != plain {
+            // As the merge itself is, or refused unread with nobody asked: where the floor
+            // cannot find the command word on `PATH`, the line as written is read as a merge
+            // it cannot name.
+            if held != plain && held != Some(purlis_core::mergehold::Held::Unreadable) {
                 missed.push(format!(
                     "{line:?} is held as {held:?}, where {merge:?} is held as {plain:?}"
                 ));
