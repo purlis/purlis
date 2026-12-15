@@ -758,6 +758,36 @@ fn a_start_s_note_never_reaches_a_chat() {
     every_harness_denies_reading_and_writing(crate::change::started::root);
 }
 
+/// #9354 (ADR 0078 and ADR 0067, as amended 2026-12-15): the runner's code store holds what an
+/// ended send brought and the forge's quarantine repositories, from which a project's clone is
+/// built. A chat that wrote either would choose what a clone holds; one that read the quarantine
+/// would read what a forge credential fetched. Held from every chat, reading and writing, in every
+/// harness, on both systems, the store and everything below it, before it is made.
+#[test]
+fn the_runners_code_store_never_reaches_a_chat() {
+    every_harness_denies_reading_and_writing(crate::codelink::store::root);
+    for os in [Os::MacOs, Os::Linux] {
+        let (_plane, denied) = denied_with(None, os);
+        let store = crate::codelink::store::root(&machine(os)).expect("a data home");
+        assert!(!store.exists(), "held before it is made");
+        let held = denied
+            .paths
+            .iter()
+            .find(|denial| denial.path == store)
+            .expect("the store is held");
+        assert_eq!(
+            (held.class, held.access, held.reach),
+            (Class::Integrity, Access::ReadWrite, Reach::AndBelow),
+            "{os:?}"
+        );
+        assert_eq!(
+            held.any_case,
+            os == Os::MacOs,
+            "every spelling where the disk folds case"
+        );
+    }
+}
+
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
 /// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
 fn every_harness_denies_reading_and_writing(

@@ -645,18 +645,38 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
     );
 }
 
-/// **A close is answered without reading every record in the store** (#8558): its task's row
-/// is cleared by the task's own record. A project that has run thousands of tasks keeps
-/// thousands of records, and under a machine's build load a close that read them all twice
-/// held its asker past every try it made.
+/// **A close's answer reads no more records in a large store than in a small one** (#8558):
+/// its task's rows are cleared by the task's own records, read through the store's summary
+/// once the lock is let go. A project that has run thousands of tasks keeps thousands of
+/// records, and under a machine's build load a close that read them all twice held its asker
+/// past every try it made.
 #[test]
-fn a_close_clears_its_tasks_row_without_reading_every_record_8558() {
+fn a_close_reads_no_more_records_in_a_large_store_8558() {
     use purlis_core::dispatched::{Answered, Asked, What};
-    use purlis_core::dispatchrecord::whole_reads_on_this_thread;
+    use purlis_core::dispatchrecord::{self, reads};
+    const SEEDED: usize = 300;
     let (_plane, _host, _planes, id, held, steward, task) = a_finished_open_task();
+    // Ended dispatches of other chats, as a project that has run many tasks keeps them.
+    let (record, _) = crate::finished::task_record(&held, task).expect("it has a record");
+    let model = dispatchrecord::read(held.root(), &record).expect("its record reads");
+    for n in 0..SEEDED {
+        let mut other = model.clone();
+        other.id = dispatchrecord::mint();
+        other.worker.chat.id = Some(dispatchrecord::mint());
+        other.worker.chat.chat = 10_000 + u32::try_from(n).unwrap();
+        other.asker.chat.id = Some(dispatchrecord::mint());
+        other.ended = Some("2026-10-07T12:04:30+00:00".to_owned());
+        std::fs::write(
+            dispatchrecord::dir(held.root()).join(format!("{}.json", other.id)),
+            serde_json::to_string_pretty(&other).expect("it serializes"),
+        )
+        .expect("seeded");
+    }
+    // The store's summary of what ended, as the next read of it writes it.
+    let _ = dispatchrecord::latest_for(held.root(), &dispatchrecord::ChatRef::default());
     let (asked, asking) = (kept(&held), id.clone());
-    let (said, whole_reads) = bounded("the close", move || {
-        let before = whole_reads_on_this_thread();
+    let (said, read) = bounded("the close", move || {
+        let _ = reads::taken();
         let said = answer(
             &asked,
             &asking,
@@ -668,7 +688,7 @@ fn a_close_clears_its_tasks_row_without_reading_every_record_8558() {
             })),
             &nothing_opens,
         );
-        (said, whole_reads_on_this_thread() - before)
+        (said, reads::taken())
     });
     let Answer::Task(answered) = said else {
         panic!("closed, not {said:?}");
@@ -677,9 +697,10 @@ fn a_close_clears_its_tasks_row_without_reading_every_record_8558() {
         matches!(*answered, Answered::Closed { of, .. } if of == task),
         "{answered:?}"
     );
-    assert_eq!(
-        whole_reads, 0,
-        "the close's answer read every record in the store {whole_reads} times"
+    assert!(
+        read < SEEDED / 10,
+        "the close's answer read {read} record files in a store of {} records",
+        SEEDED + 1
     );
     assert!(
         crate::finished::listed(&held)

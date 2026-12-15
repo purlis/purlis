@@ -222,6 +222,7 @@ fn a_send_out_of_its_time_says_the_limit_and_double_it() {
             most_bytes: 1024,
             within_secs: 0,
             bytes: None,
+            send_id: None,
         }),
         late: Some(CodeSendTime.limit().waited(10, None)),
         ..SendHeld::fixed(1024)

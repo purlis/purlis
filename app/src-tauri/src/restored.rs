@@ -639,7 +639,7 @@ pub(crate) fn unread_at_close(
 /// resumes it, which `start` starts.
 ///
 /// The chat that wrote the record is known by the dispatches it asked for, which name the
-/// record as its first or its newest since each (`dispatchrecord::Record::asker_last_record`),
+/// record as its first, or whose newest it is (`dispatchrecord::askers`, #8558),
 /// and the new chat is started as having resumed it (`Identity::resumed_from`): a report of
 /// one of its tasks that lands later reaches the new chat ([`kept_for_its_asker`]). The reports
 /// kept for it already are taken from the workspace before the start and left for the new
@@ -654,10 +654,13 @@ pub(crate) fn resuming(
         record.asker.session_record.as_deref() == Some(path)
             || record.asker_last_record.as_deref() == Some(path)
     };
+    // The chat's newest record is kept once, by its ULID, and no longer on every record it
+    // asked for (#8558): a record names it only as an older build wrote it.
     let wrote = dispatchrecord::list(held.root())
         .into_iter()
         .find(|record| named(record) && record.asker.chat.id.is_some())
-        .and_then(|record| record.asker.chat.id);
+        .and_then(|record| record.asker.chat.id)
+        .or_else(|| dispatchrecord::askers::wrote(held.root(), path));
     if chat.identity.resumed_from.is_none() {
         chat.identity.resumed_from = wrote.clone();
     }

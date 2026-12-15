@@ -1157,6 +1157,48 @@ fn what_purlis_keeps_in_its_data_home_keeps_no_runner() {
     );
 }
 
+/// **A fresh runner that resumed a send still goes** (#9354, ADR 0078 as amended 2026-12-15):
+/// what an ended send brought, kept in the code store by its send id, and a forge repository's
+/// quarantine beside it are purlis's own, rebuilt by the window, and keep no runner.
+#[cfg(unix)]
+#[test]
+fn a_fresh_runner_that_resumed_a_send_still_goes() {
+    let (_dir, home, data, started) = a_home_with_its_data();
+    let projects = data.join(crate::datahome::PROJECTS);
+    let store = data.join(crate::codelink::store::DIR);
+    for (folder, file) in [
+        (
+            crate::codelink::store::PARTIALS.to_owned(),
+            "0123456789abcdef",
+        ),
+        (
+            format!(
+                "{}/github.com/purlis/purlis.git",
+                crate::codelink::store::QUARANTINE
+            ),
+            "HEAD",
+        ),
+    ] {
+        std::fs::create_dir_all(store.join(&folder)).unwrap();
+        std::fs::write(store.join(&folder).join(file), "the host's own\n").unwrap();
+    }
+
+    assert_eq!(
+        outside_with(
+            &home,
+            Some(DataHome {
+                data: &data,
+                projects: &projects,
+                listed: &[],
+            }),
+            std::slice::from_ref(&data),
+            Some(started),
+            None
+        ),
+        Vec::<String>::new()
+    );
+}
+
 /// **A folder whose `.git` git does not take for a repository of its own is said** (#5029): git
 /// would read the next repository up in its place, and its files would be in no list.
 #[test]

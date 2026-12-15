@@ -496,6 +496,7 @@ fn refused_heads_held(world: &World) -> Refusal {
         Command::HeadsHeld {
             project,
             repo: "workspaces/app/web".to_owned(),
+            waits: false,
         },
         Duration::from_secs(30),
     )

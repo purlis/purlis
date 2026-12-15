@@ -190,6 +190,44 @@ impl Ledger {
 }
 
 impl Ledger {
+    /// [`super::worked_by`], from this one reading of the store: the running records it holds
+    /// that `chat` worked, and the ended ones whose entry says so, each read. Newest first.
+    pub fn worked_by(&self, root: &Path, chat: &ChatRef) -> Vec<Record> {
+        let running = self.running.iter().filter(|record| {
+            !super::never_a_chat(record) && super::same_chat(&record.worker.chat, chat)
+        });
+        let ended = self
+            .ended
+            .iter()
+            .filter(|entry| entry.worked_by(chat))
+            .filter_map(|entry| super::read(root, &entry.id));
+        let mut worked: Vec<Record> = running.cloned().chain(ended).collect();
+        worked.sort_by(|a, b| b.id.cmp(&a.id));
+        worked
+    }
+
+    /// **The ended dispatches a session record chat `chat` wrote may change** (#8558), by id:
+    /// those it worked, and those it asked for that were opened at or after `asked_since`
+    /// (Unix milliseconds; `None` for all it asked for). An entry that names no asking chat's
+    /// ULID was asked for by a chat matched by its number ([`super::same_chat`]), so it is
+    /// named too, within the same bound. For a chat with a ULID: a chat with none is matched by
+    /// number, which the summary does not keep for the asker.
+    pub(super) fn ended_touched_by(&self, chat: &ChatRef, asked_since: Option<i64>) -> Vec<String> {
+        self.ended
+            .iter()
+            .filter(|entry| {
+                let asked = (entry.asker_id.is_none() || entry.asker_id == chat.id)
+                    && asked_since.is_none_or(|since| {
+                        super::askers::minted(&entry.id).is_none_or(|minted| minted >= since)
+                    });
+                asked || entry.worked_by(chat)
+            })
+            .map(|entry| entry.id.clone())
+            .collect()
+    }
+}
+
+impl Ledger {
     /// **[`super::finished_for`], from this one reading of the store** (felt speed round 2):
     /// the running records it holds, and of the ended ones only those whose entry says `asker`
     /// asked for them are read. Oldest first, as [`super::finished_for`] answers.
