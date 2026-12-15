@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797363741360,
+  "lastUpdate": 1797365280633,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -34246,6 +34246,126 @@ window.BENCHMARK_DATA = {
             "value": 130,
             "unit": "ms",
             "extra": "median of 10 switches: 147, 128, 123, 132, 127, 158, 119, 136, 122, 142 ms; worst 158 ms; commit 5be10528948172f580b035e4a70dab994890a9cb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02",
+          "message": "GitLab: no project record or listing is kept in the ETag store, and earlier builds' entries are swept (#9674) (#9681)\n\n* GitLab's lock reads its CI route: protected variables and runners, and says when rules name roles only (part of #7214)\n\nThe GitLab read now asks builds_access_level, the project's CI/CD\nvariables and its group and project runners, beside the protected\nbranches and tags, into the same lock states the GitHub read gives.\nAn unprotected variable, a runner taking jobs from any ref, or a runner\nwhose details are refused is an acceptable gap; a refused variables list\nor an unknown CI state or access level cannot be read. Rules that name\nno user or group add a residual saying so (free tier). The window's\nlock row words each new gap and residual.\n\nRecordings are hand-written; live ones wait on #9436.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9TZ8YX1WE2QX16NFKK0CYFG\nPurlis-Persona: steward\n\n* plane-format: the lock cache's v3 carries GitLab's CI route; the CI gaps' identities (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* GitLab's lock: the job token's push, group variables and protected patterns wider than the lock are gaps; lists end on an empty page; a variables list is never quoted (part of #7214)\n\nFix round of #9642's review. The job token's push (row 8) is read and fails closed when\nabsent; a protected branch rule a chat's branch can match is a gap (#9296), so protected is\nno longer read as closed; a project in a group reads its group variables unread; GitHub's\nlock says its CI route is not read. The lock cache moves to v3. A malformed variables answer\nis reported without its first line, which could hold a value.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* The app's bindings carry the merge ask's note on the CI gaps (part of #7214)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9VCDGVFEEAM2264ZMS0Z68C\nPurlis-Persona: steward\n\n* An answer holding secrets is never kept in the ETag store (part of #7214)\n\nThe native transport's ETag store, on disk in the machine tier, kept the\nwhole body of any 200 GET with an etag, below the lock reader's\nQuoted::Never: so a GitLab lock read left the CI/CD variables list,\nvalues included, in a file. A call built Call::never_kept is now neither\nstored nor asked after, and ask_holding_secrets sets it itself. The\nproject record (runners_token on older GitLab), the instance's\napplication settings and a runner's details are read never-kept too.\n\nAlso: a failed secret-holding read says only its status or exit; a\ncached GitLab read with no CI route reads as no entry; the job token's\nmissing field says the GitLab may be too old; new rows for protected\npatterns (another branch exactly, *, CI off) and the variables and\nrunners page caps; the job token residual names its other reaches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9WBNGYG208HMRH3CNP1FDPR\nPurlis-Persona: steward\n\n* GitLab project records: tests that none is kept in the ETag store, and that an earlier layout's store is swept (red first, #9674)\n\nThe tests and the store's new layout, without the rule in Asker::send and the sweep at\netags_in, so the native read's test and the sweep's are seen to fail.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9WX1N8998FZZY86PH7F4D7G\nPurlis-Persona: steward\n\n* GitLab: every read of a project record or listing is sent never kept, and an earlier layout's ETag store is swept (#9674)\n\nAsker::send, the one place every forge read passes, sends a GitLab GET that answers project\nrecords Call::never_kept, so the fork reads and the project listings no longer keep the runners\nregistration token. Resolver::etags_in removes every entry of forge-etags/ but the v2 layout.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9WX1N8998FZZY86PH7F4D7G\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-15T18:45:58Z",
+          "tree_id": "33daa316145a684299b92533663ad9b97bfe39da",
+          "url": "https://github.com/purlis/purlis/commit/bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02"
+        },
+        "date": 1797365260842,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 41, 40, 41, 44, 42, 42, 38 ms; worst 46 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 45, 42, 44, 45, 43, 42, 44, 42, 43 ms; worst 51 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 52, 47, 50, 48, 51, 46, 50, 46, 51 ms; worst 52 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 54, 48, 47, 50, 52, 47, 49, 51, 49 ms; worst 54 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 37, 53, 40, 50, 35, 54, 42, 40, 42 ms; worst 54 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313,
+            "unit": "ms",
+            "extra": "median of 10 switches: 315, 310, 307, 309, 315, 332, 322, 303, 312, 314 ms; worst 332 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 46, 45, 55, 47, 41, 45, 48, 45, 43 ms; worst 55 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 134.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 133, 141, 146, 144, 148, 119, 125, 128, 126 ms; worst 148 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 40, 44, 39, 40, 43, 41, 43, 41 ms; worst 46 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 41, 38, 39, 38, 37, 53, 39, 44 ms; worst 53 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 42, 38, 43, 42, 43, 41, 43, 41, 44 ms; worst 44 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 36, 40, 42, 40, 43, 41, 44, 38, 42 ms; worst 44 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 43, 49, 50, 43, 41, 47, 43, 43 ms; worst 50 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 265,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 265, 270, 261, 257, 261, 263, 266, 278, 281 ms; worst 281 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 44, 42, 40, 44, 46, 41, 43, 52, 43 ms; worst 52 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 128, 129, 156, 123, 128, 128, 122, 129, 144 ms; worst 156 ms; commit bfe3bdebe7ffde43dea3e9f9c8523a5e28695e02, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
