@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { focusWorkspace } from "../reach.js";
@@ -79,6 +79,28 @@ async function inFront(): Promise<string | null> {
   );
 }
 
+/** The slugs of `alpha`'s open todos whose file holds `TODO`, none when there is no `dir`. */
+function slugsOfOurTodo(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter(
+      (one) =>
+        one.endsWith(".md") &&
+        one !== "MEMORY.md" &&
+        readFileSync(join(dir, one), "utf8").includes(TODO),
+    )
+    .map((one) => one.slice(0, -".md".length));
+}
+
+/** Forgets the todo this spec added. One app process serves the whole scenario run, and a todo
+ *  left in `alpha` is one more than `status-line.e2e.ts` counts when both run in one process
+ *  (a STRESS=1 run; `todo 2` for `todo 1`). */
+async function forgetOurTodo(plane: string): Promise<void> {
+  for (const slug of slugsOfOurTodo(join(plane, "workspaces", "alpha", "todos"))) {
+    await ask("todo_forget", { plane, workspace: "alpha", slug });
+  }
+}
+
 describe("a pinned artifact that calls purlis's queries", function () {
   this.timeout(180_000);
 
@@ -108,6 +130,7 @@ pin = [
   after(async () => {
     await closeTabOf(NAME);
     rmSync(at, { recursive: true, force: true });
+    await forgetOurTodo((await ask<string[]>("open_planes"))[0]);
   });
 
   it("lists in purlis's bar the queries its page declared, as its approval covers them", async () => {
