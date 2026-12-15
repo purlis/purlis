@@ -32,6 +32,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
 import { AboutCharter } from "../About";
 import { BrowserDownloads } from "../BrowserDownloads";
+import { BuildsItem } from "../BuildSlots";
 import { SecretMarks } from "../SecretMarks";
 import { ENDS_IT, OUTSIDE } from "../actions";
 import { TitleBarSwitch, type SwitchDoes, type SwitchProject } from "../TitleBarSwitch";
@@ -821,6 +822,43 @@ const DIALOGS: Opened[] = [
         />,
       );
       await userEvent.click(screen.getByRole("button", { name: "2 downloads" }));
+    },
+  },
+  {
+    name: "the status bar's build slots, in its Builds item's popover (#9561)",
+    file: "BuildSlots.tsx",
+    open: async () => {
+      render(
+        <BuildsItem
+          plane="/home/dev/one"
+          slots={{
+            slots: 2,
+            builds: [
+              {
+                id: 1,
+                chat: 3,
+                name: "steward",
+                workspace: "ide",
+                label: "cargo test",
+                standing: "held",
+                place: null,
+                for_secs: 90,
+              },
+              {
+                id: 2,
+                chat: null,
+                name: null,
+                workspace: null,
+                label: "a build",
+                standing: "waiting",
+                place: 1,
+                for_secs: 12,
+              },
+            ],
+          }}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: /^Builds:/ }));
     },
   },
   {

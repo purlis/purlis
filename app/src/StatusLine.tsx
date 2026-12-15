@@ -20,6 +20,8 @@ import {
 } from "./statusBarPrefs";
 import { NewPip, NoticeDot } from "./ui/titlebar/TitleBarWorkspaces";
 import { projectName } from "./projectName";
+import { BuildsItem } from "./BuildSlots";
+import type { BuildSlotsShown } from "./bindings";
 
 /**
  * **charter's status line**: one line at the very bottom of the window, under everything.
@@ -142,7 +144,16 @@ export function StatusLine({
   badges,
   factNotes,
   notices,
+  buildSlots,
+  onOpenChat,
 }: {
+  /**
+   * **The machine's build slots** (#9561, `BuildSlots.tsx`): who holds them and who waits. The
+   * Builds item is drawn only while a build holds or waits for one. Absent draws none.
+   */
+  buildSlots?: BuildSlotsShown | null;
+  /** Goes to one of this project's chats: what a Builds row of this project's does. */
+  onOpenChat?: (session: number) => void;
   /**
    * **The notices that pop from the Notices item** (#3653, spec #3647): a project's or the app's
    * results, the window's one store of them, as the title bar's chips have theirs. Its card while
@@ -347,6 +358,16 @@ export function StatusLine({
       // is inside it, never the pin or Notices.
       priority: 50,
       item: <Health doctor={doctor} onOpenSettings={onOpenSettings} counted={!doctorListed} />,
+    });
+  // The machine's build slots, only while a build holds or waits for one (#9561).
+  if (Array.isArray(buildSlots?.builds) && buildSlots.builds.length > 0)
+    items.push({
+      id: "purlis.builds",
+      name: "Builds",
+      side: "right",
+      // Innermost: it comes and goes as chats build, and moves nothing else when it does.
+      priority: 60,
+      item: <BuildsItem slots={buildSlots} plane={plane} onOpenChat={onOpenChat} />,
     });
   // The pin is drawn only when it drifts or could not be read (`PinItem`).
   if (pin && (pin.pin?.drift === true || pin.trouble !== undefined))

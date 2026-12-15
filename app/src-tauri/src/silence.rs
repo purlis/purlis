@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::dispatchtalk::QuietWord;
 use purlis_core::reopen::Mode;
-use purlis_core::silence::{At, Watch};
+use purlis_core::silence::{At, Running, Watch};
 
 use crate::planes::{Held, PlaneId, Planes};
 
@@ -181,7 +181,22 @@ pub fn look(held: &Held, now: Instant) {
 /// ([`still_running`] in the app): asked only where the watch needs to know
 /// ([`Watch::asks_whether_running`], #9570), and outside its lock, since it asks the operating
 /// system.
-pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) -> Option<String>) {
+pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) -> Running) {
+    look_knowing_slots(held, now, running, &queued_for_a_slot);
+}
+
+/// What says where a task stands in line for a build slot: its place, and how many wait.
+pub(crate) type Queued<'a> = dyn Fn(&Held, u32) -> Option<(u32, u32)> + 'a;
+
+/// [`look_with`], with `queued` saying where a task stands in line for a build slot, as its
+/// place and how many wait (#9561): asked only as a note is about to be made, so a task whose
+/// build waits for a slot is said to wait for one, not to have gone quiet.
+pub(crate) fn look_knowing_slots(
+    held: &Held,
+    now: Instant,
+    running: &dyn Fn(&Held, u32) -> Running,
+    queued: &Queued<'_>,
+) {
     let tasks: Vec<(u32, u32, String)> = held
         .chats()
         .open_now()
@@ -214,17 +229,25 @@ pub(crate) fn look_with(held: &Held, now: Instant, running: &dyn Fn(&Held, u32) 
             .quiet()
             .watch()
             .asks_whether_running(task, now, at);
-        let command = asks.then(|| running(held, task)).flatten();
+        let found = if asks {
+            running(held, task)
+        } else {
+            Running::Nothing
+        };
         let note = held.tasks().quiet().watch().look_knowing(
             task,
             now,
             at,
             minutes(limits.quiet_note_minutes),
             minutes(limits.one_command_note_minutes),
-            command.as_deref(),
+            found,
         );
         let Some(note) = note else {
             continue;
+        };
+        let note = match queued(held, task) {
+            Some((place, waiting)) => note.waiting_for_a_slot(place, waiting),
+            None => note,
         };
         let said = note.said(&name, task);
         let waited_on = note.waited_on().map(str::to_owned);
@@ -274,14 +297,21 @@ fn on_its_commands(held: &Held, task: u32, now: Instant) -> At {
 
 /// **The command line of a background command of task `task`'s that is still running**
 /// (#9570), where one is: a process below the task's program holds its output file open
-/// ([`purlis_core::ownwork::running`]). None where none is, or purlis cannot tell.
-pub(crate) fn still_running(held: &Held, task: u32) -> Option<String> {
-    let program = held.chats().sessions().process_id(task)?;
+/// ([`purlis_core::ownwork::running`]). Else that none is, or that purlis could not tell: its
+/// look at the operating system failed, or the task's program is not known (#9648).
+pub(crate) fn still_running(held: &Held, task: u32) -> Running {
+    let Some(program) = held.chats().sessions().process_id(task) else {
+        return Running::CouldNotTell;
+    };
     let own = held.chats().own_now(task);
     let conversation = held.board().conversation(task).unwrap_or_default();
     own.commands_still_running(program, &conversation)
-        .into_iter()
-        .next()
+}
+
+/// **Where task `task` stands in line for a build slot** (#9561), asked of the host its chats
+/// run in ([`crate::host::SessionHost::build_slot_place`]).
+fn queued_for_a_slot(held: &Held, task: u32) -> Option<(u32, u32)> {
+    held.chats().sessions().build_slot_place(task)
 }
 
 fn minutes(n: u32) -> Duration {

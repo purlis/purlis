@@ -783,15 +783,18 @@ fn a_task_whose_command_still_runs_is_said_to_run_and_noted_again_once_it_ends_9
     its_turn_ends_waiting_on(&held, task, one_background_command());
     // purlis can't tell here (the pretend host names no program), so the real look says nothing
     // runs.
-    assert_eq!(crate::silence::still_running(&held, task), None);
+    assert_eq!(
+        crate::silence::still_running(&held, task),
+        purlis_core::silence::Running::CouldNotTell
+    );
 
     // What the operating system answers, and how often the look asked it.
     let holding: RefCell<Option<&str>> = RefCell::new(Some("cargo test -p x"));
     let asked = Cell::new(0);
-    let running = |_: &Held, asked_of: u32| {
+    let running = |_: &Held, asked_of: u32| -> purlis_core::silence::Running {
         assert_eq!(asked_of, task);
         asked.set(asked.get() + 1);
-        holding.borrow().map(str::to_owned)
+        holding.borrow().map(str::to_owned).into()
     };
     let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
 
@@ -839,7 +842,8 @@ fn a_task_whose_command_holds_its_file_for_two_hours_is_noted_as_possibly_stuck_
     let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    let running = |_: &Held, _: u32| Some("cargo test -p x".to_owned());
+    let running =
+        |_: &Held, _: u32| purlis_core::silence::Running::Command("cargo test -p x".to_owned());
     let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
 
     crate::silence::look_with(&held, at(21), &running);
@@ -895,4 +899,39 @@ fn a_turn_s_roster_its_hook_never_read_is_listed_again_at_the_next_turn_9570() {
         vec![task]
     );
     assert!(listed(&working(&held, &id, steward, Tell::Turn)).is_empty());
+}
+
+/// **A quiet task queued for a build slot is said to wait for one** (#9561): to the chat that
+/// asked and on its tab, in place of "may have ended without waking it", the steward's most
+/// common false alarm. Its host is asked only as a note is about to be made.
+#[test]
+fn a_quiet_task_queued_for_a_build_slot_is_said_to_wait_for_one_9561() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+    let running = |_: &Held, _: u32| purlis_core::silence::Running::Nothing;
+    let asked = Cell::new(0);
+    let queued = |_: &Held, asked_of: u32| {
+        assert_eq!(asked_of, task);
+        asked.set(asked.get() + 1);
+        Some((2, 3))
+    };
+    let at = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
+
+    crate::silence::look_knowing_slots(&held, at(15), &running, &queued);
+    assert_eq!(asked.get(), 0, "nothing to note, nothing asked");
+
+    crate::silence::look_knowing_slots(&held, at(21), &running, &queued);
+    assert_eq!(asked.get(), 1);
+    let (_, told) = last_quiet_word(&held, steward).expect("noted");
+    assert!(told.contains("waiting for a build slot (2 of 3)"), "{told}");
+    assert!(!told.contains("without waking it"), "{told}");
+    let shown = held.tasks().quiet().note_of(task).expect("noted");
+    assert_eq!(
+        shown,
+        "This task is waiting for a build slot (2 of 3). It has printed nothing for 21 minutes, \
+         and goes on once a slot is free."
+    );
 }

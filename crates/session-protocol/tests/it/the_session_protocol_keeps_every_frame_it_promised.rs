@@ -70,7 +70,9 @@
 //! ended (H1.1, id 227), and 1.109's typed refusals of a send of code, with their data, the
 //! relay's own codes for a link that is down and one that stopped, and the abilities
 //! `heads_held` answers (#9345, ids 228 to 234), and 1.110's send that waits on `busy` rather than
-//! queue for its turn, and its refusal naming the running send (#9352, ids 235 and 236).
+//! queue for its turn, and its refusal naming the running send (#9352, ids 235 and 236), and
+//! 1.112's build slots, who holds them and who waits, each by the pool's number for it, a project
+//! and its chat named only where the asking link holds it (#9561, id 237).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

@@ -7,6 +7,7 @@
 //! recorded it.
 
 use purlis_core::ownwork::pieces::{Kind, Piece};
+use purlis_core::silence::Running;
 
 use super::Own;
 
@@ -47,7 +48,11 @@ fn a_background_command_holding_its_output_file_is_named_by_its_line_until_it_en
     let _ = child.kill();
     let _ = child.wait();
     let ended = own.commands_still_running(std::process::id(), conversation);
-    assert_eq!(running, vec!["cargo build -p x".to_owned()]);
-    assert!(elsewhere.is_empty(), "a file of another conversation's");
-    assert!(ended.is_empty(), "it has ended");
+    assert_eq!(running, Running::Command("cargo build -p x".to_owned()));
+    assert_eq!(
+        elsewhere,
+        Running::Nothing,
+        "a file of another conversation's"
+    );
+    assert_eq!(ended, Running::Nothing, "it has ended");
 }

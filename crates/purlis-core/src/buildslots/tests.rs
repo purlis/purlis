@@ -539,6 +539,30 @@ mod over_connections {
         assert_eq!(slots.counts().held, 0);
     }
 
+    /// **A channel that closes takes its project's name with it** (#9561): the pool keeps the
+    /// names only of the channels it hears now, and a build of a closed one still in it is
+    /// listed with no project.
+    #[test]
+    fn a_closed_channels_project_is_no_longer_named_in_the_list() {
+        let slots = Slots::new(Shape { slots: 1, width: 4 });
+        slots.house_is(1, "01J9PRJCT00000000000000000");
+        let mut held = ask(&slots, chat(2));
+        assert_eq!(next_said(&mut held), Said::Granted { granted: 4 });
+        let named = |slots: &Slots| -> Vec<Option<String>> {
+            slots
+                .rows()
+                .into_iter()
+                .map(|(project, _)| project)
+                .collect()
+        };
+        assert_eq!(
+            named(&slots),
+            vec![Some("01J9PRJCT00000000000000000".to_owned())]
+        );
+        slots.house_went(1);
+        assert_eq!(named(&slots), vec![None]);
+    }
+
     #[test]
     fn nothing_pooled_is_refused_a_slot_wide_and_closed() {
         let (asker, host) = pair();
@@ -634,4 +658,96 @@ fn a_waiter_is_told_its_place_again_each_minute_while_every_narrow_seat_is_taken
         said_to(&pool.tick(now + Duration::from_secs(59)), 3),
         vec![]
     );
+}
+
+/// **The window's list** (#9561, part 3): holders first, then builds past their wait, then
+/// waiters in their places, each with how long it has held or waited. A waiter has waited from
+/// its chat's first unmet request, as its place is reckoned.
+#[test]
+fn the_window_is_shown_who_holds_and_who_waits_with_their_places_and_how_long() {
+    let mut pool = Pool::new(Shape { slots: 1, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::of("cargo test"), start);
+    pool.ask(
+        2,
+        chat(2),
+        Label::of("cargo build"),
+        start + Duration::from_secs(10),
+    );
+    pool.ask(3, chat(3), Label::ABuild, start + Duration::from_secs(20));
+    let now = start + Duration::from_secs(90);
+    let rows = pool.rows(now);
+    assert_eq!(
+        rows,
+        vec![
+            Row {
+                lease: 1,
+                owner: chat(1),
+                label: Label::of("cargo test"),
+                standing: Standing::Held,
+                for_secs: 90,
+            },
+            Row {
+                lease: 2,
+                owner: chat(2),
+                label: Label::of("cargo build"),
+                standing: Standing::Waiting { place: 1 },
+                for_secs: 80,
+            },
+            Row {
+                lease: 3,
+                owner: chat(3),
+                label: Label::ABuild,
+                standing: Standing::Waiting { place: 2 },
+                for_secs: 70,
+            },
+        ]
+    );
+    // Chat 1's build ends: chat 2 holds from then, and chat 3 is first in line.
+    pool.gone(1, now);
+    let later = now + Duration::from_secs(5);
+    let rows = pool.rows(later);
+    assert_eq!(rows[0].owner, chat(2));
+    assert_eq!(rows[0].standing, Standing::Held);
+    assert_eq!(rows[0].for_secs, 5, "it holds from its grant");
+    assert_eq!(rows[1].standing, Standing::Waiting { place: 1 });
+    // Past its wait, chat 3 builds narrow, listed apart.
+    let past = start + Duration::from_secs(20) + WAITS_AT_MOST;
+    pool.tick(past);
+    let rows = pool.rows(past + Duration::from_secs(1));
+    assert_eq!(rows[1].owner, chat(3));
+    assert_eq!(rows[1].standing, Standing::Narrow);
+    assert_eq!(rows[1].for_secs, 1);
+}
+
+/// **A chat's place in line, as the window reads it from the host** (#9561): its best place
+/// among its waiting builds, of all that wait; none where it only holds, or is another
+/// project's chat of the same number.
+#[test]
+fn a_chats_place_is_its_best_waiting_place_of_all_that_wait() {
+    use purlis_session_protocol::session::{BuildSlots, BuildStanding, SlottedBuild};
+    let build =
+        |project: &str, chat: u32, standing: BuildStanding, place: Option<u32>| SlottedBuild {
+            id: 1,
+            project: Some(project.to_owned()),
+            chat: Some(chat),
+            label: "cargo test".to_owned(),
+            standing,
+            place,
+            for_secs: 60,
+        };
+    let slots = BuildSlots {
+        slots: 1,
+        width: 4,
+        builds: vec![
+            build("p", 1, BuildStanding::Held, None),
+            build("q", 2, BuildStanding::Waiting, Some(1)),
+            build("p", 2, BuildStanding::Waiting, Some(2)),
+            build("p", 2, BuildStanding::Waiting, Some(3)),
+        ],
+    };
+    assert_eq!(place_of(&slots, "p", 2), Some((2, 3)));
+    assert_eq!(place_of(&slots, "q", 2), Some((1, 3)));
+    assert_eq!(place_of(&slots, "p", 1), None, "it holds, it does not wait");
+    assert_eq!(place_of(&slots, "r", 2), None);
 }

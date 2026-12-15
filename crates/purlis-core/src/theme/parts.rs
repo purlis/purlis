@@ -4248,13 +4248,15 @@ const STANDS_ON: &[(&str, &[&str])] = &[
             "view-nav",
         ],
     ),
-    // A badge on a popover: a closed chat's card says its outcome in one (#6214).
+    // A badge on a popover: a closed chat's card says its outcome in one (#6214). A list on one:
+    // the status bar's build slots, who holds them and who waits (#9561).
     (
         "popover",
         &[
             "badge",
             "button",
             "field",
+            "list",
             "menu",
             "message",
             "meter",
