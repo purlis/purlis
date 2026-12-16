@@ -1513,9 +1513,8 @@ fn an_item_that_could_not_be_removed_is_written_down_until_it_is_removed_again()
             why: "this keyring deletes nothing".to_owned(),
         }]
     );
-    let written = registry::load_local(&ctx).unwrap()["vaults"]["team"]["config"]
-        [identity::LEFT]
-        .to_string();
+    let written =
+        registry::load_local(&ctx).unwrap()["vaults"]["team"]["config"][identity::LEFT].to_string();
     assert!(!written.contains(PASTED_TOKEN), "never a value: {written}");
 
     // Only what purlis wrote down is removed on its word.
@@ -1524,8 +1523,13 @@ fn an_item_that_could_not_be_removed_is_written_down_until_it_is_removed_again()
         .unwrap()
         .to_owned();
     assert!(
-        identity::remove_left(&ctx, "team", &format!("purlis/@identity/{new}"), "OP_TEAM_TOKEN")
-            .is_err(),
+        identity::remove_left(
+            &ctx,
+            "team",
+            &format!("purlis/@identity/{new}"),
+            "OP_TEAM_TOKEN"
+        )
+        .is_err(),
         "the item in use is never removed"
     );
     assert_eq!(stub_items(&tmp).len(), 2);
