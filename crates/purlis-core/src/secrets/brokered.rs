@@ -1103,7 +1103,7 @@ fn fills_missing(asker: &Asker, ctx: &Ctx, wanted: &Wanted) -> Vec<super::ask::r
         if read_out_of_reach(ctx, persona, &wanted.vault, &[key]).is_some() {
             continue;
         }
-        let lacks = cmd::get_value(ctx, &v, key).map(zeroize::Zeroizing::new);
+        let lacks = cmd::get_value(ctx, &v, key);
         if lacks
             .as_ref()
             .is_err_and(|e| matches!(e.kind, super::Kind::NotFound | super::Kind::BrokenLink))
@@ -2841,7 +2841,7 @@ fn read_for_fill(
     if let Some(why) = read_out_of_reach(&ctx, persona, vault, &[key]) {
         return Err(why);
     }
-    let got = cmd::get_value(&ctx, &provider, key).map(zeroize::Zeroizing::new);
+    let got = cmd::get_value(&ctx, &provider, key);
     // And again once read: a link written meanwhile is seen, and what was read goes unused.
     if let Some(why) = read_out_of_reach(&ctx, persona, vault, &[key]) {
         return Err(why);
@@ -2892,7 +2892,9 @@ fn read_login(
     let read_once = |key: &str| {
         let mut once = || cmd::get_value(ctx, &v, key);
         let Some(missing) = missing else {
-            return once().map(Secret::new).map_err(|e| refused(&e));
+            return once()
+                .map(|mut value| Secret::new(std::mem::take(&mut *value)))
+                .map_err(|e| refused(&e));
         };
         let need = super::ask::Need {
             chat: Some(asker.chat),
@@ -2913,7 +2915,7 @@ fn read_login(
         };
         missing
             .read_asking(need, &mut once)
-            .map(Secret::new)
+            .map(|mut value| Secret::new(std::mem::take(&mut *value)))
             .map_err(|unread| match unread {
                 super::ask::Unread::Vault(e) => refused(&e),
                 super::ask::Unread::Asked(line) => format!("{line}, so nothing was filled"),
@@ -4217,7 +4219,7 @@ pub(crate) fn serve_recorded(
                     if let Some(why) = read_out_of_reach(&ctx, persona, &wanted.vault, &[key]) {
                         return Err(super::VaultError::new(why));
                     }
-                    let got = cmd::get_value(&ctx, v, key).map(zeroize::Zeroizing::new);
+                    let got = cmd::get_value(&ctx, v, key);
                     // And again once read: a link written meanwhile is seen (#5795).
                     if let Some(why) = read_out_of_reach(&ctx, persona, &wanted.vault, &[key]) {
                         return Err(super::VaultError::new(why));

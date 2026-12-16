@@ -116,6 +116,11 @@ impl Secret {
         &self.0
     }
 
+    /// The value, still wiped as it is dropped.
+    pub fn into_zeroizing(self) -> zeroize::Zeroizing<String> {
+        self.0
+    }
+
     pub fn into_inner(mut self) -> String {
         std::mem::take(&mut *self.0)
     }
@@ -907,7 +912,7 @@ fn not_found(vault: &Vault, key: &str) -> VaultError {
 }
 
 /// `get`: the value of `key`, read from the store under the vault's service.
-pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
+pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<zeroize::Zeroizing<String>, VaultError> {
     if let Some(why) =
         super::brokered::refused_in_this_chat(ctx, vault, super::brokered::Reader::Other)
     {
@@ -922,7 +927,7 @@ pub fn get_with(
     ctx: &Ctx,
     vault: &Vault,
     key: &str,
-) -> Result<String, VaultError> {
+) -> Result<zeroize::Zeroizing<String>, VaultError> {
     check_key(key)?;
     let index = load_index(ctx, vault)?;
     let Some(service) = index.service.clone() else {
@@ -947,7 +952,7 @@ pub fn get_with(
         .and_then(|now| unheld(&now));
     let value = store
         .get(&service, key)?
-        .map(Secret::into_inner)
+        .map(Secret::into_zeroizing)
         .ok_or_else(|| not_found(vault, key))?;
     if let Some(read_at) = read_at {
         rehold(store, ctx, vault, &service, key, &value, &read_at);
@@ -1071,7 +1076,7 @@ pub fn hold_again_with(
             }
         };
         let value = match store.get(&service, key) {
-            Ok(Some(value)) => value.into_inner(),
+            Ok(Some(value)) => value.into_zeroizing(),
             Ok(None) => {
                 out.held += 1;
                 continue;

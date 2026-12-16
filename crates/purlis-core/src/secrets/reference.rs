@@ -25,7 +25,8 @@ use serde_json::{Map, Value};
 use super::plain_file;
 use super::registry::Vault;
 use super::run::{self, RunError};
-use super::{Ctx, VaultError};
+use super::wipe::{Wipe, Wiped};
+use super::{Ctx, VaultError, Zeroizing};
 use crate::counts::counted;
 use crate::tui::Markup;
 
@@ -215,26 +216,34 @@ pub fn reference_for(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Value, Vault
 
 /// `get`: resolve the reference through its CLI. **Never** a message holding what the
 /// resolver printed: its stderr can echo what it fetched.
-pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
-    let uri_value = reference_for(ctx, vault, key)?;
+pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
+    // Borrowed from the loaded file, never copied out: an entry may be a value put there by
+    // hand, and the whole file is wiped as this returns (#3770).
+    let data = plain_file::load(ctx, vault, "reference")?;
+    let Some(uri_value) = data.get(key) else {
+        return Err(VaultError::not_found(format!(
+            "no secret '{key}' in vault '{}'",
+            vault.name
+        )));
+    };
     // **The stored entry is never put into a message**, on any path below. It is a URI only
     // when the file is what it claims to be; a raw value hand-put here, or a reference vault
     // pointed at another vault's file, would otherwise be printed by the error meant to
     // report it.
-    if is_browser(&uri_value) {
+    if is_browser(uri_value) {
         return Err(VaultError::unavailable(format!(
             "'{key}' in vault '{}': {BROWSER_REFUSED}.",
             vault.name
         )));
     }
-    let Some(scheme) = scheme_of(&uri_value) else {
+    let Some(scheme) = scheme_of(uri_value) else {
         return Err(VaultError::new(format!(
             "'{key}' in vault '{}' is not a supported reference (an entry must start with op:// \
              or vault://; the entry itself is withheld, since it may be a value)",
             vault.name
         )));
     };
-    let uri = super::py_str(&uri_value);
+    let uri = super::py_str(uri_value);
     let (mut argv, cli) = argv(&uri, scheme)?;
     // A keyring-held identity runs only the CLI pinned when its token was stored, never one the
     // caller's PATH resolves (#271 review, U1). charter pins `op`; a keyring-held reference vault
@@ -314,8 +323,11 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
             Markup::from(WITHHELD),
         ])));
     }
-    let value = ran.stdout;
-    Ok(value.strip_suffix('\n').map(str::to_owned).unwrap_or(value))
+    let mut value = ran.stdout;
+    if value.ends_with('\n') {
+        value.pop();
+    }
+    Ok(value)
 }
 
 /// `set`: store a URI, refusing a bare value — a reference vault that silently accepted one
@@ -351,8 +363,10 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
     };
     argv(&value, scheme)?;
     let mut data = plain_file::load(ctx, vault, "reference")?;
-    data.insert(key.to_string(), as_json);
-    save(ctx, vault, data)?;
+    if let Some(mut old) = data.insert(key.to_string(), as_json) {
+        old.wipe();
+    }
+    save(ctx, vault, &data)?;
     // The same rotation record a plain-file vault keeps, so a reference file that goes missing
     // is told from one never written (D-VP-2).
     plain_file::stamp(
@@ -366,18 +380,19 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
 /// `delete`: drop the reference.
 pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
     let mut data = plain_file::load(ctx, vault, "reference")?;
-    if data.shift_remove(key).is_none() {
+    let Some(mut removed) = data.shift_remove(key) else {
         return Err(VaultError::not_found(format!(
             "no secret '{key}' in vault '{}'",
             vault.name
         )));
-    }
-    save(ctx, vault, data)?;
+    };
+    removed.wipe();
+    save(ctx, vault, &data)?;
     plain_file::unstamp(ctx, &plain_file::file_path(ctx, vault)?, key)
 }
 
 /// `_save`: sorted keys, indented, ASCII-escaped, 0600 from the moment the file exists.
-fn save(ctx: &Ctx, vault: &Vault, data: Map<String, Value>) -> Result<(), VaultError> {
+fn save(ctx: &Ctx, vault: &Vault, data: &Map<String, Value>) -> Result<(), VaultError> {
     let p = plain_file::file_path(ctx, vault)?;
     let mut keys: Vec<&String> = data.keys().collect();
     keys.sort();
@@ -387,7 +402,8 @@ fn save(ctx: &Ctx, vault: &Vault, data: Map<String, Value>) -> Result<(), VaultE
         .collect();
     // Through the plain-file provider's writer, so the file is 0600 before a byte of it is
     // written (#356) — a write followed by a chmod left it at the umask in between.
-    let text = crate::pyjson::dumps_indent2(&Value::Object(sorted));
+    let sorted = Wiped(Value::Object(sorted));
+    let text = Zeroizing::new(crate::pyjson::dumps_indent2(&sorted));
     plain_file::write_vault(ctx, &p, &text)
 }
 

@@ -270,7 +270,7 @@ fn keys(opened: &VaultContents) -> Vec<&str> {
 
 fn value(ctx: &Ctx, vault: &str, key: &str) -> String {
     let v = cmd::provider(ctx, vault).unwrap();
-    cmd::get_value(ctx, &v, key).unwrap()
+    cmd::get_value(ctx, &v, key).unwrap().to_string()
 }
 
 #[test]

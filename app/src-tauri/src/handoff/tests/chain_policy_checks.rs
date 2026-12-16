@@ -258,5 +258,5 @@ fn a_runner_chats_reads_through_the_desktops_context_refuse_a_forge_token() {
         refused.message
     );
     let plain = purlis_core::secrets::cmd::get_value(&ctx, &vault, "PLAIN").expect("a plain one");
-    assert_eq!(plain, "plain-value");
+    assert_eq!(plain.as_str(), "plain-value");
 }
