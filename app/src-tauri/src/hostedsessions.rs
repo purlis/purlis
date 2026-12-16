@@ -217,6 +217,27 @@ fn refusal_of(
 /// lane waits for at most ([`crate::inputlanes::A_TURN_WAITS_AT_MOST`]).
 pub(crate) const A_CLOSE_WAITS_AT_MOST: Duration = Duration::from_secs(1);
 
+/// **A send the runner can resume** (#9355): its name, its bundle's SHA-256, and where in the
+/// bundle this try starts.
+pub(crate) struct Resumable {
+    pub(crate) id: purlis_session_protocol::code::SendId,
+    pub(crate) sha256: purlis_session_protocol::code::BundleSha256,
+    /// None starts at the bundle's first byte.
+    pub(crate) from: Option<u64>,
+    /// What this try has moved, what the runner already held counted.
+    pub(crate) moved: purlis_session_protocol::code::Moved,
+    /// An earlier try moved bytes the runner will not use, so this one starts over.
+    pub(crate) restarted: bool,
+}
+
+/// **What one try of a send of code is given of its send** (#9347, #9355).
+pub(crate) struct ThisTry {
+    /// The send's name, where the runner resumes one.
+    pub(crate) named: Option<Resumable>,
+    /// How much of the time all the send's tries share is left.
+    pub(crate) left: Duration,
+}
+
 /// **What one send of code is held to** (spec #4275): the most bytes, the longest time, what the
 /// host is told of them, and the limit a send that ran out of time hit. **A send that keeps moving
 /// runs to its longest time; one where nothing moves for `stalls_after` ends there** (#3070), and
@@ -235,12 +256,38 @@ struct SendHeld {
     moved: purlis_session_protocol::code::Moved,
     /// The bundle's bytes in all, as measured here before it goes.
     bytes: u64,
+    /// Where in the bundle this send's first byte is: what the runner holds of it (#9355).
+    from: u64,
     /// How long a Cancel that comes once every byte of the send has gone waits for the host's
     /// answer (#8527): the host has the whole send, and takes it whatever the window does.
     answered_after_a_cancel: Duration,
 }
 
 impl SendHeld {
+    /// This send, held to at most `left` of the time all its tries share.
+    fn within_at_most(mut self, left: Duration) -> SendHeld {
+        if left < self.within {
+            self.within = left;
+            if let Some(given) = &mut self.given {
+                given.within_secs = left.as_secs().max(1);
+            }
+        }
+        self
+    }
+
+    /// This send, named so the runner can resume it (#9355), where the host is told of it.
+    fn named(mut self, named: Option<Resumable>) -> SendHeld {
+        if let (Some(named), Some(given)) = (named, &mut self.given) {
+            given.send_id = Some(named.id);
+            given.sha256 = Some(named.sha256);
+            given.from = named.from;
+            self.from = named.from.unwrap_or(0);
+            named.moved.add(self.from);
+            self.moved = named.moved;
+        }
+        self
+    }
+
     /// A host's own bounds, which no limit moves: a moving chat's conversation.
     fn fixed(most: u64) -> SendHeld {
         SendHeld {
@@ -252,6 +299,7 @@ impl SendHeld {
             opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: 0,
+            from: 0,
             answered_after_a_cancel: ANSWER_WITHIN,
         }
     }
@@ -268,6 +316,15 @@ impl AllGone {
     /// Whether every byte has gone.
     fn went(&self) -> bool {
         self.gone.load(Ordering::SeqCst)
+    }
+}
+
+/// Where this machine keeps bundles; nowhere in a test, which never writes the person's data.
+fn kept_code_here() -> Option<PathBuf> {
+    if cfg!(test) {
+        None
+    } else {
+        purlis_core::codelink::kept::root_here()
     }
 }
 
@@ -1425,6 +1482,7 @@ impl Connection {
                         )
                     })?
                     .with_pools_in(self.runners_config())
+                    .keeping_code(kept_code_here())
                     .named(self.link_name())
             }
             None => {
@@ -1786,6 +1844,10 @@ pub(crate) struct NotSent {
     /// answer within the wait for it (#8527), or when its link ended (#8550): the host may have
     /// taken it, so its step's line says `gave_up`, never `cancelled` or `refused`.
     pub(crate) reached: bool,
+    /// The refusal's code where the host or its runner said one, else empty.
+    pub(crate) code: String,
+    /// Every byte of it had gone to the host when it failed.
+    pub(crate) went: bool,
 }
 
 impl NotSent {
@@ -1809,6 +1871,8 @@ impl From<String> for NotSent {
             cause: None,
             cancelled: false,
             reached: false,
+            code: String::new(),
+            went: false,
         }
     }
 }
@@ -1841,6 +1905,9 @@ fn code_not_sent(why: session::CallError) -> NotSent {
     let refused = why
         .refusal()
         .is_some_and(|refusal| refusal.code != session::UNKNOWN_COMMAND);
+    let code = why
+        .refusal()
+        .map_or_else(String::new, |refusal| refusal.code.clone());
     // The link ended before the host answered (#8495).
     let ended = matches!(why, session::CallError::Closed(_));
     NotSent {
@@ -1849,6 +1916,8 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         cause: ended.then_some(purlis_session_protocol::steps::Cause::Ended),
         cancelled: false,
         reached: false,
+        code,
+        went: false,
     }
 }
 
@@ -1957,6 +2026,7 @@ fn stalled_said(why: String) -> NotSent {
 async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
     stream: &mut S,
     file: Option<PathBuf>,
+    from: u64,
     most: u64,
     stalls_after: Duration,
     moved: &purlis_session_protocol::code::Moved,
@@ -1966,6 +2036,11 @@ async fn write_the_bundle<S: tokio::io::AsyncWrite + Unpin>(
         let mut file = tokio::fs::File::open(&file)
             .await
             .map_err(|why| format!("the bundle could not be read: {why}"))?;
+        if from > 0 {
+            tokio::io::AsyncSeekExt::seek(&mut file, std::io::SeekFrom::Start(from))
+                .await
+                .map_err(|why| format!("the bundle could not be read: {why}"))?;
+        }
         // Runs as long as it keeps moving, up to its time; ends once nothing has
         // moved for its stall bound (#3070).
         purlis_session_protocol::code::copy_moving(&mut file, stream, most, stalls_after, moved)
@@ -2235,6 +2310,8 @@ pub struct HostLink {
     /// **How that runner stands, as its pool's connector reads it** (D2c of #9337): what a send
     /// whose link ended under it asks first. None asks nothing, as a link of no pool's does.
     stands: Option<RunnerStands>,
+    /// Where bundles of sends to its runner are kept (#9356).
+    keeps_code: Option<PathBuf>,
     /// The name the window keeps for the runner it reaches, `<pool>` or `<pool>/<runner>`
     /// ([`Connection::link_name`]), whose kinds each transfer's line names (#9338).
     named: Option<String>,
@@ -2286,6 +2363,12 @@ struct Shared {
     /// Who says which chats are mid-turn in a workspace of a project the host saves, by the
     /// project's id: its plane's board (#2002).
     turns: Mutex<HashMap<String, Turns>>,
+    /// Whether the host says the link to the runner is down (#9347).
+    runner_down: std::sync::atomic::AtomicBool,
+    /// Whether it last said it resumes a send (1.114).
+    runner_resumes: std::sync::atomic::AtomicBool,
+    /// Whether it says it will not link to it again.
+    runner_gave_up: std::sync::atomic::AtomicBool,
     /// Who is told what this link hears of the runner its host relays it to (#2496).
     reconnects: Mutex<Vec<Reconnects>>,
     /// Who holds each project again once the host says the runner it relays this link to no
@@ -2861,6 +2944,7 @@ impl HostLink {
             pools_in: None,
             reached,
             stands: None,
+            keeps_code: None,
             named: None,
         })
     }
@@ -2893,21 +2977,51 @@ impl HostLink {
         self
     }
 
-    /// **How the runner this link reaches stands, as its connector reads it**: asked first where
-    /// a send did not land, before anything else is said of it.
-    /// Today the answer is only logged; D2c of #9337 ends the send on it.
-    fn asks_how_the_runner_stands(&self) {
-        let Some(stands) = &self.stands else {
-            return;
+    /// **The most tries of one send of code** over this link (`codeTries`, #9346): the default
+    /// on a link to no pool.
+    pub(crate) fn code_tries(&self) -> u32 {
+        use purlis_core::poolcode::{CODE_TRIES, read};
+        self.pool
+            .as_deref()
+            .zip(self.pools_in.as_deref())
+            .and_then(|(pool, config)| read(config).in_force(pool, CODE_TRIES.name))
+            .map_or_else(CODE_TRIES.default, |in_force| in_force.value)
+            .as_u64()
+            .and_then(|tries| u32::try_from(tries).ok())
+            .unwrap_or(1)
+    }
+
+    /// **The longest all the tries of one send take together** (Longest code send).
+    pub(crate) fn code_send_time(&self) -> Duration {
+        use purlis_core::poollimits::LimitId::CodeSendTime;
+        Duration::from_secs(self.limits().in_force(CodeSendTime).saturating_mul(60))
+    }
+
+    /// Whether no send goes on: this thread's start was cancelled, or this link is over, or
+    /// its host will not link to the runner again.
+    pub(crate) fn no_send_goes_on(&self) -> bool {
+        was_cancelled() || self.has_ended() || self.shared.runner_gave_up.load(Ordering::SeqCst)
+    }
+
+    /// Whether the host says the link to the runner is down.
+    pub(crate) fn runner_link_is_down(&self) -> bool {
+        self.shared.runner_down.load(Ordering::SeqCst)
+    }
+
+    /// **Whether the runner's connector says it stopped** (D2c of #9337): asked after a try of
+    /// a send that did not land, before anything else is done about it. Today the answer is
+    /// logged and ends the send's tries; D2c says why in the window.
+    pub(crate) fn runner_has_stopped(&self) -> bool {
+        let Some(stopped) = self.stands.as_ref().and_then(|stands| stands()) else {
+            return false;
         };
-        if let Some(stopped) = stands() {
-            tracing::info!(
-                "purlis: the runner {} stopped under a send: exit {:?}, out of memory: {}",
-                self.reached.as_deref().unwrap_or("of this link"),
-                stopped.exit_code,
-                stopped.oom_killed
-            );
-        }
+        tracing::info!(
+            "purlis: the runner {} stopped under a send: exit {:?}, out of memory: {}",
+            self.reached.as_deref().unwrap_or("of this link"),
+            stopped.exit_code,
+            stopped.oom_killed
+        );
+        true
     }
 
     /// **Whether this link ended**, or the window ended it ([`Self::end`]): no program's end is
@@ -2976,6 +3090,35 @@ impl HostLink {
     }
 
     /// This link, reading its pool's limits from `config`.
+    fn keeping_code(mut self, root: Option<PathBuf>) -> HostLink {
+        self.keeps_code = root;
+        self
+    }
+
+    /// Where this link keeps the bundles of sends to its runner (#9356): none on a link to no
+    /// pool.
+    pub(crate) fn kept_code(&self) -> Option<purlis_core::codelink::kept::Store> {
+        self.keeps_code
+            .clone()
+            .map(purlis_core::codelink::kept::Store::at)
+    }
+
+    /// The runner a kept bundle is kept for.
+    pub(crate) fn kept_for(&self) -> &str {
+        self.sent_to()
+    }
+
+    /// Has the host let go of what it holds of the send `id`: whether it needs no telling
+    /// again.
+    pub(crate) fn code_drop(&self, id: purlis_session_protocol::code::SendId) -> bool {
+        let asked = Command::CodeDrop { send_id: id };
+        match self.call_timed(asked, self.answer_within()) {
+            Some(Ok(_)) => true,
+            Some(Err(refused)) => refused.code == session::UNKNOWN_COMMAND,
+            None => false,
+        }
+    }
+
     fn with_pools_in(mut self, config: Option<PathBuf>) -> HostLink {
         self.pools_in = config;
         self
@@ -3382,6 +3525,7 @@ impl HostLink {
     /// repository holds. `checkout` is checked out where the repository has nothing checked out
     /// yet. Answers every branch and snapshot the repository holds after it, from any thread but
     /// the link's runtime.
+    #[cfg(test)]
     pub(crate) fn send_code(
         &self,
         project: &str,
@@ -3390,28 +3534,48 @@ impl HostLink {
         checkout: Option<String>,
         bundle: Option<&Path>,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
+        let whole = ThisTry {
+            named: None,
+            left: Duration::MAX,
+        };
+        self.send_code_within(project, repo, refs, checkout, bundle, whole)
+    }
+
+    /// One try of a send of a repository's code, which has `left` of its time (#9347).
+    pub(crate) fn send_code_within(
+        &self,
+        project: &str,
+        repo: &str,
+        refs: Vec<session::CodeRef>,
+        checkout: Option<String>,
+        bundle: Option<&Path>,
+        this: ThisTry,
+    ) -> Result<Vec<session::CodeRef>, NotSent> {
+        let ThisTry { named, left } = this;
         if self.version() < MOVES_CODE {
             return Err(moves_no_code().into());
         }
         // Timed as the start's `code_send` (#7864): the bundle's stream and the host's take.
-        let step =
-            purlis_session_protocol::steps::begin(purlis_session_protocol::steps::Name::CodeSend);
+        use purlis_session_protocol::steps::{Name, begin};
+        let restarted = named.as_ref().is_some_and(|named| named.restarted);
+        let step = begin(if restarted {
+            Name::CodeResend
+        } else {
+            Name::CodeSend
+        });
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        let held = self.held_for_a_start(bundle)?;
+        let held = self
+            .held_for_a_start(bundle)?
+            .named(named)
+            .within_at_most(left);
         let given = held.given;
-        let sent = self.send_in_its_step(step, bundle, held, move |client, transfer| {
+        self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
                     .take_code_held(&project, &repo, transfer, refs, checkout, given)
                     .await
             })
-        });
-        // Any end but the person's Cancel: its link ended, its relay had no answer (a refusal,
-        // `not_answered`), or the runner refused it, any of which a runner that stopped makes.
-        if sent.as_ref().is_err_and(|not_sent| !not_sent.cancelled) {
-            self.asks_how_the_runner_stands();
-        }
-        sent
+        })
     }
 
     /// **One send, timed as `step`** (#3070): how much of it has gone on the start's step line as
@@ -3460,10 +3624,14 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: String,
         bundle: Option<&Path>,
+        this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
         self.moves_chats()?;
         let (project, repo) = (project.to_owned(), repo.to_owned());
-        let held = self.held_for_a_send(bundle)?;
+        let held = self
+            .held_for_a_send(bundle)?
+            .named(this.named)
+            .within_at_most(this.left);
         let given = held.given;
         self.write_on_a_stream(bundle, held, move |client, transfer| {
             Box::pin(async move {
@@ -3673,8 +3841,42 @@ impl HostLink {
             repo: repo.to_owned(),
             waits: false,
         })? {
-            Answer::Code { heads, abilities } => Ok(Some(session::HeadsHeld { heads, abilities })),
+            Answer::Code { heads, abilities } => {
+                let resumes = abilities.contains(&session::Ability::Resumes);
+                self.shared.runner_resumes.store(resumes, Ordering::SeqCst);
+                Ok(Some(session::HeadsHeld { heads, abilities }))
+            }
             _ => Err("the runner did not say which commits it holds".to_owned()),
+        }
+    }
+
+    /// Whether the runner last said it resumes a send (#9355).
+    pub(crate) fn runner_resumes(&self) -> bool {
+        self.shared.runner_resumes.load(Ordering::SeqCst)
+    }
+
+    /// **How much the runner holds of the send `id`** (1.114), and those bytes' SHA-256. One
+    /// that did not say is a try of that send that did not land, under its own code.
+    pub(crate) fn code_resume(
+        &self,
+        id: purlis_session_protocol::code::SendId,
+    ) -> Result<(u64, purlis_session_protocol::code::BundleSha256), NotSent> {
+        let asked = Command::CodeResume { send_id: id };
+        let refused = |code: &str, why: String| NotSent {
+            refused: true,
+            code: code.to_owned(),
+            ..NotSent::from(why)
+        };
+        match self.call_timed(asked, self.answer_within()) {
+            Some(Ok(Answer::Resume { bytes_held, sha256 })) => Ok((bytes_held, sha256)),
+            Some(Ok(_)) => Err(NotSent::from(
+                "the runner did not say how much of the send it holds".to_owned(),
+            )),
+            Some(Err(refusal)) => Err(refused(&refusal.code, refusal.why)),
+            None => Err(refused(
+                session::NOT_ANSWERED,
+                "the runner did not say how much of the send it holds".to_owned(),
+            )),
         }
     }
 
@@ -3797,12 +3999,15 @@ impl HostLink {
                 // So a send given up on is never taken short (1.103, #3070).
                 bytes: bundle.is_some().then_some(size),
                 send_id: None,
+                sha256: None,
+                from: None,
             }),
             late: Some(limits.waited(CodeSendTime, minutes, time_highest)),
             stalls_after: purlis_session_protocol::code::STALLS_AFTER,
             opens_within: None,
             moved: purlis_session_protocol::code::Moved::default(),
             bytes: size,
+            from: 0,
             // The pool's answer wait, as any answer from its runner (#8527).
             answered_after_a_cancel: self.answer_within(),
         })
@@ -3838,6 +4043,7 @@ impl HostLink {
             opens_within,
             moved,
             answered_after_a_cancel,
+            from,
             ..
         } = held;
         let asked = ask(Arc::clone(&self.client), transfer);
@@ -3848,6 +4054,7 @@ impl HostLink {
             answered_within: answered_after_a_cancel,
         };
         let gone = Arc::clone(&all_gone.gone);
+        let went = Arc::clone(&all_gone.gone);
         // Past `graced`, so this send's own clock says it ran out, not this bound, by one answer
         // wait: a Cancel after the last byte waits that long for the host's answer (#8527).
         let until = Instant::now() + within + ANSWER_WITHIN + answered_after_a_cancel;
@@ -3867,11 +4074,15 @@ impl HostLink {
                         ))
                     })?
                     .map_err(|_| ended_said(no_code_stream()))?;
-                write_the_bundle(&mut stream, file, most, stalls_after, &moved, gone).await?;
+                write_the_bundle(&mut stream, file, from, most, stalls_after, &moved, gone).await?;
                 // Held until the host answers: let go of, the host could read its end early.
                 Ok::<_, NotSent>(stream)
             };
             a_send_ends(asked, writing, within, graced, gone).await
+        });
+        let sent = sent.map_err(|not_sent| NotSent {
+            went: went.load(Ordering::SeqCst),
+            ..not_sent
         });
         let also = match sent? {
             Ok(answer) => return Ok(answer),
@@ -4943,6 +5154,12 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                     relayed.lost_its_host(lines.link);
                 }
                 lock(&shared.runner_log).link(true);
+                shared.runner_down.store(true, Ordering::SeqCst);
+                // The runner that comes back is asked what it can do before it is told.
+                shared.runner_resumes.store(false, Ordering::SeqCst);
+                if key_changed || gone || refused || host_key_changed {
+                    shared.runner_gave_up.store(true, Ordering::SeqCst);
+                }
                 reconnect(&shared, Reconnect::Started(why.into()));
                 if key_changed {
                     reconnect(&shared, Reconnect::KeyChanged);
@@ -4959,6 +5176,8 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             Told::Pushed(Pushed::LinkBack {}) => {
                 lock(&shared.runner_log).link(false);
+                shared.runner_down.store(false, Ordering::SeqCst);
+                shared.runner_gave_up.store(false, Ordering::SeqCst);
                 reconnect(&shared, Reconnect::Over);
                 // The runner may have started again while the relay kept this link up, and
                 // forgotten what it ran: its host is asked again of every end followed here
@@ -7785,8 +8004,13 @@ impl SessionHost for HostedSessions {
         }
         crate::runnercode::move_workspace_to(&link, &project, &self.root, workspace, &self.sent)?;
         for (chat, here) in found {
-            link.send_conversation(&project, &carried(chat, &here.shape), &here.path)
-                .map_err(|why| conversation_not_moved(&why))?;
+            crate::runnercode::send_conversation(
+                &link,
+                &project,
+                &carried(chat, &here.shape),
+                &here.path,
+            )
+            .map_err(|why| conversation_not_moved(&why))?;
         }
         Ok(())
     }

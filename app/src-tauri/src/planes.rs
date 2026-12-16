@@ -7505,6 +7505,11 @@ impl Planes {
             .map()
             .remove(plane)
             .ok_or_else(|| no_such(plane, "close"))?;
+        // A closed project's kept bundles go with it (#9356).
+        #[cfg(not(test))]
+        if let Some(kept) = purlis_core::codelink::kept::root_here() {
+            purlis_core::codelink::kept::Store::at(kept).forget_project(&held.root);
+        }
         Ok(Closing {
             plane: plane.clone(),
             held,

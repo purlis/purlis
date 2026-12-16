@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use crate::worktree::git;
 
 pub mod held;
+pub mod kept;
 mod moving;
 #[cfg(unix)]
 pub mod quarantine;

@@ -68,6 +68,36 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how long a send that names no bounds of its own holds a runner's transfer; a pool's codeSendTime is given with each send (1.65), up to LONGEST_TRANSFER_SECS",
     ),
     (
+        "crates/host/src/code/partials.rs",
+        "KEPT_FOR",
+        Internal,
+        "how long a runner keeps a cut-off send's bytes after its last one: all of them can be sent again (#9353)",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "SWEPT_EVERY",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "MOST_OF_A_REPOSITORY",
+        Security,
+        "bounds what a peer can make a runner's disk hold of one repository: two partial sends, each held to the send's own size limit",
+    ),
+    (
+        "crates/purlis-core/src/codelink/kept.rs",
+        "KEPT_FOR",
+        Internal,
+        "how long the desktop keeps a send's bundle: all of it can be made again (#9356)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/kept.rs",
+        "MOST_BYTES",
+        Internal,
+        "what the desktop's kept bundles take on disk, the oldest going first (#9356)",
+    ),
+    (
         "crates/purlis-core/src/codelink.rs",
         "BASES_NAMED",
         Internal,

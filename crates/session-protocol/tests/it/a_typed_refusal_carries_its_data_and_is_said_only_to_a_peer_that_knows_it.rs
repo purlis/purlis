@@ -176,7 +176,7 @@ fn busy_is_said_as_not_started_to_a_link_before_it() {
         code: session::BUSY.into(),
         why: "another send of this code is running on the runner".into(),
         data: RefusalData {
-            send_id: Some(41),
+            send_id: Some(purlis_session_protocol::code::SendId(41)),
             ..RefusalData::default()
         }
         .held(),
@@ -190,6 +190,75 @@ fn busy_is_said_as_not_started_to_a_link_before_it() {
 
     assert_eq!(told.code, session::NOT_STARTED);
     assert_eq!(told.why, busy.why);
+    assert_eq!(told.data, None);
+    assert_eq!(busy.clone().said_to(session::VERSION), busy);
+}
+
+/// **`wrong_offset` and how much is held are `not_started` to a link before 1.114** (#9353).
+#[test]
+fn wrong_offset_is_said_as_not_started_to_a_link_before_it() {
+    let wrong = Refusal {
+        code: session::WRONG_OFFSET.into(),
+        why: "the runner holds another part of this send".into(),
+        data: RefusalData {
+            bytes_held: Some(4),
+            ..RefusalData::default()
+        }
+        .held(),
+    };
+    let before = Version {
+        major: 1,
+        minor: 113,
+    };
+
+    let told = wrong.clone().said_to(before);
+
+    assert_eq!(told.code, session::NOT_STARTED);
+    assert_eq!(told.data, None);
+    assert_eq!(wrong.clone().said_to(session::VERSION), wrong);
+}
+
+/// **A send's id is 128 bits, 32 lowercase hex digits on the wire and nothing else**, so it is
+/// safe as the name of a file a runner keeps (#9353). A number up to 64 bits is still read and
+/// written as one, the form of 1.110.
+#[test]
+fn a_send_id_is_32_hex_digits_or_the_number_of_1_110() {
+    use purlis_session_protocol::code::SendId;
+    let id = SendId(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+    let said = serde_json::to_string(&id).unwrap();
+    assert_eq!(said, "\"0123456789abcdef0123456789abcdef\"");
+    assert_eq!(serde_json::from_str::<SendId>(&said).unwrap(), id);
+    assert_eq!(serde_json::from_str::<SendId>("41").unwrap(), SendId(41));
+    assert_eq!(serde_json::to_string(&SendId(41)).unwrap(), "41");
+    for other in [
+        "\"29\"",
+        "\"../../../../../../../../../etc/pwd\"",
+        "\"0000000000000000000000000000002G\"",
+        "-1",
+    ] {
+        assert!(serde_json::from_str::<SendId>(other).is_err(), "{other}");
+    }
+}
+
+/// **A 128-bit id is not named to a link before 1.114**, which reads it as no number (#9353).
+#[test]
+fn busy_names_no_128_bit_id_to_a_link_before_1_114() {
+    let busy = Refusal {
+        code: session::BUSY.into(),
+        why: "another send of this code is running on the runner".into(),
+        data: RefusalData {
+            send_id: Some(purlis_session_protocol::code::SendId(u128::MAX)),
+            ..RefusalData::default()
+        }
+        .held(),
+    };
+
+    let told = busy.clone().said_to(Version {
+        major: 1,
+        minor: 113,
+    });
+
+    assert_eq!(told.code, session::BUSY);
     assert_eq!(told.data, None);
     assert_eq!(busy.clone().said_to(session::VERSION), busy);
 }

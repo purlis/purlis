@@ -788,6 +788,17 @@ fn the_runners_code_store_never_reaches_a_chat() {
     }
 }
 
+/// #9356 (ADR 0067, as amended 2026-12-16), R-077: the bundles the desktop keeps are held from
+/// every chat, reading and writing, before the folder is made.
+#[test]
+fn the_desktops_kept_bundles_never_reach_a_chat() {
+    every_harness_denies_reading_and_writing(crate::codelink::kept::root);
+    for os in [Os::MacOs, Os::Linux] {
+        let kept = crate::codelink::kept::root(&machine(os)).expect("a data folder");
+        assert!(!kept.exists(), "held before it is made");
+    }
+}
+
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
 /// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
 fn every_harness_denies_reading_and_writing(
