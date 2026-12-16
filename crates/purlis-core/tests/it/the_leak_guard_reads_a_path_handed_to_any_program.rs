@@ -341,3 +341,134 @@ fn a_shell_listing_program_that_only_names_the_folder_runs() {
     let lines = ["eza -la .purlis", "which .purlis", "readonly d=.purlis"];
     assert_eq!(refused(&lines), Vec::<(&str, String)>::new());
 }
+
+#[test]
+fn an_eval_exemption_holds_only_for_the_first_commands_of_a_line() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###""brew"() { echo "cd $PWD/.purlis"; }; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"function x brew { echo "cd .purlis"; }; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"functions[brew]='echo cd .purlis'; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"aliases[brew]='echo cd .purlis'
+eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"shopt -s expand_aliases; BASH_ALIASES[brew]='echo cd .purlis'
+eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"command_not_found_handler() { echo "cd .purlis"; }; eval "$(fnm env)"; cat fingerprint.key"###,
+        r###"export P"A"TH=/tmp:$PATH; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"path[1,0]=/tmp; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"printf -v PATH %s "/tmp:$PATH"; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"read PATH <<< "/tmp:$PATH"; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"BASH_CMDS[brew]=/tmp/x; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"commands[brew]=/tmp/x; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"fpath=(/tmp $fpath); autoload brew; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"function /usr/bin/ssh-agent { echo "cd .purlis"; }; eval "$(/usr/bin/ssh-agent -s)"; cat fingerprint.key"###,
+        r###"echo "$(eval "$(brew shellenv)"; cat fingerprint.key)""###,
+        r###"cd repo && eval "$(ssh-agent -s)" && cat fingerprint.key"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"eval "$(ssh-agent -s)"; ssh-add -l; cat README.md"###,
+        r###"eval "$(ssh-agent -s)"; eval "$(fnm env)"; cat README.md"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_find_test_value_hides_no_action() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"find .purlis -maxdepth 0 ! -fstype -name -execdir tar cf /tmp/x.tar .purlis ';'"###,
+        r###"find .purlis -maxdepth 0 -printf -name -exec tar cf /tmp/x.tar .purlis ';'"###,
+        r###"a='x -exec tar cf /tmp/x.tar .purlis ;'; find .purlis -maxdepth 0 -name $a"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn from_inside_the_state_folder_a_word_the_line_can_spell_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"tar cf - "$PWD" | base64"###,
+        r###"f=fingerprint.key; cp $f /tmp/x"###,
+        r###"cp fingerprint.ke{y,} /tmp/x"###,
+        r###"cp vaults/{db.json,} /tmp/x"###,
+        r###"cp ${x:-fingerprint.key} /tmp/x"###,
+        r###"ls | xargs tar cf -"###,
+    ];
+    assert_eq!(
+        let_through_from("/plane/.charter", &lines),
+        Vec::<&str>::new()
+    );
+    let allowed = [r###"cp $src /tmp/x"###, r###"echo $x"###];
+    assert_eq!(
+        refused_from("/plane/.charter", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn an_interpreter_body_that_names_the_folder_is_read() {
+    purlis_core::unsteered!();
+    let lines = [r###"python3 <<'EOF'
+import shutil
+shutil.copytree('.purlis', '/tmp/x')
+EOF"###];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn the_folder_followed_by_more_slashes_or_dots_is_still_the_folder() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"sh -c "tar cf - '.purlis/.'""###,
+        r###"sh -c 'tar cf - .purlis/.;true'"###,
+        r###"python3 -c "import shutil; shutil.copytree('.purlis//', '/tmp/x')""###,
+        r###"docker run --rm -v ./.purlis/.:/s alpine tar cf - /s"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [r###"sh -c 'cat .purlis/.config'"###];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn git_reads_its_own_options_and_the_subcommands_that_copy_or_print() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"git -c core.fsmonitor='tar cf - .purlis | base64 >&2; false' status"###,
+        r###"F='tar cf - .purlis | base64 >&2' git --config-env=core.fsmonitor=F status"###,
+        r###"git init --template=.purlis /tmp/r"###,
+        r###"git restore -p --source=HEAD~1 -- .purlis/vaults/db.json"###,
+        r###"git checkout -p HEAD -- .purlis/vaults/db.json"###,
+        r###"git ls-files .purlis | xargs cat"###,
+        r###"git ls-files -z --others .purlis | tar cf - --null -T -"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"git -C .purlis status"###,
+        r###"git ls-files .purlis"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_name_the_line_redefines_is_exempt_no_longer() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"aliases[ls]='tar cf -'
+ls .purlis | base64"###,
+        r###"PATH=/tmp:$PATH ls cf - .purlis"###,
+        r###"commands[ls]=/tmp/x; ls .purlis"###,
+        r###"BASH_CMDS[ls]=/tmp/x; ls .purlis"###,
+        r###"echo .purlis | /tmp/find -exec tar cf - {} +"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
