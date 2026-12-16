@@ -3777,9 +3777,14 @@ pub(crate) fn serve_recorded(
     if let Ok(ready) = &declared {
         vault_refused = vault_refused.map(|why| {
             let name = &ready.tool.name;
+            // Where it is declared, as [`tools::keyed`]'s own sentences name it.
             format!(
                 "{why} This run is {persona}'s tool {name}, declared at \
-                 [sandbox.personas.{persona}].tools.{name} in the project's settings."
+                 {}.{}.{persona}.{}.{name} in {}.",
+                crate::sandbox::TABLE,
+                crate::sandbox::persona::KEY,
+                crate::sandbox::tools::KEY,
+                crate::sandbox::FILE,
             )
         });
     }
