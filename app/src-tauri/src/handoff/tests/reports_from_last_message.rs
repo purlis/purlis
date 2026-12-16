@@ -386,7 +386,11 @@ fn where_purlis_cannot_look_a_quiet_task_is_noted_at_twenty_minutes_saying_so_96
     );
     assert!(!told.contains("still running"), "{told}");
     assert!(told.contains("dispatch_tell wakes it"), "{told}");
-    let shown = held.tasks().quiet().note_of(task).expect("noted on its tab");
+    let shown = held
+        .tasks()
+        .quiet()
+        .note_of(task)
+        .expect("noted on its tab");
     assert!(
         shown.contains("purlis cannot tell on this machine whether the command still runs"),
         "{shown}"
@@ -415,7 +419,7 @@ fn a_task_waiting_on_its_background_command_with_no_output_for_twenty_minutes_is
 
     // Past them, with nothing holding its output file: on its row, in a note to the chat that
     // asked, and on its tab in plain words. (The pretend host names no program, so the real
-    // look could not tell, which notes nothing, #9690.)
+    // look cannot be made, which has words of its own, #9690.)
     crate::silence::look_with(
         &held,
         Instant::now() + Duration::from_secs(21 * 60),
@@ -842,11 +846,10 @@ fn a_task_whose_command_still_runs_is_said_to_run_and_noted_again_once_it_ends_9
     let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    // purlis can't tell here (the pretend host names no program), so the real look says nothing
-    // runs.
+    // purlis cannot look here (the pretend host names no program).
     assert_eq!(
         crate::silence::still_running(&held, task),
-        purlis_core::silence::Running::CouldNotTell
+        purlis_core::silence::Running::CannotLook
     );
 
     // What the operating system answers, and how often the look asked it.

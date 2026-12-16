@@ -11103,6 +11103,7 @@ impl Own {
             }),
             Found::Nothing => Running::Nothing,
             Found::CouldNotTell => Running::CouldNotTell,
+            Found::CannotLook => Running::CannotLook,
         }
     }
 

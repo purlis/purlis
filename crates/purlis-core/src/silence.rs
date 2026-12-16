@@ -43,11 +43,14 @@
 //!   command ended without waking the chat. A holder that never lets go is noted once more, as
 //!   possibly stuck, [`STILL_RUNNING_AT_MOST`] after the task was last heard from
 //!   ([`Note::RunningLong`]). So a child that keeps the file open can delay the note, never
-//!   silence it. A look that could not tell (its `lsof` missing, failed or too slow,
-//!   [`Running::CouldNotTell`]) is no evidence the command ended: the task is held to be
-//!   waiting still, on its first look as on any later one, and noted as possibly stuck at the
-//!   same time (#9648, #9690). A look that finds nothing holding the file says at once that the
-//!   command may have ended, whatever time the task gave (#9690).
+//!   silence it. A look that failed (its `lsof` failing or too slow, [`Running::CouldNotTell`])
+//!   is no evidence the command ended: the task is held to be waiting still, on its first look
+//!   as on any later one, and noted at the same time as possibly stuck, in words that never say
+//!   it runs ([`Note::CouldNotTellLong`], #9648, #9690). Where purlis cannot look at all (no
+//!   `lsof`, or no process id for the task, [`Running::CannotLook`]), no look will ever tell, so
+//!   the task is noted at once, saying so ([`Note::CannotLook`]). A look that finds nothing
+//!   holding the file says at once that the command may have ended, whatever time the task gave
+//!   (#9690).
 //!
 //! **One note a quiet stretch**, but for a command still running, which is followed by one
 //! more. Any activity starts a new stretch; a stretch that goes on is not noted again. Plain
@@ -203,6 +206,14 @@ pub enum Note {
         minutes: u64,
         program: Option<String>,
     },
+    /// **A [`Note::NoOutput`] where purlis cannot look here** (#9690 review), no `lsof` on the
+    /// machine or no process id for the task: the command may have ended or may run still, and
+    /// purlis cannot tell which. Never said to be running.
+    CannotLook { minutes: u64 },
+    /// **A stretch every look of which failed, past [`STILL_RUNNING_AT_MOST`]** (#9690 review):
+    /// nothing heard from the task and no output for `minutes`, and purlis could not tell
+    /// whether its command still runs. It may be stuck. Never said to be running.
+    CouldNotTellLong { minutes: u64 },
     /// **Its chat waits for a build slot** (#9561), `place` in line of `waiting`, with nothing
     /// heard from it for `minutes`: a note the app found the task's builds queued for
     /// (`crate::buildslots`). It goes on once a slot frees, so nothing needs waking.
@@ -241,7 +252,9 @@ impl Note {
             | Self::NoOutput { minutes }
             | Self::OneCommand { minutes, .. }
             | Self::StillRunning { minutes, .. }
-            | Self::RunningLong { minutes, .. } => *minutes,
+            | Self::RunningLong { minutes, .. }
+            | Self::CannotLook { minutes }
+            | Self::CouldNotTellLong { minutes } => *minutes,
         };
         Self::WaitingForASlot {
             minutes,
@@ -304,6 +317,18 @@ impl Note {
                 no_output_said(*minutes),
                 program_said(program.as_deref())
             ),
+            Self::CannotLook { minutes } => format!(
+                "task '{name}' (chat {chat}) has had {}, waiting on a background command of its \
+                 own: purlis cannot tell here whether the command still runs, so it may have \
+                 ended without waking it. dispatch_tell wakes it",
+                no_output_said(*minutes)
+            ),
+            Self::CouldNotTellLong { minutes } => format!(
+                "task '{name}' (chat {chat}) has had {}, waiting on a background command of its \
+                 own: purlis could not tell whether the command still runs, and it may be stuck. \
+                 dispatch_tell wakes it",
+                no_output_said(*minutes)
+            ),
             Self::WaitingForASlot {
                 minutes,
                 place,
@@ -343,6 +368,18 @@ impl Note {
                     .as_ref()
                     .map(|program| format!(" (`{program}`)"))
                     .unwrap_or_default(),
+                minutes_said(*minutes)
+            ),
+            Self::CannotLook { minutes } => format!(
+                "This task has printed nothing for {} while waiting on a background command. \
+                 purlis cannot tell on this machine whether the command still runs, so it may \
+                 have ended without waking it. Send it a message to wake it.",
+                minutes_said(*minutes)
+            ),
+            Self::CouldNotTellLong { minutes } => format!(
+                "This task has printed nothing for {} while waiting on a background command. \
+                 purlis could not tell whether the command still runs, and it may be stuck. Send \
+                 it a message to wake it.",
                 minutes_said(*minutes)
             ),
             Self::WaitingForASlot {
@@ -401,9 +438,12 @@ pub enum Running {
     Command(String),
     /// None does: nothing below the task's program holds any of their output files.
     Nothing,
-    /// purlis could not tell, its look at the operating system missing, failed or too slow: no
-    /// evidence either way.
+    /// **This look failed**: the operating system's answer was a failure or came too late. No
+    /// evidence either way, and a passing miss, so the next look asks again (#9648, #9690).
     CouldNotTell,
+    /// **purlis cannot look here at all** (#9690 review): the machine has no `lsof`, or the host
+    /// names no process id for the task. No look will ever tell, so nothing is held for one.
+    CannotLook,
 }
 
 /// A command line where one was found, else nothing found.
@@ -623,10 +663,12 @@ impl Watch {
     /// among them. A task waiting on its commands with no output is then noted as waiting on one
     /// still running, and looked at again at each look: once none runs, it is noted as having no
     /// output after all, and once [`STILL_RUNNING_AT_MOST`] has passed with one still running,
-    /// as possibly stuck. Each of those ends the stretch's notes. A look that could not tell
+    /// as possibly stuck. Each of those ends the stretch's notes. A look that failed
     /// ([`Running::CouldNotTell`]) is no evidence either way: it notes nothing, and a stretch
-    /// it never can tell of is noted as possibly stuck at [`STILL_RUNNING_AT_MOST`] (#9648,
-    /// #9690). Only a look that finds nothing running says the command may have ended.
+    /// it never can tell of is noted as possibly stuck at [`STILL_RUNNING_AT_MOST`]
+    /// ([`Note::CouldNotTellLong`], #9648, #9690). Where purlis cannot look at all
+    /// ([`Running::CannotLook`]) the task is noted at once, saying so ([`Note::CannotLook`]).
+    /// Only a look that finds nothing running says the command may have ended.
     pub fn look_knowing(
         &mut self,
         task: u32,
@@ -676,14 +718,17 @@ impl Watch {
                         }
                     }
                     Running::Command(_) => return None,
-                    // purlis could not tell: no evidence the command ended, whether or not an
-                    // earlier look found it running (#9648, #9690). It is held to be waiting
-                    // still, and noted as possibly stuck as one found running would be.
-                    Running::CouldNotTell if still >= STILL_RUNNING_AT_MOST => Note::RunningLong {
-                        minutes,
-                        program: heard.ran.clone(),
-                    },
+                    // This look failed: no evidence the command ended, whether or not an earlier
+                    // look found it running (#9648, #9690). It is held to be waiting still, and
+                    // noted as possibly stuck when one found running would be, in words that
+                    // never say it runs.
+                    Running::CouldNotTell if still >= STILL_RUNNING_AT_MOST => {
+                        Note::CouldNotTellLong { minutes }
+                    }
                     Running::CouldNotTell => return None,
+                    // purlis can never look here: no look will tell, so the task is noted now,
+                    // as it was before #9570, saying purlis cannot tell (#9690 review).
+                    Running::CannotLook => Note::CannotLook { minutes },
                     // Nothing below its program holds the file: evidence it ended (#9690).
                     Running::Nothing => Note::NoOutput { minutes },
                 })
@@ -703,7 +748,13 @@ impl Watch {
             }
         }?;
         heard.noted = true;
-        heard.no_output = matches!(note, Note::NoOutput { .. } | Note::RunningLong { .. });
+        heard.no_output = matches!(
+            note,
+            Note::NoOutput { .. }
+                | Note::RunningLong { .. }
+                | Note::CannotLook { .. }
+                | Note::CouldNotTellLong { .. }
+        );
         let note = match (&heard.declared, note) {
             (Some(declared), Note::Quiet { minutes } | Note::NoOutput { minutes }) => {
                 Note::WaitedPast {
@@ -819,11 +870,8 @@ mod tests {
             );
             assert_eq!(
                 look(tasks, 121, Running::CouldNotTell),
-                Some(Note::RunningLong {
-                    minutes: 121,
-                    program: Some("python3".to_owned())
-                }),
-                "possibly stuck, as one found running would be"
+                Some(Note::CouldNotTellLong { minutes: 121 }),
+                "possibly stuck, as one found running would be, never said to run"
             );
         }
     }
@@ -866,10 +914,7 @@ mod tests {
             assert_eq!(look(&mut tasks, 119, Running::CouldNotTell), None);
             assert_eq!(
                 look(&mut tasks, 121, Running::CouldNotTell),
-                Some(Note::RunningLong {
-                    minutes: 121,
-                    program: None
-                }),
+                Some(Note::CouldNotTellLong { minutes: 121 }),
                 "possibly stuck, never said to have ended"
             );
         }
@@ -890,6 +935,67 @@ mod tests {
                 Some(Note::NoOutput { minutes: 26 })
             );
         }
+    }
+
+    /// **Where purlis cannot look at all, the task is noted at twenty minutes, saying so**
+    /// (#9690 review): no `lsof` on the machine, or no process id for the task, is no passing
+    /// miss to wait out for two hours. The note says purlis cannot tell, never that the command
+    /// runs, and it is the stretch's one note.
+    #[test]
+    fn where_purlis_cannot_look_the_task_is_noted_at_twenty_minutes_saying_so_9690() {
+        let start = Instant::now();
+        let mut tasks = Watch::default();
+        tasks.turn_ended(TASK, start);
+        let look = |tasks: &mut Watch, at: u64| {
+            tasks.look_knowing(
+                TASK,
+                start + minutes(at),
+                At::OnItsCommands,
+                QUIET,
+                ONE_COMMAND,
+                Running::CannotLook,
+            )
+        };
+        assert_eq!(look(&mut tasks, 15), None, "inside twenty minutes");
+        let note = look(&mut tasks, 21).expect("noted at twenty minutes");
+        assert_eq!(note, Note::CannotLook { minutes: 21 });
+        assert_eq!(
+            note.said("check prod", 9),
+            "task 'check prod' (chat 9) has had no output for 21 min, waiting on a background \
+             command of its own: purlis cannot tell here whether the command still runs, so it \
+             may have ended without waking it. dispatch_tell wakes it"
+        );
+        assert_eq!(
+            note.in_window("check prod", 9),
+            "This task has printed nothing for 21 minutes while waiting on a background command. \
+             purlis cannot tell on this machine whether the command still runs, so it may have \
+             ended without waking it. Send it a message to wake it."
+        );
+        assert_eq!(tasks.no_output_for(TASK, start + minutes(30)), Some(30));
+        assert_eq!(look(&mut tasks, 130), None, "one note a stretch");
+    }
+
+    /// **A stretch whose every look failed is noted at the cap in words of its own** (#9690
+    /// review): purlis has no evidence the command runs, so the note says it could not tell,
+    /// never that the command is still running.
+    #[test]
+    fn a_look_that_failed_until_the_cap_never_says_the_command_runs_9690() {
+        let note = Note::CouldNotTellLong { minutes: 121 };
+        let said = note.said("check prod", 9);
+        assert_eq!(
+            said,
+            "task 'check prod' (chat 9) has had no output for 121 min, waiting on a background \
+             command of its own: purlis could not tell whether the command still runs, and it \
+             may be stuck. dispatch_tell wakes it"
+        );
+        let shown = note.in_window("check prod", 9);
+        assert_eq!(
+            shown,
+            "This task has printed nothing for 121 minutes while waiting on a background \
+             command. purlis could not tell whether the command still runs, and it may be \
+             stuck. Send it a message to wake it."
+        );
+        assert!(!said.contains("still running") && !shown.contains("still running"));
     }
 
     /// With no time declared, a command found no longer running is noted as before (#9570).
