@@ -2661,6 +2661,8 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         },
         tool: "kubectl".into(),
         vault: "team".into(),
+        declared: "d".into(),
+        changed: None,
         since: 1_700_000_000,
         waited,
     };
@@ -2676,8 +2678,25 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
     let ask = tools[0];
     assert_eq!(ask.session, 6);
     assert_eq!(ask.answer, AnswerPath::PoolTool { run: 1 });
-    assert_eq!(ids(ask), [super::POOL_TOOL_ALLOW, KEEP]);
+    assert_eq!(
+        ids(ask),
+        [super::POOL_TOOL_ALLOW, super::POOL_TOOL_ALWAYS, KEEP]
+    );
     assert_eq!(ask.options[0].label, "Allow this run");
+    assert_eq!(ask.options[0].confirm, None, "one press");
+    assert_eq!(
+        ask.options[1].label,
+        "Always allow kubectl on pool builds for devops"
+    );
+    let covers = ask.options[1].confirm.as_deref().expect("asked once more");
+    for words in [
+        "in this project on this machine",
+        "purlis asks again when",
+        "Remove it in Settings",
+        "Allowed",
+    ] {
+        assert!(covers.contains(words), "{words}: {covers}");
+    }
     assert_eq!(
         ask.says,
         "Wants to run kubectl on pool builds, which runs on this machine's Docker, with \
@@ -2688,6 +2707,27 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         tools[1].says.starts_with("Asked while you were away. "),
         "{}",
         tools[1].says
+    );
+
+    let mut changed = waits(3, false);
+    changed.changed = Some((1_700_000_000, vec![purlis_core::poollogins::Thing::Image]));
+    world.pool_tools = vec![changed];
+    let asks = world.asks();
+    let again = asks
+        .iter()
+        .find(|one| one.source == AskSource::PoolTool)
+        .unwrap();
+    assert!(
+        again.says.starts_with("You always allowed this on "),
+        "{}",
+        again.says
+    );
+    assert!(
+        again
+            .says
+            .contains("Since then the pool's image changed, so purlis asks again. Wants to run"),
+        "{}",
+        again.says
     );
 }
 
@@ -3794,6 +3834,8 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         bound,
         tool: "kubectl".into(),
         vault: "team".into(),
+        declared: "d".into(),
+        changed: None,
         since: 1_700_000_000,
         waited: false,
     }];

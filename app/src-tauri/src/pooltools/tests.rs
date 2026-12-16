@@ -297,6 +297,9 @@ fn a_runner_not_shown_to_be_the_persons_own_is_sent_nothing() {
 
 fn nothing_moved() {}
 
+/// Standing Allows for the runs whose person only ever answers once: none is ever added.
+static NOTHING_ALLOWED: std::sync::LazyLock<OptIns> = std::sync::LazyLock::new(OptIns::default);
+
 /// A run waiting with `tools`, its asker `gone`, read from `vault`, the person waited for
 /// `within`; what was read is noted in `reads`.
 fn waiting<'a>(
@@ -307,6 +310,7 @@ fn waiting<'a>(
 ) -> Waiting<'a> {
     Waiting {
         tools,
+        allows: &NOTHING_ALLOWED,
         gone,
         moved: &nothing_moved,
         read,
@@ -576,6 +580,8 @@ fn a_run_answered_already_or_of_another_chat_is_not_answered_again() {
         bound: builds("a"),
         tool: "kubectl".into(),
         vault: "team".into(),
+        declared: "d".into(),
+        changed: None,
         since: 1,
         waited: false,
     });
@@ -1405,4 +1411,137 @@ fn a_pool_on_another_machine_is_sent_a_tools_value_only_once_marked_and_bound_to
         passed.bound
     );
     assert!(passed.bound.engine.contains("ABCD"), "{:?}", passed.bound);
+}
+
+// A standing Allow of a persona's tool on a pool (#3409).
+
+/// Chat 6's run of kubectl on the pool as `now` reads it, deciding with `allows`: what came of
+/// it, on a thread.
+fn deciding_with(
+    tools: Arc<PoolTools>,
+    allows: Arc<OptIns>,
+    now: Bound,
+    waited: bool,
+) -> mpsc::Receiver<Result<Approved, String>> {
+    let (done, decided) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut ask = kubectl_asked();
+        ask.waited = waited;
+        let shown = move |_: &Path, _: &str| Ok(now.clone());
+        let gate = Gate {
+            owned: &shown,
+            ..a_gate(&ask)
+        };
+        let read = |_persona: &str, tool: &Tool| {
+            Ok(vec![(
+                tool.values[0].key.clone(),
+                Zeroizing::new("v-kubeconfig".to_owned()),
+            )])
+        };
+        let gone = AtomicBool::new(false);
+        let checked = checked(&gate).expect("passes the gate");
+        let came = answered(
+            &gate,
+            checked,
+            &Waiting {
+                allows: &allows,
+                ..waiting(&tools, &gone, &read, Duration::from_secs(60))
+            },
+            &mut Vec::new(),
+        );
+        let _ = done.send(came);
+    });
+    decided
+}
+
+fn came(decided: &mpsc::Receiver<Result<Approved, String>>) -> Approved {
+    decided
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .expect("sent")
+}
+
+#[test]
+fn after_always_allow_the_next_run_is_sent_with_no_ask() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    assert_eq!(asked.changed, None);
+    assert!(tools.answer_always(6, asked.run).is_some());
+    assert!(!came(&first).standing, "the person answered this one");
+
+    let second = deciding_with(tools.clone(), allows, builds("a"), false);
+
+    let sent = came(&second);
+    assert!(sent.standing);
+    assert_eq!(sent.handed.keys().collect::<Vec<_>>(), ["kubeconfig"]);
+    assert!(tools.waiting().is_empty(), "nobody was asked");
+}
+
+#[test]
+fn a_changed_pool_under_a_standing_allow_asks_naming_what_changed() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    tools.answer_always(6, asked.run);
+    came(&first);
+
+    let second = deciding_with(tools.clone(), allows, builds("b"), false);
+
+    let again = the_run_asked(&tools);
+    let (_, changed) = again.changed.expect("says what changed");
+    assert_eq!(changed, [Thing::Image]);
+    tools.answer(6, again.run, false);
+    assert!(
+        second
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_run_that_waited_for_the_window_is_asked_about_even_under_a_standing_allow() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    tools.answer_always(6, asked.run);
+    came(&first);
+
+    let waited = deciding_with(tools.clone(), allows, builds("a"), true);
+
+    let again = the_run_asked(&tools);
+    tools.answer(6, again.run, true);
+    assert!(!came(&waited).standing);
+}
+
+#[test]
+fn keep_off_keeps_no_standing_allow_and_allow_this_run_keeps_none() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    for allow in [true, false] {
+        let run = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+        let asked = the_run_asked(&tools);
+        tools.answer(6, asked.run, allow);
+        let _ = run.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    assert!(allows.tool_grants(a_project()).is_empty());
+}
+
+#[test]
+fn the_runs_sent_under_a_standing_allow_are_listed_for_their_chat_until_it_closes() {
+    let tools = PoolTools::default();
+    let one = |at| SentUnder {
+        tool: "kubectl".into(),
+        pool: "builds".into(),
+        at,
+    };
+    tools.sent_under(6, one(1));
+    tools.sent_under(6, one(2));
+
+    assert_eq!(tools.sends_of(6), [one(2), one(1)]);
+    assert!(tools.sends_of(7).is_empty());
+
+    tools.forget(6);
+    assert!(tools.sends_of(6).is_empty());
 }
