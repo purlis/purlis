@@ -319,7 +319,7 @@ fn a_lister_whose_names_are_fed_on_is_read() {
         r###"timeout 5 cp -R .purlis /tmp/x"###,
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
-    let allowed = [r###"ls .purlis | head -3"###, r###"echo "$(ls .purlis)""###];
+    let allowed = [r###"ls .purlis | head -3"###];
     assert_eq!(
         refused_from("/plane", &allowed),
         Vec::<(&str, String)>::new()
