@@ -11,6 +11,7 @@ import {
   type UnreadFor,
   type VaultContents,
   type VaultIdentity,
+  type VaultLeftItem,
   type VaultLink,
   type VaultSecret,
 } from "./bindings";
@@ -19,6 +20,8 @@ import { SecretNeedLine } from "./SecretNeedLine";
 import { Field, SettingRow } from "./settings/components";
 import { counted } from "./Vaults";
 import { saidOfTheOldExport, saidOfTheOthers, VaultSignIn } from "./VaultSignIn";
+import { boxReached, useAskedBox } from "./vaultBoxAsk";
+import { VaultLeftBehind, VaultVariables } from "./VaultVariables";
 import { providerName } from "./vaultProviders";
 import { Button, ButtonRow, ToggleButton } from "./ui/button/Button";
 import { AlertDialog, Dialog } from "./ui/dialog/Dialog";
@@ -134,6 +137,10 @@ export function VaultTab({
   /** The line being read and edited, from a row's *Offer as a Secret need*. */
   const [remembering, setRemembering] = useState<{ persona: NeedPersona; key: string }>();
   const [moving, setMoving] = useState(false);
+  /** The variable whose token the last press stored, for its row to say what came of it. */
+  const [storedFor, setStoredFor] = useState<string>();
+  /** Whether the Doctor asked for this vault's empty box. */
+  const boxAsked = useAskedBox(plane, vault);
   /** Whether *Change how this vault signs in* is open, and whether the core is at work for it. */
   const [changing, setChanging] = useState(false);
   const [changingBusy, setChangingBusy] = useState(false);
@@ -213,12 +220,13 @@ export function VaultTab({
    *  answer's `identity_in_app_env` decides the note: a paste keeps the token out of the app's
    *  environment, so no chat can read it; a move leaves the export in the app's process, so the
    *  note says to relaunch (#271 review, U3). */
-  const store = async (how: "put" | "move", token?: string) => {
+  const store = async (how: "put" | "move", token?: string, variable?: string) => {
     setMoving(true);
     setNote(undefined);
+    setStoredFor(undefined);
     const answer = await settled(
       how === "put"
-        ? commands.vaultIdentityPut(plane, vault, token ?? "")
+        ? commands.vaultIdentityPut(plane, vault, variable ?? null, token ?? "")
         : commands.vaultIdentityMove(plane, vault),
     );
     setMoving(false);
@@ -230,7 +238,8 @@ export function VaultTab({
     onChanged();
     // The other open vault tabs of this project read again: what they point at has changed.
     window.dispatchEvent(new CustomEvent<Stored>(STORED, { detail: { plane, vault } }));
-    const names = named(answer.data.identity);
+    setStoredFor(variable);
+    const names = variable === undefined ? named(answer.data.identity) : `$${variable}`;
     const stillExported = answer.data.identity_in_app_env;
     const relaunch =
       stillExported.length > 0
@@ -239,21 +248,38 @@ export function VaultTab({
     // Never "stored" alone beside a refusal: the token is in your system keychain and the read that
     // followed still failed, and the reason for that is the sentence above the box.
     const unread = answer.data.refused !== null;
-    // Old tokens the store replaced and could not remove (#1528): nothing reads them, but they
-    // are still in the keychain, so the tab says so rather than leaving it to the log.
-    const left = answer.data.left ?? 0;
-    const leftBehind =
-      left > 0
-        ? ` purlis could not remove the ${left === 1 ? "token" : `${left} tokens`} it replaced from your system keychain. Nothing reads ${left === 1 ? "it" : "them"} any more: you can delete ${left === 1 ? "it" : "them"} there.`
-        : "";
     const moved = answer.data.note == null ? "" : ` ${answer.data.note}`;
     setNote({
       said: unread
-        ? `${sentence(names)} is stored in your system keychain, and the vault still could not be read: the reason is above.${relaunch}${leftBehind}${moved}`
-        : `Stored ${names} in your system keychain. purlis reads it from there, and no chat is given the token.${relaunch}${leftBehind}${moved}`,
-      trouble: unread || relaunch !== "" || leftBehind !== "",
+        ? `${sentence(names)} is stored in your system keychain, and the vault still could not be read: the reason is above.${relaunch}${moved}`
+        : `Stored ${names} in your system keychain. purlis reads it from there, and no chat is given the token.${relaunch}${moved}`,
+      trouble: unread || relaunch !== "",
     });
     return true;
+  };
+
+  /** Remove again an item a store left behind; the answer is the vault as it now is. */
+  const removeLeft = async (item: VaultLeftItem) => {
+    setNote(undefined);
+    const answer = await settled(
+      commands.vaultIdentityRemoveLeft(plane, vault, item.service, item.account),
+    );
+    if (answer.status === "error") {
+      setNote({ said: answer.error, trouble: true });
+      return;
+    }
+    setSaid({ contents: answer.data });
+    setNote({ said: "Removed the old token from your system keychain." });
+    onChanged();
+  };
+
+  const copyLeft = async (item: VaultLeftItem) => {
+    try {
+      await navigator.clipboard.writeText(`service ${item.service}\naccount ${item.account}`);
+      setNote({ said: "Copied the service and account." });
+    } catch (err) {
+      setNote({ said: `Could not copy: ${String(err)}`, trouble: true });
+    }
   };
 
   useEffect(() => {
@@ -388,6 +414,15 @@ export function VaultTab({
     </>
   );
 
+  const leftBehind = contents && (
+    <VaultLeftBehind
+      vault={vault}
+      items={contents.left_behind}
+      onRemove={(item) => void removeLeft(item)}
+      onCopy={(item) => void copyLeft(item)}
+    />
+  );
+
   /** The way to the set-up, under what the tab says of the token: a 1Password vault's alone. */
   const changeSignIn = contents?.provider === "1password" && (
     <p className="vault-identity-change">
@@ -460,6 +495,7 @@ export function VaultTab({
                 a vault to act on. */}
             {contents && (
               <>
+                {leftBehind}
                 <IdentityPanel
                   identity={contents.identity}
                   inAppEnv={contents.identity_in_app_env}
@@ -467,6 +503,9 @@ export function VaultTab({
                   elsewhere={[]}
                   busy={moving}
                   onPut={(token) => void store("put", token)}
+                  onPutFor={(variable, token) => store("put", token, variable)}
+                  stored={storedFor}
+                  focusBox={boxAsked}
                   onMove={() => void store("move")}
                   onAgain={() => setAgain((was) => was + 1)}
                 />
@@ -485,6 +524,7 @@ export function VaultTab({
                 {readAgain}
               </>
             )}
+            {leftBehind}
             <IdentityPanel
               identity={contents.identity}
               inAppEnv={contents.identity_in_app_env}
@@ -492,6 +532,9 @@ export function VaultTab({
               onOpenVault={onOpenVault}
               busy={moving}
               onPut={(token) => void store("put", token)}
+              onPutFor={(variable, token) => store("put", token, variable)}
+              stored={storedFor}
+              focusBox={boxAsked}
               onMove={() => void store("move")}
             />
             {changeSignIn}
@@ -723,9 +766,8 @@ function sentence(text: string): string {
  * ({@link KEPT_AND_UNREAD}): the refusal above is the provider's own reason, and most reasons are
  * not the token's, so only a refused sign-in says to replace it.
  *
- * **A vault read through several variables has no box**: the box stores one token, and a press
- * the core must refuse is not an offer. It says so, and offers the move where the app's
- * environment has them.
+ * **A vault read through several variables has a row for each** ({@link VaultVariables},
+ * #1528), each with its own box, so a token is stored one variable at a time.
  *
  * **Other vaults that still have no token are named, never written** (`elsewhere`): each is a
  * link to its own tab. A vault read through no identity variable shows nothing here.
@@ -737,6 +779,9 @@ function IdentityPanel({
   elsewhere,
   busy,
   onPut,
+  onPutFor,
+  stored,
+  focusBox,
   onMove,
   onAgain,
   onOpenVault,
@@ -750,13 +795,36 @@ function IdentityPanel({
   elsewhere: string[];
   busy: boolean;
   onPut: (token: string) => void;
+  /** Stores the token of one variable of several; whether it was kept. */
+  onPutFor: (variable: string, token: string) => Promise<boolean>;
+  /** The variable whose token the last press stored. */
+  stored?: string;
+  /** The Doctor's Open: put the keyboard on the empty box. */
+  focusBox: boolean;
   onMove: () => void;
   /** Read the vault again, for a failure that may pass. */
   onAgain?: () => void;
   onOpenVault?: (vault: string) => void;
 }) {
   const box = useRef<HTMLInputElement>(null);
+  const oneEmptyBox =
+    focusBox &&
+    byVariable(identity).length === 1 &&
+    (unread !== undefined || identity.some((one) => one.held !== "keyring"));
+  useEffect(() => {
+    if (!oneEmptyBox) return;
+    // After whatever closed to get here (the Doctor's dialog) has given the focus back.
+    const frame = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        box.current?.focus();
+        boxReached();
+      }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [oneEmptyBox]);
   if (identity.length === 0) return null;
+  const variables = byVariable(identity);
+  const several = variables.length > 1;
 
   const stillExported =
     inAppEnv.length > 0 ? (
@@ -766,14 +834,7 @@ function IdentityPanel({
     ) : null;
 
   const inKeychain = identity.every((one) => one.held === "keyring");
-  if (inKeychain && unread === undefined) {
-    return (
-      <div className="vault-identity">
-        <p>
-          {`purlis reads ${named(identity)} from your system keychain.`}
-          {stillExported}
-        </p>
-        {elsewhere.map((other) => (
+  const others = elsewhere.map((other) => (
           <p key={other}>
             {onOpenVault ? (
               <Button size="sm" onPress={() => onOpenVault(other)} className="panel-view">
@@ -784,7 +845,46 @@ function IdentityPanel({
             )}
             {` also reads through ${named(identity)} and has no token yet. A token is stored per vault: put it in from that vault's tab.`}
           </p>
-        ))}
+        ));
+  const readAgain = unread !== undefined && onAgain && (
+    <Button isDisabled={busy} onPress={onAgain} className="panel-view">
+      Read again
+    </Button>
+  );
+
+  if (several) {
+    return (
+      <div className="vault-identity">
+        {stillExported && <p>{stillExported}</p>}
+        <VaultVariables
+          identity={variables}
+          unread={unread}
+          stored={stored}
+          busy={busy}
+          focusFirst={focusBox}
+          onStore={onPutFor}
+        />
+        <ButtonRow className="vault-identity-put">
+          {identity.some((one) => one.held === "environment") && (
+            <Button isDisabled={busy} onPress={onMove} className="panel-view">
+              Move the tokens from purlis's environment
+            </Button>
+          )}
+          {readAgain}
+        </ButtonRow>
+        {others}
+      </div>
+    );
+  }
+
+  if (inKeychain && unread === undefined) {
+    return (
+      <div className="vault-identity">
+        <p>
+          {`purlis reads ${named(identity)} from your system keychain.`}
+          {stillExported}
+        </p>
+        {others}
       </div>
     );
   }
@@ -796,11 +896,7 @@ function IdentityPanel({
   };
 
   const inEnv = identity.some((one) => one.held === "environment");
-  const variables = byVariable(identity).length;
-  const several = variables > 1;
-  const say = several
-    ? `Read through ${named(identity)}. A box stores one token and this vault needs ${variables}, so there is none here: start purlis from a shell that exports them, then move them from this tab.`
-    : inKeychain
+  const say = inKeychain
       ? KEPT_AND_UNREAD[unread ?? "other"](named(identity))
       : identity.every((one) => one.held === "unset")
         ? `Paste the service-account token for ${tokenFor(identity)} here. It goes straight into your system keychain; purlis reads it from there, and no chat is given it.`
@@ -813,35 +909,27 @@ function IdentityPanel({
       </p>
       {/* One size for the row, the field's (#2897): the token box and its ways out line up. */}
       <ButtonRow className="vault-identity-put">
-        {!several && (
-          <>
-            {/* Holds its own words: a token is never held in React state. */}
-            <TextField
-              inputRef={box}
-              className="vault-token"
-              type="password"
-              aria-label={`Token for ${tokenFor(identity)}`}
-              placeholder="Paste the token"
-              isDisabled={busy}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") put();
-              }}
-            />
-            <Button isDisabled={busy} onPress={put}>
-              Put this vault's token in your system keychain
-            </Button>
-          </>
-        )}
+        {/* Holds its own words: a token is never held in React state. */}
+        <TextField
+          inputRef={box}
+          className="vault-token"
+          type="password"
+          aria-label={`Token for ${tokenFor(identity)}`}
+          placeholder="Paste the token"
+          isDisabled={busy}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") put();
+          }}
+        />
+        <Button isDisabled={busy} onPress={put}>
+          Put this vault's token in your system keychain
+        </Button>
         {inEnv && (
           <Button isDisabled={busy} onPress={onMove} className="panel-view">
             Move the token from purlis's environment
           </Button>
         )}
-        {unread !== undefined && onAgain && (
-          <Button isDisabled={busy} onPress={onAgain} className="panel-view">
-            Read again
-          </Button>
-        )}
+        {readAgain}
       </ButtonRow>
     </div>
   );

@@ -459,6 +459,7 @@ const VAULT: VaultContents = {
   identity_unset_elsewhere: [],
   identity: [{ variable: "service-account-token", held: "keyring", kept: true }],
   identity_in_app_env: [],
+  left_behind: [],
 };
 
 const LAND: LandQuestion = {

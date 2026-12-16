@@ -10461,6 +10461,11 @@ export type DoctorRow = {
 	 *  calls [`plane_doctor_fix`]. `None` for a row charter cannot fix, and for the app's own.
 	 */
 	fix: DoctorFix | null,
+	/**
+	 *  The vaults whose tab has something to do about a token, on the `vault tokens` row
+	 *  alone (#1528): the dialog draws an **Open** button for each.
+	 */
+	vaults?: string[] | null,
 };
 
 /**  A row's verdict, as the window draws it. */

@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { useAskedVault } from "./vaultBoxAsk";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -5300,6 +5301,14 @@ export const PlaneView = memo(function PlaneView({
     },
     [plane, present],
   );
+  /** The Doctor's **Open <vault>** (#1528): the vault's tab comes to the front, and takes the
+   *  keyboard to the box of the token it lacks (`vaultBoxAsk.ts`). */
+  const askedVault = useAskedVault(plane);
+  useEffect(() => {
+    if (askedVault === undefined) return;
+    showView({ from: null, view: "vault", key: askedVault }, askedVault);
+  }, [askedVault, showView]);
+
   /** A write on the person's own workspace files (#5376), while it asks; a new file opens in
    *  its file tab once made. */
   const workspaceWrites = useWorkspaceWrites(plane, (does, path) => {
