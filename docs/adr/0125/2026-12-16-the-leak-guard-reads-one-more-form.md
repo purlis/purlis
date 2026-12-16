@@ -8,7 +8,8 @@ The person's ruling of 2026-12-16 on #8627: *close it, although it refuses some 
 
 Behind the readers, forge CLIs and links it already reads, the leak arm reads the words of
 **every other program** as paths it may open, on a line that spells the state folder's name (or
-a dot segment the shell may complete into it), or from a call that stands inside it. A secret
+a dot segment the shell may complete into it), or from a call that stands inside it. From inside it, a word the shell completes counts where
+the line can spell it. A secret
 path, or the state folder itself, among them is refused. The refusal says to use `secret exec`,
 or to leave the state folder out.
 
@@ -35,7 +36,8 @@ out.
 - A relative read refused because the guard no longer knows where the shell stands says that,
   and no longer says that the line reads a vault file.
 - `eval` of what `ssh-agent`, `fnm env` or `brew shellenv` prints leaves the place known. Only
-  those, named bare or from `/`, with flags alone, on a line that redefines none of them.
+  those, named bare or from the folder it is installed in, with flags alone, as the first
+  commands of the line.
 
 ## What stays the sandbox's
 

@@ -33,7 +33,8 @@
 //!
 //! Text a program runs itself (a shell, `eval`, an interpreter's `-c`, a git alias, `awk`'s
 //! `getline`) is the ceiling: the grammar refuses the shells and `eval`, a path such text spells
-//! is read by the arms like any word, and the sandbox denies what neither sees.
+//! is read by the arms like any word, except a reader's own script, and the sandbox denies what
+//! neither sees.
 
 use std::sync::OnceLock;
 
