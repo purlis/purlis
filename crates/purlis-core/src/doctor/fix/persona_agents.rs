@@ -27,7 +27,9 @@
 //!   ([`crate::personaprofile`]), so the rewrite changes no chat. A profile that is this
 //!   machine's alone is not written into a committed file.
 //! - **A `model:` that names no profile is removed** (#1460): no profile this machine offers
-//!   and none that travels with the project is called that. One is kept, and said, where the
+//!   and none that travels with the project is called that. One the project carries and this
+//!   machine does not offer is kept and said. A profile only a teammate's machine has cannot
+//!   be seen from here, so its line is removed. One is also kept, and said, where the
 //!   persona has no `profile:` line in its chain and an ancestor's `model:` names a profile:
 //!   without the child's line its chats would start on that one. Any other `model:` is left
 //!   where it is and reported.
@@ -319,18 +321,27 @@ fn definition(root: &Path, name: &str, facts: &Facts<'_>, work: &mut Work) {
                     removed.push(crate::personaprofile::MODEL_KEY);
                     changed.push(if chain {
                         format!(
-                            "removed `model: {said}`. It named no profile, and this persona's \
-                             profile is named with `profile:`"
+                            "removed `model: {said}`. It named no profile this machine offers \
+                             or the project carries, and this persona's profile is named with \
+                             `profile:`"
                         )
                     } else {
                         format!(
-                            "removed `model: {said}`. It named no profile: a chat as this \
-                             persona runs on the asking chat's profile, with that profile's \
-                             model and its cost. Name one with `profile:` to choose"
+                            "removed `model: {said}`. It named no profile this machine offers \
+                             or the project carries: a chat as this persona runs on the asking \
+                             chat's profile, with that profile's model and its cost. Name one \
+                             with `profile:` to choose"
                         )
                     });
                 }
             }
+        } else if !chain && !facts.offered.iter().any(|profile| profile == model) {
+            // The project carries it, so a teammate's machine may offer it: theirs to read.
+            notes.push(format!(
+                "`model: {said}` names a profile the project carries and this machine does not \
+                 offer, so the line is left as it is. On this machine its chats start on the \
+                 asking chat's profile."
+            ));
         } else if let Some(notice) = retired::model_notice(model, chain, facts.offered) {
             notes.push(format!("{notice}."));
         } else if !facts.travels.iter().any(|profile| profile == model) {
