@@ -384,7 +384,13 @@ fn where_purlis_cannot_look_a_quiet_task_is_noted_at_twenty_minutes_saying_so_96
         told.contains("purlis cannot tell here whether the command still runs"),
         "{told}"
     );
-    assert!(!told.contains("still running"), "{told}");
+    // The note's own words never say the command runs. The sentence after them is purlis's
+    // standard one about the TASK ("It is still running, and purlis ends nothing for it."),
+    // which is true here too, so only the words before it are read.
+    let (note, _) = told
+        .split_once(" It is still running, and purlis ends nothing for it.")
+        .expect("the note, then purlis's sentence about the task");
+    assert!(!note.contains("still running"), "{told}");
     assert!(told.contains("dispatch_tell wakes it"), "{told}");
     let shown = held
         .tasks()

@@ -823,8 +823,8 @@ mod tests {
     }
 
     /// **A look that could not tell is no evidence a command ended** (#9648): a command noted
-    /// still running stays so while `lsof` is missing, fails or is too slow, whether or not the
-    /// task gave a time, and is noted as possibly stuck at the time one found running would be.
+    /// still running stays so while `lsof` fails or is too slow, whether or not the task gave a
+    /// time, and is noted as possibly stuck at the time one found running would be.
     /// Only a look that finds nothing holding its file says it may have ended.
     #[test]
     fn a_look_that_could_not_tell_keeps_a_command_running_with_or_without_a_declared_time_9648() {
@@ -877,8 +877,9 @@ mod tests {
     }
 
     /// **A first look that could not tell says nothing has ended** (#9690): at twenty minutes,
-    /// with `lsof` missing, failing or too slow, the task is still waiting, not "may have ended",
-    /// whether or not it gave a time. Each look asks again: one that finds the command says it
+    /// with `lsof` failing or too slow, the task is still waiting, not "may have ended", whether
+    /// or not it gave a time. (Where purlis cannot look at all, `lsof` missing or no process id,
+    /// it is [`Running::CannotLook`], noted at once in words of its own.) Each look asks again: one that finds the command says it
     /// runs, one that finds nothing says it may have ended, and one that never can tell notes it
     /// as possibly stuck at [`STILL_RUNNING_AT_MOST`], as a command noted running would be.
     #[test]
