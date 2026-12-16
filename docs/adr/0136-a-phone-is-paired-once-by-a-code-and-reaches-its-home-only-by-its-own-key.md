@@ -1,6 +1,6 @@
 # A phone is paired once by a code, and reaches its home only by its own key
 
-Status: **proposed** (2026-12-17). #9758, #9759 and #9760, milestone M82 (Phone inbox). It
+Status: **accepted** (2026-12-17) by the operator. #9758, #9759 and #9760, milestone M82 (Phone inbox). It
 builds on [ADR 0134](0134-a-project-has-one-home-and-every-client-attaches-to-it.md) (a home, and
 a phone's scope), [ADR 0135](0135-a-client-reads-a-snapshot-follows-changes-and-acts-once.md)
 (the client protocol), [ADR 0068](0068-a-chat-lives-in-charterd-and-the-app-is-its-client.md) §5
