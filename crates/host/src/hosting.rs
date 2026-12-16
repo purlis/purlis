@@ -750,9 +750,10 @@ struct State {
     /// named it ([`Command::TakeBack`], #2511). A link's name ends with it.
     relayed_for: HashMap<u64, String>,
     /// What opens streams on each of those links, while it lasts: what a runner chat's forge
-    /// stream goes back to its window on, whichever link the window has by then (#9702).
+    /// stream goes back to its window on, whichever link the window has by then (#9702). Held
+    /// weakly: an opener keeps its link's transport open, which is for what serves the link.
     #[cfg(unix)]
-    openers: HashMap<u64, purlis_session_protocol::link::Opener>,
+    openers: HashMap<u64, purlis_session_protocol::link::WeakOpener>,
     /// Each question to the window waiting for its answer, by its number.
     questions: HashMap<u64, std::sync::mpsc::Sender<Option<Vec<String>>>>,
     /// The grades terminals asked of a window that it has not answered yet, and the grades it
@@ -3473,7 +3474,7 @@ impl Hosting {
     /// both (#9702). Only a link that named the same window (`take_back`) is ever among them.
     #[cfg(unix)]
     fn links_to_the_window_of(&self, peer: &Peer) -> LinksToTheWindow {
-        let started_on = peer.opener().clone();
+        let started_on = peer.opener().downgrade();
         let window = relayed_for(&self.state(), peer);
         // Weak: the chat's doors, which the host holds, keep this.
         let inner = Arc::downgrade(&self.inner);
@@ -3487,10 +3488,10 @@ impl Hosting {
                 openers.extend(
                     links
                         .iter()
-                        .filter_map(|link| state.openers.get(link).cloned()),
+                        .filter_map(|link| state.openers.get(link)?.upgrade()),
                 );
             }
-            openers.push(started_on.clone());
+            openers.extend(started_on.upgrade());
             openers
         })
     }
@@ -3518,7 +3519,7 @@ impl Hosting {
             }
         }
         #[cfg(unix)]
-        state.openers.insert(link, peer.opener().clone());
+        state.openers.insert(link, peer.opener().downgrade());
         let mut taken: Vec<String> = Vec::new();
         let relayed_for = state.relayed_for.clone();
         for (id, held) in &mut state.confinements {
