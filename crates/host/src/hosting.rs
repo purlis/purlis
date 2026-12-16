@@ -749,6 +749,10 @@ struct State {
     /// The window each link between hosts is for, by the link's number, as the relaying host
     /// named it ([`Command::TakeBack`], #2511). A link's name ends with it.
     relayed_for: HashMap<u64, String>,
+    /// What opens streams on each of those links, while it lasts: what a runner chat's forge
+    /// stream goes back to its window on, whichever link the window has by then (#9702).
+    #[cfg(unix)]
+    openers: HashMap<u64, purlis_session_protocol::link::Opener>,
     /// Each question to the window waiting for its answer, by its number.
     questions: HashMap<u64, std::sync::mpsc::Sender<Option<Vec<String>>>>,
     /// The grades terminals asked of a window that it has not answered yet, and the grades it
@@ -2626,11 +2630,11 @@ impl Hosting {
             let program = program.clone();
             let prompt_key = prompt_key.clone();
             // A start that carried a forge route, from a link that may compose one: its streams
-            // go back on that link, under its run (#8734).
+            // go back to that link's window, under its run (#8734, #9702).
             #[cfg(unix)]
             let forge = match (&start.forge, &start.run) {
                 (Some(_), Some(run)) if answers_a_launch => Some(forge_opens(
-                    peer.opener().clone(),
+                    self.links_to_the_window_of(peer),
                     run.clone(),
                     tokio::runtime::Handle::current(),
                 )),
@@ -3463,6 +3467,34 @@ impl Hosting {
         Ok(Answer::Programs(programs))
     }
 
+    /// **What opens streams toward the window `peer`'s start is for**, asked at each stream:
+    /// the links that window has now, newest first, then the start's own. A link between hosts
+    /// is renewed ahead of its limit and made again when it drops, and a runner's chat outlives
+    /// both (#9702). Only a link that named the same window (`take_back`) is ever among them.
+    #[cfg(unix)]
+    fn links_to_the_window_of(&self, peer: &Peer) -> LinksToTheWindow {
+        let started_on = peer.opener().clone();
+        let window = relayed_for(&self.state(), peer);
+        // Weak: the chat's doors, which the host holds, keep this.
+        let inner = Arc::downgrade(&self.inner);
+        Arc::new(move || {
+            let mut openers = Vec::new();
+            if let Some(inner) = inner.upgrade() {
+                let hosting = Hosting { inner };
+                let state = hosting.state();
+                let mut links = links_of_window(&state, window.as_deref());
+                links.sort_unstable_by(|one, other| other.cmp(one));
+                openers.extend(
+                    links
+                        .iter()
+                        .filter_map(|link| state.openers.get(link).cloned()),
+                );
+            }
+            openers.push(started_on.clone());
+            openers
+        })
+    }
+
     /// **`peer`'s link is `window`'s** (#2511, ruled 2026-10-17): the relaying host names the
     /// window on each link it makes for it, and the host names this link each confinement of a
     /// chat that window started here over the links before, made or composed for them, and
@@ -3485,6 +3517,8 @@ impl Hosting {
                 state.relayed_for.insert(link, window.clone());
             }
         }
+        #[cfg(unix)]
+        state.openers.insert(link, peer.opener().clone());
         let mut taken: Vec<String> = Vec::new();
         let relayed_for = state.relayed_for.clone();
         for (id, held) in &mut state.confinements {
@@ -4090,11 +4124,17 @@ impl Confining for HoldingToo {
     }
 }
 
-/// What a forge stream of `run` is opened with on the link `opener` is of, as a local stream the
-/// host joins to it on `runtime` (#8734): the stream's header first, then its bytes both ways.
+/// What opens streams toward one window, asked at each stream: its links, the one to try first
+/// first.
+#[cfg(unix)]
+type LinksToTheWindow = Arc<dyn Fn() -> Vec<purlis_session_protocol::link::Opener> + Send + Sync>;
+
+/// What a forge stream of `run` is opened with on the first of `links` that takes one, as a
+/// local stream the host joins to it on `runtime` (#8734): the stream's header first, then its
+/// bytes both ways.
 #[cfg(unix)]
 fn forge_opens(
-    opener: purlis_session_protocol::link::Opener,
+    links: LinksToTheWindow,
     run: String,
     runtime: tokio::runtime::Handle,
 ) -> purlis_session_protocol::forge::Opens {
@@ -4108,15 +4148,30 @@ fn forge_opens(
         })?;
         let (near, far) = std::os::unix::net::UnixStream::pair()?;
         far.set_nonblocking(true)?;
-        let opener = opener.clone();
+        let openers = links();
         runtime.spawn(async move {
             let Ok(far) = tokio::net::UnixStream::from_std(far) else {
                 return;
             };
-            carry_forge_stream(far, async move { opener.open().await }, header).await;
+            carry_forge_stream(far, open_on_one_of(openers), header).await;
         });
         Ok(near)
     })
+}
+
+/// A stream on the first of `openers` whose link has not ended, or why the last did not open.
+#[cfg(unix)]
+async fn open_on_one_of(
+    openers: Vec<purlis_session_protocol::link::Opener>,
+) -> Result<purlis_session_protocol::link::Stream, String> {
+    let mut why = "no link to the window".to_owned();
+    for opener in openers {
+        match opener.open().await {
+            Ok(stream) => return Ok(stream),
+            Err(ended) => why = ended.to_string(),
+        }
+    }
+    Err(why)
 }
 
 /// How long a runner's host waits for a chat's forge stream to open on its link, and take its
@@ -4134,12 +4189,13 @@ async fn carry_forge_stream<F, L, E>(
 ) where
     F: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     L: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    E: std::fmt::Display,
 {
     use tokio::io::AsyncWriteExt;
     let opening = async {
         match opened.await {
             Ok(mut link) => link.write_all(&header.to_bytes()).await.map(|()| link),
-            Err(_) => Err(std::io::Error::other("no stream")),
+            Err(why) => Err(std::io::Error::other(why.to_string())),
         }
     };
     // A link that never answers holds no door's place for ever.
@@ -4150,7 +4206,11 @@ async fn carry_forge_stream<F, L, E>(
         Ok(mut link) => {
             let _ = tokio::io::copy_bidirectional(&mut far, &mut link).await;
         }
-        Err(_) => {
+        Err(why) => {
+            tracing::warn!(
+                run = header.run(),
+                "purlis: a chat's forge connection was not carried to its desktop: {why}"
+            );
             let _ = far
                 .write_all(purlis_session_protocol::forge::not_carried_answer().as_bytes())
                 .await;
@@ -5052,6 +5112,8 @@ impl session::Host for Hosting {
             hand_on(&mut state, link);
             let ending = take_confinements(&mut state, |owner| *owner == Owner::Link(link));
             state.relayed_for.remove(&link);
+            #[cfg(unix)]
+            state.openers.remove(&link);
             (ending, unheld)
         };
         // Its chats' ports are withdrawn before what it confined ends, on one blocking thread.
