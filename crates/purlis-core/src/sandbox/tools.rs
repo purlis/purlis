@@ -1899,6 +1899,9 @@ pub fn declared<'a>(
         && among_hand_overs(asked.file, &ready.tool.specs(Handed::File))
         && among_hand_overs(asked.env, &ready.tool.specs(Handed::Env))
         && !(asked.file.is_empty() && asked.env.is_empty())
+        // A browser login is one pair, asked for whole.
+        && (ready.tool.login.is_none()
+            || asked.file.len() + asked.env.len() == ready.tool.values.len())
         && asked.dotenv.is_empty();
     if !within {
         return Err(format!(

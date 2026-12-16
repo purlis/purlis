@@ -21,7 +21,8 @@ a forge's tool don't take it, since a forge command line is never run bare (#134
 
 T-1 held a brokered run to the declared set exactly. It is now held within it: the tool's vault
 and at least one of its declared values, each with its declared variable, key and hand-over, each
-once, and nothing else. A call that only reads takes the read token alone.
+once, and nothing else. A call that only reads takes the read token alone. A browser login is
+still asked for with its whole set.
 
 - The Allow stays over the whole declaration, which is the most a run is handed.
 - Only what a run asks for is read. For a chat on a runner, only that is shown, read on the
