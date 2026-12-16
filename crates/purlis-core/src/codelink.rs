@@ -38,6 +38,8 @@ use crate::worktree::git;
 pub mod held;
 mod moving;
 #[cfg(unix)]
+pub mod quarantine;
+#[cfg(unix)]
 pub mod seed;
 pub mod store;
 
@@ -1407,6 +1409,94 @@ fn made(repo: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **The host takes a forge fetch's wants into `repo`** (#9362, D6.6 and D6.10 of #9337): the one
+/// entry that writes `refs/purlis/forge/<role>`, which no send over the link may name
+/// ([`carried`]). Each of `refs` is a forge ref at the commit it names, with the quarantine's ref
+/// the bundle at `bundle` carries that commit under; the bundle may carry those refs and no other,
+/// checked and taken as every bundle is ([`FETCHES_WITH`]). A commit the clone holds already is
+/// set with no bundle. Answers every forge ref `repo` holds after.
+#[cfg(unix)]
+pub(crate) fn receive_forge(
+    repo: &Path,
+    bundle: Option<&Path>,
+    refs: &[(Ref, String)],
+) -> Result<Vec<Ref>, Refused> {
+    use purlis_host::protocol::session::ForgeRole;
+    let roles = [
+        ForgeRole::Upstream,
+        ForgeRole::Default,
+        ForgeRole::BaseUpstream,
+        ForgeRole::BaseDefault,
+    ];
+    for (one, from) in refs {
+        let role = one.name.strip_prefix(quarantine::FORGE).unwrap_or_default();
+        if !roles.iter().any(|known| known.word() == role)
+            || !an_oid(&one.oid)
+            || *from != format!("{}{}", quarantine::HELD, one.oid)
+        {
+            return Err(not_allowed(format!(
+                "`{}` is not a forge ref at a commit the quarantine holds, so nothing was taken",
+                one.name
+            )));
+        }
+    }
+    made(repo)?;
+    let mut carried_by_bundle: Vec<&str> = Vec::new();
+    if let Some(path) = bundle {
+        let heads = heads_of(repo, path)?;
+        for head in &heads {
+            if !refs
+                .iter()
+                .any(|(one, from)| *from == head.name && one.oid == head.oid)
+            {
+                return Err(not_allowed(format!(
+                    "the bundle carries `{}`, which was not named, so nothing was taken from it",
+                    head.name
+                )));
+            }
+        }
+        base_held(repo, path)?;
+        let text = path
+            .to_str()
+            .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
+        let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
+        args.extend(
+            [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                text,
+            ]
+            .map(str::to_owned),
+        );
+        for (one, from) in refs {
+            if heads.iter().any(|head| head.name == *from) {
+                args.push(format!("+{from}:{}", one.name));
+                carried_by_bundle.push(one.name.as_str());
+            }
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
+        if !ran.ok() {
+            return Err(git_failed("take what the forge sent", &ran));
+        }
+    }
+    for (one, _) in refs
+        .iter()
+        .filter(|(one, _)| !carried_by_bundle.contains(&one.name.as_str()))
+    {
+        if holds_commit(repo, &one.oid) && whole(repo, std::slice::from_ref(&one.oid))? {
+            let ran = run(repo, &["update-ref", &one.name, &one.oid])?;
+            if !ran.ok() {
+                return Err(git_failed(&format!("move {}", one.name), &ran));
+            }
+        }
+    }
+    refs_under(repo, &[quarantine::FORGE])
+}
+
 /// Every branch and snapshot `repo` holds.
 pub fn held_refs(repo: &Path) -> Result<Vec<Ref>, Refused> {
     refs_under(repo, &["refs/heads/", SNAPSHOTS])
@@ -1915,6 +2005,12 @@ pub struct Moves {
     /// Where outside its home the runner's user may write, found once for each cutoff and kept,
     /// since that can't grow (#5030).
     writable: std::sync::Mutex<Option<held::Writable>>,
+    /// **The host's code store** (#9362, [`store`]): where a forge fetch keeps its quarantine.
+    /// None, and no fetch is made.
+    code_store: Option<std::path::PathBuf>,
+    /// The fixture forge's authority, which a test build alone may give (`FetchAddress::fixture`).
+    #[cfg(feature = "fenced")]
+    fixture_authority: Option<String>,
 }
 
 #[cfg(unix)]
@@ -1923,7 +2019,27 @@ impl Moves {
     /// its file system from `/` too.
     pub fn on_this_runner() -> Moves {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let code_store = store::root(&crate::sandbox::Machine::this());
+        // The quarantine's ends are checked as the host starts (#9362, D6.16).
+        if let Some(store) = &code_store
+            && let Some(data) = store.parent()
+        {
+            let removed = quarantine::sweep(
+                store,
+                &data.join(crate::datahome::PROJECTS),
+                std::time::SystemTime::now(),
+            );
+            if removed > 0 {
+                tracing::info!(
+                    removed,
+                    "purlis: forge repositories no project uses were removed"
+                );
+            }
+        }
         Moves {
+            code_store,
+            #[cfg(feature = "fenced")]
+            fixture_authority: None,
             own: home
                 .as_deref()
                 .map(|home| held::purlis_keeps_for_itself(&crate::envvar::var, home))
@@ -1938,12 +2054,62 @@ impl Moves {
     /// For a host in the home `home`, looking through nothing outside it.
     pub fn in_home(home: std::path::PathBuf) -> Moves {
         Moves {
+            code_store: None,
+            #[cfg(feature = "fenced")]
+            fixture_authority: None,
             home: Some(home),
             beyond: None,
             first: std::sync::OnceLock::new(),
             own: Vec::new(),
             writable: std::sync::Mutex::new(None),
         }
+    }
+
+    /// This, keeping its code store at `store` (#9362): a host's own, made by it.
+    pub fn keeping_its_code_store_in(self, store: std::path::PathBuf) -> Moves {
+        Moves {
+            code_store: Some(store),
+            ..self
+        }
+    }
+
+    /// This, trusting the fixture forge's authority `pem` for every fetch: a test build's only.
+    #[cfg(feature = "fenced")]
+    pub fn trusting_the_fixture_forge(self, pem: &str) -> Moves {
+        Moves {
+            fixture_authority: Some(pem.to_owned()),
+            ..self
+        }
+    }
+
+    /// The address a forge fetch is made from, checked (#9362).
+    fn fetch_address(
+        &self,
+        address: &str,
+    ) -> Result<crate::forge::fetchaddress::FetchAddress, purlis_host::protocol::session::Refusal>
+    {
+        #[cfg(feature = "fenced")]
+        let made = match &self.fixture_authority {
+            Some(pem) => crate::forge::fetchaddress::FetchAddress::fixture(address, pem),
+            None => crate::forge::fetchaddress::FetchAddress::new(address),
+        };
+        #[cfg(not(feature = "fenced"))]
+        let made = crate::forge::fetchaddress::FetchAddress::new(address);
+        made.map_err(|why| {
+            code_refused(Refused::NotAllowed(format!(
+                "the forge's address is not one a runner fetches from ({why}), so nothing was \
+                 fetched"
+            )))
+        })
+    }
+
+    /// The host's code store, or the refusal of a host that keeps none.
+    fn code_store(&self) -> Result<&Path, purlis_host::protocol::session::Refusal> {
+        self.code_store.as_deref().ok_or_else(|| {
+            code_refused(Refused::Git(
+                "this runner keeps no code store, so nothing was fetched from the forge".into(),
+            ))
+        })
     }
 
     /// This, looking through `root` too as the rest of its file system.
@@ -2024,6 +2190,61 @@ impl purlis_host::Code for Moves {
     {
         let at = repo_in(project, repo).map_err(code_refused)?;
         heads_held(&at).map(wire_refs).map_err(code_refused)
+    }
+
+    fn forge_repository(
+        &self,
+        address: &str,
+    ) -> Result<std::path::PathBuf, purlis_host::protocol::session::Refusal> {
+        let address = self.fetch_address(address)?;
+        quarantine::repository_of(self.code_store()?, &address).map_err(code_refused)
+    }
+
+    fn fetch_forge(
+        &self,
+        project: &Path,
+        repo: &str,
+        fetch: &purlis_host::ForgeFetch<'_>,
+    ) -> Result<
+        Vec<purlis_host::protocol::session::ForgeWant>,
+        purlis_host::protocol::session::Refusal,
+    > {
+        use purlis_host::protocol::session;
+        let address = self.fetch_address(fetch.address)?;
+        let store = self.code_store()?;
+        let at = repo_in(project, repo).map_err(code_refused)?;
+        quarantine::fetch(
+            store,
+            &at,
+            &quarantine::Fetch {
+                address: &address,
+                wants: fetch.wants,
+                bases: fetch.bases,
+                most_bytes: fetch.most_bytes,
+                until: fetch.until,
+                dropped: fetch.dropped,
+                told: fetch.told,
+                project: fetch.project,
+            },
+        )
+        .map_err(|ended| match ended {
+            quarantine::Ended::Refused(why) => code_refused(why),
+            ended @ quarantine::Ended::OverSize { .. } => session::Refusal {
+                code: session::OVER_SIZE.into(),
+                why: ended.to_string(),
+                data: None,
+            },
+            ended @ quarantine::Ended::OutOfTime => session::Refusal {
+                code: session::OUT_OF_TIME.into(),
+                why: ended.to_string(),
+                data: None,
+            },
+            ended @ quarantine::Ended::Dropped => session::Refusal {
+                code: session::NOT_STARTED.into(),
+                why: ended.to_string(),
+                data: None,
+            },
+        })
     }
 
     fn give(

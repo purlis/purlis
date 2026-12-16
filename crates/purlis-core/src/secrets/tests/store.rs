@@ -247,7 +247,7 @@ fn a_plain_file_vault_reads_its_object_and_a_missing_file_as_empty() {
     let tmp = tempfile::tempdir().unwrap();
     let ctx = Ctx::new(tmp.path(), Env::of(&[]));
     let v = vault("app", "plain-file", json!({"file": "app.json"}));
-    assert_eq!(plain_file::load(&ctx, &v, "secret").unwrap(), Map::new());
+    assert_eq!(*plain_file::load(&ctx, &v, "secret").unwrap(), Map::new());
     assert!(
         !tmp.path().join("app.json").exists(),
         "reading never writes"
@@ -259,7 +259,7 @@ fn a_plain_file_vault_reads_its_object_and_a_missing_file_as_empty() {
         plain_file::keys(&ctx, &v).unwrap(),
         ["A".to_string(), "B".to_string()]
     );
-    assert_eq!(plain_file::get(&ctx, &v, "A").unwrap(), "1");
+    assert_eq!(plain_file::get(&ctx, &v, "A").unwrap().as_str(), "1");
     std::fs::write(tmp.path().join("app.json"), r#"["A"]"#).unwrap();
     let e = plain_file::load(&ctx, &v, "secret").unwrap_err();
     assert!(
@@ -279,11 +279,11 @@ fn reading_a_value_first_takes_the_file_back_to_0600() {
     let p = tmp.path().join("app.json");
     std::fs::write(&p, r#"{"K": "v"}"#).unwrap();
     chmod(&p, 0o644);
-    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap(), "v");
+    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap().as_str(), "v");
     assert_eq!(mode_of(&p), 0o600);
     // Only a group or other bit is repaired: an owner-only mode is the owner's choice.
     chmod(&p, 0o400);
-    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap(), "v");
+    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap().as_str(), "v");
     assert_eq!(mode_of(&p), 0o400);
 }
 
@@ -315,7 +315,7 @@ fn a_plain_file_vault_remembers_when_each_key_was_set_and_forgets_a_deleted_one(
     // A key written by hand predates tracking.
     let mut data = plain_file::load(&ctx, &v, "secret").unwrap();
     data.insert("C".into(), json!("3"));
-    plain_file::write_private(&tmp.path().join("app.json"), &Value::Object(data)).unwrap();
+    plain_file::write_private(&tmp.path().join("app.json"), &Value::Object(data.clone())).unwrap();
     assert_eq!(
         plain_file::ages(&ctx, &v, day("2026-09-11")).unwrap(),
         vec![
@@ -427,14 +427,13 @@ fn a_reference_vault_stores_uris_sorted_and_private_and_drops_them_by_name() {
     let v = vault("refs", "reference", json!({"file": "refs.json"}));
     reference::set(&ctx, &v, "B", "vault://secret/app#K").unwrap();
     reference::set(&ctx, &v, "A", "  op://Eng/item/field\n").unwrap();
-    // A browser reference is stored; it is refused only when read.
-    reference::set(&ctx, &v, "C", "browser://anything").unwrap();
+    reference::set(&ctx, &v, "C", "op://Eng/item/other").unwrap();
     assert_eq!(reference::keys(&ctx, &v).unwrap(), ["A", "B", "C"]);
     let p = tmp.path().join("refs.json");
     assert_eq!(
         std::fs::read_to_string(&p).unwrap(),
         "{\n  \"A\": \"op://Eng/item/field\",\n  \"B\": \"vault://secret/app#K\",\n  \"C\": \
-         \"browser://anything\"\n}\n"
+         \"op://Eng/item/other\"\n}\n"
     );
     #[cfg(unix)]
     assert_eq!(mode_of(&p), 0o600);
@@ -459,6 +458,37 @@ fn a_malformed_reference_is_refused_when_stored_and_nothing_is_written() {
     );
     assert!(reference::set(&ctx, &v, "A", "plain-value").is_err());
     assert!(!tmp.path().join("refs.json").exists());
+}
+
+#[test]
+fn a_browser_reference_is_refused_when_stored_and_nothing_is_written() {
+    let (tmp, _bin, ctx) = reference_plane(&[]);
+    let v = vault("refs", "reference", json!({"file": "refs.json"}));
+    for uri in ["browser://s/cookie/sid", "  BROWSER://s/cookie/sid\n"] {
+        let e = reference::set(&ctx, &v, "A", uri).unwrap_err();
+        assert!(
+            e.message
+                .contains("never reads one out of a browser session"),
+            "{}",
+            e.message
+        );
+        assert!(!e.message.contains("cookie/sid"), "{}", e.message);
+    }
+    assert!(!tmp.path().join("refs.json").exists());
+}
+
+#[test]
+fn a_browser_reference_already_in_the_file_is_refused_when_read_saying_why() {
+    let (tmp, _bin, ctx) = reference_plane(&[]);
+    let v = vault("refs", "reference", json!({"file": "refs.json"}));
+    std::fs::write(tmp.path().join("refs.json"), r#"{"A": "browser://x"}"#).unwrap();
+    let e = reference::get(&ctx, &v, "A").unwrap_err();
+    assert!(
+        e.message
+            .contains("never reads one out of a browser session"),
+        "{}",
+        e.message
+    );
 }
 
 #[test]
@@ -509,9 +539,7 @@ fn a_reference_vaults_health_names_the_clis_it_needs_and_what_is_wrong() {
         reference::health(&ctx, &v),
         (
             false,
-            "2 references, but 1 not a supported URI (purlis vault verify names them); not \
-             found: npx"
-                .to_string()
+            "2 references, but 2 not a supported URI (purlis vault verify names them)".to_string()
         )
     );
 }
@@ -818,7 +846,10 @@ fn resolving_plane(out: &str, code: i32) -> (tempfile::TempDir, tempfile::TempDi
 fn a_reference_resolves_to_what_its_cli_printed() {
     let (_tmp, _bin, ctx) = resolving_plane("resolved-value", 0);
     let v = vault("refs", "reference", json!({"file": "refs.json"}));
-    assert_eq!(reference::get(&ctx, &v, "A").unwrap(), "resolved-value");
+    assert_eq!(
+        reference::get(&ctx, &v, "A").unwrap().as_str(),
+        "resolved-value"
+    );
 }
 
 /// #1516: the reference provider asks the one lookup the 1Password provider asks.
@@ -840,7 +871,10 @@ fn a_reference_resolves_through_a_cli_installed_only_where_a_login_shell_looks()
     );
     let v = vault("refs", "reference", json!({"file": "refs.json"}));
     reference::set(&ctx, &v, "A", "op://Eng/item/field").unwrap();
-    assert_eq!(reference::get(&ctx, &v, "A").unwrap(), "resolved-value");
+    assert_eq!(
+        reference::get(&ctx, &v, "A").unwrap().as_str(),
+        "resolved-value"
+    );
 
     std::fs::remove_file(local.join("op")).unwrap();
     let e = reference::get(&ctx, &v, "A").unwrap_err();
@@ -1221,7 +1255,7 @@ fn a_vault_in_a_state_folder_that_is_a_link_is_refused() {
             };
             assert!(read.is_err(), "{provider} {file} read through .charter");
             let got = match provider {
-                "plain-file" => plain_file::get(&ctx, &v, "K"),
+                "plain-file" => plain_file::get(&ctx, &v, "K").map(|v| v.to_string()),
                 _ => reference::reference_for(&ctx, &v, "K").map(|v| v.to_string()),
             };
             assert!(
@@ -1297,7 +1331,7 @@ fn a_vault_outside_the_state_folder_may_sit_below_a_link() {
 
     plain_file::set(&ctx, &v, "K", "v", day("2026-10-06")).unwrap();
 
-    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap(), "v");
+    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap().as_str(), "v");
     assert!(elsewhere.path().join("a.json").is_file());
 }
 
@@ -1319,7 +1353,7 @@ fn a_vault_in_a_state_folder_set_elsewhere_may_be_reached_through_that_folders_l
 
     plain_file::set(&ctx, &v, "K", "v", day("2026-10-06")).unwrap();
 
-    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap(), "v");
+    assert_eq!(plain_file::get(&ctx, &v, "K").unwrap().as_str(), "v");
     assert!(elsewhere.path().join("vaults/a.json").is_file());
 }
 

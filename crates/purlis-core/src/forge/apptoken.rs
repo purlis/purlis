@@ -1287,7 +1287,6 @@ pub fn token_from_vault(
             .ok_or_else(|| format!("{} names no key", tool.name))?;
         crate::secrets::cmd::provider(ctx, &tool.vault)
             .and_then(|vault| crate::secrets::cmd::read_to_mint(ctx, &vault, &key.key))
-            .map(Zeroizing::new)
             .map_err(|e| e.message.to_string())
     };
     #[cfg(test)]

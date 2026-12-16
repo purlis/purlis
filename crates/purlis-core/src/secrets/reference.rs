@@ -13,8 +13,9 @@
 //! is validated. What the file stores is not a secret, and it is still written 0600: it names
 //! every item and field this plane reaches.
 //!
-//! `browser://` is recognised as a scheme and refused at read time: the browser lane is not in
-//! this charter. Resolving it, or refusing it when it is written instead, is #996.
+//! `browser://` is refused when it is written (#996): purlis puts a value into a page it drives
+//! and never reads one out of a browser session. One already stored, by an earlier version or by
+//! hand, is still recognised, so that reading it says why.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -24,7 +25,8 @@ use serde_json::{Map, Value};
 use super::plain_file;
 use super::registry::Vault;
 use super::run::{self, RunError};
-use super::{Ctx, VaultError};
+use super::wipe::{Wipe, Wiped};
+use super::{Ctx, VaultError, Zeroizing};
 use crate::counts::counted;
 use crate::tui::Markup;
 
@@ -32,7 +34,15 @@ use crate::tui::Markup;
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The schemes a reference may use, in `_RESOLVERS`' order.
-pub const SCHEMES: [&str; 3] = ["op", "vault", "browser"];
+pub const SCHEMES: [&str; 2] = ["op", "vault"];
+
+/// The scheme that is recognised, and never stored or read ([`BROWSER_REFUSED`]).
+const BROWSER: &str = "browser";
+
+/// Why a `browser://` reference is neither stored nor read (#996).
+const BROWSER_REFUSED: &str = "purlis fills a value into a page and never reads one out of a \
+     browser session, so a browser:// reference cannot be used. Point the entry at an op:// or \
+     vault:// item, or keep the value in a vault of its own (--provider keyring)";
 
 /// `urllib.parse.urlsplit`, the parts a resolver reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -107,6 +117,13 @@ pub fn scheme_of(value: &Value) -> Option<&'static str> {
     SCHEMES.iter().copied().find(|s| *s == scheme)
 }
 
+/// Whether `value` is a `browser://` reference, in any case.
+fn is_browser(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| urlsplit(text).scheme == BROWSER)
+}
+
 /// The last line of a resolver's failure: why nothing it printed is shown.
 const WITHHELD: &str = "  (Resolver output withheld — it can contain the secret.)";
 
@@ -155,37 +172,25 @@ pub fn argv(uri: &str, scheme: &str) -> Result<(Vec<String>, &'static str), Vaul
                 "vault",
             ))
         }
-        // #996.
-        _ => Err(VaultError::unavailable(
-            "a browser:// reference cannot be read: reading a value out of a browser session is \
-             not in this version of purlis.",
-        )),
+        _ => Err(VaultError::unavailable(BROWSER_REFUSED)),
     }
 }
 
 /// The CLI a scheme resolves through, for `health`.
 fn cli_of(scheme: &str) -> &'static str {
     match scheme {
-        "op" => "op",
         "vault" => "vault",
-        _ => "npx",
+        _ => "op",
     }
 }
 
 /// The CLIs `vault`'s references resolve through, sorted and each once: what `purlis doctor`
-/// looks for. Only the schemes this version reads: a `browser://` reference is refused when
-/// read, so no program is asked for on its account. None for a file that cannot be read, which
-/// `health` reports.
+/// looks for. None for a file that cannot be read, which `health` reports.
 pub fn clis(ctx: &Ctx, vault: &Vault) -> Vec<&'static str> {
     let Ok(data) = plain_file::load(ctx, vault, "reference") else {
         return Vec::new();
     };
-    let mut clis: Vec<&'static str> = data
-        .values()
-        .filter_map(scheme_of)
-        .filter(|scheme| matches!(*scheme, "op" | "vault"))
-        .map(cli_of)
-        .collect();
+    let mut clis: Vec<&'static str> = data.values().filter_map(scheme_of).map(cli_of).collect();
     clis.sort();
     clis.dedup();
     clis
@@ -211,20 +216,34 @@ pub fn reference_for(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Value, Vault
 
 /// `get`: resolve the reference through its CLI. **Never** a message holding what the
 /// resolver printed: its stderr can echo what it fetched.
-pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
-    let uri_value = reference_for(ctx, vault, key)?;
+pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
+    // Borrowed from the loaded file, never copied out: an entry may be a value put there by
+    // hand, and the whole file is wiped as this returns (#3770).
+    let data = plain_file::load(ctx, vault, "reference")?;
+    let Some(uri_value) = data.get(key) else {
+        return Err(VaultError::not_found(format!(
+            "no secret '{key}' in vault '{}'",
+            vault.name
+        )));
+    };
     // **The stored entry is never put into a message**, on any path below. It is a URI only
     // when the file is what it claims to be; a raw value hand-put here, or a reference vault
     // pointed at another vault's file, would otherwise be printed by the error meant to
     // report it.
-    let Some(scheme) = scheme_of(&uri_value) else {
+    if is_browser(uri_value) {
+        return Err(VaultError::unavailable(format!(
+            "'{key}' in vault '{}': {BROWSER_REFUSED}.",
+            vault.name
+        )));
+    }
+    let Some(scheme) = scheme_of(uri_value) else {
         return Err(VaultError::new(format!(
             "'{key}' in vault '{}' is not a supported reference (an entry must start with op:// \
              or vault://; the entry itself is withheld, since it may be a value)",
             vault.name
         )));
     };
-    let uri = super::py_str(&uri_value);
+    let uri = super::py_str(uri_value);
     let (mut argv, cli) = argv(&uri, scheme)?;
     // A keyring-held identity runs only the CLI pinned when its token was stored, never one the
     // caller's PATH resolves (#271 review, U1). charter pins `op`; a keyring-held reference vault
@@ -304,8 +323,11 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
             Markup::from(WITHHELD),
         ])));
     }
-    let value = ran.stdout;
-    Ok(value.strip_suffix('\n').map(str::to_owned).unwrap_or(value))
+    let mut value = ran.stdout;
+    if value.ends_with('\n') {
+        value.pop();
+    }
+    Ok(value)
 }
 
 /// `set`: store a URI, refusing a bare value — a reference vault that silently accepted one
@@ -313,6 +335,11 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
 pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), VaultError> {
     let value = crate::memstore::py_strip(value).to_string();
     let as_json = Value::String(value.clone());
+    if is_browser(&as_json) {
+        return Err(VaultError::new(format!(
+            "'{key}': {BROWSER_REFUSED}. Nothing was written."
+        )));
+    }
     let Some(scheme) = scheme_of(&as_json) else {
         let mut schemes: Vec<String> = SCHEMES.iter().map(|s| format!("{s}://")).collect();
         schemes.sort();
@@ -334,12 +361,12 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
             Markup::from("  To register an item you created elsewhere: pass its URI here."),
         ])));
     };
-    if scheme != "browser" {
-        argv(&value, scheme)?;
-    }
+    argv(&value, scheme)?;
     let mut data = plain_file::load(ctx, vault, "reference")?;
-    data.insert(key.to_string(), as_json);
-    save(ctx, vault, data)?;
+    if let Some(mut old) = data.insert(key.to_string(), as_json) {
+        old.wipe();
+    }
+    save(ctx, vault, &data)?;
     // The same rotation record a plain-file vault keeps, so a reference file that goes missing
     // is told from one never written (D-VP-2).
     plain_file::stamp(
@@ -353,18 +380,19 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
 /// `delete`: drop the reference.
 pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
     let mut data = plain_file::load(ctx, vault, "reference")?;
-    if data.shift_remove(key).is_none() {
+    let Some(mut removed) = data.shift_remove(key) else {
         return Err(VaultError::not_found(format!(
             "no secret '{key}' in vault '{}'",
             vault.name
         )));
-    }
-    save(ctx, vault, data)?;
+    };
+    removed.wipe();
+    save(ctx, vault, &data)?;
     plain_file::unstamp(ctx, &plain_file::file_path(ctx, vault)?, key)
 }
 
 /// `_save`: sorted keys, indented, ASCII-escaped, 0600 from the moment the file exists.
-fn save(ctx: &Ctx, vault: &Vault, data: Map<String, Value>) -> Result<(), VaultError> {
+fn save(ctx: &Ctx, vault: &Vault, data: &Map<String, Value>) -> Result<(), VaultError> {
     let p = plain_file::file_path(ctx, vault)?;
     let mut keys: Vec<&String> = data.keys().collect();
     keys.sort();
@@ -374,7 +402,8 @@ fn save(ctx: &Ctx, vault: &Vault, data: Map<String, Value>) -> Result<(), VaultE
         .collect();
     // Through the plain-file provider's writer, so the file is 0600 before a byte of it is
     // written (#356) — a write followed by a chmod left it at the umask in between.
-    let text = crate::pyjson::dumps_indent2(&Value::Object(sorted));
+    let sorted = Wiped(Value::Object(sorted));
+    let text = Zeroizing::new(crate::pyjson::dumps_indent2(&sorted));
     plain_file::write_vault(ctx, &p, &text)
 }
 

@@ -2238,20 +2238,8 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
     Shown {
         session: waits.session,
         ask: merge_key(waits.session, key),
-        says: said_inertly(&match waits.act {
-            LandAs::Merge => format!(
-                "Merge request {} of {} at {}? There is no undo.",
-                key.number,
-                key.repo.as_str(),
-                &key.head.as_str()[..12]
-            ),
-            LandAs::Enqueue => format!(
-                "Enqueue request {} of {} at {} in the merge queue?",
-                key.number,
-                key.repo.as_str(),
-                &key.head.as_str()[..12]
-            ),
-        }),
+        // The chat's 403 names the ask by these same words (#9728).
+        says: said_inertly(&purlis_core::heldact::said::merge_row(waits.act, key)),
         options: vec![
             Offered {
                 id: MERGE.to_owned(),

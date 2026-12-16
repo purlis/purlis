@@ -759,6 +759,20 @@ pub fn handed(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
     asked_within(held, ask, mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN)
 }
 
+/// **What the forge route's 403 says of a merge it handed over** as `answered` (#9728): ADR 0128
+/// D8.1's sentence, then what the app said of the ask it raised, which names it as its row in
+/// Asks draws it; or why nobody was asked, such as a request that conflicts with its base.
+pub(crate) fn route_said(request: &Request, answered: &Answer) -> String {
+    let requested = purlis_core::heldact::Requested::Merge(request.clone());
+    match answered {
+        Answer::MergeHeld { said } => {
+            format!("{} {said}", purlis_core::heldact::said::asked(&requested))
+        }
+        Answer::No { why } => format!("purlis did not hold this {}: {why}", requested.word()),
+        _ => format!("purlis did not hold this {}.", requested.word()),
+    }
+}
+
 /// [`asked`], the forge read within `within`.
 fn asked_within(held: &Weak<Held>, ask: &MergeAsk, within: std::time::Duration) -> Answer {
     let answered = match held.upgrade() {
@@ -1094,6 +1108,14 @@ fn raise(
         let read = project
             .read(&on, request.number, within, TheLock::Read)
             .map_err(|why| format!("purlis could not read it from the forge ({why})."))?;
+        // The forge refuses to land a request that conflicts with its base, so a press could
+        // never perform it: nobody is asked (#9728).
+        if read.at.conflicts {
+            return Err(purlis_core::heldact::said::conflicts(
+                request,
+                &read.at.base,
+            ));
+        }
         let key = MergeKey {
             repo: repo.clone(),
             number: request.number,
@@ -1155,7 +1177,12 @@ fn raise(
     // A try again at a moved head is one path that finds the move (Q277).
     counted(project);
     project.moved();
-    Ok(mergehold::handed_said(&request))
+    // The ask named as its row draws it, so the chat can say which one it waits on (#9728).
+    Ok(format!(
+        "{} {}",
+        mergehold::handed_said(&request),
+        purlis_core::heldact::said::merge_naming(request.act, &key)
+    ))
 }
 
 /// The repo and head a press names, checked as they are made: a refusal is the core's
@@ -1865,3 +1892,7 @@ fn stopped_waiting(project: &dyn Project, host: &str, repo: &str, number: u32) {
 #[cfg(test)]
 #[path = "mergeholds/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mergeholds/journey.rs"]
+mod journey;

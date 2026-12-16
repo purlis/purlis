@@ -18,6 +18,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::Zeroizing;
 use super::persons_own::{self, Verb};
 use super::registry::{self, Vault};
 use super::{Ctx, VaultError, fingerprint, keyring, onepassword, plain_file, reference};
@@ -76,7 +77,7 @@ pub fn provider(ctx: &Ctx, name: &str) -> Result<Vault, VaultError> {
 ///
 /// **A linked entry is held to its target's rule too** (#5069): a link never hands over a key a
 /// read of the entry it reads would refuse.
-pub fn get_value(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError> {
+pub fn get_value(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     // With the one-login train a chat holds no forge token (ADR 0128): an item recorded as one is
     // refused by its name before it is read, and any item whose value is one after, whatever
     // variable, file or form the read is for.
@@ -124,7 +125,7 @@ fn forge_item_refused(ctx: &Ctx, key: &str) -> Option<String> {
     crate::sandbox::tools::replaced::forge_item_name(key).then(|| FORGE_ITEM_REFUSED.to_owned())
 }
 
-fn read_unguarded(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError> {
+fn read_unguarded(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     use crate::sandbox::tools::mint;
     if let Some(to) = super::links::of(ctx, &v.name, key)?
         && let mint::Raw::Refused(_) = mint::raw(&ctx.root, &to.vault, &to.key)
@@ -136,18 +137,22 @@ fn read_unguarded(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError>
         mint::Raw::Refused(why) => Err(VaultError::new(why)),
         // The project file cannot say which keys are marked: no private key leaves.
         mint::Raw::NotIfAKey => {
-            let value = zeroize::Zeroizing::new(provider_read(ctx, v, key)?);
+            let value = provider_read(ctx, v, key)?;
             if mint::a_private_key(&value) {
                 return Err(VaultError::new(mint::unreadable_said()));
             }
-            Ok(value.to_string())
+            Ok(value)
         }
     }
 }
 
 /// **A GitHub App's key, read to mint a token with it and nothing else** (#2053): the one read
 /// [`get_value`] refuses it to. What it reads goes to [`crate::forge::apptoken::jwt`] alone.
-pub(crate) fn read_to_mint(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError> {
+pub(crate) fn read_to_mint(
+    ctx: &Ctx,
+    v: &Vault,
+    key: &str,
+) -> Result<Zeroizing<String>, VaultError> {
     provider_read(ctx, v, key)
 }
 
@@ -159,7 +164,7 @@ pub fn resolves(ctx: &Ctx, v: &Vault, key: &str) -> Result<(), VaultError> {
 
 /// The value of `key`, remembered as read: through the vault's own provider, or, for a linked
 /// entry, through its target's, one hop only ([`super::links`]).
-fn provider_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError> {
+fn provider_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     match super::links::of(ctx, &v.name, key)? {
         None => stored_read(ctx, v, key),
         Some(to) => super::links::read_through(ctx, v, key, &to, |target, key| {
@@ -169,7 +174,7 @@ fn provider_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError> 
 }
 
 /// The value the vault's own provider holds under `key`, remembered as read.
-fn stored_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<String, VaultError> {
+fn stored_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     let value = match v.provider.as_str() {
         "keyring" => keyring::get(ctx, v, key),
         "plain-file" => plain_file::get(ctx, v, key),
@@ -320,7 +325,7 @@ pub fn rename(ctx: &Ctx, v: &Vault, from: &str, to: &str) -> Result<(), VaultErr
         return super::links::renamed(ctx, &v.name, from, to);
     }
     let stored = match v.provider.as_str() {
-        "reference" => super::py_str(&reference::reference_for(ctx, v, from)?),
+        "reference" => Zeroizing::new(super::py_str(&reference::reference_for(ctx, v, from)?)),
         _ => stored_read(ctx, v, from)?,
     };
     set_value(ctx, v, to, &stored)?;
@@ -504,7 +509,12 @@ pub fn held_note(ctx: &Ctx, v: &Vault) -> Option<String> {
 }
 
 /// The value of `key` in `vault`, with the vault's one note said where it is due.
-fn read_saying(ctx: &Ctx, vault: &str, key: &str, io: &mut dyn Io) -> Result<String, VaultError> {
+fn read_saying(
+    ctx: &Ctx,
+    vault: &str,
+    key: &str,
+    io: &mut dyn Io,
+) -> Result<Zeroizing<String>, VaultError> {
     // A sandboxed chat never reads a value itself, whatever it was allowed (qw385).
     if let Some(why) = super::brokered::value_refused_in_this_chat(ctx, vault) {
         return Err(VaultError::new(why));
@@ -556,7 +566,7 @@ pub fn get(ctx: &Ctx, vault: &str, key: &str, reveal: bool, force: bool, io: &mu
     trace_secret_use(
         ctx,
         "secret-reveal",
-        std::slice::from_ref(&value),
+        std::slice::from_ref(&*value),
         &[
             ("vault", Value::String(vault.into())),
             ("key_names", Value::Array(vec![Value::String(key.into())])),
@@ -566,11 +576,13 @@ pub fn get(ctx: &Ctx, vault: &str, key: &str, reveal: bool, force: bool, io: &mu
     io.say(Say::Warn(
         "Revealing secret plaintext to this terminal.".into(),
     ));
-    let mut shown = value;
-    if !shown.ends_with('\n') {
-        shown.push('\n');
+    // One write, so no reader of a pipe sees the value without its line end.
+    let mut shown = Zeroizing::new(Vec::with_capacity(value.len() + 1));
+    shown.extend_from_slice(value.as_bytes());
+    if !value.ends_with('\n') {
+        shown.push(b'\n');
     }
-    io.out(shown.as_bytes());
+    io.out(&shown);
     0
 }
 
@@ -671,11 +683,18 @@ pub fn read_value(
     key: &str,
     from: &SetFrom,
     io: &mut dyn Io,
-) -> Result<String, VaultError> {
+) -> Result<Zeroizing<String>, VaultError> {
     if let Some(file) = &from.from_file {
         let p = super::expanduser(file, &ctx.env);
-        return std::fs::read_to_string(&p)
-            .map_err(|e| VaultError::new(format!("cannot read {}: {e}", p.display())));
+        let cannot = |e: &dyn std::fmt::Display| {
+            VaultError::new(format!("cannot read {}: {e}", p.display()))
+        };
+        let bytes = std::fs::File::open(&p)
+            .and_then(super::wipe::read_whole_wiped)
+            .map_err(|e| cannot(&e))?;
+        return std::str::from_utf8(&bytes)
+            .map(|text| Zeroizing::new(text.to_owned()))
+            .map_err(|_| cannot(&"stream did not contain valid UTF-8"));
     }
     if let Some(v) = &from.value {
         io.say(Say::Warn(
@@ -683,13 +702,18 @@ pub fn read_value(
              or --from-file."
                 .into(),
         ));
-        return Ok(v.clone());
+        return Ok(Zeroizing::new(v.clone()));
     }
     if from.stdin || !io.stdin_is_terminal() {
-        let data = io.read_stdin();
-        return Ok(data.strip_suffix('\n').map(str::to_owned).unwrap_or(data));
+        let mut data = Zeroizing::new(io.read_stdin());
+        if data.ends_with('\n') {
+            data.pop();
+        }
+        return Ok(data);
     }
-    Ok(io.read_hidden(&format!("Value for '{key}' (hidden): ")))
+    Ok(Zeroizing::new(
+        io.read_hidden(&format!("Value for '{key}' (hidden): ")),
+    ))
 }
 
 /// Why a value must not be written to `v`, or nothing.
@@ -717,7 +741,7 @@ pub fn set(ctx: &Ctx, vault: &str, key: &str, from: &SetFrom, io: &mut dyn Io) -
     if persons_own::refused(ctx, Verb::SecretSet { vault, key }, io) {
         return 1;
     }
-    let outcome = (|| -> Result<(String, bool), VaultError> {
+    let outcome = (|| -> Result<(Zeroizing<String>, bool), VaultError> {
         let v = provider(ctx, vault)?;
         plaintext_refusal(ctx, &v)?;
         let value = read_value(ctx, key, from, io)?;
@@ -1141,7 +1165,7 @@ fn cp_unix(ctx: &Ctx, vault: &str, key: &str, dest: &str, force: bool, io: &mut 
     trace_secret_use(
         ctx,
         "secret-cp",
-        std::slice::from_ref(&value),
+        std::slice::from_ref(&*value),
         &[
             ("vault", Value::String(vault.into())),
             ("key_names", Value::Array(vec![Value::String(key.into())])),

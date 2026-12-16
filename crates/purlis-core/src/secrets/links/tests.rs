@@ -108,13 +108,17 @@ fn a_link_reads_its_targets_current_value_also_after_the_target_rotates() {
     let (plane, ops, team) = ops_and_team();
     link(&plane.ctx, &ops, "STRIPE_KEY", "team", "STRIPE").unwrap();
     assert_eq!(
-        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY").unwrap(),
+        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY")
+            .unwrap()
+            .as_str(),
         STRIPE
     );
 
     cmd::set_value(&plane.ctx, &team, "STRIPE", ROTATED).unwrap();
     assert_eq!(
-        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY").unwrap(),
+        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY")
+            .unwrap()
+            .as_str(),
         ROTATED
     );
 }
@@ -182,7 +186,9 @@ fn a_link_over_a_value_the_key_holds_is_refused() {
     let e = link(&plane.ctx, &ops, "STRIPE_KEY", "team", "STRIPE").unwrap_err();
     assert!(e.message.contains("already holds a value"), "{e}");
     assert_eq!(
-        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY").unwrap(),
+        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY")
+            .unwrap()
+            .as_str(),
         "mine"
     );
 }
@@ -192,7 +198,7 @@ fn a_link_is_re_pointed_by_linking_it_again() {
     let (plane, ops, _team) = ops_and_team();
     link(&plane.ctx, &ops, "K", "team", "STRIPE").unwrap();
     link(&plane.ctx, &ops, "K", "team", "OTHER").unwrap();
-    assert_eq!(cmd::get_value(&plane.ctx, &ops, "K").unwrap(), "o");
+    assert_eq!(cmd::get_value(&plane.ctx, &ops, "K").unwrap().as_str(), "o");
 }
 
 #[test]
@@ -253,7 +259,12 @@ fn deleting_a_link_leaves_the_entry_it_reads() {
     link(&plane.ctx, &ops, "STRIPE_KEY", "team", "STRIPE").unwrap();
     cmd::delete(&plane.ctx, &ops, "STRIPE_KEY").unwrap();
     assert!(cmd::keys(&plane.ctx, &ops).unwrap().is_empty());
-    assert_eq!(cmd::get_value(&plane.ctx, &team, "STRIPE").unwrap(), STRIPE);
+    assert_eq!(
+        cmd::get_value(&plane.ctx, &team, "STRIPE")
+            .unwrap()
+            .as_str(),
+        STRIPE
+    );
 }
 
 #[test]
@@ -275,10 +286,17 @@ fn a_value_set_on_a_link_replaces_the_link() {
     cmd::set_value(&plane.ctx, &ops, "STRIPE_KEY", "own").unwrap();
     assert_eq!(of(&plane.ctx, "ops", "STRIPE_KEY").unwrap(), None);
     assert_eq!(
-        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY").unwrap(),
+        cmd::get_value(&plane.ctx, &ops, "STRIPE_KEY")
+            .unwrap()
+            .as_str(),
         "own"
     );
-    assert_eq!(cmd::get_value(&plane.ctx, &team, "STRIPE").unwrap(), STRIPE);
+    assert_eq!(
+        cmd::get_value(&plane.ctx, &team, "STRIPE")
+            .unwrap()
+            .as_str(),
+        STRIPE
+    );
 }
 
 #[test]
@@ -287,10 +305,16 @@ fn renaming_a_link_moves_it_and_renaming_its_target_re_points_it() {
     link(&plane.ctx, &ops, "STRIPE_KEY", "team", "STRIPE").unwrap();
     cmd::rename(&plane.ctx, &ops, "STRIPE_KEY", "PAY").unwrap();
     assert_eq!(cmd::keys(&plane.ctx, &ops).unwrap(), ["PAY"]);
-    assert_eq!(cmd::get_value(&plane.ctx, &ops, "PAY").unwrap(), STRIPE);
+    assert_eq!(
+        cmd::get_value(&plane.ctx, &ops, "PAY").unwrap().as_str(),
+        STRIPE
+    );
 
     cmd::rename(&plane.ctx, &team, "STRIPE", "STRIPE_LIVE").unwrap();
-    assert_eq!(cmd::get_value(&plane.ctx, &ops, "PAY").unwrap(), STRIPE);
+    assert_eq!(
+        cmd::get_value(&plane.ctx, &ops, "PAY").unwrap().as_str(),
+        STRIPE
+    );
     assert_eq!(
         of(&plane.ctx, "ops", "PAY").unwrap().unwrap().key,
         "STRIPE_LIVE"
@@ -468,5 +492,8 @@ fn a_link_over_a_value_whose_delete_fails_takes_the_link_away_again() {
         None,
         "no link over it"
     );
-    assert_eq!(cmd::get_value(&plane.ctx, &ops, "OWN").unwrap(), "v");
+    assert_eq!(
+        cmd::get_value(&plane.ctx, &ops, "OWN").unwrap().as_str(),
+        "v"
+    );
 }

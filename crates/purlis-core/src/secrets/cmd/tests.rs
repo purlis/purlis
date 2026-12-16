@@ -165,7 +165,7 @@ fn a_plain_file_vault_is_read_listed_checked_and_deleted_through_its_own_provide
     let plane = Plane::new(&[]);
     plane.plain("p", json!({"b": "two", "a": "one"}));
     let v = provider(&plane.ctx, "p").unwrap();
-    assert_eq!(get_value(&plane.ctx, &v, "a").unwrap(), "one");
+    assert_eq!(get_value(&plane.ctx, &v, "a").unwrap().as_str(), "one");
     assert_eq!(keys(&plane.ctx, &v).unwrap(), ["a", "b"]);
     let (ok, detail) = health(&plane.ctx, &v);
     assert!(ok && detail.starts_with("2 secrets"), "{detail}");
@@ -215,7 +215,10 @@ fn a_reference_vault_resolves_through_the_cli_its_uri_names() {
         None,
     );
     let v = provider(&plane.ctx, "r").unwrap();
-    assert_eq!(get_value(&plane.ctx, &v, "tok").unwrap(), "resolved-token");
+    assert_eq!(
+        get_value(&plane.ctx, &v, "tok").unwrap().as_str(),
+        "resolved-token"
+    );
     assert_eq!(keys(&plane.ctx, &v).unwrap(), ["tok"]);
     let (ok, detail) = health(&plane.ctx, &v);
     assert!(ok && detail.starts_with("1 reference via op"), "{detail}");
@@ -495,7 +498,10 @@ fn set_and_read(from: &SetFrom, io: &mut Rec) -> (i32, Option<String>) {
     plane.plain("p", json!({}));
     let code = set(&plane.ctx, "p", "k", from, io);
     let v = provider(&plane.ctx, "p").unwrap();
-    (code, get_value(&plane.ctx, &v, "k").ok())
+    (
+        code,
+        get_value(&plane.ctx, &v, "k").ok().map(|v| v.to_string()),
+    )
 }
 
 #[test]
@@ -1179,7 +1185,7 @@ fn a_key_a_mint_line_names_is_refused_to_every_raw_read_and_others_are_not() {
         refused.message
     );
     assert_eq!(
-        get_value(&plane.ctx, &v, "other").unwrap(),
+        get_value(&plane.ctx, &v, "other").unwrap().as_str(),
         "other-value-5d1a"
     );
 
@@ -1224,7 +1230,7 @@ fn a_name_kept_for_agent_identity_is_written_and_deleted_by_that_flow_alone() {
     assert!(set_value(&plane.ctx, &v, &key.to_uppercase(), "planted").is_err());
     assert!(rename(&plane.ctx, &v, "other", key).is_err());
     assert_eq!(
-        get_value(&plane.ctx, &v, "other").unwrap(),
+        get_value(&plane.ctx, &v, "other").unwrap().as_str(),
         "other-value-5d1a"
     );
     assert!(!keys(&plane.ctx, &v).unwrap().iter().any(|one| one == key));
@@ -1242,7 +1248,7 @@ fn a_key_a_mint_line_names_still_resolves_for_verify_and_the_mint_but_is_not_ren
     let v = provider(&plane.ctx, "forge").unwrap();
     assert!(resolves(&plane.ctx, &v, "app-key").is_ok());
     assert_eq!(
-        read_to_mint(&plane.ctx, &v, "app-key").unwrap(),
+        read_to_mint(&plane.ctx, &v, "app-key").unwrap().as_str(),
         "the-app-key-9c2e"
     );
     let refused = rename(&plane.ctx, &v, "app-key", "loose").unwrap_err();
@@ -1275,7 +1281,7 @@ fn while_the_project_file_does_not_parse_no_private_key_is_handed_over_raw() {
         refused.message
     );
     assert_eq!(
-        get_value(&plane.ctx, &v, "token").unwrap(),
+        get_value(&plane.ctx, &v, "token").unwrap().as_str(),
         "plain-token-0a1b"
     );
 }

@@ -47,7 +47,12 @@ fn two_planes_with_a_vault_of_one_name_never_read_each_others_items() {
     )
     .unwrap();
 
-    assert_eq!(get_with(&store, &ctx_a, &ops, "API_TOKEN").unwrap(), VALUE);
+    assert_eq!(
+        get_with(&store, &ctx_a, &ops, "API_TOKEN")
+            .unwrap()
+            .as_str(),
+        VALUE
+    );
     let err = get_with(&store, &ctx_b, &ops, "API_TOKEN").unwrap_err();
     assert_eq!(err.kind, crate::secrets::Kind::NotFound);
     assert_ne!(
@@ -244,7 +249,7 @@ fn a_secret_stored_under_the_old_charter_prefix_is_still_found_and_kept_there() 
     stub.set("charter/ops/3f9a2c1b", "API_TOKEN", VALUE)
         .unwrap();
 
-    assert_eq!(get(&ctx, &ops, "API_TOKEN").unwrap(), VALUE);
+    assert_eq!(get(&ctx, &ops, "API_TOKEN").unwrap().as_str(), VALUE);
 
     // One vault keeps one service until the keychain copy moves it (RN-6): a key added
     // now sits beside its siblings, never split across two prefixes.
@@ -281,7 +286,7 @@ fn a_new_vault_writes_its_secrets_under_the_purlis_prefix() {
             .into_inner(),
         VALUE
     );
-    assert_eq!(get(&ctx, &ops, "API_TOKEN").unwrap(), VALUE);
+    assert_eq!(get(&ctx, &ops, "API_TOKEN").unwrap().as_str(), VALUE);
 }
 
 /// A keyring vault `ops` in a fresh plane.
@@ -499,11 +504,11 @@ fn an_item_written_before_the_store_held_it_is_held_on_its_first_read_and_still_
     assert!(!load_index(&ctx, &ops).unwrap().keys["A"].held);
 
     let store = Holding::at(dir.path(), Held::ToTheApp);
-    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap(), VALUE);
+    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap().as_str(), VALUE);
     assert_eq!(store.writes(), 1, "the item was not written again");
     assert!(load_index(&ctx, &ops).unwrap().keys["A"].held);
 
-    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap(), VALUE);
+    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap().as_str(), VALUE);
     assert_eq!(store.writes(), 1, "a held item was written again");
 }
 
@@ -544,8 +549,8 @@ fn an_item_the_store_could_not_hold_yet_is_tried_again_at_the_next_read() {
     .unwrap();
     let store = Holding::at(dir.path(), Held::NotYet);
 
-    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap(), VALUE);
-    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap(), VALUE);
+    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap().as_str(), VALUE);
+    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap().as_str(), VALUE);
     assert_eq!(store.writes(), 2);
     assert!(!load_index(&ctx, &ops).unwrap().keys["A"].held);
     assert_eq!(take_note(&ctx, &ops), None);
@@ -557,7 +562,7 @@ fn a_store_that_keeps_no_rule_never_writes_on_a_read() {
     let store = FileStore::at(dir.path().join("k.json"));
     set_with(&store, &ctx, &ops, "A", VALUE, "t").unwrap();
     let before = std::fs::read(index_path(&ctx, &ops)).unwrap();
-    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap(), VALUE);
+    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap().as_str(), VALUE);
     assert_eq!(std::fs::read(index_path(&ctx, &ops)).unwrap(), before);
 }
 
@@ -630,14 +635,14 @@ fn a_move_never_writes_the_value_it_read_over_a_newer_one() {
         set: std::sync::Mutex::new(None),
     };
 
-    assert_eq!(get_with(&racing, &ctx, &ops, "A").unwrap(), VALUE);
+    assert_eq!(get_with(&racing, &ctx, &ops, "A").unwrap().as_str(), VALUE);
     // The set that started during the read lands once the move is done (#1180).
     let set = racing.set.lock().unwrap().take().expect("a set started");
     set.join().unwrap().unwrap();
 
     let after = FileStore::at(dir.path().join("k.json"));
     assert_eq!(
-        get_with(&after, &ctx, &ops, "A").unwrap(),
+        get_with(&after, &ctx, &ops, "A").unwrap().as_str(),
         "newer-value-9d2",
         "the move wrote over the newer value"
     );
@@ -716,7 +721,7 @@ fn a_newer_write_started_during_a_move_lands_after_it_and_is_never_marked_held_b
         set: std::sync::Mutex::new(None),
     };
 
-    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap(), VALUE);
+    assert_eq!(get_with(&store, &ctx, &ops, "A").unwrap().as_str(), VALUE);
     let set = store.set.lock().unwrap().take().expect("a set started");
     set.join().unwrap().unwrap();
 
@@ -724,7 +729,9 @@ fn a_newer_write_started_during_a_move_lands_after_it_and_is_never_marked_held_b
     assert_eq!(entry.updated, "2026-10-04T13:00:00Z");
     assert!(!entry.held, "the newer value was marked held by the move");
     assert_eq!(
-        get_with(&FileStore::at(dir.path().join("k.json")), &ctx, &ops, "A").unwrap(),
+        get_with(&FileStore::at(dir.path().join("k.json")), &ctx, &ops, "A")
+            .unwrap()
+            .as_str(),
         "newer-value-4c8"
     );
 }

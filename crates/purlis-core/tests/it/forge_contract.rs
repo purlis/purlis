@@ -5053,6 +5053,7 @@ mod the_live_scene {
                 title: "Add one CI job".into(),
                 author: "ana".into(),
                 squash: false,
+                conflicts: false,
             }
         );
         assert_eq!(

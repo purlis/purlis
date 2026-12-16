@@ -649,7 +649,12 @@ fn allowed_tool(
         .cloned()
         .collect();
     tools::allows(ready, &args)?;
-    Ok((ready.tool.clone(), ready.tool.clone()))
+    // Only what the run asks for is shown as read, read and sent (#6963); what Always allow
+    // covers is the declaration whole.
+    Ok((
+        ready.tool.asked_of(&wanted.env, &wanted.file),
+        ready.tool.clone(),
+    ))
 }
 
 /// **What a run that passed the gate waits on**: the person's answer, whether its asker went,
@@ -1110,7 +1115,6 @@ fn values_of(ctx: &Ctx, tool: &Tool) -> Result<Vec<(String, Zeroizing<String>)>,
             continue;
         }
         let read = purlis_core::secrets::cmd::get_value(ctx, &vault, &value.key)
-            .map(Zeroizing::new)
             .map_err(|e| e.message.to_string())?;
         values.push((value.key.clone(), read));
     }

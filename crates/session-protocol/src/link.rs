@@ -172,6 +172,32 @@ impl Opener {
         self.asks.send(reply).map_err(|_| ended(&self.why))?;
         Ok(opened.await.map_err(|_| ended(&self.why))??.compat())
     }
+
+    /// A handle to these streams that does not keep the link's driver running: for whoever
+    /// may outlive what serves the link.
+    pub fn downgrade(&self) -> WeakOpener {
+        WeakOpener {
+            asks: self.asks.downgrade(),
+            why: Arc::clone(&self.why),
+        }
+    }
+}
+
+/// An [`Opener`] that leaves the link's life to its other holders.
+#[derive(Clone)]
+pub struct WeakOpener {
+    asks: mpsc::WeakUnboundedSender<Opening>,
+    why: Ending,
+}
+
+impl WeakOpener {
+    /// The opener, while something else still holds one of this link's.
+    pub fn upgrade(&self) -> Option<Opener> {
+        Some(Opener {
+            asks: self.asks.upgrade()?,
+            why: Arc::clone(&self.why),
+        })
+    }
 }
 
 /// Takes the streams the other end opens, apart from the [`Link`].

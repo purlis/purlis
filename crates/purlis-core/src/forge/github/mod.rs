@@ -829,6 +829,8 @@ impl Requests for GitHub {
             author: author.to_owned(),
             squash: repo["allow_merge_commit"] == Value::Bool(false)
                 && repo["allow_squash_merge"] == Value::Bool(true),
+            conflicts: record["mergeable_state"] == "dirty"
+                || record["mergeable"] == Value::Bool(false),
         })
     }
 
