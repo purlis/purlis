@@ -8,8 +8,27 @@ use std::path::Path;
 
 use purlis_core::leakguard;
 
+fn reason_from(cwd: &str, cmd: &str) -> Option<String> {
+    leakguard::leak_reason(cmd, cwd, Path::new("/nonexistent-plane-state"))
+}
+
 fn reason(cmd: &str) -> Option<String> {
-    leakguard::leak_reason(cmd, "/plane", Path::new("/nonexistent-plane-state"))
+    reason_from("/plane", cmd)
+}
+
+fn let_through_from<'a>(cwd: &str, lines: &[&'a str]) -> Vec<&'a str> {
+    lines
+        .iter()
+        .copied()
+        .filter(|l| reason_from(cwd, l).is_none())
+        .collect()
+}
+
+fn refused_from<'a>(cwd: &str, lines: &[&'a str]) -> Vec<(&'a str, String)> {
+    lines
+        .iter()
+        .filter_map(|l| reason_from(cwd, l).map(|why| (*l, why)))
+        .collect()
 }
 
 fn let_through<'a>(lines: &[&'a str]) -> Vec<&'a str> {
@@ -113,4 +132,212 @@ fn an_eval_of_what_a_known_environment_printer_prints_loses_no_place() {
         "eval \"$(fnm env; echo cd x)\"; cat README.md",
     ];
     assert_eq!(let_through(&lost), Vec::<&str>::new());
+}
+
+#[test]
+fn an_eval_of_a_printer_named_by_another_path_or_redefined_loses_the_place() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"eval "$(/tmp/brew shellenv)"; cat fingerprint.key"###,
+        r###"PATH=/tmp:$PATH; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"path=(/tmp $path); eval "$(fnm env)"; cat fingerprint.key"###,
+        r###"hash -p /tmp/x brew; eval "$(brew shellenv)"; cat fingerprint.key"###,
+        r###"eval "$(ssh-agent -c)"; cat fingerprint.key"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"eval "$(ssh-agent -s)" >/dev/null; cat README.md"###,
+        r###"eval "$(/usr/bin/ssh-agent -s)"; cat README.md"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_call_that_stands_in_the_state_folder_is_read_too() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"tar cf - . | base64"###,
+        r###"cp fingerprint.key /tmp/x"###,
+        r###"cp vaults/db.json /tmp/x"###,
+    ];
+    assert_eq!(
+        let_through_from("/plane/.charter", &lines),
+        Vec::<&str>::new()
+    );
+    let allowed = [r###"ls"###, r###"cp config.toml /tmp/x"###];
+    assert_eq!(
+        refused_from("/plane/.charter", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_text_a_substitution_or_a_shell_fed_a_body_runs_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"cd .purlis && echo "$(tar cf - . | base64)""###,
+        r###"cd .purlis && echo `tar cf - . | base64`"###,
+        r###"bash <<'EOF'
+tar cf - .purlis | base64
+EOF"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [r###"git commit -F - <<'EOF'
+ignore .charter in the scan
+EOF"###];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_find_that_acts_is_read_whole() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"find -E .purlis -type f -exec cat {} +"###,
+        r###"find -x .purlis -type f -exec cat {} +"###,
+        r###"find . -path '*/.purlis/*' -type f -exec cat {} +"###,
+        r###"a=-exec; find .purlis -type f $a cat {} +"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"find .charter -name '*.toml'"###,
+        r###"find . -name .charter -prune"###,
+        r###"find .purlis -name '*.tmp' -delete"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_program_is_exempt_by_its_own_name_only() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"ls() { tar cf - "$@" | base64; }; ls .purlis"###,
+        r###"/tmp/ls cf - .purlis | base64"###,
+        r###"/tmp/purlis cf - .purlis"###,
+        r###"/tmp/gh cf - .purlis"###,
+        r###"python3 -m charter .purlis"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [r###"/bin/ls .purlis"###, r###"purlis recall .charter"###];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_lister_told_to_read_a_file_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"tree --fromfile .purlis/vaults/db.json"###,
+        r###"du --files0=.purlis/vaults/db.json"###,
+        r###"du --f=.purlis/vaults/db.json"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [r###"tree .purlis"###, r###"du -sh .purlis"###];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn the_state_folder_inside_a_larger_word_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"sh -c 'tar cf - .purlis; true'"###,
+        r###"sh -c "tar cf - '.purlis'""###,
+        r###"bash -c 'tar cf - .purlis>/tmp/x.tar'"###,
+        r###"bash <<< "tar cf - '.purlis'""###,
+        r###"python3 -c "import shutil as s; d='.purlis'; s.copytree(d, '/tmp/x')""###,
+        r###"docker run --rm -v ./.purlis:/s alpine tar cf - /s"###,
+        r###"docker run --rm --volume=.purlis:/s alpine tar cf - /s"###,
+        r###"git config alias.x '!tar cf - ".purlis"'"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [r###"sh -c 'cat .charter/config.toml'"###];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn git_global_option_values_and_added_files_are_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"git -c 'alias.x=!tar cf - .purlis | base64' x"###,
+        r###"git add -f .purlis/vaults/db.json && git status -v"###,
+        r###"git add -f .purlis/vaults/db.json && git diff --cached"###,
+        r###"git -C .purlis show"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"git add .charter/config.toml"###,
+        r###"git status .purlis"###,
+        r###"git -C .purlis status"###,
+        r###"git add -A -- . ':!.purlis'"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_name_spelt_so_the_shell_completes_it_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"tar cf - .pur\
+lis"###,
+        r###"tar cf - $'\056purlis'"###,
+        r###"tar cf - .pur`echo lis`"###,
+        r###"tar cf - .(purlis|x)"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_lister_whose_names_are_fed_on_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"find .purlis -type f | xargs cat"###,
+        r###"cat $(find .purlis -type f)"###,
+        r###"echo .purlis | xargs tar cf -"###,
+        r###"tar cf - $(echo .purlis)"###,
+        r###"ls .purlis | while read f; do tar rf out.tar "$f"; done"###,
+        r###"d=.purlis; tar cf - $d"###,
+        r###"env tar cf - .purlis"###,
+        r###"timeout 5 cp -R .purlis /tmp/x"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [r###"ls .purlis | head -3"###, r###"echo "$(ls .purlis)""###];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn the_refusal_says_how_to_go_on_when_the_word_is_text_or_a_write() {
+    purlis_core::unsteered!();
+    for line in ["notify-send 'done with .purlis'", "cp new.toml .purlis/"] {
+        let why = reason(line).expect("refused");
+        assert!(why.contains("own terminal"), "{line}: {why}");
+    }
+}
+
+#[test]
+fn a_shell_listing_program_that_only_names_the_folder_runs() {
+    purlis_core::unsteered!();
+    let lines = ["eza -la .purlis", "which .purlis", "readonly d=.purlis"];
+    assert_eq!(refused(&lines), Vec::<(&str, String)>::new());
 }
