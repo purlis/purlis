@@ -532,6 +532,10 @@ or an alias it could not read), which the new sentence now replaces. No other ke
 verdict loosened: the mismatch list of `the_recorded_plane_root_cases_answer_what_the_python_answered`
 is otherwise the same on main and on the change.
 
+**And the leak guard reads one more form (#8627, ADR 0125 amended 2026-12-16).** One key moved,
+`lr`, from `null` to the new refusal, on oracle row 142 (`doas a-b=1 cat <vault file>`): the
+guard does not know `doas` as a wrapper, and reads the words it is handed all the same.
+
 ## The session recording
 
 Re-record with:

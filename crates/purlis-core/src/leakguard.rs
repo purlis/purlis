@@ -1589,18 +1589,31 @@ pub fn leak_reason(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
             crate::plainlead::unread_near_a_vault(cmd)
                 .then(|| UNREAD_NEAR_A_VAULT_REASON.to_owned())
         })
+        // Last, so a line refused above keeps that reason: every program's words (#8627).
+        .or_else(|| arms(cmd, cwd, state_dir, true))
 }
 
 /// [`leak_reason`] as its readers of each form answer, before either tier of
 /// [`crate::plainlead`].
 pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str, state_dir: &Path) -> Option<String> {
+    arms(cmd, cwd, state_dir, false)
+}
+
+/// [`read_by_the_arms`]; with `handed`, the words of every program are read as paths too.
+fn arms(cmd: &str, cwd: &str, state_dir: &Path, handed: bool) -> Option<String> {
+    if handed && !spells_the_state_folder(cmd) {
+        return None;
+    }
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
     crate::shellseg::on_either_reading(|| {
         let budget = crate::shellsubst::read_budget(cmd.len());
         let mut at = Inward {
             cwd,
             state_dir,
-            line: Line::of(cmd, cwd),
+            line: Line {
+                handed,
+                ..Line::of(cmd, cwd)
+            },
             budget,
             functions: Vec::new(),
             function_sources: Sources::default(),
@@ -1617,6 +1630,22 @@ pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs
      glob or a substitution), or builds the path from braces or globs, so purlis cannot tell what \
      it opens. Write the program and the words in front of it out plainly, or use \
      `purlis … secret exec --env NAME=<key> -- <cmd>`.";
+
+/// Whether `text` spells the state folder's name, or a dot segment the shell may complete into
+/// it, its quotes and backslashes taken out.
+fn spells_the_state_folder(text: &str) -> bool {
+    static SPELT: OnceLock<Regex> = OnceLock::new();
+    let spelt = SPELT.get_or_init(|| {
+        let states = crate::names::state_alternation();
+        Regex::new(&format!(r"(?i)\.(?:(?:{states}|edm)|[a-z-]*[*?\[{{$])"))
+            .expect("the state name pattern compiles")
+    });
+    let unquoted: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    spelt.is_match(&unquoted)
+}
 
 /// How many directories [`leak_reason`] reads a substitution's command from.
 const RELOCATIONS: usize = 8;
@@ -1636,8 +1665,11 @@ struct Line<'a> {
     bound: Bound,
     /// What the line does that leaves a move in doubt (#8971).
     doubts: Doubts,
-    /// The line spells the state folder's name, or a dot segment the shell may complete into
-    /// it, or the call stands inside it: the words of every program are read as paths (#8627).
+    /// The pass that reads the words of every program as paths (#8627), after every other
+    /// reading has passed the line.
+    handed: bool,
+    /// In that pass, the text spells the state folder outside its heredoc bodies
+    /// ([`spells_the_state_folder`]).
     near: bool,
 }
 
@@ -2933,19 +2965,10 @@ impl<'a> Line<'a> {
         } else {
             0
         };
-        static SPELT: OnceLock<Regex> = OnceLock::new();
-        // A state folder's name, or a dot segment the shell may complete into one.
-        let spelt = SPELT.get_or_init(|| {
-            let states = crate::names::state_alternation();
-            Regex::new(&format!(r"(?i)\.(?:(?:{states}|edm)|[a-z-]*[*?\[{{$])"))
-                .expect("the state name pattern compiles")
-        });
-        let unquoted: String = cmd
-            .chars()
-            .filter(|c| !matches!(c, '\'' | '"' | '\\'))
-            .collect();
         Line {
-            near: in_state || spelt.is_match(&unquoted),
+            // The last pass alone, and each text of it for itself ([`Inward::reason_at`]).
+            handed: false,
+            near: false,
             cwd_in_state: in_state.then_some(cwd),
             climbs: run > 0,
             // Each text adds its own, from its words ([`Inward::reason_at`]).
@@ -3095,6 +3118,13 @@ impl Inward<'_> {
         let sources = Sources::of_text(&stripped);
         // What this text leaves in doubt, beside what the texts around it do (#8971 round 2).
         let line = Line {
+            near: self.line.handed && {
+                let commands = crate::shellsubst::scan(cmd, true);
+                commands.map_or_else(
+                    || spells_the_state_folder(cmd),
+                    |scan| spells_the_state_folder(&scan.as_commands(true)),
+                )
+            },
             doubts: self
                 .line
                 .doubts
@@ -3658,7 +3688,10 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
         // Where the line leaves the place unknown, a relative read may be anywhere, the state
         // folder too ([`Doubts::lost`], #8971 round 2). `-` is the standard input.
         if line.doubts.lost && guess && path != "-" && !pypath::is_abs(path) {
-            return Some(LOST_READ_REASON.to_string());
+            // A path that names a vault says so all the same.
+            let named = names_a_vault_path(path) || names_a_vault_path(dirs.chdir);
+            let why = if named { READ_REASON } else { LOST_READ_REASON };
+            return Some(why.to_string());
         }
         let spellings = match sources.spelt(path) {
             Ok(spellings) => spellings,
