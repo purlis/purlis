@@ -1496,27 +1496,80 @@ fn where_the_braces_close(after: &[String]) -> Option<usize> {
 /// substitution of its own, is where the lexer cuts and zsh does not: the default runs on past
 /// it. The flags in front of the default (`(z)`, `(s:}:)`) are read up to their first `)`.
 /// Braces that never close count as open.
+///
+/// The text around the head is read as zsh reads it too (O10 round 4): an escaped `$` is text,
+/// so the quote after it is a plain one, not an ANSI quote; a `#` after an unescaped blank
+/// starts a comment outside any expansion and in a command substitution alike; and in a
+/// double-quoted expansion's braces a `'` is text. A `#` right after `;`, `&`, `|`, `(` or `)`
+/// starts a comment there, or is a glob's (`x(#i)`), which this pass cannot tell apart: it is
+/// read as text, and a line with a split head whose rest of that line holds a quote or a
+/// backslash counts as spanning a cut.
 fn braces_span_a_cut(text: &str) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum Frame {
-        /// `${…}`; `true` where it reads a split head's default, or stands in one.
-        Brace(bool),
+        /// `${…}`: `default` where it reads a split head's default, or stands in one; `quoted`
+        /// where it stands in double quotes, where zsh reads a `'` as text.
+        Brace {
+            default: bool,
+            quoted: bool,
+        },
         /// A bare `{…}` inside an expansion's braces.
-        Bare(bool),
+        Bare {
+            default: bool,
+            quoted: bool,
+        },
         /// `$(…)` or a `(…)` inside one.
         Paren,
         Double,
         Backtick,
     }
-    let in_default =
-        |stack: &[Frame]| matches!(stack.last(), Some(Frame::Brace(true) | Frame::Bare(true)));
+    /// What stood just before a character, as zsh reads it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Before {
+        /// The line's start, a blank, or the `(` of a `$(`: a `#` there starts a comment.
+        Blank,
+        /// `;`, `&`, `|`, `(` or `)`: a `#` there starts a comment, or is a glob's (`x(#i)`).
+        Operator,
+        Other,
+    }
+    let in_default = |stack: &[Frame]| {
+        matches!(
+            stack.last(),
+            Some(Frame::Brace { default: true, .. } | Frame::Bare { default: true, .. })
+        )
+    };
+    // Whether braces opened now stand in double quotes.
+    let quoted = |stack: &[Frame]| match stack.last() {
+        Some(Frame::Double) => true,
+        Some(Frame::Brace { quoted, .. } | Frame::Bare { quoted, .. }) => *quoted,
+        _ => false,
+    };
     let chars: Vec<char> = text.chars().collect();
+    // The place of the `'` that closes a quote whose text starts at `from`; in an ANSI quote
+    // (`$'…'`) a backslash hides the character after it.
+    let close_of = |from: usize, ansi: bool| {
+        let mut i = from;
+        while i < chars.len() && chars[i] != '\'' {
+            if ansi && chars[i] == '\\' {
+                i += 1;
+            }
+            i += 1;
+        }
+        i
+    };
     let mut stack: Vec<Frame> = Vec::new();
+    let mut before = Before::Blank;
+    // A `#` after an operator may start a comment holding quote text, which this pass then
+    // reads as zsh may not; and up to where a line was seen to hold none.
+    let mut unsure = false;
+    let mut plain_to = 0;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
         let top = stack.last().copied();
+        let word_start = before;
+        let mut now = Before::Other;
         match top {
             Some(Frame::Double) => match c {
                 '\\' => i += 1,
@@ -1525,15 +1578,21 @@ fn braces_span_a_cut(text: &str) -> bool {
                 }
                 '`' => stack.push(Frame::Backtick),
                 '$' if next == Some('{') => {
-                    stack.push(Frame::Brace(false));
+                    stack.push(Frame::Brace {
+                        default: false,
+                        quoted: true,
+                    });
                     i += 1;
                 }
                 '$' if next == Some('(') => {
                     stack.push(Frame::Paren);
                     i += 1;
+                    now = Before::Blank;
                 }
                 _ => {}
             },
+            // zsh ends a backquoted command at its first bare `` ` ``, whatever quote or
+            // comment stands before it.
             Some(Frame::Backtick) => match c {
                 '\\' => i += 1,
                 '`' => {
@@ -1542,27 +1601,30 @@ fn braces_span_a_cut(text: &str) -> bool {
                 _ => {}
             },
             _ => {
-                let word_start = i == 0 || chars[i - 1].is_whitespace();
+                let in_quotes = matches!(
+                    top,
+                    Some(Frame::Brace { quoted: true, .. } | Frame::Bare { quoted: true, .. })
+                );
+                // Where zsh reads comments: outside any expansion, and in a command
+                // substitution.
+                let comments = matches!(top, None | Some(Frame::Paren));
                 match c {
+                    // An escaped `$` is text, so a quote after it is no ANSI quote.
                     '\\' => i += 1,
-                    '\'' => {
-                        let ansi = i > 0 && chars[i - 1] == '$';
-                        i += 1;
-                        while i < chars.len() && chars[i] != '\'' {
-                            if ansi && chars[i] == '\\' {
-                                i += 1;
-                            }
-                            i += 1;
-                        }
-                    }
+                    // In a double-quoted expansion's braces zsh reads `'` and `$'` as text.
+                    '\'' if in_quotes => {}
+                    '$' if next == Some('\'') && !in_quotes => i = close_of(i + 2, true),
+                    '\'' => i = close_of(i + 1, false),
                     '"' => stack.push(Frame::Double),
                     '`' => stack.push(Frame::Backtick),
                     '$' if next == Some('{') => {
-                        let split = chars.get(i + 2) == Some(&'(');
-                        let within = in_default(&stack);
-                        stack.push(Frame::Brace(split || within));
+                        let opens_a_split = chars.get(i + 2) == Some(&'(');
+                        stack.push(Frame::Brace {
+                            default: opens_a_split || in_default(&stack),
+                            quoted: quoted(&stack),
+                        });
                         i += 1;
-                        if split {
+                        if opens_a_split {
                             // The flags, up to their first `)`.
                             i += 1;
                             while i < chars.len() && chars[i] != ')' {
@@ -1573,35 +1635,65 @@ fn braces_span_a_cut(text: &str) -> bool {
                     '$' if next == Some('(') => {
                         stack.push(Frame::Paren);
                         i += 1;
+                        now = Before::Blank;
                     }
-                    '{' if matches!(top, Some(Frame::Brace(_) | Frame::Bare(_))) => {
-                        stack.push(Frame::Bare(in_default(&stack)));
+                    '{' if matches!(top, Some(Frame::Brace { .. } | Frame::Bare { .. })) => {
+                        stack.push(Frame::Bare {
+                            default: in_default(&stack),
+                            quoted: quoted(&stack),
+                        });
                     }
-                    '}' if matches!(top, Some(Frame::Brace(_) | Frame::Bare(_))) => {
+                    '}' if matches!(top, Some(Frame::Brace { .. } | Frame::Bare { .. })) => {
                         stack.pop();
                     }
-                    '(' if top == Some(Frame::Paren) => stack.push(Frame::Paren),
+                    '(' if top == Some(Frame::Paren) => {
+                        stack.push(Frame::Paren);
+                        now = Before::Operator;
+                    }
                     ')' if top == Some(Frame::Paren) => {
                         stack.pop();
+                        now = Before::Operator;
                     }
                     ';' | '&' | '|' | '\n' | '(' | ')' if in_default(&stack) => return true,
-                    '#' if word_start && in_default(&stack) => return true,
-                    // A comment outside any expansion: zsh and the lexer both skip it.
-                    '#' if word_start && stack.is_empty() => {
+                    '#' if in_default(&stack) && (i == 0 || chars[i - 1].is_whitespace()) => {
+                        return true;
+                    }
+                    // A comment, which zsh and the lexer both skip.
+                    '#' if comments && word_start == Before::Blank => {
                         while i < chars.len() && chars[i] != '\n' {
                             i += 1;
                         }
+                        before = Before::Other;
                         continue;
                     }
+                    // A comment after `;`, or a glob's `#` after `(`: read on as text, and
+                    // unsure where the rest of the line holds a quote or a backslash.
+                    '#' if comments && word_start == Before::Operator && i >= plain_to => {
+                        let end = chars[i..]
+                            .iter()
+                            .position(|&c| c == '\n')
+                            .map_or(chars.len(), |n| i + n);
+                        unsure |= chars[i..end]
+                            .iter()
+                            .any(|c| matches!(c, '\'' | '"' | '`' | '\\'));
+                        plain_to = end;
+                    }
+                    ' ' | '\t' | '\n' => now = Before::Blank,
+                    ';' | '&' | '|' | '(' | ')' => now = Before::Operator,
                     _ => {}
                 }
             }
         }
+        before = now;
         i += 1;
     }
-    stack
-        .iter()
-        .any(|frame| matches!(frame, Frame::Brace(true) | Frame::Bare(true)))
+    (unsure && text.contains("${("))
+        || stack.iter().any(|frame| {
+            matches!(
+                frame,
+                Frame::Brace { default: true, .. } | Frame::Bare { default: true, .. }
+            )
+        })
 }
 
 /// Whether `words` are only assignments, an array's included (`y=(a)`, which the lexer hands out
@@ -3380,6 +3472,40 @@ mod braces_open_at_a_cut_tests {
         ] {
             assert_eq!(braces_span_a_cut(text), spans, "{text:?}");
         }
+    }
+
+    /// O10 round 4: text before a split head is read as zsh reads it. An escaped `$` opens no
+    /// ANSI quote; a comment in a command substitution, or after an operator, is skipped; and
+    /// in a double-quoted expansion's braces a `'` is text.
+    #[test]
+    fn the_text_before_a_split_head_is_read_as_zsh_reads_it() {
+        let mut wrong = Vec::new();
+        for (text, spans) in [
+            ("echo \\$'\\' ; ${(z)f-a \\} ; b} ; echo '\\'", true),
+            ("x=$(echo a # it's\n) ; ${(z)f-a \\} ; b} ; echo 'b'", true),
+            ("x=$(echo a;# it's\n) ; ${(z)f-a \\} ; b}", true),
+            ("x=$(#it's\n) ; ${(z)f-a \\} ; b}", true),
+            ("x=$( (# it's\n) ) ; ${(z)f-a \\} ; b}", true),
+            ("echo a;# it's\n${(z)f-a \\} ; b}", true),
+            ("echo a&# it's\n${(z)f-a \\} ; b}", true),
+            ("echo \"${x-it's}\" ; ${(z)f-a \\} ; b}", true),
+            ("echo \"${x-$'}\" ; ${(z)f-a \\} ; b}", true),
+            ("echo \"${x-{it's}}\" ; ${(z)f-a \\} ; b}", true),
+            ("echo $'\\'' ; ${(z)f-a} ; b", false),
+            ("echo $'it\\'s' ${(z)f-a} ; b", false),
+            ("echo \\$'x' ${(z)f-a} ; b", false),
+            ("x=$(echo a # c\n) ; ${(z)f-a} ; b", false),
+            ("echo \"${x-'a'}\" ${(z)f-a} ; b", false),
+            ("echo ${x-'a;'} ${(z)f-a} ; b", false),
+            ("echo x(#i)foo ${(z)f-a} ; b", false),
+            ("echo a;# it's", false),
+            ("echo a\\ #it ${(z)f-a ; b}", true),
+        ] {
+            if braces_span_a_cut(text) != spans {
+                wrong.push(format!("{text:?} should answer {spans}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
