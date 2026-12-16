@@ -1590,47 +1590,72 @@ fn keep_off_on_an_ask_about_a_change_takes_the_stale_standing_allow_away() {
     assert!(allows.tool_grants(a_project()).is_empty());
 }
 
-/// The Allow is bound to the tool as it is declared, whatever part of it a run asks for (#6963).
+/// kubectl declared with its file and a server's address a run may leave out (#6963).
+fn kubectl_with_a_server(_root: &Path, _persona: &str) -> (Vec<Tool>, Vec<Tool>) {
+    let mut tool = kubectl();
+    tool.values.push(purlis_core::sandbox::tools::Value {
+        var: "SERVER".into(),
+        handed: As::Env,
+        key: "server".into(),
+        optional: true,
+    });
+    (vec![tool.clone()], vec![tool])
+}
+
+/// The Allow is bound to the tool as it is declared, whatever part of it a run asks for (#6963):
+/// given on a run of the whole tool, it covers a run of part of it, which is handed that part.
 #[test]
-fn a_standing_allow_is_bound_to_the_declaration_not_to_what_one_run_asks_for() {
-    let (tools, allows) = (Arc::new(PoolTools::default()), OptIns::default());
-    let ask = kubectl_asked();
-    let gate = a_gate(&ask);
-    let mut run = checked(&gate).expect("passes the gate");
-    let more = run.declared.values[0].clone();
-    run.declared.values.push(more);
-    let declared = run.declared.clone();
-    let bound = run.bound.clone();
-    let read = |_persona: &str, _tool: &Tool| Ok(Vec::new());
+fn a_run_asking_part_of_a_tool_is_covered_by_the_standing_allow_and_handed_that_part() {
+    let (tools, allows) = (PoolTools::default(), OptIns::default());
+    let read = |_persona: &str, tool: &Tool| -> Result<Vec<(String, Zeroizing<String>)>, String> {
+        Ok(tool
+            .values
+            .iter()
+            .map(|value| (value.key.clone(), Zeroizing::new("v".to_owned())))
+            .collect())
+    };
     let gone = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let asked = the_run_asked(&tools);
-            tools.answer_always(6, asked.run);
-        });
+    let run = |ask: &brokered::Ask| {
+        let gate = Gate {
+            tools: &kubectl_with_a_server,
+            ..a_gate(ask)
+        };
+        let checked = checked(&gate).expect("passes the gate");
         answered(
             &gate,
-            run,
+            checked,
             &Waiting {
                 allows: &allows,
                 ..waiting(&tools, &gone, &read, Duration::from_secs(60))
             },
             &mut Vec::new(),
         )
-        .expect("sent");
-    });
-
-    let used = ToolUse {
-        project: a_project(),
-        persona: "devops",
-        tool: "kubectl",
-        vault: "team",
-        declared: &declaration_digest(&declared),
+        .expect("sent")
     };
-    assert!(matches!(
-        allows.tool_standing(&used, &bound),
-        ToolStanding::Allowed { .. }
-    ));
+    let mut whole = kubectl_asked();
+    whole.secret_exec.env = vec!["SERVER=server".into()];
+
+    let first = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let asked = the_run_asked(&tools);
+            tools.answer_always(6, asked.run);
+        });
+        run(&whole)
+    });
+    let part = run(&kubectl_asked());
+
+    assert_eq!(
+        first.handed.keys().collect::<Vec<_>>(),
+        ["kubeconfig", "server"]
+    );
+    assert!(part.standing, "one Allow covers both");
+    assert_eq!(part.handed.keys().collect::<Vec<_>>(), ["kubeconfig"]);
+    assert_eq!(
+        part.checked.declared, first.checked.declared,
+        "what the Allow is bound to is the declaration"
+    );
+    assert_ne!(part.checked.tool, part.checked.declared);
+    assert!(tools.waiting().is_empty(), "nobody was asked");
 }
 
 #[test]
