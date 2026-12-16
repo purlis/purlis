@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797403718429,
+  "lastUpdate": 1797415878306,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78708,6 +78708,48 @@ window.BENCHMARK_DATA = {
             "value": 101.463314,
             "unit": "ms",
             "extra": "median of 5 runs: 100.973, 101.112, 101.463, 101.683, 102.762 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9acdae3935809bad02862fbe870f9a5047102735",
+          "message": "B3: the forge fetch measure measures the first fetch, and fails when it brings nothing (#9341) (#9703)\n\nThe first run read 0.0 s and 0 MiB: git refuses `fetch --quiet=false` (exit 129) and `|| true`\nswallowed it, so the second fetch did the download. Also: tr held progress lines back in its\nbuffer, git's closing summary counted as a server line, and the repeat fetch timed a walk over\nall history for want of a ref. A fetch that fails or keeps nothing now fails the run.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M9YRASC2W2N30EA5AQBFNSPJ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T09:20:16Z",
+          "tree_id": "a22670510ded0ad4ef86587f6b836117125022d4",
+          "url": "https://github.com/purlis/purlis/commit/9acdae3935809bad02862fbe870f9a5047102735"
+        },
+        "date": 1797415861786,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.524646,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.510, 0.523, 0.525, 0.538, 0.557 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.351717,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.230, 16.327, 16.352, 16.412, 16.567 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.69385299999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.724, 101.222, 101.694, 102.243, 102.297 ms"
           }
         ]
       }
