@@ -675,16 +675,30 @@ pub(crate) fn linked(
 /// One `git status`, which is what the open read's budget allows a folder ([`crate::sweep`]).
 /// `status` reads tracked files too, and a link a folder makes to another is never one of them,
 /// so where it fails the same names are read without opening any (#8373): one tracked file git
-/// could not read kept every folder of the workspace.
+/// could not read kept every folder of the workspace. A `status` that did not finish (its time
+/// ran out) is not read again: the answer is `None`, and the folder costs one time limit.
 pub(crate) fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
-    let run = |args: &[&str]| git::run(at, args, git::READ).ok().filter(git::Run::ok);
-    let named: Vec<String> = match run(&[
-        "status",
-        "--porcelain",
-        "-z",
-        "--untracked-files=all",
-        "--ignored=matching",
-    ]) {
+    link_targets_within(at, git::READ)
+}
+
+/// [`link_targets`], with `limit` for each git read.
+fn link_targets_within(at: &Path, limit: std::time::Duration) -> Option<Vec<PathBuf>> {
+    let run = |args: &[&str]| git::run(at, args, limit).ok().filter(git::Run::ok);
+    let status = git::run(
+        at,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--untracked-files=all",
+            "--ignored=matching",
+        ],
+        limit,
+    )
+    .ok()
+    // No exit code: it was stopped, not refused by git.
+    .filter(|seen| seen.code.is_some())?;
+    let named: Vec<String> = match Some(status).filter(git::Run::ok) {
         Some(seen) => seen
             .out
             .split('\0')

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Folder, Listed, link_targets, links_read, unread_links};
+use super::{Folder, Listed, link_targets, link_targets_within, links_read, unread_links};
 
 /// A plane whose workspace `alpha` has a folder of repo `api` for each of `pieces`, each on
 /// disk, as git would list them.
@@ -203,4 +203,29 @@ fn a_folder_that_is_no_repository_has_no_answer() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join(".git"), "gitdir: /nonexistent\n").unwrap();
     assert_eq!(link_targets(dir.path()), None);
+}
+
+/// Only a `git status` that finished and failed is read again: one whose time ran out leaves the
+/// folder unread, at one time limit and not three.
+#[cfg(unix)]
+#[test]
+fn a_git_status_that_ran_out_of_time_is_not_read_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    crate::unsteered!();
+    let (_dir, at) = repository("");
+    let bin = tempfile::tempdir().unwrap();
+    // A git whose `status` does `status`, and whose every other command says nothing.
+    let read_with = |name: &str, status: &str| {
+        let git = bin.path().join(name);
+        let script = format!("#!/bin/sh\ncase \" $* \" in *\" status \"*) {status};; esac\n");
+        std::fs::write(&git, script).unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::worktree::git::with_stand_in(&git, || {
+            link_targets_within(&at, std::time::Duration::from_secs(2))
+        })
+    };
+
+    assert_eq!(read_with("fails", "exit 128"), Some(Vec::new()));
+    assert_eq!(read_with("hangs", "exec sleep 30"), None);
 }
