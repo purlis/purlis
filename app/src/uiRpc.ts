@@ -564,6 +564,7 @@ export const commands = {
 	answerBrowserLogin: __WINDOW_ONLY_RESULT,
 	answerSecretFill: __WINDOW_ONLY_RESULT,
 	answerPoolTool: __WINDOW_ONLY_RESULT,
+	alwaysAllowPoolTool: __WINDOW_ONLY_RESULT,
 	answerSecretAsk: __WINDOW_ONLY_RESULT,
 	answerRunGrant: __WINDOW_ONLY_RESULT,
 	linkSecretAsk: __WINDOW_ONLY_RESULT,
@@ -5346,6 +5347,11 @@ export type ChatNetwork = {
 	 *  where nothing says so.
 	 */
 	local_ports?: string | null,
+	/**
+	 *  **The runs of its tools on a pool sent under your standing Allow** (#3409), with no Ask,
+	 *  newest first. Kept while the app runs.
+	 */
+	standing_sends?: StandingSend[] | null,
 };
 
 /**  What the window is told of one chat, each time either fact changes. */
@@ -8485,7 +8491,13 @@ export type GrantWhat =
  *  kept on this machine across a restart and bound to the pool's definition and image. Given
  *  from its own Ask (`answer_pool_login`), never from a block's Allow.
  */
-"pool-login";
+"pool-login" | 
+/**
+ *  A persona's declared tool sent its vault values on a pool's runner with no Ask (#3409):
+ *  this project's, on this machine. Given from the tool's own Ask
+ *  (`always_allow_pool_tool`), never from a block's Allow.
+ */
+"pool-tool";
 
 /**  The folders chats may be granted, and those just dropped from the list. */
 export type GrantableFolders = {
@@ -10581,6 +10593,11 @@ export type Offered = {
 	 *  writes: #6177).
 	 */
 	scope?: RuleScope | null,
+	/**
+	 *  **What this answer asks once more before it acts**, with what it covers (#3409): Always
+	 *  allow of a pool's tool. Absent on an answer that acts on its press.
+	 */
+	confirm?: string | null,
 };
 
 /**  One skill a source offers. */
@@ -18399,6 +18416,14 @@ export type StallRendered = {
 export type StallTook = {
 	name: string,
 	ms: number,
+};
+
+/**  One run sent under the person's standing Allow (#3409). */
+export type StandingSend = {
+	tool: string,
+	pool: string,
+	/**  When, in seconds since 1970. */
+	at: number,
 };
 
 /**  Everything the picker draws, read from the plane when it is opened. */

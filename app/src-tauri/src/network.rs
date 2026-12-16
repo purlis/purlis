@@ -363,7 +363,8 @@ pub struct ChatNetwork {
     pub local_ports: Option<String>,
     /// **The runs of its tools on a pool sent under your standing Allow** (#3409), with no Ask,
     /// newest first. Kept while the app runs.
-    pub standing_sends: Vec<StandingSend>,
+    #[specta(optional)]
+    pub standing_sends: Option<Vec<StandingSend>>,
 }
 
 /// What a sandboxed Claude Code chat's Network view says of `binding` (#1699), as the doctor's
@@ -718,7 +719,7 @@ fn chat_network_of(
             browser_sites: Vec::new(),
             refused: Vec::new(),
             local_ports: None,
-            standing_sends: Vec::new(),
+            standing_sends: None,
         };
     };
     // Sandboxed by the record of how its run started and the compile this window holds
@@ -734,7 +735,7 @@ fn chat_network_of(
             browser_sites: Vec::new(),
             refused: Vec::new(),
             local_ports: None,
-            standing_sends: Vec::new(),
+            standing_sends: None,
         };
     };
     let locks = sandbox::policy::Locks::of(root);
@@ -776,7 +777,7 @@ fn chat_network_of(
         local_ports: (chats.harness(session) == Some(purlis_core::harness::Harness::ClaudeCode))
             .then(|| local_ports_of(&sandbox::claude::administrators_local_binding()))
             .flatten(),
-        standing_sends: Vec::new(),
+        standing_sends: None,
     }
 }
 
@@ -969,9 +970,9 @@ pub async fn chat_network(
                 pool: one.pool,
                 at: u32::try_from(one.at).unwrap_or(u32::MAX),
             })
-            .collect();
+            .collect::<Vec<_>>();
         Ok(ChatNetwork {
-            standing_sends,
+            standing_sends: Some(standing_sends).filter(|sent| !sent.is_empty()),
             ..read
         })
     })
