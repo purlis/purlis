@@ -224,6 +224,11 @@ pub fn pool_no_longer_holds_with(
             Err(_) => return None,
         }
     } else {
+        match crate::runners::pools(config_root) {
+            Ok(pools) if pools.iter().any(|one| one.name() == was.pool) => {}
+            Ok(_) => return gone(),
+            Err(_) => return None,
+        }
         match Bound::over_the_link_with_kinded(engine, config_root, &was.pool, None) {
             Ok(now) => now,
             Err(NotSent::NotYours(_)) => {

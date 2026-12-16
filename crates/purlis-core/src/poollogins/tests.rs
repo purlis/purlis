@@ -1441,3 +1441,18 @@ fn the_unsealed_opt_ins_of_before_are_removed_and_asked_again() {
         assert!(!config.path().join(name).exists(), "{name}");
     }
 }
+
+#[test]
+fn an_answer_for_a_pool_that_is_gone_no_longer_holds() {
+    let config = tempfile::tempdir().unwrap();
+
+    assert_eq!(
+        pool_no_longer_holds_with(
+            Ok("/var/run/docker.sock".into()),
+            config.path(),
+            &bound("builds", "d1", "i1")
+        )
+        .as_deref(),
+        Some("the pool is not on this machine any more")
+    );
+}
