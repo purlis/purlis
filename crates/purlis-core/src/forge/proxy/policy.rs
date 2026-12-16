@@ -360,6 +360,15 @@ impl Refusal {
             Self::RefDelete => Some(REF_DELETE_ADVICE),
             Self::RefTag => Some(REF_TAG_ADVICE),
             Self::CommitWrite => Some(COMMIT_WRITE_ADVICE),
+            // The source says no more than that it has none, so this covers a sign-in that is
+            // missing or ended, one that may not serve this repo, and a forge it could not reach
+            // to renew one (#8662). `gitsay` has git's shorter line.
+            Self::NoCredential => Some(
+                "purlis has no sign-in it can use for this repo just now, so nothing was sent: ask the person to check Settings › You › Accounts (sign in, or sign in again); if the account is fine, the forge may not have been reachable, so try once more later, and do not poll",
+            ),
+            Self::CredentialRenewing => Some(
+                "purlis's sign-in to this forge is renewing, so nothing was sent; try again in a minute",
+            ),
             Self::WorkflowDispatch(why) => Some(why.advice()),
             Self::CiRetry(why) => Some(why.advice()),
             _ => None,
