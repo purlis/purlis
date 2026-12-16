@@ -11,7 +11,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { VaultContents, VaultSecret } from "./bindings";
 import { VaultTab } from "./VaultTab";
-import { expectFocusInSight } from "./stories.testkit";
+import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 function secret(key: string, over: Partial<VaultSecret> = {}): VaultSecret {
   return {
@@ -283,12 +283,11 @@ export const TwoVariablesKeptAndInEnvironment: Story = {
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     const box = await page.findByLabelText("Token for $OP_TEAM_TOKEN");
-    await waitFor(() => expect(box).toHaveFocus());
+    await untilFocused(() => box, "Change puts the keyboard on the token's box");
     await userEvent.keyboard("{Escape}");
-    await waitFor(() =>
-      expect(
-        page.getByRole("button", { name: "Change the token for $OP_TEAM_TOKEN" }),
-      ).toHaveFocus(),
+    await untilFocused(
+      () => page.getByRole("button", { name: "Change the token for $OP_TEAM_TOKEN" }),
+      "Escape returns to Change",
     );
   },
 };
