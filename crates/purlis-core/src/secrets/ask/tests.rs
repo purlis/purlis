@@ -88,7 +88,9 @@ fn asks_hold_telling(asks: &Asks, need: Need, waits: &std::sync::mpsc::Sender<()
 fn stored(root: &Path, key: &str) -> Option<String> {
     let ctx = ctx(root);
     let v = crate::secrets::cmd::provider(&ctx, "team").unwrap();
-    crate::secrets::cmd::get_value(&ctx, &v, key).ok()
+    crate::secrets::cmd::get_value(&ctx, &v, key)
+        .ok()
+        .map(|v| v.to_string())
 }
 
 /// Every line of every trace in `root`.
@@ -555,7 +557,7 @@ const SPIN_AT_MOST: Duration = Duration::from_secs(60);
 fn read_team(root: &Path, key: &str) -> Result<String, crate::secrets::VaultError> {
     let ctx = ctx(root);
     let v = crate::secrets::cmd::provider(&ctx, "team")?;
-    crate::secrets::cmd::get_value(&ctx, &v, key)
+    crate::secrets::cmd::get_value(&ctx, &v, key).map(|v| v.to_string())
 }
 
 #[test]
@@ -1103,7 +1105,9 @@ fn a_fill_the_person_renamed_or_put_in_another_vault_is_heard_under_its_final_na
     let ctx = ctx(root);
     let mine = crate::secrets::cmd::provider(&ctx, "mine").unwrap();
     assert_eq!(
-        crate::secrets::cmd::get_value(&ctx, &mine, "STRIPE_TEST_KEY").ok(),
+        crate::secrets::cmd::get_value(&ctx, &mine, "STRIPE_TEST_KEY")
+            .ok()
+            .map(|v| v.to_string()),
         Some(VALUE.to_owned())
     );
     assert_eq!(stored(root, "STRIPE"), None, "nothing under the asked name");
@@ -1503,7 +1507,9 @@ fn a_persona_that_names_no_vault_is_asked_into_one_named_after_it_made_at_the_fi
     let made = crate::secrets::cmd::provider(&ctx, "shop").expect("registered");
     assert_eq!(made.provider, MADE_ON);
     assert_eq!(
-        crate::secrets::cmd::get_value(&ctx, &made, "STRIPE_KEY").ok(),
+        crate::secrets::cmd::get_value(&ctx, &made, "STRIPE_KEY")
+            .ok()
+            .map(|v| v.to_string()),
         Some(VALUE.to_owned())
     );
     // Tagged for the persona, so its chats may use it.

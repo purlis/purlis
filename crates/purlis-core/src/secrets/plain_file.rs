@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use super::registry::Vault;
-use super::{Ctx, VaultError};
+use super::wipe::{Wipe, Wiped};
+use super::{Ctx, VaultError, Zeroizing};
 use crate::tui::Markup;
 
 /// The vault's file, resolved — `VaultProvider.file_path`.
@@ -40,16 +41,16 @@ pub fn file_path(ctx: &Ctx, vault: &Vault) -> Result<PathBuf, VaultError> {
 /// beside its record is GONE — moved, deleted or mis-pointed — and is refused by path, never
 /// read as empty (D-VP-2). An empty read there would show the secrets as lost, and the next
 /// `secret set` would start a second vault where the first one was.
-pub fn load(ctx: &Ctx, vault: &Vault, what: &str) -> Result<Map<String, Value>, VaultError> {
+pub fn load(ctx: &Ctx, vault: &Vault, what: &str) -> Result<Wiped<Map<String, Value>>, VaultError> {
     let p = file_path(ctx, vault)?;
     // Gated as its writer is ([`gate`]): a vault that is a link is refused, never read (#440),
     // and so is one in a state folder that is a link (#1321).
-    let text = match crate::contain::read_text_no_link(gate(ctx, &p), &p) {
-        Ok(text) => text,
+    let bytes = match crate::contain::read_no_link(gate(ctx, &p), &p) {
+        Ok(bytes) => Zeroizing::new(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return match gone(ctx, vault, &p) {
                 Some(refused) => Err(refused),
-                None => Ok(Map::new()),
+                None => Ok(Wiped::default()),
             };
         }
         Err(e) => {
@@ -59,7 +60,13 @@ pub fn load(ctx: &Ctx, vault: &Vault, what: &str) -> Result<Map<String, Value>, 
             )));
         }
     };
-    let text = if text.is_empty() { "{}" } else { text.as_str() };
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        VaultError::new(format!(
+            "vault file {} cannot be read: stream did not contain valid UTF-8",
+            p.display()
+        ))
+    })?;
+    let text = if text.is_empty() { "{}" } else { text };
     let data: Value = serde_json::from_str(text).map_err(|e| {
         VaultError::new(format!(
             "vault file {} is not valid JSON: {}",
@@ -68,11 +75,14 @@ pub fn load(ctx: &Ctx, vault: &Vault, what: &str) -> Result<Map<String, Value>, 
         ))
     })?;
     match data {
-        Value::Object(map) => Ok(map),
-        _ => Err(VaultError::new(format!(
-            "vault file {} must be a JSON object of key -> {what}",
-            p.display()
-        ))),
+        Value::Object(map) => Ok(Wiped(map)),
+        mut other => {
+            other.wipe();
+            Err(VaultError::new(format!(
+                "vault file {} must be a JSON object of key -> {what}",
+                p.display()
+            )))
+        }
     }
 }
 
@@ -119,7 +129,7 @@ pub fn tighten(p: &Path) {
 ///
 /// Gated first ([`linked_on_the_way`]): the mode change follows links, so a vault reached
 /// through one is refused before anything is changed where it points (#1321).
-pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
+pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     if let Ok(p) = file_path(ctx, vault) {
         if let Some(refused) = linked_on_the_way(ctx, &p) {
             return Err(refused);
@@ -128,7 +138,7 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
     }
     let data = load(ctx, vault, "secret")?;
     match data.get(key) {
-        Some(v) => Ok(super::py_str(v)),
+        Some(v) => Ok(Zeroizing::new(super::py_str(v))),
         None => Err(VaultError::not_found(format!(
             "secret '{key}' not found in vault '{}'",
             vault.name
@@ -146,7 +156,8 @@ pub fn keys(ctx: &Ctx, vault: &Vault) -> Result<Vec<String>, VaultError> {
 /// `_write_private`: `payload` into `p` with `p` provably 0600 before a byte lands — or
 /// nothing written at all (#437). Whole or not at all, and never through a link (#429).
 pub fn write_private(p: &Path, payload: &Value) -> Result<(), VaultError> {
-    write_private_text(p, &crate::pyjson::dumps_indent2_unicode(payload))
+    let text = Zeroizing::new(crate::pyjson::dumps_indent2_unicode(payload));
+    write_private_text(p, &text)
 }
 
 /// A vault's file, written whole: [`write_private_text`], gated from [`gate`] rather than from
@@ -291,14 +302,17 @@ pub fn set(
 ) -> Result<(), VaultError> {
     let p = file_path(ctx, vault)?;
     let mut data = load(ctx, vault, "secret")?;
-    data.insert(key.to_string(), Value::String(value.to_string()));
+    if let Some(mut old) = data.insert(key.to_string(), Value::String(value.to_string())) {
+        old.wipe();
+    }
     write_vault(ctx, &p, &json_text(data))?;
     stamp(ctx, &p, key, today)
 }
 
 /// A plain-file vault's text, as [`write_private`] encodes it.
-fn json_text(data: Map<String, Value>) -> String {
-    crate::pyjson::dumps_indent2_unicode(&Value::Object(data))
+fn json_text(mut data: Wiped<Map<String, Value>>) -> Zeroizing<String> {
+    let value = Wiped(Value::Object(std::mem::take(&mut *data)));
+    Zeroizing::new(crate::pyjson::dumps_indent2_unicode(&value))
 }
 
 /// The date `key` was set, in the rotation record beside the vault file at `p` — which is also
@@ -311,19 +325,20 @@ pub fn stamp(ctx: &Ctx, p: &Path, key: &str, today: jiff::civil::Date) -> Result
         Value::String(today.strftime("%Y-%m-%d").to_string()),
     );
     meta.insert(key.to_string(), Value::Object(stamp));
-    write_vault(ctx, &meta_path(p), &json_text(meta))
+    write_vault(ctx, &meta_path(p), &json_text(Wiped(meta)))
 }
 
 /// `delete`: the key, and its date if it had one.
 pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
     let p = file_path(ctx, vault)?;
     let mut data = load(ctx, vault, "secret")?;
-    if data.shift_remove(key).is_none() {
+    let Some(mut removed) = data.shift_remove(key) else {
         return Err(VaultError::not_found(format!(
             "secret '{key}' not found in vault '{}'",
             vault.name
         )));
-    }
+    };
+    removed.wipe();
     write_vault(ctx, &p, &json_text(data))?;
     unstamp(ctx, &p, key)
 }
@@ -333,7 +348,7 @@ pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
 pub fn unstamp(ctx: &Ctx, p: &Path, key: &str) -> Result<(), VaultError> {
     let mut meta = load_meta(ctx, p);
     if meta.shift_remove(key).is_some_and(|v| !v.is_null()) {
-        write_vault(ctx, &meta_path(p), &json_text(meta))?;
+        write_vault(ctx, &meta_path(p), &json_text(Wiped(meta)))?;
     }
     Ok(())
 }

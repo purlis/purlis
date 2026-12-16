@@ -584,13 +584,16 @@ pub fn open_no_link(
 pub fn read_no_link(root: &std::path::Path, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut open = open_no_link(root, path)?;
-    if !open.metadata()?.file_type().is_file() {
+    let metadata = open.metadata()?;
+    if !metadata.file_type().is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!("{} is not a plain file", path.display()),
         ));
     }
-    let mut bytes = Vec::new();
+    // Sized whole before the first byte: a buffer that grows leaves its old copies behind,
+    // and a vault's file is read through here (#3770).
+    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
     open.read_to_end(&mut bytes)?;
     Ok(bytes)
 }

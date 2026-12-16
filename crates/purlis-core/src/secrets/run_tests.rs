@@ -64,12 +64,13 @@ fn a_cli_is_found_on_the_vaults_path_and_hears_only_its_input_and_overlay() {
     )
     .unwrap();
     assert_eq!(ran.code, 0);
-    assert_eq!(ran.stdout, "arg|bound|fed");
-    assert_eq!(ran.stderr, "warned");
+    assert_eq!(ran.stdout.as_str(), "arg|bound|fed");
+    assert_eq!(ran.stderr.as_str(), "warned");
 
     let ran = run(&env, &["vendor".into(), "x".into()], None, &[], None).unwrap();
     assert_eq!(
-        ran.stdout, "x|ambient|",
+        ran.stdout.as_str(),
+        "x|ambient|",
         "no input is /dev/null, never a hang"
     );
 }
@@ -89,20 +90,28 @@ fn a_child_handed_a_connect_token_leaves_the_1password_apps_data_alone() {
     );
 
     let bound = run(&Env::of(&[]), &said, None, &[host.clone(), token], None).unwrap();
-    assert_eq!(bound.stdout, "false", "a Connect token in the overlay");
+    assert_eq!(
+        bound.stdout.as_str(),
+        "false",
+        "a Connect token in the overlay"
+    );
 
     // One in purlis's own environment never reaches the child (#1542), so it is the 1Password
     // app's sign-in, as with none.
     let ambient = Env::of(&[("OP_CONNECT_TOKEN", "connect-fixture")]);
     assert_eq!(
-        run(&ambient, &said, None, &[], None).unwrap().stdout,
+        run(&ambient, &said, None, &[], None)
+            .unwrap()
+            .stdout
+            .as_str(),
         "unset"
     );
 
     let empty = ("OP_CONNECT_TOKEN".to_string(), String::new());
     let none = run(&Env::of(&[]), &said, None, &[host, empty], None).unwrap();
     assert_eq!(
-        none.stdout, "unset",
+        none.stdout.as_str(),
+        "unset",
         "no token is the 1Password app's sign-in, as before"
     );
 }
@@ -124,7 +133,10 @@ fn a_provider_variable_reaches_the_child_only_when_the_vault_declares_it() {
         ("KEPT", "kept"),
     ]);
     assert_eq!(
-        run(&ambient, &said, None, &[], None).unwrap().stdout,
+        run(&ambient, &said, None, &[], None)
+            .unwrap()
+            .stdout
+            .as_str(),
         "unset|unset|unset|unset|unset|kept",
         "no provider variable of purlis's own environment reaches the child"
     );
@@ -136,7 +148,10 @@ fn a_provider_variable_reaches_the_child_only_when_the_vault_declares_it() {
         ("OP_SESSION_acme".to_string(), "bound-session".to_string()),
     ];
     assert_eq!(
-        run(&ambient, &said, None, &declared, None).unwrap().stdout,
+        run(&ambient, &said, None, &declared, None)
+            .unwrap()
+            .stdout
+            .as_str(),
         "bound-token|unset|bound-session|unset|unset|kept",
         "what the vault declares is handed on, and nothing else of its kind"
     );

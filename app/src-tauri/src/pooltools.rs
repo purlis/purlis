@@ -925,7 +925,6 @@ fn values_of(ctx: &Ctx, tool: &Tool) -> Result<Vec<(String, Zeroizing<String>)>,
             continue;
         }
         let read = purlis_core::secrets::cmd::get_value(ctx, &vault, &value.key)
-            .map(Zeroizing::new)
             .map_err(|e| e.message.to_string())?;
         values.push((value.key.clone(), read));
     }
