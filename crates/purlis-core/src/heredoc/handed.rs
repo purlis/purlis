@@ -1208,8 +1208,9 @@ mod tests {
     }
 
     /// **The words a `secret exec`'s reading compares whole are read as the shell hands them
-    /// on** (#9663): each spelling here is asked of `sh`, `bash` and `zsh`, which print the
-    /// word they hand `printf`, and [`as_the_shell_hands_it`] answers what they print. The
+    /// on** (#9663): each spelling here is asked of `sh`, `bash` and `zsh` where it is theirs,
+    /// which print the word they hand `printf`, and [`as_the_shell_hands_it`] answers what they
+    /// print. The
     /// readings are pinned to the shell, not only to each other.
     ///
     /// The shells run with an empty environment and nothing on `PATH` but logging stand-ins for
@@ -1243,44 +1244,51 @@ mod tests {
             let out = crate::forklock::output(&mut printf).ok()?;
             Some(String::from_utf8(out.stdout).expect("utf-8"))
         };
+        // Quotes and backslashes, which every POSIX shell takes off; the ANSI-C `$'…'`, which
+        // bash and zsh decode and dash (Linux's `/bin/sh`) hands on with its `$`; and bash's
+        // translated `$"…"`, which zsh hands on with its `$` too. The lexer every guard reads
+        // through takes each as bash does: the shells a chat's commands run in are bash and zsh.
+        let posix = ["/bin/sh", "/bin/bash", "/bin/zsh"];
+        let spellings: [(&[&str], &[&str]); 3] = [
+            (
+                &[
+                    "'--'",
+                    "\"--\"",
+                    r"\--",
+                    r"-\-",
+                    "-''-",
+                    "-\"\"-",
+                    "''--",
+                    "'secret'",
+                    r"s\ecret",
+                    "\"exec\"",
+                    "ex''ec",
+                    r"e\xec",
+                    "'persona'",
+                    "per\"so\"na",
+                ],
+                &posix,
+            ),
+            (
+                &["$'--'", r"$'\x2d-'", "$'secret'", "e$'x'ec"],
+                &["/bin/bash", "/bin/zsh"],
+            ),
+            (&["$\"--\""], &["/bin/bash"]),
+        ];
         let mut asked = 0;
-        for word in [
-            "'--'",
-            "\"--\"",
-            r"\--",
-            r"-\-",
-            "-''-",
-            "-\"\"-",
-            "''--",
-            "'secret'",
-            r"s\ecret",
-            "\"exec\"",
-            "ex''ec",
-            r"e\xec",
-            "'persona'",
-            "per\"so\"na",
-            "$'--'",
-            r"$'\x2d-'",
-            "$'secret'",
-            "e$'x'ec",
-        ] {
-            let read = as_the_shell_hands_it(word);
-            assert!(
-                COMPARED_WHOLE.contains(&read.as_ref()),
-                "{word:?} read as {read:?}"
-            );
-            for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
-                if let Some(said) = handed(shell, word) {
-                    asked += 1;
-                    assert_eq!(read, said, "{shell} hands {word:?} on as {said:?}");
+        for (words, shells) in spellings {
+            for word in words {
+                let read = as_the_shell_hands_it(word);
+                assert!(
+                    COMPARED_WHOLE.contains(&read.as_ref()),
+                    "{word:?} read as {read:?}"
+                );
+                for shell in shells {
+                    if let Some(said) = handed(shell, word) {
+                        asked += 1;
+                        assert_eq!(read, said, "{shell} hands {word:?} on as {said:?}");
+                    }
                 }
-            }
-        }
-        // A `$"…"` is bash's translated string, which the lexer every guard reads through takes
-        // as bash does; zsh hands it on with its `$`.
-        for shell in ["/bin/sh", "/bin/bash"] {
-            if let Some(said) = handed(shell, "$\"--\"") {
-                assert_eq!(as_the_shell_hands_it("$\"--\""), said, "{shell}");
             }
         }
         assert!(asked > 0, "no shell answered");
