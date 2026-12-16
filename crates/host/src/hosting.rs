@@ -684,6 +684,7 @@ struct Inner {
     orders: crate::code::Orders,
     /// The forge fetches running now, by their send (#9362): what a `code_drop` ends.
     fetches: crate::code::Fetches,
+    partials: OnceLock<Arc<crate::code::Partials>>,
     /// Where this host keeps its own projects (#2046): a runner's `<data>/projects`, each in a
     /// folder named by its id. None, and a hold that names no place is refused.
     projects: OnceLock<PathBuf>,
@@ -1344,6 +1345,7 @@ impl Hosting {
                 code: OnceLock::new(),
                 orders: crate::code::Orders::default(),
                 fetches: crate::code::Fetches::default(),
+                partials: OnceLock::new(),
                 projects: OnceLock::new(),
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
@@ -1707,6 +1709,32 @@ impl Hosting {
     pub fn keeping_projects_in(self, folder: PathBuf) -> Hosting {
         let _ = self.inner.projects.set(folder);
         self
+    }
+
+    /// **A host that keeps what a send of code brought before it was cut off** in `folder`
+    /// (#9353), its own and emptied now, so the window sends only the rest. Set once; a second
+    /// is let go of. A host given none keeps none, and holds nothing of any send.
+    pub fn keeping_partials_in(self, folder: PathBuf) -> Hosting {
+        let _ = self
+            .inner
+            .partials
+            .set(crate::code::Partials::kept_in(folder));
+        self
+    }
+
+    /// The partial sends this host keeps, where it keeps any.
+    pub(crate) fn partials(&self) -> Option<Arc<crate::code::Partials>> {
+        self.inner.partials.get().cloned()
+    }
+
+    /// The runner's last chat ended: what it holds of sends nothing is bringing goes (#9353).
+    fn let_go_of_partials_with_no_chat_left(&self) {
+        let chats = self.state().programs.values().any(|hosted| {
+            !hosted.ended && matches!(hosted.kind, ProgramKind::Harness | ProgramKind::Shell)
+        });
+        if !chats && let Some(partials) = self.partials() {
+            partials.drop_idle();
+        }
     }
 
     /// The order of the repository at `repo` among its sends (#9352).
@@ -2880,6 +2908,10 @@ impl Hosting {
                     stopped,
                     watched: hosting.watched(&at),
                 });
+            }
+            // A Probe is no chat, so its end is not the last chat's.
+            if !a_probe {
+                hosting.let_go_of_partials_with_no_chat_left();
             }
             // With no window to tell its board, the board the host keeps is told (#2194).
             if let Some(channel) = channel.as_ref().filter(|_| !hosting.watched(&at)) {
@@ -4783,7 +4815,8 @@ impl session::Host for Hosting {
                 };
                 self.fetch_forge(&project, repo, asked, peer).await
             }
-            Command::CodeDrop { send_id } => Ok(self.code_drop(send_id)),
+            Command::CodeResume { send_id } => self.code_resume(send_id, peer).await,
+            Command::CodeDrop { send_id } => self.code_drop(send_id, peer).await,
             Command::ReadFile {
                 program,
                 path,

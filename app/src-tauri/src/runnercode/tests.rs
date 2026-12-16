@@ -422,6 +422,7 @@ impl World {
             StandIns::default(),
         )
         .keeping_projects_in(projects.clone())
+        .keeping_partials_in(top.join("runner/code-store/partials"))
         .moving_code_with(Counting {
             moves: purlis_core::codelink::Moves::in_home(top.join("runner")),
             taken: taken.clone(),
@@ -1822,6 +1823,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     let have = vec!["953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned()];
     let refused = |why: &str| NotSent {
         refused: true,
+        code: "missing_base".to_owned(),
         ..NotSent::from(why.to_owned())
     };
 
@@ -2511,4 +2513,30 @@ fn a_hold_made_again_during_a_code_send_is_sent_the_code_again() {
         world.taken.heads_asked() > asked,
         "the code was not sent again to the hold made after the send began"
     );
+}
+
+/// R-037, R-042 (#9347): a send made while the runner's link is down waits for `link_back`, and
+/// the code is taken over the new link, with nothing sent again by the person.
+#[tokio::test(start_paused = true)]
+async fn a_send_made_while_the_link_is_down_waits_for_link_back_and_is_taken() {
+    let world = World::on_paused_time().await;
+    world
+        .on_the_window(|world| World::starts_in_app(&world.sessions))
+        .await
+        .unwrap()
+        .expect("sent");
+    let before = world.taken.bundles();
+    committed(&world.root.join("workspaces/app/web"), "new", "one\n");
+
+    world.faults.cuts_the_link();
+    let sending = world.on_the_window(|world| World::starts_in_app(&world.sessions));
+    // Real time, as the window's own thread waits in it: paused time stands still meanwhile.
+    tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(1)))
+        .await
+        .unwrap();
+    assert!(!sending.is_finished(), "it waits for the link");
+    world.faults.links_again().await;
+
+    sending.await.unwrap().expect("sent");
+    assert!(world.taken.bundles() > before);
 }

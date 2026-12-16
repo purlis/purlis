@@ -223,6 +223,8 @@ fn a_send_out_of_its_time_says_the_limit_and_double_it() {
             within_secs: 0,
             bytes: None,
             send_id: None,
+            sha256: None,
+            from: None,
         }),
         late: Some(CodeSendTime.limit().waited(10, None)),
         ..SendHeld::fixed(1024)
@@ -844,6 +846,7 @@ async fn a_send_whose_last_bytes_went_but_whose_shut_is_slow_is_shut_and_not_sai
     let written = write_the_bundle(
         &mut stream,
         Some(bundle),
+        0,
         1 << 20,
         stalls_after,
         &purlis_session_protocol::code::Moved::default(),
@@ -899,6 +902,7 @@ async fn a_send_whose_bytes_stop_going_is_still_said_stalled() {
     let stalled = write_the_bundle(
         &mut TakesNothing,
         Some(bundle),
+        0,
         1 << 20,
         purlis_session_protocol::code::STALLS_AFTER,
         &purlis_session_protocol::code::Moved::default(),
@@ -1396,6 +1400,8 @@ fn a_moves_work_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_ha
         Vec::new(),
         "refs/heads/main".into(),
         Some(&bundle),
+        None,
+        Duration::MAX,
     );
     host.released.store(true, Ordering::SeqCst);
     host.pressed.store(true, Ordering::SeqCst);
