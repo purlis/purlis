@@ -646,6 +646,7 @@ pub async fn remove_docker_pool(
                 if let Some(forgot) =
                     purlis_core::pools::forget_where_untrusted(&config, &name, elsewhere, &found)
                 {
+                    crate::runnerdispatches::pool_gone(&name);
                     let left = forgot.map_err(|why| refused_said(&why.to_string()))?;
                     let_go_of(&config, &name);
                     return Ok(PoolRemoval::Removed {
@@ -744,8 +745,10 @@ fn forgotten_here(
     config: &std::path::Path,
     name: &str,
 ) -> Result<Vec<purlis_core::pools::LeftThere>, String> {
-    let left = purlis_core::pools::forget_untrusted(config, name)
-        .map_err(|why| refused_said(&why.to_string()))?;
+    let left = purlis_core::pools::forget_untrusted(config, name);
+    // The core may forget the pool and still fail: what was let for it ends either way.
+    crate::runnerdispatches::pool_gone(name);
+    let left = left.map_err(|why| refused_said(&why.to_string()))?;
     let_go_of(config, name);
     Ok(left)
 }
@@ -755,6 +758,8 @@ fn forgotten_here(
 /// (#2865). Both ways of forgetting it come here, the pin-changed Remove's and Forget it here.
 #[cfg(unix)]
 fn let_go_of(config: &std::path::Path, name: &str) {
+    // What chats were let do on a pool of this name ends with it (#9677).
+    crate::runnerdispatches::pool_gone(name);
     crate::notheld::recheck(config);
     crate::poolfollow::forget_waiting(config, name);
 }
@@ -959,8 +964,10 @@ pub fn remove_on(
         name,
         Some(&unpair),
         discarding,
-    )
-    .map_err(|why| refused_said(&why.to_string()))?;
+    );
+    // The core may forget the pool and still fail: what was let for it ends either way.
+    crate::runnerdispatches::pool_gone(name);
+    let removed = removed.map_err(|why| refused_said(&why.to_string()))?;
     // The projects that ran their chats on it run them on no pool now: their marks go (#2846).
     crate::notheld::recheck(&machine.config);
     // Nothing of it waits on chats any more (#2865).

@@ -79,6 +79,7 @@ pub mod dispatchliveness;
 pub mod dispatchmode;
 pub mod dispatchnever;
 pub mod dispatchplace;
+pub mod dispatchpool;
 pub mod dispatchprofiles;
 pub mod dispatchqueue;
 pub mod dispatchrecord;

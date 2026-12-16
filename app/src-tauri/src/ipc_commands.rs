@@ -809,6 +809,7 @@ macro_rules! app_commands {
                 runnerwrites::dismiss_runner_write,
                 runnerdispatches::runner_dispatch,
                 runnerdispatches::approve_runner_dispatch,
+                runnerdispatches::approve_runner_dispatch_keeping,
                 runnerdispatches::refuse_runner_dispatch,
                 dockerpools::set_chats_run_on,
                 dockerpools::follow_project_chats_run_on,
