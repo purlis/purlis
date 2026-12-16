@@ -1047,6 +1047,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "vault_create",
             "vault_identity_move",
             "vault_identity_put",
+            "vault_identity_remove_left",
             "vault_list",
             "vault_open",
             "vault_refresh",

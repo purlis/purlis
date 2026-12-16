@@ -870,6 +870,7 @@ macro_rules! app_commands {
                 vaults::vault_secret_unmark_no_seed,
                 vaults::vault_identity_move,
                 vaults::vault_identity_put,
+                vaults::vault_identity_remove_left,
                 personas::persona_create,
                 personas::persona_remove,
                 personas::persona_edit,

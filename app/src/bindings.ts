@@ -5710,7 +5710,12 @@ export const commands = {
 	 *  The token comes in here and goes straight to the keyring — never the app's environment, never
 	 *  the window, never an error. The preferred path (#271 review, U3).
 	 */
-	vaultIdentityPut: (plane: PlaneId, vault: string, token: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_put", { plane, vault, token })),
+	vaultIdentityPut: (plane: PlaneId, vault: string, variable: string | null, token: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_put", { plane, vault, variable, token })),
+	/**
+	 *  Remove again a keyring item a store replaced and could not remove ([`remove_left_item`]).
+	 *  Names cross, never a value, and only an item purlis wrote down is removed.
+	 */
+	vaultIdentityRemoveLeft: (plane: PlaneId, vault: string, service: string, account: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_remove_left", { plane, vault, service, account })),
 	/**
 	 *  Make a persona: `charter persona create <name> [--role …] [--delegate-when …] [--extends …]`,
 	 *  where `parent` is `--extends` (a word TypeScript keeps for itself).
@@ -10456,6 +10461,11 @@ export type DoctorRow = {
 	 *  calls [`plane_doctor_fix`]. `None` for a row charter cannot fix, and for the app's own.
 	 */
 	fix: DoctorFix | null,
+	/**
+	 *  The vaults whose tab has something to do about a token, on the `vault tokens` row
+	 *  alone (#1528): the dialog draws an **Open** button for each.
+	 */
+	vaults?: string[] | null,
 };
 
 /**  A row's verdict, as the window draws it. */
@@ -23465,12 +23475,11 @@ export type VaultContents = {
 	 */
 	identity_in_app_env: string[],
 	/**
-	 *  How many tokens a store replaced could not be removed from the keyring (#1528): only on
-	 *  the answer to a token stored ([`put_identity`], [`move_identity`]), and only when some
-	 *  were left. The new token is in place; nothing refers to these any more, and the tab says
-	 *  so rather than leaving it to the log.
+	 *  The keyring items a store replaced and could not remove (#1528), from purlis's record of
+	 *  them, so the tab says so each time it opens until they are removed. Read with no keyring
+	 *  question.
 	 */
-	left?: number | null,
+	left_behind: VaultLeftItem[],
 	/**
 	 *  The one note that purlis moved this vault's items under its access rule (ruling V90d,
 	 *  #1180), in the window's words ([`moved_note`]): carried by the first answer that reads
@@ -23497,6 +23506,16 @@ export type VaultIdentity = {
 	 *  `variable` is then the core's word for that, and no variable's name to show.
 	 */
 	kept: boolean,
+};
+
+/**
+ *  One keyring item a store replaced and could not remove: where it is, and the store's
+ *  reason. Never a value.
+ */
+export type VaultLeftItem = {
+	service: string,
+	account: string,
+	why: string,
 };
 
 /**  The entry a linked entry reads, as its row names it. */
