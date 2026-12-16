@@ -9,6 +9,10 @@
 //! sandboxed chat from bringing a clone of this repository across a change to it. A test
 //! fixture that needs such a name is tracked under a neutral one (`<name>.fixture`) and copied
 //! to its real name at test time ([`purlis_core::testfixture`]).
+//!
+//! #7802: the same for what no chat may read. The sandbox denies every state folder's vaults,
+//! fingerprint key and vault links, anywhere (#2071), so a fixture's is tracked as
+//! `vaults.fixture` and never under the name the deny matches.
 
 use std::path::Path;
 
@@ -93,24 +97,81 @@ fn a_file_under_a_folder_a_chat_may_not_make_is_denied_whatever_this_checkout_ho
     );
 }
 
+/// Whether `path` is, or is below, what every chat is denied reading wherever it is: a state
+/// folder's vaults, fingerprint key or vault links, under any spelling and in either case.
+fn in_the_read_deny(path: &str) -> bool {
+    let names: Vec<&str> = path.split('/').collect();
+    names.windows(2).any(|pair| {
+        purlis_core::names::STATE_DIR
+            .spellings()
+            .any(|state| pair[0].eq_ignore_ascii_case(state))
+            && [
+                "vaults",
+                purlis_core::secrets::fingerprint::KEY_FILE,
+                purlis_core::secrets::links::FILE,
+            ]
+            .iter()
+            .any(|kept| pair[1].eq_ignore_ascii_case(kept))
+    })
+}
+
+#[test]
+fn a_vault_folder_is_in_the_read_deny_and_its_neutral_name_is_not() {
+    for path in [
+        "x/.charter/vaults/a.json",
+        "x/.PURLIS/Vaults",
+        ".purlis/fingerprint.key",
+        "x/.charter/vault-links.json",
+    ] {
+        assert!(in_the_read_deny(path), "{path}");
+    }
+    for path in [
+        "x/.charter/vaults.fixture/a.json",
+        "x/.charter/vaults.json",
+        "app/src-tauri/src/vaults/tests.rs",
+    ] {
+        assert!(!in_the_read_deny(path), "{path}");
+    }
+}
+
+/// Every path this repository tracks, read from git's index.
+fn tracked(top: &Path) -> Vec<String> {
+    let mut listed = std::process::Command::new("git");
+    listed
+        .args(["ls-files", "-z"])
+        .current_dir(top)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let out = purlis_core::forklock::output(&mut listed).expect("git runs");
+    assert!(out.status.success(), "git ls-files failed");
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn no_tracked_path_is_one_a_sandboxed_chat_may_not_read() {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let denied: Vec<String> = tracked(&top)
+        .into_iter()
+        .filter(|path| in_the_read_deny(path))
+        .collect();
+    assert!(
+        denied.is_empty(),
+        "tracked under a name no sandboxed chat may read: {denied:?}. Track a fixture's vault \
+         folder as `vaults.fixture` and copy it with purlis_core::testfixture"
+    );
+}
+
 #[test]
 fn no_tracked_path_is_a_name_the_sandbox_denies_a_chat() {
     purlis_core::unsteered!();
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let top = std::fs::canonicalize(&top).expect("the repository's top");
-    let mut listed = std::process::Command::new("git");
-    listed
-        .args(["ls-files", "-z"])
-        .current_dir(&top)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    let out = purlis_core::forklock::output(&mut listed).expect("git runs");
-    assert!(out.status.success(), "git ls-files failed");
-    let listing = String::from_utf8_lossy(&out.stdout);
-    let denied = denied_among(
-        &top.to_string_lossy(),
-        listing.split('\0').filter(|path| !path.is_empty()),
-    );
+    let listing = tracked(&top);
+    let denied = denied_among(&top.to_string_lossy(), listing.iter().map(String::as_str));
     assert!(
         denied.is_empty(),
         "tracked under a name a sandboxed chat may not write: {denied:?}. Track a fixture as \
