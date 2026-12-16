@@ -16847,12 +16847,8 @@ fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant
         target: Some("steward".to_owned()),
     }
     .say();
-    assert_eq!(
-        said,
-        Answer::No {
-            why: purlis_core::dispatchaway::told(&crossing)
-        }
-    );
+    // Not said as kept for the person: a chat's own persona is no pair an Allow could mend.
+    assert_eq!(said, Answer::No { why: crossing });
     assert_eq!(held.chats().open_now().len(), before);
     assert!(
         !held.root().join("workspaces/beta/.worktrees").exists(),
