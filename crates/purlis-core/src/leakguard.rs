@@ -1605,7 +1605,7 @@ fn arms(cmd: &str, cwd: &str, state_dir: &Path, handed: bool) -> Option<String> 
         return None;
     }
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
-    crate::shellseg::on_either_reading(|| {
+    let hit = crate::shellseg::on_either_reading(|| {
         let budget = crate::shellsubst::read_budget(cmd.len());
         let mut at = Inward {
             cwd,
@@ -1620,6 +1620,15 @@ fn arms(cmd: &str, cwd: &str, state_dir: &Path, handed: bool) -> Option<String> 
             functions_read_from: Vec::new(),
         };
         at.reason_from(cmd, &[String::new()], 0)
+    });
+    // A line that spells a vault path out says it reads one, whichever word was refused first
+    // from a place left unknown (#9061).
+    hit.map(|why| {
+        if why == LOST_READ_REASON && names_a_vault_path(cmd) {
+            READ_REASON.to_owned()
+        } else {
+            why
+        }
     })
 }
 
