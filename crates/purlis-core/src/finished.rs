@@ -587,7 +587,7 @@ fn links_read(
 ) -> Links {
     let listed = listed.map_err(|why| vec![format!("the workspace ({why})")])?;
     let (mut unread, there) = linkable(plane, ws, &listed, &|_| false);
-    // Each folder's `git status`, read several at once and said alive after each (#5439).
+    // Each folder's links, read several at once and said alive after each (#5439).
     let read = each_at_once(&there, |(_, at)| targets(at));
     let read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)> = there
         .into_iter()
@@ -669,31 +669,28 @@ pub(crate) fn linked(
     Ok(found)
 }
 
-/// Where each link `git status` names as untracked or ignored in the folder at `at` points,
-/// resolved; a link that points nowhere is left out. `None` where git could not say.
+/// Where each untracked or ignored link in the folder at `at` points, resolved; a link that
+/// points nowhere is left out. `None` where git could not say.
+///
+/// Read with `git ls-files`, never `git status` (#8373): a link a folder makes to another is
+/// not tracked, and `status` reads tracked files too, so one of them git could not read kept
+/// every folder of the workspace. Two reads: the untracked files, then the ignored ones, an
+/// ignored folder named and not read into (`--directory`, and never with
+/// `--no-empty-directory`, which drops the links inside a folder that holds only ignored ones).
 pub(crate) fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
-    let seen = git::run(
-        at,
-        &[
-            "status",
-            "--porcelain",
-            "-z",
-            "--untracked-files=all",
-            "--ignored=matching",
-        ],
-        git::READ,
-    )
-    .ok()
-    .filter(git::Run::ok)?;
+    let others = |more: &[&str]| {
+        let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard"];
+        args.extend_from_slice(more);
+        git::run(at, &args, git::READ).ok().filter(git::Run::ok)
+    };
+    let untracked = others(&[])?;
+    let ignored = others(&["--ignored", "--directory"])?;
     Some(
-        seen.out
+        untracked
+            .out
             .split('\0')
-            .filter_map(|entry| {
-                entry
-                    .strip_prefix("?? ")
-                    .or_else(|| entry.strip_prefix("!! "))
-            })
-            .filter(|path| !path.ends_with('/'))
+            .chain(ignored.out.split('\0'))
+            .filter(|path| !path.is_empty() && !path.ends_with('/'))
             .map(|path| at.join(path))
             .filter(|path| {
                 path.symlink_metadata()
