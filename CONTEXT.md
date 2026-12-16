@@ -119,7 +119,7 @@ workspace's, such as `docs/`: the workspace strip's first tab, drawn as an icon,
 plane and names a workspace with `-w` when it acts on one. It is not a workspace: it has no
 purlis, memory or todos. In code it is still `OUTSIDE`, the strip every chat working in no
 workspace is filed on.
-_Avoid_: master, home, outside every workspace (in UI text), the default workspace
+_Avoid_: master, home (that is a **Home**), outside every workspace (in UI text), the default workspace
 
 **Repo** (of a workspace):
 A clone of a code repository that a workspace holds. It has its own remote and its own rules,
@@ -315,6 +315,31 @@ The same clone at a new path on the same machine. Its first launch finds no othe
 its chats, so the chats keep their ids and the record names the new clone-key (V43).
 _Avoid_: rename (that is a workspace's), relocation
 
+### Homes and clients
+
+**Home** (of a project):
+The **session host** in charge of a project: it holds what waits on the person, takes the answers
+and says what each chat is doing. A project has one home, which may be the home of many projects,
+and every **client** attaches to it. A home belongs to one person, never talks to another home and
+never moves by itself; teammates in the same project each have their own. It belongs to
+**Project** (ADR 0134).
+_Avoid_: server, daemon, master, main device, home (for a runner's storage folder, in the same
+sentence as this one)
+
+**Client** (of a home):
+Anything that shows a home and asks it to act: the window, a paired phone. It holds no truth of
+its own, and it has the rights of its kind, which the home holds. A **runner** is not a client,
+and neither is a chat: a chat's hooks and commands report to the host and never answer its asks
+(ADR 0068 §5). It belongs to **Project** (ADR 0134).
+_Avoid_: viewer, frontend, remote, second screen
+
+**Relay**:
+A service that joins the outward connections of a **client** and a **home**, so that neither has
+to listen, and cannot read what passes between them. None is built. ADR 0078 names it too, as a
+later **connector** to a runner. It belongs to **Project** (ADR 0134).
+_Avoid_: bridge (that is `purlis bridge`), tunnel, proxy, server; relay (for the desktop's host
+passing a window's commands to a runner: say it *relays* them)
+
 ### Runs and devices
 
 **Run**:
@@ -427,7 +452,7 @@ purlis starts is **governed** (W8, ADR 0076).
 _Avoid_: cloud chat, external agent, remote runner (that is a **Runner**)
 
 **Device**:
-A machine purlis runs on: a desktop, a runner, or later a viewer. Each has a random id kept in
+A machine purlis runs on: a desktop, a runner, or a paired phone. Each has a random id kept in
 its machine store, which is how records, events and the audit say where something happened. Its
 hostname is a label, never a key. The operator on a device is its **local principal**
 (`local:<device>/<os-user>`), and purlis never sends it anywhere without an account (ADR 0066).
@@ -507,7 +532,7 @@ _Avoid_: login (unqualified), auth method, account (that is who a model is bille
 The process that owns every **hosted program** on a device, every chat's terminal and every
 browser, one per OS user per device. On a desktop the window starts it with its own binary and
 is its first client; on a machine with no window it is `purlis serve` (ADR 0068, amended for
-#1997).
+#1997). The one in charge of a project is its **home** (ADR 0134).
 _Avoid_: daemon, server (in UI text), backend
 
 **Hosted program**:
@@ -581,7 +606,8 @@ nothing across versions (ADR 0068 §4, FD-26).
 _Avoid_: session protocol (for any of it), public API
 
 **Runner**:
-A device, other than the one the window is on, whose own session host runs a workspace's chats,
+A device, other than the one the window is on, whose own session host runs chats for a **home**,
+is not one, and runs a workspace's chats,
 serves a version of one of its repos, or runs browsers, as its **label** says; one marked owned
 may run chats and browsers in one session host; a cluster pool's runner is marked by the person
 alone, per pool, in the window (*This is my own*, `owned` in `runners.json`), and that mark gates
