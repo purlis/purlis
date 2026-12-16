@@ -135,6 +135,7 @@ fn a_run_that_passes_every_check_is_the_personas_tool_on_the_pool_as_it_is_now()
         Ok(Checked {
             persona: "devops".into(),
             tool: kubectl(),
+            declared: kubectl(),
             bound: builds("a"),
             run: "r1".into(),
         })

@@ -3848,6 +3848,7 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         tool: "kubectl".into(),
         vault: "team".into(),
         declared: "d".into(),
+        line: "kubectl".into(),
         changed: None,
         since: 1_700_000_000,
         waited: false,
