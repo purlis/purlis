@@ -355,12 +355,13 @@ fn tries_stop_within_the_patience_and_say_how_long_it_was() {
 
 /// #8267: only what may be asked twice is.
 #[test]
-fn only_a_read_a_close_and_a_read_receipt_may_be_asked_twice() {
+fn only_what_does_the_same_asked_twice_may_be_asked_twice() {
     assert!(may_ask_twice(&What::List));
     assert!(may_ask_twice(&What::Output { of: 9 }));
     assert!(may_ask_twice(&What::Read { of: 9 }));
     assert!(may_ask_twice(&What::Close { of: 9 }));
-    assert!(!may_ask_twice(&What::Cancel { of: 9 }));
+    assert!(may_ask_twice(&What::Cancel { of: 9 }));
+    assert!(may_ask_twice(&What::PassOn { to: 9, note: None }));
     assert!(!may_ask_twice(&What::Tell {
         to: 9,
         text: "x".to_owned()
