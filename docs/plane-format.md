@@ -5139,12 +5139,14 @@ before it is stored.
   same restart (`said-<old>/` to `said-<new>/`). Only the app writes either.
 - **Read by:** `charter hook userpromptsubmit` (`chat-<n>/`, `<n>` from `$CHARTER_SESSION_ID`)
   and `charter hook sessionstart` (`workspace-<ws>/`, the session's workspace, or `plane-root/`
-  for a session at the plane root). **The hook reads, and the app takes**: the hook reads each
-  file (`handback::waiting`) and asks the app over the hook socket to take what it read
-  (`TookHandbacks`); the app removes each file and says which it wrote there
-  (`handback::took_waiting`), so a report reaches one turn. Where no app answers, the hook takes
-  them itself (`handback::take`). The same `userpromptsubmit` hook reads `said-<n>/`
-  (`dispatchtalk::waiting`), and the app takes those (`TookMessages`, `dispatchtalk::took`).
+  for a session at the plane root). **The hook reads and prints, and only then the app takes**
+  (#8411): the hook reads each file (`handback::waiting`), asks the app over the hook socket
+  which it wrote there (`OwnHandbacks`), prints, and asks it to take what it printed
+  (`TookHandbacks`, `handback::took_waiting`). A take the app never carries out leaves the file,
+  and the next turn is handed it again. Where no app can be reached, a hook outside the sandbox
+  takes them itself. The same `userpromptsubmit` hook reads `said-<n>/`
+  (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
+  `dispatchtalk::took`).
   **Sealed:** each report's file carries `seal`, an HMAC-SHA256 under the plane's
   `fingerprint.key` of the report, its folder and its file's name, which only the app can make.
   A report whose seal does not hold where it waits is handed as a chat's words alone: its
