@@ -140,6 +140,57 @@ fn a_quoted_value_that_names_a_scope_is_refused_as_that() {
 }
 
 #[test]
+fn a_colon_is_read_only_in_a_labels_or_a_milestones_value() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let cause = Refusal::SearchNotCarried(SearchRef::QuotedColon);
+    for q in [
+        "x:\"a: b\" repo:acme/app",
+        "x:org:\"a: b\" repo:acme/app",
+        "LABEL:\"a: b\" repo:acme/app",
+        "--label:\"a: b\" repo:acme/app",
+        "author:\"a: b\" repo:acme/app",
+        "label:\"тип: баг\" repo:acme/app",
+    ] {
+        for out in [search(&s, q), rest_search(&s, q)] {
+            assert!(is_refused(&out, cause), "{q}: {out:?}");
+        }
+    }
+    assert!(cause.advice().expect("advice").contains("label:"));
+}
+
+#[test]
+fn an_operator_beside_a_colon_in_a_value_is_refused_as_the_operator() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let cause = Refusal::SearchNotCarried(SearchRef::Operator);
+    for q in [
+        "repo:acme/app label:\"a OR is:issue\"",
+        "repo:acme/app label:\"x: y NOT z\"",
+        "repo:acme/app -milestone:\"v1: and v2\"",
+        "repo:acme/app label:\"a: || b\"",
+    ] {
+        for out in [search(&s, q), rest_search(&s, q)] {
+            assert!(is_refused(&out, cause), "{q}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn a_query_that_cannot_be_read_is_not_said_to_be_the_operator() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        "repo:acme/app OR 'x'",
+        "( is:open OR repo:acme/app",
+        "repo:acme/app OR is:open )",
+    ] {
+        let out = search(&s, q);
+        assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
+    }
+}
+
+#[test]
 fn a_colon_beside_a_letter_beyond_ascii_is_not_read() {
     purlis_core::unsteered!();
     let s = scene();
