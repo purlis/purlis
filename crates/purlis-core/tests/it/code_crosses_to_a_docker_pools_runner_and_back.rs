@@ -377,21 +377,18 @@ fn a_successor_is_seeded_with_its_predecessors_branches_alone() {
     let mut removes_new = Removes(docker.clone(), None);
     let new = made(&mut removes_new);
 
+    // The data home by its own name, never a glob: the runner's host writes its git hooks into
+    // purlis's app data folder beside it (`hoststart::Kit::installed_beside`).
     let repo = format!(
-        "$(ls -d {})/{}/{PROJECT}/workspaces/app/repos/web",
-        purlis_core::datahome::IN_A_RUNNER_CONTAINER,
-        purlis_core::datahome::PROJECTS
-    );
-    let there = format!(
-        "d=$(ls -d {})/{}/{PROJECT}/workspaces/app/repos/web",
-        purlis_core::datahome::IN_A_RUNNER_CONTAINER,
+        "\"$HOME\"/.local/share/{}/{}/{PROJECT}/workspaces/app/repos/web",
+        purlis_core::names::DATA_HOME.write,
         purlis_core::datahome::PROJECTS
     );
     let tip = in_the_runner(
         &docker,
         &old,
         &format!(
-            "{there} && mkdir -p \"$d\" && cd \"$d\" && git init -q -b fix . && \
+            "mkdir -p {repo} && cd {repo} && git init -q -b fix . && \
              git -c user.name=Chat -c user.email=chat@example.invalid -c commit.gpgsign=false \
              commit -q --allow-empty -m work && \
              git update-ref refs/purlis/snapshots/fix HEAD && git rev-parse HEAD"
@@ -411,7 +408,8 @@ fn a_successor_is_seeded_with_its_predecessors_branches_alone() {
         )
         .expect("the seed ran");
 
-    assert!(said.is_some(), "the predecessor is this desktop's own");
+    let said = said.expect("the predecessor is this desktop's own");
+    assert!(said.starts_with("seeded 1, left alone 0"), "{said}");
     assert_eq!(
         in_the_runner(
             &docker,
