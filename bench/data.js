@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797435327281,
+  "lastUpdate": 1797435393173,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78918,6 +78918,48 @@ window.BENCHMARK_DATA = {
             "value": 102.352582,
             "unit": "ms",
             "extra": "median of 5 runs: 102.071, 102.336, 102.353, 102.499, 102.590 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c32ec3ad4022f92ede62fc115d162eacdaf6cead",
+          "message": "Quiet-task notice: a look that finds nothing running says may have ended at once; where purlis cannot look, it says so at 20 minutes (#9690) (#9750)\n\n* Quiet-task notice: a look that finds nothing running says may have ended at once; one that could not tell, first look included, never does (#9690)\n\nThe declared-time hold is dropped: since #9689 split \"could not tell\" from\n\"nothing holds it\", a positive look is evidence, and --until is already\nbounded at 2 h (MOST_DECLARED_WAIT), so a 2 h cap would change nothing.\nEvery \"could not tell\" now notes nothing until STILL_RUNNING_AT_MOST, then\nRunningLong. A new stretch forgets the program an earlier one ran.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YA8V3BA7V60V811TAT6SFN\nPurlis-Persona: steward\n\n* Test: where purlis cannot look, a quiet task is noted at twenty minutes, saying so (#9690 review, red first)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YQRG85G8K42Z5R1TVF4JEH\nPurlis-Persona: steward\n\n* Quiet-task notice: where purlis cannot look (no lsof, no process id) the task is noted at 20 minutes saying so; a failed look held to the cap never says the command runs (#9690)\n\nSplits the quiet look's could-not-tell in two. A look that failed (lsof\nfailing or too slow) is a passing miss: it notes nothing, and a stretch\nwhose looks all fail is noted at two hours as Note::CouldNotTellLong,\nin words that never claim the command runs. Where purlis cannot look at\nall (no lsof binary, or a host that names no process id for the task),\nRunning::CannotLook notes the task at once, at 20 minutes, as before\n#9570, saying purlis cannot tell there whether the command still runs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YQRG85G8K42Z5R1TVF4JEH\nPurlis-Persona: steward\n\n* test: narrow the quiet note's \"still running\" check to the note's own words (#9690)\n\nwhere_purlis_cannot_look_a_quiet_task_is_noted_at_twenty_minutes_saying_so_9690\nasserted the whole message had no \"still running\". The CannotLook note is\nright (\"purlis cannot tell here whether the command still runs\"), but\nquiet_said then closes with purlis's standard sentence about the TASK, \"It is\nstill running, and purlis ends nothing for it.\", which is true and tripped\nthe check.\n\nThe test now splits off that sentence and asserts the note's own words have\nno \"still running\". It stays red for a note that claims the command runs:\nwith #9701's wording, StillRunning (\"own that is still running: `cargo`\")\nand RunningLong (\"own that is still running but may be stuck\") both carry\n\"still running\" before the task sentence, so both fail it; CannotLook\npasses. The window check is unchanged: in_window's CannotLook arm has no\ntask sentence. The core wording tests read Note::said/in_window alone, which\nnever carry the task sentence, so they need no change.\n\nDocs of the #9648 and #9690 core tests no longer list a missing lsof as a\nfailed look: that is Running::CannotLook, with words of its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ZATAXE33NCY1HF10X0DPX8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T14:43:25Z",
+          "tree_id": "6f3ba1cf84d786634b35a76f6b896fd6066f50d7",
+          "url": "https://github.com/purlis/purlis/commit/c32ec3ad4022f92ede62fc115d162eacdaf6cead"
+        },
+        "date": 1797435381032,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.38532,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.378, 0.385, 0.385, 0.386, 0.387 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.413414000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.213, 16.226, 16.413, 16.483, 16.891 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.48248899999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.844, 101.386, 101.482, 101.491, 101.729 ms"
           }
         ]
       }
