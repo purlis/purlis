@@ -534,7 +534,8 @@ is otherwise the same on main and on the change.
 
 **And the leak guard reads one more form (#8627, ADR 0125 amended 2026-12-16).** One key moved,
 `lr`, from `null` to the new refusal, on oracle row 142 (`doas a-b=1 cat <vault file>`): the
-guard does not know `doas` as a wrapper, and reads the words it is handed all the same. So did
+row's program is the word after `doas`, which is no assignment, so what it is handed is
+read. So did
 generated rows 1074, 1490, 1671, 2130 and 2341 (`tee` and `git show` handed a protected path).
 And a read refused for a place the guard lost, on a line that spells no protected path, now says
 so (#9061): those among generated rows 1353 and 1408. No verdict loosened.

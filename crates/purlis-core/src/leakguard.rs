@@ -127,7 +127,8 @@ use crate::shellwrap::{self, base_lower};
 /// `tr`, `curl --upload-file` and `git show HEAD:<path>` all read a file without appearing
 /// here. The list is deliberately NOT widened — the missing name is always the next one, while
 /// every added name buys false positives on ordinary work, and a guard that denies real
-/// commands gets switched off.
+/// commands gets switched off. [`leak_reason`]'s last pass reads what those others are handed
+/// (#8627).
 const READERS: [&str; 16] = [
     "cat", "less", "more", "head", "tail", "bat", "nl", "tac", "xxd", "od", "strings", "grep",
     "rg", "ag", "awk", "sed",
@@ -417,7 +418,10 @@ pub const LINK_REASON: &str = "links to a vault/secret path: a read through the 
 pub const HANDED_REASON: &str = "hands a vault/secret path, or purlis's state folder, to a \
      program that may copy, pack, send or print what it holds. Use `purlis … secret exec --env \
      NAME=<key> -- <cmd>`, or `--file ENVVAR=<key>` for a tool that needs a path; to work on \
-     the rest of a tree, leave the state folder out (`--exclude=.purlis`).";
+     the rest of a tree, leave the state folder out (`--exclude=.purlis`). If the word is only \
+     text (a message, a note), put the text in a file and hand the program the file; to write \
+     into the folder, name the file in full; otherwise ask the person to run it in their own \
+     terminal.";
 
 /// The refusal of a relative read from a place the line leaves unknown (#9061): the file may
 /// be no secret at all, so it does not say that the line reads one.
@@ -1601,7 +1605,7 @@ pub(crate) fn read_by_the_arms(cmd: &str, cwd: &str, state_dir: &Path) -> Option
 
 /// [`read_by_the_arms`]; with `handed`, the words of every program are read as paths too.
 fn arms(cmd: &str, cwd: &str, state_dir: &Path, handed: bool) -> Option<String> {
-    if handed && !spells_the_state_folder(cmd) {
+    if handed && !spells_the_state_folder(cmd) && Line::of(cmd, cwd).cwd_in_state.is_none() {
         return None;
     }
     // Read twice where a `${…}` held a blank ([`shellseg::on_either_reading`], #7709, round 4).
@@ -1641,19 +1645,54 @@ pub const UNREAD_NEAR_A_VAULT_REASON: &str = "names a vault/secret path and runs
      `purlis … secret exec --env NAME=<key> -- <cmd>`.";
 
 /// Whether `text` spells the state folder's name, or a dot segment the shell may complete into
-/// it, its quotes and backslashes taken out.
+/// it: its line continuations, quotes and backslashes taken out, or holding a `$'…'` string,
+/// which may spell anything.
 fn spells_the_state_folder(text: &str) -> bool {
     static SPELT: OnceLock<Regex> = OnceLock::new();
     let spelt = SPELT.get_or_init(|| {
         let states = crate::names::state_alternation();
-        Regex::new(&format!(r"(?i)\.(?:(?:{states}|edm)|[a-z-]*[*?\[{{$])"))
-            .expect("the state name pattern compiles")
+        Regex::new(&format!(
+            r"(?i)\.(?:(?:{states}|edm)|[a-z-]*[*?\[{{$`(+@!~^#])"
+        ))
+        .expect("the state name pattern compiles")
     });
-    let unquoted: String = text
+    let joined = shellseg::splice_continuations(text);
+    if joined.contains("$'") {
+        return true;
+    }
+    let unquoted: String = joined
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
     spelt.is_match(&unquoted)
+}
+
+/// Whether `word` holds the state folder's own name as a path of its own, wherever in the word:
+/// a script a shell or an interpreter runs, a volume's `source:target`, a pattern.
+fn holds_the_state_folder(word: &str) -> bool {
+    static HELD: OnceLock<Regex> = OnceLock::new();
+    HELD.get_or_init(|| {
+        let states = crate::names::state_alternation();
+        Regex::new(&format!(
+            r"(?i)(?:^|[^\w.-])\.(?:{states}|edm)/?(?:$|[^\w./-])"
+        ))
+        .expect("the state folder pattern compiles")
+    })
+    .is_match(word)
+}
+
+/// Whether a segment of `word` is a dot name an expansion, a substitution or a zsh group may
+/// complete into the state folder's: what is written before it begins one.
+fn may_complete_to_the_state_folder(word: &str) -> bool {
+    word.split('/').any(|segment| {
+        segment.starts_with('.')
+            && segment.find(['$', '`', '(']).is_some_and(|at| {
+                let written = segment[..at].to_ascii_lowercase();
+                crate::names::STATE_DIR
+                    .spellings()
+                    .any(|name| name.to_ascii_lowercase().starts_with(&written))
+            })
+    })
 }
 
 /// How many directories [`leak_reason`] reads a substitution's command from.
@@ -1677,9 +1716,13 @@ struct Line<'a> {
     /// The pass that reads the words of every program as paths (#8627), after every other
     /// reading has passed the line.
     handed: bool,
-    /// In that pass, the text spells the state folder outside its heredoc bodies
-    /// ([`spells_the_state_folder`]).
+    /// In that pass, the text or one around it spells the state folder in a line a shell runs
+    /// ([`spells_the_state_folder`]), or the call stands in it.
     near: bool,
+    /// The text is a substitution in one that runs a program which may open what it is given.
+    fed: bool,
+    /// The line defines a function or an alias, or may, so a program's name says nothing.
+    redefines: bool,
 }
 
 /// What a line does that leaves its moves in doubt, beyond how each is joined to the command
@@ -1722,15 +1765,18 @@ struct Doubts {
 
 /// Whether every `eval` in `raw` runs what a program that only prints an environment printed
 /// (`eval "$(ssh-agent -s)"`, `fnm env`, `brew shellenv`): assignments and exports, which move
-/// the shell nowhere (#9061). The program is named bare or from `/`, with flags alone, and the
-/// line defines no function or alias that could stand in for it. An `eval` spelt any other way,
+/// the shell nowhere (#9061). The program is named bare or from where it is installed, with
+/// flags alone, and the line defines no function or alias and sets no search path that could
+/// put another in its place. An `eval` spelt any other way,
 /// quoted apart or not, leaves the answer no.
 fn only_prints_an_environment(raw: &str) -> bool {
     static PRINTER: OnceLock<Regex> = OnceLock::new();
     static REDEFINED: OnceLock<Regex> = OnceLock::new();
     let printer = PRINTER.get_or_init(|| {
-        let run = r"\$\([ \t]*(?:/(?:[\w.-]+/)*)?(?:ssh-agent(?:[ \t]+-[cks])*|fnm[ \t]+env(?:[ \t]+--?[\w=-]+)*|brew[ \t]+shellenv(?:[ \t]+[a-z]+)?)[ \t]*\)";
-        Regex::new(&format!(r#"(?:^|[;&|\n])[ \t]*eval[ \t]+(?:"{run}"|{run})[ \t]*"#))
+        let run = r"\$\([ \t]*(?:(?:/usr/bin/)?ssh-agent(?:[ \t]+-[ks])*|fnm[ \t]+env(?:[ \t]+--?[\w=-]+)*|(?:(?:/opt/homebrew|/usr/local|/home/linuxbrew/\.linuxbrew)/bin/)?brew[ \t]+shellenv(?:[ \t]+[a-z]+)?)[ \t]*\)";
+        Regex::new(&format!(
+            r#"(?:^|[;&|\n])[ \t]*eval[ \t]+(?:"{run}"|{run})[ \t]*(?:[12]?>[ \t]*/dev/null[ \t]*)?"#
+        ))
             .expect("the environment printer pattern compiles")
     });
     let redefined = REDEFINED.get_or_init(|| {
@@ -1738,6 +1784,8 @@ fn only_prints_an_environment(raw: &str) -> bool {
             r"\b(?:ssh-agent|fnm|brew)[ \t]*\([ \t]*\)",
             r"|\bfunction[ \t]+(?:ssh-agent|fnm|brew)\b",
             r"|\balias\b",
+            r"|\b(?:PATH|path)\+?=",
+            r"|\b(?:hash|rehash|command_not_found_handle)\b",
         ))
         .expect("the redefinition pattern compiles")
     });
@@ -2982,6 +3030,8 @@ impl<'a> Line<'a> {
             // The last pass alone, and each text of it for itself ([`Inward::reason_at`]).
             handed: false,
             near: false,
+            fed: false,
+            redefines: false,
             cwd_in_state: in_state.then_some(cwd),
             climbs: run > 0,
             // Each text adds its own, from its words ([`Inward::reason_at`]).
@@ -3050,7 +3100,9 @@ impl Inward<'_> {
     /// defines is not there after it.
     fn reason_from(&mut self, cmd: &str, starts: &[String], depth: usize) -> Option<String> {
         let kept = self.functions.len();
+        let outer = self.line;
         let hit = self.reason_at(cmd, starts, depth);
+        self.line = outer;
         if self.functions.len() != kept {
             self.functions.truncate(kept);
             self.functions_read_from.clear();
@@ -3130,14 +3182,11 @@ impl Inward<'_> {
         }
         let sources = Sources::of_text(&stripped);
         // What this text leaves in doubt, beside what the texts around it do (#8971 round 2).
-        let line = Line {
-            near: self.line.handed && {
-                let commands = crate::shellsubst::scan(cmd, true);
-                commands.map_or_else(
-                    || spells_the_state_folder(cmd),
-                    |scan| spells_the_state_folder(&scan.as_commands(true)),
-                )
-            },
+        let mut line = Line {
+            near: self.line.handed
+                && (self.line.near
+                    || self.line.cwd_in_state.is_some()
+                    || spells_the_state_folder(&stripped)),
             doubts: self
                 .line
                 .doubts
@@ -3166,6 +3215,15 @@ impl Inward<'_> {
                 c.straight = false;
             }
         }
+        line.redefines |= !self.functions.is_empty() || line.doubts.not_builtin;
+        // Which segments hand their output on to a program that may open the names in it.
+        let mut fed_on = vec![false; segments.len()];
+        if line.near {
+            for k in (0..segments.len().saturating_sub(1)).rev() {
+                fed_on[k] =
+                    piped.get(k) == Some(&true) && (takes_names(&segments[k + 1]) || fed_on[k + 1]);
+            }
+        }
         // Where the shell may stand when a substitution runs: every directory a segment starts
         // in.
         let mut heres: Vec<String> = Vec::new();
@@ -3179,6 +3237,7 @@ impl Inward<'_> {
                 self.cwd,
                 line,
                 self.state_dir,
+                &fed_on,
                 &mut heres,
             ) {
                 return Some(hit);
@@ -3211,6 +3270,7 @@ impl Inward<'_> {
                     self.cwd,
                     line,
                     self.state_dir,
+                    &[],
                     &mut elsewhere,
                 ) {
                     return Some(hit);
@@ -3224,10 +3284,47 @@ impl Inward<'_> {
         if depth >= guardcaps::MAX_NESTING || heres.len() > RELOCATIONS {
             return Some(too_big_to_check());
         }
+        self.line.near = line.near;
+        self.line.redefines = line.redefines;
+        self.line.fed = line.near && (line.fed || segments.iter().any(|seg| may_open(seg)));
         inner
             .iter()
             .find_map(|text| self.reason_from(text, &heres, depth + 1))
     }
+}
+
+/// Whether the segment `seg`, taking names on its input, may open them.
+fn takes_names(seg: &[String]) -> bool {
+    seg.iter()
+        .any(|w| matches!(w.as_str(), "while" | "read" | "xargs" | "parallel"))
+        || shellwrap::is_string_shell(&base_lower(&shellwrap::split_env_chdir(seg).prog))
+}
+
+/// Whether the program of `seg` may open a path it is given: none of those that take one by its
+/// name, and not git or purlis, whose words are read by their own rules.
+fn may_open(seg: &[String]) -> bool {
+    let prog = shellwrap::split_env_chdir(seg).prog;
+    let base = base_lower(&prog);
+    !prog.is_empty()
+        && !NAMES_ONLY.contains(&base.as_str())
+        && !CHARTER_PROGS.contains(&base.as_str())
+        && !matches!(base.as_str(), "find" | "git" | "cd" | "pushd" | "popd")
+}
+
+/// Whether `prog` is the program its name says: named bare, or from a system folder.
+fn is_that_program(prog: &str) -> bool {
+    !prog.contains('/')
+        || [
+            "/bin/",
+            "/usr/bin/",
+            "/usr/local/bin/",
+            "/opt/homebrew/bin/",
+        ]
+        .iter()
+        .any(|folder| {
+            prog.strip_prefix(folder)
+                .is_some_and(|name| !name.contains('/'))
+        })
 }
 
 /// `segments` with each function definition's header taken off the front of its segment
@@ -3281,6 +3378,7 @@ fn reason_in(
     cwd: &str,
     line: Line<'_>,
     state_dir: &Path,
+    fed_on: &[bool],
     heres: &mut Vec<String>,
 ) -> Option<String> {
     // Where the shell stands, and the places a move back may go to.
@@ -3571,27 +3669,43 @@ fn reason_in(
                     });
                 }
                 dirs.link = false;
-            } else if line.near
-                && !READERS.contains(&base.as_str())
-                && base != "gh"
-                && base != "glab"
-                && !is_charter(&it.prog, &it.argv)
-            {
-                // Any other program handed a secret path, or the state folder, may copy, pack,
-                // send or print what it holds (#8627). Its words are read as a link's targets
-                // are, so the state folder counts however it is spelt. A place the line leaves
-                // unknown is no reason here: every program takes words, and only those that
-                // name a secret from where the shell is known to stand are refused.
+            }
+            // Any other program handed a secret path, or the state folder, may copy, pack,
+            // send or print what it holds (#8627). An exemption is by the program's own name.
+            // Words are read as a link's targets are, so the state folder counts however it is
+            // spelt. A place the line leaves unknown is no reason here: every program takes
+            // words, and only those that name a secret are refused.
+            let genuine = !line.redefines && is_that_program(&it.prog);
+            let read_its_own_way = genuine
+                && (READERS.contains(&base.as_str())
+                    || matches!(base.as_str(), "gh" | "glab")
+                    || CHARTER_PROGS.contains(&base.as_str()));
+            if line.near && !matches!(base.as_str(), "ln" | "link") && !read_its_own_way {
+                let fed = line.fed || fed_on.get(k) == Some(&true);
+                let handed = handed_operands(if genuine { &base } else { "" }, &it.argv, fed);
                 let guessed = dirs.guess;
                 (dirs.link, dirs.guess) = (true, false);
-                if let Some(hit) = opens(&handed_operands(&base, &it.argv), dirs, sources) {
-                    return Some(if hit == READ_REASON {
-                        HANDED_REASON.to_owned()
-                    } else {
+                if let Some(hit) = opens(&handed, dirs, sources) {
+                    return Some(if hit == guardcaps::too_deep_refusal() {
                         hit
+                    } else {
+                        HANDED_REASON.to_owned()
                     });
                 }
                 (dirs.link, dirs.guess) = (false, guessed);
+                // A script a shell or an interpreter is handed may stand in any word of its
+                // segment, a here-string's too.
+                let runs_text = shellwrap::is_string_shell(&base)
+                    || heredoc::is_executor(&base)
+                    || base == "eval";
+                let words: &[String] = if runs_text { toks } else { &handed };
+                if words
+                    .iter()
+                    .filter(|w| !LEAVES_OUT.iter().any(|option| w.starts_with(option)))
+                    .any(|w| holds_the_state_folder(w) || may_complete_to_the_state_folder(w))
+                {
+                    return Some(HANDED_REASON.to_owned());
+                }
             }
             // …and the operand that CONTAINS the vault directory without naming it (#474). The two
             // arms above decide on the TEXT of the operand, so `grep -rn TOKEN .` from the plane
@@ -3697,6 +3811,16 @@ fn opens(paths: &[String], dirs: &mut Dirs<'_>, sources: &Sources) -> Option<Str
                         .any(|base| opened.from(&pypath::join(cwd, base), true))
             })
     };
+    // Each word is joined onto each place, so the two lengths multiply (#8627).
+    if line.handed
+        && link
+        && paths
+            .len()
+            .saturating_mul(places.iter().map(String::len).sum::<usize>())
+            > HANDED_WORK
+    {
+        return Some(too_big_to_check());
+    }
     for path in paths {
         // Where the line leaves the place unknown, a relative read may be anywhere, the state
         // folder too ([`Doubts::lost`], #8971 round 2). `-` is the standard input.
@@ -3959,15 +4083,22 @@ fn git_chdir(chdir: &str, argv: &[String]) -> Option<(String, usize)> {
 /// that is handed a secret path or the state folder, is refused: the next program that copies
 /// is always one a list of copiers lacks. `find` and `git` are read by what they are asked to
 /// do ([`handed_operands`]).
-const NAMES_ONLY: [&str; 27] = [
-    "ls", "stat", "test", "[", "[[", "echo", "printf", "mkdir", "rmdir", "chmod", "chown", "chgrp",
-    "touch", "rm", "du", "tree", "basename", "dirname", "realpath", "readlink", "true", "false",
-    ":", "export", "declare", "typeset", "local",
+const NAMES_ONLY: [&str; 37] = [
+    "ls", "eza", "exa", "lsd", "stat", "test", "[", "[[", "echo", "printf", "print", "mkdir",
+    "rmdir", "chmod", "chown", "chgrp", "touch", "rm", "du", "tree", "basename", "dirname",
+    "realpath", "readlink", "which", "type", "pwd", "true", "false", ":", "export", "declare",
+    "typeset", "local", "readonly", "set", "unset",
+];
+
+/// Those of them, and `find`, whose output is the names: handed on to a program that may open
+/// them, they are read as that program's words are.
+const LISTERS: [&str; 12] = [
+    "ls", "eza", "exa", "lsd", "find", "echo", "printf", "print", "du", "realpath", "readlink",
+    "tree",
 ];
 
 /// git's subcommands that take a path and print nothing the file at it holds.
-const GIT_NAMES_ONLY: [&str; 10] = [
-    "add",
+const GIT_NAMES_ONLY: [&str; 9] = [
     "check-ignore",
     "status",
     "ls-files",
@@ -3978,6 +4109,9 @@ const GIT_NAMES_ONLY: [&str; 10] = [
     "checkout",
     "restore",
 ];
+
+/// The most bytes of places times words the last pass joins (#8627).
+const HANDED_WORK: usize = 1 << 22;
 
 /// Options whose value leaves a path out, so naming the state folder there opens nothing.
 const LEAVES_OUT: [&str; 4] = [
@@ -3990,30 +4124,47 @@ const LEAVES_OUT: [&str; 4] = [
 /// The words of `argv`, run as the program `base`, that are read as paths the program may open
 /// (#8627). Words that are text to it (a message, a search pattern) and paths it leaves out are
 /// not among them.
-fn handed_operands(base: &str, argv: &[String]) -> Vec<String> {
+fn handed_operands(base: &str, argv: &[String], fed: bool) -> Vec<String> {
     let args = argv.get(1..).unwrap_or_default();
-    // `du --files0-from=<file>` reads the file and names what it holds in its errors.
-    let lists_from_a_file = args.iter().any(|w| w.starts_with("--files0-from"));
+    if fed && LISTERS.contains(&base) {
+        return args.to_vec();
+    }
+    // `du --files0-from=<file>` (GNU takes any prefix of it) and `tree --fromfile <file>` read
+    // the file and name what it holds.
+    let lists_from_a_file = args.iter().any(|w| match base {
+        "du" => w.starts_with("--f"),
+        "tree" => ["--from", "--gitfile", "--infofile"]
+            .iter()
+            .any(|option| w.starts_with(option)),
+        _ => false,
+    });
     if NAMES_ONLY.contains(&base) && !lists_from_a_file {
         return Vec::new();
     }
     match base {
         "git" => git_handed(args),
         "find" => {
-            // Without an action that runs a program, `find` lists names.
-            let runs = args
+            // Where it only lists names, or deletes, nothing is opened. A test's value is a
+            // pattern, not an action.
+            let mut test_value = false;
+            let acting: Vec<String> = argv
                 .iter()
-                .any(|w| matches!(w.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
-            if lists_from_a_file || args.iter().any(|w| w == "-files0-from") {
-                args.to_vec()
-            } else if runs {
-                args.iter()
-                    .skip_while(|w| matches!(w.as_str(), "-H" | "-L" | "-P"))
-                    .take_while(|w| !w.starts_with(['-', '(', '!']))
-                    .cloned()
-                    .collect()
-            } else {
+                .filter(|w| {
+                    if std::mem::take(&mut test_value) {
+                        return false;
+                    }
+                    test_value = matches!(
+                        w.as_str(),
+                        "-name" | "-iname" | "-path" | "-ipath" | "-regex" | "-iregex"
+                    );
+                    w.as_str() != "-delete"
+                })
+                .cloned()
+                .collect();
+            if lists_names_only(&acting) {
                 Vec::new()
+            } else {
+                args.to_vec()
             }
         }
         _ => {
@@ -4041,6 +4192,8 @@ fn handed_operands(base: &str, argv: &[String]) -> Vec<String> {
 /// a file holds, without the messages and search patterns among them.
 fn git_handed(args: &[String]) -> Vec<String> {
     let mut at = 0;
+    // The values of git's own options: an alias's command, a directory it works in.
+    let mut globals = Vec::new();
     while let Some(word) = args.get(at).filter(|w| w.starts_with('-')) {
         let valued = matches!(
             word.as_str(),
@@ -4052,23 +4205,36 @@ fn git_handed(args: &[String]) -> Vec<String> {
                 | "--super-prefix"
                 | "--attr-source"
         );
+        if valued {
+            globals.extend(args.get(at + 1).cloned());
+        } else if let Some((_, value)) = word.split_once('=') {
+            globals.push(value.to_owned());
+        }
         at += if valued { 2 } else { 1 };
     }
     let Some(sub) = args.get(at) else {
         return Vec::new();
     };
-    if GIT_NAMES_ONLY.contains(&sub.as_str()) {
+    let rest = &args[at + 1..];
+    // `status -v` prints what is staged.
+    let shows_staged = sub == "status"
+        && rest.iter().any(|w| {
+            w == "--verbose" || (w.starts_with('-') && !w.starts_with("--") && w.contains('v'))
+        });
+    if GIT_NAMES_ONLY.contains(&sub.as_str()) && !shows_staged {
         return Vec::new();
     }
-    let rest = &args[at + 1..];
     let says = matches!(sub.as_str(), "commit" | "tag" | "notes" | "stash" | "merge");
     let searches = matches!(sub.as_str(), "log" | "diff" | "show");
     let mut pattern_due = sub == "grep" && !rest.iter().any(|w| w == "-e");
-    let mut out = Vec::new();
+    let mut out = globals;
     let mut text_next = false;
     for word in rest {
         let word_is = word.as_str();
-        if std::mem::take(&mut text_next) || word_is == "--" {
+        let excluded = [":!", ":^", ":(exclude)"]
+            .iter()
+            .any(|magic| word_is.starts_with(magic));
+        if std::mem::take(&mut text_next) || word_is == "--" || excluded {
             continue;
         }
         // `-m` alone or closing a cluster (`-am`), with its value apart.

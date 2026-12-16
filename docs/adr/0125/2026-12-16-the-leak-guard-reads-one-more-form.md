@@ -12,6 +12,10 @@ a dot segment the shell may complete into it), or from a call that stands inside
 path, or the state folder itself, among them is refused. The refusal says to use `secret exec`,
 or to leave the state folder out.
 
+`gh`, `glab` and purlis keep their own readings. An exemption is by the program's own name, so
+it does not hold for a program named from another folder or on a line that defines a function
+or an alias, nor for a list of names handed on to a program that may open them.
+
 A short list of exceptions takes a path by its name alone (`ls`, `stat`, `test`, `echo`,
 `mkdir`, `chmod`, `rm` and their like). `find` is read where it runs a program on what it finds,
 `git` by its subcommand, with messages and search patterns left out, and an `--exclude` value
