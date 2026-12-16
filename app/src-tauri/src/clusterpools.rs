@@ -858,9 +858,10 @@ pub fn remove_on(config: &Path, name: &str) -> Result<Option<String>, String> {
         name,
         device.as_deref(),
         Some(&unpair),
-    )
-    .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
+    );
+    // The core may forget the pool and still fail: what was let for it ends either way.
     crate::runnerdispatches::pool_gone(name);
+    let left = left.map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
     crate::notheld::recheck(config);
     Ok(crate::dockerpools::left_said(left))
 }
