@@ -209,12 +209,19 @@ describe("a chat's pool and secret asks on its own pane", () => {
 
     const again = await within(frame()).findByRole("group", { name: covers });
     expect(sent).toEqual([]);
+    // The grant never takes the keyboard as it is drawn (#2980).
+    expect(document.activeElement).not.toBe(
+      within(again).getByRole("button", { name: /^Always allow/ }),
+    );
 
     await userEvent.click(within(again).getByRole("button", { name: /^Always allow/ }));
 
     await waitFor(() =>
       expect(sent).toEqual([
-        { cmd: "always_allow_pool_tool", args: { plane: PLANE, session: 4, run: 12 } },
+        {
+          cmd: "always_allow_pool_tool",
+          args: { plane: PLANE, session: 4, run: 12, shown: covers },
+        },
       ]),
     );
   });

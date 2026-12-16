@@ -11211,3 +11211,29 @@ fn a_sandbox_mode_taken_out_keeps_the_full_sandbox_until_the_press() {
         assert_eq!(level_of(&decided), Some(Level::Floor), "{decided:?}");
     }
 }
+
+/// #3409: the kept answers about pools, and their lock, are neither read nor written by a chat.
+#[cfg(unix)]
+#[test]
+fn the_kept_answers_about_pools_are_denied_to_a_chat_reading_and_writing() {
+    let config = tempfile::tempdir().expect("a config folder");
+    let plane = tempfile::tempdir().expect("a plane");
+    let machine = Machine {
+        env: crate::secrets::Env::of(&[("XDG_CONFIG_HOME", &config.path().display().to_string())]),
+        ..machine(Os::Linux)
+    };
+    let denied = Denied::of(plane.path(), &machine);
+    let file = crate::machine::dir(config.path()).join(crate::poollogins::IN_CONFIG);
+    let lock = file.with_file_name("pool-allows.json.lock");
+
+    for path in [file, lock] {
+        assert!(
+            denied
+                .paths
+                .iter()
+                .any(|it| it.path == path && it.access == Access::ReadWrite),
+            "{path:?}: {:?}",
+            denied.paths
+        );
+    }
+}

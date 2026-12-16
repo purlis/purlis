@@ -666,6 +666,11 @@ fn a_local_pool_on_an_engine_elsewhere_is_refused_though_a_pool_on_another_machi
 
 // An opt-in that survives a restart (#7190 item 2).
 
+/// Where the answers are kept: in purlis's own folder of the config folder `config`.
+fn in_config(config: &Path) -> std::path::PathBuf {
+    crate::machine::dir(config).join(IN_CONFIG)
+}
+
 fn after_a_restart(config: &Path) -> OptIns {
     OptIns::stored_in(config)
 }
@@ -852,7 +857,7 @@ fn the_kept_file_is_this_machines_private_and_holds_no_value() {
         bound("builds", "d1", "i1"),
     );
 
-    let file = config.path().join(IN_CONFIG);
+    let file = in_config(config.path());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -869,16 +874,19 @@ fn the_kept_file_is_this_machines_private_and_holds_no_value() {
         assert!(!text.to_lowercase().contains(never), "{never} in {text}");
     }
     assert!(
-        !config.path().join("plane").exists() && file.starts_with(config.path()),
-        "this machine's config folder, never a plane"
+        !config.path().join("plane").exists()
+            && file.starts_with(crate::machine::dir(config.path()))
+            && IN_CONFIG.starts_with(crate::sandbox::local::MACHINE_GRANTS)
+            && !config.path().join(IN_CONFIG).exists(),
+        "purlis's own folder of this machine's config folder, never a plane"
     );
 }
 
 #[test]
 fn a_file_that_does_not_read_asks_again_and_a_link_is_never_followed() {
     let config = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(config.path().join("sandbox-grants")).unwrap();
-    std::fs::write(config.path().join(IN_CONFIG), "not json").unwrap();
+    std::fs::create_dir_all(crate::machine::dir(config.path()).join("sandbox-grants")).unwrap();
+    std::fs::write(in_config(config.path()), "not json").unwrap();
     assert_eq!(
         after_a_restart(config.path()).standing("steward", "id-shop", &bound("builds", "d1", "i1")),
         Standing::Unasked
@@ -894,12 +902,8 @@ fn a_file_that_does_not_read_asks_again_and_a_link_is_never_followed() {
             bound("builds", "d1", "i1"),
         );
         let link = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(link.path().join("sandbox-grants")).unwrap();
-        std::os::unix::fs::symlink(
-            elsewhere.path().join(IN_CONFIG),
-            link.path().join(IN_CONFIG),
-        )
-        .unwrap();
+        std::fs::create_dir_all(crate::machine::dir(link.path()).join("sandbox-grants")).unwrap();
+        std::os::unix::fs::symlink(in_config(elsewhere.path()), in_config(link.path())).unwrap();
         assert_eq!(
             after_a_restart(link.path()).standing(
                 "steward",
@@ -937,7 +941,7 @@ fn windows_writing_at_once_lose_none_of_each_others_opt_ins() {
             "id-{n} was dropped by another writer"
         );
     }
-    let left: Vec<_> = std::fs::read_dir(config.path().join("sandbox-grants"))
+    let left: Vec<_> = std::fs::read_dir(crate::machine::dir(config.path()).join("sandbox-grants"))
         .unwrap()
         .flatten()
         .filter(|one| crate::rewrite::temp_of(&one.file_name().to_string_lossy()).is_some())
@@ -950,9 +954,9 @@ fn a_store_another_process_holds_is_never_written_unlocked() {
     let config = tempfile::tempdir().unwrap();
     let opt_ins = OptIns::stored_in(config.path());
     opt_ins.allow("steward", "id-first", "shop", bound("builds", "d1", "i1"));
-    let before = std::fs::read(config.path().join(IN_CONFIG)).unwrap();
+    let before = std::fs::read(in_config(config.path())).unwrap();
     let other = crate::filelock::beside(
-        &config.path().join(IN_CONFIG),
+        &in_config(config.path()),
         std::time::Duration::from_secs(1),
         "the test",
     )
@@ -962,7 +966,7 @@ fn a_store_another_process_holds_is_never_written_unlocked() {
 
     assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     assert_eq!(
-        std::fs::read(config.path().join(IN_CONFIG)).unwrap(),
+        std::fs::read(in_config(config.path())).unwrap(),
         before,
         "nothing was written"
     );
@@ -975,7 +979,7 @@ fn a_remove_the_store_could_not_take_is_answered_and_the_opt_in_no_longer_applie
     let opt_ins = OptIns::stored_in(config.path());
     opt_ins.allow("steward", "id-shop", "shop", bound("builds", "d1", "i1"));
     let other = crate::filelock::beside(
-        &config.path().join(IN_CONFIG),
+        &in_config(config.path()),
         std::time::Duration::from_secs(1),
         "the test",
     )
@@ -1006,7 +1010,7 @@ fn a_remove_the_store_could_not_take_is_answered_and_the_opt_in_no_longer_applie
 
 fn held_by_another_process(config: &Path) -> crate::filelock::Held {
     crate::filelock::beside(
-        &config.join(IN_CONFIG),
+        &in_config(config),
         std::time::Duration::from_secs(1),
         "the test",
     )
@@ -1387,7 +1391,7 @@ fn in_the_app_an_edited_or_unsealed_answer_asks_again() {
         ToolStanding::Allowed { at: 1 }
     );
 
-    let file = config.path().join(IN_CONFIG);
+    let file = in_config(config.path());
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, text.replace("devops", "intern")).unwrap();
 
@@ -1417,7 +1421,7 @@ fn in_the_app_a_removed_answer_put_back_from_a_copy_asks_again() {
     let then = bound("ci", "d1", "i1");
     let opt_ins = OptIns::stored_in(config.path());
     opt_ins.allow("devops", "id-shop", "shop", then.clone());
-    let file = config.path().join(IN_CONFIG);
+    let file = in_config(config.path());
     let copy = std::fs::read(&file).unwrap();
     assert!(opt_ins.remove("devops", "id-shop", "ci").unwrap());
 
@@ -1466,5 +1470,134 @@ fn an_answer_for_a_pool_that_is_gone_no_longer_holds() {
         )
         .as_deref(),
         Some("the pool is not on this machine any more")
+    );
+}
+
+#[test]
+fn a_change_to_any_field_of_what_a_tool_was_allowed_for_asks_again() {
+    let project = tempfile::tempdir().unwrap();
+    let then = bound("ci", "d1", "i1");
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    let opt_ins = OptIns::default();
+    opt_ins.allow_tool(&kubectl, then.clone(), 7);
+    // Named one by one, with no `..`: a field added to `Bound` fails to compile here.
+    let Bound {
+        pool: _,
+        definition,
+        image,
+        runner,
+        runner_key,
+        runner_image,
+        pod,
+        engine,
+        marked,
+    } = then.clone();
+    let other = |was: &str| format!("{was}x");
+
+    for now in [
+        Bound {
+            definition: other(&definition),
+            ..then.clone()
+        },
+        Bound {
+            image: other(&image),
+            ..then.clone()
+        },
+        Bound {
+            runner: other(&runner),
+            ..then.clone()
+        },
+        Bound {
+            runner_key: other(&runner_key),
+            ..then.clone()
+        },
+        Bound {
+            runner_image: other(&runner_image),
+            ..then.clone()
+        },
+        Bound {
+            pod: other(&pod),
+            ..then.clone()
+        },
+        Bound {
+            engine: other(&engine),
+            ..then.clone()
+        },
+        Bound {
+            marked: !marked,
+            ..then.clone()
+        },
+    ] {
+        assert!(
+            matches!(
+                opt_ins.tool_standing(&kubectl, &now),
+                ToolStanding::Changed { ref changed, .. } if !changed.is_empty()
+            ),
+            "{now:?}"
+        );
+    }
+}
+
+#[test]
+fn in_the_app_an_answer_copied_to_another_config_folder_asks_again() {
+    let _app = InTheApp::new();
+    let (config, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let then = bound("ci", "d1", "i1");
+    OptIns::stored_in(config.path()).allow("devops", "id-shop", "shop", then.clone());
+    OptIns::stored_in(other.path()).allow("devops", "id-bank", "bank", then.clone());
+    assert_eq!(
+        after_a_restart(config.path()).standing("devops", "id-shop", &then),
+        Standing::Allowed,
+        "another folder's write leaves this one's anchor alone"
+    );
+
+    std::fs::copy(in_config(config.path()), in_config(other.path())).unwrap();
+
+    assert_eq!(
+        after_a_restart(other.path()).standing("devops", "id-shop", &then),
+        Standing::Unasked
+    );
+}
+
+#[test]
+fn in_the_app_a_logins_answer_relabelled_as_a_tools_counts_as_neither() {
+    let _app = InTheApp::new();
+    let config = tempfile::tempdir().unwrap();
+    let then = bound("ci", "d1", "i1");
+    OptIns::stored_in(config.path()).allow("devops", "id-shop", "shop", then.clone());
+    let file = in_config(config.path());
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("\"login\"", "\"tool\"")).unwrap();
+
+    let restarted = after_a_restart(config.path());
+
+    assert_eq!(
+        restarted.standing("devops", "id-shop", &then),
+        Standing::Unasked
+    );
+    assert!(restarted.tool_grants(Path::new("")).is_empty());
+}
+
+#[test]
+fn in_the_app_a_removal_the_file_could_not_take_still_holds_after_a_restart() {
+    let _app = InTheApp::new();
+    let config = tempfile::tempdir().unwrap();
+    let then = bound("builds", "d1", "i1");
+    let opt_ins = OptIns::stored_in(config.path());
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+    let other = held_by_another_process(config.path());
+
+    let busy = opt_ins.remove_within(
+        std::time::Duration::from_millis(60),
+        "steward",
+        "id-shop",
+        "builds",
+    );
+
+    assert!(busy.unwrap_err().lasting, "the anchor no longer vouches");
+    drop(other);
+    assert_eq!(
+        after_a_restart(config.path()).standing("steward", "id-shop", &then),
+        Standing::Unasked
     );
 }

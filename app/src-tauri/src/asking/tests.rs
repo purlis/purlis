@@ -2641,6 +2641,14 @@ fn a_runner_chats_browser_login_asks_whether_its_persona_may_log_in_on_the_pool(
     );
 }
 
+/// A declared tool's line far longer than a one-line summary keeps.
+fn long_line() -> String {
+    format!(
+        "kubectl with kubeconfig as KUBECONFIG file from vault team, args {}",
+        "get pods, ".repeat(40)
+    )
+}
+
 #[test]
 fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_run() {
     let mut world = World::new();
@@ -2662,6 +2670,7 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         tool: "kubectl".into(),
         vault: "team".into(),
         declared: "d".into(),
+        line: long_line(),
         changed: None,
         since: 1_700_000_000,
         waited,
@@ -2689,6 +2698,10 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         "Always allow kubectl on pool builds for devops"
     );
     let covers = ask.options[1].confirm.as_deref().expect("asked once more");
+    assert!(
+        covers.contains(&long_line()),
+        "the whole declared line, never cut: {covers}"
+    );
     for words in [
         "in this project on this machine",
         "purlis asks again when",
