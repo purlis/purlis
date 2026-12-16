@@ -20,7 +20,7 @@ them and defines none of them.
   The event log says what happened. It does not say what waits on the person now.
 - **The asks** are a registry with one rule: one answer per ask, and the first wins
   (`purlis_core::harness::asks`). The window reads them as a list derived from the sources that
-  wait, and an answer on a row carries a digest of what the row showed.
+  wait, and several kinds of answer on a row carry a digest of what the row showed.
 - **The session host holds no asks yet** (#9756), and keeps nothing about what the person has
   seen, snoozed or quieted (#9757).
 
@@ -70,7 +70,8 @@ no new store, and a client never rebuilds state from events.
 
 A **cursor** is the home's device id, the epoch and the revision. A client that follows sends its
 cursor. The home sends each later change in order, each saying which item it sets or removes and
-the revision it brings the client to, and keeps the stream open.
+the revision it brings the client to, and keeps the stream open. On a quiet stream it still
+sends its time at a steady interval, so what a client last saw is recent.
 
 **Where the home cannot continue from a cursor, it says so and sends a new snapshot:** another
 epoch, or changes older than those it still holds in memory. A client never has a silent gap and
@@ -84,7 +85,8 @@ The actions are a closed list: **answer** an ask, **send** a chat a message, **s
 environment, types into a terminal, reads or fills a secret, changes a setting or a rule, or
 re-arms after a stop.
 
-- **Every action carries an id the client made** (a ULID), and keeps it for every retry.
+- **Every action carries an id the client made** (a ULID), and keeps it for every retry. An id
+  sent again with different words is refused.
 - **Every action names what it acts on as the client saw it.** An answer names its ask and what
   was shown (§5). A stop names the chat and its run, so a late stop never ends a later run. A
   start names a stopped chat, or a workspace and a persona, and the home composes the program.
