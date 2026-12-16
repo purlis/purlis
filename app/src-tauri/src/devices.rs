@@ -361,15 +361,46 @@ fn without_userinfo(text: &str) -> String {
     words.join(" ")
 }
 
-/// What parts one parameter of an address from the next, as written or as an escape: the start
-/// of a query or a fragment, and the marks between parameters.
-const SEPARATORS: [&str; 7] = ["?", "&", "#", ";", "%3f", "%26", "%23"];
+/// How an escape of the character written `code` in hex stands at the start of `text`: how many
+/// times it is escaped and how long it is. `%3F` is (1, 3); `%253F`, the same escaped again, is
+/// (2, 5).
+fn escape_at(text: &str, code: &str) -> Option<(usize, usize)> {
+    let mut rest = text.strip_prefix('%')?;
+    let mut depth = 1;
+    loop {
+        if rest.get(..2)?.eq_ignore_ascii_case(code) {
+            return Some((depth, 1 + 2 * depth));
+        }
+        rest = rest.strip_prefix("25")?;
+        depth += 1;
+    }
+}
 
-/// The separator `text` starts with, if it starts with one.
-fn separator_at(text: &str) -> Option<&'static str> {
-    SEPARATORS.into_iter().find(|mark| {
-        text.get(..mark.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(mark))
+/// What parts one parameter of an address from the next: the start of a query or a fragment, or
+/// a mark between parameters.
+struct Separator {
+    /// How many times it is escaped: none where it is written as itself.
+    depth: usize,
+    length: usize,
+    /// It starts a query.
+    query: bool,
+}
+
+/// The separator `text` starts with, as written or as an escape, if it starts with one.
+fn separator_at(text: &str) -> Option<Separator> {
+    if let Some(ch @ ('?' | '&' | '#' | ';')) = text.chars().next() {
+        return Some(Separator {
+            depth: 0,
+            length: 1,
+            query: ch == '?',
+        });
+    }
+    ["3f", "26", "23"].into_iter().find_map(|code| {
+        escape_at(text, code).map(|(depth, length)| Separator {
+            depth,
+            length,
+            query: code == "3f",
+        })
     })
 }
 
@@ -377,8 +408,18 @@ fn separator_at(text: &str) -> Option<&'static str> {
 /// the marks between its parts, so `access_token`, `accessToken` and `X-Amz-Security-Token` are
 /// one kind of name.
 fn is_secret_parameter(name: &str) -> bool {
-    let compact: String = percent_encoding::percent_decode_str(name)
-        .decode_utf8_lossy()
+    let mut read = name.to_owned();
+    // A name inside an address inside an address is escaped more than once.
+    loop {
+        let once = percent_encoding::percent_decode_str(&read)
+            .decode_utf8_lossy()
+            .into_owned();
+        if once == read {
+            break;
+        }
+        read = once;
+    }
+    let compact: String = read
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .map(|ch| ch.to_ascii_lowercase())
@@ -413,7 +454,9 @@ fn is_secret_parameter(name: &str) -> bool {
 /// parameter, and the rest of the address, stays as it is.
 ///
 /// A value ends at the next `&` or `#`, or at a quote that closes the address; one introduced by
-/// an escape (`%3F`, `%26`), an address inside an address, ends at an escaped one too.
+/// an escape (`%3F`, `%26`), an address inside an address, ends too at a separator escaped no
+/// more times than that one. It does not end at a `;`, which a secret may hold: after `;name=`
+/// the rest of the word is hidden, up to one of the marks above.
 ///
 /// A secret value that holds an `@` cannot be told from a password that holds a `?`, so there
 /// everything from the address's `://` on is written `…`.
@@ -427,16 +470,16 @@ fn without_secret_parameters(word: &str) -> String {
             at += word[at..].chars().next().map_or(1, char::len_utf8);
             continue;
         };
-        let name_from = at + mark.len();
+        let name_from = at + mark.length;
         at = name_from;
         let rest = &word[name_from..];
         let Some((name_ends, equals)) = rest.char_indices().find_map(|(index, ch)| {
             if ch == '=' {
                 return Some((index, 1));
             }
-            rest.get(index..index + 3)
-                .is_some_and(|three| three.eq_ignore_ascii_case("%3d"))
-                .then_some((index, 3))
+            rest.get(index..)
+                .and_then(|from| escape_at(from, "3d"))
+                .map(|(_, length)| (index, length))
         }) else {
             continue;
         };
@@ -447,16 +490,16 @@ fn without_secret_parameters(word: &str) -> String {
         }
         let from = name_from + name_ends + equals;
         let value = &word[from..];
-        let escaped = mark.starts_with('%');
         let length = value
             .char_indices()
             .find(|(index, ch)| {
                 matches!(ch, '&' | '#' | '"' | '\'')
-                    || (escaped
-                        && value[*index..]
-                            .get(..3)
-                            .and_then(separator_at)
-                            .is_some_and(|mark| mark != "%3f"))
+                    || value
+                        .get(*index..)
+                        .and_then(separator_at)
+                        .is_some_and(|next| {
+                            next.depth > 0 && next.depth <= mark.depth && !next.query
+                        })
             })
             .map_or(value.len(), |(index, _)| index);
         let value = &value[..length];

@@ -80,25 +80,37 @@ const CHUNK: usize = 8 * 1024;
 
 /// Everything `from` says until its end, or until it fails, in a buffer wiped as it is
 /// dropped, **as is every buffer it outgrew on the way**: `read_to_end` leaves those behind.
-pub(crate) fn read_wiped(mut from: impl Read) -> Zeroizing<Vec<u8>> {
+pub fn read_wiped(from: impl Read) -> Zeroizing<Vec<u8>> {
     let mut held = Zeroizing::new(Vec::with_capacity(CHUNK));
+    // What it said before it failed is the answer.
+    let _ = read_into(from, &mut held);
+    held
+}
+
+/// [`read_wiped`] for a reader whose failure is the caller's to say.
+pub(crate) fn read_whole_wiped(from: impl Read) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    let mut held = Zeroizing::new(Vec::with_capacity(CHUNK));
+    read_into(from, &mut held)?;
+    Ok(held)
+}
+
+fn read_into(mut from: impl Read, held: &mut Zeroizing<Vec<u8>>) -> std::io::Result<()> {
     let mut chunk = Zeroizing::new([0u8; CHUNK]);
     loop {
         match from.read(chunk.as_mut()) {
-            Ok(0) => break,
+            Ok(0) => return Ok(()),
             Ok(n) => {
                 if held.len() + n > held.capacity() {
                     let mut bigger = Zeroizing::new(Vec::with_capacity((held.len() + n) * 2));
-                    bigger.extend_from_slice(&held);
-                    held = bigger;
+                    bigger.extend_from_slice(held);
+                    *held = bigger;
                 }
                 held.extend_from_slice(&chunk[..n]);
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            Err(e) => return Err(e),
         }
     }
-    held
 }
 
 #[cfg(test)]

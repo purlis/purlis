@@ -569,10 +569,13 @@ pub fn get(ctx: &Ctx, vault: &str, key: &str, reveal: bool, force: bool, io: &mu
     io.say(Say::Warn(
         "Revealing secret plaintext to this terminal.".into(),
     ));
-    io.out(value.as_bytes());
+    // One write, so no reader of a pipe sees the value without its line end.
+    let mut shown = Zeroizing::new(Vec::with_capacity(value.len() + 1));
+    shown.extend_from_slice(value.as_bytes());
     if !value.ends_with('\n') {
-        io.out(b"\n");
+        shown.push(b'\n');
     }
+    io.out(&shown);
     0
 }
 
@@ -676,9 +679,15 @@ pub fn read_value(
 ) -> Result<Zeroizing<String>, VaultError> {
     if let Some(file) = &from.from_file {
         let p = super::expanduser(file, &ctx.env);
-        return std::fs::read_to_string(&p)
-            .map(Zeroizing::new)
-            .map_err(|e| VaultError::new(format!("cannot read {}: {e}", p.display())));
+        let cannot = |e: &dyn std::fmt::Display| {
+            VaultError::new(format!("cannot read {}: {e}", p.display()))
+        };
+        let bytes = std::fs::File::open(&p)
+            .and_then(super::wipe::read_whole_wiped)
+            .map_err(|e| cannot(&e))?;
+        return std::str::from_utf8(&bytes)
+            .map(|text| Zeroizing::new(text.to_owned()))
+            .map_err(|_| cannot(&"stream did not contain valid UTF-8"));
     }
     if let Some(v) = &from.value {
         io.say(Say::Warn(
