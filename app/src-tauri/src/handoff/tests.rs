@@ -5500,7 +5500,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// A clone `api` in workspace `alpha` of the project at `root`, with one commit on `main`.
 fn a_clone(root: &Path) -> PathBuf {
-    let clone = root.join("workspaces/alpha/api");
+    a_clone_in(root, "alpha")
+}
+
+/// [`a_clone`], in workspace `workspace`.
+fn a_clone_in(root: &Path, workspace: &str) -> PathBuf {
+    let clone = root.join("workspaces").join(workspace).join("api");
     std::fs::create_dir_all(&clone).expect("the clone's folder");
     git(&clone, &["init", "-q", "-b", "main", "."]);
     git(&clone, &["config", "commit.gpgsign", "false"]);
@@ -16821,7 +16826,8 @@ fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant
     let host = Pretend::default();
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
-    a_clone(held.root());
+    // The asking chat stands in alpha, so the other workspace is beta.
+    a_clone_in(held.root(), "beta");
     held.chats().recorded_as_confined(steward);
     its_harness_reports(&held, steward, true);
     let before = held.chats().open_now().len();
@@ -16832,11 +16838,11 @@ fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant
         &Tickets::default(),
         steward,
         (None, "check prod"),
-        "workspace:alpha:worktree",
+        "workspace:beta:worktree",
     );
 
     let crossing = purlis_core::dispatchplace::Refused::NobodyToAsk {
-        workspace: "alpha".to_owned(),
+        workspace: "beta".to_owned(),
         asking: Some("steward".to_owned()),
         target: Some("steward".to_owned()),
     }
@@ -16849,29 +16855,87 @@ fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant
     );
     assert_eq!(held.chats().open_now().len(), before);
     assert!(
-        !held.root().join("workspaces/alpha/.worktrees").exists(),
+        !held.root().join("workspaces/beta/.worktrees").exists(),
         "nothing was cut"
     );
     held.chats().end_all();
 }
 
+/// ADR 0072 §4, for a record of a handoff (#1472): discarding its folder keeps the branch that
+/// holds a commit, and Delete branch refuses it.
+#[test]
+fn discarding_a_handoff_s_folder_keeps_its_unmerged_branch_and_it_cannot_be_deleted() {
+    use crate::dispatches::{discard, loss_of};
+
+    let plane = a_plane_where_steward_isolates();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let clone = a_clone(held.root());
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, .. } = said else {
+        panic!("opened, not {said:?}")
+    };
+    let record = record_of(&held, chat);
+    assert_eq!(record.mode, purlis_core::dispatchrecord::Mode::Handoff);
+    let tree = the_worktree(&held, chat);
+    let branch = tree.branch.clone().expect("its branch");
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    std::fs::write(folder.join("fix.txt"), "fixed\n").expect("its work");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "fix"]);
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let _ = held.close_chat(chat);
+
+    let loss = loss_of(&held, &record.id).expect("what would be lost");
+    assert_eq!(loss.unmerged, 1);
+    assert_eq!(discard(&held, &record.id, &loss), Ok(()));
+    assert!(folder.symlink_metadata().is_err(), "its folder is gone");
+    let kept = format!("refs/heads/{branch}");
+    assert_eq!(git(&clone, &["rev-parse", &kept]), tip);
+
+    assert_eq!(
+        crate::taskchanges::delete_branch(&held, &record.id, tip.trim()),
+        Err(purlis_core::dispatchplace::NotDeleted::NotMerged.in_window("api", &branch))
+    );
+    assert_eq!(git(&clone, &["rev-parse", &kept]), tip);
+}
+
 // ----- the inline `--settings` cases at the joined start (#3187) ------------------------
 
-/// A profile whose command is `work`'s with `--settings=<settings>`, as `[policy] mode`
-/// `enforce` or the default.
-fn a_plane_with_inline_settings(settings: &str, enforced: bool) -> Plane {
-    let plane = a_plane_with_personas();
-    if enforced {
-        let manifest = plane.root.join(purlis_core::plane::MANIFEST);
-        let mut text = std::fs::read_to_string(&manifest).expect("the manifest");
-        text.push_str("\n[policy]\nmode = \"enforce\"\n");
-        std::fs::write(&manifest, text).expect("the manifest");
-    }
-    let plane =
-        plane.with_a_profile_whose_command_adds("inline", &format!("--settings={settings}"));
+/// A plane with a profile `inline`, whose command is `work`'s with `--settings=<settings>`.
+fn a_plane_with_inline_settings(settings: &str) -> Plane {
+    let plane = a_plane_with_personas()
+        .with_a_profile_whose_command_adds("inline", &format!("--settings={settings}"));
     // These are about the words the chat starts on, not about its sandbox.
     crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
     plane
+}
+
+/// `[policy] mode = "log"`, for this test's thread alone; put away as it goes. A test's
+/// process is not the app, so without an answer every family is enforced, whatever the
+/// project's file says.
+struct HarnessModeLogged;
+
+fn harness_mode_logged_here() -> HarnessModeLogged {
+    let resolved = purlis_core::enforcement::Resolved::of(
+        &purlis_core::enforcement::Settings::from_text(Some(
+            "[policy]\ntemplate = \"strict\"\nmode = \"log\"\n",
+        )),
+        &purlis_core::sandbox::policy::Locks::none(),
+    );
+    purlis_core::enforcement::answered_on_this_thread(Some(resolved));
+    HarnessModeLogged
+}
+
+impl Drop for HarnessModeLogged {
+    fn drop(&mut self) {
+        purlis_core::enforcement::answered_on_this_thread(None);
+    }
 }
 
 /// Core's cases for inline `--settings` (`dispatchunattended`'s tests), at the app's joined
@@ -16916,7 +16980,7 @@ const INLINE_SETTINGS: &[(&str, &str, Option<&str>)] = &[
 fn a_dispatch_on_inline_settings_that_switch_prompts_or_guards_off_is_refused_at_the_joined_start()
 {
     for &(settings, named, _) in INLINE_SETTINGS {
-        let plane = a_plane_with_inline_settings(settings, true);
+        let plane = a_plane_with_inline_settings(settings);
         let planes = planes();
         let id = planes.open(&plane.root);
         let held = planes.held(&id).expect("held");
@@ -16940,7 +17004,8 @@ fn a_dispatch_on_inline_settings_that_switch_prompts_or_guards_off_is_refused_at
 #[test]
 fn a_task_let_through_on_inline_settings_starts_without_what_switches_prompts_or_guards_off() {
     for &(settings, _, kept) in INLINE_SETTINGS {
-        let plane = a_plane_with_inline_settings(settings, false);
+        let plane = a_plane_with_inline_settings(settings);
+        let _logged = harness_mode_logged_here();
         let planes = planes();
         let id = planes.open(&plane.root);
         let held = planes.held(&id).expect("held");
