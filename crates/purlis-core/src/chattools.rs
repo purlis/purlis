@@ -1034,7 +1034,10 @@ pub static TOOLS: [Tool; 33] = [
                                         branch purlis names, which only the person merges. \
                                         From a workspace's own folder, `worktree` is cut from \
                                         its one clone, and `worktree:<repo>` names which \
-                                        clone where it holds several. A sandboxed chat \
+                                        clone where it holds several. \
+                                        `workspace:<name>:worktree` (or `...:worktree:<repo>`) \
+                                        is a new branch of its own in that other workspace. A \
+                                        sandboxed chat \
                                         commits there with `purlis worktree commit`. Leave it \
                                         out for this chat's folder.",
                     },

@@ -163,7 +163,13 @@ fn a_persona_that_isolates_by_default_is_given_the_worktree_s_wait() {
     assert!(!may_cut_a_worktree(root, None, None));
     assert!(may_cut_a_worktree(root, Some("worktree"), None));
     assert!(may_cut_a_worktree(root, Some("worktree:api"), Some("ops")));
-    // A place that names another workspace is never a worktree, whatever the persona says.
+    assert!(may_cut_a_worktree(
+        root,
+        Some("workspace:beta:worktree"),
+        None
+    ));
+    // A place that names another workspace alone is never a worktree, whatever the persona
+    // says.
     assert!(!may_cut_a_worktree(
         root,
         Some("workspace:beta"),
