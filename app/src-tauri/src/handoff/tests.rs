@@ -16854,3 +16854,118 @@ fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant
     );
     held.chats().end_all();
 }
+
+// ----- the inline `--settings` cases at the joined start (#3187) ------------------------
+
+/// A profile whose command is `work`'s with `--settings=<settings>`, as `[policy] mode`
+/// `enforce` or the default.
+fn a_plane_with_inline_settings(settings: &str, enforced: bool) -> Plane {
+    let plane = a_plane_with_personas();
+    if enforced {
+        let manifest = plane.root.join(purlis_core::plane::MANIFEST);
+        let mut text = std::fs::read_to_string(&manifest).expect("the manifest");
+        text.push_str("\n[policy]\nmode = \"enforce\"\n");
+        std::fs::write(&manifest, text).expect("the manifest");
+    }
+    let plane =
+        plane.with_a_profile_whose_command_adds("inline", &format!("--settings={settings}"));
+    // These are about the words the chat starts on, not about its sandbox.
+    crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
+    plane
+}
+
+/// Core's cases for inline `--settings` (`dispatchunattended`'s tests), at the app's joined
+/// start: what each carries, the words the refusal names it by, and what is left of it
+/// where the chat starts anyway (`None`: the flag is dropped whole). A prompts-off mode set
+/// outside the command's words is #7148's and is not one of these.
+const INLINE_SETTINGS: &[(&str, &str, Option<&str>)] = &[
+    (
+        r#"{"permissions":{"defaultMode":"bypassPermissions","allow":["Read"]},"model":"x"}"#,
+        "permissions.defaultMode",
+        Some(r#"{"permissions":{"allow":["Read"]},"model":"x"}"#),
+    ),
+    (
+        r#"{"permissions":{"allow":["Bash","Read"]},"model":"x"}"#,
+        "permissions.allow of Bash",
+        Some(r#"{"permissions":{"allow":["Read"]},"model":"x"}"#),
+    ),
+    (
+        r#"{"hooks":{"PreToolUse":[]},"model":"x"}"#,
+        "hooks",
+        Some(r#"{"model":"x"}"#),
+    ),
+    (
+        r#"{"disableAllHooks":true,"model":"x"}"#,
+        "disableAllHooks",
+        Some(r#"{"model":"x"}"#),
+    ),
+    (
+        r#"{"allowManagedHooksOnly":true,"model":"x"}"#,
+        "allowManagedHooksOnly",
+        Some(r#"{"model":"x"}"#),
+    ),
+    (
+        r#"{"env":{"HOME":"/nonexistent-home/x","KEEP":"1"}}"#,
+        "env that moves its guards",
+        Some(r#"{"env":{"KEEP":"1"}}"#),
+    ),
+    ("{not json", "cannot tell whether", None),
+];
+
+#[test]
+fn a_dispatch_on_inline_settings_that_switch_prompts_or_guards_off_is_refused_at_the_joined_start()
+{
+    for &(settings, named, _) in INLINE_SETTINGS {
+        let plane = a_plane_with_inline_settings(settings, true);
+        let planes = planes();
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+        let before = held.chats().open_now().len();
+
+        let (said, _) = dispatch_with(&held, &id, asking, None, "task", "Look.\n", Some("inline"));
+
+        let Answer::No { why } = said else {
+            panic!("{settings}: refused, not {said:?}")
+        };
+        assert!(
+            why.starts_with("the dispatch names profile 'inline'") && why.contains(named),
+            "{settings}: {why}"
+        );
+        assert_eq!(held.chats().open_now().len(), before, "{settings}");
+        held.chats().end_all();
+    }
+}
+
+#[test]
+fn a_task_let_through_on_inline_settings_starts_without_what_switches_prompts_or_guards_off() {
+    for &(settings, _, kept) in INLINE_SETTINGS {
+        let plane = a_plane_with_inline_settings(settings, false);
+        let planes = planes();
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+
+        let (said, _) = dispatch_with(&held, &id, asking, None, "task", "Look.\n", Some("inline"));
+
+        assert!(
+            matches!(said, Answer::Dispatched { .. }),
+            "{settings}: {said:?}"
+        );
+        assert!(!tasks_first_message(&plane).is_empty(), "{settings}");
+        let task = plane
+            .runs()
+            .into_iter()
+            .find(|argv| {
+                argv.last()
+                    .is_some_and(|last| last.starts_with("⟨task from"))
+            })
+            .expect("the task's run");
+        let inline: Vec<&str> = task
+            .iter()
+            .filter_map(|word| word.strip_prefix("--settings="))
+            .collect();
+        assert_eq!(inline, kept.into_iter().collect::<Vec<_>>(), "{settings}");
+        held.chats().end_all();
+    }
+}
