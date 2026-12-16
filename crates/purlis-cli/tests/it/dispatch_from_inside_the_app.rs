@@ -3317,14 +3317,55 @@ fn a_follow_up_the_app_did_not_take_is_handed_to_the_next_turn_again() {
     let tmp = daily();
     let root = root(&tmp);
     a_follow_up_waits(&root);
-    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
-        why: "not taken in this test".to_owned(),
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| {
+        std::thread::sleep(A_BUSY_APP_TAKES);
+        Answer::No {
+            why: "not taken in this test".to_owned(),
+        }
     });
 
     for turn in 1..=2 {
         let told = told_by_the_app_on_its_next_turn(&root, &app, STARTED);
         assert!(told.contains("> Check your build."), "turn {turn}: {told}");
     }
+}
+
+/// #8411: a task's report is read, printed and only then taken, as a message is. An app that
+/// takes it and answers late loses nothing.
+#[test]
+fn a_report_reaches_its_asking_chat_though_the_app_takes_it_and_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    handback::leave(&root, For::Chat(ASKING), &the_report()).expect("left");
+    let at = root.clone();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::OwnHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => {
+            let taken = handback::took_waiting(&at, folder, names);
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::Took { taken }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root, &app, ASKING);
+
+    assert!(told.contains("Forty are stuck."), "{told}");
+    let takes: Vec<bool> = the_task_asks(&asked)
+        .into_iter()
+        .filter_map(|(_, ask)| match ask.what {
+            What::OwnHandbacks { .. } => Some(false),
+            What::TookHandbacks { .. } => Some(true),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(takes, [false, true], "judged, then taken");
+    assert!(!told_by_the_app_on_its_next_turn(&root, &app, ASKING).contains("Forty are stuck."));
 }
 
 /// #8368: a cancel the app answers late is asked again, and says what happened. A cancel

@@ -154,6 +154,9 @@ pub enum What {
     /// next turn. By number, so what the person said since the list was read is never counted
     /// as had.
     HasFromThePerson { numbers: Vec<u32> },
+    /// **Which of the reports `names` in `folder` the app wrote** (#8411), with nothing
+    /// taken: what a hook asks before it prints them.
+    OwnHandbacks { folder: String, names: Vec<String> },
     /// **The turn has read the reports named `names` in `folder`** ([`crate::handback::waiting`]):
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
@@ -2251,6 +2254,24 @@ impl Ledger {
                 told.retain(|one| *one != Landed::Question(task));
             }
             self.landed(asker, Landed::PersonAnsweredFor(task));
+        }
+    }
+
+    /// **Chat `chat`'s turn has every message that waited for it** (#8411): it is typed no line
+    /// about one. A message that landed as the turn began was read by that turn, and the line
+    /// typed for it after would say something is attached where nothing is.
+    pub fn handed_messages(&mut self, chat: u32) {
+        if let Some(told) = self.landed.get_mut(&chat) {
+            told.retain(|one| {
+                !matches!(one, Landed::FollowUp | Landed::Answer | Landed::Question(_))
+            });
+        }
+    }
+
+    /// [`Self::handed_messages`], for the reports of tasks chat `chat` dispatched.
+    pub fn handed_reports(&mut self, chat: u32) {
+        if let Some(told) = self.landed.get_mut(&chat) {
+            told.retain(|one| !matches!(one, Landed::Report(_) | Landed::Ended(_)));
         }
     }
 

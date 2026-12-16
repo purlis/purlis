@@ -1630,26 +1630,65 @@ pub fn human_edits() -> Option<String> {
     }
 }
 
-/// **The reports waiting for `whose` that this turn is handed**, read and then taken.
+/// The reports waiting that this turn is handed ([`handbacks`]), and the means of taking them
+/// off disk once it has them.
+#[derive(Default)]
+pub struct Reports {
+    /// What the turn is told.
+    pub handed: Vec<purlis_core::handback::Handback>,
+    folder: String,
+    names: Vec<String>,
+}
+
+impl Reports {
+    /// **The turn has them**: the hook has printed them, so they are taken off disk and handed
+    /// to no later turn. **Called once the hook has printed, and not before** (#8411): a report
+    /// taken first is lost where the app answers after the hook has stopped waiting.
+    pub fn handed_over(self, root: &std::path::Path) {
+        if self.names.is_empty() {
+            return;
+        }
+        let what = What::TookHandbacks {
+            folder: self.folder.clone(),
+            names: self.names.clone(),
+        };
+        if !taken_by_the_app(what) && !purlis_core::sandbox::writes_are_sandboxed() {
+            purlis_core::handback::took_waiting(root, &self.folder, &self.names);
+        }
+    }
+}
+
+/// Says `what`, a take, to the app that started this chat: whether the taking is the app's.
+/// `false` where no app can be reached or it refuses, and the caller's to do. An app that
+/// answers late carries it out all the same, and one that never does leaves the files, which
+/// the next turn is handed again.
+fn taken_by_the_app(what: What) -> bool {
+    let Some((mut asking, chat)) = the_app() else {
+        return false;
+    };
+    let said = asking.ask(&Ask::Task(Box::new(Asked { chat, what })), A_HOOK_WAITS);
+    !matches!(said, Ok(Answer::No { .. }))
+}
+
+/// **The reports waiting for `whose` that this turn is handed**, read and left where they are
+/// until the turn has them ([`Reports::handed_over`]).
 ///
-/// **The app takes them.** In a chat the app started, the hook reads the reports and the app
-/// takes them off disk and says which it wrote there (`What::TookHandbacks`): the folder is the
-/// app's alone to write, and a report the app did not write there is handed as a chat's words
-/// alone (`handback::handed`). Where no app answers, they are taken here, as a hook outside any
-/// sandbox may, and only those the plane's key shows the app wrote are handed whole.
-pub fn handbacks(
-    root: &std::path::Path,
-    whose: purlis_core::handback::For<'_>,
-) -> Vec<purlis_core::handback::Handback> {
+/// **The app says which it wrote** (`What::OwnHandbacks`): the folder is the app's alone to
+/// write, and a report the app did not write there is handed as a chat's words alone
+/// (`handback::handed`). Where no app answers, a hook outside any sandbox reads the plane's key
+/// itself. Inside the chat's sandbox (a harness whose hooks run in it: Codex, opencode, a chat
+/// purlis wraps whole) that key is denied (#7178): nothing is handed, and the reports wait for
+/// a turn the app answers.
+pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) -> Reports {
     let waiting = purlis_core::handback::waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
-        return Vec::new();
+        return Reports::default();
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
     let by_the_app = the_app().and_then(|(mut asking, chat)| {
         let asked = Ask::Task(Box::new(Asked {
             chat,
-            what: What::TookHandbacks {
+            what: What::OwnHandbacks {
                 folder: folder.clone(),
                 names: names.clone(),
             },
@@ -1662,55 +1701,50 @@ pub fn handbacks(
             _ => None,
         }
     });
-    // Inside the chat's sandbox (a harness whose hooks run in it: Codex, opencode, a chat purlis
-    // wraps whole), purlis's own state is denied: taking a report here would remove a file the
-    // sandbox holds and read the plane's key, each a block of purlis's own (#7178). With no
-    // answer from the app, nothing is taken and nothing is handed: the reports wait for a turn
-    // the app answers.
-    let taken = match by_the_app {
-        Some(taken) => taken,
-        None if purlis_core::sandbox::writes_are_sandboxed() => return Vec::new(),
-        None => purlis_core::handback::took_waiting(root, &folder, &names),
+    let judged = match by_the_app {
+        Some(judged) => judged,
+        None if purlis_core::sandbox::writes_are_sandboxed() => return Reports::default(),
+        None => purlis_core::handback::own_waiting(root, &folder, &names),
     };
-    taken.handed(&waiting)
+    Reports {
+        handed: judged.handed(&waiting),
+        folder,
+        names: judged.taken,
+    }
 }
 
-/// **The messages waiting for chat `chat` that this turn is handed**, read and then taken: by the
-/// app where it answers (`What::TookMessages`), as the folder is the app's alone to write, and
-/// here otherwise.
-pub fn messages(root: &std::path::Path, chat: u32) -> Vec<dispatchtalk::Message> {
-    let waiting = dispatchtalk::waiting(root, chat);
-    if waiting.is_empty() {
-        return Vec::new();
-    }
-    let names: Vec<String> = waiting.iter().map(|(name, _)| name.clone()).collect();
-    let by_the_app = the_app().and_then(|(mut asking, asker)| {
-        let asked = Ask::Task(Box::new(Asked {
-            chat: asker,
-            what: What::TookMessages {
-                names: names.clone(),
-            },
-        }));
-        match asking.ask(&asked, A_HOOK_WAITS) {
-            Ok(Answer::Task(answered)) => match *answered {
-                Answered::TookMessages { taken } => Some(taken),
-                _ => None,
-            },
-            _ => None,
+/// The messages waiting that this turn is handed ([`messages`]), and the means of taking them
+/// off disk once it has them.
+pub struct Messages {
+    /// What the turn is told.
+    pub said: Vec<dispatchtalk::Message>,
+    chat: u32,
+    names: Vec<String>,
+}
+
+impl Messages {
+    /// **The turn has them** (#8411): as [`Reports::handed_over`].
+    pub fn handed_over(self, root: &std::path::Path) {
+        if self.names.is_empty() {
+            return;
         }
-    });
-    // As for the reports ([`handbacks`]): inside the sandbox, which holds the folder, nothing is
-    // taken here (#7178).
-    let taken = match by_the_app {
-        Some(taken) => taken,
-        None if purlis_core::sandbox::writes_are_sandboxed() => return Vec::new(),
-        None => dispatchtalk::took(root, chat, &names),
-    };
-    waiting
-        .into_iter()
-        .filter(|(name, _)| taken.contains(name))
-        .map(|(_, message)| message)
-        .collect()
+        let what = What::TookMessages {
+            names: self.names.clone(),
+        };
+        if !taken_by_the_app(what) && !purlis_core::sandbox::writes_are_sandboxed() {
+            dispatchtalk::took(root, self.chat, &self.names);
+        }
+    }
+}
+
+/// **The messages waiting for chat `chat` that this turn is handed**, read and left where they
+/// are until the turn has them ([`Messages::handed_over`]).
+///
+/// **Nothing is asked of the app before they are printed** (#8411, #8617, #9012): a take the
+/// app carried out after the hook stopped waiting removed a follow-up no turn was ever told.
+pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
+    let (names, said) = dispatchtalk::waiting(root, chat).into_iter().unzip();
+    Messages { said, chat, names }
 }
 
 /// **What this chat's router points `prompt` at** (SK-15c): asked of the app that started the
