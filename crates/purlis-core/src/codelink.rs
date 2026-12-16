@@ -49,7 +49,7 @@ pub use moving::{
     take_work_fresh, work_of,
 };
 #[cfg(unix)]
-pub use seed::{Seeded, seed};
+pub use seed::{Seeded, git_too_old, seed, seed_home};
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.
 pub const SNAPSHOTS: &str = "refs/purlis/snapshots/";
@@ -99,6 +99,14 @@ pub const FETCHES_WITH: [&str; 22] = [
 pub struct Ref {
     pub name: String,
     pub oid: String,
+}
+
+/// **One repository a successor runner is seeded with** (#9359, D13): its project's id, and its
+/// folder in the project as a send names it, `workspaces/<workspace>/<repo>`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Want {
+    pub project: String,
+    pub repo: String,
 }
 
 /// Why a transfer of code was not made. Each says what happened in a sentence.

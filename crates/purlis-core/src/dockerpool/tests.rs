@@ -1156,6 +1156,7 @@ impl FakeDocker {
              cat '{conversations}' 2>/dev/null; true ;;\n  \
              'run '*) [ -f '{run_fails}' ] && \
              {{ echo 'the runtime refused it' >&2; exit 125; }}; cat '{id}' ;;\n  \
+             'pause '*) [ -f '{pause_fails}' ] && {{ echo 'cannot pause' >&2; exit 1; }}; true ;;\n  \
              'container inspect') if [ -f '{inspect}-once' ]; then cat '{inspect}-once'; rm '{inspect}-once'; \
              else cat '{inspect}'; fi ;;\n  \
              'container logs') cat '{logs}' 2>/dev/null; cat '{logs}-said' >&2 2>/dev/null; true ;;\n  \
@@ -1185,6 +1186,7 @@ impl FakeDocker {
             paired = at("paired"),
             rm_fails = at("rm-fails"),
             run_fails = at("run-fails"),
+            pause_fails = at("pause-fails"),
             copy_fails = at("copy-fails"),
             containers = at("containers"),
             holds = at("holds"),

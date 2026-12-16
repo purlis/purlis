@@ -87,6 +87,7 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
                 None,
                 &|to| crate::runnerlinks::chats_on(to),
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
+                &crate::runnerlinks::repos_held_on,
             ))
         },
     )
@@ -132,6 +133,7 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
                 image.as_ref(),
                 &|to| crate::runnerlinks::chats_on(to),
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
+                &crate::runnerlinks::repos_held_on,
             ))
         },
     )
@@ -610,6 +612,7 @@ fn let_go_unasked(
         }
     }
     .map_err(|why| why.to_string())?;
+    crate::codeseed::could_not_ask(&machine.config, kept.pool(), kept.name());
     forget_waiting_on(&machine.config, kept.pool(), runner);
     removed.left().map_or(Ok(()), Err)
 }
@@ -671,6 +674,7 @@ pub fn follow_and_drain(
     image: Option<&Image>,
     chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
     left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
 ) -> Vec<String> {
     let mut said = Vec::new();
     if let Some(image) = image {
@@ -772,25 +776,24 @@ pub fn follow_and_drain(
                 lock_left().insert(at, Left::NotChecked(NotChecked::HomeOnly));
                 continue;
             }
-            said.push(
-                match purlis_core::pools::drain_removed(
-                    &machine.config,
-                    &machine.docker,
-                    kept.name(),
-                ) {
-                    Ok(removed) => match removed.left() {
-                        None => format!(
-                            "draining runner {} was removed outside purlis, so it is forgotten \
+            let removed =
+                purlis_core::pools::drain_removed(&machine.config, &machine.docker, kept.name());
+            if removed.is_ok() {
+                crate::codeseed::could_not_ask(&machine.config, kept.pool(), kept.name());
+            }
+            said.push(match removed {
+                Ok(removed) => match removed.left() {
+                    None => format!(
+                        "draining runner {} was removed outside purlis, so it is forgotten \
                              and its chats ended with it",
-                            kept.name()
-                        ),
-                        Some(left) => {
-                            format!("draining runner {} is not all removed: {left}", kept.name())
-                        }
-                    },
-                    Err(why) => format!("draining runner {} was not removed: {why}", kept.name()),
+                        kept.name()
+                    ),
+                    Some(left) => {
+                        format!("draining runner {} is not all removed: {left}", kept.name())
+                    }
                 },
-            );
+                Err(why) => format!("draining runner {} was not removed: {why}", kept.name()),
+            });
             continue;
         }
         let to = match ToARunner::of_kept(machine, &kept) {
@@ -909,6 +912,16 @@ pub fn follow_and_drain(
             }
             lock_left().remove(&at);
         }
+        // **Its successor is seeded with its code first** (#9359): asked while it still takes
+        // this desktop's link, and before its home goes.
+        // One unpaired or carried from was seeded, or said it could not be, at an earlier look.
+        if !kept.unpaired {
+            if runs {
+                seed_from(machine, &kept, held_on(&to));
+            } else if !(kept.carried || kept.carry_failed) {
+                crate::codeseed::could_not_ask(&machine.config, kept.pool(), kept.name());
+            }
+        }
         let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
         said.push(said_of_a_drain(
             kept.name(),
@@ -932,6 +945,25 @@ pub fn follow_and_drain(
     lock_left().retain(|at, _| at.0 != machine.config || draining.contains(at));
     lock_said_owed().retain(|at, _| at.0 != machine.config || draining.contains(at));
     said
+}
+
+/// Seeds the pool's runner from the draining `kept`, which `listed` what it holds, leaving out
+/// what the pool's runner takes or holds already ([`crate::codeseed::at_drain`]).
+#[cfg(unix)]
+fn seed_from(
+    machine: &Machine,
+    kept: &purlis_core::runners::Kept,
+    listed: Result<Option<crate::runnerlinks::Held>, String>,
+) {
+    crate::codeseed::at_drain(&machine.config, &machine.docker, kept, listed, |wants| {
+        let successor = purlis_core::runners::runner_for(&machine.config, kept.pool())
+            .map_err(|why| why.to_string())
+            .and_then(|to| ToARunner::of_kept(machine, &to));
+        match successor {
+            Ok(successor) => crate::runnerlinks::free_to_seed(&successor, wants),
+            Err(_) => wants,
+        }
+    });
 }
 
 /// **Whether the draining runner `kept` stays for work still owed a fetch** (#5393), read from
