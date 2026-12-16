@@ -427,14 +427,13 @@ fn a_reference_vault_stores_uris_sorted_and_private_and_drops_them_by_name() {
     let v = vault("refs", "reference", json!({"file": "refs.json"}));
     reference::set(&ctx, &v, "B", "vault://secret/app#K").unwrap();
     reference::set(&ctx, &v, "A", "  op://Eng/item/field\n").unwrap();
-    // A browser reference is stored; it is refused only when read.
-    reference::set(&ctx, &v, "C", "browser://anything").unwrap();
+    reference::set(&ctx, &v, "C", "op://Eng/item/other").unwrap();
     assert_eq!(reference::keys(&ctx, &v).unwrap(), ["A", "B", "C"]);
     let p = tmp.path().join("refs.json");
     assert_eq!(
         std::fs::read_to_string(&p).unwrap(),
         "{\n  \"A\": \"op://Eng/item/field\",\n  \"B\": \"vault://secret/app#K\",\n  \"C\": \
-         \"browser://anything\"\n}\n"
+         \"op://Eng/item/other\"\n}\n"
     );
     #[cfg(unix)]
     assert_eq!(mode_of(&p), 0o600);
@@ -459,6 +458,37 @@ fn a_malformed_reference_is_refused_when_stored_and_nothing_is_written() {
     );
     assert!(reference::set(&ctx, &v, "A", "plain-value").is_err());
     assert!(!tmp.path().join("refs.json").exists());
+}
+
+#[test]
+fn a_browser_reference_is_refused_when_stored_and_nothing_is_written() {
+    let (tmp, _bin, ctx) = reference_plane(&[]);
+    let v = vault("refs", "reference", json!({"file": "refs.json"}));
+    for uri in ["browser://s/cookie/sid", "  BROWSER://s/cookie/sid\n"] {
+        let e = reference::set(&ctx, &v, "A", uri).unwrap_err();
+        assert!(
+            e.message
+                .contains("never reads one out of a browser session"),
+            "{}",
+            e.message
+        );
+        assert!(!e.message.contains("cookie/sid"), "{}", e.message);
+    }
+    assert!(!tmp.path().join("refs.json").exists());
+}
+
+#[test]
+fn a_browser_reference_already_in_the_file_is_refused_when_read_saying_why() {
+    let (tmp, _bin, ctx) = reference_plane(&[]);
+    let v = vault("refs", "reference", json!({"file": "refs.json"}));
+    std::fs::write(tmp.path().join("refs.json"), r#"{"A": "browser://x"}"#).unwrap();
+    let e = reference::get(&ctx, &v, "A").unwrap_err();
+    assert!(
+        e.message
+            .contains("never reads one out of a browser session"),
+        "{}",
+        e.message
+    );
 }
 
 #[test]
@@ -509,9 +539,7 @@ fn a_reference_vaults_health_names_the_clis_it_needs_and_what_is_wrong() {
         reference::health(&ctx, &v),
         (
             false,
-            "2 references, but 1 not a supported URI (purlis vault verify names them); not \
-             found: npx"
-                .to_string()
+            "2 references, but 2 not a supported URI (purlis vault verify names them)".to_string()
         )
     );
 }

@@ -366,8 +366,9 @@ the keys and the command — never a value.
   already uses.
 - **`reference`** — the file holds URIs, not values, resolved at read time:
   `op://<vault>/<item>/<field>` through `op read`, `vault://<path>#<FIELD>` through
-  `vault kv get`. A reference file is safe to commit. `browser://` references are recognised
-  and refused: the browser lane is not in this version yet (#996).
+  `vault kv get`. A reference file is safe to commit. A `browser://` reference is refused when
+  it is written, and one already in a file is refused when read: purlis fills a value into a page
+  and never reads one out of a browser session.
 - **`1password`** — purlis keeps the vault in one 1Password item (`charter-<vault>`, or
   `--op-item`), each secret a concealed field of it, read and written through the `op` CLI; a
   value reaches `op` on stdin, never in its arguments. When `op` signs in with a
