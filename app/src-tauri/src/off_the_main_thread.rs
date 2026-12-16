@@ -325,6 +325,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "apply_runner_write",
             "approve_profile",
             "approve_runner_dispatch",
+            "approve_runner_dispatch_keeping",
             "arrange_workspace_pins",
             "ask_answered",
             "ask_measures",

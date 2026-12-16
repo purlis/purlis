@@ -5215,6 +5215,11 @@ export const commands = {
 	runnerDispatch: (plane: PlaneId, id: number) => typedError<RunnerDispatchWhole, string>(__TAURI_INVOKE("runner_dispatch", { plane, id })),
 	/**  **Approve** on a held dispatch, pressed in its own tab. Window-only. */
 	approveRunnerDispatch: (plane: PlaneId, id: number) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch", { plane, id })),
+	/**
+	 *  **Approve** on a held dispatch to a pool, kept as `keep` says (#9677): pressed on its Ask.
+	 *  Window-only. `keep` must be one the held dispatch offered.
+	 */
+	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep })),
 	/**  **Refuse** on a held dispatch: nothing starts. Window-only. */
 	refuseRunnerDispatch: (plane: PlaneId, id: number) => typedError<null, string>(__TAURI_INVOKE("refuse_runner_dispatch", { plane, id })),
 	/**  **Sets where a workspace's chats run** (#2046): the person's choice in its settings. */
@@ -7471,6 +7476,11 @@ export type AskSource =
  *  person's Approve.
  */
 "runner-dispatch" | 
+/**
+ *  **A dispatch of a chat of this machine that names a pool to run on** (#9677): held for the
+ *  person, who answers it in the ask itself, once or kept for the chat or its persona.
+ */
+"pool-move" | 
 /**  A prompt shown in the harness's own terminal that purlis holds nothing for. */
 "terminal" | 
 /**  A chat whose turn ended with the next move the person's. */
@@ -12584,6 +12594,23 @@ export type InvisibleMark = {
 	kind: ReviewInvisible,
 	said: string,
 };
+
+/**
+ *  **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
+ *  chat's later dispatches to the same pool: once, for this chat, or for its persona in its
+ *  workspace. A locked policy and an unattended chat are asked as they were: this answers only
+ *  where the task runs.
+ */
+export type Keep = 
+/**  This dispatch only. */
+"once" | 
+/**  This chat's dispatches to this pool, while it runs. */
+"chat" | 
+/**
+ *  This persona's chats, for work in this workspace, to this pool: a standing grant, listed
+ *  in Settings, which Revoke takes away.
+ */
+"persona";
 
 /**  How much of the brief the record holds. */
 export type Kept = 

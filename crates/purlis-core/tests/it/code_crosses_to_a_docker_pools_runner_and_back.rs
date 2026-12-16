@@ -330,3 +330,93 @@ fn a_branch_and_its_uncommitted_work_reach_a_pools_runner_and_its_commits_come_b
     );
     drop(removes);
 }
+
+/// **A successor runner is seeded from its predecessor on the same engine** (#9359, D13): the
+/// image's own `purlis seed-code`, over the two homes, carries a clone's branches and nothing
+/// else, into a workspace the successor did not have.
+#[test]
+fn a_successor_is_seeded_with_its_predecessors_branches_alone() {
+    purlis_core::unsteered!();
+    let Some(image) = crate::support::real_infra::fixture_or_skip(
+        "a runner image of this build on a local Docker",
+        "DOCKER_POOL_TEST_IMAGE (tests/parity/build-images.sh)",
+        std::env::var("DOCKER_POOL_TEST_IMAGE").ok(),
+    ) else {
+        return;
+    };
+    let settings = tempfile::tempdir().unwrap();
+    let docker = Docker::at(std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()))
+        .with_settings_in(settings.path().join("docker-settings"));
+    let image = Image::pinned(&image).expect("the image is named by digest");
+    let (user, home) = docker
+        .declared(&image)
+        .expect("the image declares its user");
+    let desktop = Identity {
+        device: "01JA0DESKT0P00000000000000".into(),
+        key: LinkKey::generate().unwrap(),
+    };
+    let pinned = Pinned {
+        device: desktop.device.clone(),
+        key: desktop.key.public(),
+    };
+    let made = |removes: &mut Removes| {
+        let name = format!("test-{}", ulid::Ulid::generate().to_string().to_lowercase());
+        let runner = Runner::new(&name, image.clone(), user, &home)
+            .unwrap()
+            .of_desktop(&desktop.device);
+        let made = docker
+            .make(&runner)
+            .expect("the runner's container is made");
+        removes.1 = Some(made.clone());
+        // Pairing begins the runner's data home, as a pool's runner has it.
+        docker.pair(&made, &pinned).expect("the runner is paired");
+        made
+    };
+    let mut removes_old = Removes(docker.clone(), None);
+    let old = made(&mut removes_old);
+    let mut removes_new = Removes(docker.clone(), None);
+    let new = made(&mut removes_new);
+
+    // The data home by its own name, never a glob: the runner's host writes its git hooks into
+    // purlis's app data folder beside it (`hoststart::Kit::installed_beside`).
+    let repo = format!(
+        "\"$HOME\"/.local/share/{}/{}/{PROJECT}/workspaces/app/repos/web",
+        purlis_core::names::DATA_HOME.write,
+        purlis_core::datahome::PROJECTS
+    );
+    let tip = in_the_runner(
+        &docker,
+        &old,
+        &format!(
+            "mkdir -p {repo} && cd {repo} && git init -q -b fix . && \
+             git -c user.name=Chat -c user.email=chat@example.invalid -c commit.gpgsign=false \
+             commit -q --allow-empty -m work && \
+             git update-ref refs/purlis/snapshots/fix HEAD && git rev-parse HEAD"
+        ),
+    );
+
+    let said = docker
+        .seed_code(
+            &old,
+            &new,
+            "test",
+            Duration::from_secs(120),
+            &[purlis_core::codelink::Want {
+                project: PROJECT.into(),
+                repo: REPO.into(),
+            }],
+        )
+        .expect("the seed ran");
+
+    let said = said.expect("the predecessor is this desktop's own");
+    assert!(said.starts_with("seeded 1, left alone 0"), "{said}");
+    assert_eq!(
+        in_the_runner(
+            &docker,
+            &new,
+            &format!("git -C {repo} for-each-ref --format='%(refname) %(objectname)'")
+        ),
+        format!("refs/heads/fix {tip}"),
+        "its branches alone, no snapshot"
+    );
+}

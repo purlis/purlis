@@ -2818,3 +2818,123 @@ fn a_failing_seeds_refusal_quotes_nothing_from_the_source() {
     assert!(!said.contains(planted), "{said}");
     assert!(said.contains("could not be read"), "{said}");
 }
+
+// **The same seed, over two runners' homes** (#9359): what a seed's container runs, each home
+// mounted whole.
+
+/// The project every home below keeps.
+#[cfg(unix)]
+const KEPT: &str = "01J9PRJCT00000000000000000";
+
+/// A predecessor's home holding [`SEEDED`] of [`KEPT`] on `fix`, and a successor's home with its
+/// data folder begun and nothing in it, as pairing leaves it.
+#[cfg(unix)]
+fn two_homes(world: &World) -> (PathBuf, PathBuf, Want) {
+    world.push_fix(&[]);
+    let from = world.top.join("from");
+    let kept = from.join(".local/share/purlis/projects").join(KEPT);
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::rename(world.project.join("workspaces"), kept.join("workspaces")).unwrap();
+    let into = world.top.join("into");
+    std::fs::create_dir_all(into.join(".local/share/purlis")).unwrap();
+    let want = Want {
+        project: KEPT.into(),
+        repo: SEEDED.into(),
+    };
+    (from, into, want)
+}
+
+/// A seed never makes a workspace, so the successor's is made before it (F1a's note).
+#[cfg(unix)]
+#[test]
+fn a_successors_home_is_given_the_workspace_and_then_the_predecessors_branches() {
+    let world = World::new();
+    let (from, into, want) = two_homes(&world);
+
+    let seeded = seed_home(&from, &into, &want).unwrap();
+
+    let at = into
+        .join(".local/share/purlis/projects")
+        .join(KEPT)
+        .join("workspaces/app/repos/web");
+    assert_eq!(seeded, Seeded::Branches(held_refs(&at).unwrap()));
+    assert_eq!(seed_home(&from, &into, &want).unwrap(), Seeded::LeftAlone);
+}
+
+/// Nothing is made on a successor for a repository the predecessor does not hold.
+#[cfg(unix)]
+#[test]
+fn a_repository_the_predecessor_does_not_hold_makes_nothing_on_the_successor() {
+    let world = World::new();
+    let (from, into, want) = two_homes(&world);
+    let gone = Want {
+        repo: "workspaces/other/api".into(),
+        ..want
+    };
+
+    assert!(seed_home(&from, &into, &gone).is_err());
+
+    assert_eq!(
+        names_in(&into.join(".local/share/purlis")),
+        Vec::<String>::new()
+    );
+}
+
+/// No folder from either home down to the repository is a link.
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_from_a_home_to_a_project_seeds_nothing() {
+    for side in ["from", "into"] {
+        for part in [".local", ".local/share", ".local/share/purlis"] {
+            let world = World::new();
+            let (from, into, want) = two_homes(&world);
+            let home = if side == "from" { &from } else { &into };
+            linked_away(&home.join(part), &world.top.join("elsewhere"));
+
+            assert!(seed_home(&from, &into, &want).is_err(), "{side} {part}");
+        }
+    }
+}
+
+/// A project's id that could walk anywhere is no project.
+#[cfg(unix)]
+#[test]
+fn a_project_that_is_no_id_seeds_nothing() {
+    let world = World::new();
+    let (from, into, want) = two_homes(&world);
+    for project in ["..", "../..", "a/b", ""] {
+        let want = Want {
+            project: project.into(),
+            ..want.clone()
+        };
+        assert!(seed_home(&from, &into, &want).is_err(), "{project:?}");
+    }
+}
+
+/// A link swapped in on the way to a seed's folder is not followed.
+#[test]
+fn a_seeds_folders_are_never_made_through_a_link() {
+    let base = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), base.path().join("workspaces")).unwrap();
+
+    let made = seed::made_without_links(base.path(), &base.path().join("workspaces/app/repos"));
+
+    assert_eq!(made, None);
+    assert!(!elsewhere.path().join("app").exists());
+}
+
+/// A runner's image with a git that may still fetch lazily seeds nothing.
+#[test]
+fn a_git_older_than_2_45_or_of_no_version_seeds_nothing() {
+    for old in ["git version 2.44.2", "git version 2.39.5", "nonsense"] {
+        assert!(seed::too_old(old).is_some(), "{old}");
+    }
+    for new in [
+        "git version 2.45.0",
+        "git version 2.51.0",
+        "git version 3.0.0",
+    ] {
+        assert_eq!(seed::too_old(new), None, "{new}");
+    }
+}

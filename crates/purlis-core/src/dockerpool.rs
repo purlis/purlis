@@ -59,12 +59,13 @@ pub const PREFIX: &str = "purlis-runner-";
 pub const DEVICE_LABEL: &str = "purlis.device";
 
 /// Whether the container `name` is one that serves the runner named `runner` by its label
-/// (the carry's `-copy` or the read's `-read`, [`Made::copy_container`], [`Made::read_container`]),
-/// not a runner's own. Where its runner label is unknown, a name that ends so is taken for one.
+/// (the carry's `-copy`, the read's `-read` or the seed's `-seed`, [`Made::copy_container`],
+/// [`Made::read_container`], [`Made::seed_container`]), not a runner's own.
+/// Where its runner label is unknown, a name that ends so is taken for one.
 fn serves_a_runner(name: &str, runner: Option<&str>) -> bool {
-    let Some(base) = name
-        .strip_suffix("-copy")
-        .or_else(|| name.strip_suffix("-read"))
+    let Some(base) = ["-copy", "-read", "-seed"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
     else {
         return false;
     };
@@ -77,6 +78,91 @@ fn serves_a_runner(name: &str, runner: Option<&str>) -> bool {
             .strip_prefix(&own)
             .and_then(|rest| rest.strip_prefix('-'))
             .is_some_and(|tag| crate::runnerlink::is_lower_hex(tag, 8))
+}
+
+/// **The volume `made`'s own container mounts at its home** (#9359, D13), as `inspected`
+/// (`docker container inspect`) says: only of the container pinned when it was made, carrying its
+/// runner's label and its desktop's device label. A volume found by its name proves nothing on an
+/// engine two desktops share (#7192).
+fn home_it_mounts(inspected: &serde_json::Value, made: &Made) -> Option<String> {
+    let one = inspected.get(0)?;
+    let labelled = |label: &str| {
+        one.pointer("/Config/Labels")?
+            .get(label)
+            .and_then(serde_json::Value::as_str)
+    };
+    let ours = one.get("Id").and_then(serde_json::Value::as_str) == Some(made.container.as_str())
+        && labelled(LABEL) == Some(made.runner.name())
+        && made.runner.tag().is_some()
+        && labelled(DEVICE_LABEL) == made.runner.tag();
+    if !ours {
+        return None;
+    }
+    one.get("Mounts")?.as_array()?.iter().find_map(|mount| {
+        let at = |key: &str| mount.get(key).and_then(serde_json::Value::as_str);
+        (at("Type") == Some("volume") && at("Destination") == Some(made.runner.home()))
+            .then(|| at("Name"))
+            .flatten()
+            .filter(|name| !name.contains(','))
+            .map(str::to_owned)
+    })
+}
+
+/// **A container paused for as long as this is held**, and unpaused when it is dropped, a panic
+/// included. Each call is held to the time a read is.
+struct Paused<'a> {
+    docker: &'a Docker,
+    prepared: &'a settings::Prepared,
+    container: &'a str,
+}
+
+impl<'a> Paused<'a> {
+    fn of(
+        docker: &'a Docker,
+        prepared: &'a settings::Prepared,
+        container: &'a str,
+    ) -> Result<Self, Refused> {
+        // Made before the answer is looked at: a pause that did not answer may still have
+        // happened, so it is undone like one that did. One the engine refused paused nothing.
+        let paused = Paused {
+            docker,
+            prepared,
+            container,
+        };
+        match paused.asked("pause") {
+            Ok(()) => Ok(paused),
+            Err(why @ Failed::Late(_)) => Err(why.into()),
+            Err(why) => {
+                std::mem::forget(paused);
+                Err(why.into())
+            }
+        }
+    }
+
+    fn asked(&self, verb: &str) -> Result<(), Failed> {
+        self.docker
+            .ran_prepared(
+                self.prepared,
+                &[verb.to_owned(), self.container.to_owned()],
+                None,
+                MOST_INSPECTED,
+                Some(&self.docker.reads_within),
+            )
+            .map(|_| ())
+    }
+}
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        if let Err(why) = self.asked("unpause") {
+            tracing::warn!(
+                step = "code_seed",
+                "purlis: container {} was left paused; `docker unpause` it: {}",
+                self.container,
+                Refused::from(why)
+            );
+        }
+    }
 }
 
 /// Where `purlis` is in a runner image (`docs/runner-image.md`).
@@ -1058,6 +1144,65 @@ impl Made {
     /// runner's ([`Docker::remove_leftovers_of`], [`Docker::copy_profiles`]).
     pub fn copy_container(&self) -> String {
         format!("{}-copy", self.runner.container())
+    }
+
+    /// **The name of the container that seeds this runner's home with code** (#9359): its own,
+    /// so it is found with this runner's leftovers ([`Docker::remove_leftovers_of`]).
+    pub fn seed_container(&self) -> String {
+        format!("{}-seed", self.runner.container())
+    }
+
+    /// **`docker`'s arguments that seed this runner's home with code from the home volume `from`**
+    /// (#9359, D13): the carry's container shape ([`Made::copy_profiles_args`]) with the runner's
+    /// own confinement and the pool's memory, running the image's `purlis seed-code` over the two
+    /// homes.
+    pub fn seed_code_args(
+        &self,
+        from: &str,
+        desktop: &str,
+        seccomp: &std::path::Path,
+        wants: &[crate::codelink::Want],
+    ) -> Vec<String> {
+        let limits = &self.runner.limits;
+        let mut args: Vec<String> = ["run", "--rm", "--network", "none", "--read-only"]
+            .map(str::to_owned)
+            .into();
+        let mut pair = |flag: &str, value: String| {
+            args.push(flag.to_owned());
+            args.push(value);
+        };
+        pair("--name", self.seed_container());
+        pair("--label", format!("{LABEL}={}", self.runner.name()));
+        pair("--label", format!("{DESKTOP_LABEL}={desktop}"));
+        if let Some(tag) = &self.runner.tag {
+            pair("--label", format!("{DEVICE_LABEL}={tag}"));
+        }
+        pair("--user", self.runner.user.spelled());
+        pair("--cap-drop", "ALL".into());
+        pair("--security-opt", "no-new-privileges".into());
+        pair("--security-opt", format!("seccomp={}", seccomp.display()));
+        pair("--tmpfs", format!("/tmp:{}", limits.tmp_options()));
+        pair("--env", "HOME=/tmp".into());
+        pair("--env", "GIT_NO_LAZY_FETCH=1".into());
+        pair("--cpus", limits.cpus());
+        pair("--memory", format!("{}m", limits.memory_mib));
+        pair("--memory-swap", format!("{}m", limits.memory_mib));
+        pair("--pids-limit", limits.pids.to_string());
+        pair(
+            "--mount",
+            format!("type=volume,source={from},target=/from,readonly"),
+        );
+        pair(
+            "--mount",
+            format!("type=volume,source={},target=/to", self.runner.volume()),
+        );
+        pair("--entrypoint", PURLIS.into());
+        args.extend([self.runner.image.as_str(), "seed-code", "/from", "/to"].map(str::to_owned));
+        for want in wants {
+            args.push(want.project.clone());
+            args.push(want.repo.clone());
+        }
+        args
     }
 
     /// **The name of the container that reads this runner's home for its chats' conversations**
@@ -5003,6 +5148,7 @@ impl Docker {
                 container.clone(),
                 format!("{container}-copy"),
                 format!("{container}-read"),
+                format!("{container}-seed"),
             ],
         )?;
         self.remove_home_volume_if_free(&container, &volume, &mut removed)?;
@@ -5029,6 +5175,7 @@ impl Docker {
                 container.clone(),
                 format!("{container}-copy"),
                 format!("{container}-read"),
+                format!("{container}-seed"),
             ],
             Some(owned),
         )?;
@@ -5154,6 +5301,70 @@ impl Docker {
             );
         }
         ran.map_err(Refused::from)
+    }
+
+    /// **Seeds `to`'s home with `wants` from `from`'s** (#9359), on the Docker host, for at most
+    /// `within`. The home read is the volume `from`'s container mounts at its home
+    /// ([`home_it_mounts`]), never one found by name. **`from`'s container is paused while its
+    /// code is read** and unpaused however the seed ends, as the drain still has to ask it to
+    /// forget this desktop. What the seed said, or `None` where nothing was read: the container
+    /// is not this desktop's own, or it could not be paused.
+    pub fn seed_code(
+        &self,
+        from: &Made,
+        to: &Made,
+        desktop: &str,
+        within: std::time::Duration,
+        wants: &[crate::codelink::Want],
+    ) -> Result<Option<String>, Refused> {
+        let inspected = self.json(
+            &["container", "inspect", from.container.as_str()],
+            "docker container inspect",
+        )?;
+        let Some(home) = home_it_mounts(&inspected, from) else {
+            return Ok(None);
+        };
+        let prepared = self.prepared()?;
+        let seccomp = prepared
+            .keep(SECCOMP_FILE, SECCOMP_PROFILE)
+            .map_err(|why| {
+                refused(format!(
+                    "purlis could not keep the runner's seccomp profile for docker: {why}"
+                ))
+            })?;
+        let _ = self.remove_labelled(to.runner.name(), desktop, &[to.seed_container()]);
+        // Held until the seed's container has ended, or been removed where it ran too long.
+        let _paused = match Paused::of(self, &prepared, from.container.as_str()) {
+            Ok(paused) => paused,
+            Err(why) => {
+                tracing::warn!(
+                    step = "code_seed",
+                    "purlis: runner {} could not be paused, so nothing was seeded from it: {why}",
+                    from.runner.name()
+                );
+                return Ok(None);
+            }
+        };
+        let ran = self.ran_prepared(
+            &prepared,
+            &to.seed_code_args(&home, desktop, &seccomp, wants),
+            None,
+            MOST_INSPECTED,
+            Some(&within.into()),
+        );
+        if let Err(Failed::Late(_)) = &ran {
+            let _ = self.run(
+                &[
+                    "container".into(),
+                    "rm".into(),
+                    "--force".into(),
+                    to.seed_container(),
+                ],
+                None,
+                MOST_INSPECTED,
+            );
+        }
+        ran.map(Some).map_err(Refused::from)
     }
 
     /// **The conversations `home`'s home holds** (#4633), read by a container of `with`'s image,

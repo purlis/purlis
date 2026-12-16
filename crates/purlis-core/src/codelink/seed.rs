@@ -16,10 +16,11 @@
 //! repository git takes by what `git_takes` requires and that borrows nothing from another
 //! folder, so what is fetched is what the folder holds and nothing it points at.
 //!
-//! **Who calls it** (F1b): the caller makes the seed inside the host's per-repo turn (D13, one
-//! writer per repository), with the predecessor's chats stopped, so no ref moves under the fetch
-//! and nothing else writes at the successor's place. The lock here only keeps two seeds apart; it
-//! is no stand-in for that turn.
+//! **Who calls it** ([`seed_home`], #9359): a container that holds the two runners' homes, as a
+//! drain removes a predecessor. The caller runs it with the predecessor's chats stopped **and its
+//! container paused**, so no ref moves and nothing is swapped under the fetch. The
+//! successor's host is asked first and a repository it takes a send of is left out; its turn is
+//! not held while the container runs, so the one rename is what keeps a seed and a take apart.
 
 use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
@@ -29,7 +30,7 @@ use std::path::{Path, PathBuf};
 use crate::worktree::git::git_takes;
 
 use super::{
-    FETCHES_WITH, Ref, Refused, UNBORN, git, git_failed, git_missing, held_refs, new_repo_in,
+    FETCHES_WITH, Ref, Refused, UNBORN, Want, git, git_failed, git_missing, held_refs, new_repo_in,
     not_allowed, repo_in, run,
 };
 
@@ -66,8 +67,12 @@ pub fn seed(from: &Path, into: &Path, repo: &str) -> Result<Seeded, Refused> {
     let parent = at
         .parent()
         .ok_or_else(|| not_allowed(format!("`{repo}` has no folder to be made in")))?;
-    std::fs::create_dir_all(parent)
-        .map_err(|why| Refused::Git(format!("the repository's folder could not be made: {why}")))?;
+    // A link may have been put on the way since `new_repo_in` looked, so each is looked at again.
+    made_without_links(into, parent).ok_or_else(|| {
+        not_allowed(format!(
+            "a folder on the way to `{repo}` is a link or cannot be made, so nothing was seeded"
+        ))
+    })?;
     let staged = staged_beside(&at);
     match std::fs::create_dir(&staged) {
         Ok(()) => {}
@@ -131,6 +136,125 @@ pub fn seed(from: &Path, into: &Path, repo: &str) -> Result<Seeded, Refused> {
     }
     drop(held);
     held_refs(&at).map(Seeded::Branches)
+}
+
+/// **Seeds `want` into the runner's home at `into` from the runner's home at `from`** (#9359):
+/// both homes as a seed's container mounts them.
+pub fn seed_home(from: &Path, into: &Path, want: &Want) -> Result<Seeded, Refused> {
+    // An id is a ULID, so nothing of it walks anywhere.
+    let an_id = want.project.len() == 26
+        && want
+            .project
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_uppercase());
+    let workspace = match want.repo.split('/').collect::<Vec<_>>().as_slice() {
+        ["workspaces", workspace, _] if crate::contain::workspace_name_ok(workspace) => *workspace,
+        _ => "",
+    };
+    if !an_id || workspace.is_empty() {
+        return Err(not_allowed(format!(
+            "`{}` is not a repository of a project's workspace, so nothing was seeded",
+            want.repo
+        )));
+    }
+    let from = kept_in(from, &want.project, &[], Folders::Found)?;
+    // Looked at before anything is made on the successor, so a seed of nothing leaves it as it
+    // was.
+    if !a_repository_of_its_own(&repo_in(&from, &want.repo)?) {
+        return Err(not_allowed(format!(
+            "`{}` is not a repository of its own on the runner to seed from, so nothing was seeded",
+            want.repo
+        )));
+    }
+    // A seed never makes a workspace, so the successor's is made here.
+    let into = kept_in(
+        into,
+        &want.project,
+        &["workspaces", workspace],
+        Folders::Made,
+    )?;
+    seed(&from, &into, &want.repo)
+}
+
+/// Whether a folder that is not there is made on the way to a project.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Folders {
+    Found,
+    Made,
+}
+
+/// The folder the runner whose home is at `home` keeps `project` in, `below` it reached too: no
+/// folder from the home down to there a link, each missing one made where `folders` says.
+fn kept_in(
+    home: &Path,
+    project: &str,
+    below: &[&str],
+    folders: Folders,
+) -> Result<PathBuf, Refused> {
+    let data = crate::datahome::in_base(&home.join(".local").join("share"));
+    let root = data.join(crate::datahome::PROJECTS).join(project);
+    let mut deepest = root.clone();
+    deepest.extend(below);
+    let unsafe_way = || {
+        not_allowed(format!(
+            "a folder on the way to project {project} in a runner's home is a link or cannot be \
+             made, so nothing was seeded"
+        ))
+    };
+    walked_without_links(home, &deepest, folders).ok_or_else(unsafe_way)?;
+    Ok(root)
+}
+
+/// Makes each folder from `base` down to `to` that is not there, one at a time. `None` where one
+/// on the way is a link or no folder, or cannot be made.
+pub(crate) fn made_without_links(base: &Path, to: &Path) -> Option<()> {
+    walked_without_links(base, to, Folders::Made)
+}
+
+/// Looks at each folder from `base` down to `to`, never through a link, each missing one made
+/// where `folders` says.
+fn walked_without_links(base: &Path, to: &Path, folders: Folders) -> Option<()> {
+    let mut walked = base.to_path_buf();
+    for part in to.strip_prefix(base).ok()? {
+        walked.push(part);
+        match std::fs::symlink_metadata(&walked) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(why) if why.kind() == ErrorKind::NotFound && folders == Folders::Made => {
+                match std::fs::create_dir(&walked) {
+                    Ok(()) => {}
+                    Err(why) if why.kind() == ErrorKind::AlreadyExists => {}
+                    Err(_) => return None,
+                }
+                // What is there now is looked at, not what was asked for.
+                if !std::fs::symlink_metadata(&walked).is_ok_and(|meta| meta.is_dir()) {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// The first git in a runner's image a seed runs with: an older one may fetch lazily, running
+/// what the predecessor's config names.
+const SEEDS_SINCE: (u32, u32) = (2, 45);
+
+/// Why this git seeds nothing, or `None` where it is new enough.
+pub fn git_too_old() -> Option<String> {
+    let ran = run(Path::new("/"), &["version"]).ok()?;
+    too_old(ran.line())
+}
+
+/// [`git_too_old`] of git's answer to `git version`. One that names no version is too old.
+pub(crate) fn too_old(said: &str) -> Option<String> {
+    let new_enough = super::version_of(said).is_some_and(|found| found >= SEEDS_SINCE);
+    (!new_enough).then(|| {
+        format!(
+            "nothing was seeded: the runner's image needs git {}.{} or later",
+            SEEDS_SINCE.0, SEEDS_SINCE.1
+        )
+    })
 }
 
 /// Where a seed of the repository at `at` is made before it is put there.

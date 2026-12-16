@@ -63,6 +63,8 @@ mod queries;
 mod report;
 mod scan;
 mod secret;
+#[cfg(unix)]
+mod seedcode;
 mod session;
 mod shellguard;
 mod signing;
@@ -132,6 +134,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         arguments: Vec<std::ffi::OsString>,
     },
+    /// Seed a runner's home with repositories from its predecessor's (#9359). The app runs it in
+    /// a container that holds the two homes and nothing else, as a pool's old runner drains.
+    #[command(name = "seed-code", hide = true)]
+    SeedCode(Box<SeedCodeCommand>),
+
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
     /// session protocol. The app starts its own; this is the same host for a machine with no
@@ -845,6 +852,18 @@ struct NewsCommand {
     /// Retired with the range view (#352).
     #[arg(long, hide = true)]
     until: Option<String>,
+}
+
+/// What `seed-code` is given. Boxed in [`Command`], so clap reads it in a frame of its own: a
+/// test's thread has no stack to spare for more in that one.
+#[derive(Args)]
+struct SeedCodeCommand {
+    /// The predecessor's home.
+    from: std::path::PathBuf,
+    /// The successor's home.
+    into: std::path::PathBuf,
+    /// Each repository: its project's id, then its folder in the project.
+    named: Vec<String>,
 }
 
 #[derive(Args)]
@@ -3967,6 +3986,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         Command::Hook { .. }
         | Command::Listen { .. }
         | Command::BuildSlot { .. }
+        | Command::SeedCode(_)
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -5800,6 +5820,11 @@ fn main() -> ExitCode {
             return serve_kept(*install);
         }
         return serve(suspends_after(*suspends_unlinked), *as_a_service);
+    }
+    // Needs no project: a seed's container holds two runners' homes and no plane (#9359).
+    #[cfg(unix)]
+    if let Command::SeedCode(seed) = &cli.command {
+        return seedcode::run(&seed.from, &seed.into, &seed.named);
     }
     // Needs no project: a runner's bridge to its own host, or its pairing (ADR 0078 §2, §3).
     if let Command::Bridge {

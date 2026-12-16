@@ -525,7 +525,7 @@ fn walk(src: &[char], depth: usize, dq: bool) -> Result<Vec<String>, Unread> {
 /// `$USER:staff` and `$HOST:tmp/x`, which bash runs as written, are a name and text. Every
 /// letter zsh takes is still read, `:P`, `:g`, `:w` and `:&` among them: `$y:P/vaults` is
 /// `/vaults` where `y` is `/`.
-fn zsh_modifier_at(src: &[char], k: usize) -> bool {
+pub(crate) fn zsh_modifier_at(src: &[char], k: usize) -> bool {
     src.get(k) == Some(&':')
         && src
             .get(k + 1)
@@ -701,15 +701,23 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
             // and zsh's (#8723 round 2: `$=a`, `$a[1]`, `$aé`).
             ('$', Some(n)) if n != '{' && !st.set && !at.body => match unbraced(src, k) {
                 Some(len) if st.lead.at_command_word(st.out.as_bytes()) => {
-                    if zsh_modifier_at(src, k + len) || src.get(k + len) == Some(&'[') {
+                    if zsh_modifier_at(src, k + len)
+                        && st.lead.by_the_cli_alone
+                        && !modified_word_may_vanish_before_another(src, k + len)
+                    {
+                        // A CLI's own word (`purlis … rsync x $HOST:a/`) that the shell never
+                        // takes away, or that no word follows: read as written (#9636 round 2).
+                        Some(k + len)
+                    } else if zsh_modifier_at(src, k + len) || src.get(k + len) == Some(&'[') {
                         // A zsh modifier or a subscript whose end is not read: what it gives
                         // where the variable is unset is not read either.
                         st.unread = true;
                         return;
+                    } else {
+                        st.taken = true;
+                        k += len;
+                        continue;
                     }
-                    st.taken = true;
-                    k += len;
-                    continue;
                 }
                 _ => None,
             },
@@ -942,6 +950,13 @@ struct Lead {
     operator: bool,
     /// Whether this command's program is a wrapper ([`is_a_wrapper`]).
     wrapped: bool,
+    /// Whether every wrapper of this command is the CLI ([`is_the_cli`]): its words are its
+    /// own, and only a word that the shell may take away and that has words after it may make
+    /// another the command ([`modified_word_may_vanish_before_another`]).
+    by_the_cli_alone: bool,
+    /// Whether the last word of this command was `secret` after the CLI, so that an `exec`
+    /// after it is the CLI's verb, never the shell's wrapper.
+    after_the_clis_secret: bool,
 }
 
 /// The word [`Lead`] is reading.
@@ -995,14 +1010,48 @@ const RESERVED: [&[u8]; 10] = [
     b"if", b"then", b"else", b"elif", b"do", b"while", b"until", b"!", b"{", b"time",
 ];
 
+/// Whether a program, as [`is_a_wrapper`] reads it, is the CLI and no other wrapper.
+fn is_the_cli(base: &[u8]) -> bool {
+    std::str::from_utf8(base)
+        .is_ok_and(|base| crate::cliname::is_installed(base) && !crate::shellwrap::is_wrapper(base))
+}
+
+/// Whether the word whose zsh modifiers begin at `k` ([`zsh_modifier_at`]) may give nothing
+/// and have another word after it in its command, which would then stand in its place. Every
+/// modifier may give nothing: zsh 5.9 gives no word for `:a` and `:A` of an unset or empty
+/// variable, nor for any modifier of an empty array, so no letter is trusted to fill the word.
+/// A word with plain text after its modifiers is that text at least, and a word that ends its
+/// command has nothing after it to stand in its place; a substitution modifier, or an expansion
+/// or a quote after them, is not read, and may.
+fn modified_word_may_vanish_before_another(src: &[char], mut k: usize) -> bool {
+    while zsh_modifier_at(src, k) {
+        if matches!(src[k + 1], 's' | 'g' | '&') {
+            return true;
+        }
+        k += 2;
+    }
+    match src.get(k) {
+        None => false,
+        Some(c) if c.is_alphanumeric() || "/.-_:@,+=%~".contains(*c) => false,
+        Some(' ' | '\t' | ';' | '&' | '|' | '\n' | ')') => !matches!(
+            src[k..].iter().find(|c| !matches!(c, ' ' | '\t')),
+            None | Some(';' | '&' | '|' | '\n' | ')')
+        ),
+        Some(_) => true,
+    }
+}
+
 /// Whether a program, by the last segment of its path lower-cased, runs a program its operands
 /// name: one of the guards' wrappers ([`crate::shellwrap::is_wrapper`], `timeout`, `stdbuf`,
-/// `xargs`, zsh's `noglob` among them), or `eval`, `coproc`, `function` or zsh's `-`. Every word
+/// `xargs`, zsh's `noglob` among them), `eval`, `coproc`, `function` or zsh's `-`, or the CLI,
+/// whose `secret exec` runs the command its words name (#9636). Every word
 /// after one, its options and their values included, is read as one that may be the program,
 /// as taking an expansion off anywhere in a command is what the shell does where it is unset.
 fn is_a_wrapper(base: &[u8]) -> bool {
     matches!(base, b"eval" | b"coproc" | b"function" | b"-")
-        || std::str::from_utf8(base).is_ok_and(crate::shellwrap::is_wrapper)
+        || std::str::from_utf8(base).is_ok_and(|base| {
+            crate::shellwrap::is_wrapper(base) || crate::cliname::is_installed(base)
+        })
 }
 
 impl Lead {
@@ -1016,6 +1065,8 @@ impl Lead {
         target: false,
         operator: false,
         wrapped: false,
+        by_the_cli_alone: false,
+        after_the_clis_secret: false,
     };
 
     /// Reads `text` from where it stopped.
@@ -1056,6 +1107,8 @@ impl Lead {
                 self.command = true;
                 self.target = false;
                 self.wrapped = false;
+                self.by_the_cli_alone = false;
+                self.after_the_clis_secret = false;
             }
             return;
         }
@@ -1095,6 +1148,8 @@ impl Lead {
                 self.command = true;
                 self.target = false;
                 self.wrapped = false;
+                self.by_the_cli_alone = false;
+                self.after_the_clis_secret = false;
             }
             // A `)` ends a subshell or a substitution, and what may follow it is read as a
             // command word: a `$name` taken there is one the shell gives nothing for too.
@@ -1102,6 +1157,8 @@ impl Lead {
                 self.end();
                 self.command = true;
                 self.wrapped = false;
+                self.by_the_cli_alone = false;
+                self.after_the_clis_secret = false;
             }
             b'<' | b'>' => {
                 // A descriptor in front of it is the redirection's (`2>/dev/null`, `{fd}>x`).
@@ -1191,7 +1248,13 @@ impl Lead {
             return;
         }
         let head = word.head.get(..word.len);
-        self.wrapped |= head.is_some_and(is_a_wrapper);
+        let the_clis_verb = self.after_the_clis_secret && head == Some(b"exec".as_slice());
+        self.after_the_clis_secret = self.by_the_cli_alone && head == Some(b"secret".as_slice());
+        if head.is_some_and(is_a_wrapper) && !the_clis_verb {
+            let cli = head.is_some_and(is_the_cli);
+            self.by_the_cli_alone = cli && (self.by_the_cli_alone || !self.wrapped);
+            self.wrapped = true;
+        }
         self.command = self.wrapped
             || word.assignment == Some(true)
             || head.is_some_and(|head| RESERVED.contains(&head));
@@ -1482,6 +1545,44 @@ mod tests {
     #[test]
     fn a_subscript_or_a_modifier_whose_end_is_not_read_makes_the_line_unread() {
         for cmd in ["$a[1 cat f", "$a:h cat f", "$a[x y] cat f"] {
+            assert_eq!(with_defaults_taken(cmd), Err(LineUnread), "{cmd:?}");
+        }
+    }
+
+    /// The CLI's own words are read where a zsh modifier stands in a word with plain text after
+    /// it, or that no word follows (#9636 round 2). A bare modified word before another word is
+    /// still not read, whatever its letters: zsh 5.9 gives no word for `:a` or `:A` of an unset
+    /// or empty variable, nor for `:h` of an empty array (#9636 round 3), and the CLI may then
+    /// run the word after it.
+    #[test]
+    fn a_modified_word_of_the_clis_own_is_read_where_it_cannot_make_another_the_command() {
+        for cmd in [
+            "purlis secret exec v -- rsync x $HOST:a/",
+            "purlis secret exec v -- rsync x $HOST:A/ dest",
+            "purlis secret exec v -- scp f $H:h/x y",
+            "purlis secret exec v -- scp f $H:a",
+            "purlis secret exec v -- scp f $H:A; ls",
+            "purlis secret exec v -- scp f $H:t",
+            "purlis secret exec v -- scp f $H:t; ls",
+            "purlis secret exec v -- rsync -a $SRC:t/ dest",
+        ] {
+            assert!(with_defaults_taken(cmd).is_ok(), "{cmd:?}");
+        }
+        for cmd in [
+            "purlis secret exec v $E:t git add -A",
+            "purlis secret exec v -- $E:a git add -A",
+            "purlis secret exec v -- $E:A git add -A",
+            "purlis secret exec v -- $E:h git add -A",
+            "purlis secret exec v -- $E:h:h git add -A",
+            "purlis secret exec v -- $E:a:A git add -A",
+            "purlis secret $E:h exec v -- git add -A",
+            "purlis dispatch note $id:h x",
+            "purlis secret exec v $E:s/x/y/ git add -A",
+            "purlis secret exec v $E:t\"\" git add -A",
+            "nice purlis secret exec v $E:h git add -A",
+            "purlis secret exec v nice $E:h git add -A",
+            "nice $E:h git add -A",
+        ] {
             assert_eq!(with_defaults_taken(cmd), Err(LineUnread), "{cmd:?}");
         }
     }

@@ -1588,6 +1588,13 @@ fn secret_exec_verb(toks: &VecDeque<String>) -> Option<usize> {
     }
 }
 
+/// How many of `words` the CLI's `secret exec` verb occupies at their front, the program
+/// included ([`secret_exec_verb`]), or `None` where they are some other command.
+pub(crate) fn secret_exec_verb_len(words: &[String]) -> Option<usize> {
+    let front: VecDeque<String> = words.iter().take(4).cloned().collect();
+    secret_exec_verb(&front)
+}
+
 /// Whether `it`'s program is the CLI's `secret exec` naming no command: it runs nothing as
 /// written, but a word put after it (`xargs` appends its input) becomes its command.
 pub(crate) fn is_a_secret_exec_with_no_command(it: &Invocation) -> bool {
@@ -1596,7 +1603,7 @@ pub(crate) fn is_a_secret_exec_with_no_command(it: &Invocation) -> bool {
 }
 
 /// Whether layer `k` of `it` is a `secret exec` whose command was placed with no `--` taken.
-fn secret_exec_placed_without_dashes(it: &Invocation, k: usize) -> bool {
+pub(crate) fn secret_exec_placed_without_dashes(it: &Invocation, k: usize) -> bool {
     let Some(&start) = it.layers.get(k) else {
         return false;
     };

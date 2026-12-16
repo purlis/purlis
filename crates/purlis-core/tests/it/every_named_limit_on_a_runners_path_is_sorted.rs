@@ -92,6 +92,48 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds: the first git with --attr-source",
     ),
     (
+        "crates/purlis-core/src/codelink/seed.rs",
+        "SEEDS_SINCE",
+        Security,
+        "the first git a seed runs with: an older one may fetch lazily, running what the predecessor's config names",
+    ),
+    (
+        "crates/host/src/code.rs",
+        "PROGRESS_EVERY",
+        Internal,
+        "how purlis waits or looks: how often a forge fetch's progress is pushed to the window, and at once where its phase changes",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "KEPT_UNUSED",
+        Internal,
+        "purlis's own tuning: how long a quarantine repository no fetch has used is kept before the host's start removes it (D6 End and repair)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "WATCHED_EVERY",
+        Internal,
+        "how purlis waits or looks: how often a running forge fetch is checked for its bytes, its time and a drop",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "MOST_NEW_FILES",
+        Security,
+        "bounds what a forge can make a runner's host write and look at: the most files one fetch may add under a repository's objects",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "FILE_CHARGE",
+        Internal,
+        "what a disk gives a file however few bytes it holds: the least each file a fetch writes is counted as against its bytes",
+    ),
+    (
+        "crates/purlis-core/src/codelink/quarantine.rs",
+        "MOST_PARTS",
+        Security,
+        "bounds what a window's address can make a runner's host name and make: the most parts of a repository's path",
+    ),
+    (
         "crates/purlis-core/src/codelink/held.rs",
         "MOST_REPOS",
         Security,

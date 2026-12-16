@@ -383,3 +383,35 @@ fn a_dispatch_heard_from_a_pool_asked_again_with_its_token_is_held_once() {
     }
     assert_eq!(held.runner_dispatches().every().len(), 1);
 }
+
+#[test]
+fn a_chat_on_a_runner_never_uses_what_was_let_for_chats_of_this_machine() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("devops"), &plane.root);
+    held.runner_dispatches().let_chat_use(asking, POOL);
+    let wanted = Wanted {
+        chat: asking,
+        to: None,
+        name: "check prod".to_owned(),
+        brief: "look".to_owned(),
+        profile: None,
+        place: None,
+        by: dispatchdecision::By::Chat,
+        moved: None,
+        long: false,
+        runs_on: Some(purlis_core::machine::StartChoice::Pool(POOL.to_owned())),
+        start: None,
+    };
+
+    assert!(
+        crate::runnerdispatches::pool_allowed(&held, &wanted),
+        "a chat of this machine let use the pool may"
+    );
+    let on_the_runner = crate::hooks::heard_from(Some(POOL.to_owned()), || {
+        crate::runnerdispatches::pool_allowed(&held, &wanted)
+    });
+    assert!(!on_the_runner, "a chat on the runner is still asked");
+}

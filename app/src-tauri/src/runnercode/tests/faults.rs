@@ -641,7 +641,10 @@ async fn the_window_learns_the_runners_abilities_from_heads_held_and_none_throug
         .unwrap();
     assert_eq!(
         world.on_the_window(abilities).await.unwrap(),
-        [session::Ability::TypedRefusals]
+        [
+            session::Ability::TypedRefusals,
+            session::Ability::FetchForge
+        ]
     );
 
     let older = World::speaking(Versions {

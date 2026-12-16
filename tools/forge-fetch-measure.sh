@@ -20,18 +20,27 @@
 #
 # Nothing here reads git's output to decide anything. Git's progress lines are only timestamped
 # and counted, as a measurement of the fetch.
+#
+# A fetch that fails, or that leaves the repository without the oid or with nothing on disk, fails
+# the script: a table of zeroes is not a measurement. `forge-fetch-measure.test.mjs` holds that.
 
 set -euo pipefail
 
 url=${1:?repository url}
 out=${2:?output dir}
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/forge-fetch.XXXXXX")
 cd "$work"
 git init --quiet repo
 cd repo
 
 oid=$(git ls-remote "$url" HEAD | cut -f1)
-now() { printf '%s' "$EPOCHREALTIME"; }
+# bash before 5 (macOS's own, where the tests also run) has no EPOCHREALTIME.
+now() { printf '%s' "${EPOCHREALTIME:-$(perl -MTime::HiRes=time -e 'printf "%.6f", time')}"; }
+
+# `tr` into a pipe holds its lines back until a buffer fills, which would stamp them all at once.
+split_lines() {
+  if command -v stdbuf > /dev/null; then stdbuf -oL tr '\r' '\n'; else tr -u '\r' '\n'; fi
+}
 
 # Every half second: the time, the memory of all of git's processes (KiB) and the repository's
 # disk (KiB).
@@ -49,18 +58,28 @@ sample &
 sampler=$!
 
 t0=$(now)
-git -c protocol.version=2 fetch --quiet=false --progress --no-tags "$url" "$oid" 2>&1 \
-  | tr '\r' '\n' | while IFS= read -r line; do
-      [ -n "$line" ] && printf '%s\t%s\n' "$(now)" "$line"
-    done > "$work/progress.tsv" || true
+fetched=0
+git -c protocol.version=2 fetch --progress --no-tags "$url" "$oid" 2>&1 \
+  | split_lines | while IFS= read -r line; do
+      if [ -n "$line" ]; then printf '%s\t%s\n' "$(now)" "$line"; fi
+    done > "$work/progress.tsv" || fetched=$?
 t1=$(now)
 kill "$sampler" 2>/dev/null || true
 
-packed=$(git count-objects -v | awk '/^size-pack:/ { print int($2 / 1024) }')
+# KiB of everything the fetch left: the pack, or loose objects where it was small enough to unpack.
+kept=$(git count-objects -v | awk '/^size:/ || /^size-pack:/ { s += $2 } END { print s + 0 }')
 
-# The same fetch again: the repository holds the oid, so nothing is downloaded.
+if [ "$fetched" -ne 0 ] || ! git cat-file -e "$oid^{commit}" 2>/dev/null || [ "$kept" -eq 0 ]; then
+  echo "forge-fetch-measure: nothing to measure: the fetch of $oid exited $fetched and kept $kept KiB" >&2
+  tail -n 20 "$work/progress.tsv" | cut -f2- >&2
+  exit 1
+fi
+
+# The same fetch again: the repository holds the oid, so nothing is downloaded. A ref names it
+# first: without one, git walks all of its history to check it is whole, and that is timed too.
+git update-ref refs/measured/tip "$oid"
 r0=$(now)
-git -c protocol.version=2 fetch --quiet --no-tags "$url" "$oid" 2>&1 || true
+git -c protocol.version=2 fetch --quiet --no-tags "$url" "$oid" 2>&1
 r1=$(now)
 
 # An oid the forge does not hold.
@@ -76,7 +95,7 @@ peak_cgroup=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo "")
 # resolving deltas; after the last line git checks what it took is whole.
 awk -F '\t' -v t0="$t0" -v t1="$t1" -v samples="$work/samples.tsv" '
 function phase_of(text) {
-  if (text ~ /Receiving objects/) return "receiving the pack"
+  if (text ~ /Receiving objects|^remote: Total/) return "receiving the pack"
   if (text ~ /Resolving deltas/) return "resolving deltas"
   return "the server counting and compressing"
 }
@@ -89,6 +108,9 @@ BEGIN {
   for (i = 1; i <= 5; i++) { start[order[i]] = -1; quiet[order[i]] = 0 }
   prev = t0; cur = "connecting and negotiating"
 }
+# Only progress lines count: the summary git prints at the end ("From <url>") comes after its
+# check of what came, and would take that time from the last phase.
+$2 !~ /^(remote:|Receiving objects|Resolving deltas)/ { next }
 {
   p = phase_of($2)
   if (start[p] < 0) start[p] = $1
@@ -131,7 +153,7 @@ END {
   echo
   echo "- repository: \`$url\`; oid \`$oid\`"
   echo "- the fetch: \`git -c protocol.version=2 fetch --no-tags <url> <oid>\` into an empty repository, in the runner image, memory held to \`$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo unknown)\` bytes"
-  awk -v a="$t0" -v b="$t1" -v mib="$packed" 'BEGIN { s = b - a; printf "- whole fetch: %.1f s; the pack kept on disk: %d MiB; %.2f s a MiB, %.1f MiB/s\n", s, mib, (mib > 0 ? s / mib : 0), (s > 0 ? mib / s : 0) }'
+  awk -v a="$t0" -v b="$t1" -v kib="$kept" 'BEGIN { s = b - a; mib = kib / 1024; printf "- whole fetch: %.1f s; kept on disk: %.1f MiB; %.2f s a MiB, %.1f MiB/s\n", s, mib, (mib > 0 ? s / mib : 0), (s > 0 ? mib / s : 0) }'
   awk -v a="$r0" -v b="$r1" 'BEGIN { printf "- the same fetch again, nothing to download (connecting and negotiating alone): %.2f s\n", b - a }'
   awk -v a="$m0" -v b="$m1" -v said="$said" 'BEGIN { printf "- an oid the forge does not hold: answered in %.2f s: `%s`\n", b - a, said }'
   [ -n "$peak_cgroup" ] && echo "- the container cgroup peak: $((peak_cgroup / 1024 / 1024)) MiB"

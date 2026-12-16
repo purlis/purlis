@@ -309,6 +309,13 @@ fn dispatch_asked(
         {
             return no(why);
         }
+        // **A pool the person already let this chat, or its persona in this workspace, use**
+        // (#9677) is not asked about again. Only where it runs is answered: the dispatch is
+        // decided as any is, so its grant to the persona it names, a locked policy and an
+        // unattended chat are asked as they were, and it keeps the place the chat named.
+        if crate::runnerdispatches::pool_allowed(held, &wanted) {
+            return task_dispatched(held, plane, &wanted, arrived);
+        }
         return crate::runnerdispatches::hold(held, None, wanted);
     }
     // A place that is where the levels put it now is no choice of the chat's to keep: the

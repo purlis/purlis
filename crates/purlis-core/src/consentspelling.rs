@@ -779,9 +779,14 @@ fn may_hand_a_script_on(text: &str) -> bool {
         return true;
     }
     let text = shellwrap::prefilter_text(text);
-    ["sh", "eval", "find", "source", "/dev/", "/proc/", "<("]
-        .iter()
-        .any(|name| text.contains(name))
+    // And the runners that hand `sh -c` a string ([`shellwrap::shell_scripts_of`]), which
+    // [`handed_as_written`] reads, so the filter never says no to one (#9636 round 2).
+    [
+        "sh", "eval", "find", "source", "/dev/", "/proc/", "<(", "watch", "flock", "script",
+        "parallel",
+    ]
+    .iter()
+    .any(|name| text.contains(name))
 }
 
 /// `text` as [`commands_of`] reads it for its commands: each `case` pattern's `)` read as the

@@ -6055,3 +6055,251 @@ fn a_list_of_runners_left_behind_that_cannot_be_read_says_nothing_of_a_runner() 
     assert_eq!(where_chat_s_runner_is(config.path(), plane, 1), None);
     assert!(!chat_s_runner_gone(config.path(), plane, 1));
 }
+
+// **A successor runner is seeded with its predecessor's code at the drain** (#9359, D13).
+
+/// [`inspected_ours`], labelled with this desktop's device, as its container is made.
+fn inspected_labelled() -> serde_json::Value {
+    let mut inspect = inspected_ours();
+    inspect[0]["Config"]["Labels"][crate::dockerpool::DEVICE_LABEL] =
+        crate::dockerpool::device_tag(OURS).into();
+    inspect
+}
+
+fn wanted() -> Vec<crate::codelink::Want> {
+    vec![crate::codelink::Want {
+        project: "01J9PRJCT00000000000000000".into(),
+        repo: "workspaces/app/web".into(),
+    }]
+}
+
+/// The seed container's `docker run`, or none.
+fn the_seed(fake: &FakeDocker) -> Option<String> {
+    fake.file("log")
+        .lines()
+        .find(|line| line.starts_with("run ") && line.contains(" seed-code /from /to "))
+        .map(str::to_owned)
+}
+
+/// R-089: no network, the runner's confinement and user, a read-only root, the two homes alone,
+/// the pool's memory and this desktop's device label.
+#[test]
+fn a_successor_is_seeded_by_a_confined_container_holding_the_two_homes_alone() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    let successor = a_pool_draining(config.path(), &fake);
+    fake.set("inspect", &inspected_labelled().to_string());
+
+    let said = seed_successor(config.path(), &fake.docker(), "first", &wanted()).unwrap();
+
+    assert!(said.is_some());
+    let tag = crate::dockerpool::device_tag(OURS);
+    let seed = the_seed(&fake).expect("seeded");
+    for part in [
+        "run --rm --network none ".to_owned(),
+        format!("--name purlis-runner-{successor}-{tag}-seed "),
+        format!("--label purlis.device={tag} "),
+        format!(
+            "--label purlis.desktop={} ",
+            runners::desktop_label(config.path())
+        ),
+        "--user 10001:10001 ".to_owned(),
+        "--cap-drop ALL --security-opt no-new-privileges ".to_owned(),
+        "--security-opt seccomp=".to_owned(),
+        "--read-only ".to_owned(),
+        "--env GIT_NO_LAZY_FETCH=1 ".to_owned(),
+        "--memory 4096m --memory-swap 4096m ".to_owned(),
+        format!("type=volume,source=purlis-runner-first-{tag}-home,target=/from,readonly "),
+        format!("type=volume,source=purlis-runner-{successor}-{tag}-home,target=/to "),
+    ] {
+        assert!(seed.contains(&part), "{part}: {seed}");
+    }
+    assert_eq!(seed.matches("--mount ").count(), 2, "{seed}");
+    assert!(
+        seed.ends_with("seed-code /from /to 01J9PRJCT00000000000000000 workspaces/app/web"),
+        "{seed}"
+    );
+}
+
+/// What the fake was asked of pausing and seeding, in order.
+fn paused_and_seeded(fake: &FakeDocker) -> Vec<String> {
+    fake.file("log")
+        .lines()
+        .filter_map(|line| {
+            if line.contains(" seed-code /from /to ") {
+                Some("seed".to_owned())
+            } else {
+                (line.starts_with("pause ") || line.starts_with("unpause "))
+                    .then(|| line.to_owned())
+            }
+        })
+        .collect()
+}
+
+/// The predecessor is paused while its code is read, and unpaused however the seed ends, so the
+/// drain can still ask it to forget this desktop.
+#[test]
+fn the_predecessor_is_paused_while_its_code_is_read_and_unpaused_however_the_seed_ends() {
+    for fails in [false, true] {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        a_pool_draining(config.path(), &fake);
+        fake.set("inspect", &inspected_labelled().to_string());
+        if fails {
+            fake.set("copy-fails", "1");
+        }
+        let kept = runners::named(config.path(), "first").unwrap().unwrap();
+        let id = kept.made.container.as_str();
+
+        let said = seed_successor(config.path(), &fake.docker(), "first", &wanted());
+
+        assert_eq!(said.is_err(), fails, "{said:?}");
+        assert_eq!(
+            paused_and_seeded(&fake),
+            [
+                format!("pause {id}"),
+                "seed".into(),
+                format!("unpause {id}")
+            ]
+        );
+    }
+}
+
+/// A predecessor that could not be paused is not read.
+#[test]
+fn a_predecessor_that_cannot_be_paused_is_not_seeded_from() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_pool_draining(config.path(), &fake);
+    fake.set("inspect", &inspected_labelled().to_string());
+    fake.set("pause-fails", "1");
+
+    let said = seed_successor(config.path(), &fake.docker(), "first", &wanted()).unwrap();
+
+    assert_eq!(said, None);
+    assert_eq!(the_seed(&fake), None, "{}", fake.file("log"));
+    assert!(
+        !fake.file("log").contains("\nunpause "),
+        "{}",
+        fake.file("log")
+    );
+}
+
+/// R-088: a volume is read only through the predecessor's own container: one labelled as another
+/// desktop's, or one whose container is gone, seeds nothing, whatever volume of its name is left.
+#[test]
+fn no_volume_is_read_but_the_one_the_predecessors_own_container_mounts() {
+    let tag = crate::dockerpool::device_tag(OURS);
+    let mut anothers = inspected_labelled();
+    anothers[0]["Config"]["Labels"][crate::dockerpool::DEVICE_LABEL] = "0badcafe".into();
+    for inspect in [anothers.to_string(), "[]".to_owned()] {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        a_pool_draining(config.path(), &fake);
+        fake.set("inspect", &inspect);
+        fake.set("volumes", &format!("purlis-runner-first-{tag}-home\n"));
+
+        let said = seed_successor(config.path(), &fake.docker(), "first", &wanted());
+
+        assert!(!matches!(said, Ok(Some(_))), "{said:?}");
+        assert_eq!(the_seed(&fake), None, "{}", fake.file("log"));
+    }
+}
+
+/// R-090: only branches cross, through git's checks, so the sandbox mark does not stop a seed.
+#[test]
+fn a_tainted_predecessors_code_is_seeded() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_pool_draining(config.path(), &fake);
+    fake.set("inspect", &inspected_labelled().to_string());
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    crate::runnertaint::mark(config.path(), &kept.made.container).unwrap();
+
+    seed_successor(config.path(), &fake.docker(), "first", &wanted()).unwrap();
+
+    assert!(the_seed(&fake).is_some(), "{}", fake.file("log"));
+}
+
+/// R-085: a seed that fails costs only speed: the drain goes on.
+#[test]
+fn a_seed_that_fails_never_holds_the_drain_back() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_pool_draining(config.path(), &fake);
+    fake.set("inspect", &inspected_labelled().to_string());
+    fake.set("copy-fails", "1");
+
+    assert!(seed_successor(config.path(), &fake.docker(), "first", &wanted()).is_err());
+    let removed = drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    assert!(removed.forgotten, "{removed:?}");
+}
+
+/// R-086: a project no folder of this desktop holds is not named to the seed, nor is the
+/// project's own repository, a branch folder or a repository with no commit.
+#[test]
+fn a_seed_is_named_the_workspaces_repositories_of_projects_this_desktop_keeps() {
+    let config = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    crate::machine::update(config.path(), |store| store.remember(project.path(), 1)).unwrap();
+    let ours = crate::scaffold::planefile::id_to_hold_by(project.path()).unwrap();
+    let held = |project: &str, path: &str, refs: usize| crate::codelink::held::Held {
+        project: project.into(),
+        path: path.into(),
+        refs: (0..refs)
+            .map(|_| crate::codelink::Ref {
+                name: "refs/heads/main".into(),
+                oid: "a".repeat(40),
+            })
+            .collect(),
+        changed: Vec::new(),
+    };
+
+    let wanted = seeds_wanted(
+        config.path(),
+        &[
+            held(&ours, "", 1),
+            held(&ours, "workspaces/app/repos/web", 1),
+            held(&ours, "workspaces/app/api", 1),
+            held(&ours, "workspaces/app/empty", 0),
+            held(&ours, "workspaces/app/.worktrees/web/fix", 1),
+            held("01J9ANATHER000000000000000", "workspaces/app/repos/web", 1),
+        ],
+    )
+    .unwrap();
+
+    let want = |repo: &str| crate::codelink::Want {
+        project: ours.clone(),
+        repo: repo.into(),
+    };
+    assert_eq!(
+        wanted,
+        vec![want("workspaces/app/api"), want("workspaces/app/web")]
+    );
+}
+
+/// R-089: a seed container left going is one of its runner's leftovers.
+#[test]
+fn a_left_over_seed_container_is_found_and_removed() {
+    let fake = a_docker(&runner_answers());
+    let id = "c".repeat(64);
+    fake.set(
+        "containers",
+        &format!("{id} purlis-runner-gone-seed ours\n"),
+    );
+    fake.set(
+        "containers-full",
+        &format!("{id} purlis-runner-gone-seed ours\n"),
+    );
+
+    let removed = fake
+        .docker()
+        .remove_leftovers_of("gone", "ours", None, None)
+        .unwrap();
+
+    assert!(
+        removed.contains(&"container purlis-runner-gone-seed".to_owned()),
+        "{removed:?}"
+    );
+}

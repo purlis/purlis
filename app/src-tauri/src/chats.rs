@@ -5994,6 +5994,24 @@ impl Chats {
             (Some(left_out), Some(stays)) => Some(format!("{stays} {left_out}")),
             (left_out, stays) => left_out.or(stays),
         };
+        // A pool's runner that could not be seeded from the one it replaces says so once,
+        // where its first chat starts (#9359).
+        #[cfg(unix)]
+        let left_out = match self
+            .pools_in
+            .as_deref()
+            .filter(|_| on_the_runner && own_runner.is_none())
+            .zip(
+                self.sessions
+                    .pool_for(workspace.as_deref(), chat.runs_on.as_ref()),
+            )
+            .and_then(|(config, pool)| crate::codeseed::said_once(config, &pool))
+        {
+            Some(whole) => {
+                Some(left_out.map_or_else(|| whole.clone(), |said| format!("{said} {whole}")))
+            }
+            None => left_out,
+        };
         // The services of this machine the person allowed it alone, which the runner is told
         // of: it leaves out those its own sandbox does not give, and asks about each (#2590).
         // Never a port given for a grant to serve on alone: a runner opens no door (#2019).
