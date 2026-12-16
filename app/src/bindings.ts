@@ -9570,6 +9570,10 @@ export type CurationAction = {
 	cwd: string,
 	/**  The prompt, as it would be typed. Shown, never sent from here. */
 	prompt: string,
+	/**  Words drawn under its row, where the label alone would not say what a press does. */
+	says: string | null,
+	/**  The one repo it is about, for an action offered a row per repo. */
+	repo: string | null,
 };
 
 /**  Every subject the window asked about, and whether any action can be opened right now. */

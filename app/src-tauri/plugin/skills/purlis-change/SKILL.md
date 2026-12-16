@@ -1,6 +1,6 @@
 ---
 name: purlis-change
-description: When work in a purlis workspace spans several repos and should land as one cross-repo change, a branch and pull request per repo. Use when asked to start or track a cross-repo change, or land its pull requests in order (`purlis change`). Not for one repo's branch (purlis-repo-work).
+description: When work in a purlis workspace spans several repos and should land as one cross-repo change, a branch and pull request per repo. Use when asked to start, track or land a cross-repo change (`purlis change`). Not for one repo's branch (purlis-repo-work).
 ---
 
 # One change across several repos

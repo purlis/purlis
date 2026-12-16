@@ -430,6 +430,36 @@ describe("every menu", () => {
     expect(WARNS.stopsTasks).toContain("The chat keeps running.");
   });
 
+  it("says on a curation row what its action is asked to do, where the action says (#616)", () => {
+    const says = "A tour in the chat. It is asked to change nothing.";
+    const subject = {
+      subject: "workspace:alpha",
+      name: "alpha",
+      actions: [
+        {
+          id: "charter/explain-repo",
+          label: "Explain this repo",
+          declared_by: null,
+          says,
+          repo: "web",
+          runner: null,
+          cwd: "/plane/workspaces/alpha",
+          prompt: "Explain web.",
+        },
+      ],
+      left_out: [],
+      trouble: null,
+    };
+    const { offers } = world({ curations: { subjects: [subject], cannot: null } });
+    const curate = menuOf({ on: "workspace", workspace: "alpha" }, offers)
+      .groups.flatMap((group) => group.entries)
+      .find((entry) => entry.kind === "sub" && entry.key === "curate");
+    if (curate?.kind !== "sub") throw new Error("no Curate submenu");
+
+    const [row] = curate.groups.flatMap((group) => group.entries);
+    expect(row).toMatchObject({ kind: "row", said: "Explain this repo", target: says });
+  });
+
   it("marks a group named by data, which wears no capitals: a persona's group under Curate", () => {
     const subject = {
       subject: "workspace:alpha",
@@ -439,6 +469,8 @@ describe("every menu", () => {
           id: "devops/tidy",
           label: "Tidy",
           declared_by: "devops",
+          says: null,
+          repo: null,
           runner: "devops",
           cwd: "/plane/workspaces/alpha",
           prompt: "Tidy alpha.",

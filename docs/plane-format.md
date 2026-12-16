@@ -4525,7 +4525,7 @@ that runs it.
   - **An action that has an error is not offered**, and the list that leaves it out says so
     with a warning naming the file. So is one whose id or label is one of purlis's built-in
     actions' (`charter/safe-remove`, `charter/compact`, `charter/add-curation-action`,
-    `charter/create-theme`; labels compared case-insensitively): a built-in cannot be
+    `charter/create-theme`, `charter/explain-repo`; labels compared case-insensitively): a built-in cannot be
     overridden or impersonated. Nor is any action of a persona named `charter`, whose ids would
     read `charter/<id>`; the name is reserved (see [`personas/`](#personas)).
   - **Keep the prompt to one short line.** It is typed to be read before the operator presses
