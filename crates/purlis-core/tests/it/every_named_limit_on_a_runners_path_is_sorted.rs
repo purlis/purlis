@@ -92,6 +92,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds: the first git with --attr-source",
     ),
     (
+        "crates/purlis-core/src/codelink/seed.rs",
+        "SEEDS_SINCE",
+        Security,
+        "the first git a seed runs with: an older one may fetch lazily, running what the predecessor's config names",
+    ),
+    (
         "crates/purlis-core/src/codelink/held.rs",
         "MOST_REPOS",
         Security,

@@ -72,6 +72,8 @@ mod chatpush;
 mod chats;
 mod clipath;
 mod clonevouch;
+#[cfg(unix)]
+mod codeseed;
 mod createproject;
 mod curation;
 mod gitlabaccess;

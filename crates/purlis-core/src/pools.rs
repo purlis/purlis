@@ -2067,6 +2067,111 @@ pub fn bring_back(
     })
 }
 
+/// **What a successor is seeded with**, of what its predecessor listed it `held` (#9359, D13):
+/// each repository of a workspace whose project this desktop keeps, as a send names it. The
+/// project's own repository goes over the link alone. Why, where this machine's records can't be
+/// read.
+pub fn seeds_wanted(
+    config_root: &Path,
+    held: &[crate::codelink::held::Held],
+) -> Result<Vec<crate::codelink::Want>, String> {
+    let loaded = crate::machine::read(config_root);
+    if let Some(why) = loaded.unreadable {
+        return Err(why);
+    }
+    let kept: std::collections::BTreeSet<String> = loaded
+        .store
+        .recents
+        .iter()
+        .filter_map(|recent| crate::scaffold::planefile::id_to_hold_by(&recent.plane).ok())
+        .collect();
+    let mut wants: Vec<crate::codelink::Want> = held
+        .iter()
+        .filter(|one| kept.contains(&one.project) && !one.refs.is_empty())
+        .filter_map(|one| {
+            Some(crate::codelink::Want {
+                project: one.project.clone(),
+                repo: a_workspaces_repo(&one.path)?,
+            })
+        })
+        .collect();
+    wants.sort();
+    wants.dedup();
+    Ok(wants)
+}
+
+/// The repository at `path` of a project as a send names it, `workspaces/<workspace>/<repo>`,
+/// wherever in its workspace it is; `None` for the project's own, a branch folder and any other.
+fn a_workspaces_repo(path: &str) -> Option<String> {
+    let (workspace, repo) = match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["workspaces", workspace, folder, repo] if *folder == crate::repofolder::REPOS => {
+            (*workspace, *repo)
+        }
+        ["workspaces", workspace, repo] => (*workspace, *repo),
+        _ => return None,
+    };
+    (crate::contain::workspace_name_ok(workspace) && crate::contain::repo_name_ok(repo))
+        .then(|| format!("workspaces/{workspace}/{repo}"))
+}
+
+/// **Seeds the pool's runner with the code of its draining runner `name`** (#9359, D13), just
+/// before [`drain`] removes it with its home: `wants` of the predecessor's home, on the Docker
+/// host, for at most the pool's `codeSendTime`. Outside the runners' lock, so no start waits on
+/// it. A runner a chat ran on without the sandbox is seeded all the same: only branches cross,
+/// each object checked. What the seed said, or `None` where there was nothing to seed from.
+pub fn seed_successor(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    wants: &[crate::codelink::Want],
+) -> Result<Option<String>, Refused> {
+    // One seed at a time in this process: a second would take the first's container for one
+    // left over, and its caller would remove the home being read.
+    static SEEDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = SEEDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if wants.is_empty() {
+        return Ok(None);
+    }
+    let Some(old) = runners::named(config_root, name)?.filter(|kept| kept.draining) else {
+        return Ok(None);
+    };
+    let to = runners::runner_for(config_root, old.pool())?;
+    if to.name() == name {
+        return Ok(None);
+    }
+    if old.made.runner.user() != to.made.runner.user() {
+        tracing::info!(
+            step = "code_seed",
+            "purlis: runner {name} is not seeded from: its successor's image runs as another user"
+        );
+        return Ok(None);
+    }
+    on_its_engine(docker, &old)?;
+    on_its_engine(docker, &to)?;
+    let minutes = runners::chosen_limits_of(config_root, old.pool())?
+        .in_force(crate::poollimits::LimitId::CodeSendTime);
+    let said = docker
+        .seed_code(
+            &old.made,
+            &to.made,
+            &runners::desktop_label(config_root),
+            std::time::Duration::from_secs(minutes.saturating_mul(60)),
+            wants,
+        )
+        .map_err(|why| Refused::Other(why.0))?;
+    if let Some(said) = &said {
+        tracing::info!(
+            step = "code_seed",
+            "purlis: runner {} was seeded from runner {name}: {}",
+            to.name(),
+            said.trim()
+        );
+    }
+    Ok(said)
+}
+
 /// **Removes the draining runner `name`** (#2749), once its last chat has ended, as a runner is
 /// removed ([`runners::remove`]). Refused for a runner that is not draining.
 ///
