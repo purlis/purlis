@@ -933,3 +933,94 @@ fn disk_docker_could_not_read_says_why_shown_safely() {
         "{why}"
     );
 }
+
+/// Each form a secret is passed in as a parameter of an address, and what of it is shown.
+#[test]
+fn a_secret_passed_as_an_addresss_parameter_is_hidden_and_the_rest_is_kept() {
+    for (said, shown) in [
+        // The first parameter, and a later one.
+        (
+            "Get https://registry.example/v2?token=fixture-s3cret failed",
+            "Get https://registry.example/v2?token=… failed",
+        ),
+        (
+            "https://h.example/a?page=2&password=fixture-s3cret&ref=main",
+            "https://h.example/a?page=2&password=…&ref=main",
+        ),
+        // In a fragment, and after a `;`.
+        (
+            "https://h.example/cb#access_token=fixture-s3cret&state=ok",
+            "https://h.example/cb#access_token=…&state=ok",
+        ),
+        (
+            "tcp://engine.example:2376/x;secret=fixture-s3cret",
+            "tcp://engine.example:2376/x;secret=…",
+        ),
+        // Names spelled in other ways.
+        (
+            "https://h.example/?accessToken=fixture-s3cret",
+            "https://h.example/?accessToken=…",
+        ),
+        (
+            "https://h.example/?X-Amz-Signature=fixture-s3cret&X-Amz-Date=20261216",
+            "https://h.example/?X-Amz-Signature=…&X-Amz-Date=20261216",
+        ),
+        (
+            "https://h.example/?api%5Fkey=fixture-s3cret",
+            "https://h.example/?api%5Fkey=…",
+        ),
+        (
+            "https://h.example/?key=fixture-s3cret",
+            "https://h.example/?key=…",
+        ),
+        // An address that closes a quote, as an error writes it.
+        (
+            "Get \"https://h.example/?sig=fixture-s3cret\": EOF",
+            "Get \"https://h.example/?sig=…\": EOF",
+        ),
+        // With no scheme.
+        ("GET /v1/pull?auth=fixture-s3cret", "GET /v1/pull?auth=…"),
+        // An address inside an address, written in escapes.
+        (
+            "https://h.example/?next=%2Fcb%3Ftoken%3Dfixture-s3cret%26page%3D2",
+            "https://h.example/?next=%2Fcb%3Ftoken%3D…%26page%3D2",
+        ),
+        // A value holding an `@`: nothing of the address after its `://`.
+        ("https://h.example/?password=fixture@s3cret", "https://…"),
+        ("tcp://someone:pa?token=ss@engine.example", "tcp://…"),
+        // A user and a parameter in one address.
+        (
+            "https://someone:hidden@h.example/?token=fixture-s3cret",
+            "https://…@h.example/?token=…",
+        ),
+    ] {
+        assert_eq!(shown_safely(said), shown, "{said}");
+    }
+}
+
+#[test]
+fn a_credentials_shape_in_a_parameter_of_any_name_is_hidden() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    assert_eq!(
+        shown_safely(&format!("https://h.example/?q={token}")),
+        "https://h.example/?q=…"
+    );
+}
+
+#[test]
+fn harmless_parameters_addresses_digests_and_image_names_show_as_they_are() {
+    let digest = format!(
+        "registry.example:5000/org/app:v1@sha256:{}",
+        "ab".repeat(32)
+    );
+    for said in [
+        "https://h.example/a?page=2&sort_key=name&monkey=1&bypass=true",
+        "https://h.example/a?tokens_used=12&author=someone",
+        "https://h.example/a?token=",
+        "tcp://127.0.0.1:2375 unix:///var/run/docker.sock",
+        "why? token=none was said",
+        digest.as_str(),
+    ] {
+        assert_eq!(shown_safely(said), said);
+    }
+}
