@@ -903,6 +903,7 @@ describe("a 1Password vault's token", () => {
     await waitFor(() =>
       expect(screen.queryByText(/could not remove the old one/)).not.toBeInTheDocument(),
     );
+    expect(screen.getByRole("region", { name: "Vault ops" })).toHaveFocus();
   });
 
   it("copies that one item's service and account", async () => {

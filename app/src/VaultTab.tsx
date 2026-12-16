@@ -20,7 +20,7 @@ import { SecretNeedLine } from "./SecretNeedLine";
 import { Field, SettingRow } from "./settings/components";
 import { counted } from "./Vaults";
 import { saidOfTheOldExport, saidOfTheOthers, VaultSignIn } from "./VaultSignIn";
-import { boxReached, useAskedBox } from "./vaultBoxAsk";
+import { boxReached, focusOnTheSecondFrame, useAskedBox } from "./vaultBoxAsk";
 import { VaultLeftBehind, VaultVariables } from "./VaultVariables";
 import { providerName } from "./vaultProviders";
 import { Button, ButtonRow, ToggleButton } from "./ui/button/Button";
@@ -137,6 +137,10 @@ export function VaultTab({
   /** The line being read and edited, from a row's *Offer as a Secret need*. */
   const [remembering, setRemembering] = useState<{ persona: NeedPersona; key: string }>();
   const [moving, setMoving] = useState(false);
+  /** Whether an old token's removal is on its way. */
+  const [removing, setRemoving] = useState(false);
+  const removingNow = useRef(false);
+  const tab = useRef<HTMLElement>(null);
   /** The variable whose token the last press stored, for its row to say what came of it. */
   const [storedFor, setStoredFor] = useState<string>();
   /** Whether the Doctor asked for this vault's empty box. */
@@ -260,16 +264,23 @@ export function VaultTab({
 
   /** Remove again an item a store left behind; the answer is the vault as it now is. */
   const removeLeft = async (item: VaultLeftItem) => {
+    if (removingNow.current) return;
+    removingNow.current = true;
+    setRemoving(true);
     setNote(undefined);
     const answer = await settled(
       commands.vaultIdentityRemoveLeft(plane, vault, item.service, item.account),
     );
+    removingNow.current = false;
+    setRemoving(false);
     if (answer.status === "error") {
       setNote({ said: answer.error, trouble: true });
       return;
     }
     setSaid({ contents: answer.data });
     setNote({ said: "Removed the old token from your system keychain." });
+    // The Notice that held the pressed button is gone: the keyboard stays in this tab.
+    tab.current?.focus();
     onChanged();
   };
 
@@ -418,6 +429,7 @@ export function VaultTab({
     <VaultLeftBehind
       vault={vault}
       items={contents.left_behind}
+      removing={removing}
       onRemove={(item) => void removeLeft(item)}
       onCopy={(item) => void copyLeft(item)}
     />
@@ -449,6 +461,8 @@ export function VaultTab({
 
   return (
     <section
+      ref={tab}
+      tabIndex={-1}
       className="view-pane vault-tab"
       data-testid={`vault-tab-${vault}`}
       aria-label={`Vault ${vault}`}
@@ -814,13 +828,7 @@ function IdentityPanel({
   useEffect(() => {
     if (!oneEmptyBox) return;
     // After whatever closed to get here (the Doctor's dialog) has given the focus back.
-    const frame = requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        box.current?.focus();
-        boxReached();
-      }),
-    );
-    return () => cancelAnimationFrame(frame);
+    return focusOnTheSecondFrame(box, boxReached);
   }, [oneEmptyBox]);
   if (identity.length === 0) return null;
   const variables = byVariable(identity);

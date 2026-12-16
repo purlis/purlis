@@ -46,3 +46,26 @@ export function useAskedBox(plane: string, vault: string): boolean {
 export function useAskedVault(plane: string): string | undefined {
   return useSyncExternalStore(subscribe, () => (asked?.plane === plane ? asked.vault : undefined));
 }
+
+/**
+ * Puts the keyboard in `box` on the second frame from now, and says `reached` only where it took
+ * it, so an ask is kept for the box drawn in this one's place. Answers how to call both frames off.
+ */
+export function focusOnTheSecondFrame(
+  box: { readonly current: HTMLElement | null },
+  reached: () => void,
+): () => void {
+  let inner = 0;
+  const outer = requestAnimationFrame(() => {
+    inner = requestAnimationFrame(() => {
+      const found = box.current;
+      if (found === null) return;
+      found.focus();
+      if (document.activeElement === found) reached();
+    });
+  });
+  return () => {
+    cancelAnimationFrame(outer);
+    cancelAnimationFrame(inner);
+  };
+}

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { UnreadFor, VaultIdentity, VaultLeftItem } from "./bindings";
 import { Notice } from "./Notice";
-import { boxReached } from "./vaultBoxAsk";
+import { boxReached, focusOnTheSecondFrame } from "./vaultBoxAsk";
 import { Badge, type BadgeVariant } from "./ui/badge/Badge";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { TextField } from "./ui/field/Field";
@@ -139,13 +139,7 @@ function VariableRow({
   useEffect(() => {
     if (!focus) return;
     // After whatever closed to get here (the Doctor's dialog) has given the focus back.
-    const frame = requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        box.current?.focus();
-        boxReached();
-      }),
-    );
-    return () => cancelAnimationFrame(frame);
+    return focusOnTheSecondFrame(box, boxReached);
   }, [focus]);
 
   const store = async () => {
@@ -219,11 +213,14 @@ function VariableRow({
 export function VaultLeftBehind({
   vault,
   items,
+  removing,
   onRemove,
   onCopy,
 }: {
   vault: string;
   items: VaultLeftItem[];
+  /** Whether a removal is on its way: a second press sends nothing. */
+  removing: boolean;
   onRemove: (item: VaultLeftItem) => void;
   onCopy: (item: VaultLeftItem) => void;
 }) {
@@ -235,7 +232,7 @@ export function VaultLeftBehind({
           cause={`vault-token-left:${vault}:${item.service}`}
           tone="trouble"
           fixes={[
-            { label: "Remove it again", onPress: () => onRemove(item) },
+            { label: "Remove it again", busy: removing, onPress: () => onRemove(item) },
             { label: "Copy service and account", onPress: () => onCopy(item) },
           ]}
         >
