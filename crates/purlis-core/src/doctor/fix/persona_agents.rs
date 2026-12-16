@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **`persona-agents`** (#1451): what purlis generated for a persona sub-agent, taken out of a
-//! project, and the persona keys that fed it carried over.
+//! project, and the persona keys that fed it carried over or removed.
 //!
 //! A persona runs as its own chat and is never a harness sub-agent (spec #1434, decision 2), so
 //! purlis no longer writes `.claude/agents/<persona>.md`. This is the migration for a project
@@ -25,8 +25,14 @@
 //!   project offers it on this machine, and no definition of its `extends:` chain carries a
 //!   `profile:` line: the case in which a chat already starts on that profile
 //!   ([`crate::personaprofile`]), so the rewrite changes no chat. A profile that is this
-//!   machine's alone is not written into a committed file. Any other `model:` is left where it
-//!   is and reported, with what its chats run on instead.
+//!   machine's alone is not written into a committed file.
+//! - **A `model:` that names no profile is removed** (#1460): no profile this machine offers
+//!   and none that travels with the project is called that. One is kept, and said, where the
+//!   persona has no `profile:` line in its chain and an ancestor's `model:` names a profile:
+//!   without the child's line its chats would start on that one. Any other `model:` is left
+//!   where it is and reported.
+//! - **The keys nothing reads are removed** ([`retired::KEYS`]), each line said with what it
+//!   held and what widened (#1460).
 //! - **`color:` is the persona's colour** already ([`crate::personamark`]). Claude Code's two
 //!   names for a colour that purlis's palette spells otherwise are rewritten (`cyan` to `teal`,
 //!   `magenta` to `pink`); any other value purlis cannot draw is reported.
@@ -39,15 +45,14 @@
 //!
 //! # What it reports and leaves
 //!
-//! The keys nothing reads now ([`retired::KEYS`]), each with what widened; `disallowed-tools`
-//! and a persona's `mcp.json`, with where each holds; the harness's own memory of a retired
-//! sub-agent (`.claude/agent-memory/<persona>/`), which nothing reads again. Their lines and
+//! `disallowed-tools` and a persona's `mcp.json`, with where each holds; the harness's own memory of a retired
+//! sub-agent (`.claude/agent-memory/<persona>/`), which nothing reads again. Those lines and
 //! files are the operator's.
 //!
 //! # Safe to run twice
 //!
 //! Every change is decided from what is on disk. A second run finds no generated file it may
-//! remove and no key to rewrite, and says again what it left alone.
+//! remove and no key to change, and says again what it left alone.
 
 use std::path::Path;
 
@@ -140,7 +145,7 @@ pub fn apply_with(root: &Path, facts: &Facts<'_>) -> Fixed {
             .to_owned()
     } else {
         format!(
-            "✓ removed {} and rewrote {}. Nothing \
+            "✓ removed {} and changed {}. Nothing \
              is committed: the change is in the working tree for the project's next save. To \
              take it back before then: `git restore -- .claude/agents personas`.",
             counted(
@@ -293,11 +298,39 @@ fn definition(root: &Path, name: &str, facts: &Facts<'_>, work: &mut Work) {
     let mut changed: Vec<String> = Vec::new();
     let mut notes: Vec<String> = Vec::new();
 
+    let mut removed: Vec<&str> = Vec::new();
     if let Some(model) = value(crate::personaprofile::MODEL_KEY) {
         let chain = crate::personaprofile::chain_names_one(root, name);
         let said = crate::personas::one_line(model);
         if count(crate::personaprofile::MODEL_KEY) > 1 {
             notes.push(twice(crate::personaprofile::MODEL_KEY));
+        } else if !is_profile(facts, model) {
+            match (!chain)
+                .then(|| profile_behind(root, name, facts))
+                .flatten()
+            {
+                Some(parent) => notes.push(format!(
+                    "`model: {said}` names no profile, and it is kept: without it, this \
+                     persona's chats would start on the profile `{}` names with its `model:`. \
+                     Name this persona's own with `profile:`.",
+                    crate::shown::short(&parent)
+                )),
+                None => {
+                    removed.push(crate::personaprofile::MODEL_KEY);
+                    changed.push(if chain {
+                        format!(
+                            "removed `model: {said}`. It named no profile, and this persona's \
+                             profile is named with `profile:`"
+                        )
+                    } else {
+                        format!(
+                            "removed `model: {said}`. It named no profile: a chat as this \
+                             persona runs on the asking chat's profile, with that profile's \
+                             model and its cost. Name one with `profile:` to choose"
+                        )
+                    });
+                }
+            }
         } else if let Some(notice) = retired::model_notice(model, chain, facts.offered) {
             notes.push(format!("{notice}."));
         } else if !facts.travels.iter().any(|profile| profile == model) {
@@ -340,20 +373,40 @@ fn definition(root: &Path, name: &str, facts: &Facts<'_>, work: &mut Work) {
     }
 
     for key in retired::KEYS {
-        if let Some(said) = value(key)
-            && let Some(notice) = retired::key_notice(key, said)
-        {
-            notes.push(format!("{notice}. The line is left where it is."));
-        }
+        let Some((_, held)) = pairs.iter().rev().find(|(k, _)| k == key) else {
+            continue;
+        };
+        let Some(notice) = retired::key_notice(key, held) else {
+            continue;
+        };
+        removed.push(key);
+        let held = crate::personas::one_line(held);
+        let line = if held.is_empty() {
+            format!("{key}:")
+        } else {
+            format!("{key}: {held}")
+        };
+        changed.push(format!("removed `{line}`. {notice}"));
     }
     if value("disallowed-tools").is_some() {
         notes.push(format!("{}.", retired::DENIED_TOOLS));
     }
 
-    if next != text {
-        let written = crate::contain::writable(root, &file)
-            .map_err(|refused| refused.to_string())
-            .and_then(|()| {
+    // Through the line format's one writer, which takes a key's whole value with its line.
+    let without: Vec<(&str, Option<&str>)> = removed.iter().map(|key| (*key, None)).collect();
+    let next = if without.is_empty() {
+        Ok(next)
+    } else {
+        purlis_skills::fence::with_keys(&next, &without).map_err(|why| why.to_string())
+    };
+    if next.as_ref() != Ok(&text) {
+        let written = next
+            .and_then(|next| {
+                crate::contain::writable(root, &file)
+                    .map(|()| next)
+                    .map_err(|refused| refused.to_string())
+            })
+            .and_then(|next| {
                 crate::rewrite::replace(root, &file, next.as_bytes(), crate::rewrite::Mode::Kept)
                     .map_err(|why| crate::rewrite::os_words(&why))
             });
@@ -373,6 +426,33 @@ fn definition(root: &Path, name: &str, facts: &Facts<'_>, work: &mut Work) {
     for note in notes {
         work.said.push(format!("• {shown}: {note}"));
     }
+}
+
+/// Whether `model` is a profile's name: one this machine offers, or one that travels with the
+/// project and so is offered somewhere it is installed.
+fn is_profile(facts: &Facts<'_>, model: &str) -> bool {
+    facts
+        .offered
+        .iter()
+        .chain(facts.travels)
+        .any(|profile| profile == model)
+}
+
+/// The ancestor of `name` whose `model:` would name its chats' profile without its own line,
+/// where the nearest ancestor that writes one names a profile.
+fn profile_behind(root: &Path, name: &str, facts: &Facts<'_>) -> Option<String> {
+    let (who, model) = crate::personas::lineage(root, name)
+        .into_iter()
+        .skip(1)
+        .find_map(|who| {
+            let model = crate::personas::load(root, &who)?
+                .into_iter()
+                .rev()
+                .find(|(key, value)| key == crate::personaprofile::MODEL_KEY && !value.is_empty())?
+                .1;
+            Some((who, model))
+        })?;
+    is_profile(facts, &model).then_some(who)
 }
 
 /// Report a persona's own `mcp.json`, with where a chat as it is started with its servers. A
