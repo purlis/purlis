@@ -619,11 +619,12 @@ fn a_keep_off_the_store_could_not_take_names_the_login_by_its_granted_name() {
         )
         .unwrap_err();
     // A folder the store cannot be written in: the removal is not taken.
-    std::fs::set_permissions(config.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    let kept = purlis_core::machine::dir(config.path()).join("sandbox-grants");
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o500)).unwrap();
 
     let (_, told) = window.answer_pool_login_told(3, false);
 
-    std::fs::set_permissions(config.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o700)).unwrap();
     let told = told.expect("the removal could not be taken, and the person is told");
     assert!(
         told.contains("the kept login shop on pool builds"),

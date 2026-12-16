@@ -917,11 +917,15 @@ fn a_file_that_does_not_read_asks_again_and_a_link_is_never_followed() {
 
 #[test]
 fn windows_writing_at_once_lose_none_of_each_others_opt_ins() {
+    // About the file's lock, with no seals: a test's keyring is each thread's own, so one
+    // writer here would not see the anchor another kept.
+    crate::enforcement::set_in_the_app_for_this_test(false);
     let config = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
         for n in 0..16 {
             let config = config.path();
             scope.spawn(move || {
+                crate::enforcement::set_in_the_app_for_this_test(false);
                 // Each its own holder over the one file, as two windows are.
                 OptIns::stored_in(config).allow(
                     "steward",
@@ -995,8 +999,8 @@ fn a_remove_the_store_could_not_take_is_answered_and_the_opt_in_no_longer_applie
     let busy = busy.unwrap_err();
 
     assert!(
-        !busy.lasting,
-        "the lock was not given: this run alone holds it, and says so"
+        busy.lasting,
+        "the lock was not given, and the keyring no longer vouches for the file"
     );
     drop(other);
     assert_eq!(
@@ -1028,10 +1032,9 @@ fn a_forgotten_pool_whose_store_was_busy_is_answered_and_its_opt_in_no_longer_ap
     let busy = opt_ins.forget_pool_within(std::time::Duration::from_millis(60), "builds");
 
     assert!(
-        !busy
-            .expect_err("the failure is answered, not swallowed")
+        busy.expect_err("the failure is answered, not swallowed")
             .lasting,
-        "and it holds for this run only"
+        "and it holds after a restart"
     );
     drop(other);
     assert_eq!(
@@ -1045,8 +1048,8 @@ fn a_forgotten_pool_whose_store_was_busy_is_answered_and_its_opt_in_no_longer_ap
     );
     assert_eq!(
         after_a_restart(config.path()).standing("steward", "id-shop", &bound("tests", "d1", "i1")),
-        Standing::Allowed,
-        "another pool's opt-in is untouched"
+        Standing::Unasked,
+        "the file could not be changed, so every kept answer is asked again"
     );
 }
 
@@ -1085,10 +1088,7 @@ fn keeping_a_login_off_where_the_store_was_busy_is_answered_and_the_old_opt_in_d
         bound("builds", "d1", "i1"),
     );
 
-    assert!(
-        !busy.unwrap_err().lasting,
-        "this run alone holds the removal"
-    );
+    assert!(busy.unwrap_err().lasting, "it holds after a restart");
     drop(other);
     assert_eq!(
         opt_ins.standing("steward", "id-shop", &bound("builds", "d1", "i1")),
@@ -1579,13 +1579,14 @@ fn in_the_app_a_logins_answer_relabelled_as_a_tools_counts_as_neither() {
 }
 
 #[test]
-fn in_the_app_a_removal_the_file_could_not_take_still_holds_after_a_restart() {
+fn in_the_app_a_removal_neither_file_nor_keyring_could_take_is_said_to_hold_for_this_run() {
     let _app = InTheApp::new();
     let config = tempfile::tempdir().unwrap();
     let then = bound("builds", "d1", "i1");
     let opt_ins = OptIns::stored_in(config.path());
     opt_ins.allow("steward", "id-shop", "shop", then.clone());
     let other = held_by_another_process(config.path());
+    crate::secrets::seal::set_keep_fails_for_this_test(Some("the keyring is locked"));
 
     let busy = opt_ins.remove_within(
         std::time::Duration::from_millis(60),
@@ -1594,10 +1595,12 @@ fn in_the_app_a_removal_the_file_could_not_take_still_holds_after_a_restart() {
         "builds",
     );
 
-    assert!(busy.unwrap_err().lasting, "the anchor no longer vouches");
+    crate::secrets::seal::set_keep_fails_for_this_test(None);
+    assert!(!busy.unwrap_err().lasting);
     drop(other);
     assert_eq!(
-        after_a_restart(config.path()).standing("steward", "id-shop", &then),
-        Standing::Unasked
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::Unasked,
+        "it no longer applies in this run"
     );
 }

@@ -307,7 +307,8 @@ impl Stored {
 pub struct NotTaken {
     /// What the store said. For the log: the person is not shown it.
     pub why: std::io::Error,
-    /// The store was taken away whole, so it holds after a restart.
+    /// The store was taken away whole, or the keyring no longer vouches for it, so it holds
+    /// after a restart.
     pub lasting: bool,
 }
 
