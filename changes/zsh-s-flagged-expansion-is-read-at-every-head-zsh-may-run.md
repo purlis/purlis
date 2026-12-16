@@ -1,0 +1,9 @@
+### Security
+
+- **zsh's flagged expansion is read wherever zsh may run it**, not only at a command's first
+  one: after an array or a redirection in front, in an `always` block, made an array by
+  `set -A`, behind a developer tool's runner, and where its flags or a pattern build the name.
+  An array that splits a substitution into words is no longer let through as one that only
+  lists lines. A writer's name as a path part of an argument (a dot-directory, a log file's
+  name) and a later command's own flagged expansion no longer make an ordinary line refused
+  (#9649, part of #7056).

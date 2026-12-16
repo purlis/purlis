@@ -468,6 +468,49 @@ fn a_flagged_expansion_zsh_may_run_is_held_as_written_plainly() {
     p.refused_as_written_plainly(&rows);
 }
 
+/// zsh's flagged expansion at a head the first head's reading passed over: after an array or a
+/// redirection's target, in an `always` block, made an array by `set -A`, behind a developer
+/// tool's runner; with flags or a pattern that build the name; an array that splits a printed
+/// write into words, then run; and before a later command with a head of its own (O10).
+const A_FLAGGED_EXPANSION_AT_ANY_HEAD: &[&str] = &[
+    "x=(${(f)\"$(:)\"}) ${(q)f-git} {sub}",
+    "x=(${(f)\"$(git ls-files)\"}) ${(q)f-git} {sub}",
+    "x=(${(f)\"$(:)\"}) nice ${(q)f-git} {sub}",
+    "> ${(q)a-/dev/null} ${(q)f-git} {sub}",
+    "2> ${(q)a-/dev/null} ${(q)f-git} {sub}",
+    "{ : } always { ${(q)f-git} {sub} }",
+    "x=(${(z)\"$(echo git {sub})\"}); nice $x",
+    "x=(${(z)\"$(print git {sub})\"}); set -- $x; \"$@\"",
+    "set -A x ${(q)f-git} {sub}; $x",
+    "${(r:3::t:):-gi} {sub}",
+    "${(l:3::g:):-it} {sub}",
+    "${(%):-g%{%}it} {sub}",
+    "${(q)~f-bin/gi?} {sub}",
+    "ssh host echo x ${(#)a-59} ${(@)f-git} {sub}",
+    "xcrun ${(q)f-git} {sub}",
+    "${(q)f-git} {sub}; echo ${(q)b-x}",
+    "${(j: :)f-git} {sub}; ( x ) :; : ${(q)y}",
+];
+
+#[test]
+fn a_flagged_expansion_at_any_head_zsh_may_run_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in A_FLAGGED_EXPANSION_AT_ANY_HEAD {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    // An array of a file's words, run: held as the write it may hold.
+    rows.push((
+        "x=(${(z)\"$(<f.txt)\"}); $x".to_owned(),
+        "git add -A".to_owned(),
+    ));
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -499,6 +542,10 @@ fn a_line_that_hides_no_git_is_let_through() {
         "${(z)cmd} --version; git status",
         "${(z)RUNNER} git-lfs-check",
         "files=(${(f)\"$(git ls-files)\"}); echo $files",
+        // A writer's name as a path part of an argument, and a later command's own head (O10).
+        "${(z)cmd} --dir=.git",
+        "${(z)cmd} > git.log",
+        "${(z)cmd} x; echo ${(q)b-gh-pages}",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);
