@@ -16969,3 +16969,55 @@ fn a_task_let_through_on_inline_settings_starts_without_what_switches_prompts_or
         held.chats().end_all();
     }
 }
+
+// ----- the person's ask, sandboxed (#1468) ----------------------------------------------
+
+/// The person asks from the tab of a chat that runs without the sandbox, in a project that
+/// turns the sandbox on: on a harness the sandbox vouches for, the new chat starts, and what
+/// it was compiled to is the project's sandbox, not its asker's opt-out.
+#[test]
+fn in_a_sandboxed_project_the_person_s_ask_starts_a_chat_compiled_to_the_projects_sandbox() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    assert!(sandboxed_here(), "work runs sandboxed here");
+    let plane = a_plane_with_personas();
+    std::fs::write(
+        plane.root.join(purlis_core::plane::MANIFEST),
+        format!(
+            "[persona]\ndefault = \"steward\"\n[sandbox]\nmode = \"on\"\n\
+             hosts = [\"{CLUSTER_API}\"]\n"
+        ),
+    )
+    .expect("the manifest");
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = Chat {
+        program: "/bin/sh".to_owned(),
+        name: "1".to_owned(),
+        profile: Some("work".to_owned()),
+        persona: Some("steward".to_owned()),
+        cwd: Some(plane.root.clone()),
+        unsandboxed: true,
+        ..Default::default()
+    };
+    let steward = held.chats().start(&asking, STARTING).expect("it runs");
+    assert_eq!(held.chats().confines_of(steward), None, "not vacuous");
+
+    let arrived = ask_from_the_tab(&held, &id, steward, "devops", "check prod").expect("it starts");
+
+    let confines = held
+        .chats()
+        .confines_of(arrived.session)
+        .expect("compiled to a sandbox");
+    assert!(cluster_held(&confines).0, "{:?}", confines.hosts);
+    let chat = held
+        .chats()
+        .recorded_chat(arrived.session)
+        .expect("recorded");
+    assert!(!chat.unsandboxed);
+    assert_eq!(chat.persona.as_deref(), Some("devops"));
+    held.chats().end_all();
+}
