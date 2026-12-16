@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797462693431,
+  "lastUpdate": 1797464739991,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79044,6 +79044,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4401515,
             "unit": "ms",
             "extra": "median of 5 runs: 100.654, 101.325, 101.440, 102.198, 103.774 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "965f7a5dfd2d20024358970419ad83dddb1cba2d",
+          "message": "ADR 0136: a phone is paired once by a code and reaches its home only by its own key (#9779)\n\n* Spec: the phone inbox, and ADR 0134: a project has one home (#9754)\n\nThe phone inbox spec (docs/phone-inbox.md), the words home, client and relay in\nCONTEXT.md beside runner, ADR 0134, and ADR 0068 amended for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA097S34J5KA664TJFS01A7Y\nPurlis-Persona: steward\n\n* ADR 0135 (proposed): a client reads a snapshot, follows changes from a cursor, and acts once (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home's time on a quiet stream; a reused id with other words is refused (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: a client may reply to a chat's question it was sent whole (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home enforces the client's limits, and late or repeated actions are bounded (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Spec, ADR 0134 and its terms: marks, offline answers, the phone's key and wording (#9754)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0135 accepted: an Allow is never queued, quiet is per client, and a phone unlocks before acting (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0136 (proposed): a phone is paired once by a code and reaches its home only by its own key (#9758, #9759, #9760)\n\nThreat model, what the home enforces, pairing by QR and a number typed on the computer,\nthe phone's three keys and removal, what listens and when, how a sandboxed chat is kept\nout, and the tests that would prove each rule. Revised after an adversarial review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA0ANS6EVS4YVYSEHC78TQ9H\nPurlis-Persona: steward\n\n* ADR 0136 accepted (#9758, #9759, #9760)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T22:59:01Z",
+          "tree_id": "841e35e64ccfe13f452a37d1bfcaa5df048357f3",
+          "url": "https://github.com/purlis/purlis/commit/965f7a5dfd2d20024358970419ad83dddb1cba2d"
+        },
+        "date": 1797464729822,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5681705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.567, 0.568, 0.568, 0.574, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.233518500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.160, 16.170, 16.234, 16.311, 16.312 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 99.4806135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.037, 99.297, 99.481, 102.697, 103.374 ms"
           }
         ]
       }
