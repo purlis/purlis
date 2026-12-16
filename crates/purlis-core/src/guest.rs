@@ -4083,26 +4083,35 @@ mod tests {
     }
 
     #[test]
-    fn the_generated_settings_are_not_a_mirror_and_are_never_withdrawn_here() {
+    fn the_generated_settings_are_withdrawn_only_where_record_note_and_copy_agree() {
         let (_dir, plane, tree, record) = mirrored_once(SETTINGS, "{}\n");
+        let offered = offered_as(&record);
+        let want = BTreeMap::new();
+        let retired = |record: &layer::Record, offered: &BTreeMap<String, Vec<String>>| {
+            retired_mirrors(&plane, &tree, &want, record, offered, &untracked)
+        };
 
-        assert!(
-            retired_mirrors(
-                &plane,
-                &tree,
-                &BTreeMap::new(),
-                &record,
-                &offered_as(&record),
-                &untracked
-            )
-            .is_empty()
-        );
-        assert!(!names_a_withdrawable(&record));
+        // The control: the plane has no settings, and all three say the copy is purlis's.
+        assert_eq!(retired(&record, &offered), [SETTINGS]);
+        // A record that does not name it.
+        assert!(retired(&layer::Record::new(), &offered).is_empty());
+        // No note that the project offered it, or a note of another text.
+        assert!(retired(&record, &BTreeMap::new()).is_empty());
+        let other = BTreeMap::from([(SETTINGS.to_owned(), vec![digest("other")])]);
+        assert!(retired(&record, &other).is_empty());
+        // A copy git tracks.
+        assert!(retired_mirrors(&plane, &tree, &want, &record, &offered, &|_| true).is_empty());
+        // A copy somebody edited.
+        std::fs::write(tree.join(SETTINGS), "{\"env\": {}}\n").unwrap();
+        assert!(retired(&record, &offered).is_empty());
+
+        assert!(names_a_withdrawable(&record));
         assert!(names_a_withdrawable(&{
             let mut r = layer::Record::new();
             r.settle(".claude/skills", digest("x"));
             r
         }));
+        assert!(!mirrored_path(SETTINGS));
         assert!(!mirrored_path(".claude/agentsx/a.md"));
     }
 
