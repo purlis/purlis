@@ -229,7 +229,7 @@ fn a_run_asking_for_another_vault_or_hand_over_is_sent_nothing() {
     as_env.secret_exec.env = std::mem::take(&mut as_env.secret_exec.file);
     for ask in [other_vault, other_key, as_env] {
         assert!(
-            refused(&a_gate(&ask)).contains("runs it with those values or some of them"),
+            refused(&a_gate(&ask)).contains("runs it with exactly that"),
             "{}",
             refused(&a_gate(&ask))
         );

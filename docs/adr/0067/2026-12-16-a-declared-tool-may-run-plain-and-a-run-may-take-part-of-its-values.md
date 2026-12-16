@@ -19,14 +19,14 @@ a forge's tool don't take it, since a forge command line is never run bare (#134
 
 ## Part of a tool's values
 
-T-1 held a brokered run to the declared set exactly. It is now held within it: the tool's vault
-and at least one of its declared values, each with its declared variable, key and hand-over, each
-once, and nothing else. A call that only reads takes the read token alone. A browser login is
-still asked for with its whole set.
+T-1 held a brokered run to the declared set exactly. That stays the default. A value under
+`values` may now say `optional = true`, and a run may leave out those and no other: the tool's
+vault, every value not marked, each with its declared variable, key and hand-over, each once, at
+least one, and nothing else. A call that only reads takes the read token alone.
 
-- The Allow stays over the whole declaration, which is the most a run is handed.
+- A value that says where a credential goes, such as a server's address, stays required unless
+  its author marks it, so a run is never handed the token without it.
+- The line an Allow is bound to says which values are optional, so marking one asks again.
 - Only what a run asks for is read. For a chat on a runner, only that is shown, read on the
   desktop and sent.
-- A variable the tool declares is never taken from the chat's own environment. Without this, a
-  call that left out a value such as a server's address could put its own there and be handed the
-  token beside it.
+- A variable the tool declares is never taken from the chat's own environment, left out or not.

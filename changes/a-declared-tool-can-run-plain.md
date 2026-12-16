@@ -7,8 +7,9 @@
 
 ### Changed
 
-- **A run of a persona's tool can ask for only some of its values.** A call that only reads can
-  take the read token and leave the write token (#6963).
+- **A persona's tool can mark a value `optional`, and a run can leave it out.** A call that
+  only reads can take the read token and leave the write token; every other value is still part
+  of every run (#6963).
 
 ### Fixed
 
