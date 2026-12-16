@@ -260,6 +260,7 @@ pub fn discover(
             // The fixture's `api` merges by a merge commit (`docs/forges.md`), never only by
             // squashing.
             squash: false,
+            conflicts: false,
         },
         head,
         merged,
