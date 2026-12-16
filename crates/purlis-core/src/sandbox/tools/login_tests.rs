@@ -53,6 +53,7 @@ fn shop_login_with(user: Option<&str>, key: &str) -> Tool {
         mint: None,
         host: None,
         fill: None,
+        plain: false,
     }
 }
 
