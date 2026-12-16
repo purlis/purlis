@@ -1105,6 +1105,9 @@ fn steering_in(text: &str, depth: usize) -> Steering {
     // O10 round 2: a split head's braces are open where the lexer cut the line, so zsh's
     // default runs on past the cut: a line naming a writer anywhere is refused.
     found.reroutes |= open_at_a_cut && names_a_writer_in(text);
+    // O10 round 3: the same, with the braces closed where zsh closes them, read from the raw
+    // text: a `}` zsh reads as text, a bare `{…}` or a `#` leaves them open at the cut.
+    found.reroutes |= braces_span_a_cut(text) && names_a_writer_in(text);
     inner.extend(substitutions_within(text));
     for inner in inner {
         if inner == text {
@@ -1463,6 +1466,9 @@ fn a_head_runs_a_writer(
 /// Where the braces of a split head close in `after`, the words after its lone `${`: the
 /// place of the word in which as many `}` have stood as `${` opened, the head's own counted.
 /// `None` while they are still open.
+///
+/// The words have lost their quotes, so this count may close the braces early, at a `}` zsh
+/// reads as text; [`braces_span_a_cut`] reads the raw line and refuses where that matters.
 fn where_the_braces_close(after: &[String]) -> Option<usize> {
     let mut depth = 1usize;
     after.iter().position(|word| {
@@ -1477,6 +1483,125 @@ fn where_the_braces_close(after: &[String]) -> Option<usize> {
             depth == 0
         })
     })
+}
+
+/// **Whether a split head's braces, as zsh reads them in `text`, span a place the lexer cuts
+/// the line at** (O10 round 3). The lexer reads no braces, and its words have lost their
+/// quotes, so a count of `}` in them closes the braces at a `}` zsh reads as text (`'}'`,
+/// `"}"`, `\}`, `$'}'`) or at the `}` of a bare `{…}`, and takes a `#` at a word's start for a
+/// comment. This reads the raw text in one pass, as zsh does: quotes and a backslash hide a
+/// brace, a bare `{` inside an expansion's braces opens a pair of its own, and a `${`, `$(` or
+/// `` ` `` within opens its own reading. A separator (`;`, `&`, `|`, a newline, `(`, `)`) or a
+/// `#` at a word's start that stands in a split head's default, outside any quote or
+/// substitution of its own, is where the lexer cuts and zsh does not: the default runs on past
+/// it. The flags in front of the default (`(z)`, `(s:}:)`) are read up to their first `)`.
+/// Braces that never close count as open.
+fn braces_span_a_cut(text: &str) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Frame {
+        /// `${…}`; `true` where it reads a split head's default, or stands in one.
+        Brace(bool),
+        /// A bare `{…}` inside an expansion's braces.
+        Bare(bool),
+        /// `$(…)` or a `(…)` inside one.
+        Paren,
+        Double,
+        Backtick,
+    }
+    let in_default =
+        |stack: &[Frame]| matches!(stack.last(), Some(Frame::Brace(true) | Frame::Bare(true)));
+    let chars: Vec<char> = text.chars().collect();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let top = stack.last().copied();
+        match top {
+            Some(Frame::Double) => match c {
+                '\\' => i += 1,
+                '"' => {
+                    stack.pop();
+                }
+                '`' => stack.push(Frame::Backtick),
+                '$' if next == Some('{') => {
+                    stack.push(Frame::Brace(false));
+                    i += 1;
+                }
+                '$' if next == Some('(') => {
+                    stack.push(Frame::Paren);
+                    i += 1;
+                }
+                _ => {}
+            },
+            Some(Frame::Backtick) => match c {
+                '\\' => i += 1,
+                '`' => {
+                    stack.pop();
+                }
+                _ => {}
+            },
+            _ => {
+                let word_start = i == 0 || chars[i - 1].is_whitespace();
+                match c {
+                    '\\' => i += 1,
+                    '\'' => {
+                        let ansi = i > 0 && chars[i - 1] == '$';
+                        i += 1;
+                        while i < chars.len() && chars[i] != '\'' {
+                            if ansi && chars[i] == '\\' {
+                                i += 1;
+                            }
+                            i += 1;
+                        }
+                    }
+                    '"' => stack.push(Frame::Double),
+                    '`' => stack.push(Frame::Backtick),
+                    '$' if next == Some('{') => {
+                        let split = chars.get(i + 2) == Some(&'(');
+                        let within = in_default(&stack);
+                        stack.push(Frame::Brace(split || within));
+                        i += 1;
+                        if split {
+                            // The flags, up to their first `)`.
+                            i += 1;
+                            while i < chars.len() && chars[i] != ')' {
+                                i += 1;
+                            }
+                        }
+                    }
+                    '$' if next == Some('(') => {
+                        stack.push(Frame::Paren);
+                        i += 1;
+                    }
+                    '{' if matches!(top, Some(Frame::Brace(_) | Frame::Bare(_))) => {
+                        stack.push(Frame::Bare(in_default(&stack)));
+                    }
+                    '}' if matches!(top, Some(Frame::Brace(_) | Frame::Bare(_))) => {
+                        stack.pop();
+                    }
+                    '(' if top == Some(Frame::Paren) => stack.push(Frame::Paren),
+                    ')' if top == Some(Frame::Paren) => {
+                        stack.pop();
+                    }
+                    ';' | '&' | '|' | '\n' | '(' | ')' if in_default(&stack) => return true,
+                    '#' if word_start && in_default(&stack) => return true,
+                    // A comment outside any expansion: zsh and the lexer both skip it.
+                    '#' if word_start && stack.is_empty() => {
+                        while i < chars.len() && chars[i] != '\n' {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        i += 1;
+    }
+    stack
+        .iter()
+        .any(|frame| matches!(frame, Frame::Brace(true) | Frame::Bare(true)))
 }
 
 /// Whether `words` are only assignments, an array's included (`y=(a)`, which the lexer hands out
@@ -3196,6 +3321,67 @@ mod braces_open_at_a_cut_tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// O10 round 3: a `}` zsh reads as text (quoted, escaped or ANSI-quoted), the `}` of a bare
+    /// `{…}` and a `#` the lexer takes for a comment close none of a split head's braces, so
+    /// its default still runs on past the lexer's cut.
+    #[test]
+    fn a_brace_zsh_reads_as_text_does_not_close_a_default_the_lexer_cuts() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "${(z)f-env -u '}' -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u \\} -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u \"}\" -u ; -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u '}' -u ; -u cat ${(j::)x} git push origin main}",
+            "${(z)f-env -u '}' -u ; -u echo git add -A}",
+            "${(z)f-env -u \\} -u ; -u echo git add -A}",
+            "${(z)f-env -u $'}' -u ; -u echo git add -A}",
+            "nice ${(z)f-env -u '}' -u ; -u echo git add -A}",
+            "${(z)f-env -u '}' -u && -u echo git add -A}",
+            "${(z)f-env -u '}' -u | -u echo git add -A}",
+            "${(z)f-env -u {a} -u ; -u echo git add -A}",
+            "${(z)f-env -u # -u ; -u echo git add -A}",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} x; echo ${(q)b-gh-pages}",
+            "${(z)cmd} '}'; git status",
+            "${(z)cmd} {a,b}; git status",
+            "files=(${(f)\"$(git ls-files)\"}); echo $files",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_braces_are_closed_where_zsh_closes_them() {
+        for (text, spans) in [
+            ("${(z)f-a '}' ; b}", true),
+            ("${(z)f-a \\} ; b}", true),
+            ("${(z)f-a $'\\'}' ; b}", true),
+            ("${(z)f-a {b} ; c}", true),
+            ("${(z)f-a # b}", true),
+            ("${(z)f-a", true),
+            ("${(s:}:)f-a ; b}", true),
+            ("${(z)f-a} ; b}", false),
+            ("${(z)f-${g-a}} ; b", false),
+            ("${(z)f-\"${g-;}\"} ; b", false),
+            ("${(z)f-$(a; b)} ; c", false),
+            ("${(f)\"$(git ls-files)\"}", false),
+            ("echo '${(z)f-a ; b'", false),
+            ("echo \"${f-a ; b}\"", false),
+            ("# ${(z)f-a ; b", false),
+            ("{ a; } ; ${(q)b-c} d", false),
+        ] {
+            assert_eq!(braces_span_a_cut(text), spans, "{text:?}");
+        }
+    }
+
     #[test]
     fn a_word_a_glob_qualifier_may_turn_into_a_writer_is_read_whole() {
         let mut wrong = Vec::new();
@@ -3243,6 +3429,7 @@ mod braces_open_at_a_cut_tests {
             "${(z)f-a ; ",
             "${(z)f-a ; -u echo ${(q)g-x} y} ; ",
             "${(q)f-x} a.log(:r) b(:h) q; ",
+            "${(z)f-a '}' \\} {b} \"${g-}\" $(c) x} ; ",
         ] {
             let n = best_of_three(&shape.repeat(250));
             let four_n = best_of_three(&shape.repeat(1000));

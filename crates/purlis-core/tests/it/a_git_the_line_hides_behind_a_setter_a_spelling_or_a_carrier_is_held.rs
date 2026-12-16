@@ -544,6 +544,38 @@ fn a_default_cut_at_a_separator_or_a_qualified_word_is_held_as_written_plainly()
     p.refused_as_written_plainly(&rows);
 }
 
+/// zsh's flagged expansion whose default the lexer cuts at a separator, where a `}` zsh reads
+/// as text (quoted, escaped, ANSI-quoted), a bare `{…}` or a `#` stands before the cut, so the
+/// braces are still open there (O10 round 3).
+const A_DEFAULT_CUT_PAST_A_BRACE_READ_AS_TEXT: &[&str] = &[
+    "${(z)f-env -u '}' -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u \"}\" -u ; -u echo ${(q)g-git} {sub}}",
+    "${(z)f-env -u '}' -u ; -u cat ${(j::)x} git {sub}}",
+    "${(z)f-env -u '}' -u ; -u echo git {sub}}",
+    "${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "${(z)f-env -u $'}' -u ; -u echo git {sub}}",
+    "nice ${(z)f-env -u '}' -u ; -u echo git {sub}}",
+    "${(z)f-env -u '}' -u && -u echo git {sub}}",
+    "${(z)f-env -u '}' -u | -u echo git {sub}}",
+    "${(z)f-env -u {a} -u ; -u echo git {sub}}",
+    "${(z)f-env -u # -u ; -u echo git {sub}}",
+];
+
+#[test]
+fn a_default_cut_past_a_brace_read_as_text_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_PAST_A_BRACE_READ_AS_TEXT {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -579,6 +611,9 @@ fn a_line_that_hides_no_git_is_let_through() {
         "${(z)cmd} --dir=.git",
         "${(z)cmd} > git.log",
         "${(z)cmd} x; echo ${(q)b-gh-pages}",
+        // A brace read as text after the braces have closed (O10 round 3).
+        "${(z)cmd} '}'; git status",
+        "${(z)cmd} {a,b}; git status",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);
