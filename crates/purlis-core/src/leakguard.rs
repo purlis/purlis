@@ -3293,6 +3293,26 @@ impl Inward<'_> {
     }
 }
 
+/// The variable the word `word` assigns a protected path or the state folder to.
+fn holder(word: &str) -> Option<&str> {
+    let (name, value) = word.split_once('=')?;
+    let name = name.strip_suffix('+').unwrap_or(name);
+    let named = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (named && (holds_the_state_folder(value) || names_a_vault_path(value))).then_some(name)
+}
+
+/// Whether `word` reads one of `holders` (`$d`, `${d}`).
+fn reads_a_holder(word: &str, holders: &std::collections::HashSet<&str>) -> bool {
+    !holders.is_empty()
+        && word.split('$').skip(1).any(|after| {
+            let after = after.strip_prefix('{').unwrap_or(after);
+            let end = after
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(after.len());
+            holders.contains(&after[..end])
+        })
+}
+
 /// Whether the segment `seg`, taking names on its input, may open them.
 fn takes_names(seg: &[String]) -> bool {
     seg.iter()
@@ -3381,6 +3401,16 @@ fn reason_in(
     fed_on: &[bool],
     heres: &mut Vec<String>,
 ) -> Option<String> {
+    // The variables this text gives a protected path or the state folder to (#8627).
+    let holders: std::collections::HashSet<&str> = if line.near {
+        segments
+            .iter()
+            .flatten()
+            .filter_map(|w| holder(w))
+            .collect()
+    } else {
+        Default::default()
+    };
     // Where the shell stands, and the places a move back may go to.
     let mut moves = Moves::of(start, segments, line, cwd);
     // Kept normalised, so `cd x; cd ..` is one directory and not two. One past `RELOCATIONS` is
@@ -3702,7 +3732,11 @@ fn reason_in(
                 if words
                     .iter()
                     .filter(|w| !LEAVES_OUT.iter().any(|option| w.starts_with(option)))
-                    .any(|w| holds_the_state_folder(w) || may_complete_to_the_state_folder(w))
+                    .any(|w| {
+                        holds_the_state_folder(w)
+                            || may_complete_to_the_state_folder(w)
+                            || reads_a_holder(w, &holders)
+                    })
                 {
                     return Some(HANDED_REASON.to_owned());
                 }
@@ -4111,7 +4145,7 @@ const GIT_NAMES_ONLY: [&str; 9] = [
 ];
 
 /// The most bytes of places times words the last pass joins (#8627).
-const HANDED_WORK: usize = 1 << 22;
+const HANDED_WORK: usize = 1 << 19;
 
 /// Options whose value leaves a path out, so naming the state folder there opens nothing.
 const LEAVES_OUT: [&str; 4] = [
