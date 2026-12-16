@@ -835,17 +835,17 @@ function IdentityPanel({
 
   const inKeychain = identity.every((one) => one.held === "keyring");
   const others = elsewhere.map((other) => (
-          <p key={other}>
-            {onOpenVault ? (
-              <Button size="sm" onPress={() => onOpenVault(other)} className="panel-view">
-                {other}
-              </Button>
-            ) : (
-              other
-            )}
-            {` also reads through ${named(identity)} and has no token yet. A token is stored per vault: put it in from that vault's tab.`}
-          </p>
-        ));
+    <p key={other}>
+      {onOpenVault ? (
+        <Button size="sm" onPress={() => onOpenVault(other)} className="panel-view">
+          {other}
+        </Button>
+      ) : (
+        other
+      )}
+      {` also reads through ${named(identity)} and has no token yet. A token is stored per vault: put it in from that vault's tab.`}
+    </p>
+  ));
   const readAgain = unread !== undefined && onAgain && (
     <Button isDisabled={busy} onPress={onAgain} className="panel-view">
       Read again
@@ -897,10 +897,10 @@ function IdentityPanel({
 
   const inEnv = identity.some((one) => one.held === "environment");
   const say = inKeychain
-      ? KEPT_AND_UNREAD[unread ?? "other"](named(identity))
-      : identity.every((one) => one.held === "unset")
-        ? `Paste the service-account token for ${tokenFor(identity)} here. It goes straight into your system keychain; purlis reads it from there, and no chat is given it.`
-        : `Read through ${named(identity)}. Put the token in your system keychain, where no chat can read it and purlis finds it for every command.`;
+    ? KEPT_AND_UNREAD[unread ?? "other"](named(identity))
+    : identity.every((one) => one.held === "unset")
+      ? `Paste the service-account token for ${tokenFor(identity)} here. It goes straight into your system keychain; purlis reads it from there, and no chat is given it.`
+      : `Read through ${named(identity)}. Put the token in your system keychain, where no chat can read it and purlis finds it for every command.`;
   return (
     <div className="vault-identity">
       <p>

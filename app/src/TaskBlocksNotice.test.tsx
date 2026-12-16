@@ -351,7 +351,9 @@ describe("a reason for the tasks' Keep blocked (#2088)", () => {
       />,
     );
     const said = screen.getByRole("status").textContent;
-    expect(said).toContain("Nobody answered for sweep within a minute, so its connection was refused.");
+    expect(said).toContain(
+      "Nobody answered for sweep within a minute, so its connection was refused.",
+    );
     expect(said).toContain("Your answer still reaches it.");
     expect(said).not.toContain("is waiting");
   });

@@ -86,7 +86,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const keepIn = (canvas: HTMLElement) => within(canvas).getByRole("button", { name: "Keep blocked" });
+const keepIn = (canvas: HTMLElement) =>
+  within(canvas).getByRole("button", { name: "Keep blocked" });
 
 /** Tabs until `target` holds the keyboard. */
 const tabTo = async (target: HTMLElement) => {

@@ -175,8 +175,7 @@ export function FirstTaskTab({
   const runs = does?.runs[clone] ?? {};
   // The clone is `<workspace>/<repo>` in the project's layout.
   const [repoName, inWorkspace] = clone.split(/[\\/]/).filter(Boolean).reverse();
-  const explain =
-    repoName && inWorkspace ? does?.explains?.(inWorkspace, repoName) : undefined;
+  const explain = repoName && inWorkspace ? does?.explains?.(inWorkspace, repoName) : undefined;
   const profiles = options?.profiles ?? [];
   const chosen = (run: number): ProfileRow | undefined => {
     const first = run === 1 ? undefined : chosen(1);
