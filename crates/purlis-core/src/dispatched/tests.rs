@@ -399,11 +399,28 @@ fn a_chat_whose_turn_has_what_landed_is_typed_no_line_about_it() {
     ledger.landed(ASKER, Landed::Question(TASK));
     ledger.landed(ASKER, Landed::Report(TASK));
 
-    ledger.handed_messages(ASKER);
+    ledger.handed_messages(ASKER, || true);
     assert!(ledger.line_coming(ASKER, WAITING, false), "the report");
 
-    ledger.handed_reports(ASKER);
+    ledger.handed_reports(ASKER, || true);
     assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new());
+}
+
+/// #8411: whether anything still waits is read while the ledger is held, so nothing lands
+/// between the read and the forgetting; while something waits, its line is still typed.
+#[test]
+fn what_still_waits_keeps_its_line() {
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::FollowUp);
+    ledger.landed(ASKER, Landed::Report(TASK));
+
+    ledger.handed_messages(ASKER, || false);
+    ledger.handed_reports(ASKER, || false);
+
+    assert_eq!(
+        ledger.nudge_step(ASKER, WAITING),
+        vec![Landed::FollowUp, Landed::Report(TASK)]
+    );
 }
 
 #[test]
