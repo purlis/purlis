@@ -1136,9 +1136,8 @@ pub(super) fn sole_source(vault: &Vault) -> Result<String, VaultError> {
             vault.name
         ))),
         many => Err(VaultError::new(format!(
-            "vault '{}' is read through more than one identity variable ({}), and the box stores \
-             one token. Start purlis from a shell that exports them, then move them from this \
-             vault's tab.",
+            "vault '{}' is read through more than one identity variable ({}), so one token cannot \
+             stand for it. Store each one in its own box in the vault's tab.",
             vault.name,
             many.join(", ")
         ))),
