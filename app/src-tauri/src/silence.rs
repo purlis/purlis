@@ -297,11 +297,12 @@ fn on_its_commands(held: &Held, task: u32, now: Instant) -> At {
 
 /// **The command line of a background command of task `task`'s that is still running**
 /// (#9570), where one is: a process below the task's program holds its output file open
-/// ([`purlis_core::ownwork::running`]). Else that none is, or that purlis could not tell: its
-/// look at the operating system failed, or the task's program is not known (#9648).
+/// ([`purlis_core::ownwork::running`]). Else that none is, that purlis could not tell this
+/// time (its look at the operating system failed, #9648), or that it cannot look here at all:
+/// no `lsof`, or a host that names no process id for the task (#9690 review).
 pub(crate) fn still_running(held: &Held, task: u32) -> Running {
     let Some(program) = held.chats().sessions().process_id(task) else {
-        return Running::CouldNotTell;
+        return Running::CannotLook;
     };
     let own = held.chats().own_now(task);
     let conversation = held.board().conversation(task).unwrap_or_default();
