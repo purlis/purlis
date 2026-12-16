@@ -1212,10 +1212,14 @@ describe("a 1Password vault's token", () => {
 
   it("puts the keyboard on the empty box when the Doctor asked for this vault", async () => {
     core(two("keyring", "unset"));
+    const focused = vi.spyOn(HTMLInputElement.prototype, "focus");
     askVaultBox(PLANE, "ops");
     draw();
 
+    // Asked at all, then held: the two fail for different reasons.
+    await waitFor(() => expect(focused).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
+    focused.mockRestore();
   });
 
   it("draws one box for a vault whose bindings all read one variable, as the core counts (#1528)", async () => {
