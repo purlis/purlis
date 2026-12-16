@@ -1,6 +1,6 @@
 # The phone inbox
 
-The spec of the first client of purlis besides the desktop window (#9754, milestone
+The spec of purlis's first client on another device (#9754, milestone
 [M82 · Phone inbox](https://github.com/purlis/purlis/milestone/61)). The decisions in it were agreed
 by the operator on 2026-12-16. This text is accepted when the pull request that adds it is merged.
 
@@ -37,20 +37,21 @@ and it decides nothing by itself.
 |---|---|
 | **Sees what waits on them** | The same asks as the window, in the same order and with the same **Chat state** ([ADR 0121](adr/0121-attention-what-waits-on-you-reaches-you-and-nothing-else-interrupts.md)). An ask answered or snoozed on one client shows so on the other (#9757) |
 | **Answers it** | **Allow once**, **deny** or **reply**. An answer names the ask and what was shown. The first answer wins, and a later one is told who answered (#9756) |
-| **Answers without signal** | The answer is delivered later and applies only if the ask is still waiting. It applies once. Otherwise the phone says it was already answered (#9765) |
+| **Answers without signal** | A deny or a reply made with no connection is sent when one comes. Allow is not offered without a connection. It applies once, and only as the client protocol allows (#9755): the ask still open and still what was shown, and the answer not too old. Otherwise the phone says what happened instead (#9765) |
+| **Marks what it has seen, or snoozes it** | Kept by the home, so every client shows it (#9757) |
 | **Reads the result and the diff** | A chat's report and the read-only diff of its branch. A read-only view of its terminal screen, with the secrets purlis handed out masked. Where a value cannot be masked, the phone says to open it on the computer (#9763) |
-| **Sends a message** | A message to a chat, sent as a message. It is never keystrokes into a terminal (#9764) |
+| **Sends a message** | The phone sends a message, never keystrokes. The home delivers it where the chat takes a message, and it never answers a prompt (#9764) |
 | **Stops or starts a chat** | A start names what to start (such as a workspace and a persona), and the home composes it. A repeated start starts one chat (#9764) |
 
 An ask that a phone may not answer, such as a secret, a lasting grant or a browser takeover, is
-still listed. The phone says to answer it on the computer and offers no button for it.
+still listed. The phone says to answer it on the computer and offers no Allow.
 
 ## Out of scope
 
 A phone never:
 
 - opens a shell, or types into a terminal;
-- sees, fills or links a secret;
+- is shown a vault's value, or fills or links a secret;
 - changes a setting;
 - makes or changes a permission rule, so no **Always** and no dispatch grant;
 - re-arms after the kill switch.
@@ -59,14 +60,17 @@ The home holds every one of these, not only the phone's screens: a request from 
 for one is refused (#9758).
 
 Also not in the first milestone: a home on a server, a relay, reaching the computer from outside
-its private network, Android, one inbox across several computers, port forwarding and file upload.
+its private network, Android, one inbox across several computers, port forwarding, file upload,
+moving a home, keeping the computer awake, notifications that follow where the person is, and
+limits and a daily budget held by the home.
 
 ## The phone app
 
 - It is the desktop's web interface, with its own layout at phone width. There is one interface to
   build and keep, not two (#9763).
-- A thin native layer adds what a web page cannot: notifications, widgets and sharing. Widgets and
-  sharing are later work.
+- A thin native layer adds what a web page cannot, such as keeping the phone's key, scanning the
+  pairing code and notifications. Widgets and sharing are later work.
+- A demo mode with sample data shows the app before pairing (#9773).
 - iPhone first. A trial decides whether this approach holds before the rest is built on it (#9761).
   It reaches testers through TestFlight (#9762).
 

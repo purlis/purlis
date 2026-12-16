@@ -24,17 +24,17 @@ cannot answer for them.
 
 A **home** is the session host in charge of a project: it holds what waits on the person, takes the
 answers, and says what each chat is doing. It is one per OS user per device, as the session host
-is, and it may be the home of many projects. A project has one home.
+is, and it may be the home of many projects. A project, as one person has it on one machine, has
+one home.
 
 Homes never talk to each other. A home never moves by itself: there is no failover and no automatic
 switch to another machine. In the first milestone the home is the person's computer.
 
-A home belongs to one person. Teammates who work in the same project each have their own home, and
+A home belongs to one person in this record; sharing a home is later work. Teammates who work in the same project each have their own home, and
 their work meets through the project's git remote, as today. A phone is paired with a home, and
 shows that home's chats and no other's.
 
-A **runner** is a worker behind a home. It runs chats for it and is not a home: a client never
-attaches to a runner.
+A **runner** runs chats for a home and is not one: a client never attaches to a runner.
 
 ### 2. Every client attaches to the home
 
@@ -43,20 +43,21 @@ own. What it shows, it was told by the home, and what it changes, the home chang
 their answers, and what has been seen, snoozed or quieted and whether the person is away, move into
 the home (#9756, #9757).
 
-A client on another machine reads nothing but what the home answers: only the home reads the
+A client on another machine reads nothing but what the home answers: no such client reads the
 project's files. The window, which is on the home's machine, moves to reading through the home a
 screen at a time.
 
-Clients speak one public, versioned protocol, made for clients and not shaped around the window's
-commands. It is decided in a record of its own (#9755).
+A client on another device speaks one public, versioned protocol, made for clients and not shaped
+around the window's commands; the window moves to it a screen at a time. It is decided in a record
+of its own (#9755).
 
 ### 3. Each kind of client has its own rights, and the home holds them
 
 A client on another device has a key of its own and the rights of its kind. It is listed and can be
 removed, and removing it ends its connection. Every command records the person and the device.
 
-A phone may see what waits, read, allow once, deny, reply, send a message, stop a chat and start
-one by name. It may not open a shell, type into a terminal, read or fill a secret, change a setting
+A phone may see what waits, read, allow once, deny, reply, send a message, stop a chat, start
+one by name, and mark what waits as seen or snoozed. It may not open a shell, type into a terminal, read or fill a secret, change a setting
 or a rule, or re-arm. The home refuses these, whatever the client draws.
 
 ### 4. A home listens only when the person turns it on
@@ -81,5 +82,6 @@ is read, and out of reach of a sandboxed chat.
 - **Equal peer hosts a client may attach to.** Two authorities to merge, and two places an answer
   may land.
 - **A home that moves or fails over by itself.** The person chooses where their chats are.
-- **A phone that talks to runners while the home is asleep.** A runner does not decide.
+- **A phone that talks to runners while the home is asleep.** A phone is paired with a home, never
+  with a runner.
 - **A separate native phone app.** A second interface to build and keep in step.

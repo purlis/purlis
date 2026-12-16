@@ -319,7 +319,8 @@ _Avoid_: rename (that is a workspace's), relocation
 
 **Home** (of a project):
 The **session host** in charge of a project: it holds what waits on the person, takes the answers
-and says what each chat is doing. A project has one home, which may be the home of many projects,
+and says what each chat is doing. A project, as one person has it on one machine, has one home,
+which may be the home of many projects,
 and every **client** attaches to it. A home belongs to one person, never talks to another home and
 never moves by itself; teammates in the same project each have their own. It belongs to
 **Project** (ADR 0134).
@@ -327,7 +328,8 @@ _Avoid_: server, daemon, master, main device, home (for a runner's storage folde
 sentence as this one)
 
 **Client** (of a home):
-Anything that shows a home and asks it to act: the window, a paired phone. It holds no truth of
+Anything that shows a home and asks it to act: the window, a paired phone, the person's own
+commands in a shell. It holds no truth of
 its own, and it has the rights of its kind, which the home holds. A **runner** is not a client,
 and neither is a chat: a chat's hooks and commands report to the host and never answer its asks
 (ADR 0068 §5). It belongs to **Project** (ADR 0134).
@@ -338,7 +340,7 @@ A service that joins the outward connections of a **client** and a **home**, so 
 to listen, and cannot read what passes between them. None is built. ADR 0078 names it too, as a
 later **connector** to a runner. It belongs to **Project** (ADR 0134).
 _Avoid_: bridge (that is `purlis bridge`), tunnel, proxy, server; relay (for the desktop's host
-passing a window's commands to a runner: say it *relays* them)
+passing a window's commands to a runner: say *the desktop host's relay*)
 
 ### Runs and devices
 
@@ -452,8 +454,9 @@ purlis starts is **governed** (W8, ADR 0076).
 _Avoid_: cloud chat, external agent, remote runner (that is a **Runner**)
 
 **Device**:
-A machine purlis runs on: a desktop, a runner, or a paired phone. Each has a random id kept in
-its machine store, which is how records, events and the audit say where something happened. Its
+A desktop or a runner; a paired phone is a device too, with an id the home records at pairing
+(#9758). A desktop or runner has a random id kept in its machine store, which is how records,
+events and the audit say where something happened. Its
 hostname is a label, never a key. The operator on a device is its **local principal**
 (`local:<device>/<os-user>`), and purlis never sends it anywhere without an account (ADR 0066).
 _Avoid_: host (that is `purlisd`, the process), machine (in UI text), node
@@ -606,8 +609,7 @@ nothing across versions (ADR 0068 §4, FD-26).
 _Avoid_: session protocol (for any of it), public API
 
 **Runner**:
-A device, other than the one the window is on, whose own session host runs chats for a **home**,
-is not one, and runs a workspace's chats,
+A device, other than the one the window is on, whose own session host runs a workspace's chats,
 serves a version of one of its repos, or runs browsers, as its **label** says; one marked owned
 may run chats and browsers in one session host; a cluster pool's runner is marked by the person
 alone, per pool, in the window (*This is my own*, `owned` in `runners.json`), and that mark gates
@@ -619,6 +621,7 @@ a chat, for minutes or hours. Either way the desktop's session host reaches it t
 only that way. It keeps its own device id, event log, audit chain and kill switch, and it needs
 no server purlis runs. A short-lived runner is owned by the chat that started it, or by its
 workspace when a human started it or **pinned** it there. A runner is a device, so it belongs to
+It works for a **home** and is never one: no client attaches to it (ADR 0134).
 **Project**; which runner a workspace's chats run on is a **Workspace** setting, and the
 **Devices** view tab shows every runner this machine keeps (ADR 0072 §2, ADR 0078, ADR 0089).
 _Avoid_: remote (unqualified), agent host, worker, server (in UI text), sandbox, environment, box,
@@ -639,7 +642,7 @@ output to that runner's session host, which ends the link's handshake itself. It
 is a runner's pairing, once, with `--pair`; on a cluster runner, also making the runner's link
 key as its pod starts, with `--make-key`, which its pairing then takes. It belongs to
 **Project**, with the connector it serves (ADR 0078 §2, as amended 2026-10-17 and 2026-10-26).
-_Avoid_: agent, relay (that is the desktop host's relay, or later the hosted relay), proxy
+_Avoid_: agent, relay (that is the desktop host's relay, or a **Relay**), proxy
 
 **Link**:
 The encrypted, mutually authenticated stream between the desktop's session host and a runner's,
