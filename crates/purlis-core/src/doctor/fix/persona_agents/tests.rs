@@ -190,9 +190,10 @@ fn model_becomes_profile_only_where_the_project_offers_a_profile_of_that_name() 
         said,
         [
             "✓ personas/ops/persona.md: `model: codex` is now `profile: codex`.",
-            "✓ personas/qa/persona.md: removed `model: opus`. It named no profile: a chat as \
-             this persona runs on the asking chat's profile, with that profile's model and its \
-             cost. Name one with `profile:` to choose.",
+            "✓ personas/qa/persona.md: removed `model: opus`. It named no profile this machine \
+             offers or the project carries: a chat as this persona runs on the asking chat's \
+             profile, with that profile's model and its cost. Name one with `profile:` to \
+             choose.",
             "• personas/web/persona.md: `model: codex` is no longer read: this persona's \
              profile is named with `profile:`. Delete the line.",
             "✓ removed 0 generated sub-agent files and changed 2 persona keys. Nothing is \
@@ -430,9 +431,15 @@ fn a_built_in_profile_this_machine_does_not_offer_is_still_a_profile() {
     let ops = "---\nrole: Ops\nmodel: codex\n---\n";
     p.write("personas/ops/persona.md", ops);
 
-    p.fix_where(&["claude"], &["claude", "codex"], &|_| true);
+    let said = p.fix_where(&["claude"], &["claude", "codex"], &|_| true);
 
     assert_eq!(p.read("personas/ops/persona.md"), ops);
+    assert_eq!(
+        said[0],
+        "• personas/ops/persona.md: `model: codex` names a profile the project carries and \
+         this machine does not offer, so the line is left as it is. On this machine its chats \
+         start on the asking chat's profile."
+    );
 }
 
 #[test]

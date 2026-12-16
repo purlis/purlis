@@ -442,15 +442,17 @@ changes nothing more.
   persona nor a persona it `extends:` has a `profile:` line. That is the case in which its
   chats already start on that profile, so the rewrite moves no chat. A profile that exists on
   this machine only is not written into a committed file.
-- **A `model:` that names no profile is removed, and what its chats run on is said.** A
+- **A `model:` that names no profile this machine offers or the project carries is removed,
+  and what its chats run on is said.** A
   `model:` that named a model (`opus`, `sonnet`, `haiku`) picked the sub-agent's model; a chat
   as that persona runs on the asking chat's profile, with that profile's model and its cost.
   Name the profile the persona's chats start on with `profile:`. A built-in or declared
-  profile this machine does not offer is still a profile, so its line stays. A line is also
+  profile this machine does not offer is one the project carries, so its line stays, and the
+  fix says so. A line is also
   kept where the persona has no `profile:` in its chain and a persona it `extends:` names a
   profile with `model:`, because removing it would move its chats onto that one. A profile
-  that exists only on another machine cannot be told from a model's name: `git restore` puts
-  the line back.
+  that exists only on a teammate's machine cannot be told from a model's name, so its line is
+  removed: `git restore` puts it back.
 - **`color: cyan` becomes `teal`, and `magenta` becomes `pink`**: Claude Code's names for two
   colours of purlis's palette. Any other value purlis cannot draw is reported.
 - **The keys nothing reads are removed**, each line said with what it held and what widened:
