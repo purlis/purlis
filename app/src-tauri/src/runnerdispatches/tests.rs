@@ -366,3 +366,29 @@ fn a_chat_started_again_keeps_the_pools_it_was_let_use() {
     held.followed(4, 9);
     assert!(held.chat_may_use(9, "builds"));
 }
+
+#[test]
+fn a_chat_let_use_a_pool_that_is_removed_and_added_again_is_asked_again() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "removed-and-back");
+    held.let_chat_use(5, "removed-and-back");
+    assert!(held.chat_may_use(4, "removed-and-back"));
+    pool_gone("removed-and-back");
+    assert!(
+        !held.chat_may_use(4, "removed-and-back"),
+        "a pool of that name added again inherits no yes"
+    );
+    assert!(!held.chat_may_use(5, "removed-and-back"));
+    held.let_chat_use(4, "removed-and-back");
+    assert!(held.chat_may_use(4, "removed-and-back"), "a new yes holds");
+    assert!(!held.chat_may_use(5, "removed-and-back"));
+}
+
+#[test]
+fn a_keep_followed_to_a_restarted_chat_ends_with_its_pool_too() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "removed-after-restart");
+    held.followed(4, 9);
+    pool_gone("removed-after-restart");
+    assert!(!held.chat_may_use(9, "removed-after-restart"));
+}

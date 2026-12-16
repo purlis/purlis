@@ -860,6 +860,7 @@ pub fn remove_on(config: &Path, name: &str) -> Result<Option<String>, String> {
         Some(&unpair),
     )
     .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
+    crate::runnerdispatches::pool_gone(name);
     crate::notheld::recheck(config);
     Ok(crate::dockerpools::left_said(left))
 }

@@ -161,8 +161,9 @@ struct Inner {
     /// The places each chat asked to run its work and the person refused (#4862): a later
     /// dispatch of that chat to one of them is refused without asking, until the chat closes.
     refused_moves: Vec<(u32, StartChoice)>,
-    /// The pools the person let a chat's dispatches run on, while the chat runs (#9677).
-    chat_pools: Vec<(u32, String)>,
+    /// The pools the person let a chat's dispatches run on, while the chat runs (#9677), each
+    /// with how many times the pool had been removed when it was let (see [`pool_gone`]).
+    chat_pools: Vec<(u32, String, u64)>,
 }
 
 impl Inner {
@@ -281,18 +282,23 @@ impl RunnerDispatches {
         self.lock()
             .chat_pools
             .iter()
-            .any(|(chat, one)| *chat == session && one == pool)
+            .any(|(chat, one, born)| *chat == session && one == pool && *born == pools_gone(pool))
     }
 
     /// Lets chat `session`'s dispatches run on `pool`, until it closes (#9677).
     pub fn let_chat_use(&self, session: u32, pool: &str) {
         let mut inner = self.lock();
+        let born = pools_gone(pool);
+        // What was let for an earlier pool of this name is no longer what is let.
+        inner
+            .chat_pools
+            .retain(|(chat, one, was)| !(*chat == session && one == pool && *was != born));
         if !inner
             .chat_pools
             .iter()
-            .any(|(chat, one)| *chat == session && one == pool)
+            .any(|(chat, one, _)| *chat == session && one == pool)
         {
-            inner.chat_pools.push((session, pool.to_owned()));
+            inner.chat_pools.push((session, pool.to_owned(), born));
         }
     }
 
@@ -357,19 +363,19 @@ impl RunnerDispatches {
                 inner.refused_moves.push((started, place));
             }
         }
-        let pools: Vec<String> = inner
+        let pools: Vec<(String, u64)> = inner
             .chat_pools
             .iter()
-            .filter(|(chat, _)| *chat == session)
-            .map(|(_, pool)| pool.clone())
+            .filter(|(chat, _, _)| *chat == session)
+            .map(|(_, pool, born)| (pool.clone(), *born))
             .collect();
-        for pool in pools {
+        for (pool, born) in pools {
             if !inner
                 .chat_pools
                 .iter()
-                .any(|(chat, one)| *chat == started && *one == pool)
+                .any(|(chat, one, _)| *chat == started && *one == pool)
             {
-                inner.chat_pools.push((started, pool));
+                inner.chat_pools.push((started, pool, born));
             }
         }
     }
@@ -379,8 +385,26 @@ impl RunnerDispatches {
         let mut inner = self.lock();
         inner.held.retain(|one| one.session != session);
         inner.refused_moves.retain(|(chat, _)| *chat != session);
-        inner.chat_pools.retain(|(chat, _)| *chat != session);
+        inner.chat_pools.retain(|(chat, _, _)| *chat != session);
     }
+}
+
+/// How many times each pool name has been removed or forgotten on this machine since the app
+/// began (#9677).
+fn gone_pools() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, u64>> {
+    static GONE: Mutex<std::collections::BTreeMap<String, u64>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    GONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// **Pool `name` was removed or forgotten** (#9677): what any chat was let do on a pool of that
+/// name ends, so a pool added again under it is asked about afresh.
+pub fn pool_gone(name: &str) {
+    *gone_pools().entry(name.to_owned()).or_default() += 1;
+}
+
+fn pools_gone(name: &str) -> u64 {
+    gone_pools().get(name).copied().unwrap_or(0)
 }
 
 /// **The pool an open or dispatch of chat `chat` is heard from**, where it is: the link the line
@@ -506,6 +530,10 @@ pub(crate) fn pool_allowed(held: &Held, wanted: &Wanted) -> bool {
     let Some(StartChoice::Pool(pool)) = &wanted.runs_on else {
         return false;
     };
+    // A chat that runs on a pool never uses what was let for chats of this machine (#9677).
+    if heard_from_a_pool(held, wanted.chat).is_some() {
+        return false;
+    }
     if held.runner_dispatches().chat_may_use(wanted.chat, pool) {
         return true;
     }
