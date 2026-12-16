@@ -125,9 +125,25 @@ fn repository(ignored: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, at)
 }
 
+/// Makes `git status` fail in the repository at `at`, the same way on every machine, whoever
+/// runs the tests: a required filter that fails stands in for a tracked file git cannot read.
+#[cfg(unix)]
+fn make_status_fail(at: &Path) {
+    git(at, &["config", "filter.broken.clean", "false"]);
+    git(at, &["config", "filter.broken.required", "true"]);
+    std::fs::write(at.join(".git/info/attributes"), "tracked/* filter=broken\n").unwrap();
+    // The same size and another time, so that only reading the file says whether it changed.
+    std::fs::write(at.join("tracked/file"), "two\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(at.join("tracked/file"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+        .unwrap();
+}
+
 /// #8373. `git status` fails on a tracked file it cannot read through; the links are read all
-/// the same. The unreadable file is stood in for by a required filter that fails, which makes
-/// `status` die the same way on every machine, whoever runs the tests.
+/// the same.
 #[cfg(unix)]
 #[test]
 fn links_are_read_where_git_cannot_read_a_tracked_file() {
@@ -136,17 +152,7 @@ fn links_are_read_where_git_cannot_read_a_tracked_file() {
     let there = tempfile::tempdir().unwrap();
     let target = std::fs::canonicalize(there.path()).unwrap();
     std::os::unix::fs::symlink(&target, at.join("link")).unwrap();
-    git(&at, &["config", "filter.broken.clean", "false"]);
-    git(&at, &["config", "filter.broken.required", "true"]);
-    std::fs::write(at.join(".git/info/attributes"), "tracked/* filter=broken\n").unwrap();
-    // The same size and a later time, so that only reading the file says whether it changed.
-    std::fs::write(at.join("tracked/file"), "two\n").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(at.join("tracked/file"))
-        .unwrap()
-        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
-        .unwrap();
+    make_status_fail(&at);
 
     assert_eq!(link_targets(&at), Some(vec![target]));
 }
@@ -178,10 +184,15 @@ fn untracked_and_ignored_links_are_read_and_an_ignored_folder_is_not() {
         }
     }
 
-    let mut read = link_targets(&at).expect("the links are read");
-    read.sort();
     expected.sort();
-    assert_eq!(read, expected);
+    let read = || {
+        let mut read = link_targets(&at).expect("the links are read");
+        read.sort();
+        read
+    };
+    assert_eq!(read(), expected, "read from `git status`");
+    make_status_fail(&at);
+    assert_eq!(read(), expected, "read where `git status` fails");
 }
 
 /// Where git can say nothing of the folder, the answer is that it could not be read.

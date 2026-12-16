@@ -669,27 +669,56 @@ pub(crate) fn linked(
     Ok(found)
 }
 
-/// Where each untracked or ignored link in the folder at `at` points, resolved; a link that
-/// points nowhere is left out. `None` where git could not say.
+/// Where each link git names as untracked or ignored in the folder at `at` points, resolved; a
+/// link that points nowhere is left out. `None` where git could not say.
 ///
-/// Read with `git ls-files`, never `git status` (#8373): a link a folder makes to another is
-/// not tracked, and `status` reads tracked files too, so one of them git could not read kept
-/// every folder of the workspace. Two reads: the untracked files, then the ignored ones, an
-/// ignored folder named and not read into (`--directory`, and never with
-/// `--no-empty-directory`, which drops the links inside a folder that holds only ignored ones).
+/// One `git status`, which is what the open read's budget allows a folder ([`crate::sweep`]).
+/// `status` reads tracked files too, and a link a folder makes to another is never one of them,
+/// so where it fails the same names are read without opening any (#8373): one tracked file git
+/// could not read kept every folder of the workspace.
 pub(crate) fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
-    let others = |more: &[&str]| {
-        let mut args = vec!["ls-files", "-z", "--others", "--exclude-standard"];
-        args.extend_from_slice(more);
-        git::run(at, &args, git::READ).ok().filter(git::Run::ok)
-    };
-    let untracked = others(&[])?;
-    let ignored = others(&["--ignored", "--directory"])?;
-    Some(
-        untracked
+    let run = |args: &[&str]| git::run(at, args, git::READ).ok().filter(git::Run::ok);
+    let named: Vec<String> = match run(&[
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=all",
+        "--ignored=matching",
+    ]) {
+        Some(seen) => seen
             .out
             .split('\0')
-            .chain(ignored.out.split('\0'))
+            .filter_map(|entry| {
+                entry
+                    .strip_prefix("?? ")
+                    .or_else(|| entry.strip_prefix("!! "))
+            })
+            .map(str::to_owned)
+            .collect(),
+        None => {
+            // The untracked files, then the ignored ones: an ignored folder is named and not
+            // read into (`--directory`, and never with `--no-empty-directory`, which drops the
+            // links inside a folder that holds only ignored files).
+            let untracked = run(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+            let ignored = run(&[
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+                "--ignored",
+                "--directory",
+            ])?;
+            untracked
+                .out
+                .split('\0')
+                .chain(ignored.out.split('\0'))
+                .map(str::to_owned)
+                .collect()
+        }
+    };
+    Some(
+        named
+            .iter()
             .filter(|path| !path.is_empty() && !path.ends_with('/'))
             .map(|path| at.join(path))
             .filter(|path| {

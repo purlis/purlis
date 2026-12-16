@@ -117,6 +117,7 @@ fn in_the_read_deny(path: &str) -> bool {
 
 #[test]
 fn a_vault_folder_is_in_the_read_deny_and_its_neutral_name_is_not() {
+    purlis_core::unsteered!();
     for path in [
         "x/.charter/vaults/a.json",
         "x/.PURLIS/Vaults",
@@ -153,6 +154,7 @@ fn tracked(top: &Path) -> Vec<String> {
 
 #[test]
 fn no_tracked_path_is_one_a_sandboxed_chat_may_not_read() {
+    purlis_core::unsteered!();
     let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let denied: Vec<String> = tracked(&top)
         .into_iter()
