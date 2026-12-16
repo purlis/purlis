@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797376802904,
+  "lastUpdate": 1797388642509,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78582,6 +78582,48 @@ window.BENCHMARK_DATA = {
             "value": 101.271759,
             "unit": "ms",
             "extra": "median of 5 runs: 100.257, 100.855, 101.272, 101.314, 101.366 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bc895019d96e2b72294148cdd8468e6f3811bbdd",
+          "message": "Guard: read a secret exec's shell-filled separator in the merge hold, nested texts, quoted verbs and globs, in linear time (#9636) (#9695)\n\n* Guards: read a secret exec's -- that xargs input or a shell-filled word supplies (#9636)\n\nxargs and parallel input can bring the -- to a secret exec placed without\none: that line is now held as unread. A first word that may expand to\nnothing behind a secret exec is taken off as it is behind nice. A word the\nshell may fill in as the -- after the command word gives one more reading\nwith that word as the --.\n\nThe marker tools/guard-oracle/whole-list.toml runs the oracle's whole list\non this commit; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V677V4STMZ50QEZE41RFW8\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9636)\n\nThe marker commit's run drew the whole public list.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9V677V4STMZ50QEZE41RFW8\nPurlis-Persona: steward\n\n* Guard: read a secret exec's shell-filled separator in the merge hold, nested texts, quoted verbs and globs, in linear time (#9636 round 2)\n\nThe merge hold now reads the lines with a word the shell may fill in as a\nsecret exec's separator, as the gate does, so a merge there is held in a\nchat the app started. The reading also finds the verb spelled with quotes\nor escapes, takes a glob as a possible separator, reads each text a line\nhands a shell and each quoted substitution, and reads each word once,\nso it is linear in the line. A CLI word with a zsh modifier that cannot\nmake another word the command is readable again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9WHT5N95P6AWKNSRF6SH4V2\nPurlis-Persona: steward\n\n* Test: a merge behind a shell-filled separator may be held unreadable where the floor cannot find its command word (#9636 round 2)\n\nOn the Linux runner the floor read the line as written as a merge it could\nnot name, so the hold answered Unreadable, which refuses with nobody asked:\nstricter than the plain merge's hold, never weaker.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9WHT5N95P6AWKNSRF6SH4V2\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9636 round 2)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9WHT5N95P6AWKNSRF6SH4V2\nPurlis-Persona: steward\n\n* Guard: a bare zsh-modified word of the CLI's own may vanish whatever its letters; merge tests run with a stand-in CLI on PATH (#9636 round 3)\n\nA zsh modifier on an unset, empty or empty-array word can give no word at all,\nso the word after it may become the command behind the CLI's separator. The\nexemption for three modifier letters is dropped; a modified word is still read\nwhere it ends its command or carries text after the modifier.\n\nThe merge-hold tests now run in a child with a stand-in CLI first on PATH, so\nthey go red without the fold on a runner where the CLI is not installed, and\nassert the plain twin's answer exactly. A merge found in a nested text is held\nas the same merge written plainly there is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9XQRCHVKHJXX7VZR4J1Z65G\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9636 round 3)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9XQRCHVKHJXX7VZR4J1Z65G\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T01:49:56Z",
+          "tree_id": "8b4b81ec5900562528f2158467102bf4ea881770",
+          "url": "https://github.com/purlis/purlis/commit/bc895019d96e2b72294148cdd8468e6f3811bbdd"
+        },
+        "date": 1797388625931,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.381968,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.364, 0.371, 0.382, 0.383, 0.390 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.381082,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.262, 16.324, 16.381, 16.538, 16.679 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6946635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.234, 101.483, 101.695, 102.063, 103.029 ms"
           }
         ]
       }
