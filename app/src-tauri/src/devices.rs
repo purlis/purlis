@@ -274,7 +274,8 @@ pub const MOST_SHOWN: usize = 200;
 /// **A text from elsewhere, as the window may show it** (#2052): what Docker says of a container,
 /// or why a link is down. One line (a line end or a tab is a space), with no character a reader
 /// would not see there (`purlis_unicode`'s one rule: a reordering or a format character is
-/// dropped), no address's user or password (`ssh://me:pw@host` is `ssh://…@host`), and at most
+/// dropped), no address's user or password (`ssh://me:pw@host` is `ssh://…@host`), no secret
+/// passed as an address's parameter (`?token=…`, [`without_secret_parameters`]), and at most
 /// [`MOST_SHOWN`] characters, then `…`.
 pub fn shown_safely(text: &str) -> String {
     shown_safely_within(text, MOST_SHOWN)
@@ -353,10 +354,130 @@ fn without_userinfo(text: &str) -> String {
     let mut words: Vec<String> = text
         .split(' ')
         .filter(|word| !word.is_empty())
-        .map(one_word)
+        // Parameters first: an `@` inside one's value would otherwise be read as a user's.
+        .map(|word| one_word(&without_secret_parameters(word)))
         .collect();
     parted_addresses(&mut words);
     words.join(" ")
+}
+
+/// What parts one parameter of an address from the next, as written or as an escape: the start
+/// of a query or a fragment, and the marks between parameters.
+const SEPARATORS: [&str; 7] = ["?", "&", "#", ";", "%3f", "%26", "%23"];
+
+/// The separator `text` starts with, if it starts with one.
+fn separator_at(text: &str) -> Option<&'static str> {
+    SEPARATORS.into_iter().find(|mark| {
+        text.get(..mark.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(mark))
+    })
+}
+
+/// Whether a parameter called `name` carries a secret. Read without its case, its escapes or
+/// the marks between its parts, so `access_token`, `accessToken` and `X-Amz-Security-Token` are
+/// one kind of name.
+fn is_secret_parameter(name: &str) -> bool {
+    let compact: String = percent_encoding::percent_decode_str(name)
+        .decode_utf8_lossy()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    // Whole names only, where the word ends many a harmless one (`monkey`, `bypass`).
+    ["key", "pwd", "pass", "sig", "auth"].contains(&compact.as_str())
+        || [
+            "token",
+            "secret",
+            "password",
+            "passwd",
+            "passphrase",
+            "credential",
+            "credentials",
+            "signature",
+            "authorization",
+            "apikey",
+            "accesskey",
+            "accesskeyid",
+            "privatekey",
+            "secretkey",
+            "authkey",
+            "sessionid",
+            "jwt",
+        ]
+        .iter()
+        .any(|end| compact.ends_with(end))
+}
+
+/// `word` with the value of each parameter that carries a secret written `…`: one whose name
+/// says so ([`is_secret_parameter`]), or whose value has a credential's shape. Every other
+/// parameter, and the rest of the address, stays as it is.
+///
+/// A value ends at the next `&` or `#`, or at a quote that closes the address; one introduced by
+/// an escape (`%3F`, `%26`), an address inside an address, ends at an escaped one too.
+///
+/// A secret value that holds an `@` cannot be told from a password that holds a `?`, so there
+/// everything from the address's `://` on is written `…`.
+fn without_secret_parameters(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    // What of `word` is already in `out`, and where the next separator is looked for.
+    let mut kept = 0;
+    let mut at = 0;
+    while at < word.len() {
+        let Some(mark) = separator_at(&word[at..]) else {
+            at += word[at..].chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
+        let name_from = at + mark.len();
+        at = name_from;
+        let rest = &word[name_from..];
+        let Some((name_ends, equals)) = rest.char_indices().find_map(|(index, ch)| {
+            if ch == '=' {
+                return Some((index, 1));
+            }
+            rest.get(index..index + 3)
+                .is_some_and(|three| three.eq_ignore_ascii_case("%3d"))
+                .then_some((index, 3))
+        }) else {
+            continue;
+        };
+        let name = &rest[..name_ends];
+        // A name with a separator in it is no name: the next pass reads from that separator.
+        if (0..name.len()).any(|index| name.get(index..).and_then(separator_at).is_some()) {
+            continue;
+        }
+        let from = name_from + name_ends + equals;
+        let value = &word[from..];
+        let escaped = mark.starts_with('%');
+        let length = value
+            .char_indices()
+            .find(|(index, ch)| {
+                matches!(ch, '&' | '#' | '"' | '\'')
+                    || (escaped
+                        && value[*index..]
+                            .get(..3)
+                            .and_then(separator_at)
+                            .is_some_and(|mark| mark != "%3f"))
+            })
+            .map_or(value.len(), |(index, _)| index);
+        let value = &value[..length];
+        if value.is_empty()
+            || !(is_secret_parameter(name)
+                || purlis_core::secretshape::secret_kind(value).is_some())
+        {
+            continue;
+        }
+        if decoded(value).contains('@')
+            && let Some(scheme) = word.find("://")
+        {
+            return format!("{}…", &word[..scheme + 3]);
+        }
+        out.push_str(&word[kept..from]);
+        out.push('…');
+        kept = from + length;
+        at = kept;
+    }
+    out.push_str(&word[kept..]);
+    out
 }
 
 /// [`without_userinfo`] of one word, as it is written or as its percent escapes read.
