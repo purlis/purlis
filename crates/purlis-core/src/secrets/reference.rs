@@ -13,8 +13,9 @@
 //! is validated. What the file stores is not a secret, and it is still written 0600: it names
 //! every item and field this plane reaches.
 //!
-//! `browser://` is recognised as a scheme and refused at read time: the browser lane is not in
-//! this charter. Resolving it, or refusing it when it is written instead, is #996.
+//! `browser://` is refused when it is written (#996): purlis puts a value into a page it drives
+//! and never reads one out of a browser session. One already stored, by an earlier version or by
+//! hand, is still recognised, so that reading it says why.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -32,7 +33,15 @@ use crate::tui::Markup;
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The schemes a reference may use, in `_RESOLVERS`' order.
-pub const SCHEMES: [&str; 3] = ["op", "vault", "browser"];
+pub const SCHEMES: [&str; 2] = ["op", "vault"];
+
+/// The scheme that is recognised, and never stored or read ([`BROWSER_REFUSED`]).
+const BROWSER: &str = "browser";
+
+/// Why a `browser://` reference is neither stored nor read (#996).
+const BROWSER_REFUSED: &str = "purlis fills a value into a page and never reads one out of a \
+     browser session, so a browser:// reference cannot be used. Point the entry at an op:// or \
+     vault:// item, or keep the value in a vault of its own (--provider keyring)";
 
 /// `urllib.parse.urlsplit`, the parts a resolver reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -107,6 +116,13 @@ pub fn scheme_of(value: &Value) -> Option<&'static str> {
     SCHEMES.iter().copied().find(|s| *s == scheme)
 }
 
+/// Whether `value` is a `browser://` reference, in any case.
+fn is_browser(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| urlsplit(text).scheme == BROWSER)
+}
+
 /// The last line of a resolver's failure: why nothing it printed is shown.
 const WITHHELD: &str = "  (Resolver output withheld — it can contain the secret.)";
 
@@ -155,37 +171,25 @@ pub fn argv(uri: &str, scheme: &str) -> Result<(Vec<String>, &'static str), Vaul
                 "vault",
             ))
         }
-        // #996.
-        _ => Err(VaultError::unavailable(
-            "a browser:// reference cannot be read: reading a value out of a browser session is \
-             not in this version of purlis.",
-        )),
+        _ => Err(VaultError::unavailable(BROWSER_REFUSED)),
     }
 }
 
 /// The CLI a scheme resolves through, for `health`.
 fn cli_of(scheme: &str) -> &'static str {
     match scheme {
-        "op" => "op",
         "vault" => "vault",
-        _ => "npx",
+        _ => "op",
     }
 }
 
 /// The CLIs `vault`'s references resolve through, sorted and each once: what `purlis doctor`
-/// looks for. Only the schemes this version reads: a `browser://` reference is refused when
-/// read, so no program is asked for on its account. None for a file that cannot be read, which
-/// `health` reports.
+/// looks for. None for a file that cannot be read, which `health` reports.
 pub fn clis(ctx: &Ctx, vault: &Vault) -> Vec<&'static str> {
     let Ok(data) = plain_file::load(ctx, vault, "reference") else {
         return Vec::new();
     };
-    let mut clis: Vec<&'static str> = data
-        .values()
-        .filter_map(scheme_of)
-        .filter(|scheme| matches!(*scheme, "op" | "vault"))
-        .map(cli_of)
-        .collect();
+    let mut clis: Vec<&'static str> = data.values().filter_map(scheme_of).map(cli_of).collect();
     clis.sort();
     clis.dedup();
     clis
@@ -217,6 +221,12 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
     // when the file is what it claims to be; a raw value hand-put here, or a reference vault
     // pointed at another vault's file, would otherwise be printed by the error meant to
     // report it.
+    if is_browser(&uri_value) {
+        return Err(VaultError::unavailable(format!(
+            "'{key}' in vault '{}': {BROWSER_REFUSED}.",
+            vault.name
+        )));
+    }
     let Some(scheme) = scheme_of(&uri_value) else {
         return Err(VaultError::new(format!(
             "'{key}' in vault '{}' is not a supported reference (an entry must start with op:// \
@@ -313,6 +323,11 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
 pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), VaultError> {
     let value = crate::memstore::py_strip(value).to_string();
     let as_json = Value::String(value.clone());
+    if is_browser(&as_json) {
+        return Err(VaultError::new(format!(
+            "'{key}': {BROWSER_REFUSED}. Nothing was written."
+        )));
+    }
     let Some(scheme) = scheme_of(&as_json) else {
         let mut schemes: Vec<String> = SCHEMES.iter().map(|s| format!("{s}://")).collect();
         schemes.sort();
@@ -334,9 +349,7 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
             Markup::from("  To register an item you created elsewhere: pass its URI here."),
         ])));
     };
-    if scheme != "browser" {
-        argv(&value, scheme)?;
-    }
+    argv(&value, scheme)?;
     let mut data = plain_file::load(ctx, vault, "reference")?;
     data.insert(key.to_string(), as_json);
     save(ctx, vault, data)?;
