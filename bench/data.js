@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797434436549,
+  "lastUpdate": 1797435327281,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78876,6 +78876,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3869325,
             "unit": "ms",
             "extra": "median of 5 runs: 100.580, 101.313, 101.387, 101.439, 102.893 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7a4b3c6de8a8d0b61f7e6775f2d143c62ffeb6ce",
+          "message": "Train A: vaults and the forge route (#9732)\n\n* A folder's links are read without opening tracked files\n\nThe check for links into a branch folder ran git status in every other\nfolder of the workspace, so one tracked file git could not read kept them\nall. It now asks git ls-files for the untracked and the ignored files.\n\nCloses #8373\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0TJ8RTZ6TBKKH8JTC18QW\nPurlis-Persona: steward\n\n* A fixture's vault folder is tracked under a neutral name\n\nA sandboxed chat may not read a state folder's vaults anywhere, so it\ncould not read the daily fixture plane's, and any test that copies the\nplane failed there. The fixture's folder is vaults.fixture now, which the\ncopy gives its real name; the deny is unchanged. A test holds the tree\nto it.\n\nCloses #7802\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0TJ8RTZ6TBKKH8JTC18QW\nPurlis-Persona: steward\n\n* Move the daily fixture's vault folder to vaults.fixture (#7802)\n\nAssisted-by: claude-code\nPurlis-Chat: 01M6GXWJPHQ5BB6097XR7GGZ9Q\nPurlis-Persona: steward\n\n* Keep one git status per folder for links, and open the new tests properly\n\nCI on the branch: the extra git process broke the open read's budget, so\ngit status stays the read and ls-files is used only where it fails. A new\ntest read the real clock, and two did not shed the shell's steering.\n\nPart of #8373 and #7802\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0TJ8RTZ6TBKKH8JTC18QW\nPurlis-Persona: steward\n\n* Refuse a browser:// vault reference when it is written\n\npurlis fills a value into a page it drives and never reads one out of a\nbrowser session, so a reference that can never be read is no longer stored.\n\nCloses #996\nCloses #9710\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0FQYS01W4976HV35VTZYE\nPurlis-Persona: steward\n\n* Wipe every buffer a vault value passes through\n\nProvider reads and the front door return values wiped as they are dropped,\nand so are the parsed documents they come from, the pipes of the programs\nthat print them, and what secret set reads to store.\n\nCloses #3770\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0FQYS01W4976HV35VTZYE\nPurlis-Persona: steward\n\n* Hide a secret passed as an address's parameter in what the window shows\n\nCloses #3793\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0FQYS01W4976HV35VTZYE\nPurlis-Persona: steward\n\n* A declared tool with plain = true runs plain by its own name (#6883)\n\nCloses #6883\nCloses #6658\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0EWAV81N3KS02Z5RFBD6H\nPurlis-Persona: steward\n\n* A tool run that fails on its vault names the tool and its declaration (#8262)\n\nCloses #8262\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0EWAV81N3KS02Z5RFBD6H\nPurlis-Persona: steward\n\n* A brokered run may ask for part of a tool's declared values (#6963)\n\nOnly what it asks for is read, and for a runner chat shown and sent. A declared\nvariable it leaves out is not taken from the chat's own environment.\n\nCloses #6963\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0EWAV81N3KS02Z5RFBD6H\nPurlis-Persona: steward\n\n* A refusal for no sign-in says what to do (#8662)\n\nThe HTTP answer was the refusal's name alone. refusal_message in the app is left as it was.\n\nCloses #8662\n\nAssisted-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0DZ4RZNYDTPB7ND7ZV3NQ\nPurlis-Persona: steward\n\n* A search reads a quoted value with a colon, and names a quoted qualifier (#7689)\n\nItem 1 of #7689: only a quoted value holding a scope qualifier is refused for\nits colon, and that refusal is SearchNotCarried(QuotedScope). Items 2 to 4 stay\nopen on #7689.\n\nPart of #7689\n\nAssisted-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0DZ4RZNYDTPB7ND7ZV3NQ\nPurlis-Persona: steward\n\n* A refused OR search and a label by id say what to run (#9393)\n\nA search of the chat's own repo joined by an operator is\nSearchNotCarried(Operator), not another repo's, and the label-by-id advice\ngives the REST calls that take names. No label id is resolved.\n\nCloses #9393\n\nAssisted-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0DZ4RZNYDTPB7ND7ZV3NQ\nPurlis-Persona: steward\n\n* A git status that ran out of time is not read again for links\n\nThe ls-files fallback is for a status git refused. A stopped one stays\nunread, at one time limit for the folder.\n\nPart of #8373\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0TJ8RTZ6TBKKH8JTC18QW\nPurlis-Persona: steward\n\n* Tests: which quoted values a search takes a colon in (#7689)\n\nAssisted-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0DZ4RZNYDTPB7ND7ZV3NQ\nPurlis-Persona: steward\n\n* A search takes a colon only in a label's or a milestone's value, and each refused form names its cause (#7689)\n\nThe value may not also hold an operator. A query that cannot be read is given\nnone of the search causes.\n\nPart of #7689\n\nAssisted-by: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0DZ4RZNYDTPB7ND7ZV3NQ\nPurlis-Persona: steward\n\n* Review fixes: no abort on a file's length, and the rest of the wipes and the sanitiser\n\nread_no_link leaves the reservation to std, which answers an error. secret\nset's file and stdin are read without leaving outgrown buffers, a revealed\nvalue is written once, and an address escaped more than once has its secret\nparameters hidden.\n\nRefs #3770, #3793\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0FQYS01W4976HV35VTZYE\nPurlis-Persona: steward\n\n* fixup! A tool run that fails on its vault names the tool and its declaration (#8262)\n\nNames the place in keyed's words. Its expected strings are in the next commit.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0EWAV81N3KS02Z5RFBD6H\nPurlis-Persona: steward\n\n* fixup! A brokered run may ask for part of a tool's declared values (#6963)\n\nA value may be left out only where it says optional = true; every other value is\npart of every run, and the Allow's line names the optional ones.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0EWAV81N3KS02Z5RFBD6H\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T14:36:53Z",
+          "tree_id": "3b6f6a26b38de6f877396b0f6d01d1e1f54f1adc",
+          "url": "https://github.com/purlis/purlis/commit/7a4b3c6de8a8d0b61f7e6775f2d143c62ffeb6ce"
+        },
+        "date": 1797435308495,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.694,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.678, 0.691, 0.694, 0.701, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.484113,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.444, 16.484, 16.588, 16.744 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.352582,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.071, 102.336, 102.353, 102.499, 102.590 ms"
           }
         ]
       }
