@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797415878306,
+  "lastUpdate": 1797426312968,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78750,6 +78750,48 @@ window.BENCHMARK_DATA = {
             "value": 101.69385299999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.724, 101.222, 101.694, 102.243, 102.297 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "490f08e84839854317bbc5fb00ca5962b428a385",
+          "message": "A runner's host fetches proven commits from the forge into a quarantine no chat can reach (#9362) (#9669)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z3C3ZPX6Q1XHRRC2H48PX5\nPurlis-Persona: steward\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T12:10:16Z",
+          "tree_id": "e5ceb0e50dd4eacdc2f471dcbb2c004ef1585ee1",
+          "url": "https://github.com/purlis/purlis/commit/490f08e84839854317bbc5fb00ca5962b428a385"
+        },
+        "date": 1797426303289,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.519551,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.513, 0.518, 0.520, 0.520, 0.529 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3865865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.199, 16.320, 16.387, 16.673, 16.790 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1022955,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.574, 101.880, 102.102, 102.498, 102.555 ms"
           }
         ]
       }
