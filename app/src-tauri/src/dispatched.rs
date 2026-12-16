@@ -666,20 +666,21 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             }
             let taken = purlis_core::handback::took_waiting(held.root(), folder, names);
             let own = purlis_core::handback::For::Chat(asker);
-            if purlis_core::handback::waiting(held.root(), own).is_empty() {
-                held.tasks().ledger().handed_reports(asker);
-            }
+            ledger(held).handed_reports(asker, || {
+                purlis_core::handback::waiting(held.root(), own).is_empty()
+            });
             task(Answered::Took { taken })
         }
         // The messages waiting for this chat that its turn read, and no other chat's.
         What::TookMessages { names } => {
             let taken = purlis_core::dispatchtalk::took(held.root(), asker, names);
             // A question among them has been seen by its asking chat: its time starts (#4556).
-            ledger(held)
-                .talk
-                .handed(&taken, now_secs(SystemTime::now()));
-            if purlis_core::dispatchtalk::waiting(held.root(), asker).is_empty() {
-                held.tasks().ledger().handed_messages(asker);
+            {
+                let mut ledger = ledger(held);
+                ledger.talk.handed(&taken, now_secs(SystemTime::now()));
+                ledger.handed_messages(asker, || {
+                    purlis_core::dispatchtalk::waiting(held.root(), asker).is_empty()
+                });
             }
             written_trail(held);
             task(Answered::TookMessages { taken })
@@ -2107,9 +2108,20 @@ fn pass_on(held: &Held, asker: u32, to: u32, note: Option<&str>) -> Result<Answe
         if !talks(held, to, &from) {
             return Err(ledger.talk.nothing_to_answer(&name, to));
         }
-        ledger
-            .talk
-            .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+        // **One passed on already is answered as passed on** (#8368): the ask is made again
+        // where the app answered the first too late, and it did reach the person.
+        let passed_on = matches!(
+            ledger.talk.standing(to),
+            Some(dispatchtalk::Standing::ReachedPerson {
+                why: dispatchtalk::Reached::PassedOn,
+                ..
+            })
+        );
+        if !passed_on {
+            ledger
+                .talk
+                .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+        }
     }
     written_trail(held);
     held.rows_changed();

@@ -2260,8 +2260,14 @@ impl Ledger {
     /// **Chat `chat`'s turn has every message that waited for it** (#8411): it is typed no line
     /// about one. A message that landed as the turn began was read by that turn, and the line
     /// typed for it after would say something is attached where nothing is.
-    pub fn handed_messages(&mut self, chat: u32) {
-        if let Some(told) = self.landed.get_mut(&chat) {
+    ///
+    /// **`none_waiting` is asked here, with the ledger held**: every writer leaves its file and
+    /// then records it here, so one that arrives meanwhile is recorded after this and keeps its
+    /// line. Asked before the ledger was taken, it would be forgotten and never typed.
+    pub fn handed_messages(&mut self, chat: u32, none_waiting: impl FnOnce() -> bool) {
+        if let Some(told) = self.landed.get_mut(&chat)
+            && none_waiting()
+        {
             told.retain(|one| {
                 !matches!(one, Landed::FollowUp | Landed::Answer | Landed::Question(_))
             });
@@ -2269,8 +2275,10 @@ impl Ledger {
     }
 
     /// [`Self::handed_messages`], for the reports of tasks chat `chat` dispatched.
-    pub fn handed_reports(&mut self, chat: u32) {
-        if let Some(told) = self.landed.get_mut(&chat) {
+    pub fn handed_reports(&mut self, chat: u32, none_waiting: impl FnOnce() -> bool) {
+        if let Some(told) = self.landed.get_mut(&chat)
+            && none_waiting()
+        {
             told.retain(|one| !matches!(one, Landed::Report(_) | Landed::Ended(_)));
         }
     }
