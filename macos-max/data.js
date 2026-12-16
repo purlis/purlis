@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797435179606,
+  "lastUpdate": 1797436691793,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -35922,6 +35922,126 @@ window.BENCHMARK_DATA = {
             "value": 132.5,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 146, 134, 132, 121, 129, 120, 141, 135, 128 ms; worst 146 ms; commit bdada80eeb157136b4a81d43393a5c8ba2fb3c52, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c32ec3ad4022f92ede62fc115d162eacdaf6cead",
+          "message": "Quiet-task notice: a look that finds nothing running says may have ended at once; where purlis cannot look, it says so at 20 minutes (#9690) (#9750)\n\n* Quiet-task notice: a look that finds nothing running says may have ended at once; one that could not tell, first look included, never does (#9690)\n\nThe declared-time hold is dropped: since #9689 split \"could not tell\" from\n\"nothing holds it\", a positive look is evidence, and --until is already\nbounded at 2 h (MOST_DECLARED_WAIT), so a 2 h cap would change nothing.\nEvery \"could not tell\" now notes nothing until STILL_RUNNING_AT_MOST, then\nRunningLong. A new stretch forgets the program an earlier one ran.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YA8V3BA7V60V811TAT6SFN\nPurlis-Persona: steward\n\n* Test: where purlis cannot look, a quiet task is noted at twenty minutes, saying so (#9690 review, red first)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YQRG85G8K42Z5R1TVF4JEH\nPurlis-Persona: steward\n\n* Quiet-task notice: where purlis cannot look (no lsof, no process id) the task is noted at 20 minutes saying so; a failed look held to the cap never says the command runs (#9690)\n\nSplits the quiet look's could-not-tell in two. A look that failed (lsof\nfailing or too slow) is a passing miss: it notes nothing, and a stretch\nwhose looks all fail is noted at two hours as Note::CouldNotTellLong,\nin words that never claim the command runs. Where purlis cannot look at\nall (no lsof binary, or a host that names no process id for the task),\nRunning::CannotLook notes the task at once, at 20 minutes, as before\n#9570, saying purlis cannot tell there whether the command still runs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YQRG85G8K42Z5R1TVF4JEH\nPurlis-Persona: steward\n\n* test: narrow the quiet note's \"still running\" check to the note's own words (#9690)\n\nwhere_purlis_cannot_look_a_quiet_task_is_noted_at_twenty_minutes_saying_so_9690\nasserted the whole message had no \"still running\". The CannotLook note is\nright (\"purlis cannot tell here whether the command still runs\"), but\nquiet_said then closes with purlis's standard sentence about the TASK, \"It is\nstill running, and purlis ends nothing for it.\", which is true and tripped\nthe check.\n\nThe test now splits off that sentence and asserts the note's own words have\nno \"still running\". It stays red for a note that claims the command runs:\nwith #9701's wording, StillRunning (\"own that is still running: `cargo`\")\nand RunningLong (\"own that is still running but may be stuck\") both carry\n\"still running\" before the task sentence, so both fail it; CannotLook\npasses. The window check is unchanged: in_window's CannotLook arm has no\ntask sentence. The core wording tests read Note::said/in_window alone, which\nnever carry the task sentence, so they need no change.\n\nDocs of the #9648 and #9690 core tests no longer list a missing lsof as a\nfailed look: that is Running::CannotLook, with words of its own.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ZATAXE33NCY1HF10X0DPX8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T14:43:25Z",
+          "tree_id": "6f3ba1cf84d786634b35a76f6b896fd6066f50d7",
+          "url": "https://github.com/purlis/purlis/commit/c32ec3ad4022f92ede62fc115d162eacdaf6cead"
+        },
+        "date": 1797436683270,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 41, 36, 40, 42, 38, 41, 40, 38 ms; worst 49 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 41, 42, 45, 46, 42, 43, 42, 42, 41 ms; worst 57 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 73, 46, 48, 50, 65, 53, 44, 51, 52, 51 ms; worst 73 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 55, 50, 51, 49, 59, 47, 50, 50, 46 ms; worst 59 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 42, 46, 43, 35, 47, 45, 41, 38 ms; worst 48 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 314, 307, 310, 310, 323, 325, 337, 325, 313, 307 ms; worst 337 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 63, 38, 67, 54, 42, 37, 40, 58, 46 ms; worst 67 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 126, 128, 135, 128, 135, 131, 124, 140, 130 ms; worst 140 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 40, 38, 37, 38, 40, 39, 40, 38 ms; worst 47 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 40, 37, 40, 38, 40, 38, 38, 40 ms; worst 40 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 39, 42, 41, 44, 42, 43, 41, 42 ms; worst 44 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 33, 38, 43, 39, 42, 39, 43, 39, 43 ms; worst 43 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 38, 42, 41, 44, 42, 41, 44, 45, 48 ms; worst 48 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 259, 264, 258, 278, 254, 265, 261, 262, 283 ms; worst 283 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 40, 52, 53, 41, 45, 45, 49, 42 ms; worst 53 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 127, 132, 132, 137, 129, 127, 137, 127, 126 ms; worst 137 ms; commit c32ec3ad4022f92ede62fc115d162eacdaf6cead, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
