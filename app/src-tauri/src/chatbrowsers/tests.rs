@@ -3644,6 +3644,7 @@ fn a_shop_login() -> purlis_core::sandbox::tools::Tool {
         mint: None,
         host: None,
         fill: None,
+        plain: false,
     }
 }
 

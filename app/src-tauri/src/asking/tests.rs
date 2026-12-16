@@ -3294,6 +3294,7 @@ fn asked(session: u32, ask: &str) -> Shown {
         secret: None,
         run: None,
         fill: None,
+        plain: false,
     }
 }
 
