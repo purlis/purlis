@@ -230,6 +230,14 @@ pub(crate) struct Resumable {
     pub(crate) restarted: bool,
 }
 
+/// **What one try of a send of code is given of its send** (#9347, #9355).
+pub(crate) struct ThisTry {
+    /// The send's name, where the runner resumes one.
+    pub(crate) named: Option<Resumable>,
+    /// How much of the time all the send's tries share is left.
+    pub(crate) left: Duration,
+}
+
 /// **What one send of code is held to** (spec #4275): the most bytes, the longest time, what the
 /// host is told of them, and the limit a send that ran out of time hit. **A send that keeps moving
 /// runs to its longest time; one where nothing moves for `stalls_after` ends there** (#3070), and
@@ -2969,23 +2977,6 @@ impl HostLink {
         self
     }
 
-    /// **How the runner this link reaches stands, as its connector reads it**: asked first where
-    /// a send did not land, before anything else is said of it.
-    /// Today the answer is only logged; D2c of #9337 ends the send on it.
-    fn asks_how_the_runner_stands(&self) {
-        let Some(stands) = &self.stands else {
-            return;
-        };
-        if let Some(stopped) = stands() {
-            tracing::info!(
-                "purlis: the runner {} stopped under a send: exit {:?}, out of memory: {}",
-                self.reached.as_deref().unwrap_or("of this link"),
-                stopped.exit_code,
-                stopped.oom_killed
-            );
-        }
-    }
-
     /// **The most tries of one send of code** over this link (`codeTries`, #9346): the default
     /// on a link to no pool.
     pub(crate) fn code_tries(&self) -> u32 {
@@ -3017,11 +3008,20 @@ impl HostLink {
         self.shared.runner_down.load(Ordering::SeqCst)
     }
 
-    /// Whether the runner's connector says it stopped.
+    /// **Whether the runner's connector says it stopped** (D2c of #9337): asked after a try of
+    /// a send that did not land, before anything else is done about it. Today the answer is
+    /// logged and ends the send's tries; D2c says why in the window.
     pub(crate) fn runner_has_stopped(&self) -> bool {
-        self.stands
-            .as_ref()
-            .is_some_and(|stands| stands().is_some())
+        let Some(stopped) = self.stands.as_ref().and_then(|stands| stands()) else {
+            return false;
+        };
+        tracing::info!(
+            "purlis: the runner {} stopped under a send: exit {:?}, out of memory: {}",
+            self.reached.as_deref().unwrap_or("of this link"),
+            stopped.exit_code,
+            stopped.oom_killed
+        );
+        true
     }
 
     /// **Whether this link ended**, or the window ended it ([`Self::end`]): no program's end is
@@ -3534,7 +3534,11 @@ impl HostLink {
         checkout: Option<String>,
         bundle: Option<&Path>,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
-        self.send_code_within(project, repo, refs, checkout, bundle, None, Duration::MAX)
+        let whole = ThisTry {
+            named: None,
+            left: Duration::MAX,
+        };
+        self.send_code_within(project, repo, refs, checkout, bundle, whole)
     }
 
     /// One try of a send of a repository's code, which has `left` of its time (#9347).
@@ -3545,9 +3549,9 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: Option<String>,
         bundle: Option<&Path>,
-        named: Option<Resumable>,
-        left: Duration,
+        this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
+        let ThisTry { named, left } = this;
         if self.version() < MOVES_CODE {
             return Err(moves_no_code().into());
         }
@@ -3565,19 +3569,13 @@ impl HostLink {
             .named(named)
             .within_at_most(left);
         let given = held.given;
-        let sent = self.send_in_its_step(step, bundle, held, move |client, transfer| {
+        self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
                     .take_code_held(&project, &repo, transfer, refs, checkout, given)
                     .await
             })
-        });
-        // Any end but the person's Cancel: its link ended, its relay had no answer (a refusal,
-        // `not_answered`), or the runner refused it, any of which a runner that stopped makes.
-        if sent.as_ref().is_err_and(|not_sent| !not_sent.cancelled) {
-            self.asks_how_the_runner_stands();
-        }
-        sent
+        })
     }
 
     /// **One send, timed as `step`** (#3070): how much of it has gone on the start's step line as
@@ -3626,15 +3624,14 @@ impl HostLink {
         refs: Vec<session::CodeRef>,
         checkout: String,
         bundle: Option<&Path>,
-        named: Option<Resumable>,
-        left: Duration,
+        this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
         self.moves_chats()?;
         let (project, repo) = (project.to_owned(), repo.to_owned());
         let held = self
             .held_for_a_send(bundle)?
-            .named(named)
-            .within_at_most(left);
+            .named(this.named)
+            .within_at_most(this.left);
         let given = held.given;
         self.write_on_a_stream(bundle, held, move |client, transfer| {
             Box::pin(async move {

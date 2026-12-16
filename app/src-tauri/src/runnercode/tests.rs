@@ -2528,8 +2528,13 @@ async fn a_send_made_while_the_link_is_down_waits_for_link_back_and_is_taken() {
     let before = world.taken.bundles();
     committed(&world.root.join("workspaces/app/web"), "new", "one\n");
 
+    // Over the link already held: a hold made while the link is down is refused at once, so a
+    // start made here would pass or fail by whether the window had heard yet.
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
     world.faults.cuts_the_link();
-    let sending = world.on_the_window(|world| World::starts_in_app(&world.sessions));
+    let sending = world.on_the_window(move |world| {
+        super::send_workspace(&link, &project, &world.root, "app", &Default::default())
+    });
     // Real time, as the window's own thread waits in it: paused time stands still meanwhile.
     tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(1)))
         .await

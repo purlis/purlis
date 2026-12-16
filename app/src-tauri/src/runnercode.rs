@@ -31,7 +31,7 @@ use std::sync::Mutex;
 use purlis_core::codelink::{self, Ref};
 use purlis_session_protocol::session::CodeRef;
 
-use crate::hostedsessions::{HostLink, NotSent};
+use crate::hostedsessions::{HostLink, NotSent, ThisTry};
 
 mod resume;
 mod tries;
@@ -491,7 +491,8 @@ pub(crate) fn send(
             let landed = tried(link, project, rel, &mut budget, &refs, |left| {
                 let checkout = Some(checkout.clone());
                 let named = resume::next(&mut naming, link)?;
-                link.send_code_within(project, rel, refs.clone(), checkout, bundle, named, left)
+                let this = ThisTry { named, left };
+                link.send_code_within(project, rel, refs.clone(), checkout, bundle, this)
             });
             if let Some(keeping) = &keeping {
                 keeping.ended(id, landed.as_ref().err());
@@ -624,7 +625,8 @@ fn send_committed(
                 let mut naming = naming(link, bundle);
                 tried(link, project, &rel, &mut budget, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
-                    link.send_code_within(project, &rel, refs.clone(), None, bundle, named, left)
+                    let this = ThisTry { named, left };
+                    link.send_code_within(project, &rel, refs.clone(), None, bundle, this)
                 })
             })
     });
@@ -709,7 +711,8 @@ pub(crate) fn move_workspace_to(
                     let held = tried(link, project, &rel, &mut budget, &refs, |left| {
                         let checkout = checkout.clone();
                         let named = resume::next(&mut naming, link)?;
-                        link.send_work(project, &rel, refs.clone(), checkout, bundle, named, left)
+                        let this = ThisTry { named, left };
+                        link.send_work(project, &rel, refs.clone(), checkout, bundle, this)
                     })?;
                     codelink::sent(&repo, &work).map_err(|why| NotSent::from(why.to_string()))?;
                     Ok(held)

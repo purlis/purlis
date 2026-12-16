@@ -1400,8 +1400,10 @@ fn a_moves_work_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_ha
         Vec::new(),
         "refs/heads/main".into(),
         Some(&bundle),
-        None,
-        Duration::MAX,
+        ThisTry {
+            named: None,
+            left: Duration::MAX,
+        },
     );
     host.released.store(true, Ordering::SeqCst);
     host.pressed.store(true, Ordering::SeqCst);

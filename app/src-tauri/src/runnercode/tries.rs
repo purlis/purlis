@@ -116,6 +116,9 @@ pub(crate) fn tries<T>(
             Ok(answer) => return Ok(answer),
             Err(failed) => failed,
         };
+        // A runner that stopped makes any of these ends but the person's Cancel, and no wait
+        // brings it back: asked first, once.
+        let mut stopped = !failed.cancelled && over.runner_stopped();
         let counts = match row(&failed) {
             Row::Ends => return Err(failed),
             Row::Reached => {
@@ -123,7 +126,7 @@ pub(crate) fn tries<T>(
                 let Some(sent) = sent else {
                     return Err(failed);
                 };
-                if over.runner_stopped() || matches!(over.link_back(budget.until), Back::No) {
+                if stopped || matches!(over.link_back(budget.until), Back::No) {
                     return Err(failed);
                 }
                 let until = budget.until.min(over.now() + answer_wait);
@@ -147,7 +150,7 @@ pub(crate) fn tries<T>(
         loop {
             if budget.used >= budget.most
                 || over.now() >= budget.until
-                || over.runner_stopped()
+                || stopped
                 || matches!(over.link_back(budget.until), Back::No)
             {
                 return Err(failed);
@@ -156,6 +159,7 @@ pub(crate) fn tries<T>(
                 break;
             }
             budget.used += 1;
+            stopped = over.runner_stopped();
         }
     }
 }
