@@ -2076,6 +2076,13 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/peers.json"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
+            // The kept answers about pools (#3409), and their lock.
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/purlis/sandbox-grants/pool-allows.json"
+            ),
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/purlis/sandbox-grants/pool-allows.json.lock"
+            ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
@@ -2092,6 +2099,13 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
+            // The kept answers about pools (#3409), and their lock.
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/charter/sandbox-grants/pool-allows.json"
+            ),
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/charter/sandbox-grants/pool-allows.json.lock"
+            ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
