@@ -1087,10 +1087,11 @@ fn steering_in(text: &str, depth: usize) -> Steering {
         return found;
     };
     let mut inner = Vec::new();
+    let mut open_at_a_cut = false;
     for (k, segment) in segments.iter().enumerate() {
         steering_of(&segment.argv, &mut found);
         carriers_of(segment, &mut found);
-        found.reroutes |= a_split_head_runs_a_writer(&segments, k);
+        found.reroutes |= a_split_head_runs_a_writer(&segments, k, &mut open_at_a_cut);
         writer_names_of(segment.own_words(), &mut found);
         inner.extend(scripts_within(&segment.argv));
     }
@@ -1101,6 +1102,9 @@ fn steering_in(text: &str, depth: usize) -> Steering {
             .iter()
             .any(|s| s.argv.last().is_some_and(|w| w == SPLIT_HEAD))
         && names_a_writer_in(text);
+    // O10 round 2: a split head's braces are open where the lexer cut the line, so zsh's
+    // default runs on past the cut: a line naming a writer anywhere is refused.
+    found.reroutes |= open_at_a_cut && names_a_writer_in(text);
     inner.extend(substitutions_within(text));
     for inner in inner {
         if inner == text {
@@ -1136,11 +1140,23 @@ fn a_part_names_a_writer_or_expands(word: &str) -> bool {
 /// O10: a writer's name as a path part is none: a dot-directory (`--dir=.git`, `.github/…`), a
 /// folder (`git/x`) or a file's name before its extension (`git.log`), unless the extension is
 /// one Windows runs (`git.exe`).
-fn a_token_names_a_writer_or_expands(word: &str) -> bool {
+///
+/// O10 round 2: a word zsh may rewrite is read whole, with no part masked: one holding a glob's
+/// or a qualifier's character, or `qualified`, followed by the `(` the lexer cuts a glob
+/// qualifier off at (`git.log(:r)`, `.git(:e)` and `git/x(:h)` each give `git`).
+fn a_token_names_a_writer_or_expands(word: &str, qualified: bool) -> bool {
     word.contains(['$', '`'])
         || word.contains(shellseg::SUBSTITUTED)
-        || names_one_of(&file_names_masked(word), &WRITERS, true)
+        || if qualified || word.contains(GLOB_OR_QUALIFIER) {
+            names_one_of(word, &WRITERS, false)
+        } else {
+            names_one_of(&file_names_masked(word), &WRITERS, true)
+        }
 }
+
+/// The characters with which zsh may turn a word into another: a glob, a brace, a qualifier,
+/// a named directory and extended glob's operators.
+const GLOB_OR_QUALIFIER: [char; 9] = ['(', '[', '*', '?', '{', '<', '~', '^', '#'];
 
 /// `word` with each writer's name that stands before a file's extension Windows does not run
 /// put out of reach: `git.log` reads as `_.log`, `git.exe` stays.
@@ -1198,7 +1214,11 @@ fn file_names_masked(word: &str) -> String {
 /// (`> ${(q)a-x} ${(q)f-git} …`, read as the program: its tail runs on over the command), one in
 /// zsh's `always` block, one `set -A` makes an array of, and one behind a developer tool's
 /// runner ([`DEV_RUNNERS`]) ([`a_head_where_zsh_runs_it`]).
-fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) -> bool {
+fn a_split_head_runs_a_writer(
+    segments: &[shellseg::JoinedSegment],
+    k: usize,
+    open_at_a_cut: &mut bool,
+) -> bool {
     let segment = &segments[k];
     let argv = &segment.argv;
     let own = segment.own_words();
@@ -1209,11 +1229,11 @@ fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) ->
         return false;
     };
     let first_read = in_own || behind_wrappers || after_assignments_only(&argv[..first]);
-    if first_read && a_head_runs_a_writer(segments, k, first) {
+    if first_read && a_head_runs_a_writer(segments, k, first, open_at_a_cut) {
         return true;
     }
     a_head_where_zsh_runs_it(argv, first).is_some_and(|head| {
-        !(first_read && head == first) && a_head_runs_a_writer(segments, k, head)
+        !(first_read && head == first) && a_head_runs_a_writer(segments, k, head, open_at_a_cut)
     })
 }
 
@@ -1316,7 +1336,17 @@ fn a_head_where_zsh_runs_it(argv: &[String], first: usize) -> Option<usize> {
 }
 
 /// [`a_split_head_runs_a_writer`] for the head at `head` of segment `k`'s words.
-fn a_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize, head: usize) -> bool {
+///
+/// O10 round 2: the lexer cuts at a separator inside the braces, where zsh reads it as text of
+/// the default. A tail that ends at such a cut with the braces still open sets `open_at_a_cut`,
+/// which refuses the line where it names a writer; and a later command's head bounds the
+/// reading only where the braces have closed before that command starts.
+fn a_head_runs_a_writer(
+    segments: &[shellseg::JoinedSegment],
+    k: usize,
+    head: usize,
+    open_at_a_cut: &mut bool,
+) -> bool {
     let segment = &segments[k];
     let argv = &segment.argv;
     let after = &argv[head + 1..];
@@ -1388,17 +1418,20 @@ fn a_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize, head: us
     // The bound holds only where the tail it leaves ends before the later command starts;
     // every word up to that start is then read in every part, so a tail the window missed is
     // read all the same. Otherwise the longest tail is read, as before.
-    let (tail, own_end) = match later.and_then(|(start, head)| {
-        tail_ending_by(head)
-            .filter(|&(_, end)| end <= start)
-            .map(|tail| (tail, start))
-    }) {
+    let (tail, own_end) = match later
+        .filter(|&(start, _)| where_the_braces_close(&after[..start]).is_some())
+        .and_then(|(start, head)| {
+            tail_ending_by(head)
+                .filter(|&(_, end)| end <= start)
+                .map(|tail| (tail, start))
+        }) {
         Some((tail, start)) => (Some(tail), start),
         None => (tail_ending_by(usize::MAX), 0),
     };
     let Some((flags, end)) = tail else {
         return true;
     };
+    *open_at_a_cut |= end < after.len() && where_the_braces_close(&after[..end]).is_none();
     if after[end..own_end.max(end)]
         .iter()
         .any(|word| word != SPLIT_HEAD && a_part_names_a_writer_or_expands(word))
@@ -1420,10 +1453,30 @@ fn a_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize, head: us
         .iter()
         .chain(&tail[..closes])
         .any(|word| word != SPLIT_HEAD && a_part_names_a_writer_or_expands(word))
-        || argv[..head]
-            .iter()
-            .chain(&tail[closes..])
-            .any(|word| a_token_names_a_writer_or_expands(word))
+        || [&argv[..head], &tail[closes..]].iter().any(|words| {
+            words.iter().enumerate().any(|(at, word)| {
+                a_token_names_a_writer_or_expands(word, words.get(at + 1).is_some_and(|n| n == "("))
+            })
+        })
+}
+
+/// Where the braces of a split head close in `after`, the words after its lone `${`: the
+/// place of the word in which as many `}` have stood as `${` opened, the head's own counted.
+/// `None` while they are still open.
+fn where_the_braces_close(after: &[String]) -> Option<usize> {
+    let mut depth = 1usize;
+    after.iter().position(|word| {
+        let mut prev = ' ';
+        word.chars().any(|c| {
+            if c == '{' && prev == '$' {
+                depth += 1;
+            } else if c == '}' {
+                depth -= 1;
+            }
+            prev = c;
+            depth == 0
+        })
+    })
 }
 
 /// Whether `words` are only assignments, an array's included (`y=(a)`, which the lexer hands out
@@ -3095,6 +3148,108 @@ mod split_string_tests {
         ) {
             let _ = too_many_layers(&words);
             let _ = refusal(&words.join(" "));
+        }
+    }
+}
+
+/// O10 round 2: a split head's default zsh reads past a separator the lexer cuts at, and a
+/// word zsh's glob qualifiers turn back into the writer's name.
+#[cfg(test)]
+mod braces_open_at_a_cut_tests {
+    use super::*;
+
+    fn as_the_gate_reads(cmd: &str) -> Option<String> {
+        shellseg::reading_as_before_where_a_function_may_be_defined(cmd, || steering_refusal(cmd))
+    }
+
+    #[test]
+    fn a_default_the_lexer_cuts_at_a_separator_is_read_past_the_cut() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "${(z)f-env -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u ; -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u ; -u echo ${(q)g-git} commit -am x}",
+            "nice ${(z)f-env -u ; -u echo ${(q)g-git} add -A}",
+            "x=1 ${(z)f-env -u ; -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u && -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u | -u echo ${(q)g-git} add -A}",
+            "${(s: :)f-env -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u ; -u cat ${(j::)x} git push origin main}",
+            "${(z)f-env -u ; -u echo ${(j::)x} gh pr merge 5}",
+            // No later head at all: the same class.
+            "${(z)f-env -u ; -u echo git add -A}",
+            "${(z)f-env -u ; -u git add -A}",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} x; echo ${(q)b-gh-pages}",
+            "${(z)cmd} x; ${(z)cmd} y; git status",
+            "${(z)cmd} --version; git status",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_word_a_glob_qualifier_may_turn_into_a_writer_is_read_whole() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "${(q)f-nice} git.log(:r) add -A",
+            "${(q)f-nice} .git(:e) add -A",
+            "${(q)f-nice} git/x(:h) add -A",
+            "${(q)f-nice} git.sh(:r) add -A",
+            "${(q)f-nice} bin/git.log(:t:r) add -A",
+            "${(q)f-nice} git.log(#q:r) add -A",
+            "${(q)f-nice} git.lo? add -A",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} --dir=.git",
+            "${(z)cmd} > git.log",
+            "${(z)cmd} git.log add -A",
+            "${(z)cmd} .github/workflows/ci.yml",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The new readings keep a line of many split heads linear: braces open at every cut, and
+    /// qualified words after every head.
+    #[test]
+    fn a_line_of_open_braces_and_qualified_words_is_read_in_linear_time() {
+        let best_of_three = |line: &str| {
+            (0..3)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    let _ = steering_refusal(line);
+                    began.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        for shape in [
+            "${(z)f-a ; ",
+            "${(z)f-a ; -u echo ${(q)g-x} y} ; ",
+            "${(q)f-x} a.log(:r) b(:h) q; ",
+        ] {
+            let n = best_of_three(&shape.repeat(250));
+            let four_n = best_of_three(&shape.repeat(1000));
+            assert!(
+                four_n < n * 8 + std::time::Duration::from_millis(50),
+                "{shape:?}: {n:?} for 250, {four_n:?} for 1000"
+            );
         }
     }
 }

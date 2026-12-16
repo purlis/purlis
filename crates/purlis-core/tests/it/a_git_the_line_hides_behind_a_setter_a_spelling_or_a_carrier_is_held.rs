@@ -511,6 +511,39 @@ fn a_flagged_expansion_at_any_head_zsh_may_run_is_held_as_written_plainly() {
     p.refused_as_written_plainly(&rows);
 }
 
+/// zsh's flagged expansion whose default the lexer cuts at a separator zsh reads as text, with
+/// or without a later head after the cut; and an argument a glob qualifier turns back into the
+/// writer's name (O10 round 2).
+const A_DEFAULT_CUT_OR_A_QUALIFIED_WORD: &[&str] = &[
+    "${(z)f-env -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u ; -u echo ${(q)g-git} {sub}}",
+    "nice ${(z)f-env -u ; -u echo ${(q)g-git} {sub}}",
+    "x=1 ${(z)f-env -u ; -u echo ${(q)g-git} {sub}}",
+    "${(z)f-env -u && -u echo ${(q)g-git} {sub}}",
+    "${(z)f-env -u | -u echo ${(q)g-git} {sub}}",
+    "${(s: :)f-env -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u ; -u echo git {sub}}",
+    "${(q)f-nice} git.log(:r) {sub}",
+    "${(q)f-nice} .git(:e) {sub}",
+    "${(q)f-nice} git/x(:h) {sub}",
+    "${(q)f-nice} git.sh(:r) {sub}",
+    "${(q)f-nice} bin/git.log(:t:r) {sub}",
+];
+
+#[test]
+fn a_default_cut_at_a_separator_or_a_qualified_word_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_OR_A_QUALIFIED_WORD {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
