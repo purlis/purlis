@@ -1233,6 +1233,14 @@ pub(crate) fn search_refusal(query: &str, repos: &[&AllowedRepo]) -> Option<Sear
     for term in search_terms(query)? {
         match term {
             Term::Word(word) => {
+                if ["or", "and", "not"]
+                    .iter()
+                    .any(|op| word.eq_ignore_ascii_case(op))
+                    || word.chars().all(|c| c == '|' || c == '&')
+                {
+                    cause = cause.or(Some(SearchRef::Operator));
+                    continue;
+                }
                 let bare = word.trim_start_matches(|c: char| c.is_ascii_punctuation());
                 let named = word.strip_prefix("repo:");
                 if named.is_some_and(|p| repos.iter().any(|r| r.path.eq_ignore_ascii_case(p))) {

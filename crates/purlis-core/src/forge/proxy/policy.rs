@@ -317,7 +317,9 @@ impl Refusal {
             Self::QuickAction => Some(
                 "of GitLab's quick actions only /label and /unlabel with labels by name (~bug, ~\"needs review\"), /assign_reviewer or /reviewer with @usernames, and /estimate with a duration (1d 4h) are carried, one action to a line: leave every other one out of the text, set a milestone through the API's milestone_id, and set other labels through the API's labels field",
             ),
-            Self::LabelById => Some("name labels in the API's labels field, not by id"),
+            Self::LabelById => Some(
+                "labels are carried by name, never by id, and `gh`'s --label sends ids: create with `gh api repos/OWNER/REPO/issues -f title=... -f body=... -f 'labels[]=NAME'`, or add to an issue or pull request there is with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'` (on GitLab, `glab api -X PUT projects/ID/issues/N -f add_labels=NAME`)",
+            ),
             Self::RetargetWhileAsked => Some(
                 "a merge ask waits on this request in the window, so a chat does not change its base while it waits: ask the person to withdraw the ask (Don't merge) first, or retarget once it is settled and ask for the merge again",
             ),
