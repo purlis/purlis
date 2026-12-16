@@ -1801,6 +1801,8 @@ impl Doubts {
             dotglob: qualifies_a_glob_with_dots(raw),
             ..Doubts::default()
         };
+        // Read once however many `eval`s the text has, so a long line stays linear.
+        let prints = std::cell::OnceCell::new();
         for seg in segments {
             if !doubts.not_builtin {
                 doubts.not_builtin = not_builtin.is_match(&seg.join(" "));
@@ -1854,7 +1856,9 @@ impl Doubts {
                 || seg
                     .windows(2)
                     .any(|w| matches!(w[0].as_str(), "for" | "select") && names_place(&w[1]))
-                || (base == "eval" && args().next().is_some() && !only_prints_an_environment(raw))
+                || (base == "eval"
+                    && args().next().is_some()
+                    && !*prints.get_or_init(|| only_prints_an_environment(raw)))
                 || (base == "trap"
                     && args().any(|w| {
                         w.split(|c: char| c.is_whitespace() || ";&|(){}".contains(c))
