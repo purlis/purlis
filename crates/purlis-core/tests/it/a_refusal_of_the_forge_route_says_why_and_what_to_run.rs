@@ -43,6 +43,7 @@ fn rest_search(s: &Scene, q: &str) -> Outcome {
 
 #[test]
 fn a_missing_sign_in_and_a_renewing_one_say_what_to_do() {
+    purlis_core::unsteered!();
     let said = Refusal::NoCredential.advice().expect("advice");
     assert!(said.contains("Settings › You › Accounts"), "{said}");
     assert!(said.contains("do not poll"), "{said}");
@@ -149,6 +150,7 @@ fn a_colon_beside_a_letter_beyond_ascii_is_not_read() {
 
 #[test]
 fn a_label_by_id_names_the_rest_call_that_takes_names() {
+    purlis_core::unsteered!();
     let said = Refusal::LabelById.advice().expect("advice");
     assert!(said.contains("gh api repos/OWNER/REPO/issues "), "{said}");
     assert!(said.contains("repos/OWNER/REPO/issues/N/labels"), "{said}");
