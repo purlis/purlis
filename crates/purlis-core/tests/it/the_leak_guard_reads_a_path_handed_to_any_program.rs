@@ -468,7 +468,7 @@ ls .purlis | base64"###,
         r###"PATH=/tmp:$PATH ls cf - .purlis"###,
         r###"commands[ls]=/tmp/x; ls .purlis"###,
         r###"BASH_CMDS[ls]=/tmp/x; ls .purlis"###,
-        r###"echo .purlis | /tmp/find -exec tar cf - {} +"###,
+        r###"/tmp/find $(echo .purlis)"###,
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
 }

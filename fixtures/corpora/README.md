@@ -538,7 +538,8 @@ row's program is the word after `doas`, which is no assignment, so what it is ha
 read. So did
 generated rows 1074, 1490, 1671, 2130 and 2341 (`tee` and `git show` handed a protected path),
 and rows 772, 1240, 1303 and 1335 (`python3 -m charter`, which is exempt only by its own name,
-and two lines no shell would run).
+and two lines no shell would run), and rows 1081, 1259 and 1837 (`xargs` handed the state
+folder, and two words the shell expands, read from a call inside it).
 And a read refused for a place the guard lost, on a line that spells no protected path, now says
 so (#9061): those among generated rows 1353 and 1408. No verdict loosened.
 
