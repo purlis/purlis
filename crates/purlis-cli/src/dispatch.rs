@@ -1752,9 +1752,10 @@ fn the_app() -> Option<(purlis_core::hookwire::Asking, u32)> {
 /// One ask after a dispatched task, answered: what the app said of it, or the refusal.
 ///
 /// **An ask that may be asked twice is asked until the app answers** (#8267): `list`, `read`,
-/// `close` and a report's read-receipt wait longer than `within` for each try, and are asked
-/// again on a new connection after a pause that doubles, all within [`MAY_ASK_TWICE`]. Any
-/// other ask is asked once, as before: asked twice, it could do twice what it does.
+/// `close`, `cancel`, `pass-on` and a report's read-receipt wait longer than `within` for each
+/// try, and are asked again on a new connection after a pause that doubles, all within
+/// [`MAY_ASK_TWICE`]. Any other ask is asked once, as before: asked twice, it could do twice
+/// what it does.
 fn asked(what: What, within: std::time::Duration) -> Result<Answered, String> {
     const NO_APP: &str = "no purlis app answered this call. A chat's dispatched tasks are the \
                           app's to say: run it from a chat the purlis app started.";
@@ -1771,21 +1772,29 @@ fn asked(what: What, within: std::time::Duration) -> Result<Answered, String> {
         each: within.max(MAY_ASK_TWICE.each),
         total: MAY_ASK_TWICE.total,
     });
-    let closes = matches!(what, What::Close { .. });
+    // What changes something, as the sentence for a later try's refusal names it.
+    let changes = match what {
+        What::Close { .. } => Some("close"),
+        What::Cancel { .. } => Some("cancel"),
+        What::PassOn { .. } => Some("pass-on"),
+        _ => None,
+    };
     let (outcome, tries) = tried(patience, |within| match the_app() {
         Some((mut asking, chat)) => ask_app(&mut asking, chat, what.clone(), within),
         None if !its_socket_is_there() => Err(Failed::Refused(format!("{SAYS} {NO_APP}"))),
         None => Err(Failed::NoAnswer(Silence::NotReached)),
     });
     outcome.map_err(|failed| match failed {
-        // A close the app did not answer may have closed the task before a later try was
+        // An ask the app did not answer may have been carried out before a later try was
         // refused for it: said so, never as though nothing happened.
-        Failed::Refused(why) if closes && tries > 1 => format!(
-            "{why} The app did not answer this close at first, so purlis asked again; the \
-             first ask may have closed the task already. `purlis dispatch list` shows where it \
-             stands."
-        ),
-        Failed::Refused(why) => why,
+        Failed::Refused(why) => match changes {
+            Some(what) if tries > 1 => format!(
+                "{why} The app did not answer this {what} at first, so purlis asked again; the \
+                 first ask may have done it already. `purlis dispatch list` shows where it \
+                 stands."
+            ),
+            _ => why,
+        },
         Failed::NoAnswer(silence) => no_answer_after(&silence, tries),
     })
 }
@@ -1799,13 +1808,19 @@ fn its_socket_is_there() -> bool {
 }
 
 /// **Whether asking it twice does what asking it once does** (#8267): a read, a close (a closed
-/// task stays closed), a read-receipt, and a wait of no time, which only reads where a task
-/// stands (#8370). What sends, starts or cancels is not, nor a long wait, which is asked again
-/// as a wait of no time once it runs out ([`wait`]).
+/// task stays closed), a read-receipt, a wait of no time, which only reads where a task stands
+/// (#8370), and a cancel or a pass-on (#8368): a task being cancelled stays so, and a question
+/// passed on reaches the person once. What sends or starts is not, nor a long wait, which is
+/// asked again as a wait of no time once it runs out ([`wait`]).
 fn may_ask_twice(what: &What) -> bool {
     matches!(
         what,
-        What::List | What::Output { .. } | What::Read { .. } | What::Close { .. }
+        What::List
+            | What::Output { .. }
+            | What::Read { .. }
+            | What::Close { .. }
+            | What::Cancel { .. }
+            | What::PassOn { .. }
     ) || matches!(what, What::Wait { within_secs: 0, .. })
 }
 
