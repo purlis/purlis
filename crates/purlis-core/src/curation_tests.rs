@@ -838,6 +838,8 @@ fn each_builtin_prompt_reads_whole_in_every_harness_it_can_be_typed_into() {
     // Rendered for a subject with a long name, on every kind it is offered on.
     let dir = plane(&[LONG_SUBJECT_NAME], &[LONG_SUBJECT_NAME], None);
     let root = dir.path();
+    // "Explain this repo" is offered only where the workspace holds a clone.
+    a_clone(root, LONG_SUBJECT_NAME, "api");
     let long_root = root.join(LONG_SUBJECT_NAME);
     std::fs::create_dir_all(&long_root).unwrap();
     std::fs::write(long_root.join("charter.toml"), "").unwrap();
