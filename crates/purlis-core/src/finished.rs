@@ -587,7 +587,7 @@ fn links_read(
 ) -> Links {
     let listed = listed.map_err(|why| vec![format!("the workspace ({why})")])?;
     let (mut unread, there) = linkable(plane, ws, &listed, &|_| false);
-    // Each folder's `git status`, read several at once and said alive after each (#5439).
+    // Each folder's links, read several at once and said alive after each (#5439).
     let read = each_at_once(&there, |(_, at)| targets(at));
     let read: Vec<(Folder, PathBuf, Option<Vec<PathBuf>>)> = there
         .into_iter()
@@ -669,10 +669,22 @@ pub(crate) fn linked(
     Ok(found)
 }
 
-/// Where each link `git status` names as untracked or ignored in the folder at `at` points,
-/// resolved; a link that points nowhere is left out. `None` where git could not say.
+/// Where each link git names as untracked or ignored in the folder at `at` points, resolved; a
+/// link that points nowhere is left out. `None` where git could not say.
+///
+/// One `git status`, which is what the open read's budget allows a folder ([`crate::sweep`]).
+/// `status` reads tracked files too, and a link a folder makes to another is never one of them,
+/// so where it fails the same names are read without opening any (#8373): one tracked file git
+/// could not read kept every folder of the workspace. A `status` that did not finish (its time
+/// ran out) is not read again: the answer is `None`, and the folder costs one time limit.
 pub(crate) fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
-    let seen = git::run(
+    link_targets_within(at, git::READ)
+}
+
+/// [`link_targets`], with `limit` for each git read.
+fn link_targets_within(at: &Path, limit: std::time::Duration) -> Option<Vec<PathBuf>> {
+    let run = |args: &[&str]| git::run(at, args, limit).ok().filter(git::Run::ok);
+    let status = git::run(
         at,
         &[
             "status",
@@ -681,19 +693,47 @@ pub(crate) fn link_targets(at: &Path) -> Option<Vec<PathBuf>> {
             "--untracked-files=all",
             "--ignored=matching",
         ],
-        git::READ,
+        limit,
     )
     .ok()
-    .filter(git::Run::ok)?;
-    Some(
-        seen.out
+    // No exit code: it was stopped, not refused by git.
+    .filter(|seen| seen.code.is_some())?;
+    let named: Vec<String> = match Some(status).filter(git::Run::ok) {
+        Some(seen) => seen
+            .out
             .split('\0')
             .filter_map(|entry| {
                 entry
                     .strip_prefix("?? ")
                     .or_else(|| entry.strip_prefix("!! "))
             })
-            .filter(|path| !path.ends_with('/'))
+            .map(str::to_owned)
+            .collect(),
+        None => {
+            // The untracked files, then the ignored ones: an ignored folder is named and not
+            // read into (`--directory`, and never with `--no-empty-directory`, which drops the
+            // links inside a folder that holds only ignored files).
+            let untracked = run(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+            let ignored = run(&[
+                "ls-files",
+                "-z",
+                "--others",
+                "--exclude-standard",
+                "--ignored",
+                "--directory",
+            ])?;
+            untracked
+                .out
+                .split('\0')
+                .chain(ignored.out.split('\0'))
+                .map(str::to_owned)
+                .collect()
+        }
+    };
+    Some(
+        named
+            .iter()
+            .filter(|path| !path.is_empty() && !path.ends_with('/'))
             .map(|path| at.join(path))
             .filter(|path| {
                 path.symlink_metadata()

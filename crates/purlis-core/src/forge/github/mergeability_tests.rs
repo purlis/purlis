@@ -81,3 +81,40 @@ fn an_answer_with_no_list_is_an_error_never_an_empty_one() {
         assert!(said.is_err(), "{out} read as {said:?}");
     }
 }
+
+/// **A request's head read says whether it conflicts with its base** (#9728): GitHub's
+/// `mergeable_state` `dirty`, or `mergeable` false, is a conflict; a clean one, and one GitHub
+/// has not worked out yet (`null`, `unknown`), is none.
+#[test]
+fn a_heads_read_says_a_request_conflicts_only_where_github_says_so() {
+    let cases = [
+        (json!(false), json!("dirty"), true),
+        (json!(null), json!("dirty"), true),
+        (json!(false), json!("unknown"), true),
+        (json!(true), json!("clean"), false),
+        (json!(true), json!("blocked"), false),
+        (json!(null), json!("unknown"), false),
+        (json!(null), json!(null), false),
+    ];
+    for (mergeable, state, conflicts) in cases {
+        let out = json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+                         "head": {"sha": "1111111111111111111111111111111111111111"},
+                         "base": {"ref": "main", "repo": {"allow_merge_commit": true}},
+                         "mergeable": mergeable, "mergeable_state": state});
+        let exchange = json!({"call": {"endpoint": {"rest": {"method": null,
+                                                             "path": "repos/acme/api/pulls/12"}},
+                                       "fields": []},
+                              "reply": {"code": 0, "out": out.to_string()}});
+        let text = json!({"source": "GitHub REST", "exchanges": [exchange]});
+        let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
+        let github = Forge::default_of(Kind::GitHub).backend_over(recorded);
+        let pr = crate::forge::pr::Pr {
+            number: 12,
+            url: String::new(),
+        };
+        let at = github
+            .head(&Caller::window(), "acme/api", &pr)
+            .expect("the head reads");
+        assert_eq!(at.conflicts, conflicts, "{mergeable} {state}");
+    }
+}

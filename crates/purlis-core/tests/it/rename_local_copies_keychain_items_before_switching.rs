@@ -159,8 +159,11 @@ fn record(m: &Machine) -> (String, Option<String>) {
 fn reads_everything(m: &Machine) {
     let ctx = ctx(&m.plane);
     let ops = vault(&m.plane, "ops");
-    assert_eq!(keyring::get(&ctx, &ops, "API_TOKEN").unwrap(), API);
-    assert_eq!(keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap(), DB);
+    assert_eq!(keyring::get(&ctx, &ops, "API_TOKEN").unwrap().as_str(), API);
+    assert_eq!(
+        keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap().as_str(),
+        DB
+    );
     assert_eq!(
         identity::from_keyring(&ctx, &vault(&m.plane, "team"), SOURCE)
             .unwrap()
@@ -253,7 +256,9 @@ fn the_undo_reads_the_old_items_again_and_gives_back_the_index_and_record_byte_f
     // Reads come from the old items: the copies are kept, and changing them changes nothing.
     stub(&m.plane).set(&new, "API_TOKEN", "not-read").unwrap();
     assert_eq!(
-        keyring::get(&ctx(&m.plane), &vault(&m.plane, "ops"), "API_TOKEN").unwrap(),
+        keyring::get(&ctx(&m.plane), &vault(&m.plane, "ops"), "API_TOKEN")
+            .unwrap()
+            .as_str(),
         API
     );
     // Run again on purpose: the copy this machine made is written again, and switched to.
@@ -295,9 +300,18 @@ fn a_secret_written_after_the_switch_is_copied_back_by_the_undo() {
     assert!(undone.complete, "{:#?}", undone.said);
     assert_eq!(service(&m), old);
     let ctx = self::ctx(&m.plane);
-    assert_eq!(keyring::get(&ctx, &ops, "API_TOKEN").unwrap(), "rotated-1");
-    assert_eq!(keyring::get(&ctx, &ops, "NEW_KEY").unwrap(), "added-2");
-    assert_eq!(keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap(), DB);
+    assert_eq!(
+        keyring::get(&ctx, &ops, "API_TOKEN").unwrap().as_str(),
+        "rotated-1"
+    );
+    assert_eq!(
+        keyring::get(&ctx, &ops, "NEW_KEY").unwrap().as_str(),
+        "added-2"
+    );
+    assert_eq!(
+        keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap().as_str(),
+        DB
+    );
 }
 
 /// The stub, with every write garbled: what a copy that does not read back the same looks like.
@@ -703,12 +717,17 @@ fn an_undo_whose_copy_back_the_store_could_not_hold_keeps_reading_the_copies() {
     );
     assert_eq!(service(&m), new);
     let ctx = self::ctx(&m.plane);
-    assert_eq!(keyring::get(&ctx, &ops, "NEW_KEY").unwrap(), "added-3");
+    assert_eq!(
+        keyring::get(&ctx, &ops, "NEW_KEY").unwrap().as_str(),
+        "added-3"
+    );
     // A second undo, through a store that holds it, finishes it.
     assert!(renamelocal::undo(&m.local, &nobody_running()).complete);
     assert!(service(&m).starts_with("charter/ops/"));
     assert_eq!(
-        keyring::get(&self::ctx(&m.plane), &ops, "NEW_KEY").unwrap(),
+        keyring::get(&self::ctx(&m.plane), &ops, "NEW_KEY")
+            .unwrap()
+            .as_str(),
         "added-3"
     );
 }
@@ -858,7 +877,7 @@ fn a_secret_written_between_its_copy_and_the_switch_is_never_left_behind() {
     assert_eq!(service(&m), old);
     let (ctx, ops) = (ctx(&m.plane), vault(&m.plane, "ops"));
     assert_eq!(
-        keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap(),
+        keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap().as_str(),
         "rotated-mid-copy"
     );
 
@@ -866,7 +885,9 @@ fn a_secret_written_between_its_copy_and_the_switch_is_never_left_behind() {
     assert!(renamelocal::run(&m.local, &nobody_running()).complete);
     assert!(service(&m).starts_with("purlis/ops/"));
     assert_eq!(
-        keyring::get(&self::ctx(&m.plane), &ops, "DB_PASSWORD").unwrap(),
+        keyring::get(&self::ctx(&m.plane), &ops, "DB_PASSWORD")
+            .unwrap()
+            .as_str(),
         "rotated-mid-copy"
     );
 }
@@ -967,7 +988,9 @@ fn another_programs_item_where_the_undo_copies_back_a_new_key_is_never_written_i
     assert_eq!(item(&m, &old, "NEW_KEY").as_deref(), Some("planted"));
     assert_eq!(service(&m), new);
     assert_eq!(
-        keyring::get(&self::ctx(&m.plane), &ops, "NEW_KEY").unwrap(),
+        keyring::get(&self::ctx(&m.plane), &ops, "NEW_KEY")
+            .unwrap()
+            .as_str(),
         "added-4"
     );
 
@@ -1429,7 +1452,9 @@ fn from_a_terminal_another_programs_item_where_the_undo_copies_back_a_new_key_is
     assert_eq!(item(&m, &old, "NEW_KEY").as_deref(), Some("planted"));
     assert_eq!(service(&m), new);
     assert_eq!(
-        keyring::get(&self::ctx(&m.plane), &ops, "NEW_KEY").unwrap(),
+        keyring::get(&self::ctx(&m.plane), &ops, "NEW_KEY")
+            .unwrap()
+            .as_str(),
         "added-5"
     );
 }

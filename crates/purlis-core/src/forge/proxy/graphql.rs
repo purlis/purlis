@@ -43,7 +43,7 @@ use serde_json::Value as Json;
 
 use super::commands;
 use super::policy::{
-    Class, HeadWrite, MergedHead, ObjectRepo, OwnsHead, PullRef, Refusal, Unanswered,
+    Class, HeadWrite, MergedHead, ObjectRepo, OwnsHead, PullRef, Refusal, SearchRef, Unanswered,
 };
 use super::repo::{AllowedRepo, Kind, normalise_repo_path};
 use super::rest;
@@ -1107,18 +1107,7 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
     // a double-quoted value, a letter or digit of any script and the dot and dashes a title holds
     // (`milestone:"M66 · UI system"`, #8084). Nothing there is a space, a quote or a separator
     // to any reading, so it cannot end the quote or a term early.
-    let mut quoted = false;
-    for c in query.chars() {
-        if c == '"' {
-            quoted = !quoted;
-        } else if !(c == ' ' || c.is_ascii_graphic() || (quoted && quoted_letter(c))) {
-            return None;
-        }
-    }
-    // A single quote, a backslash or a backtick may hide a qualifier from this reading and not
-    // from the forge's. A double quote is read (`label:"needs review"`, as gh quotes a value with
-    // a space), by [`search_terms`], and never around a `repo:`.
-    if query.contains(['\'', '\\', '`']) {
+    if !readable(query) {
         return None;
     }
     // Without a boolean operator, every other term only narrows the repos' results; with one,
@@ -1157,18 +1146,22 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
             // A qualifier with no name (`:"..."`) is not known to be read as one. A quoted value
             // with a `:` in it is refused as a phrase with one is: `x:"org:a"` may be read as the
             // text `x:` and a qualifier.
-            Term::Quoted { name, value } if name == ":" || value.contains(':') => return None,
+            // A colon is read in a label's or a milestone's value (`label:"type: bug"`, #7689),
+            // unless the value also holds an operator or a qualifier that says which repos.
+            // Beside a letter beyond ASCII it is not: one may fold to a letter of a qualifier.
+            Term::Quoted { name, value }
+                if name == ":"
+                    || (value.contains(':')
+                        && (!takes_a_colon(name)
+                            || !value.is_ascii()
+                            || holds_scope(value)
+                            || holds_operator(value))) =>
+            {
+                return None;
+            }
             Term::Quoted { name, value } => (name, Some(value)),
         };
-        if ["or", "and", "not"]
-            .iter()
-            .any(|op| token.eq_ignore_ascii_case(op))
-        {
-            return None;
-        }
-        // `|`, `||`, `&` and `&&` are not the forge's operators as far as is known, but a token
-        // of nothing else is refused rather than guessed at.
-        if token.chars().all(|c| c == '|' || c == '&') {
+        if is_operator(token) {
             return None;
         }
         // The forge reads only a lower-case `repo:` at the token's start as the qualifier: `REPO:`
@@ -1198,15 +1191,116 @@ pub(crate) fn search_repos(query: &str, repos: &[&AllowedRepo]) -> Option<Vec<us
             let lower = token
                 .trim_start_matches(['(', '-', '+', '!'])
                 .to_ascii_lowercase();
-            if ["repo:", "org:", "user:", "owner:", "team:", "enterprise:"]
-                .iter()
-                .any(|q| lower.starts_with(q))
-            {
+            if SCOPES.iter().any(|q| lower.starts_with(q)) {
                 return None;
             }
         }
     }
     (depth == 0 && !at.is_empty()).then_some(at)
+}
+
+/// Whether every character of a search query is one this reading takes.
+fn readable(query: &str) -> bool {
+    let mut quoted = false;
+    for c in query.chars() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if !(c == ' ' || c.is_ascii_graphic() || (quoted && quoted_letter(c))) {
+            return false;
+        }
+    }
+    // A single quote, a backslash or a backtick may hide a qualifier from this reading and not
+    // from the forge's. A double quote is read (`label:"needs review"`, as gh quotes a value with
+    // a space), by [`search_terms`], and never around a `repo:`.
+    !query.contains(['\'', '\\', '`'])
+}
+
+/// The qualifiers that say which repos a search is of.
+const SCOPES: &[&str] = &["repo:", "org:", "user:", "owner:", "team:", "enterprise:"];
+
+/// Whether `word` is a boolean operator, in any case. `|`, `||`, `&` and `&&` are not the forge's
+/// operators as far as is known, but a word of nothing else is refused rather than guessed at.
+fn is_operator(word: &str) -> bool {
+    ["or", "and", "not"]
+        .iter()
+        .any(|op| word.eq_ignore_ascii_case(op))
+        || (!word.is_empty() && word.chars().all(|c| c == '|' || c == '&'))
+}
+
+/// Whether one of `text`'s words is an operator.
+fn holds_operator(text: &str) -> bool {
+    text.split(' ').any(is_operator)
+}
+
+/// The qualifiers whose quoted value may hold a `:` (#7689): a label's and a milestone's, negated
+/// or not.
+fn takes_a_colon(name: &str) -> bool {
+    matches!(
+        name.strip_prefix('-').unwrap_or(name),
+        "label:" | "milestone:"
+    )
+}
+
+/// Whether `text` holds one of [`SCOPES`], in any case.
+fn holds_scope(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    SCOPES.iter().any(|q| lower.contains(q))
+}
+
+/// **Why a query [`search_repos`] refused was not read**, where it is this chat's repo that is
+/// searched: at least one `repo:` is the chat's, and nothing outside a quoted value says another
+/// repo or owner. `None` otherwise, which is refused as another repo's. It only chooses the
+/// words of a refusal: nothing is forwarded either way.
+pub(crate) fn search_refusal(query: &str, repos: &[&AllowedRepo]) -> Option<SearchRef> {
+    // A query that cannot be read has no cause of these to name.
+    if !readable(query) {
+        return None;
+    }
+    let mut own = false;
+    let mut depth = 0usize;
+    let mut cause = None;
+    for term in search_terms(query)? {
+        match term {
+            Term::Word(word) => {
+                match word {
+                    "(" => depth += 1,
+                    ")" => depth = depth.checked_sub(1)?,
+                    _ => {}
+                }
+                if is_operator(word) {
+                    cause = cause.or(Some(SearchRef::Operator));
+                    continue;
+                }
+                let bare = word.trim_start_matches(|c: char| c.is_ascii_punctuation());
+                let named = word.strip_prefix("repo:");
+                if named.is_some_and(|p| repos.iter().any(|r| r.path.eq_ignore_ascii_case(p))) {
+                    own = true;
+                } else if SCOPES
+                    .iter()
+                    .any(|q| bare.to_ascii_lowercase().starts_with(q))
+                {
+                    return None;
+                }
+            }
+            Term::Phrase(text) if holds_scope(text) => return None,
+            Term::Phrase(_) => {}
+            Term::Quoted { name, value } => {
+                if holds_scope(name) {
+                    return None;
+                }
+                if holds_scope(value) {
+                    cause = Some(SearchRef::QuotedScope);
+                } else if value.contains(':') {
+                    if holds_operator(value) {
+                        cause = cause.or(Some(SearchRef::Operator));
+                    } else if !takes_a_colon(name) || !value.is_ascii() {
+                        cause = cause.or(Some(SearchRef::QuotedColon));
+                    }
+                }
+            }
+        }
+    }
+    cause.filter(|_| own && depth == 0)
 }
 
 /// A character other than printable ASCII that a quoted search value may hold: a letter or digit
@@ -1667,7 +1761,10 @@ impl<'d> Context<'_, 'd> {
                 _ => None,
             })
             .ok_or(refuse)?;
-        for at in search_repos(&query, self.repos).ok_or(refuse)? {
+        let repos = search_repos(&query, self.repos).ok_or_else(|| {
+            search_refusal(&query, self.repos).map_or(refuse, Refusal::SearchNotCarried)
+        })?;
+        for at in repos {
             self.touch(at);
         }
         Ok(())

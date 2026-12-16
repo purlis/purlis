@@ -1094,6 +1094,7 @@ fn programs_held(
         system_trust: extra.system_trust,
         #[cfg(unix)]
         holding: None,
+        quarantined: extra.quarantined.clone(),
     };
     let listed = match config_listing(dir, &args[..at], &lister)? {
         Ok(listed) => listed,
@@ -1391,6 +1392,17 @@ struct Extra {
     /// ([`run_untimed_holding`]).
     #[cfg(unix)]
     holding: Option<std::fs::File>,
+    /// **A runner's forge quarantine** (#9362, [`run_quarantined`]): the bare repository git is
+    /// held to, and the empty folder that is its home. Neither the person's nor the system's
+    /// config is read, nor any file a home or `XDG_CONFIG_HOME` names.
+    quarantined: Option<Quarantined>,
+}
+
+/// Where [`run_quarantined`]'s git runs: its repository and its home.
+#[derive(Clone)]
+struct Quarantined {
+    git_dir: PathBuf,
+    home: PathBuf,
 }
 
 /// The work tree and git directory a call in `dir` is held to where `dir` is in a linked
@@ -1977,6 +1989,25 @@ fn spawn_with(dir: &Path, args: &[&str], extra: &Extra) -> Result<Child, GitUnav
     }
     for (name, value) in &extra.pass {
         cmd.env(name, value);
+    }
+    if let Some(quarantined) = &extra.quarantined {
+        // After everything passed through (#9362): no config but the repository's own and the
+        // command line's, no home but an empty folder (curl reads `.netrc` from one), and the
+        // repository named outright, so a bare one is found with `safe.bareRepository=explicit`
+        // and no other is found from the folder. No replace ref swaps an object for another.
+        for name in CONFIG_LOCATION_ENV {
+            cmd.env_remove(name);
+        }
+        cmd.env_remove("XDG_CONFIG_HOME");
+        cmd.env("HOME", &quarantined.home);
+        cmd.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1");
+        cmd.env("GIT_DIR", &quarantined.git_dir);
+        cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
+        cmd.env(LFS_SKIP_SMUDGE, "1");
+        if let Some(parent) = quarantined.git_dir.parent() {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
+        }
     }
     if isolated.is_some() {
         // After everything passed through, so no relocated config file or entry comes back
@@ -3133,6 +3164,56 @@ pub(crate) fn spawn_network(
         Ok(extra) => Ok(Ok(spawn_with(dir, args, &extra)?)),
         Err(refused) => Ok(Err(as_text(refused).err)),
     }
+}
+
+/// **Run git in a runner's forge quarantine** (#9362, D6 of #9337): `git_dir`, a bare
+/// repository purlis made, with `home` an empty folder of its own as git's home, under
+/// [`NETWORK_RULE`] then `config`. No variable of this process's but the fixed few reaches git:
+/// no credential, no proxy, no certificate authority ([`CREDENTIAL_ENV`] is not passed), no
+/// config file but the repository's own, which its caller wrote. Ended at `timeout`, or as soon
+/// as `called_off` is raised; listed in the network log as every network call is.
+pub(crate) fn run_quarantined(
+    git_dir: &Path,
+    home: &Path,
+    config: &[String],
+    args: &[&str],
+    timeout: Duration,
+    called_off: &AtomicBool,
+) -> Result<Run, GitUnavailable> {
+    let mut all: Vec<String> = NETWORK_RULE.iter().map(|s| (*s).to_string()).collect();
+    all.extend(config.iter().cloned());
+    let extra = Extra {
+        config: all,
+        credentials: false,
+        network: true,
+        system_trust: true,
+        quarantined: Some(Quarantined {
+            git_dir: git_dir.to_path_buf(),
+            home: home.to_path_buf(),
+        }),
+        ..Extra::default()
+    };
+    let extra = match held(git_dir, args, extra)? {
+        Ok(extra) => extra,
+        Err(answer) => return Ok(as_text(answer)),
+    };
+    let started = Instant::now();
+    let run = counted(git_dir, args, || {
+        Ok::<_, GitUnavailable>(as_text(wait_raw_watched(
+            spawn_with(git_dir, args, &extra)?,
+            timeout,
+            Some(called_off),
+            None,
+            None,
+            GIT_DEADLINE,
+        )?))
+    })?;
+    if verb(args) == Some("fetch") {
+        for (operation, remote) in destinations(git_dir, args) {
+            crate::netlog::git_call(operation, &remote, run.ok(), started.elapsed());
+        }
+    }
+    Ok(run)
 }
 
 /// Lists a [`spawn_network`] call once git has run (#959), as [`run_network`] lists its own.

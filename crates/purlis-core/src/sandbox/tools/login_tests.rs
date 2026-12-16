@@ -32,6 +32,7 @@ fn file(var: &str, key: &str) -> Value {
         var: var.to_owned(),
         handed: Handed::File,
         key: key.to_owned(),
+        optional: false,
     }
 }
 
@@ -53,6 +54,7 @@ fn shop_login_with(user: Option<&str>, key: &str) -> Tool {
         mint: None,
         host: None,
         fill: None,
+        plain: false,
     }
 }
 

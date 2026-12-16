@@ -3633,6 +3633,7 @@ fn a_shop_login() -> purlis_core::sandbox::tools::Tool {
             var: var.to_owned(),
             handed: Handed::File,
             key: key.to_owned(),
+            optional: false,
         })
         .collect(),
         login: Some(login::Login {
@@ -3644,6 +3645,7 @@ fn a_shop_login() -> purlis_core::sandbox::tools::Tool {
         mint: None,
         host: None,
         fill: None,
+        plain: false,
     }
 }
 

@@ -16,9 +16,11 @@
 //! - An argument or an input key given twice is refused (#8418): the parser keeps one of the two,
 //!   and the forge may read the other.
 
-use purlis_core::forge::proxy::{Outcome, Refusal, TokenKind};
+use purlis_core::forge::proxy::{Outcome, Refusal, SearchRef, TokenKind};
 
 use crate::support::forge_proxy::{Objects, Scene, graphql, is_refused};
+
+const OPERATOR: Refusal = Refusal::SearchNotCarried(SearchRef::Operator);
 
 fn scene() -> Scene {
     let mut objects = Objects::default();
@@ -112,9 +114,6 @@ fn an_issue_or_commit_search_not_scoped_to_the_chats_repo_alone_is_refused() {
             "repo:acme/app+org:acme",
             "repo:acme/other",
             "repo:acme/app+repo:acme/other",
-            "repo:acme/app+OR+is:issue",
-            "repo:acme/app+or+fix",
-            "repo:acme/app+NOT+fix",
             "-repo:acme/app",
             "repo:acme/app+-org:acme",
             "(repo:acme/app)",
@@ -123,6 +122,16 @@ fn an_issue_or_commit_search_not_scoped_to_the_chats_repo_alone_is_refused() {
             let target = format!("/search/{endpoint}?q={q}");
             let out = get(&s, &target);
             assert!(is_refused(&out, Refusal::OtherRepo), "{target}: {out:?}");
+        }
+        // The chat's own repo joined by an operator is refused as that (#9393).
+        for q in [
+            "repo:acme/app+OR+is:issue",
+            "repo:acme/app+or+fix",
+            "repo:acme/app+NOT+fix",
+        ] {
+            let target = format!("/search/{endpoint}?q={q}");
+            let out = get(&s, &target);
+            assert!(is_refused(&out, OPERATOR), "{target}: {out:?}");
         }
         // A second `q`, or a key that may pick another search, is refused too.
         for target in [
@@ -195,8 +204,6 @@ fn a_group_that_holds_the_repo_or_could_widen_the_search_is_refused() {
         "is:open ) repo:acme/app",
         ") is:open ( repo:acme/app",
         // An operator or a qualifier that names other repos, in a group as anywhere.
-        "( is:open OR is:closed ) repo:acme/app",
-        "( a or b ) repo:acme/app",
         "( org:acme ) repo:acme/app",
         "( -repo:acme/app ) repo:acme/app",
         "( repo:acme/other ) repo:acme/app",
@@ -209,6 +216,22 @@ fn a_group_that_holds_the_repo_or_could_widen_the_search_is_refused() {
         );
         let out = get(&s, &target);
         assert!(is_refused(&out, Refusal::OtherRepo), "{target}: {out:?}");
+    }
+}
+
+#[test]
+fn a_group_that_holds_an_operator_is_refused_as_the_operator() {
+    purlis_core::unsteered!();
+    let s = scene();
+    for q in [
+        "( is:open OR is:closed ) repo:acme/app",
+        "( a or b ) repo:acme/app",
+    ] {
+        let out = issue_search(&s, q);
+        assert!(is_refused(&out, OPERATOR), "{q}: {out:?}");
+        let target = format!("/search/issues?q={}", q.replace(' ', "+"));
+        let out = get(&s, &target);
+        assert!(is_refused(&out, OPERATOR), "{target}: {out:?}");
     }
 }
 
@@ -320,7 +343,6 @@ fn a_graphql_read_that_reaches_beyond_the_chats_repo_is_refused_as_another_repo(
         r#"{node(id:"PR_kwDO_somewhere_else"){id}}"#,
         r#"{nodes(ids:["PR_kwDO_1","PR_kwDO_somewhere_else"]){id}}"#,
         r#"{search(query:"is:pr is:open",type:ISSUE,first:5){issueCount}}"#,
-        r#"{search(query:"repo:acme/app OR is:pr",type:ISSUE,first:5){issueCount}}"#,
         r#"{search(query:"repo:acme/app -org:acme",type:ISSUE,first:5){issueCount}}"#,
         r#"{search(query:"repo:acme/app",type:REPOSITORY,first:5){repositoryCount}}"#,
     ] {

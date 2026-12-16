@@ -40,7 +40,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde_json::{Map, Value};
-use zeroize::Zeroizing;
 
 use super::registry::{self, Vault};
 use super::{Ctx, VaultError, cmd, fingerprint};
@@ -194,7 +193,7 @@ pub fn mark(ctx: &Ctx, v: &Vault, key: &str) -> Result<(), VaultError> {
             to.key, to.vault
         )));
     }
-    let value = Zeroizing::new(cmd::get_value(ctx, v, key)?);
+    let value = cmd::get_value(ctx, v, key)?;
     if super::totp::holds_an_address(&value) {
         return Err(VaultError::new(format!(
             "{key} holds an authenticator app's address, which carries a 2FA seed, so purlis \

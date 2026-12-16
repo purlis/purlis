@@ -968,7 +968,9 @@ fn a_runner_chats_fill_kept_off_at_its_allow_is_stored_here_and_sent_nowhere() {
     let ctx = ctx_of(root);
     let vault = purlis_core::secrets::cmd::provider(&ctx, "team").unwrap();
     assert_eq!(
-        purlis_core::secrets::cmd::get_value(&ctx, &vault, "kubeconfig").unwrap(),
+        purlis_core::secrets::cmd::get_value(&ctx, &vault, "kubeconfig")
+            .unwrap()
+            .as_str(),
         FILLED
     );
 }

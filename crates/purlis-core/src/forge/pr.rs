@@ -224,6 +224,11 @@ pub struct HeadAt {
     /// Whether the repo's own method squashes: GitHub's where it allows squash merges and no
     /// merge commits, GitLab's `squash_on_merge`.
     pub squash: bool,
+    /// **Whether the forge says it conflicts with its base** (#9728): GitHub's `mergeable_state`
+    /// `dirty` or `mergeable` false, GitLab's `has_conflicts` or `detailed_merge_status`
+    /// `conflict`. The forge refuses to merge or queue such a request, so nobody is asked to.
+    /// A mergeability the forge has not worked out yet is no conflict.
+    pub conflicts: bool,
 }
 
 /// **One review of a request** ([`super::backend::Requests::reviews`]), as the forge gives it:

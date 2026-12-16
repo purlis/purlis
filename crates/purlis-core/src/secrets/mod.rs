@@ -59,6 +59,7 @@ pub mod tokeyring;
 pub mod totp;
 pub mod tty;
 pub mod vaultcmd;
+pub mod wipe;
 
 /// A value wiped from memory as it is dropped: what a vault value read for a run is held in
 /// (#3420), named here so every holder of one uses the one type.

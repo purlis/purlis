@@ -2237,6 +2237,15 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::GraphqlOtherRepo | Refusal::GraphqlPullRequestOtherRepo => {
             "the GraphQL document reaches a repo that is not the chat's"
         }
+        Refusal::SearchNotCarried(purlis_core::forge::proxy::SearchRef::Operator) => {
+            "a search with OR, AND or NOT is not carried: it can reach past the repo it names"
+        }
+        Refusal::SearchNotCarried(purlis_core::forge::proxy::SearchRef::QuotedScope) => {
+            "a search's quoted value names a repo or an owner qualifier, so it is not carried"
+        }
+        Refusal::SearchNotCarried(purlis_core::forge::proxy::SearchRef::QuotedColon) => {
+            "a search takes a colon in a quoted value only under label: or milestone:"
+        }
         Refusal::GraphqlFieldNotCarried => {
             "the GraphQL document asks for a field that is not on the list of what a chat may read"
         }

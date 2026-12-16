@@ -662,6 +662,7 @@ fn value(var: &str, handed: Handed, key: &str) -> super::Value {
         var: var.to_owned(),
         handed,
         key: key.to_owned(),
+        optional: false,
     }
 }
 
@@ -678,6 +679,7 @@ fn kibana() -> Tool {
         mint: None,
         host: None,
         fill: None,
+        plain: false,
     }
 }
 
@@ -2185,5 +2187,202 @@ fn uv_s_cache_marker_is_laid_as_a_link_to_dev_null_that_uv_s_write_goes_through(
     assert_eq!(
         std::fs::read_link(&marker).expect("a link"),
         Path::new("/dev/null")
+    );
+}
+
+// ---- a plain tool (#6883) -------------------------------------------------------------------
+
+const PLAIN_CURL: &str = r#"tools = { curl = { vault = "sentry", key = "intake-read-token",
+    as = "SENTRY_TOKEN env", plain = true } }"#;
+
+const WRAPPED_CURL: &str = r#"tools = { curl = { vault = "sentry", key = "intake-read-token",
+    as = "SENTRY_TOKEN env" } }"#;
+
+fn curl_read(text: &str) -> Tool {
+    let (mut tools, refused) = read(text);
+    assert_eq!(refused, Vec::<String>::new());
+    tools.pop().expect("one tool")
+}
+
+/// The shim of the plain `curl`, run where the app's hook channel is set, as in a chat, with a
+/// `purlis` that isn't there: what its program printed, on each stream.
+fn run_plain_shim() -> std::process::Output {
+    let dir = outside_temp("plain-shim");
+    let real = program(&dir, "curl");
+    std::fs::write(
+        &real,
+        "#!/bin/sh\necho \"ran $* token=${SENTRY_TOKEN:-none}\"\n",
+    )
+    .expect("written");
+    let text = shim(
+        Path::new("/nonexistent/purlis"),
+        "devops",
+        &Ready {
+            tool: curl_read(PLAIN_CURL),
+            program: real,
+        },
+    );
+    let script = dir.join("shim.sh");
+    std::fs::write(&script, text).expect("written");
+    let mut run = std::process::Command::new("/bin/sh");
+    run.arg(&script)
+        .arg("https://example.test/")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("PURLIS_HOOK_SOCKET", "/nonexistent/hooks.sock");
+    crate::forklock::output(&mut run).expect("run")
+}
+
+#[test]
+fn a_plain_tool_call_through_its_shim_runs_unwrapped_and_reads_no_vault() {
+    let out = run_plain_shim();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "ran https://example.test/ token=none\n"
+    );
+}
+
+#[test]
+fn a_plain_run_prints_one_line_on_stderr_and_leaves_stdout_alone() {
+    let out = run_plain_shim();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(
+        said.starts_with("purlis: curl ran without its vault"),
+        "{said}"
+    );
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("purlis"));
+}
+
+#[test]
+fn secret_exec_of_a_plain_tool_is_brokered_as_today() {
+    let tool = curl_read(PLAIN_CURL);
+    let armed = vec![Ready {
+        tool: tool.clone(),
+        program: PathBuf::from("/usr/bin/curl"),
+    }];
+    let env = vec!["SENTRY_TOKEN=intake-read-token".to_owned()];
+    let asking = super::Asked {
+        vault: "sentry",
+        env: &env,
+        file: &[],
+        dotenv: &[],
+        program: "curl",
+    };
+    let ready = super::declared(None, &armed, std::slice::from_ref(&tool), "devops", &asking)
+        .expect("runs");
+    assert_eq!(
+        ready.tool.secret_exec(&ready.program),
+        curl_read(WRAPPED_CURL).secret_exec(Path::new("/usr/bin/curl"))
+    );
+}
+
+#[test]
+fn a_tool_without_plain_is_brokered_as_today() {
+    let line = "curl with intake-read-token from vault sentry as SENTRY_TOKEN env";
+    let unset = curl_read(WRAPPED_CURL);
+    let off = curl_read(&WRAPPED_CURL.replace(" } }", ", plain = false } }"));
+    assert_eq!(unset.whole(), line);
+    assert_eq!(off, unset);
+    let text = shim(
+        Path::new("/purlis"),
+        "devops",
+        &Ready {
+            tool: unset,
+            program: PathBuf::from("/usr/bin/curl"),
+        },
+    );
+    assert!(text.ends_with("'--' '/usr/bin/curl' \"$@\"\n"), "{text}");
+}
+
+#[test]
+fn an_allow_of_a_wrapped_tool_does_not_cover_the_plain_one() {
+    assert_eq!(
+        curl_read(PLAIN_CURL).whole(),
+        "curl with intake-read-token from vault sentry as SENTRY_TOKEN env, \
+         and run by its own name without it"
+    );
+}
+
+#[test]
+fn a_non_boolean_plain_is_refused_when_the_charter_loads() {
+    let (tools, refused) = read(&PLAIN_CURL.replace("plain = true", "plain = \"yes\""));
+    assert!(tools.is_empty(), "{tools:?}");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("plain is not true or false"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_line_that_cannot_run_plain_is_refused_with_plain() {
+    for line in [
+        r#"tools = { shop = { vault = "qa", browser = "https://shop.example.test/login",
+            key = "password", plain = true } }"#,
+        r#"tools = { curl = { vault = "v", key = "k", as = "T env",
+            host = "github.example.test", plain = true } }"#,
+    ] {
+        let (tools, refused) = read(line);
+        assert!(tools.is_empty(), "{line}: {tools:?}");
+        assert!(refused[0].contains("plain"), "{line}: {refused:?}");
+    }
+}
+
+// ---- part of a tool's values (#6963) ---------------------------------------------------------
+
+/// A call may leave out only a value marked `optional`, and hands at least one.
+#[test]
+fn a_brokered_run_may_leave_out_only_the_values_marked_optional() {
+    let (mut tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            ADDR = { key = "addr", as = "env" },
+            READ = { key = "read", as = "env" },
+            WRITE = { key = "write", as = "env", optional = true } } } }"#,
+    );
+    assert_eq!(refused, Vec::<String>::new());
+    let tool = tools.pop().expect("one tool");
+    assert_eq!(
+        tool.whole(),
+        "curl with \"addr\" as ADDR env, \"read\" as READ env and \"write\" as WRITE env \
+         (optional) from vault logs"
+    );
+    let armed = vec![Ready {
+        tool,
+        program: PathBuf::from("/usr/bin/curl"),
+    }];
+    let ask = |env: &[&str]| {
+        let env: Vec<String> = env.iter().map(|one| (*one).to_owned()).collect();
+        let asking = super::Asked {
+            vault: "logs",
+            env: &env,
+            file: &[],
+            dotenv: &[],
+            program: "curl",
+        };
+        super::declared(None, &armed, &[], "logs", &asking).map(|_| ())
+    };
+    assert_eq!(ask(&["ADDR=addr", "READ=read"]), Ok(()));
+    assert_eq!(ask(&["ADDR=addr", "READ=read", "WRITE=write"]), Ok(()));
+    for short in [&["READ=read"][..], &["ADDR=addr"], &["WRITE=write"], &[]] {
+        let why = ask(short).expect_err("a required value is left out");
+        assert!(
+            why.contains("leaving out only what is marked optional"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_non_boolean_optional_is_refused_when_the_charter_loads() {
+    let (tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            READ = { key = "read", as = "env", optional = "yes" } } } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert!(
+        refused[0].contains("values.READ.optional is not true or false"),
+        "{refused:?}"
     );
 }
