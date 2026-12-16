@@ -645,19 +645,36 @@ fn judged_in_its_directory(
     // no arm reads a word's default for itself. A line it cannot read to its end is refused as
     // unreadable: what follows the part it could not read may be such a command.
     let refused = match shellseg::unread_within(|| {
-        shellseg::on_either_reading(|| arms(call, plane, &gate)).or_else(|| {
-            let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
-                shellseg::met_an_unreadable_line();
-                return None;
-            };
-            lines.iter().find_map(|taken| {
-                let call = Call {
-                    command: taken,
-                    ..*call
+        shellseg::on_either_reading(|| arms(call, plane, &gate))
+            .or_else(|| {
+                let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
+                    shellseg::met_an_unreadable_line();
+                    return None;
                 };
-                shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                lines.iter().find_map(|taken| {
+                    let call = Call {
+                        command: taken,
+                        ..*call
+                    };
+                    shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                })
             })
-        })
+            .or_else(|| {
+                // And once on each line with a word the shell may fill in as a `secret exec`'s
+                // `--` written as one (#9636): the CLI runs what follows it.
+                let filled = crate::heredoc::secret_exec_separators_filled(call.command);
+                if filled.unread {
+                    shellseg::met_an_unreadable_line();
+                    return None;
+                }
+                filled.texts.iter().find_map(|text| {
+                    let call = Call {
+                        command: text,
+                        ..*call
+                    };
+                    shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                })
+            })
     }) {
         (verdict, Some(shellseg::Unread::NoEnd)) => caps_refuse(unreadable()).or(verdict),
         (verdict, Some(shellseg::Unread::TooDeep)) => caps_refuse(too_deep()).or(verdict),
