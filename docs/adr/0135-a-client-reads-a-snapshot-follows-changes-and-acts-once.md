@@ -133,6 +133,9 @@ the change that writes it.
 - **Some asks a client only sees.** One that elicits a secret, a run grant for a vault, and any
   other whose answer is the window's alone are listed with *Answer on your computer*. An Allow
   on an edit is one of these until a client can draw the whole change.
+- **A reply to a chat's question is a client's too,** where it was sent the whole question and
+  every choice. Today the registry takes that answer from the window alone; this record widens
+  it to a client that draws as much.
 - **The settle guard holds on every client** ([ADR 0097](0097-a-theme-is-bounded-data-and-may-set-every-token.md) §6,
   #1695): an Allow pressed just after its row was drawn or moved does nothing. No notification
   has an Allow or a Deny ([ADR 0121](0121-attention-what-waits-on-you-reaches-you-and-nothing-else-interrupts.md) §12).
