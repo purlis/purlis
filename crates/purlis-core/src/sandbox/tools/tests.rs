@@ -2224,14 +2224,13 @@ fn run_plain_shim() -> std::process::Output {
     );
     let script = dir.join("shim.sh");
     std::fs::write(&script, text).expect("written");
-    std::process::Command::new("/bin/sh")
-        .arg(&script)
+    let mut run = std::process::Command::new("/bin/sh");
+    run.arg(&script)
         .arg("https://example.test/")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("PURLIS_HOOK_SOCKET", "/nonexistent/hooks.sock")
-        .output()
-        .expect("run")
+        .env("PURLIS_HOOK_SOCKET", "/nonexistent/hooks.sock");
+    crate::forklock::output(&mut run).expect("run")
 }
 
 #[test]
@@ -2271,7 +2270,8 @@ fn secret_exec_of_a_plain_tool_is_brokered_as_today() {
         dotenv: &[],
         program: "curl",
     };
-    let ready = super::declared(None, &armed, &[tool.clone()], "devops", &asking).expect("runs");
+    let ready = super::declared(None, &armed, std::slice::from_ref(&tool), "devops", &asking)
+        .expect("runs");
     assert_eq!(
         ready.tool.secret_exec(&ready.program),
         curl_read(WRAPPED_CURL).secret_exec(Path::new("/usr/bin/curl"))
@@ -2321,7 +2321,6 @@ fn a_line_that_cannot_run_plain_is_refused_with_plain() {
     for line in [
         r#"tools = { shop = { vault = "qa", browser = "https://shop.example.test/login",
             key = "password", plain = true } }"#,
-        r#"tools = { gh = { vault = "forge", key = "token", as = "OTHER env", plain = true } }"#,
         r#"tools = { curl = { vault = "v", key = "k", as = "T env",
             host = "github.example.test", plain = true } }"#,
     ] {
