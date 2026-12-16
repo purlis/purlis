@@ -181,7 +181,7 @@ fn model_becomes_profile_only_where_the_project_offers_a_profile_of_that_name() 
         "---\nname: ops\nprofile: codex\nrole: Ops\n---\n\n# Ops\n\nmodel: codex stays in \
          prose.\n"
     );
-    assert_eq!(p.read("personas/qa/persona.md"), "---\nmodel: opus\n---\n");
+    assert_eq!(p.read("personas/qa/persona.md"), "---\n---\n");
     assert_eq!(
         p.read("personas/web/persona.md"),
         "---\nprofile: claude\nmodel: codex\n---\n"
@@ -190,14 +190,12 @@ fn model_becomes_profile_only_where_the_project_offers_a_profile_of_that_name() 
         said,
         [
             "✓ personas/ops/persona.md: `model: codex` is now `profile: codex`.",
-            "• personas/qa/persona.md: `model: opus` is no longer read: it named a model for \
-             the generated sub-agent, and this project offers no profile called that on this \
-             machine. A chat as this persona runs on the asking chat's profile, with that \
-             profile's model and its cost, not on `opus`. Name the profile this persona's \
-             chats start on with `profile:`, or delete the line.",
+            "✓ personas/qa/persona.md: removed `model: opus`. It named no profile: a chat as \
+             this persona runs on the asking chat's profile, with that profile's model and its \
+             cost. Name one with `profile:` to choose.",
             "• personas/web/persona.md: `model: codex` is no longer read: this persona's \
              profile is named with `profile:`. Delete the line.",
-            "✓ removed 0 generated sub-agent files and rewrote 1 persona key. Nothing is \
+            "✓ removed 0 generated sub-agent files and changed 2 persona keys. Nothing is \
              committed: the change is in the working tree for the project's next save. To take \
              it back before then: `git restore -- .claude/agents personas`.",
         ]

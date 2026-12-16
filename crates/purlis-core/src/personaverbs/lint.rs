@@ -210,10 +210,12 @@ impl<'a> Linter<'a> {
                     crate::shown::short(key)
                 )));
             }
-            // A key that only fed the generated sub-agent (#1451): said by name, with what
-            // would bring it back, so nobody takes its line for a rule that is enforced.
+            // A key that only fed the generated sub-agent (#1451): said by name, so nobody
+            // takes its line for a rule that is enforced.
             if let Some(notice) = super::retired::key_notice(key, meta[key]) {
-                issues.push(Issue::warn(notice));
+                issues.push(Issue::warn(format!(
+                    "{notice}. `purlis doctor --fix persona-agents` removes the line"
+                )));
             }
         }
         // `disallowed-tools:` holds where purlis can hand it to the chat, and the chat is
