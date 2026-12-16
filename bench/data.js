@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797394636251,
+  "lastUpdate": 1797403718429,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78666,6 +78666,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2393355,
             "unit": "ms",
             "extra": "median of 5 runs: 101.248, 101.383, 102.239, 102.700, 102.744 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b1befa10172e86b6948c82a9684254acf6a10501",
+          "message": "A successor runner is seeded with its predecessor's branches at the drain (#9359) (#9693)\n\n* F1b: a draining runner's code is seeded into its successor (part of #9359)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9YD9X3AGSSECADKMA2DPYQP\nPurlis-Persona: steward\n\n* F1b: the new files of the seeding change (part of #9359)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9YD9X3AGSSECADKMA2DPYQP\nPurlis-Persona: steward\n\n* Test: the successor's seeded repository is read under the runner's data home by name, not a glob (part of #9359)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9YD9X3AGSSECADKMA2DPYQP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T05:57:54Z",
+          "tree_id": "595c40b61efab0226b473f29a8443beb7d08bc2e",
+          "url": "https://github.com/purlis/purlis/commit/b1befa10172e86b6948c82a9684254acf6a10501"
+        },
+        "date": 1797403702527,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.388,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.377, 0.381, 0.388, 0.393, 0.399 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4012195,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.245, 16.401, 16.440, 16.516 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.463314,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.973, 101.112, 101.463, 101.683, 102.762 ms"
           }
         ]
       }
