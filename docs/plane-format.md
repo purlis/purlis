@@ -3440,7 +3440,9 @@ beside a purlis one is removed when the record is published (V93i).
   `.git/info/exclude`; purlis never touches the checkout's `.gitignore` and never stages
   anything in it (`charter/workspace.py:1916`–`1920`).
 - **Files purlis generates inside a clone** (`_guest_files`, `charter/workspace.py:2135`):
-  - `.claude/settings.json` — the same mirror as the workspace directory's.
+  - `.claude/settings.json` — the same mirror as the workspace directory's. **Once the project
+    stops generating it** (its own file is proved gone, or holds nothing that travels) the copy
+    is withdrawn at the next wire on the same proofs as a mirrored file, below (#1583).
   - `.claude/settings.local.json` — the plane's **local** ask/deny rules, checkout only
     (`charter/harness/claude_code.py:487`, `CHECKOUT_LOCAL_SETTINGS` at
     `charter/harness/claude_code.py:95`). It is *co-written*: the harness saves "don't ask
@@ -7578,9 +7580,11 @@ down rather than read off the code.
   ownership record (`.purlis-generated`) names. That record sits where a chat may be able to
   write it, so purlis overwrites a file it names only when this note also holds the text found
   there, at that very path. It **withdraws** one only when every one of these holds: the
-  record names it (a mirror, under `.claude/agents` or `.claude/skills`; in a workspace, a
+  record names it (a mirror, under `.claude/agents` or `.claude/skills`; in a checkout, the
+  generated `.claude/settings.json` too, once the project stops generating it; in a workspace, a
   path under one of the layer's generated roots); the project no longer has it, and its own
   file is proved gone (a project file purlis could not read counts as held, not gone), or it is
+  the generated settings and the project's file is read and holds nothing that travels, or it is
   a `.claude/skills` copy of a project that requires `project-skills` (#2784); the copy
   still reads, with no link on the way, as a text the record holds; this note holds that text
   at that path; and, in a checkout, git does not track it. The machine-local settings are

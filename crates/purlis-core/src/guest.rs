@@ -117,10 +117,25 @@ fn mirrors(plane: &Path) -> Vec<&'static str> {
 /// Whether the plane at `plane` stopped having the mirrored path `rel`: its file is proved gone
 /// (only "not there" and "a component is not a directory" prove it,
 /// [`crate::worktree::listing::exists`]), or it is under a root the plane is no longer copied
-/// from ([`mirrors`]).
+/// from ([`mirrors`]). For the generated [`SETTINGS`], whether the plane stopped generating
+/// them ([`stopped_generating`]).
 fn stopped_having(plane: &Path, rel: &str) -> bool {
+    if rel == SETTINGS {
+        return stopped_generating(plane);
+    }
     !under(&mirrors(plane), rel)
         || crate::worktree::listing::exists(&plane.join(rel)) == Some(false)
+}
+
+/// Whether the plane at `plane` stopped generating the [`SETTINGS`] a checkout gets: its own
+/// file is proved gone, or it is read and holds nothing that travels. A file it cannot read or
+/// parse is one somebody is holding ([`layer::held`]), never one the project stopped having.
+fn stopped_generating(plane: &Path) -> bool {
+    match crate::worktree::listing::exists(&plane.join(SETTINGS)) {
+        Some(false) => true,
+        Some(true) => !layer::held(plane) && layer::settings_document(plane).is_none(),
+        None => false,
+    }
 }
 
 /// The delimiters of charter's managed block in a checkout's `info/exclude`.
@@ -480,10 +495,17 @@ pub(crate) fn under(roots: &[&str], rel: &str) -> bool {
     })
 }
 
-/// Whether `record` names any mirrored path at all — the cheap question that decides whether
-/// a plane with nothing to carry still has something to withdraw from `tree`.
-fn names_a_mirror(record: &layer::Record) -> bool {
-    record.paths().any(|rel| mirrored_path(rel))
+/// Whether a checkout's copy at `rel` is one a wire takes out once the plane stops having it
+/// ([`stopped_having`]): a mirrored file, and the generated [`SETTINGS`]. Never the
+/// machine-local settings, which the harness writes too.
+fn withdrawable(rel: &str) -> bool {
+    rel == SETTINGS || mirrored_path(rel)
+}
+
+/// Whether `record` names any [`withdrawable`] path at all — the cheap question that decides
+/// whether a plane with nothing to carry still has something to withdraw from `tree`.
+fn names_a_withdrawable(record: &layer::Record) -> bool {
+    record.paths().any(|rel| withdrawable(rel))
 }
 
 /// The text at `rel` in `tree`, read only where nothing on the way to it, the file included,
@@ -612,15 +634,16 @@ pub(crate) fn note_offered(plane: &Path, want: &BTreeMap<String, String>) {
     });
 }
 
-/// The mirrored agents and skills purlis wrote in `tree` that the project no longer has
+/// The mirrored agents and skills, and the generated settings, that purlis wrote in `tree` and
+/// the project no longer has
 /// (#1583): what [`withdraw_mirrors`] takes out.
 ///
 /// READ ONLY. A path qualifies only when every one of these holds, and each is a reason a
 /// file could be somebody else's:
 ///
-/// - **the record names it, under a mirrored root.** A path the record does not name is never
-///   purlis's, and the generated settings are not withdrawn here: a checkout's settings stay
-///   the workspace layer's question.
+/// - **the record names it, as a [`withdrawable`] path**: under a mirrored root, or the
+///   generated settings. A path the record does not name is never purlis's, and the
+///   machine-local settings stay.
 /// - **the project does not want it, and its own file is proved gone.** A plane file purlis
 ///   could not read (refused, a link out of the project, not text) mirrors as nothing, and is
 ///   a file somebody is holding, not one the project stopped having. Only "not there" and "a
@@ -647,7 +670,7 @@ fn retired_mirrors(
 ) -> Vec<String> {
     record
         .paths()
-        .filter(|rel| mirrored_path(rel) && !want.contains_key(rel.as_str()))
+        .filter(|rel| withdrawable(rel) && !want.contains_key(rel.as_str()))
         .filter(|rel| offered.contains_key(rel.as_str()))
         .filter(|rel| stopped_having(plane, rel))
         .filter(|rel| {
@@ -693,7 +716,7 @@ fn withdraw_mirrors(
     }
     let gone: Vec<String> = record
         .paths()
-        .filter(|rel| mirrored_path(rel) && !want.contains_key(rel.as_str()))
+        .filter(|rel| withdrawable(rel) && !want.contains_key(rel.as_str()))
         .filter(|rel| stopped_having(plane, rel))
         .filter(|rel| crate::worktree::listing::exists(&tree.join(rel.as_str())) == Some(false))
         .cloned()
@@ -988,7 +1011,8 @@ fn exclude_state(
 ///
 /// # A mirror is two-way (#1583)
 ///
-/// A mirrored agent or skill the project no longer has is taken out of the checkout again, as
+/// A mirrored agent or skill the project no longer has, and the generated settings it stopped
+/// generating, are taken out of the checkout again, as
 /// `wslayer`'s withdraw does for a workspace folder — also where the project has nothing left
 /// to carry. Only what `retired_mirrors` proves is purlis's own copy goes.
 ///
@@ -1011,7 +1035,7 @@ fn wire_with(plane: &Path, tree: &Path, exclude: Option<&Path>) -> Wired {
     let want = want(plane);
     // Before anything is written: a copy is withdrawn later only if this says it was offered.
     note_offered(plane, &want);
-    if want.is_empty() && !names_a_mirror(&layer::read_record(tree)) {
+    if want.is_empty() && !names_a_withdrawable(&layer::read_record(tree)) {
         // Nothing to write, nothing to hide and nothing to withdraw. Not a blocked layer and
         // not an incomplete one: a plane with no settings and no agents has no layer to carry.
         // A record that still names a mirrored agent or skill goes on below, so the copy of a
@@ -4073,8 +4097,8 @@ mod tests {
             )
             .is_empty()
         );
-        assert!(!names_a_mirror(&record));
-        assert!(names_a_mirror(&{
+        assert!(!names_a_withdrawable(&record));
+        assert!(names_a_withdrawable(&{
             let mut r = layer::Record::new();
             r.settle(".claude/skills", digest("x"));
             r
