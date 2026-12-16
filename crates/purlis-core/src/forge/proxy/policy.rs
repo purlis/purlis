@@ -201,6 +201,8 @@ pub enum SearchRef {
     Operator,
     /// A quoted value holding `repo:`, `org:` or another qualifier that says which repos.
     QuotedScope,
+    /// A quoted value holding a `:` anywhere but a label's or a milestone's ASCII value.
+    QuotedColon,
 }
 
 /// **Why a GitLab retry was refused** (G9b-D, the person's ruling of 2026-12-10 on #7795): the
@@ -386,6 +388,9 @@ impl SearchRef {
         match self {
             Self::Operator => {
                 "a search with OR, AND or NOT can reach past the repo it names, so it is not carried: run one search for each term, with `gh issue list --search TERM` (or `gh pr list`), or `gh api -X GET search/issues -f q='repo:OWNER/REPO TERM'`"
+            }
+            Self::QuotedColon => {
+                "a quoted value with a colon is searched only under label: or milestone:, and in ASCII: leave the value or its colon out of the search"
             }
             Self::QuotedScope => {
                 "a quoted value that holds repo:, org:, user:, owner:, team: or enterprise: is not carried, because the forge may read it as that qualifier: search without that word and its colon"
