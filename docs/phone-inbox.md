@@ -38,7 +38,7 @@ and it decides nothing by itself.
 | **Sees what waits on them** | The same asks as the window, in the same order and with the same **Chat state** ([ADR 0121](adr/0121-attention-what-waits-on-you-reaches-you-and-nothing-else-interrupts.md)). An ask answered or snoozed on one client shows so on the other (#9757) |
 | **Answers it** | **Allow once**, **deny** or **reply**. An answer names the ask and what was shown. The first answer wins, and a later one is told who answered (#9756) |
 | **Answers without signal** | A deny or a reply made with no connection is sent when one comes. Allow is not offered without a connection. It applies once, and only as the client protocol allows (#9755): the ask still open and still what was shown, and the answer not too old. Otherwise the phone says what happened instead (#9765) |
-| **Marks what it has seen, or snoozes it** | Kept by the home, so every client shows it (#9757) |
+| **Marks what it has seen, or snoozes it** | Kept by the home, so every client shows it. Quiet set on a phone quiets that phone alone (#9757) |
 | **Reads the result and the diff** | A chat's report and the read-only diff of its branch. A read-only view of its terminal screen, with the secrets purlis handed out masked. Where a value cannot be masked, the phone says to open it on the computer (#9763) |
 | **Sends a message** | The phone sends a message, never keystrokes. The home delivers it where the chat takes a message, and it never answers a prompt (#9764) |
 | **Stops or starts a chat** | A start names what to start (such as a workspace and a persona), and the home composes it. A repeated start starts one chat (#9764) |
@@ -70,6 +70,7 @@ limits and a daily budget held by the home.
   build and keep, not two (#9763).
 - A thin native layer adds what a web page cannot, such as keeping the phone's key, scanning the
   pairing code and notifications. Widgets and sharing are later work.
+- The app asks for the phone's unlock before an Allow, a start or a send.
 - A demo mode with sample data shows the app before pairing (#9773).
 - iPhone first. A trial decides whether this approach holds before the rest is built on it (#9761).
   It reaches testers through TestFlight (#9762).

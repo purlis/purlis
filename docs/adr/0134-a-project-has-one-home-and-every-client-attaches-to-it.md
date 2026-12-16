@@ -40,7 +40,7 @@ A **runner** runs chats for a home and is not one: a client never attaches to a 
 
 A **client** shows a home and asks it to act: the window, and now a phone. It holds no truth of its
 own. What it shows, it was told by the home, and what it changes, the home changes. So the asks and
-their answers, and what has been seen, snoozed or quieted and whether the person is away, move into
+their answers, and what has been seen or snoozed and whether the person is away, move into
 the home (#9756, #9757).
 
 A client on another machine reads nothing but what the home answers: no such client reads the

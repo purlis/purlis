@@ -1,6 +1,6 @@
 # A client reads a snapshot, follows changes from a cursor, and acts once
 
-Status: **proposed** (2026-12-17), for the person's acceptance. #9755, milestone M82 (Phone
+Status: **accepted** (2026-12-17) by the operator. #9755, milestone M82 (Phone
 inbox). It adds a protocol beside the two of
 [ADR 0068](0068-a-chat-lives-in-charterd-and-the-app-is-its-client.md) §4. Nothing here changes
 code.
@@ -112,7 +112,9 @@ re-arms after a stop.
 - **The home writes the id to disk, durably, before it acts.** If the host dies between the two, a repeat answers
   *not known*: look before sending it again. An action is done at most once, never twice.
 - **An action carries the home's time of the last thing the client had seen when the person
-  made it.** One older than **24 hours** is refused as *too old*. The home keeps each id and
+  made it.** One older than **24 hours** is refused as *too old*. **An Allow is never queued:** one
+  with no outcome after **5 minutes** is dropped by the client, and the home refuses an Allow older
+  than that as *too old*. The home keeps each id and
   outcome for **7 days**, so a forgotten id can never be run again.
 
 The kept outcomes are a new store in the **Machine** tier, device-bound and not rebuildable
@@ -134,7 +136,7 @@ it does not know,** rather than ignoring the field.
 | changed | what the ask would do is no longer what was shown, with the ask as it is now |
 | gone | the ask was withdrawn, or the chat or run has ended |
 | kept for the retry | the ask had timed out: the answer applies when the chat asks the same again |
-| too old | made more than 24 hours ago: nothing was done |
+| too old | made more than 24 hours ago (5 minutes for an Allow): nothing was done |
 | refused | this client may not do it, or the home cannot, and why |
 | not known | the home stopped while doing it |
 
@@ -157,6 +159,9 @@ it does not know,** rather than ignoring the field.
 - **The first answer wins**, from whichever client or the window, as the registry already
   decides. Every later one is told *answered elsewhere*, and each client that follows sees the
   ask close.
+- **A phone asks for its own unlock before an Allow, a start or a send.**
+- **Quiet is the client's own.** It holds back that device's notifications and no other's. Seen and
+  snoozed are kept by the home and shared by every client.
 - **A client is offered only one-time choices:** allow once, deny, or a reply. It is never
   offered a choice that keeps a rule or widens a scope.
 - **Allow is offered only where the client was sent the whole of what it allows** and draws it
@@ -180,7 +185,7 @@ id, so a client may come back by another route and lose nothing.
 |---|---|
 | the view | the changes since the client's cursor, or a new snapshot, said as such |
 | an action with no outcome yet | the client sends it again with the same id, and gets the first one's outcome |
-| an action made with no connection | sent when one comes, refused if more than 24 hours old, or if what it names has gone |
+| an action made with no connection, never an Allow | sent when one comes, refused if more than 24 hours old, or if what it names has gone |
 | a read in progress (a report, a diff, a screen) | not resumed: asked again |
 | following | not resumed by itself: the client sends its cursor again |
 
