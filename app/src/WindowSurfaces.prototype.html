@@ -1,0 +1,308 @@
+<!doctype html>
+<!--
+  PROTOTYPE. Throwaway: never merged (docs/building-ui.md §1). Branch prototype/pv-window-surfaces.
+  Open this file in a browser. `?s=<surface>` picks a surface, `&theme=light` the light look,
+  `&v=b` the second layout of the "where" control. Nothing here calls the core.
+  Tokens are generated from the built-in Purlis theme and app/src/theme/geometry.css.
+-->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>purlis window surfaces (prototype)</title>
+<style>
+
+:root {
+  --font-ui: ui-sans-serif, Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  --space-0: 0;
+  --space-1: calc(2rem / 14);
+  --space-2: calc(4rem / 14);
+  --space-3: calc(6rem / 14);
+  --space-4: calc(8rem / 14);
+  --space-5: calc(12rem / 14);
+  --space-6: calc(16rem / 14);
+  --space-7: calc(24rem / 14);
+  --space-8: calc(32rem / 14);
+  --font-size-2xs: calc(10rem / 14);
+  --font-size-xs: calc(11rem / 14);
+  --font-size-sm: calc(12rem / 14);
+  --font-size-md: calc(13rem / 14);
+  --font-size-base: 1rem;
+  --font-size-lg: calc(16rem / 14);
+  --font-size-xl: calc(20rem / 14);
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-strong: 600;
+  --line-height-tight: 1.2;
+  --line-height-body: 1.4;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-control: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-full: 9999px;
+  --size-control: 2rem;
+  --size-chrome: 1.5rem;
+  --window-gutter: 0px;
+  --panel-corner-radius: 0px;
+  --panel-border-width: 1px;
+  --separator-width: 1px;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-inset: -2px;
+  --pane-border-width: 1px;
+  --elevation-raised: 0 calc(2rem / 14) calc(8rem / 14) var(--overlay-shadow);
+  --elevation-overlay: 0 calc(8rem / 14) calc(24rem / 14) var(--overlay-shadow);
+}
+
+:root{--surface-base:#17171b;--surface-sunken:#17171b;--surface-deep:#141417;--surface-raised:#1d1d22;--surface-overlay:#24242a;--surface-hover:#2a2a31;--control-base:#24242a;--control-hover:#2a2a31;--control-aimed:#27272e;--control-count:#2a2a31;--text-primary:#e6e4ec;--text-secondary:#c9c7d2;--text-muted:#a09eab;--text-quiet:#91909d;--text-faint:#74727f;--border-subtle:#2f2f37;--border-strong:#55535f;--border-control:#00000000;--border-input:#74727f;--accent-base:#a99cf0;--accent-surface:#292735;--accent-wash:#a99cf024;--accent-wash-hover:#a99cf03a;--accent-text:#c3baf5;--accent-fill:#6d58bb;--accent-fill-hover:#745fc3;--accent-fill-edge:#00000000;--accent-fill-text:#ffffff;--focus-ring:#a99cf0;--tab-active:#202026;--list-selected:#2a2936;--list-selected-edge:#a99cf0;--tree-guide:#55535f;--layer-project:#17171b;--layer-workspace:#17171b;--layer-chat:#1d1d22;--layer-selected:#24242a;--layer-divider:#2f2f37;--needs-you-base:#f0aaa5;--needs-you-text:#17171b;--needs-you-count:#f0aaa5;--needs-you-count-text:#17171b;--danger-base:#f0a9a8;--danger-surface:#352b2f;--danger-text:#ffdcdb;--danger-wash:#f0a9a81f;--attention-surface:#2c2924;--attention-text:#f3dcb4;--wash-warning:#e5c08a1f;--diff-deleted:#f0a9a81f;--diff-inserted:#8fc79a1f;--diff-deleted-text:#f0a9a82d;--diff-inserted-text:#8fc79a2e;--icon-folder:#a09eab;--icon-motive:#e6e4ec;--icon-grey:#a09eab;--icon-red:#f0aaa3;--icon-orange:#efac98;--icon-yellow:#cfbf80;--icon-green:#acca91;--icon-teal:#7cd1c6;--icon-blue:#92c4f2;--icon-purple:#c6b3ee;--icon-pink:#eea8b7;--state-running:#9ec1f5;--state-waiting:#e5c08a;--state-waiting-glow:#e5c08a59;--state-failed:#f0aaa2;--state-success:#8fc79a;--state-unreadable:#ebb08c;--overlay-scrim:#0000008c;--overlay-shadow:#00000099;--markdown-link:#b3a8f2;--markdown-code:#e6e4ec;--markdown-code-block:#e6e4ec;--markdown-quote:#e6e4ec;--markdown-heading:#e6e4ec;--selection-background:#a99cf055;--selection-text:#e6e4ec;--caret:#a99cf0;--placeholder:#91909d;--scrollbar-thumb:#e6e4ec33;--scrollbar-track:#00000000;--chart-1:#a99cf0;--chart-2:#92c4f2;--chart-3:#efac98;--chart-4:#c6b3ee;--chart-5:#eea8b7;--chart-6:#cfbf80;--chart-7:#acca91;--chart-8:#f0aaa3;--window-background:#121215;--radius-sm:7;--radius-md:7;--radius-control:8;--radius-lg:10;--radius-xl:12;--size-control:28;--font-size-base:13;--font-size-lg:15;--font-size-xl:18;--size-chrome:24;--window-gutter:8;--panel-corner-radius:12;--panel-border-width:0;--pane-border-width:0;--line-height-body:1.55;--elevation-raised-y:0;--elevation-raised-blur:0}
+:root[data-theme="light"]{--surface-base:#f7f7fd;--surface-sunken:#f7f7fd;--surface-deep:#fcfcff;--surface-raised:#eeeef5;--surface-overlay:#e4e4ec;--surface-hover:#dbdce5;--control-base:#e4e4ec;--control-hover:#dbdce5;--control-aimed:#dfe0e9;--control-count:#dbdce5;--text-primary:#252329;--text-secondary:#3b3942;--text-muted:#5d5b67;--text-quiet:#61606c;--text-faint:#7c7a87;--border-subtle:#d5d5df;--border-strong:#a9a7b5;--border-control:#00000000;--border-input:#82808d;--accent-base:#554691;--accent-surface:#dedcef;--accent-wash:#7507ff24;--accent-wash-hover:#7507ff3a;--accent-text:#403667;--accent-fill:#6d58bb;--accent-fill-hover:#745fc3;--accent-fill-edge:#00000000;--accent-fill-text:#ffffff;--focus-ring:#554691;--tab-active:#e9e9f2;--list-selected:#dbdbec;--list-selected-edge:#554691;--tree-guide:#a9a7b5;--layer-project:#f7f7fd;--layer-workspace:#f7f7fd;--layer-chat:#eeeef5;--layer-selected:#e4e4ec;--layer-divider:#d5d5df;--needs-you-base:#682e2c;--needs-you-text:#f7f7fd;--needs-you-count:#682e2c;--needs-you-count-text:#f7f7fd;--danger-base:#682e30;--danger-surface:#e1d4d9;--danger-text:#351c1c;--danger-wash:#fd04441f;--attention-surface:#e2ded7;--attention-text:#372501;--wash-warning:#fdb0051f;--diff-deleted:#fd04441f;--diff-inserted:#01fd781f;--diff-deleted-text:#682e302d;--diff-inserted-text:#20562f2e;--icon-folder:#5d5b67;--icon-motive:#252329;--icon-grey:#5d5b67;--icon-red:#682e2b;--icon-orange:#683020;--icon-yellow:#4f4101;--icon-green:#334b16;--icon-teal:#014e47;--icon-blue:#15466d;--icon-purple:#493769;--icon-pink:#672d3d;--state-running:#25426e;--state-waiting:#523601;--state-waiting-glow:#fdb00559;--state-failed:#682f2a;--state-success:#20562f;--state-unreadable:#653410;--overlay-scrim:#0000008c;--overlay-shadow:#00000099;--markdown-link:#4d3f80;--markdown-code:#252329;--markdown-code-block:#252329;--markdown-quote:#252329;--markdown-heading:#252329;--selection-background:#55469155;--selection-text:#252329;--caret:#554691;--placeholder:#61606c;--scrollbar-thumb:#25232933;--scrollbar-track:#00000000;--chart-1:#554691;--chart-2:#15466d;--chart-3:#683020;--chart-4:#493769;--chart-5:#672d3d;--chart-6:#4f4101;--chart-7:#334b16;--chart-8:#682e2b;--window-background:#ffffff;--radius-sm:7;--radius-md:7;--radius-control:8;--radius-lg:10;--radius-xl:12;--size-control:28;--font-size-base:13;--font-size-lg:15;--font-size-xl:18;--size-chrome:24;--window-gutter:8;--panel-corner-radius:12;--panel-border-width:0;--pane-border-width:0;--line-height-body:1.55;--elevation-raised-y:0;--elevation-raised-blur:0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--surface-base);color:var(--text-primary);font-family:var(--font-ui);font-size:14px;line-height:var(--line-height-body);padding:var(--space-6) var(--space-6)}
+h1{font-size:var(--font-size-lg);margin:0 0 var(--space-2)}
+h2{font-size:var(--font-size-base);margin:var(--space-7) 0 var(--space-3)}
+.q{color:var(--text-muted);margin:0 0 var(--space-5);max-width:52rem}
+.row{display:flex;gap:var(--space-7);flex-wrap:wrap;align-items:flex-start}
+.col{flex:0 1 37.5rem;min-width:0}
+code,.mono{font-family:var(--font-mono);font-size:.92em}
+:focus-visible{outline:var(--focus-ring-width) solid var(--focus-ring);outline-offset:var(--focus-ring-offset)}
+/* families, as the app draws them */
+.dialog{background:var(--surface-overlay);border-radius:var(--radius-lg);box-shadow:var(--elevation-overlay);overflow:hidden}
+.dialog>header{padding:var(--space-6) var(--space-6) var(--space-3)}
+.dialog>header b{font-size:var(--font-size-lg)}
+.dialog>header p,.says{margin:var(--space-2) 0 0;color:var(--text-muted);font-size:var(--font-size-sm)}
+.dialog>.body{padding:var(--space-3) var(--space-6) var(--space-6);display:grid;gap:var(--space-6)}
+.dialog>footer{display:flex;justify-content:flex-end;gap:var(--space-4);padding:var(--space-5) var(--space-6);border-top:1px solid var(--border-subtle)}
+.field{display:grid;gap:var(--space-2)}
+.field>label,fieldset legend{font-weight:var(--font-weight-medium)}
+fieldset{border:0;margin:0;padding:0;display:grid;gap:var(--space-4)}
+.radio{display:grid;grid-template-columns:auto 1fr;column-gap:var(--space-4);min-height:24px;align-items:center}
+.radio input{width:16px;height:16px;margin:0;accent-color:var(--accent-fill)}
+.radio .says{grid-column:2;margin:0}
+.radio[data-off]{color:var(--text-quiet)}
+.sub{margin-left:var(--space-7);display:grid;gap:var(--space-2)}
+input[type=text],input[type=password],textarea,select{width:100%;font:inherit;color:var(--text-primary);background:var(--surface-base);border:1px solid var(--border-input);border-radius:var(--radius-control);padding:var(--space-2) var(--space-4);min-height:var(--size-control)}
+button{font:inherit;min-height:var(--size-control);padding:0 var(--space-4);border:1px solid var(--border-control);border-radius:var(--radius-control);color:var(--text-primary);background:var(--control-base);cursor:default}
+button:hover{background:var(--control-hover)}
+button[data-v=primary]{background:var(--accent-fill);color:var(--accent-fill-text)}
+button[data-v=grants]{border-color:var(--accent-base)}
+button[data-v=grants]::before{content:"🔓\FE0E";margin-right:var(--space-2);color:var(--accent-base)}
+button[data-v=link]{border:0;background:none;color:var(--accent-text);padding:0;min-height:24px;text-decoration:underline}
+button:disabled{color:var(--text-quiet);background:var(--control-base)}
+.notice{border:1px solid var(--state-waiting);border-radius:var(--radius-lg);background:var(--surface-raised);font-size:var(--font-size-sm);padding:var(--space-4) var(--space-5);display:grid;gap:var(--space-3)}
+.notice[data-v=attention]{background:var(--attention-surface);color:var(--attention-text)}
+.notice[data-v=trouble]{background:var(--danger-surface);color:var(--danger-text)}
+.notice ul{margin:0;padding-left:var(--space-6)}
+.answers{display:flex;gap:var(--space-4);flex-wrap:wrap;align-items:center}
+.notice button,.ask button,.small button{min-height:max(24px,var(--size-chrome));font-size:var(--font-size-sm)}
+.ask{background:var(--surface-raised);border-radius:var(--radius-lg);padding:var(--space-5);display:grid;gap:var(--space-4)}
+.who{font-weight:var(--font-weight-strong)}
+.menu{background:var(--surface-overlay);border-radius:var(--radius-lg);box-shadow:var(--elevation-overlay);padding:var(--space-2);width:19rem;list-style:none;margin:0}
+.menu li{padding:var(--space-3) var(--space-4);min-height:28px;border-radius:var(--radius-control)}
+.menu li.mark{background:var(--list-selected)}
+.menu li.off{color:var(--text-quiet)}
+.menu li.off span{display:block;font-size:var(--font-size-xs)}
+.menu li.sep{border-top:1px solid var(--border-subtle);min-height:0;padding:0;margin:var(--space-2) 0;border-radius:0}
+.menu li.head{color:var(--text-quiet);font-size:var(--font-size-xs);min-height:0}
+.tabs{display:flex;gap:2px;background:var(--layer-project);padding:var(--space-2)}
+.tab{background:var(--tab-active);padding:var(--space-2) var(--space-5);border-radius:var(--radius-md) var(--radius-md) 0 0;font-size:var(--font-size-md)}
+.list{list-style:none;margin:0;padding:0;background:var(--surface-raised);border-radius:var(--radius-lg)}
+.list>li{display:flex;gap:var(--space-4);align-items:center;justify-content:space-between;padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-subtle)}
+.badge{font-size:var(--font-size-xs);background:var(--control-count);padding:0 var(--space-3);border-radius:var(--radius-full);color:var(--text-muted)}
+.note{color:var(--text-quiet);font-size:var(--font-size-xs);margin-top:var(--space-3)}
+#said{margin-top:var(--space-8);padding:var(--space-2) var(--space-6);background:var(--surface-sunken);color:var(--text-muted);font-family:var(--font-mono);font-size:var(--font-size-xs);min-height:1.8rem}
+nav{margin-top:var(--space-3);display:flex;gap:var(--space-3);flex-wrap:wrap;background:var(--surface-raised);border-top:1px solid var(--border-strong);padding:var(--space-3) var(--space-6)}
+nav button[aria-current=page]{background:var(--list-selected);border-color:var(--accent-base)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div id="said" role="status" aria-live="polite">What the window would send or do shows here.</div>
+<nav aria-label="Prototype surfaces"></nav>
+<script>
+const P = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = P.get("theme") === "light" ? "light" : "dark";
+const said = (t) => { document.getElementById("said").textContent = t; };
+const $ = (s, r = document) => r.querySelector(s);
+const radio = (name, value, label, says, o = {}) =>
+  `<label class="radio" ${o.off ? "data-off" : ""}><input type="radio" name="${name}" value="${value}" ${o.on ? "checked" : ""} ${o.off ? "disabled" : ""}><span>${label}</span><span class="says">${says}</span></label>`;
+
+/* ---- 1. where ------------------------------------------------------------------------------ */
+function where(id, opts = {}) {
+  const several = `<div class="sub" data-repo="branch" ${opts.pick === "branch" ? "" : "hidden"}><label for="${id}-repo">Repo</label><select id="${id}-repo"><option value="">Choose a repo</option><option>purlis</option><option>purlis-plane</option></select></div>`;
+  const ws = `<div class="sub" data-ws ${opts.pick === "workspace" ? "" : "hidden"}>
+    <label for="${id}-ws">Workspace</label><select id="${id}-ws"><option value="">Choose a workspace</option><option ${opts.pick === "workspace" ? "selected" : ""}>runners</option><option>docs</option></select>
+    <label class="radio"><input type="checkbox" id="${id}-wsb" ${opts.pick === "workspace" ? "checked" : ""}><span>On a branch of its own there</span><span class="says">Cut from that workspace's repo. Nothing is merged for it.</span></label>
+    <div data-wsrepo ${opts.pick === "workspace" ? "" : "hidden"}><label for="${id}-wsr">Repo in runners</label><select id="${id}-wsr"><option value="">Choose a repo</option><option>purlis</option><option>runner-image</option></select></div></div>`;
+  return `<fieldset data-where><legend>Where it works</legend>
+    ${radio(id, "here", "This chat's folder", "Beside <code>steward 3</code>, in the same files.", { on: !opts.pick })}
+    ${radio(id, "branch", "A branch of its own", "purlis cuts a new branch, in a folder of its own. Nothing is merged for it: its report names the branch.", { on: opts.pick === "branch" })}
+    ${several}
+    ${radio(id, "workspace", "Another workspace", "In that workspace, with its todos, memory and session records.", { on: opts.pick === "workspace" })}
+    ${ws}</fieldset>`;
+}
+const runsOn = (id) => `<div class="field"><label for="${id}-pool">Runs on</label>
+  <select id="${id}-pool" data-pool><option value="">Workspace default (this machine)</option><option value="this-machine">This machine</option><option value="pool:ci">Pool ci</option><option value="pool:gpu">Pool gpu</option></select>
+  <p class="says">Pools you have set up on this machine. Picking one is your approval: purlis doesn't ask again.</p></div>`;
+function askDialog(id, pick, extra = "") {
+  return `<form class="dialog" data-ask aria-labelledby="${id}-t" onsubmit="return false">
+    <header><b id="${id}-t">Ask devops</b><p>A chat starts as devops under <code>steward 3</code>. Its report comes back there.</p></header>
+    <div class="body">
+      <div class="field"><label for="${id}-n">Task name</label><input type="text" id="${id}-n" value="check the runner image"></div>
+      <div class="field"><label for="${id}-a">What to do</label><textarea id="${id}-a" rows="2">Why does the nightly image build fail?</textarea></div>
+      ${P.get("v") === "b" ? whereB(id, pick) : where(id, { pick })}
+      ${runsOn(id)}${extra}
+    </div>
+    <footer><button type="button">Cancel</button><button type="submit" data-v="primary">Ask devops</button></footer>
+  </form>`;
+}
+/* Variant B: two selects, shorter, but the sentences that explain each place are lost. */
+function whereB(id, pick) {
+  return `<div class="field"><label for="${id}-w">Workspace</label><select id="${id}-w"><option>This chat's (smart-ide)</option><option ${pick === "workspace" ? "selected" : ""}>runners</option></select></div>
+  <div class="field"><label for="${id}-f">Folder</label><select id="${id}-f"><option>The workspace's own folder</option><option ${pick ? "selected" : ""}>A new branch of purlis</option><option>A new branch of purlis-plane</option></select></div>`;
+}
+function wireAsk(form) {
+  const fs = $("[data-where]", form), go = $("[type=submit]", form);
+  const word = () => {
+    const pool = $("[data-pool]", form).value;
+    let place = null, ok = true;
+    if (fs) {
+      const w = $("input[type=radio]:checked", fs).value;
+      const repo = $("[data-repo]", fs), ws = $("[data-ws]", fs);
+      repo.hidden = w !== "branch"; ws.hidden = w !== "workspace";
+      if (w === "branch") { const r = $("select", repo).value; place = "worktree:" + r; ok = !!r; }
+      if (w === "workspace") {
+        const n = $("select", ws).value, b = $("input[type=checkbox]", ws).checked, r = $("[data-wsrepo] select", ws).value;
+        $("[data-wsrepo]", ws).hidden = !b;
+        place = "workspace:" + n + (b ? ":worktree:" + r : ""); ok = !!n && (!b || !!r);
+      }
+    }
+    go.disabled = !ok;
+    said(ok ? `ask_persona_chat { place: ${JSON.stringify(place)}, runsOn: ${JSON.stringify(pool || null)} }` : "Ask is off until the repo or workspace is chosen.");
+  };
+  form.addEventListener("change", word);
+  go.addEventListener("click", word);
+  word();
+}
+
+/* ---- 2. restart without the sandbox -------------------------------------------------------- */
+const menu = (off) => `<ul class="menu" role="menu" aria-label="steward 3">
+  <li role="menuitem" tabindex="0">Rename…</li><li role="menuitem" tabindex="-1">Ask devops…</li><li role="menuitem" tabindex="-1">Restart</li>
+  ${off ? `<li role="menuitem" tabindex="-1" class="off" aria-disabled="true">Restart without the sandbox…<span>${off}</span></li>`
+        : `<li role="menuitem" tabindex="-1" class="mark" data-open="restart">Restart without the sandbox…</li>`}
+  <li class="sep" role="separator"></li><li role="menuitem" tabindex="-1">Close</li></ul>`;
+const restartDialog = `<div class="dialog" role="alertdialog" aria-labelledby="rs-t" aria-describedby="rs-d">
+  <header><b id="rs-t">Restart steward 3 without the sandbox?</b></header>
+  <div class="body" id="rs-d">
+    <div>It restarts on the same conversation. The turn it is on and the commands it is running end.
+    Then it can read and write anything you can on this machine, and reach any host.</div>
+    <div class="says">Tasks it already started keep their sandbox. The next time it starts a task as steward, purlis asks you once.</div>
+    <div class="field"><label for="rs-r">Why (optional)</label><input type="text" id="rs-r" aria-describedby="rs-rh"><p class="says" id="rs-rh">Kept on this machine with the record that this chat ran without the sandbox.</p></div>
+  </div>
+  <footer><button data-say="Nothing restarts." autofocus>Cancel</button><button data-v="grants" data-say="restart_chat_without_sandbox { session: 3, reason }">Restart without the sandbox</button></footer></div>`;
+const treeAsk = `<div class="notice" data-v="attention" role="group" aria-label="Sandbox for tasks">
+  <span>? <span class="who">steward 3</span> runs without the sandbox and started the task <b>measure the fetch</b> as steward. Run its tasks without the sandbox too?
+  One answer covers every task as steward under <span class="who">steward 3</span>. Tasks as other personas keep their sandbox. The task starts after you answer.</span>
+  <div class="answers"><button data-v="grants" data-say="Kept for this task tree: the task starts without the sandbox. Audited.">Run its steward tasks without it</button>
+  <button data-say="The task starts in the sandbox. Not asked again for this tree.">Keep them sandboxed</button></div></div>`;
+
+/* ---- 4. task group keep blocked ------------------------------------------------------------- */
+const taskNotice = `<div class="notice" data-v="trouble" role="group" aria-label="Sandbox block for 3 tasks">
+  <span>3 tasks want to reach <code>registry.npmjs.org</code>: fetch-a, fetch-b and fetch-c. The sandbox blocked it in each. One answer applies to each task listed, and to no other chat.</span>
+  <ul aria-label="Tasks this answers"><li>fetch-a</li><li>fetch-b</li><li>fetch-c</li></ul>
+  <div data-reason hidden><input type="text" maxlength="400" aria-label="Why you keep it blocked, told to these 3 tasks" placeholder="Why keep it blocked? (optional, each task is told)"></div>
+  <div class="answers"><button data-v="grants" data-say="Allowed for these 3 tasks.">Allow only for these 3 tasks</button><button aria-expanded="false">Other scopes…</button><button data-keep>Keep blocked</button></div></div>`;
+function wireKeep(root) {
+  const keep = $("[data-keep]", root), box = $("[data-reason]", root), input = $("input", box);
+  const send = () => said(`keep_sandbox_block_for_tasks { reason: ${JSON.stringify(input.value.trim() || null)} }`);
+  keep.addEventListener("click", () => {
+    if (box.hidden) { box.hidden = false; said("The reason box opens; the keyboard stays on Keep blocked. Press again to send, with or without a reason."); }
+    else send();
+  });
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+}
+
+/* ---- 5. vault token boxes ------------------------------------------------------------------- */
+const tokenRow = (v, stored) => `<div class="field"><label for="t-${v}"><code>$${v}</code> <span class="badge">${stored ? "in your keychain" : "no token yet"}</span></label>
+  <div class="answers" style="flex-wrap:nowrap"><input type="password" id="t-${v}" placeholder="Paste the token" autocomplete="off">
+  <button style="white-space:nowrap" aria-label="Store the token for $${v} in your system keychain" data-say="vault_identity_put { variable: '${v}' } (value read once from the box, then cleared)">${stored ? "Replace" : "Store"}</button></div></div>`;
+const vaultTab = `<section class="ask" aria-labelledby="v-t"><b id="v-t">team-secrets</b>
+  <div class="says">purlis reads this vault through 2 variables. Each token goes into your system keychain, and no chat is given it.</div>
+  ${tokenRow("OP_PLATFORM_TOKEN", true)}${tokenRow("OP_BILLING_TOKEN", false)}
+  <div class="notice" data-v="trouble" role="group" aria-label="Old token not removed">
+    <span>The new token for <code>$OP_PLATFORM_TOKEN</code> is stored and in use. The old one is still in your keychain: macOS refused to remove the item <code>purlis-vault-identity</code> (access denied).</span>
+    <div class="answers"><button data-say="Retries the removal; the line goes if it succeeds.">Remove it again</button><button data-say="Copied the item's name, to find it in Keychain Access.">Copy the item's name</button></div></div></section>`;
+const doctorRow = `<ul class="list" aria-label="Doctor"><li><span><b>! vault tokens</b><br><span class="says">team-secrets: no token for $OP_BILLING_TOKEN.</span></span>
+  <button data-say="Opens the team-secrets vault tab, keyboard on the empty box.">Open team-secrets</button></li></ul>`;
+
+/* ---- 6. standing pool allow ----------------------------------------------------------------- */
+const poolAsk = `<div class="ask" role="group" aria-label="Tool run on a pool">
+  <span><span class="who">devops 2</span> wants to run kubectl on pool ci, which runs on Docker on this Mac, with devops's values from vault infra. Allow this run sends them from your vault for this run alone; the runner keeps none.</span>
+  <div class="answers"><button data-v="grants" data-say="Sends the values for this run.">Allow this run</button>
+  <button data-v="grants" aria-expanded="false" data-scope>Always allow kubectl on pool ci…</button><button data-say="This run is refused.">Keep off</button></div>
+  <div data-confirm hidden class="answers" role="group" aria-label="Always allow kubectl on pool ci?">
+    <span style="flex-basis:100%"><b>Always allow kubectl on pool ci?</b> Every chat running as devops in this project runs it there with its values from vault infra, without asking. purlis asks again if the pool, its image, its runner or the tool's declaration changes.</span>
+    <button data-v="grants" data-say="Stored: devops · kubectl · pool ci, bound to the pool, image, runner and declaration. Listed under Allowed.">Always allow</button>
+    <button data-cancel>Cancel</button></div></div>`;
+const allowed = `<ul class="list" aria-label="Allowed">
+  <li><span>Chats as devops run kubectl on pool ci with its values from vault infra without asking. Asks again if the pool, its image, its runner or the tool changes · This project on this machine · allowed by you, 16 Dec 2026, 14:20</span>
+    <span class="small answers" style="flex-wrap:nowrap"><button data-v="link" data-say="Opens the devops persona.">Show devops</button><button aria-label="Remove devops running kubectl on pool ci" data-say="Removed. The next run of kubectl on ci asks again.">Remove</button></span></li>
+  <li><span>Chats as devops may have their browser logins filled on the pool's runner: grafana · This project on this machine · allowed by you</span><span class="small"><button aria-label="Remove devops's browser login grafana">Remove</button></span></li></ul>`;
+
+/* ---- surfaces ------------------------------------------------------------------------------- */
+const col = (title, html, note = "") => `<div class="col"><h2>${title}</h2>${html}${note ? `<p class="note">${note}</p>` : ""}</div>`;
+const S = {
+  where: ["1. Where", "Where a person's “Ask a persona…” works: repo, workspace and pool (#3912, #9727)", () =>
+    `<div class="row">${col("A workspace with two repos", askDialog("a", "branch"))}${col("Another workspace, on a branch there", askDialog("b", "workspace"))}</div>`],
+  restart: ["2. Restart", "Restart without the sandbox, from every place a chat is shown (#7612 part 1)", () =>
+    `<div class="row">${col("Tab menu and Chats tree row menu (one catalogue row)", menu(""), "The palette gets the same row as “Restart steward 3 without the sandbox…”.")}
+     ${col("When it can't", menu("This project's policy keeps every chat sandboxed."), "Other reasons, same place: “Wake it first.” (hibernated) · “A chat on a pool always runs sandboxed.” A chat already without it has no row.")}
+     ${col("Inbox row and Dispatches row", `<div class="ask"><span><span class="who">devops 2</span> wants to reach <code>registry.npmjs.org</code>.</span><div class="answers"><button data-v="grants">Allow only for this chat</button><button>Keep blocked</button><button data-open="restart">Restart without the sandbox…</button></div></div>
+       <ul class="list" style="margin-top:var(--space-4)"><li><span><b>measure the fetch</b> · devops · working</span><span class="small answers"><button>Open</button><button aria-label="More for devops 2" aria-haspopup="menu">…</button></span></li></ul>`, "Inbox: a third button beside the answers of a sandbox ask only, never preselected. Dispatches: a row in the “…” menu.")}
+     </div><div class="row">${col("Confirmation: keyboard starts on Cancel", restartDialog)}</div>`],
+  tree: ["2b. Task tree Ask", "Part 2: one Ask per task tree, for own-persona tasks only (#7612)", () =>
+    `<div class="row">${col("On the parent chat's pane", `<div class="tabs"><span class="tab">steward 3 · no sandbox</span></div>${treeAsk}`, "Not shown where policy is strict or locked: the task starts sandboxed. Not shown for another persona.")}
+     ${col("The same question in Asks", treeAsk)}</div>`],
+  explain: ["3. Explain", "“Explain this repo” is a built-in curation action, and the first task points at it (#616)", () =>
+    `<div class="row">${col("Curate, on a workspace", `<ul class="menu" role="menu" aria-label="Curate smart-ide"><li role="menuitem" tabindex="0" class="mark" data-say="Opens a chat with the prompt typed, not sent.">Explain this repo</li><li role="menuitem" tabindex="-1">Safe remove</li><li role="menuitem" tabindex="-1">Compact &amp; improve</li><li role="menuitem" tabindex="-1">Create a theme</li></ul>`, "Menu tooltip: “A short tour of the repo, in the chat. Reads only, and asks before it saves anything.”")}
+     ${col("First task tab, once the second chat has run", `<div class="ask"><b>New to this repo?</b><span class="says" style="margin:0">A chat reads it and gives you a short tour. It changes nothing, and asks before it saves what it learned.</span><div class="answers"><button data-say="Runs curation charter/explain-repo on the workspace: tab opens, prompt typed, you press Enter.">Explain this repo</button></div></div>`)}
+     ${col("What the tab shows", `<div class="ask mono" style="font-size:var(--font-size-sm)">&gt; /purlis-explain-repo explain the workspace smart-ide▏</div>`)}</div>`],
+  keep: ["4. Keep blocked", "A reason for a task group's Keep blocked (#2088)", () =>
+    `<div class="row">${col("At rest (as today)", taskNotice.replace("data-v=\"trouble\"", "data-v=\"trouble\" data-one"))}${col("After the first press of Keep blocked", taskNotice.replace("data-reason hidden", "data-reason data-open-now"), "Same pattern as the Inbox's row (AskDecision): the first press opens the box and leaves the keyboard on Keep blocked, the second sends.")}</div>`],
+  vault: ["5. Vault token", "A box per variable, a failed removal, and Doctor's link (#1528)", () =>
+    `<div class="row">${col("Vault tab: two variables", vaultTab)}${col("Settings › Doctor", doctorRow)}</div>`],
+  pool: ["6. Pool Allow", "A standing Allow for a persona's tool on your pool (#3409, #5234)", () =>
+    `<div class="row">${col("The Ask (pane and Asks)", poolAsk)}${col("Press of “Always allow…”: a second press", poolAsk.replace("data-confirm hidden", "data-confirm"), "The keyboard stays where it was: neither Always allow takes it.")}</div>
+     <h2>Settings › Project › Sandbox › Network › Allowed</h2><div style="max-width:52rem">${allowed}</div>`],
+};
+const key = S[P.get("s")] ? P.get("s") : "where";
+$("#main").innerHTML = `<h1>${S[key][1]}</h1><p class="q">Prototype. Nothing is stored or sent.</p>${S[key][2]()}`;
+document.querySelectorAll("[data-ask]").forEach(wireAsk);
+document.querySelectorAll("#main .notice").forEach((n) => $("[data-keep]", n) && wireKeep(n));
+$("#main").addEventListener("click", (e) => {
+  const b = e.target.closest("button, li[role=menuitem]");
+  if (!b) return;
+  if (b.dataset.say) said(b.dataset.say);
+  if (b.dataset.open) { const d = $("[role=alertdialog]"); if (d) $("[autofocus]", d).focus(); }
+  if (b.hasAttribute("data-scope")) { $("[data-confirm]", b.closest(".ask")).hidden = false; b.setAttribute("aria-expanded", "true"); }
+  if (b.hasAttribute("data-cancel")) b.closest("[data-confirm]").hidden = true;
+});
+$("#main").addEventListener("keydown", (e) => {
+  const li = e.target.closest("[role=menu] li[role=menuitem]");
+  if (!li) return;
+  const all = [...li.parentNode.querySelectorAll("li[role=menuitem]")], i = all.indexOf(li);
+  const to = e.key === "ArrowDown" ? all[(i + 1) % all.length] : e.key === "ArrowUp" ? all[(i - 1 + all.length) % all.length] : null;
+  if (to) { e.preventDefault(); to.focus(); }
+  if (e.key === "Enter") li.click();
+});
+const go = (patch) => { const q = new URLSearchParams(P); for (const k in patch) q.set(k, patch[k]); location.search = q; };
+const nav = $("nav");
+for (const k in S) { const b = document.createElement("button"); b.textContent = S[k][0]; if (k === key) b.setAttribute("aria-current", "page"); b.onclick = () => go({ s: k }); nav.append(b); }
+for (const [label, patch] of [["Light / dark", { theme: P.get("theme") === "light" ? "dark" : "light" }], ["Where: layout A / B", { v: P.get("v") === "b" ? "a" : "b" }]]) { const b = document.createElement("button"); b.textContent = label; b.onclick = () => go(patch); nav.append(b); }
+</script>
+</body>
+</html>
