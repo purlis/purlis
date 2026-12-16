@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797427165156,
+  "lastUpdate": 1797434436549,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78834,6 +78834,48 @@ window.BENCHMARK_DATA = {
             "value": 101.858565,
             "unit": "ms",
             "extra": "median of 5 runs: 100.484, 101.669, 101.859, 102.765, 102.915 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bdada80eeb157136b4a81d43393a5c8ba2fb3c52",
+          "message": "A held merge or enqueue names its ask, and a request that conflicts with its base asks nobody (#9728) (#9749)\n\nThe forge route's 403 now carries the ask's own words, as its row in Asks\ndraws them (the request's number, repo and head), after ADR 0128's\nsentence. A request the forge says conflicts with its base (GitHub's\nmergeable_state dirty or mergeable false, GitLab's conflict) is refused\nbefore any ask, with the conflict and that the base must be merged in\nfirst. A journey on the fake forge pins the ask, its naming, the\nperson's press that queues it, the conflict, and a refused press.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9Z44PZ7Y9DG23ZN7YSE83A2\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T14:25:37Z",
+          "tree_id": "5081de97d65a5bc4a86be647888ed3d2aa03db34",
+          "url": "https://github.com/purlis/purlis/commit/bdada80eeb157136b4a81d43393a5c8ba2fb3c52"
+        },
+        "date": 1797434419537,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4568375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.449, 0.457, 0.457, 0.464, 0.472 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.421415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.345, 16.419, 16.421, 16.473, 16.599 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3869325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.580, 101.313, 101.387, 101.439, 102.893 ms"
           }
         ]
       }
