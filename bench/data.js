@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797426312968,
+  "lastUpdate": 1797427165156,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78792,6 +78792,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1022955,
             "unit": "ms",
             "extra": "median of 5 runs: 101.574, 101.880, 102.102, 102.498, 102.555 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5e51795495701bad719f0c8317dcb9cff345cc6e",
+          "message": "A runner chat's forge streams follow the window's current link (#9702) (#9712)\n\n* Runner host: a chat's forge streams go to the link its window has now (#9702)\n\nThe host bound each chat's forge opener to the link its start came on. A link\nbetween hosts is renewed hourly and made again when it drops, so after either,\ngit and gh in that chat were answered 502 while hooks and tools went on over the\nnew link. Each stream now takes the newest link that named the same window, and\nthe host logs why a stream was not carried.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z71QMVJ0BBPNVBFPE11VFT\nPurlis-Persona: steward\n\n* Runner host: hold a link's opener weakly, so an ended link's transport closes (#9702)\n\nThe openers kept in host state outlived the task serving their link, and an\nopener keeps the link's driver running, so the transport never closed and the\nwindow's host did not link again to a runner that started again behind it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z71QMVJ0BBPNVBFPE11VFT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T12:30:36Z",
+          "tree_id": "a08b04b3948082918f40bc9e90927e774d213b0e",
+          "url": "https://github.com/purlis/purlis/commit/5e51795495701bad719f0c8317dcb9cff345cc6e"
+        },
+        "date": 1797427149165,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.696519,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.672, 0.673, 0.697, 0.698, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.54437,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.065, 16.359, 16.544, 16.567, 16.673 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.858565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.484, 101.669, 101.859, 102.765, 102.915 ms"
           }
         ]
       }
