@@ -369,9 +369,25 @@ impl Refusal {
             Self::CredentialRenewing => Some(
                 "purlis's sign-in to this forge is renewing, so nothing was sent; try again in a minute",
             ),
+            Self::SearchNotCarried(why) => Some(why.advice()),
             Self::WorkflowDispatch(why) => Some(why.advice()),
             Self::CiRetry(why) => Some(why.advice()),
             _ => None,
+        }
+    }
+}
+
+impl SearchRef {
+    /// What the chat is told: why, and what would be carried.
+    #[must_use]
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Operator => {
+                "a search with OR, AND or NOT can reach past the repo it names, so it is not carried: run one search for each term, with `gh issue list --search TERM` (or `gh pr list`), or `gh api -X GET search/issues -f q='repo:OWNER/REPO TERM'`"
+            }
+            Self::QuotedScope => {
+                "a quoted value that holds repo:, org:, user:, owner:, team: or enterprise: is not carried, because the forge may read it as that qualifier: search without that word and its colon"
+            }
         }
     }
 }
@@ -1691,9 +1707,8 @@ impl ChatPolicy {
                     .iter()
                     .all(|(k, _)| ["q", "sort", "order", "per_page", "page"].contains(&k.as_str()));
                 let one_q = target.query.iter().filter(|(k, _)| k == "q").count() == 1;
-                let at = target
-                    .query_value("q")
-                    .and_then(|q| graphql::search_repo(q, &candidates));
+                let q = target.query_value("q");
+                let at = q.and_then(|q| graphql::search_repo(q, &candidates));
                 return match at {
                     Some(at) if only_known && one_q => Ok(allowed(
                         candidates[at],
@@ -1702,7 +1717,10 @@ impl ChatPolicy {
                         segments,
                         &target,
                     )),
-                    _ => Err(Refusal::OtherRepo),
+                    _ => Err(q
+                        .filter(|_| only_known && one_q)
+                        .and_then(|q| graphql::search_refusal(q, &candidates))
+                        .map_or(Refusal::OtherRepo, Refusal::SearchNotCarried)),
                 };
             }
         }
