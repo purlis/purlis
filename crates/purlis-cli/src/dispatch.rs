@@ -1673,6 +1673,10 @@ fn taken_by_the_app(what: What) -> bool {
 /// **The reports waiting for `whose` that this turn is handed**, read and left where they are
 /// until the turn has them ([`Reports::handed_over`]).
 ///
+/// **Delivered at least once**: two chats starting at once in one workspace may both be handed
+/// the reports kept for it, and a take the app refuses a sandboxed hook leaves a report or a
+/// message for the next turn too.
+///
 /// **The app says which it wrote** (`What::OwnHandbacks`): the folder is the app's alone to
 /// write, and a report the app did not write there is handed as a chat's words alone
 /// (`handback::handed`). Where no app answers, a hook outside any sandbox reads the plane's key

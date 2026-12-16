@@ -661,8 +661,8 @@ fn asked_at(socket: &Path, admitted: &Admit, within: Duration) -> Result<Asked, 
         })),
         Ok(Told::InNone) => Ok(Asked::InNoChat),
         Ok(Told::InDoubt) => Ok(Asked::InDoubt),
-        // The app turned the question away (it serves as many connections as it may): it is
-        // there, said nothing that lets this process run, and is not asked again.
+        // The app turned the question away (it serves as many connections as it may, and the
+        // wait for a place ran out): it is there, and said nothing that lets this process run.
         Err(why) if why.kind() == io::ErrorKind::ConnectionRefused => {
             Err(Unreached::Refused(format!(
                 "the app at {} turned the question away ({why})",
