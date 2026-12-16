@@ -53,6 +53,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::forge::Forge;
+use crate::guardcaps;
 use crate::memstore::py_strip;
 use crate::shellseg;
 use crate::shellwrap::{self, base_lower};
@@ -370,6 +371,16 @@ pub fn single_credential_hit(cmd: &str, forges: &[Forge]) -> Option<(String, Str
 }
 
 /// [`single_credential_hit`], on one reading of the line.
+///
+/// **The line, then every script it hands a shell** (#9631): a script a segment hands a shell to
+/// run (`sh -c`, `eval`'s words, a here-string, the string a runner such as `watch` hands
+/// `sh -c`, [`shellwrap::scripts_handed_on`]) and a substitution in double quotes
+/// ([`crate::shellsubst::in_double_quotes`]), which the segments keep in their word, are each
+/// read as a line of their own, at every depth, after the line itself. A script inherits the
+/// overrides the line exported before it and those its own segment assigns. Bounded as the
+/// substitution reader is: past [`guardcaps::MAX_NESTING`] scripts deep, or more script text
+/// than [`crate::shellsubst::read_budget`] of the line, the rest is reported as too deep to
+/// read ([`shellseg::met_a_string_too_deep`]) and the gate refuses the call.
 fn credential_hit_once(cmd: &str, forges: &[Forge]) -> Option<(String, String)> {
     let ssh_prefix_hosts = ssh_prefix_hosts(forges);
     // git treats hostnames case-insensitively (`GITHUB.COM` == `github.com` on the wire), so the
@@ -384,144 +395,231 @@ fn credential_hit_once(cmd: &str, forges: &[Forge]) -> Option<(String, String)> 
         }
     }
 
-    let segments = shellseg::segment_argv(cmd);
-    let before_each = shellwrap::exported_env_shared(&segments);
-    for (i, toks) in segments.iter().enumerate() {
-        let (prog, seg_env, argv) = shellwrap::split_env(toks);
-        // Case-folded for the reason `is_charter` and `_VAULT_PATH_RE` are: APFS and NTFS resolve
-        // `GIT` and `git` to the same binary, so a case-sensitive compare here is one Shift key
-        // from absent.
-        let base = base_lower(&prog);
-        if base == "git" {
-            // The environment an EARLIER segment exported reaches this git exactly as an
-            // attached prefix does: `export GIT_SSH_COMMAND=/tmp/k && git push` walked past this
-            // guard while the attached spelling was denied — the same defect as #496, in the
-            // guard next door. Copied only for a git, so a line of exports stays linear.
-            let mut env = before_each.before(i).to_vec();
-            env.extend(seg_env);
-            let args: Vec<String> = argv.iter().skip(1).cloned().collect();
-            if let Some(hit) = env.iter().find(|e| git_ssh_env_re().is_match(e)) {
-                // The variable NAME only — its value is an arbitrary shell command and may carry
-                // a key path, a host, or a secret.
-                let name = hit.split_once('=').map_or(hit.as_str(), |(n, _)| n);
-                return Some((
-                    format!("git {name}="),
-                    "This forces git through an SSH transport (GIT_SSH/GIT_SSH_COMMAND) — drop \
-                     it."
+    let mut budget = crate::shellsubst::read_budget(cmd.len());
+    // Each text with how deep it sits and the overrides it inherits, the line first.
+    let mut todo: std::collections::VecDeque<(String, usize, Vec<String>)> =
+        std::collections::VecDeque::from([(cmd.to_owned(), 0, Vec::new())]);
+    while let Some((text, depth, inherited)) = todo.pop_front() {
+        let segments = shellseg::segment_argv(&text);
+        let before_each = shellwrap::exported_env_shared(&segments);
+        // Where the first of each override the line exports stands, found once and only for a
+        // line that hands a script on, so a script after a long line of exports costs nothing
+        // more.
+        let mut overrides: Option<[Option<usize>; 2]> = None;
+        let mut hand_on = |script: String, depth: usize, env: Vec<String>| match budget
+            .checked_sub(script.len())
+        {
+            Some(left) if depth <= guardcaps::MAX_NESTING => {
+                budget = left;
+                todo.push_back((script, depth, env));
+            }
+            _ => shellseg::met_a_string_too_deep(),
+        };
+        for (i, toks) in segments.iter().enumerate() {
+            let before = before_each.before(i);
+            let (prog, seg_env, argv) = shellwrap::split_env(toks);
+            // Case-folded for the reason `is_charter` and `_VAULT_PATH_RE` are: APFS and NTFS
+            // resolve `GIT` and `git` to the same binary, so a case-sensitive compare here is one
+            // Shift key from absent.
+            let base = base_lower(&prog);
+            if base == "git" || base == "ssh" {
+                let segment = Segment {
+                    base: &base,
+                    seg_env,
+                    argv: &argv,
+                };
+                if let Some(hit) =
+                    segment_hit(segment, &inherited, before, forges, &lower_prefix_hosts)
+                {
+                    return Some(hit);
+                }
+                continue;
+            }
+            let scripts = shellwrap::scripts_handed_on(&prog, &argv);
+            if scripts.is_empty() {
+                continue;
+            }
+            let found = *overrides.get_or_insert_with(|| {
+                let all = before_each.before(usize::MAX);
+                [
+                    all.iter().position(|e| git_ssh_env_re().is_match(e)),
+                    all.iter()
+                        .position(|e| has_git_config_env_sshcommand(std::slice::from_ref(e))),
+                ]
+            });
+            let mut env = inherited.clone();
+            env.extend(
+                found
+                    .into_iter()
+                    .flatten()
+                    .filter(|&at| at < before.len())
+                    .map(|at| before[at].clone()),
+            );
+            env.extend(seg_env.into_iter().filter(|e| {
+                git_ssh_env_re().is_match(e)
+                    || has_git_config_env_sshcommand(std::slice::from_ref(e))
+            }));
+            for script in scripts {
+                hand_on(script, depth + 1, env.clone());
+            }
+        }
+        for body in crate::shellsubst::in_double_quotes(&text).bodies {
+            hand_on(body, depth + 1, inherited.clone());
+        }
+    }
+    None
+}
+
+/// A segment of a `git` or an `ssh`, read by [`shellwrap::split_env`]: its program's base name,
+/// lowercased, its own assignments, and its argv.
+struct Segment<'a> {
+    base: &'a str,
+    seg_env: Vec<String>,
+    argv: &'a [String],
+}
+
+/// What one `segment` earns of the golden rule, run with the overrides `inherited` from the line
+/// that handed it on and those `before` it exported, or `None`.
+fn segment_hit(
+    segment: Segment<'_>,
+    inherited: &[String],
+    before: &[String],
+    forges: &[Forge],
+    lower_prefix_hosts: &[(String, String)],
+) -> Option<(String, String)> {
+    let Segment {
+        base,
+        seg_env,
+        argv,
+    } = segment;
+    if base == "git" {
+        // The environment an EARLIER segment exported reaches this git exactly as an
+        // attached prefix does: `export GIT_SSH_COMMAND=/tmp/k && git push` walked past this
+        // guard while the attached spelling was denied — the same defect as #496, in the
+        // guard next door. Copied only for a git, so a line of exports stays linear.
+        let mut env = inherited.to_vec();
+        env.extend(before.iter().cloned());
+        env.extend(seg_env);
+        let args: Vec<String> = argv.iter().skip(1).cloned().collect();
+        if let Some(hit) = env.iter().find(|e| git_ssh_env_re().is_match(e)) {
+            // The variable NAME only — its value is an arbitrary shell command and may carry
+            // a key path, a host, or a secret.
+            let name = hit.split_once('=').map_or(hit.as_str(), |(n, _)| n);
+            return Some((
+                format!("git {name}="),
+                "This forces git through an SSH transport (GIT_SSH/GIT_SSH_COMMAND) — drop \
+                 it."
+                .to_string(),
+            ));
+        }
+        if has_git_config_env_sshcommand(&env) {
+            return Some((
+                "git GIT_CONFIG_KEY_n=core.sshCommand".to_string(),
+                "`GIT_CONFIG_KEY_n=core.sshCommand`/`GIT_CONFIG_VALUE_n=…` forces the same \
+                 SSH transport override, spelled entirely through environment variables \
+                 (git's GIT_CONFIG_COUNT mechanism) — drop it."
                     .to_string(),
-                ));
-            }
-            if has_git_config_env_sshcommand(&env) {
-                return Some((
-                    "git GIT_CONFIG_KEY_n=core.sshCommand".to_string(),
-                    "`GIT_CONFIG_KEY_n=core.sshCommand`/`GIT_CONFIG_VALUE_n=…` forces the same \
-                     SSH transport override, spelled entirely through environment variables \
-                     (git's GIT_CONFIG_COUNT mechanism) — drop it."
-                        .to_string(),
-                ));
-            }
-            if has_ssh_command_config(&args) {
-                return Some((
-                    "git -c core.sshCommand=".to_string(),
-                    "`-c core.sshCommand=…` forces the same SSH transport override as \
-                     GIT_SSH_COMMAND (its git-config twin) — drop it."
-                        .to_string(),
-                ));
-            }
-            if has_config_env_sshcommand(&args) {
-                return Some((
-                    "git --config-env=core.sshCommand".to_string(),
-                    "`--config-env=core.sshCommand=VAR` is `-c`'s documented twin — it reads the \
-                     SSH override's VALUE from an environment variable instead of the command \
-                     line — drop it."
-                        .to_string(),
-                ));
-            }
-            if git_subcommand(&args).as_deref() == Some("config")
-                && is_sshcommand_config_write(&args)
-            {
-                return Some((
-                    "git config core.sshCommand".to_string(),
-                    "`git config core.sshCommand …` PERSISTS the SSH override into this repo's \
-                     config — afterwards a plain `git fetch`/`push` goes over SSH with nothing on \
-                     the command line to see. Drop it (a read, `git config --get \
-                     core.sshCommand`, stays allowed)."
-                        .to_string(),
-                ));
-            }
-            // A URL only counts when the token IS the URL (a bare argument) — not when it is
-            // mentioned inside a longer quoted string such as a commit message.
-            let bad = url_args(&args).into_iter().find(|a| {
-                let low = a.to_lowercase();
-                lower_prefix_hosts.iter().any(|(p, _)| low.starts_with(p))
-            });
-            if let Some(bad) = bad {
-                let low = bad.to_lowercase();
-                let host = lower_prefix_hosts
-                    .iter()
-                    .find(|(p, _)| low.starts_with(p))
-                    .map(|(_, h)| h.clone())
-                    .expect("the prefix that matched above is still in the list");
-                // `<ssh-url>`, not the URL: it carries the group and repo name, which is exactly
-                // the private detail the trace has no business keeping.
-                return Some((
-                    "git <ssh-url>".to_string(),
-                    format!(
-                        "This hands git an SSH {host} URL — use the HTTPS form \
-                         (`https://{host}/<group>/<repo>.git`); SSH remotes are auto-rewritten, \
-                         so you never need to type one."
-                    ),
-                ));
-            }
-            // Signing: `--gpg-sign` / `-c (commit|tag).gpgsign=true` always deny; `-S` denies only
-            // on an ACTUAL committing subcommand; and `-s`/`--sign` deny only for `tag`
-            // (`git commit -s`/`--signoff` is an unrelated Signed-off-by trailer).
-            let subcommand = git_subcommand(&args);
-            let flag: Option<String> = if args
+            ));
+        }
+        if has_ssh_command_config(&args) {
+            return Some((
+                "git -c core.sshCommand=".to_string(),
+                "`-c core.sshCommand=…` forces the same SSH transport override as \
+                 GIT_SSH_COMMAND (its git-config twin) — drop it."
+                    .to_string(),
+            ));
+        }
+        if has_config_env_sshcommand(&args) {
+            return Some((
+                "git --config-env=core.sshCommand".to_string(),
+                "`--config-env=core.sshCommand=VAR` is `-c`'s documented twin — it reads the \
+                 SSH override's VALUE from an environment variable instead of the command \
+                 line — drop it."
+                    .to_string(),
+            ));
+        }
+        if git_subcommand(&args).as_deref() == Some("config") && is_sshcommand_config_write(&args) {
+            return Some((
+                "git config core.sshCommand".to_string(),
+                "`git config core.sshCommand …` PERSISTS the SSH override into this repo's \
+                 config — afterwards a plain `git fetch`/`push` goes over SSH with nothing on \
+                 the command line to see. Drop it (a read, `git config --get \
+                 core.sshCommand`, stays allowed)."
+                    .to_string(),
+            ));
+        }
+        // A URL only counts when the token IS the URL (a bare argument) — not when it is
+        // mentioned inside a longer quoted string such as a commit message.
+        let bad = url_args(&args).into_iter().find(|a| {
+            let low = a.to_lowercase();
+            lower_prefix_hosts.iter().any(|(p, _)| low.starts_with(p))
+        });
+        if let Some(bad) = bad {
+            let low = bad.to_lowercase();
+            let host = lower_prefix_hosts
                 .iter()
-                .any(|a| a == "--gpg-sign" || a.starts_with("--gpg-sign="))
-            {
-                Some("--gpg-sign".to_string())
-            } else if args.iter().any(|a| gpgsign_true_re().is_match(a)) {
-                Some("-c gpgsign=true".to_string())
-            } else if subcommand
-                .as_deref()
-                .is_some_and(|s| SIGN_VERBS.contains(&s))
-                && args.iter().any(|a| a == "-S")
-            {
-                Some("-S".to_string())
-            } else if subcommand.as_deref() == Some("tag") {
-                args.iter().find(|a| *a == "-s" || *a == "--sign").cloned()
-            } else {
-                None
-            };
-            if let Some(flag) = flag {
-                let sub = subcommand.unwrap_or_else(|| "?".to_string());
-                return Some((
-                    format!("git {sub} {flag}"),
-                    "Commit/tag signing is disabled on purpose (a signer prompt hangs an agent) \
-                     — commit unsigned; `purlis save` handles control-plane commits."
-                        .to_string(),
-                ));
-            }
-        } else if base == "ssh" {
-            let host = forges.iter().find(|f| {
-                let needle = format!("git@{}", f.host).to_lowercase();
-                argv.iter()
-                    .skip(1)
-                    .any(|a| a.to_lowercase().contains(&needle))
-            });
-            if let Some(forge) = host {
-                let cli = forge.kind.cli();
-                return Some((
-                    "ssh <forge>".to_string(),
-                    format!(
-                        "SSH to {} isn't used — check the credential with `{cli} auth status` \
-                         instead.",
-                        forge.host
-                    ),
-                ));
-            }
+                .find(|(p, _)| low.starts_with(p))
+                .map(|(_, h)| h.clone())
+                .expect("the prefix that matched above is still in the list");
+            // `<ssh-url>`, not the URL: it carries the group and repo name, which is exactly
+            // the private detail the trace has no business keeping.
+            return Some((
+                "git <ssh-url>".to_string(),
+                format!(
+                    "This hands git an SSH {host} URL — use the HTTPS form \
+                     (`https://{host}/<group>/<repo>.git`); SSH remotes are auto-rewritten, \
+                     so you never need to type one."
+                ),
+            ));
+        }
+        // Signing: `--gpg-sign` / `-c (commit|tag).gpgsign=true` always deny; `-S` denies only
+        // on an ACTUAL committing subcommand; and `-s`/`--sign` deny only for `tag`
+        // (`git commit -s`/`--signoff` is an unrelated Signed-off-by trailer).
+        let subcommand = git_subcommand(&args);
+        let flag: Option<String> = if args
+            .iter()
+            .any(|a| a == "--gpg-sign" || a.starts_with("--gpg-sign="))
+        {
+            Some("--gpg-sign".to_string())
+        } else if args.iter().any(|a| gpgsign_true_re().is_match(a)) {
+            Some("-c gpgsign=true".to_string())
+        } else if subcommand
+            .as_deref()
+            .is_some_and(|s| SIGN_VERBS.contains(&s))
+            && args.iter().any(|a| a == "-S")
+        {
+            Some("-S".to_string())
+        } else if subcommand.as_deref() == Some("tag") {
+            args.iter().find(|a| *a == "-s" || *a == "--sign").cloned()
+        } else {
+            None
+        };
+        if let Some(flag) = flag {
+            let sub = subcommand.unwrap_or_else(|| "?".to_string());
+            return Some((
+                format!("git {sub} {flag}"),
+                "Commit/tag signing is disabled on purpose (a signer prompt hangs an agent) \
+                 — commit unsigned; `purlis save` handles control-plane commits."
+                    .to_string(),
+            ));
+        }
+    } else if base == "ssh" {
+        let host = forges.iter().find(|f| {
+            let needle = format!("git@{}", f.host).to_lowercase();
+            argv.iter()
+                .skip(1)
+                .any(|a| a.to_lowercase().contains(&needle))
+        });
+        if let Some(forge) = host {
+            let cli = forge.kind.cli();
+            return Some((
+                "ssh <forge>".to_string(),
+                format!(
+                    "SSH to {} isn't used — check the credential with `{cli} auth status` \
+                     instead.",
+                    forge.host
+                ),
+            ));
         }
     }
     None
@@ -549,6 +647,37 @@ mod tests {
 
     fn shape(cmd: &str) -> Option<String> {
         single_credential_hit(cmd, &defaults()).map(|(s, _)| s)
+    }
+
+    /// #9631: a script a segment hands a shell, and a substitution in double quotes, is read
+    /// as a line of its own, at every depth, the exports before it carried in.
+    #[test]
+    fn a_script_handed_to_a_shell_is_read_as_a_line() {
+        for (cmd, want) in [
+            ("sh -c 'ssh -T git@github.com'", "ssh <forge>"),
+            ("eval ssh -T git@github.com", "ssh <forge>"),
+            ("eval 'git push git@github.com:o/r.git'", "git <ssh-url>"),
+            (
+                "sh <<< 'git -c core.sshCommand=x fetch'",
+                "git -c core.sshCommand=",
+            ),
+            ("timeout 5 bash -c 'git commit -S -m x'", "git commit -S"),
+            ("sh -c 'sh -c \"ssh -T git@github.com\"'", "ssh <forge>"),
+            (
+                "sh -c 'echo ${x:-a b}; ssh -T git@github.com'",
+                "ssh <forge>",
+            ),
+            ("echo \"$(ssh -T git@github.com)\"", "ssh <forge>"),
+            (
+                "export GIT_SSH_COMMAND=x; sh -c 'git fetch'",
+                "git GIT_SSH_COMMAND=",
+            ),
+        ] {
+            assert_eq!(shape(cmd).as_deref(), Some(want), "{cmd:?}");
+        }
+        // What a shell is handed only as text stays text.
+        assert_eq!(shape("echo 'sh -c \"ssh -T git@github.com\"'"), None);
+        assert_eq!(shape("sh -c 'echo ssh -T git@github.com'"), None);
     }
 
     /// The #496 shape, in this guard: an export in an EARLIER segment reaches this git.

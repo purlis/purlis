@@ -479,13 +479,13 @@ point asks it.
 | # | Decision | Where | Family |
 |---|---|---|---|
 | C1 | Arm A2 runs only inside a plane (after the leak arm) | `crates/purlis-core/src/toolgate.rs:436` | `guards.credential` |
-| C2 | `git` with `GIT_SSH`/`GIT_SSH_COMMAND` in its env (attached or exported earlier) denied | `crates/purlis-core/src/credguard.rs:397` | `guards.credential` |
-| C3 | `GIT_CONFIG_KEY_n=core.sshCommand` env spelling denied | `crates/purlis-core/src/credguard.rs:408` | `guards.credential` |
-| C4 | `git -c core.sshCommand=…` / `--config-env=core.sshCommand` denied | `crates/purlis-core/src/credguard.rs:417`, `:425` | `guards.credential` |
-| C5 | `git config core.sshCommand <v>` (a write) denied; reading it allowed | `crates/purlis-core/src/credguard.rs:435` | `guards.credential` |
-| C6 | `git` with an SSH URL to a known forge as an operand denied (use HTTPS) | `crates/purlis-core/src/credguard.rs:448` | `guards.credential` |
-| C7 | Commit/tag signing denied: `--gpg-sign`, `-c commit/tag.gpgsign=true`, `-S` on commit/tag/merge/revert/cherry-pick/rebase/am, `-s/--sign` on tag | `crates/purlis-core/src/credguard.rs:474-498`; verbs `SIGN_VERBS` :150 | `guards.credential` |
-| C8 | `ssh git@<known forge>` denied (check with `<cli> auth status`) | `crates/purlis-core/src/credguard.rs:501` | `guards.credential` |
+| C2 | `git` with `GIT_SSH`/`GIT_SSH_COMMAND` in its env (attached or exported earlier) denied | `crates/purlis-core/src/credguard.rs:500` | `guards.credential` |
+| C3 | `GIT_CONFIG_KEY_n=core.sshCommand` env spelling denied | `crates/purlis-core/src/credguard.rs:515` | `guards.credential` |
+| C4 | `git -c core.sshCommand=…` / `--config-env=core.sshCommand` denied | `crates/purlis-core/src/credguard.rs:524`, `:532` | `guards.credential` |
+| C5 | `git config core.sshCommand <v>` (a write) denied; reading it allowed | `crates/purlis-core/src/credguard.rs:541` | `guards.credential` |
+| C6 | `git` with an SSH URL to a known forge as an operand denied (use HTTPS) | `crates/purlis-core/src/credguard.rs:553` | `guards.credential` |
+| C7 | Commit/tag signing denied: `--gpg-sign`, `-c commit/tag.gpgsign=true`, `-S` on commit/tag/merge/revert/cherry-pick/rebase/am, `-s/--sign` on tag | `crates/purlis-core/src/credguard.rs:575-598`; verbs `SIGN_VERBS` :151 | `guards.credential` |
+| C8 | `ssh git@<known forge>` denied (check with `<cli> auth status`) | `crates/purlis-core/src/credguard.rs:606` | `guards.credential` |
 
 ### Commit / push diff scan (SQ-16, SQ-7)
 
