@@ -1,6 +1,6 @@
 ---
 name: purlis-explain-repo
-description: When a person asks for a tour of a repo in a purlis workspace. Not for changing it (purlis-repo-work).
+description: When a person asks to explain or tour a repo in a purlis workspace. Not for changing it (purlis-repo-work).
 ---
 
 # Explain a repo
