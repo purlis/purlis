@@ -4052,7 +4052,7 @@ fn a_declared_tool_asked_for_anything_but_its_own_hand_over_is_refused() {
             panic!("one refusal for {env:?} {file:?} {dotenv:?}: {frames:?}");
         };
         assert!(
-            why.contains("a chat runs it with exactly that"),
+            why.contains("a chat runs it with those values or some of them"),
             "{env:?} {file:?} {dotenv:?}: {why}"
         );
     }

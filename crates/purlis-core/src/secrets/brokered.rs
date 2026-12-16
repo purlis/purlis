@@ -4086,12 +4086,19 @@ pub(crate) fn serve_recorded(
     } else {
         crate::sandbox::tools::a_run_starts_from
     };
+    // Nor the chat's own value for a variable its tool declares (#6963): a run that leaves a
+    // value out runs without that variable, never with the chat's in its place.
+    let tools_own: Vec<&str> = its_repository
+        .iter()
+        .flat_map(|ready| &ready.tool.values)
+        .map(|value| value.var.as_str())
+        .collect();
     let mut base: Vec<(OsString, OsString)> = wanted
         .environment
         .into_iter()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
-            may_hand_on(&k) && starts_from(&k)
+            may_hand_on(&k) && starts_from(&k) && !tools_own.contains(&k.as_ref())
         })
         .collect();
     for (k, v) in its_entry_sets.into_iter().filter(|(k, _)| may_hand_on(k)) {

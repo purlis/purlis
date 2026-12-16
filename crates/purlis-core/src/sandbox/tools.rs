@@ -234,6 +234,21 @@ impl Tool {
         self.login.is_some() || self.fill.is_some()
     }
 
+    /// **The tool with only the values a run asks for** (#6963), each asked as `env` or `file`
+    /// spells it. What the run is handed, and no more, is read and sent for it. Call it only on
+    /// a run [`declared`] took.
+    pub fn asked_of(&self, env: &[String], file: &[String]) -> Self {
+        let mut tool = self.clone();
+        tool.values.retain(|value| {
+            let asked = match value.handed {
+                Handed::File => file,
+                Handed::Env => env,
+            };
+            asked.contains(&value.spec())
+        });
+        tool
+    }
+
     /// The values handed `handed`, as `secret exec` spells each (`VAR=key`), in order.
     pub fn specs(&self, handed: Handed) -> Vec<String> {
         self.values
@@ -1816,21 +1831,21 @@ fn names(ready: &Ready, named: &str) -> bool {
                 .is_ok_and(|real| ready.program.canonicalize().is_ok_and(|its| its == real)))
 }
 
-/// Whether `asked`, the hand-overs a chat asked for one way, are exactly `want`, the ones the
-/// tool declares that way: the same ones, each once, in any order.
-fn same_hand_overs(asked: &[String], want: &[String]) -> bool {
-    let mut asked: Vec<&str> = asked.iter().map(String::as_str).collect();
-    let mut want: Vec<&str> = want.iter().map(String::as_str).collect();
-    asked.sort_unstable();
-    want.sort_unstable();
-    asked == want
+/// Whether `asked`, the hand-overs a chat asked for one way, are among `want`, the ones the
+/// tool declares that way: each once, in any order.
+fn among_hand_overs(asked: &[String], want: &[String]) -> bool {
+    asked
+        .iter()
+        .enumerate()
+        .all(|(at, one)| want.contains(one) && !asked[..at].contains(one))
 }
 
 /// **Which of the chat's tools a brokered `secret exec` runs** (D-PE-ruling-2, the operator's
 /// ruling of 2026-10-12): `armed` is what the chat's start armed ([`super::Confines::tools`]),
 /// each allowed on this machine with its program found where no chat writes. The command runs
-/// only where its program is one of them and it asks for exactly that tool's vault and
-/// hand-over, nothing more; the run is then of the tool's own program, by its absolute path.
+/// only where its program is one of them and it asks for that tool's vault and at least one of
+/// its declared hand-overs, nothing more (#6963); the run is then of the tool's own program, by
+/// its absolute path.
 ///
 /// Anything else is refused with a sentence naming the tool to declare, or why the one declared
 /// is not armed here (`listed`, the persona's tools as the project's file lists them now): a
@@ -1876,17 +1891,20 @@ pub fn declared<'a>(
             ready.tool.name
         ));
     }
-    // Exactly the tool's vault and every one of its hand-overs, each the way it is declared,
-    // and nothing else: not a subset, not one more, not another pairing of variable and key,
-    // not a file where an env was declared, and never a `--dotenv` (T-1, D-PE-ruling-2).
-    let exact = asked.vault == ready.tool.vault
-        && same_hand_overs(asked.file, &ready.tool.specs(Handed::File))
-        && same_hand_overs(asked.env, &ready.tool.specs(Handed::Env))
+    // The tool's vault and some or all of its hand-overs, each the way it is declared, and
+    // nothing else: not one more, not another pairing of variable and key, not a file where an
+    // env was declared, and never a `--dotenv` (T-1 as amended for #6963, D-PE-ruling-2). The
+    // Allow is over the whole declaration, which is the most a run is handed.
+    let within = asked.vault == ready.tool.vault
+        && among_hand_overs(asked.file, &ready.tool.specs(Handed::File))
+        && among_hand_overs(asked.env, &ready.tool.specs(Handed::Env))
+        && !(asked.file.is_empty() && asked.env.is_empty())
         && asked.dotenv.is_empty();
-    if !exact {
+    if !within {
         return Err(format!(
-            "{} is {persona}'s tool {}, and a chat runs it with exactly that: run `{}`, or \
-             `purlis secret exec {} {} -- {}`; {terminal}.",
+            "{} is {persona}'s tool {}, and a chat runs it with those values or some of them, \
+             and nothing else: run `{}`, or `purlis secret exec {} {} -- {}`, leaving out any \
+             value this call doesn't need; {terminal}.",
             ready.tool.name,
             ready.tool.whole(),
             ready.tool.name,

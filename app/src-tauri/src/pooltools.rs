@@ -567,7 +567,8 @@ fn allowed_tool(
         .cloned()
         .collect();
     tools::allows(ready, &args)?;
-    Ok(ready.tool.clone())
+    // Only what the run asks for is shown, read and sent (#6963).
+    Ok(ready.tool.asked_of(&wanted.env, &wanted.file))
 }
 
 /// **What a run that passed the gate waits on**: the person's answer, whether its asker went,
