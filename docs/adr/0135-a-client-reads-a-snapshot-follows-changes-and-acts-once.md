@@ -43,7 +43,13 @@ The first answer wins.**
   link of [ADR 0078](0078-a-runner-is-charterd-behind-a-connector-and-charters-own-keys-say-who-is-on-the-link.md)
   §3, and any ordered byte stream. No new framing and no new cryptography.
 - **A client is admitted as a scope that carries this protocol and nothing else.** The scope and
-  each device's key are #9758. The route is #9759 and later records.
+  each device's key are #9758. The route is #9759 and later records. The scope is fixed by the
+  key pinned at pairing, never by which magic a peer opens with.
+- **The link's own version and its hello carry the same promise to a client as §7.** The hello
+  and its refusal are outside every major and never change shape.
+- **This amends two tables.** The new scope joins those of ADR 0068 §5, and it lets a device
+  that is not the window answer. ADR 0078 §4 gains a link on which a home answers a client;
+  a client is never trusted as the window is.
 - **Its types live in a crate of their own**, which generates the TypeScript the interface uses.
   Recorded frames of every supported major are replayed in CI, as the session protocol's are.
 - **The window keeps the session protocol and the UI RPC.** It moves to this protocol screen by
@@ -64,7 +70,8 @@ The snapshot carries:
 - the home's time, so a client never compares its own clock with the home's.
 
 The revision is not the event log's `seq`. The view is derived from what waits now, so it needs
-no new store, and a client never rebuilds state from events.
+no new store, and a client never rebuilds state from events. A chat or message that an action
+made carries that action's id.
 
 ### 3. Following from a cursor
 
@@ -74,7 +81,9 @@ the revision it brings the client to, and keeps the stream open. On a quiet stre
 sends its time at a steady interval, so what a client last saw is recent.
 
 **Where the home cannot continue from a cursor, it says so and sends a new snapshot:** another
-epoch, or changes older than those it still holds in memory. A client never has a silent gap and
+epoch, changes older than those it still holds in memory, or a cursor ahead of its own revision.
+An upgrade handover carries the revision and the changes held, or the new host makes a new
+epoch. A client never has a silent gap and
 never guesses which case it is in. A client that draws a new snapshot replaces what it had,
 rather than merging into it.
 
@@ -86,15 +95,21 @@ environment, types into a terminal, reads or fills a secret, changes a setting o
 re-arms after a stop.
 
 - **Every action carries an id the client made** (a ULID), and keeps it for every retry. An id
-  sent again with different words is refused.
+  sent again with different words is refused, and the id's kept outcome stays.
 - **Every action names what it acts on as the client saw it.** An answer names its ask and what
   was shown (§5). A stop names the chat and its run, so a late stop never ends a later run. A
-  start names a stopped chat, or a workspace and a persona, and the home composes the program.
+  start names a stopped chat and the run it saw ended, or a workspace and a persona, and the
+  home composes the program. A send names the chat, its run and the last turn the client saw: a
+  chat that has had a turn since is told *changed*, and nothing is delivered. A mark names the
+  item and its digest. While the kill switch is thrown, a start is refused.
 - **A message goes into the chat in order, only where the chat takes a message.** It never
-  answers a prompt. Until the chat takes it, its state is *waiting to be delivered*.
+  answers a prompt, and a chat in a state that cannot take one refuses it. Until the chat takes
+  it, its state is *waiting to be delivered*. For a send, *done* means queued: how it ended,
+  delivered or dropped and why, is an item in the snapshot under the action's id. A host
+  restart drops what still waits and says so.
 - **The home answers each action with one outcome**, and keeps it under the device and the id. A
   repeat gets the same outcome and does nothing.
-- **The home records the id before it acts.** If the host dies between the two, a repeat answers
+- **The home writes the id to disk, durably, before it acts.** If the host dies between the two, a repeat answers
   *not known*: look before sending it again. An action is done at most once, never twice.
 - **An action carries the home's time of the last thing the client had seen when the person
   made it.** One older than **24 hours** is refused as *too old*. The home keeps each id and
@@ -102,8 +117,15 @@ re-arms after a stop.
 
 The kept outcomes are a new store in the **Machine** tier, device-bound and not rebuildable
 ([ADR 0069](0069-every-store-charter-writes-is-in-one-of-four-tiers.md)). They hold ids, kinds,
-outcomes and times, never an answer's or a message's text. `docs/plane-format.md` records it in
-the change that writes it.
+outcomes, times and a keyed digest of each action's words, never an answer's or a message's
+text. `docs/plane-format.md` records it in the change that writes it. **The store has an id of
+its own**, made when the store is made and sent in the snapshot. An action names it, and a home
+whose store has another id answers *not known* and does nothing, so a home restored or moved
+never runs a queued action twice.
+
+**Every outcome is of one of three classes:** done, nothing done, or not known. A client that
+does not know an outcome still reads its class. **A home refuses an action whose kind or field
+it does not know,** rather than ignoring the field.
 
 | Outcome | What the client is told |
 |---|---|
@@ -123,6 +145,15 @@ the change that writes it.
   the digest back as it got it and never computes one.
 - **An answer lands only while the ask is open and the digest still matches.** Otherwise the
   client is told *changed* or *gone* and nothing happens.
+- **The home enforces every rule of this section and of §7 itself**, from the scope, the minor
+  agreed in the hello and what it sent that device. An ask kind is a client's to answer only
+  where this protocol lists it: a new kind is seen only until it is listed. An Allow that comes
+  sooner than the settle time after the home sent that ask to that device is refused.
+- **A Deny also lands on the ask that replaced the one it names**, so a chat that asks again
+  cannot make every Deny *changed*.
+- **Removing a device ends its open streams at once and refuses its actions.** An action is
+  authorised when it is carried out, not when it was made. Every action is recorded with the
+  device that made it.
 - **The first answer wins**, from whichever client or the window, as the registry already
   decides. Every later one is told *answered elsewhere*, and each client that follows sees the
   ask close.
@@ -136,8 +167,8 @@ the change that writes it.
 - **A reply to a chat's question is a client's too,** where it was sent the whole question and
   every choice. Today the registry takes that answer from the window alone; this record widens
   it to a client that draws as much.
-- **The settle guard holds on every client** ([ADR 0097](0097-a-theme-is-bounded-data-and-may-set-every-token.md) §6,
-  #1695): an Allow pressed just after its row was drawn or moved does nothing. No notification
+- **The settle guard holds on every client** (#1695, `docs/ui-primitives.md`): an Allow pressed
+  just after its row was drawn or moved does nothing. No notification
   has an Allow or a Deny ([ADR 0121](0121-attention-what-waits-on-you-reaches-you-and-nothing-else-interrupts.md) §12).
 
 ### 6. What resumes after a lost connection
@@ -154,8 +185,8 @@ id, so a client may come back by another route and lose nothing.
 | following | not resumed by itself: the client sends its cursor again |
 
 A client with no connection may show its last snapshot, marked with the time it is from, and
-offers no Allow on it. A notification carries no content: it wakes the client, which follows from
-its cursor.
+offers no Allow on it. The push that wakes a client carries no content: the client follows from
+its cursor and writes the notification itself, or shows a general line where it cannot.
 
 ### 7. How long an older client keeps working
 
