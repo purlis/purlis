@@ -315,6 +315,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "answer_dispatch_arrival",
             "answer_pool_login",
             "answer_pool_tool",
+            "always_allow_pool_tool",
             "answer_run_grant",
             "answer_sandbox_offer",
             "answer_secret_ask",

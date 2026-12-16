@@ -3594,6 +3594,8 @@ pub struct Sent<'a> {
     pub pool: &'a str,
     /// That runner's device id.
     pub runner: &'a str,
+    /// Sent under the person's standing Allow, with no Ask for this run (#3409).
+    pub standing: bool,
 }
 
 /// **The request a run's values answer, as both chains name it** (#3406): the first 8 bytes of
@@ -3659,6 +3661,7 @@ impl Forwarded {
                 ("persona", Value::String(sent.persona.to_owned())),
                 ("tool", Value::String(self.tool.clone())),
                 ("request", Value::String(self.request.clone())),
+                ("standing_allow", Value::Bool(sent.standing)),
             ],
         );
     }

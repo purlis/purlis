@@ -84,6 +84,7 @@ pub fn normalised(what: GrantWhat, target: &str) -> Option<String> {
         | GrantWhat::Browser
         | GrantWhat::BrowserSite
         | GrantWhat::PoolLogin
+        | GrantWhat::PoolTool
         | GrantWhat::RunGrant => None,
     }
 }

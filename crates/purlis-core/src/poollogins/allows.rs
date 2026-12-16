@@ -342,6 +342,11 @@ impl OptIns {
         }
     }
 
+    /// The config folder the answers are kept in, where they are.
+    pub fn config_root(&self) -> Option<&Path> {
+        self.stored.as_deref()
+    }
+
     fn key(persona: &str, login: &str, pool: &str) -> Key {
         (persona.to_owned(), login.to_owned(), pool.to_owned())
     }

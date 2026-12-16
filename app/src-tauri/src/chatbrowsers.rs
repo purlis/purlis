@@ -1142,6 +1142,12 @@ impl ChatBrowsers {
         }
     }
 
+    /// **What the person said yes to on pools**: the logins' opt-ins and the tools' standing
+    /// Allows (#3409), one store.
+    pub fn pool_opt_ins(&self) -> &purlis_core::poollogins::OptIns {
+        &self.pool_logins
+    }
+
     /// **The pool login opt-ins in force** (#7190), for Settings' Granted list.
     pub fn pool_login_grants(&self) -> Vec<purlis_core::poollogins::Granted> {
         self.pool_logins.granted()
