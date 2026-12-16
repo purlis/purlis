@@ -591,10 +591,7 @@ fn a_tool_runs_with_its_own_vault_and_hand_over_and_nothing_more() {
     for file in [&other_key, &two, &Vec::new()] {
         let why = super::declared(None, &armed, &[], "devops", &asked("kubectl", file))
             .expect_err("not its hand-over");
-        assert!(
-            why.contains("a chat runs it with those values or some of them"),
-            "{why}"
-        );
+        assert!(why.contains("a chat runs it with exactly that"), "{why}");
         assert!(
             why.contains("`purlis secret exec devops --file KUBECONFIG=kubeconfig -- kubectl`"),
             "{why}"
@@ -665,6 +662,7 @@ fn value(var: &str, handed: Handed, key: &str) -> super::Value {
         var: var.to_owned(),
         handed,
         key: key.to_owned(),
+        optional: false,
     }
 }
 
@@ -913,8 +911,10 @@ fn a_tool_handed_several_values_runs_only_with_exactly_its_declared_set() {
     assert_eq!(ask("logs", &[pass], &[user], &[]), Ok(kibana()));
     /// A vault, then the `--file`, `--env` and `--dotenv` hand-overs asked for.
     type Asking<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str]);
-    let hostile: [Asking<'_>; 11] = [
+    let hostile: [Asking<'_>; 13] = [
         ("other", &[pass], &[user], &[]),
+        ("logs", &[pass], &[], &[]),
+        ("logs", &[], &[user], &[]),
         ("logs", &[], &[], &[]),
         ("logs", &[pass], &[user, "KIBANA_SPACE=space"], &[]),
         ("logs", &[pass, "EXTRA=kibana-username"], &[user], &[]),
@@ -2332,23 +2332,57 @@ fn a_line_that_cannot_run_plain_is_refused_with_plain() {
 
 // ---- part of a tool's values (#6963) ---------------------------------------------------------
 
-/// A call may ask for any of the declared values, each as it is declared, and for nothing else.
+/// A call may leave out only a value marked `optional`, and hands at least one.
 #[test]
-fn a_brokered_run_may_ask_for_any_of_a_tool_s_declared_values() {
+fn a_brokered_run_may_leave_out_only_the_values_marked_optional() {
+    let (mut tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            ADDR = { key = "addr", as = "env" },
+            READ = { key = "read", as = "env" },
+            WRITE = { key = "write", as = "env", optional = true } } } }"#,
+    );
+    assert_eq!(refused, Vec::<String>::new());
+    let tool = tools.pop().expect("one tool");
+    assert_eq!(
+        tool.whole(),
+        "curl with \"addr\" as ADDR env, \"read\" as READ env and \"write\" as WRITE env \
+         (optional) from vault logs"
+    );
     let armed = vec![Ready {
-        tool: kibana(),
+        tool,
         program: PathBuf::from("/usr/bin/curl"),
     }];
-    let pass = vec!["KIBANA_PASS=kibana-password".to_owned()];
-    let user = vec!["KIBANA_USER=kibana-username".to_owned()];
-    for (file, env) in [(&pass, &Vec::new()), (&Vec::new(), &user)] {
+    let ask = |env: &[&str]| {
+        let env: Vec<String> = env.iter().map(|one| (*one).to_owned()).collect();
         let asking = super::Asked {
             vault: "logs",
-            env,
-            file,
+            env: &env,
+            file: &[],
             dotenv: &[],
             program: "curl",
         };
-        super::declared(None, &armed, &[], "logs", &asking).expect("part of what it declares");
+        super::declared(None, &armed, &[], "logs", &asking).map(|_| ())
+    };
+    assert_eq!(ask(&["ADDR=addr", "READ=read"]), Ok(()));
+    assert_eq!(ask(&["ADDR=addr", "READ=read", "WRITE=write"]), Ok(()));
+    for short in [&["READ=read"][..], &["ADDR=addr"], &["WRITE=write"], &[]] {
+        let why = ask(short).expect_err("a required value is left out");
+        assert!(
+            why.contains("leaving out only what is marked optional"),
+            "{why}"
+        );
     }
+}
+
+#[test]
+fn a_non_boolean_optional_is_refused_when_the_charter_loads() {
+    let (tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            READ = { key = "read", as = "env", optional = "yes" } } } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert!(
+        refused[0].contains("values.READ.optional is not true or false"),
+        "{refused:?}"
+    );
 }

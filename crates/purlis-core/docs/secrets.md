@@ -201,10 +201,17 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
 
   Its script runs `purlis secret exec cloud --env AWS_ACCESS_KEY_ID=aws-access-key-id --env
   AWS_SECRET_ACCESS_KEY=aws-secret-access-key -- /usr/local/bin/aws`, so `aws s3 ls` in the chat
-  signs its requests with both. A chat's own `secret exec` of it may ask for any of the declared
-  values, each with its own variable and hand-over, and for nothing else: a call that only reads
-  asks for the read token alone, and a declared variable it leaves out is not set in the run,
-  not even to the chat's own value (#6963). The Allow is over the whole declaration. A tool is written one way or the other, never both; it takes at most 16 values, each in a
+  signs its requests with both. A chat's own `secret exec` of it asks for every declared value,
+  each with its own variable and hand-over, and for nothing else. A value may be left out only
+  where its declaration says `optional = true` (#6963):
+
+  ```toml
+  WRITE_TOKEN = { key = "triage-token", as = "env", optional = true }
+  ```
+
+  A call that only reads then leaves the write token out. A variable it leaves out is not set in
+  the run, not even to the chat's own value. The Allow's line says which values are optional.
+  Leave a server's address, or anything else that says where a credential goes, without it. A tool is written one way or the other, never both; it takes at most 16 values, each in a
   variable of its own.
 
   **curl reads no credential from a variable by itself**, and a chat's `$VAR` on the command

@@ -32,6 +32,7 @@ fn file(var: &str, key: &str) -> Value {
         var: var.to_owned(),
         handed: Handed::File,
         key: key.to_owned(),
+        optional: false,
     }
 }
 

@@ -477,7 +477,7 @@ fn a_declared_tools_run_is_exactly_as_it_was_and_asks_nothing() {
     assert!(
         refusal(&frames)
             .0
-            .contains("a chat runs it with those values or some of them"),
+            .contains("a chat runs it with exactly that"),
         "{frames:?}"
     );
     assert!(asks.open_runs().is_empty());

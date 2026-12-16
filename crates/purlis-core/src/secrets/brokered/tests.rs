@@ -2385,7 +2385,7 @@ fn a_vault_tagged_for_another_persona_is_refused_naming_both_ways_forward() {
          vault is tagged for, do the work, dispatch to it: `purlis dispatch --to ops`. A chat's \
          persona is fixed for its life, so nothing run in this chat changes which vaults it may \
          use. This run is devops's tool sh, declared at \
-         [sandbox.personas.devops].tools.sh in the project's settings."
+         sandbox.personas.devops.tools.sh in charter.toml."
     );
 }
 
@@ -2508,13 +2508,13 @@ fn a_grant_for_a_vault_the_registry_no_longer_holds_opens_nothing() {
     assert_eq!(
         refusal(&frames),
         "no vault named 'gone'. Register one with `purlis vault add gone`. This run is devops's tool sh, declared at \
-         [sandbox.personas.devops].tools.sh in the project's settings."
+         sandbox.personas.devops.tools.sh in charter.toml."
     );
     let typo = served(&asker(root, Some("devops")), wants_token(root, "op"));
     assert_eq!(
         refusal(&typo),
         "no vault named 'op'. Register one with `purlis vault add op`. This run is devops's tool sh, declared at \
-         [sandbox.personas.devops].tools.sh in the project's settings."
+         sandbox.personas.devops.tools.sh in charter.toml."
     );
     for why in [refusal(&frames), refusal(&typo)] {
         assert!(!why.contains("Allow"), "{why}");
@@ -3978,11 +3978,13 @@ fn a_partial_run_is_handed_what_it_asks_for_and_nothing_the_chat_set_in_its_plac
                     var: "PASS".into(),
                     handed: Handed::Env,
                     key: "TOKEN".into(),
+                    optional: false,
                 },
                 Value {
                     var: "PGHOST".into(),
                     handed: Handed::Env,
                     key: "KUBECONFIG".into(),
+                    optional: true,
                 },
             ],
             ..Tool::one("sh", "team", "PASS", Handed::Env, "TOKEN")
@@ -4022,8 +4024,7 @@ fn a_tool_run_that_fails_on_its_vault_names_the_tool_and_its_declaration() {
     assert!(why.contains("no vault named 'sentry'"), "{why}");
     assert!(
         why.contains(
-            "This run is devops's tool sh, declared at [sandbox.personas.devops].tools.sh in \
-             the project's settings."
+            "This run is devops's tool sh, declared at sandbox.personas.devops.tools.sh in charter.toml."
         ),
         "{why}"
     );
@@ -4055,7 +4056,7 @@ fn a_declared_tool_asked_for_anything_but_its_own_hand_over_is_refused() {
             panic!("one refusal for {env:?} {file:?} {dotenv:?}: {frames:?}");
         };
         assert!(
-            why.contains("a chat runs it with those values or some of them"),
+            why.contains("a chat runs it with exactly that"),
             "{env:?} {file:?} {dotenv:?}: {why}"
         );
     }
@@ -4082,11 +4083,13 @@ fn a_tool_handed_several_values_runs_with_exactly_them_and_nothing_else() {
                     var: "CONF".into(),
                     handed: Handed::File,
                     key: "KUBECONFIG".into(),
+                    optional: false,
                 },
                 Value {
                     var: "PASS".into(),
                     handed: Handed::Env,
                     key: "TOKEN".into(),
+                    optional: false,
                 },
             ],
             ..Tool::one("sh", "team", "PASS", Handed::Env, "TOKEN")
@@ -4114,7 +4117,9 @@ fn a_tool_handed_several_values_runs_with_exactly_them_and_nothing_else() {
     );
     /// The `--file`, `--env` and `--dotenv` hand-overs asked for, then the vault.
     type Asking<'a> = (&'a [&'a str], &'a [&'a str], &'a [&'a str], &'a str);
-    let hostile: [Asking<'_>; 6] = [
+    let hostile: [Asking<'_>; 8] = [
+        (&["CONF=KUBECONFIG"], &[], &[], "team"),
+        (&[], &["PASS=TOKEN"], &[], "team"),
         (
             &["CONF=KUBECONFIG", "MORE=TOKEN"],
             &["PASS=TOKEN"],
@@ -4254,6 +4259,7 @@ fn shop_login_armed(vault: &str, key: &str, user: Option<&str>) -> crate::sandbo
             var: USER_VAR.into(),
             handed: Handed::File,
             key: user.into(),
+            optional: false,
         });
     }
     Ready {

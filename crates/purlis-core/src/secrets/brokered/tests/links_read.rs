@@ -250,6 +250,7 @@ fn a_run_with_a_key_out_of_reach_is_refused_before_its_notice_asks_for_another()
         var: "Y".into(),
         handed: Handed::Env,
         key: "ABSENT".into(),
+        optional: false,
     });
     chat.confines.as_mut().unwrap().tools.push(Ready {
         tool,
