@@ -2045,3 +2045,112 @@ fn the_explorer_says_why_a_step_10_through_the_trash_could_not_remove_it() {
     let said = the_window_says(&at, &swept, &failed, true, |_| None).unwrap_err();
     assert!(said.contains("cannot tell"), "{said}");
 }
+
+// ----- a branch of its own in another workspace, and a handoff's (#1472) ----------------
+
+#[test]
+fn a_dispatch_names_a_workspace_and_a_branch_of_its_own_there_in_one_word() {
+    let there = |repo: Option<&str>| {
+        Ok(Some(Where::WorktreeThere {
+            workspace: "beta".to_owned(),
+            repo: repo.map(str::to_owned),
+        }))
+    };
+    assert_eq!(asked(Some("workspace:beta:worktree")), there(None));
+    assert_eq!(
+        asked(Some("workspace:beta:worktree:api")),
+        there(Some("api"))
+    );
+    assert_eq!(
+        asked(Some("workspace:beta:worktree:../api")),
+        Err(Refused::RepoName("../api".to_owned()))
+    );
+    assert_eq!(
+        asked(Some("workspace:../x:worktree")),
+        Err(Refused::WorkspaceName("../x".to_owned()))
+    );
+    // Any other `:` stays in the name, which no workspace's holds.
+    assert_eq!(
+        asked(Some("workspace:beta:branch")),
+        Err(Refused::WorkspaceName("beta:branch".to_owned()))
+    );
+}
+
+#[test]
+fn a_branch_asked_for_in_another_workspace_is_cut_from_that_workspace_s_clone() {
+    let (_dir, root) = project();
+    let api = clone_in(&root, "alpha", "api");
+    let there = || Where::WorktreeThere {
+        workspace: "beta".to_owned(),
+        repo: None,
+    };
+    let refused = |repos: &[&str]| {
+        Err(Refused::NoRepoThere {
+            workspace: "beta".to_owned(),
+            named: None,
+            repos: repos.iter().map(|repo| (*repo).to_owned()).collect(),
+        })
+    };
+
+    assert_eq!(ground(&root, Some(there()), None, Some(&api)), refused(&[]));
+    clone_in(&root, "beta", "web");
+    assert_eq!(
+        ground(&root, Some(there()), None, Some(&api)),
+        Ok(by_default("beta", "web"))
+    );
+    clone_in(&root, "beta", "db");
+    assert_eq!(
+        ground(&root, Some(there()), None, Some(&api)),
+        refused(&["db", "web"])
+    );
+    assert_eq!(
+        refused(&["db", "web"]).unwrap_err().say(),
+        "workspace 'beta' holds more than one repo's clone ('db' and 'web'), so `:worktree` \
+         does not say which one to cut a branch from. Name one: `--in \
+         workspace:beta:worktree:<repo>`."
+    );
+}
+
+#[test]
+fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
+    let (_dir, root) = project();
+    let api = clone_in(&root, "alpha", "api");
+    for (name, front) in [("web", "dispatch-isolation: worktree\n"), ("ops", "")] {
+        std::fs::create_dir_all(root.join("personas").join(name)).unwrap();
+        std::fs::write(
+            root.join("personas").join(name).join("persona.md"),
+            format!("---\nname: {name}\ndescription: d\n{front}---\n# {name}\n"),
+        )
+        .unwrap();
+    }
+    let gave_way = Ground::Asker { fell_back: true };
+    let as_asked = Ground::Asker { fell_back: false };
+    let of = |ws: &str, persona| ground_of_a_handoff(&root, ws, persona, Some(&api));
+
+    // No clone there, or no workspace yet: the default gives way.
+    assert_eq!(of("beta", Some("web")), gave_way);
+    assert_eq!(of("gamma", Some("web")), gave_way);
+    clone_in(&root, "beta", "site");
+    assert_eq!(of("beta", Some("web")), by_default("beta", "site"));
+    assert_eq!(of("beta", Some("ops")), as_asked);
+    assert_eq!(of("beta", None), as_asked);
+    // Into the asking chat's own workspace: cut from where that chat stands.
+    assert_eq!(
+        of("alpha", Some("web")),
+        Ground::Worktree(Repo {
+            workspace: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            piece: None,
+            from_default: false,
+        })
+    );
+}
+
+#[test]
+fn a_line_under_the_stamp_is_whole_and_ends_above_the_brief() {
+    let long = "x".repeat(400);
+    assert_eq!(
+        under_the_stamp("stamp\nnote\n\nbrief\n\nmore", &long),
+        format!("stamp\nnote\n⟨{long}⟩\n\nbrief\n\nmore")
+    );
+}

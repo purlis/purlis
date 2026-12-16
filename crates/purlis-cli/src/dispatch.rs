@@ -226,7 +226,7 @@ pub struct Options<'a> {
     /// `--profile`: one of the project's harness profiles, and one of those the project
     /// lists for the persona where it lists any (#1509).
     pub profile: Option<&'a str>,
-    /// `--in`: `worktree`, or `workspace:<name>` (#1453).
+    /// `--in`: `worktree`, `workspace:<name>` (#1453), or `workspace:<name>:worktree` (#1472).
     pub place: Option<&'a str>,
     /// `--long`: a long-running task (#3905), whose notes are its heartbeat and which purlis
     /// never asks for a report.
@@ -592,10 +592,14 @@ pub fn send(
 /// ([`A_WORKTREE_TAKES_AT_MOST`]): `--in worktree` or `--in worktree:<repo>`, or no `--in` to
 /// a persona whose definition says `dispatch-isolation: worktree` (#3903), whose cut asks the
 /// remote for its default branch where the asking chat stands in a workspace's own folder.
-fn may_cut_a_worktree(root: &std::path::Path, place: Option<&str>, persona: Option<&str>) -> bool {
+pub(crate) fn may_cut_a_worktree(
+    root: &std::path::Path,
+    place: Option<&str>,
+    persona: Option<&str>,
+) -> bool {
     use purlis_core::dispatchplace::{Where, asked, isolates};
     match asked(place) {
-        Ok(Some(Where::Worktree(_))) => true,
+        Ok(Some(Where::Worktree(_) | Where::WorktreeThere { .. })) => true,
         Ok(None) => persona.is_some_and(|persona| isolates(root, persona)),
         Ok(Some(Where::Workspace(_))) | Err(_) => false,
     }
@@ -603,7 +607,8 @@ fn may_cut_a_worktree(root: &std::path::Path, place: Option<&str>, persona: Opti
 
 /// How long the app has to answer a dispatch that cuts a worktree: a checkout of the repo,
 /// then the chat's start. Still a bound, for the reason every wait here is one.
-const A_WORKTREE_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const A_WORKTREE_TAKES_AT_MOST: std::time::Duration =
+    std::time::Duration::from_secs(120);
 
 /// What a chat is told where the app did not answer in time, after `tries` tries. **It is not
 /// told nothing started**: the app may still be cutting the worktree or starting the chat. It

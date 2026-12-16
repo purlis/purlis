@@ -16672,3 +16672,185 @@ fn a_started_task_is_kept_for_its_token_a_hold_briefly_and_a_refusal_not_at_all(
         ANSWERED_AGAIN_FOR
     );
 }
+
+// ----- a branch in the workspace a handoff or a dispatch names (#1472) ------------------
+
+/// [`a_plane_with_personas`], with `steward` working in a worktree of its own by default.
+fn a_plane_where_steward_isolates() -> Plane {
+    let plane = a_plane_with_personas();
+    std::fs::write(
+        plane.root.join("personas/steward/persona.md"),
+        "---\nname: steward\ndescription: keeps the project\ndispatch-isolation: worktree\n\
+         ---\n# steward\n",
+    )
+    .expect("its definition");
+    plane
+}
+
+/// #1472: a handoff names its workspace and takes no `--in`, so its persona's
+/// `dispatch-isolation: worktree` gives its chat a branch of its own there, and gives way
+/// where that workspace holds no repo.
+#[test]
+fn a_handoff_to_a_persona_that_isolates_works_on_a_branch_of_its_own_where_it_moves() {
+    let plane = a_plane_where_steward_isolates();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+
+    // Before alpha holds a repo, the default gives way, and the asking chat is told.
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, note } = said else {
+        panic!("opened, not {said:?}")
+    };
+    assert_eq!(
+        note,
+        Some(purlis_core::dispatchplace::handoff_fell_back_note(
+            "steward", "alpha"
+        ))
+    );
+    assert_eq!(record_of(&held, chat).place.worktree, None);
+
+    let clone = a_clone(held.root());
+    let main = git(&clone, &["rev-parse", "refs/heads/main"]);
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, note } = said else {
+        panic!("opened, not {said:?}")
+    };
+
+    let record = record_of(&held, chat);
+    let tree = record.place.worktree.clone().expect("a worktree");
+    let branch = tree.branch.clone().expect("its branch");
+    assert!(branch.starts_with("handoff-"), "{branch}");
+    assert_eq!(record.mode, purlis_core::dispatchrecord::Mode::Handoff);
+    assert!(!record.report_owed, "a handoff owes no report");
+    assert_eq!(record.task, None);
+    assert_eq!(record.place.workspace.as_deref(), Some("alpha"));
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    let child = held.chats().recorded_chat(chat).expect("recorded");
+    assert_eq!(
+        child.cwd.as_deref().map(|cwd| cwd.canonicalize().unwrap()),
+        Some(folder.canonicalize().expect("the worktree is there"))
+    );
+    let note = note.expect("the asking chat is told the branch");
+    assert!(
+        note.contains(&format!(
+            "it works in a worktree of its own, on the branch `{branch}` in api"
+        )),
+        "{note}"
+    );
+    // The new chat is told under its stamp, above the brief.
+    let told = purlis_core::dispatchplace::told_the_handed_off_chat(
+        "api",
+        &branch,
+        purlis_core::dispatchplace::starts_sandboxed(held.root()),
+    );
+    let expected = format!("⟨{told}⟩\n\n# Ship it");
+    let handed = || {
+        plane
+            .runs()
+            .iter()
+            .any(|argv| argv.last().is_some_and(|last| last.contains(&expected)))
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while !handed() && Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(handed(), "{:?}", plane.runs());
+    // Nothing was merged.
+    assert_eq!(git(&clone, &["rev-parse", "refs/heads/main"]), main);
+}
+
+#[test]
+fn a_task_may_name_another_workspace_and_a_branch_of_its_own_there() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    a_clone(held.root());
+    let beta = held.root().join("workspaces/beta");
+    std::fs::create_dir_all(&beta).expect("beta");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &beta);
+
+    let (said, _) = dispatch_in(
+        &held,
+        &id,
+        &Tickets::default(),
+        asking,
+        (None, "check the queue"),
+        "workspace:alpha:worktree",
+    );
+
+    let Answer::Dispatched { chat, works, .. } = said else {
+        panic!("dispatched, not {said:?}")
+    };
+    let tree = the_worktree(&held, chat);
+    let branch = tree.branch.clone().expect("its branch");
+    let works = works.expect("where it works");
+    assert!(
+        works.starts_with(&format!(
+            "in workspace 'alpha', in a worktree of its own, on the branch `{branch}` in api"
+        )),
+        "{works}"
+    );
+    assert_eq!(
+        record_of(&held, chat).place.workspace.as_deref(),
+        Some("alpha")
+    );
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    let child = held.chats().recorded_chat(chat).expect("recorded");
+    assert_eq!(
+        child.cwd.as_deref().map(|cwd| cwd.canonicalize().unwrap()),
+        Some(folder.canonicalize().expect("the worktree is there"))
+    );
+}
+
+/// D-1453-16 holds for a branch in another workspace as it does for the workspace alone.
+#[test]
+fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    a_clone(held.root());
+    held.chats().recorded_as_confined(steward);
+    its_harness_reports(&held, steward, true);
+    let before = held.chats().open_now().len();
+
+    let (said, _) = dispatch_in(
+        &held,
+        &id,
+        &Tickets::default(),
+        steward,
+        (None, "check prod"),
+        "workspace:alpha:worktree",
+    );
+
+    let crossing = purlis_core::dispatchplace::Refused::NobodyToAsk {
+        workspace: "alpha".to_owned(),
+        asking: Some("steward".to_owned()),
+        target: Some("steward".to_owned()),
+    }
+    .say();
+    assert_eq!(
+        said,
+        Answer::No {
+            why: purlis_core::dispatchaway::told(&crossing)
+        }
+    );
+    assert_eq!(held.chats().open_now().len(), before);
+    assert!(
+        !held.root().join("workspaces/alpha/.worktrees").exists(),
+        "nothing was cut"
+    );
+    held.chats().end_all();
+}
