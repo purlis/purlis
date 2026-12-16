@@ -1218,7 +1218,7 @@ impl<'a> CouldRun<'a> {
         if let Some(words) = words.as_deref()
             && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
         {
-            let it = shellwrap::split_env_chdir(words);
+            let it = shellwrap::split_env_chdir(&as_handed(words));
             if (SOURCING.contains(&prog.as_str())
                 && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
                 || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
@@ -1259,7 +1259,16 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    program_named(&shellwrap::split_env_chdir(words))
+    program_named(&shellwrap::split_env_chdir(&as_handed(words)))
+}
+
+/// `words`, split from a line on blanks alone, each as [`as_the_shell_hands_it`]: the words a
+/// heredoc's reading hands [`shellwrap`] to name a program from (#9663).
+fn as_handed(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .map(|w| as_the_shell_hands_it(w).into_owned())
+        .collect()
 }
 
 /// [`opener_program`] of words already placed.
@@ -1469,12 +1478,14 @@ const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "floc
 /// [`shellwrap::split_env`] strips a redirection that is a token of its own, as the lexer hands
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
+///
+/// Each word left is as [`as_the_shell_hands_it`], as [`opener_program`] reads it.
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
     let mut i = 0usize;
     while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
         i += taken;
     }
-    words.get(i..).unwrap_or_default().to_vec()
+    as_handed(words.get(i..).unwrap_or_default())
 }
 
 /// How many words a redirection that `word` begins takes, itself among them, or `None` when
@@ -3875,6 +3886,27 @@ fn spell(source: &str) -> SpelledWord {
     }
     word.one_variable = word.built && variables == 1 && others == 0 && literals == 0;
     word
+}
+
+/// The words a reading of the CLI's `secret exec` compares whole: its verb, and the `--` after
+/// which the CLI runs what follows (`shellwrap::secret_exec_command`).
+const COMPARED_WHOLE: [&str; 4] = ["--", "secret", "exec", "persona"];
+
+/// `word`, split from a line on blanks alone, as the shell hands it on where it unquotes to one
+/// of [`COMPARED_WHOLE`]: `'--'`, `"--"`, `\--`, `$'--'` and `ex''ec` reach the CLI as `--` and
+/// `exec`, so a reading that compares them as written would take another word for the command
+/// it runs (#9663). The word is read as the lexer reads a string a shell is handed
+/// ([`shellseg::shell_split`]), and any other word is left as it is written: one that is not
+/// one word to the shell, holds a part the shell builds (`$D`, `$( … )`, which stay in the
+/// lexer's text), or leaves a quotation open. Linear in the word.
+pub(crate) fn as_the_shell_hands_it(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains(['\'', '"', '\\']) {
+        return word.into();
+    }
+    match shellseg::shell_split(word).as_deref() {
+        Ok([one]) if COMPARED_WHOLE.contains(&one.as_str()) => one.clone().into(),
+        _ => word.into(),
+    }
 }
 
 /// A segment's program, where the shell builds it.

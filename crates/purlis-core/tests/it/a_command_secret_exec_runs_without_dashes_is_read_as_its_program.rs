@@ -738,3 +738,74 @@ fn a_merge_behind_a_shell_filled_separator_in_a_shell_string_is_held_as_written_
     }
     assert!(missed.is_empty(), "{}", missed.join("\n"));
 }
+
+/// The spellings of `--` that the shell hands a program as `--` (#9663).
+const QUOTED_DASHES: &[&str] = &["'--'", "\"--\"", "\\--", "-''-"];
+
+/// A text a heredoc in a substitution hands the runner in front of it, which runs it.
+const HANDED_A_GIT_WRITE: &str = "\"$(cat <<'EOF'\ngit add -A\nEOF\n)\"";
+
+/// **A `--` the shell unquotes is the CLI's `--`** (#9663): `secret exec` runs what follows
+/// it, so a runner there runs the text a heredoc hands it, as it does after a `--` written
+/// plainly, and not the word before it.
+#[test]
+fn a_runner_after_a_secret_execs_quoted_dashes_is_held_as_after_dashes_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for front in [
+        "purlis secret exec devops ls",
+        "purlis persona secret exec --persona ops echo hi",
+    ] {
+        for dashes in QUOTED_DASHES {
+            for runner in ["watch", "su -c", "ssh h", "script -c"] {
+                pairs.push((
+                    format!("{front} {dashes} {runner} {HANDED_A_GIT_WRITE}"),
+                    format!("{front} -- {runner} {HANDED_A_GIT_WRITE}"),
+                ));
+            }
+        }
+    }
+    p.refused_where(&pairs);
+}
+
+/// **A verb word the shell unquotes is the CLI's verb** (#9663): `'secret' exec` and
+/// `ex''ec` reach the CLI as `secret exec`.
+#[test]
+fn a_secret_exec_whose_verb_is_quoted_is_held_as_the_verb_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let pairs: Vec<(String, String)> = [
+        "purlis 'secret' exec devops",
+        "purlis \"secret\" ex''ec devops",
+        "purlis 'persona' secret exec --persona ops",
+        "purlis persona secret e\\xec",
+    ]
+    .iter()
+    .map(|front| {
+        (
+            format!("{front} -- watch {HANDED_A_GIT_WRITE}"),
+            format!("purlis secret exec devops -- watch {HANDED_A_GIT_WRITE}"),
+        )
+    })
+    .collect();
+    p.refused_where(&pairs);
+}
+
+/// **An option whose value is `--`, with no `secret exec` in front**: a quoted `--` is read as
+/// the `--` written plainly, whatever the runner makes of it as its option's value (#9663).
+#[test]
+fn a_shell_after_an_options_quoted_dashes_value_is_held_as_after_dashes_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for runner in ["watch -n", "nice -n", "timeout", "parallel -j"] {
+        for dashes in QUOTED_DASHES {
+            pairs.push((
+                format!("{runner} {dashes} sh -c {HANDED_A_GIT_WRITE}"),
+                format!("{runner} -- sh -c {HANDED_A_GIT_WRITE}"),
+            ));
+        }
+    }
+    p.refused_where(&pairs);
+}
