@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797388642509,
+  "lastUpdate": 1797394636251,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -78624,6 +78624,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6946635,
             "unit": "ms",
             "extra": "median of 5 runs: 101.234, 101.483, 101.695, 102.063, 103.029 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "acac868920e38d5a29f1b8b762c13e45b1036b24",
+          "message": "A dispatch to a pool is answered in its ask, and the answer can be kept: this chat, or its persona in its workspace (#9677) (#9680)\n\n* Pool dispatch grant: allow a pool once, with an in-card Approve (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool dispatch grant: the new files the first commit left out (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool dispatch grant: rustfmt, and a pool move's options stand on its row (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool move story: Tab on past the scope switch to Approve (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool move story: its baselines, drawn by the pull request's stories run (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool dispatch grant: serve-list, lane-writes read, tier wording and the hand-written grant test (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool dispatch grant: bindings.ts and uiRpc.ts as the commands generate them (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* Pool grants end with their persona or pool, are ordered by the lane-writes guard, and the persona keep is held to the card's workspace (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* The window's dispatch lane holds Approve with a keep (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* A runner chat uses no persona pool grant, and a chat's yes ends with its pool (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward\n\n* A pool forgotten on the pin-changed path, or whose removal fails, ends what chats were let do on it (#9677)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9X7GF9MSFP1P8JDR4MPMEGW\nPurlis-Persona: steward",
+          "timestamp": "2026-12-16T03:26:25Z",
+          "tree_id": "0cef98bda489b4546acc8c9110e5774c944372c8",
+          "url": "https://github.com/purlis/purlis/commit/acac868920e38d5a29f1b8b762c13e45b1036b24"
+        },
+        "date": 1797394619855,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6971855,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.694, 0.697, 0.700, 0.733 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.622777499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.217, 16.477, 16.623, 16.732, 16.847 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2393355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.248, 101.383, 102.239, 102.700, 102.744 ms"
           }
         ]
       }
