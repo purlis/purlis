@@ -16855,6 +16855,50 @@ fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant
     held.chats().end_all();
 }
 
+/// ADR 0072 §4, for a record of a handoff (#1472): discarding its folder keeps the branch that
+/// holds a commit, and Delete branch refuses it.
+#[test]
+fn discarding_a_handoff_s_folder_keeps_its_unmerged_branch_and_it_cannot_be_deleted() {
+    use crate::dispatches::{discard, loss_of};
+
+    let plane = a_plane_where_steward_isolates();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let clone = a_clone(held.root());
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, .. } = said else {
+        panic!("opened, not {said:?}")
+    };
+    let record = record_of(&held, chat);
+    assert_eq!(record.mode, purlis_core::dispatchrecord::Mode::Handoff);
+    let tree = the_worktree(&held, chat);
+    let branch = tree.branch.clone().expect("its branch");
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    std::fs::write(folder.join("fix.txt"), "fixed\n").expect("its work");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "fix"]);
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let _ = held.close_chat(chat);
+
+    let loss = loss_of(&held, &record.id).expect("what would be lost");
+    assert_eq!(loss.unmerged, 1);
+    assert_eq!(discard(&held, &record.id, &loss), Ok(()));
+    assert!(folder.symlink_metadata().is_err(), "its folder is gone");
+    let kept = format!("refs/heads/{branch}");
+    assert_eq!(git(&clone, &["rev-parse", &kept]), tip);
+
+    assert_eq!(
+        crate::taskchanges::delete_branch(&held, &record.id, tip.trim()),
+        Err(purlis_core::dispatchplace::NotDeleted::NotMerged.in_window("api", &branch))
+    );
+    assert_eq!(git(&clone, &["rev-parse", &kept]), tip);
+}
+
 // ----- the inline `--settings` cases at the joined start (#3187) ------------------------
 
 /// A profile whose command is `work`'s with `--settings=<settings>`, as `[policy] mode`
