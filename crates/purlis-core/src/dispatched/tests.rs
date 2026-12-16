@@ -390,6 +390,22 @@ fn a_report_kept_for_a_workspace_types_nothing_into_anyone() {
     assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new());
 }
 
+/// #8411: a follow-up that landed as its turn began was read by that turn, so no line is typed
+/// after it to say something is attached where nothing is.
+#[test]
+fn a_chat_whose_turn_has_what_landed_is_typed_no_line_about_it() {
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::FollowUp);
+    ledger.landed(ASKER, Landed::Question(TASK));
+    ledger.landed(ASKER, Landed::Report(TASK));
+
+    ledger.handed_messages(ASKER);
+    assert!(ledger.line_coming(ASKER, WAITING, false), "the report");
+
+    ledger.handed_reports(ASKER);
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new());
+}
+
 #[test]
 fn a_line_is_coming_while_something_landed_that_the_chat_will_be_typed_about() {
     let mut ledger = Ledger::default();

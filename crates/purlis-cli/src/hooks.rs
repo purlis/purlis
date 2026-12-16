@@ -442,12 +442,15 @@ pub fn sessionstart(payload: &str, now: Option<&str>) {
             // A Codex chat is told the rest in hooks of their own, each with the 10,000 bytes
             // Codex keeps of one (#5935): the notes and the quoted ([`sessionstart_part`]).
             let parts = if purlis_core::harness::codex::briefed_in_parts(&env) {
-                purlis_core::briefing::parts_of(&ask, piece, purlis_core::briefing::Part::Briefing)
+                let briefing = purlis_core::briefing::Part::Briefing;
+                (purlis_core::briefing::parts_of(&ask, piece, briefing), None)
             } else {
                 let mut parts = purlis_core::briefing::parts(&ask, piece);
-                parts.extend(from_others(hook, &ask));
-                parts
+                let (others, kept) = from_others(hook, &ask);
+                parts.extend(others);
+                (parts, Some(kept))
             };
+            let (parts, kept) = parts;
             if let Some(frozen) = frozen {
                 // A panic in it is the hook's own, as it was when it ran in line.
                 frozen
@@ -456,6 +459,10 @@ pub fn sessionstart(payload: &str, now: Option<&str>) {
             }
             if let Some(line) = purlis_core::briefing::emitted(&parts) {
                 say(&line);
+            }
+            // Printed: the reports kept for this place are this chat's (#8411).
+            if let Some(kept) = kept {
+                kept.handed_over(hook.root);
             }
         });
     });
@@ -477,9 +484,13 @@ fn briefing_ask<'a>(hook: &'a Hook) -> purlis_core::briefing::Ask<'a> {
 /// kept for its place, and where it is working. The end of Claude Code's briefing, and of a
 /// Codex chat's quoted hook ([`purlis_core::harness::codex::QUOTED_WORD`]).
 ///
-/// It does more than read: it takes the reports kept for the chat's place, and tells each
+/// It does more than read: it hands the chat the reports kept for its place, which its caller
+/// says it has once printed ([`crate::dispatch::Reports::handed_over`]), and tells each
 /// extension that hears it that a chat started. So it runs once a chat, in one hook.
-fn from_others(hook: &Hook, ask: &purlis_core::briefing::Ask) -> Vec<String> {
+fn from_others(
+    hook: &Hook,
+    ask: &purlis_core::briefing::Ask,
+) -> (Vec<String>, crate::dispatch::Reports) {
     let mut parts = Vec::new();
     let workspace = purlis_core::briefing::workspace_of(ask);
     // Where this session is: a chat at the plane root is in no workspace (SI-1b), so it takes
@@ -520,9 +531,9 @@ fn from_others(hook: &Hook, ask: &purlis_core::briefing::Ask) -> Vec<String> {
     let kept = if starting {
         crate::dispatch::handbacks(hook.root, purlis_core::handback::For::Place(&place))
     } else {
-        Vec::new()
+        crate::dispatch::Reports::default()
     };
-    if let Some(reports) = purlis_core::handback::context(&kept, true) {
+    if let Some(reports) = purlis_core::handback::context(&kept.handed, true) {
         parts.push(reports);
     }
     // Where this chat is working (#1450): who asked for it, its sibling tasks and the other
@@ -530,7 +541,7 @@ fn from_others(hook: &Hook, ask: &purlis_core::briefing::Ask) -> Vec<String> {
     if let Some(working) = crate::whereworking::briefing(hook.now) {
         parts.push(working);
     }
-    parts
+    (parts, kept)
 }
 
 /// **A part of a Codex chat's briefing, as a `SessionStart` hook's output of its own** (#5935):
@@ -546,11 +557,17 @@ pub fn sessionstart_part(part: purlis_core::briefing::Part, payload: &str, now: 
         }
         let ask = briefing_ask(hook);
         let mut parts = purlis_core::briefing::parts_of(&ask, None, part);
+        let mut kept = None;
         if part == purlis_core::briefing::Part::Quoted {
-            parts.extend(from_others(hook, &ask));
+            let (others, reports) = from_others(hook, &ask);
+            parts.extend(others);
+            kept = Some(reports);
         }
         if let Some(line) = purlis_core::briefing::emitted(&parts) {
             say(&line);
+        }
+        if let Some(kept) = kept {
+            kept.handed_over(hook.root);
         }
     });
 }
@@ -631,24 +648,27 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
         // The app's number for this chat, which is what a report is left under. A chat the app
         // did not start has none, and nothing was left for it.
         let chat: Option<u32> = env(purlis_core::hookwire::CHAT_ENV).and_then(|id| id.parse().ok());
-        // **The app is asked first, and the files are taken after** (#1496). An ask can wait
-        // on the app, and a hook can be ended while it waits: a report or a message taken off
-        // disk before that would be lost with it. So: what the person said to this chat in
-        // the purlis window (their answer to a question this task asked, or word that they
-        // answered one a task of its asked), which is the app's own to say and is read from
-        // no file; and one line when where this chat is working has changed since it was
-        // last told (#1450), by the app's own count of what it was told.
+        // **Nothing is taken off disk, or said to be had, before this hook has printed**
+        // (#1496, #8411). An ask can wait on the app, and a hook can be ended while it
+        // waits: a report or a message taken before that would be lost with it. What the
+        // person said to this chat in the purlis window (their answer to a question this
+        // task asked, or word that they answered one a task of its asked) is the app's own
+        // to say and is read from no file; and one line says when where this chat is working
+        // has changed since it was last told (#1450), by the app's own count of what it was
+        // told.
         let person = chat.and_then(|_| crate::dispatch::from_the_person());
         let working = crate::whereworking::update(hook.now);
-        if let Some(chat) = chat {
+        // Read here and taken only once printed, below (#8411).
+        let taken = chat.map(|chat| {
             let reports =
                 crate::dispatch::handbacks(hook.root, purlis_core::handback::For::Chat(chat));
-            parts.extend(purlis_core::handback::context(&reports, false));
+            parts.extend(purlis_core::handback::context(&reports.handed, false));
             // And what the chat that dispatched this one, or a task it dispatched, sent it
             // (#1442): quoted as data, as a report is.
             let messages = crate::dispatch::messages(hook.root, chat);
-            parts.extend(purlis_core::dispatchtalk::context(&messages));
-        }
+            parts.extend(purlis_core::dispatchtalk::context(&messages.said));
+            (reports, messages)
+        });
         parts.extend(person.as_ref().map(|person| person.told.clone()));
         parts.extend(working);
         // What the operator changed since this chat's last turn (ADR 0084 §8): context on a
@@ -659,6 +679,10 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
                 "UserPromptSubmit",
                 &parts.join("\n\n"),
             ));
+        }
+        if let Some((reports, messages)) = taken {
+            reports.handed_over(hook.root);
+            messages.handed_over(hook.root);
         }
         // **Only now does the turn have what the person said**: it is printed. Said to the
         // app after that and never before, so a hook ended anywhere above loses nothing: the

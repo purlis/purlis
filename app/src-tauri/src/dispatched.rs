@@ -638,7 +638,8 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }),
         // The reports this chat's turn read, in its own folder or its place's, and no other:
         // taken off disk here, where the folder is the app's to write (#3718's first slice).
-        What::TookHandbacks { folder, names } => {
+        What::OwnHandbacks { folder, names } | What::TookHandbacks { folder, names } => {
+            let take = matches!(asked.what, What::TookHandbacks { .. });
             let place = held
                 .chats()
                 .chat_at(asker)
@@ -658,9 +659,17 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             if !its_own.iter().flatten().any(|own| own == folder) {
                 return no("those reports are not this chat's to take".to_owned());
             }
-            task(Answered::Took {
-                taken: purlis_core::handback::took_waiting(held.root(), folder, names),
-            })
+            if !take {
+                return task(Answered::Took {
+                    taken: purlis_core::handback::own_waiting(held.root(), folder, names),
+                });
+            }
+            let taken = purlis_core::handback::took_waiting(held.root(), folder, names);
+            let own = purlis_core::handback::For::Chat(asker);
+            if purlis_core::handback::waiting(held.root(), own).is_empty() {
+                held.tasks().ledger().handed_reports(asker);
+            }
+            task(Answered::Took { taken })
         }
         // The messages waiting for this chat that its turn read, and no other chat's.
         What::TookMessages { names } => {
@@ -669,6 +678,9 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             ledger(held)
                 .talk
                 .handed(&taken, now_secs(SystemTime::now()));
+            if purlis_core::dispatchtalk::waiting(held.root(), asker).is_empty() {
+                held.tasks().ledger().handed_messages(asker);
+            }
             written_trail(held);
             task(Answered::TookMessages { taken })
         }
