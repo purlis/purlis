@@ -1952,9 +1952,12 @@ pub(crate) async fn vault_identity_remove_left(
     service: String,
     account: String,
 ) -> Result<VaultContents, String> {
-    blocking(ctx_of(&planes, &plane)?, move |ctx| {
-        remove_left_item(ctx, &vault, &service, &account)
-    })
+    let ctx = ctx_of(&planes, &plane)?;
+    crate::answer(
+        "vault_identity_remove_left",
+        "removing the old token",
+        move || remove_left_item(&ctx, &vault, &service, &account),
+    )
     .await
 }
 
