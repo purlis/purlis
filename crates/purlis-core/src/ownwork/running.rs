@@ -16,8 +16,8 @@
 //! file that is gone or not the chat's own, and a command whose process left the chat's tree,
 //! answer that nothing runs. An `lsof` that is missing, fails or takes longer than
 //! [`crate::restartends::DEADLINE`] answers that purlis could not tell ([`Found::CouldNotTell`],
-//! #9648), which the quiet look reads as no change: a command it noted still running is not
-//! said to have ended on it.
+//! #9648), on which the quiet look notes nothing: a task is never said to have ended on it
+//! (#9690).
 
 use std::path::Path;
 

@@ -345,6 +345,11 @@ fn one_background_command() -> purlis_core::ownwork::Said {
     )
 }
 
+/// A look at the operating system that finds nothing holding a task's output files.
+fn nothing_runs(_: &Held, _: u32) -> purlis_core::silence::Running {
+    purlis_core::silence::Running::Nothing
+}
+
 /// What task `task` is said to be to the chat that dispatched it.
 fn said_to_be(held: &Held, task: u32) -> String {
     let from = held.chats().handed_from(task).expect("a task");
@@ -366,8 +371,14 @@ fn a_task_waiting_on_its_background_command_with_no_output_for_twenty_minutes_is
     assert_eq!(held.tasks().quiet().note_of(task), None);
     assert_eq!(said_to_be(&held, task), "waiting on its own work");
 
-    // Past them: on its row, in a note to the chat that asked, and on its tab in plain words.
-    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    // Past them, with nothing holding its output file: on its row, in a note to the chat that
+    // asked, and on its tab in plain words. (The pretend host names no program, so the real
+    // look could not tell, which notes nothing, #9690.)
+    crate::silence::look_with(
+        &held,
+        Instant::now() + Duration::from_secs(21 * 60),
+        &nothing_runs,
+    );
     let words = held.tasks().ledger().talk.from_person(steward);
     assert_eq!(words.len(), 1, "{words:?}");
     let told = purlis_core::dispatchtalk::person_said(&words[0]);
@@ -487,7 +498,11 @@ fn a_note_that_declares_no_wait_ends_the_one_declared_before_9559() {
     );
     assert!(matches!(resumed, Answer::Task(_)), "{resumed:?}");
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    crate::silence::look_with(
+        &held,
+        Instant::now() + Duration::from_secs(21 * 60),
+        &nothing_runs,
+    );
     assert!(
         held.tasks()
             .quiet()
@@ -561,7 +576,11 @@ fn a_wait_a_task_declares_beyond_two_hours_is_refused_and_holds_nothing_9559() {
     );
     assert!(matches!(said, Answer::No { .. }), "{said:?}");
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    crate::silence::look_with(
+        &held,
+        Instant::now() + Duration::from_secs(21 * 60),
+        &nothing_runs,
+    );
     assert!(
         held.tasks()
             .quiet()
