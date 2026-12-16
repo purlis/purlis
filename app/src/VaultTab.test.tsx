@@ -1212,14 +1212,16 @@ describe("a 1Password vault's token", () => {
 
   it("puts the keyboard on the empty box when the Doctor asked for this vault", async () => {
     core(two("keyring", "unset"));
-    const focused = vi.spyOn(HTMLInputElement.prototype, "focus");
+    // Frames on this test's own timers: jsdom's frame loop does not run again once a test
+    // before this one has started it on a fake clock.
+    vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) =>
+      setTimeout(() => then(0), 0),
+    );
     askVaultBox(PLANE, "ops");
     draw();
 
-    // Asked at all, then held: the two fail for different reasons.
-    await waitFor(() => expect(focused).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
-    focused.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it("draws one box for a vault whose bindings all read one variable, as the core counts (#1528)", async () => {
