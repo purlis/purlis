@@ -315,7 +315,7 @@ fn a_plain_file_vault_remembers_when_each_key_was_set_and_forgets_a_deleted_one(
     // A key written by hand predates tracking.
     let mut data = plain_file::load(&ctx, &v, "secret").unwrap();
     data.insert("C".into(), json!("3"));
-    plain_file::write_private(&tmp.path().join("app.json"), &Value::Object(data)).unwrap();
+    plain_file::write_private(&tmp.path().join("app.json"), &Value::Object(data.clone())).unwrap();
     assert_eq!(
         plain_file::ages(&ctx, &v, day("2026-09-11")).unwrap(),
         vec![
