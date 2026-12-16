@@ -3712,7 +3712,17 @@ fn reason_in(
                     || CHARTER_PROGS.contains(&base.as_str()));
             if line.near && !matches!(base.as_str(), "ln" | "link") && !read_its_own_way {
                 let fed = line.fed || fed_on.get(k) == Some(&true);
-                let handed = handed_operands(if genuine { &base } else { "" }, &it.argv, fed);
+                let mut handed = handed_operands(if genuine { &base } else { "" }, &it.argv, fed);
+                // An empty word names nothing. From inside the state folder a word the shell
+                // completes could name the folder itself, so only one that spells a protected
+                // name counts there, or every `$x` would be refused.
+                handed.retain(|w| {
+                    !w.is_empty()
+                        && (line.cwd_in_state.is_none()
+                            || !w.contains(['$', '`', '{'])
+                            || names_a_vault_path(w)
+                            || holds_the_state_folder(w))
+                });
                 let guessed = dirs.guess;
                 (dirs.link, dirs.guess) = (true, false);
                 if let Some(hit) = opens(&handed, dirs, sources) {
