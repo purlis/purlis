@@ -427,7 +427,7 @@ impl OptIns {
     /// **One read-modify-write of the file, alone** (across processes: a lock file beside it),
     /// keeping the entries `keep` keeps and adding `add`, sealed in the app. A failure to lock,
     /// seal or write is answered, and nothing is ever written without the lock.
-    fn update(
+    pub(super) fn update(
         &self,
         wait: Duration,
         keep: impl Fn(&str, &Stored) -> bool,
@@ -577,7 +577,7 @@ impl OptIns {
         self.keep_off_within(WAIT, persona, login, name, bound)
     }
 
-    fn keep_off_within(
+    pub(super) fn keep_off_within(
         &self,
         wait: Duration,
         persona: &str,
@@ -609,7 +609,7 @@ impl OptIns {
         self.forget_pool_within(WAIT, pool)
     }
 
-    fn forget_pool_within(&self, wait: Duration, pool: &str) -> Result<(), NotTaken> {
+    pub(super) fn forget_pool_within(&self, wait: Duration, pool: &str) -> Result<(), NotTaken> {
         lock(&self.held).retain(|(_, _, of), _| of != pool);
         lock(&self.held_tools).retain(|(_, _, _, of), _| of != pool);
         self.take_out(wait, |_, one| one.bound.pool == pool)
@@ -622,7 +622,7 @@ impl OptIns {
         self.remove_within(WAIT, persona, login, pool)
     }
 
-    fn remove_within(
+    pub(super) fn remove_within(
         &self,
         wait: Duration,
         persona: &str,

@@ -603,6 +603,7 @@ fn allowed() -> Approved {
             [("kubeconfig".to_owned(), "v-kubeconfig".to_owned())],
         ),
         checked,
+        standing: false,
     }
 }
 
@@ -679,6 +680,7 @@ fn values_too_large_for_the_link_are_never_handed_on() {
     let approved = Approved {
         handed,
         checked: checked(&a_gate(&ask)).expect("passes the gate"),
+        standing: false,
     };
     let desktop = tempfile::tempdir().unwrap();
 

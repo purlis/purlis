@@ -1110,6 +1110,18 @@ fn the_granted_list_shows_the_declared_name_and_names_the_identity_to_remove_by(
     assert_eq!(granted[0].login, "3f9c1d2e7a", "what Remove names it by");
 }
 
+/// One kept opt-in, and the config folder it is kept in.
+fn one_kept_opt_in() -> tempfile::TempDir {
+    let config = tempfile::tempdir().unwrap();
+    OptIns::stored_in(config.path()).allow(
+        "steward",
+        "id-shop",
+        "shop",
+        bound("builds", "d1", "i1"),
+    );
+    config
+}
+
 #[test]
 fn an_opt_in_another_process_removed_is_not_applied_by_this_one() {
     let config = one_kept_opt_in();

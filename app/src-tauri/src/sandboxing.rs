@@ -1841,7 +1841,8 @@ pub(crate) fn judged(
     let what = match what {
         GrantWhat::PoolTool => {
             return refused(
-                "purlis allows a tool on a pool from the ask it raises, not from a block's.",
+                "purlis allows a tool on a pool from the ask it raises, not from a block's."
+                    .to_owned(),
             );
         }
         GrantWhat::PoolLogin => {
