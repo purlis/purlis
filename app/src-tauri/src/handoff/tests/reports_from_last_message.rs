@@ -358,6 +358,48 @@ fn said_to_be(held: &Held, task: u32) -> String {
     crate::dispatched::said_of(held, task, state)
 }
 
+/// **Where purlis can never look, a quiet task is still noted at twenty minutes, in honest
+/// words** (#9690 review): the pretend host names no process id for the task, as a host may
+/// (`SessionHost::process_id`'s default), so the real look cannot be made at all. That is no
+/// passing miss to wait out: the task is noted at once, saying purlis cannot tell here whether
+/// its command still runs, never that it is still running.
+#[test]
+fn where_purlis_cannot_look_a_quiet_task_is_noted_at_twenty_minutes_saying_so_9690() {
+    use std::time::{Duration, Instant};
+    let (_plane, _host, _planes, _id, held, steward, task) = a_steward_and_its_task();
+    a_turn_begins(&held, task);
+    its_turn_ends_waiting_on(&held, task, one_background_command());
+
+    crate::silence::look(&held, Instant::now() + Duration::from_secs(21 * 60));
+    let words = held.tasks().ledger().talk.from_person(steward);
+    assert_eq!(words.len(), 1, "noted at twenty minutes: {words:?}");
+    let told = purlis_core::dispatchtalk::person_said(&words[0]);
+    assert!(
+        told.contains(&format!(
+            "task 'check prod' (chat {task}) has had no output for 2"
+        )),
+        "{told}"
+    );
+    assert!(
+        told.contains("purlis cannot tell here whether the command still runs"),
+        "{told}"
+    );
+    assert!(!told.contains("still running"), "{told}");
+    assert!(told.contains("dispatch_tell wakes it"), "{told}");
+    let shown = held.tasks().quiet().note_of(task).expect("noted on its tab");
+    assert!(
+        shown.contains("purlis cannot tell on this machine whether the command still runs"),
+        "{shown}"
+    );
+    assert!(!shown.contains("still running"), "{shown}");
+    assert!(shown.ends_with("Send it a message to wake it."), "{shown}");
+    assert!(
+        said_to_be(&held, task).starts_with("no output for "),
+        "{}",
+        said_to_be(&held, task)
+    );
+}
+
 #[test]
 fn a_task_waiting_on_its_background_command_with_no_output_for_twenty_minutes_is_noted_8623() {
     use std::time::{Duration, Instant};
