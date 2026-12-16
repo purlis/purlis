@@ -348,7 +348,8 @@ how it is cited and nothing here is renumbered.
     workspace, a persona or the plane. purlis's own four come first (`charter/safe-remove`,
     `charter/compact` — "Compact & improve" — `charter/add-curation-action` and
     `charter/create-theme` — "Create a theme", on workspaces and the plane), ship inside the
-    binary and cannot be overridden; then each persona's, declared one file per action at
+    binary and cannot be overridden (a fifth of its own, `charter/explain-repo`, comes after the
+    personas', on a workspace with a clone, one row per repo where it has several, #616); then each persona's, declared one file per action at
     `personas/<persona>/curation/<id>.md` and run by that persona. A template has four
     variables and no expansion of anything else. A persona's file that is broken, or that takes
     a built-in's id or label, is left out with a warning and fails `purlis persona lint`.
