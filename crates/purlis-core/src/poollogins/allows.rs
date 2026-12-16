@@ -250,7 +250,7 @@ pub fn pool_no_longer_holds_with(
 
 /// One entry, as the sealed set's text holds it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Stored {
+pub(super) struct Stored {
     /// What a failed removal names it by. One without is never read.
     nonce: String,
     /// The anchor of the project a tool's Allow is for; empty for a login.
