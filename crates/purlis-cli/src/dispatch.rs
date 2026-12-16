@@ -1746,7 +1746,17 @@ impl Messages {
 ///
 /// **Nothing is asked of the app before they are printed** (#8411, #8617, #9012): a take the
 /// app carried out after the hook stopped waiting removed a follow-up no turn was ever told.
+///
+/// Inside the chat's sandbox, where no app can be reached, nothing is handed and they wait for a
+/// turn the app answers, as the reports do (#7178).
 pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
+    if purlis_core::sandbox::writes_are_sandboxed() && the_app().is_none() {
+        return Messages {
+            said: Vec::new(),
+            chat,
+            names: Vec::new(),
+        };
+    }
     let (names, said) = dispatchtalk::waiting(root, chat).into_iter().unzip();
     Messages { said, chat, names }
 }

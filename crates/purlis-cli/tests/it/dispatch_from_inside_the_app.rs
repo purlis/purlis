@@ -3111,9 +3111,9 @@ fn a_dispatch_that_timed_out_is_found_by_its_token_and_is_not_dispatched_twice()
 }
 
 /// #8267: `list`, which may be asked twice, is asked again when the app does not answer in
-/// time, and succeeds; `cancel`, which may not, is asked once.
+/// time, and succeeds. What may not is pinned by the command's own tests.
 #[test]
-fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_asked_once() {
+fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds() {
     purlis_core::unsteered!();
     let tmp = daily();
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -3147,25 +3147,6 @@ fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_a
         text(&out.stdout)
     );
     assert_eq!(the_task_asks(&asked).len(), 2, "asked twice");
-
-    // A cancel the app answers later than its two seconds is asked once, and said unanswered.
-    late.store(2_500, Ordering::SeqCst);
-    let out = purlis_patient(
-        &root(&tmp),
-        Some(&app),
-        ASKING,
-        &["dispatch", "cancel", "9"],
-        "",
-        Some(PATIENCE_MS),
-    );
-
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        text(&out.stderr).contains("did not answer within 2 seconds"),
-        "{}",
-        text(&out.stderr)
-    );
-    assert_eq!(the_task_asks(&asked).len(), 3, "asked once");
 }
 
 /// #8370: a wait the app answers later than the command waits, while it answers other asks at
