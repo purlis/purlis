@@ -4,8 +4,8 @@
 //! **What the person said yes to on a pool, kept across restarts**: a persona's browser login
 //! opted in (#2050, #7190), and a persona's declared tool allowed without an Ask (#3409, ADR 0078
 //! amended 2026-12-16). One sealed set ([`crate::secrets::sealed_set`]) in this machine's grants
-//! folder, [`IN_CONFIG`]: each entry sealed on its own by the app alone, its live list anchored
-//! in the keyring. An entry whose seal does not hold counts as none, and the person is asked
+//! folder inside purlis's config folder, [`IN_CONFIG`]: each entry sealed on its own by the app
+//! alone, its live list anchored in the keyring by a digest of that folder. An entry whose seal does not hold counts as none, and the person is asked
 //! again. Machine, device-bound: never in a plane, never synced, never committed.
 //!
 //! Each entry holds what it was given for ([`Bound`]), and a tool's also the digest of its
@@ -24,18 +24,21 @@ use std::time::Duration;
 use super::{Bound, NotSent};
 use crate::secrets::sealed_set;
 
-/// The sealed set of the answers, relative to this machine's config folder. Never a clone's
+/// The sealed set of the answers, relative to purlis's folder in this machine's config folder
+/// ([`crate::machine::dir`]), where a chat is denied it ([`crate::sandbox`]). Never a clone's
 /// file: a clone's key is sixteen hex characters.
 pub const IN_CONFIG: &str = "sandbox-grants/pool-allows.json";
 
-/// The unsealed files the opt-ins were kept in before #3409: removed, never read.
-pub const OLD_IN_CONFIG: [&str; 2] = ["pool-login-optins.json", "pool-login-optins.revoked"];
+/// The unsealed files the opt-ins were kept in before #3409, and the lock beside them, at the
+/// config folder's root: removed, never read.
+pub const OLD_IN_CONFIG: [&str; 3] = [
+    "pool-login-optins.json",
+    "pool-login-optins.revoked",
+    "pool-login-optins.json.lock",
+];
 
 /// The set's name, in each seal and in the keyring account of its anchor.
 const STORE: &str = "pool-allows";
-
-/// What the seals are anchored by: the set is this machine's, not one project's.
-const ANCHOR: &str = "machine";
 
 /// The entry kind of a browser login's opt-in.
 const LOGIN: &str = "login";
@@ -174,6 +177,10 @@ pub fn bound_changes(was: &Bound, now: &Bound) -> Vec<Thing> {
     if was.marked != now.marked {
         changed.push(Thing::Mark);
     }
+    // A field no name above covers is still a change, and is said as the pool's definition.
+    if changed.is_empty() && was != now {
+        changed.push(Thing::Definition);
+    }
     changed
 }
 
@@ -277,19 +284,19 @@ impl Stored {
     }
 
     fn tool_standing(&self, used: &ToolUse<'_>, now: &Bound) -> ToolStanding {
+        // Decided on the whole of what it was given for; the names are only for the words.
+        if self.bound == *now && self.vault == used.vault && self.declared == used.declared {
+            return ToolStanding::Allowed { at: self.at };
+        }
         let mut changed = bound_changes(&self.bound, now);
         if self.vault != used.vault {
             changed.push(Thing::Vault);
         } else if self.declared != used.declared {
             changed.push(Thing::Declaration);
         }
-        if changed.is_empty() {
-            ToolStanding::Allowed { at: self.at }
-        } else {
-            ToolStanding::Changed {
-                at: self.at,
-                changed,
-            }
+        ToolStanding::Changed {
+            at: self.at,
+            changed,
         }
     }
 }
@@ -367,7 +374,17 @@ impl OptIns {
 
     /// The file, where answers are kept.
     fn file(&self) -> Option<PathBuf> {
-        self.stored.as_ref().map(|root| root.join(IN_CONFIG))
+        self.stored
+            .as_ref()
+            .map(|root| crate::machine::dir(root).join(IN_CONFIG))
+    }
+
+    /// What the seals are anchored by: a digest of purlis's config folder, so each config folder
+    /// on one keyring has an anchor of its own, and none of one holds in another.
+    fn anchor(&self) -> String {
+        self.stored.as_ref().map_or_else(String::new, |root| {
+            crate::sandbox::local::anchor_key(&crate::machine::dir(root))
+        })
     }
 
     /// The set as the file says now: empty where it does not read, or is a link.
@@ -406,7 +423,7 @@ impl OptIns {
     fn counting(&self) -> Vec<(String, Stored)> {
         let set = self.load();
         let pairs: Vec<(String, String)> = if sealed_set::decides() {
-            set.verify(STORE, ANCHOR).holding
+            set.verify(STORE, &self.anchor()).holding
         } else {
             set.entries
                 .into_iter()
@@ -450,7 +467,7 @@ impl OptIns {
         let mut set = self.load();
         if sealed_set::decides() {
             let adds: Vec<(&str, &str)> = added.into_iter().collect();
-            set.rewrite(STORE, ANCHOR, kept, &adds)?;
+            set.rewrite(STORE, &self.anchor(), kept, &adds)?;
         } else {
             set.entries.retain(|one| kept(&one.kind, &one.text));
             if let Some((kind, text)) = added {
@@ -463,7 +480,7 @@ impl OptIns {
         }
         let text = serde_json::to_string_pretty(&set).map_err(std::io::Error::other)?;
         crate::rewrite::replace(
-            root,
+            &crate::machine::dir(root),
             &file,
             format!("{text}\n").as_bytes(),
             crate::rewrite::Mode::Private,
@@ -513,7 +530,7 @@ impl OptIns {
             return Ok(());
         };
         lock(&self.revoked).extend(nonces);
-        let lasting = self.file().is_some_and(|file| {
+        let dropped = self.file().is_some_and(|file| {
             crate::filelock::beside(&file, wait, WHAT).is_ok_and(
                 |_alone| match std::fs::remove_file(&file) {
                     Ok(()) => true,
@@ -521,6 +538,10 @@ impl OptIns {
                 },
             )
         });
+        // Where the file cannot be changed at all, the keyring stops vouching for it: that
+        // needs no file, and every answer is asked again, after a restart too.
+        let lasting =
+            dropped || (sealed_set::decides() && self.load().void(STORE, &self.anchor()).is_ok());
         tracing::warn!(
             "purlis: an answer about a pool could not be taken out of the store ({why}); {}",
             if lasting {
@@ -727,6 +748,19 @@ impl OptIns {
     /// Where `used` stands on the pool as `now` says it is.
     pub fn tool_standing(&self, used: &ToolUse<'_>, now: &Bound) -> ToolStanding {
         let project = crate::sandbox::local::anchor_key(used.project);
+        // An Allow this run holds in memory is one the store could not take, so it is newer
+        // than what the store says.
+        let held = lock(&self.held_tools)
+            .get(&Self::tool_key(
+                &project,
+                used.persona,
+                used.tool,
+                &now.pool,
+            ))
+            .map(|one| one.tool_standing(used, now));
+        if let Some(allowed @ ToolStanding::Allowed { .. }) = held {
+            return allowed;
+        }
         if let Some((_, one)) = self.counting().into_iter().find(|(kind, one)| {
             kind == TOOL
                 && one.project == project
@@ -736,14 +770,7 @@ impl OptIns {
         }) {
             return one.tool_standing(used, now);
         }
-        lock(&self.held_tools)
-            .get(&Self::tool_key(
-                &project,
-                used.persona,
-                used.tool,
-                &now.pool,
-            ))
-            .map_or(ToolStanding::Unasked, |one| one.tool_standing(used, now))
+        held.unwrap_or(ToolStanding::Unasked)
     }
 
     /// **The standing Allows of the project at `project`**, for the Allowed list.

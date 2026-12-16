@@ -345,7 +345,7 @@ fn what_is_kept_is_written_under_this_machines_state_and_config_never_the_plane(
     };
     let (posture, opt_ins) = (
         purlis_core::browserposture::path(root.path()),
-        config.path().join(purlis_core::poollogins::IN_CONFIG),
+        purlis_core::machine::dir(config.path()).join(purlis_core::poollogins::IN_CONFIG),
     );
     let mut expected = vec![
         lock(posture.clone()),

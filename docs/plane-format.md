@@ -7492,13 +7492,14 @@ down rather than read off the code.
 - **Tier:** Clone state — this machine's, under `.purlis/`: never in the plane, never synced
   or committed. Deleting it makes each chat ask again.
 
-### `sandbox-grants/pool-allows.json` (this machine's config folder, outside the plane)
+### `sandbox-grants/pool-allows.json` (purlis's folder in this machine's config folder, outside the plane)
 - **What:** what the person said yes to on a pool: a persona's browser login opted in (#7190, ADR
   0123) and a persona's declared tool allowed with no Ask (#3409, ADR 0078 amended 2026-12-16).
   A [sealed set](#the-seals-key--the-keyring-item-purlis-seal) of the machine's, not one
   project's: `generation`, `live` and `entries`, each `{"kind", "text", "generation", "mac"}`,
-  with `kind` `login` or `tool`, sealed under the anchor `machine`, the live list anchored in the
-  keyring under account `pool-allows-live:machine`. `text` is JSON: `nonce`, `project` (the
+  with `kind` `login` or `tool`, sealed under an anchor that is a digest of purlis's config
+  folder, the live list anchored in the keyring under account `pool-allows-live:<anchor>`. A
+  sandboxed chat is denied reading and writing the file and its lock. `text` is JSON: `nonce`, `project` (the
   anchor of the project a tool's Allow is for; empty for a login), `persona`, `id` (the login's
   identity, or the tool's name), `name`, `bound`, and for a tool `vault`, `declared` (the digest
   of its declaration) and `at`. `bound` is what the answer stands for: the pool's name, the
@@ -7509,16 +7510,18 @@ down rather than read off the code.
 - **Written by** the app on the person's press (`purlis_core::poollogins::OptIns`), 0600, through
   a temp file renamed over it, under the lock file `pool-allows.json.lock` beside it. An entry is
   removed by Remove in the Allowed list, when the pool is forgotten or removed, or when its mark
-  is taken back. Where a removal cannot be written, the entry is held removed for the run and the
-  whole file is deleted; where that fails too, the person is told it lasts until purlis
-  restarts. The app verifies each entry's seal and the live list before it counts one; an entry
+  is taken back, and a tool's also by Keep off on an Ask raised because something changed. Where
+  a removal cannot be written, the entry is held removed for the run and the whole file is
+  deleted; where that fails too, the keyring is given an empty live list, so every entry asks
+  again; and where that fails, the person is told it lasts until purlis restarts. The app verifies each entry's seal and the live list before it counts one; an entry
   that does not verify asks again. It has no time limit.
 - **Status:** **internal** — **purlis only**.
 - **Tier:** Machine, device-bound — never synced, never committed, never in a plane. Deleting it
   makes every login and tool on a pool ask again.
 
-The files `pool-login-optins.json` and `pool-login-optins.revoked` of an earlier purlis are
-deleted unread.
+The files `pool-login-optins.json`, `pool-login-optins.json.lock` and
+`pool-login-optins.revoked` of an earlier purlis, at the config folder's root, are deleted
+unread.
 
 ### `app/browser-timelines/<chat>/`
 - **What:** chat `<chat>`'s browser timeline (#2017, spec #2008): what its agent did in its

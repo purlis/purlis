@@ -1680,6 +1680,11 @@ fn said_inertly(says: &str) -> String {
         .to_owned()
 }
 
+/// [`said_inertly`] with nothing cut, for what the person reads before they grant it.
+fn said_in_full(says: &str) -> String {
+    purlis_core::dispatchrecord::masked(&purlis_core::dispatchgrant::inert(says)).replace('\n', " ")
+}
+
 /// The key of a block ask, unique in its project: the chat, the block's operation and kind, and
 /// what it names (empty for a host it did not name).
 fn block_key(session: u32, block: &crate::taskblocks::HeldBlock) -> String {
@@ -3108,7 +3113,8 @@ fn pool_tool_key(session: u32, run: u32) -> String {
     format!("pool-tool:{session}:{run}")
 }
 
-/// **The pool tool adapter** (#2047, spec #2041 story 21; #3409): a runner chat ran one of its persona's declared tools, which needs its vault
+/// **The pool tool adapter** (#2047, spec #2041 story 21; #3409): a runner chat ran one of its
+/// persona's declared tools, which needs its vault
 /// values on the pool's runner, and the command waits for the answer. It names the tool, the
 /// vault, the pool and the engine the pool runs on. Allow this run sends the tool its values for
 /// that run alone; Always allow, under Other scopes, sends them for every run while nothing it
@@ -3171,14 +3177,15 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
                 preselected: None,
                 scope: None,
                 confirm: Some(format!(
-                    "Always allow {tool} on pool {pool} for {persona}? It covers every run of \
-                     it in this project on this machine, on this runner, with no Ask. purlis asks \
+                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}. It \
+                     covers every run of it in this project on this machine, on this runner, with no Ask. purlis asks \
                      again when the pool, its runner or engine, your This is my own mark, or the \
                      tool's declaration or vault changes. Remove it in Settings › Project › \
                      Sandbox › Network › Allowed",
                     tool = said_inertly(tool),
                     pool = said_inertly(pool),
                     persona = said_inertly(persona),
+                    line = said_in_full(&waits.line),
                 )),
             },
             refuses(KEEP, "Keep off"),

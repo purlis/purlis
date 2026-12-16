@@ -1157,11 +1157,12 @@ export const commands = {
 	answerPoolTool: (plane: PlaneId, session: number, run: number, allow: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_pool_tool", { plane, session, run, allow })),
 	/**
 	 *  **Always allow on run `run` of chat `session`'s tool on its pool** (#3409): the run is sent
-	 *  its values, and a standing Allow is kept for the persona's tool on that pool. Audited first
+	 *  its values, and a standing Allow is kept for the persona's tool on that pool. `shown` is what
+	 *  the person was shown it covers, and must still be what it covers. Audited first
 	 *  (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
 	 *  waits.
 	 */
-	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run })),
+	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
 	/**
 	 *  **The person fills Secret ask `id`, or with no `value` says Not now** (#5068): a fill is
 	 *  stored in the vault and every command that waits on it runs; Not now tells them it was

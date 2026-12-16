@@ -33,8 +33,10 @@
 //! 2026-12-16): "Always allow" on the Ask keeps a sealed standing Allow
 //! (`purlis_core::poollogins::OptIns::allow_tool`) for this project, persona, tool and pool, bound
 //! to the pool, its runner and the tool's declaration and vault. A run under it passes every
-//! other check above, is sent without an Ask, and is recorded and listed as sent so; any change
-//! asks again, naming what changed. A call that waited for the window is asked afresh. An asker that hangs up meanwhile is told here by
+//! other check above and is sent without an Ask, once its record is written; it is listed as
+//! sent so. Any change asks again, naming what changed, and Keep off on that Ask takes the Allow
+//! away. A call that waited for the window is asked afresh.
+//! An asker that hangs up meanwhile is told here by
 //! its runner, and its Ask goes with it; a chat that closes takes its Asks with it. On Allow the
 //! pool and its runner are read again and must be as the Ask showed them; then the values of
 //! exactly the tool's keys are read here, from the vault, and sent to the runner's host for that
@@ -89,6 +91,8 @@ pub struct PoolToolWaits {
     pub vault: String,
     /// The digest of the tool's declaration, as the Ask shows it.
     pub declared: String,
+    /// The persona's declared line for the tool, whole: what Always allow covers.
+    pub line: String,
     /// The day the person always allowed it, and what changed since, where they did.
     pub changed: Option<(u64, Vec<Thing>)>,
     /// When it began to wait, in seconds since 1970.
@@ -340,7 +344,10 @@ impl Vaults for Ctx {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checked {
     pub persona: String,
+    /// The tool as the run asks for it: what is read and sent.
     pub tool: Tool,
+    /// The tool as its persona declares it: what a standing Allow is bound to and shows.
+    pub declared: Tool,
     pub bound: Bound,
     pub run: String,
 }
@@ -351,6 +358,7 @@ pub struct Checked {
 pub struct Unbound {
     pub persona: String,
     pub tool: Tool,
+    pub declared: Tool,
     pub run: String,
 }
 
@@ -394,9 +402,14 @@ fn unbound(gate: &Gate<'_>) -> Result<Unbound, String> {
              adding it again makes it afresh)"
         ));
     };
-    let tool = allowed_tool(gate, &persona, &name, wanted)?;
+    let (tool, declared) = allowed_tool(gate, &persona, &name, wanted)?;
     gate.vaults.authorised(&persona, &wanted.vault)?;
-    Ok(Unbound { persona, tool, run })
+    Ok(Unbound {
+        persona,
+        tool,
+        declared,
+        run,
+    })
 }
 
 impl Unbound {
@@ -405,6 +418,7 @@ impl Unbound {
         Checked {
             persona: self.persona,
             tool: self.tool,
+            declared: self.declared,
             bound,
             run: self.run,
         }
@@ -593,13 +607,13 @@ pub fn decided(
 /// vault and hand-over: the persona's tools as the project declares them and this machine
 /// allowed them, read now (the runner armed the chat's tools, of which this window holds no
 /// record), run with arguments it allows. Refused in the words a chat of this machine is refused
-/// in otherwise.
+/// in otherwise. Answered as the run asks for it, and as it is declared.
 fn allowed_tool(
     gate: &Gate<'_>,
     persona: &str,
     name: &str,
     wanted: &brokered::Wanted,
-) -> Result<Tool, String> {
+) -> Result<(Tool, Tool), String> {
     let (declared, allowed) = (gate.tools)(gate.root, persona);
     let armed: Vec<tools::Ready> = allowed
         .into_iter()
@@ -635,7 +649,7 @@ fn allowed_tool(
         .cloned()
         .collect();
     tools::allows(ready, &args)?;
-    Ok(ready.tool.clone())
+    Ok((ready.tool.clone(), ready.tool.clone()))
 }
 
 /// **What a run that passed the gate waits on**: the person's answer, whether its asker went,
@@ -676,7 +690,7 @@ pub fn answered(
     writer: &mut dyn Write,
 ) -> Result<Approved, String> {
     let ask = gate.ask;
-    let declared = declaration_digest(&checked.tool);
+    let declared = declaration_digest(&checked.declared);
     let used = ToolUse {
         project: gate.root,
         persona: &checked.persona,
@@ -757,6 +771,7 @@ fn asked_the_person(
     writer: &mut dyn Write,
 ) -> Result<bool, String> {
     let ask = gate.ask;
+    let about_a_change = changed.is_some();
     let (answered, run) = waiting.tools.ask(PoolToolWaits {
         session: ask.chat,
         run: 0,
@@ -765,6 +780,7 @@ fn asked_the_person(
         tool: checked.tool.name.clone(),
         vault: checked.tool.vault.clone(),
         declared: declared.to_owned(),
+        line: checked.declared.whole(),
         changed,
         since: waiting.now,
         waited: ask.waited,
@@ -805,7 +821,19 @@ fn asked_the_person(
     match answer {
         Answered::Allowed => Ok(false),
         Answered::AlwaysAllowed => Ok(true),
-        Answered::KeptOff => Err(kept_off_said(&checked.tool.name)),
+        Answered::KeptOff => {
+            // Kept off where something changed: the Allow from before goes, so it never counts
+            // again if the change is undone. A removal the store could not take is logged there.
+            if about_a_change {
+                let _ = waiting.allows.remove_tool(
+                    gate.root,
+                    &checked.persona,
+                    &checked.tool.name,
+                    &checked.bound.pool,
+                );
+            }
+            Err(kept_off_said(&checked.tool.name))
+        }
         Answered::ChatClosed => Err(chat_closed_said(&checked.tool.name)),
     }
 }
@@ -813,7 +841,8 @@ fn asked_the_person(
 /// **Sends the values the person allowed through `hand`, and records on this desktop, in
 /// project `root`, that they were sent** (#3406, ADR 0078 §10): `secret.forwarded`, naming the
 /// vault, the keys, the runner's device id, the pool, the chat, its persona, the tool and the
-/// request, and never a value. Written once `hand` has handed them to the link, measured to fit
+/// request, and never a value. Under a standing Allow nobody saw the run, so it is written first,
+/// and where it cannot be, nothing is handed on. Otherwise it is written once `hand` has handed them to the link, measured to fit
 /// a frame ([`hand_on_the_link`]), so a run whose values were not handed on is never recorded as
 /// sent; a reply the session host refuses after that is told only in its log, so it may
 /// over-record (D-3406-2).
@@ -821,25 +850,37 @@ pub fn sent(
     root: &Path,
     approved: Approved,
     hand: impl FnOnce(Handed) -> Result<(), ()>,
-) -> Result<(), ()> {
+) -> Result<(), Unsent> {
     let Approved {
         handed,
         checked,
         standing,
     } = approved;
     let forwarded = Forwarded::of(&handed);
-    hand(handed)?;
-    forwarded.record(
-        root,
-        &Sent {
-            persona: &checked.persona,
-            vault: &checked.tool.vault,
-            pool: &checked.bound.pool,
-            runner: &checked.bound.runner,
-            standing,
-        },
-    );
+    let as_sent = Sent {
+        persona: &checked.persona,
+        vault: &checked.tool.vault,
+        pool: &checked.bound.pool,
+        runner: &checked.bound.runner,
+        standing,
+    };
+    if standing && !forwarded.record(root, &as_sent) {
+        return Err(Unsent::Unrecorded);
+    }
+    hand(handed).map_err(|()| Unsent::NotHanded)?;
+    if !standing {
+        forwarded.record(root, &as_sent);
+    }
     Ok(())
+}
+
+/// Why a run's values were not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsent {
+    /// A run under a standing Allow whose record could not be written.
+    Unrecorded,
+    /// The link did not take them.
+    NotHanded,
 }
 
 /// **The vault checks of runner chat `session`'s runs on this desktop**, under the strictest
@@ -981,11 +1022,20 @@ pub fn run_on_its_runner(
                     ask.runs_as.as_deref().unwrap_or_default()
                 );
             }
-            Err(()) => brokered::refused(
+            Err(why) => brokered::refused(
                 writer,
-                "purlis could not send this run its values over the link to the runner, so \
-                 nothing ran"
-                    .to_owned(),
+                match why {
+                    Unsent::Unrecorded => {
+                        "purlis could not record that it would send this run its values under \
+                         the person's standing Allow, so it sent none and nothing ran: tell the \
+                         person"
+                    }
+                    Unsent::NotHanded => {
+                        "purlis could not send this run its values over the link to the runner, \
+                         so nothing ran"
+                    }
+                }
+                .to_owned(),
             ),
         },
         Err(Refused { why, code }) => {
@@ -1147,7 +1197,8 @@ pub async fn answer_pool_tool(
 }
 
 /// **Always allow on run `run` of chat `session`'s tool on its pool** (#3409): the run is sent
-/// its values, and a standing Allow is kept for the persona's tool on that pool. Audited first
+/// its values, and a standing Allow is kept for the persona's tool on that pool. `shown` is what
+/// the person was shown it covers, and must still be what it covers. Audited first
 /// (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
 /// waits.
 #[tauri::command]
@@ -1157,6 +1208,7 @@ pub async fn always_allow_pool_tool(
     plane: crate::planes::PlaneId,
     session: u32,
     run: u32,
+    shown: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
@@ -1165,7 +1217,7 @@ pub async fn always_allow_pool_tool(
         "always allowing a pool's tool",
         move || {
             let audit = held.audit_then_record(network.as_ref());
-            pool_tool_always_allowed(&held, session, run, &audit)
+            pool_tool_always_allowed(&held, session, run, &shown, &audit)
         },
     )
     .await
@@ -1176,17 +1228,31 @@ pub fn pool_tool_always_allowed(
     held: &crate::planes::Held,
     session: u32,
     run: u32,
+    shown: &str,
     audit: crate::sandboxing::Audit<'_>,
 ) -> Result<(), String> {
     let Some(waits) = held.pool_tools().one(session, run) else {
         return Err(WAITS_NO_MORE.to_owned());
     };
+    if !covers_as_shown(&waits, shown) {
+        return Err(
+            "What Always allow covers is not what was shown. Read it again, then press it again."
+                .to_owned(),
+        );
+    }
     audit(
         Some(session),
         &purlis_core::sandbox::grant::Audited {
             granted: true,
             what: crate::sandboxing::POOL_TOOL,
-            target: &format!("{}: {} on {}", waits.persona, waits.tool, waits.bound.pool),
+            target: &format!(
+                "{}: {} on {} (runner {}, declaration {})",
+                waits.persona,
+                waits.tool,
+                waits.bound.pool,
+                waits.bound.runner,
+                waits.declared.chars().take(12).collect::<String>()
+            ),
             level: purlis_core::sandbox::grant::Level::Machine,
         },
     )?;
@@ -1195,6 +1261,14 @@ pub fn pool_tool_always_allowed(
     }
     held.chats().asks_may_have_moved();
     Ok(())
+}
+
+/// Whether `shown` is what Always allow on `waits` says it covers now.
+fn covers_as_shown(waits: &PoolToolWaits, shown: &str) -> bool {
+    crate::asking::pool_tool(waits)
+        .options
+        .iter()
+        .any(|option| option.confirm.as_deref() == Some(shown))
 }
 
 /// [`answer_pool_tool`]'s work.

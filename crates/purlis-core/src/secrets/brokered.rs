@@ -3640,7 +3640,7 @@ impl Forwarded {
     /// chat's own session in project `root`, naming the vault, the keys, the runner's device id,
     /// its pool, the chat, its persona, the tool and the request. Kept by the 30-day sweep, as
     /// every hand-out is, until it is audited (V71).
-    pub fn record(&self, root: &Path, sent: &Sent<'_>) {
+    pub fn record(&self, root: &Path, sent: &Sent<'_>) -> bool {
         let chat = self.chat.to_string();
         let ctx = Ctx::new(root, Env::of(&[(crate::active::SESSION_ID_ENV, &chat)]));
         cmd::trace_secret_use(
@@ -3663,7 +3663,7 @@ impl Forwarded {
                 ("request", Value::String(self.request.clone())),
                 ("standing_allow", Value::Bool(sent.standing)),
             ],
-        );
+        )
     }
 }
 
