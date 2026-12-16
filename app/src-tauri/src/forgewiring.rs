@@ -686,15 +686,7 @@ impl HeldContext for ProjectContext {
             request: request.clone(),
             cwd: cwd.display().to_string(),
         };
-        match crate::mergeholds::handed(&self.held, &ask) {
-            purlis_core::hookwire::Answer::MergeHeld { .. } => purlis_core::heldact::said::asked(
-                &purlis_core::heldact::Requested::Merge(request.clone()),
-            ),
-            purlis_core::hookwire::Answer::No { why } => {
-                format!("purlis did not hold this merge: {why}")
-            }
-            _ => "purlis did not hold this merge.".to_owned(),
-        }
+        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask))
     }
 
     /// **The chat's branch follows the commit the person's press published** (#8273), where it

@@ -1034,6 +1034,7 @@ impl Requests for GitLab {
                 .as_bool()
                 .or_else(|| record["squash"].as_bool())
                 .unwrap_or(false),
+            conflicts: mergeable_of(&record) == super::pr::Mergeable::Conflicts,
         })
     }
 
