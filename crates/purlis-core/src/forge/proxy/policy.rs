@@ -183,12 +183,24 @@ pub enum Refusal {
     /// An administrator's policy pins this forge as never allowed (ADR 0128 D3g): refused for
     /// the chat entirely, whatever its repos and whoever is signed in.
     Pinned,
+    /// A search of the chat's own repo whose query the route does not read as scoped to it, and
+    /// why (#9393, #7689).
+    SearchNotCarried(SearchRef),
     /// A workflow dispatch (`POST actions/workflows/{id}/dispatches`) whose `ref` is not a branch
     /// this chat owns, and why (#8381).
     WorkflowDispatch(DispatchRef),
     /// A GitLab job's or pipeline's retry (`POST jobs/{id}/retry`, `POST pipelines/{id}/retry`)
     /// whose ref is not a branch this chat owns, and why (G9b-D, part of #7795).
     CiRetry(RetryRef),
+}
+
+/// **Why a search of the chat's own repo was refused** (#9393, #7689).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchRef {
+    /// `OR`, `AND` or `NOT`, which can widen a search past the repo it names.
+    Operator,
+    /// A quoted value holding `repo:`, `org:` or another qualifier that says which repos.
+    QuotedScope,
 }
 
 /// **Why a GitLab retry was refused** (G9b-D, the person's ruling of 2026-12-10 on #7795): the

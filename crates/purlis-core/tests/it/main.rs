@@ -266,6 +266,7 @@ mod a_remote_docker_pool_is_reached_over_ssh;
 mod a_remote_docker_pool_is_reached_over_tls;
 mod a_remote_docker_pool_is_reached_through_a_docker_context;
 mod a_remote_podman_pool_is_reached_over_ssh;
+mod a_refusal_of_the_forge_route_says_why_and_what_to_run;
 mod a_repo_is_saved_by_its_mode;
 mod a_report_is_filed_only_with_the_purlis_sign_in;
 mod a_report_waits_for_its_streams_consent;

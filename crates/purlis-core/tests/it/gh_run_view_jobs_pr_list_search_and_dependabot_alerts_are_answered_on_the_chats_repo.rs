@@ -206,18 +206,12 @@ fn a_pr_list_search_of_another_repo_none_an_org_or_a_user_is_refused() {
         "re\"po\":acme/app type:pr",
         "repo:\"acme/app\"x type:pr",
         "repo:\"acme/app\" \"\" org:acme",
-        "repo:acme/app OR is:public",
         // The forge reads only a lower-case `repo:` as the qualifier: any other casing is text to
         // it, and the search would be of everything the person's token sees.
         "REPO:acme/app type:pr",
         "Repo:acme/app type:pr",
         "rEpO:acme/app type:pr",
         "repo:acme/app ORG:acme",
-        // A qualifier with no name, and a quoted value with a `:` in it, which is refused rather
-        // than trusted to be read as the value alone.
-        ":\"org:acme\" repo:acme/app",
-        "x:\"org:acme\" repo:acme/app",
-        "label:\"bug org:acme\" repo:acme/app",
     ] {
         let out = pr_search(&s, q);
         assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{q}: {out:?}");
