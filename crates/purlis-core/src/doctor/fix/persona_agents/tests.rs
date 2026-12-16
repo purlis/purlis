@@ -133,7 +133,7 @@ fn generated_files_go_and_every_other_file_is_named_as_left_alone() {
              writes it, so somebody edited it by hand. Remove it yourself if it is not wanted.",
             "• left alone .claude/agents/runner.md: hand-written (it does not carry purlis's \
              marker).",
-            "✓ removed 2 generated sub-agent files and rewrote 0 persona keys. Nothing is \
+            "✓ removed 2 generated sub-agent files and changed 0 persona keys. Nothing is \
              committed: the change is in the working tree for the project's next save. To take \
              it back before then: `git restore -- .claude/agents personas`.",
         ]
@@ -289,58 +289,61 @@ fn a_harness_colour_purlis_spells_otherwise_is_rewritten_and_any_other_is_report
 }
 
 #[test]
-fn a_key_nothing_reads_is_reported_with_what_widened_and_its_line_is_kept() {
+fn a_key_nothing_reads_is_removed_with_what_widened_said() {
     let p = project();
-    let ops = "---\nrole: Ops\nagent-tools: Read, Bash\ndisallowed-tools: WebFetch\nskills: \
-               deploy\nmemory: project\ndispatch-isolation: worktree\ndescription: Runs the \
-               clusters\n---\n\n# Ops\n";
-    p.write("personas/ops/persona.md", ops);
+    p.write(
+        "personas/ops/persona.md",
+        "---\nrole: Ops\nagent-tools: Read, Bash\ndisallowed-tools: WebFetch\nskills: \
+         deploy\nmemory: project\ndispatch-isolation: worktree\ndescription: Runs the \
+         clusters\n---\n\n# Ops\n",
+    );
     p.write(
         "personas/ops/mcp.json",
         r#"{"mcpServers": {"status": {"type": "http", "url": "https://s.example.com/mcp"}}}"#,
     );
-    p.write("personas/kid/persona.md", "---\nextends: ops\n---\n");
+    // A block list goes with its key, so no item of it is read as another key's.
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: ops\nagent-tools:\n  - Read\n---\n",
+    );
 
     let said = p.fix(&[]);
 
-    assert_eq!(p.read("personas/ops/persona.md"), ops);
-    let about = |key: &str| {
+    assert_eq!(
+        p.read("personas/ops/persona.md"),
+        "---\nrole: Ops\ndisallowed-tools: WebFetch\nskills: deploy\ndispatch-isolation: \
+         worktree\ndescription: Runs the clusters\n---\n\n# Ops\n"
+    );
+    assert_eq!(
+        p.read("personas/kid/persona.md"),
+        "---\nextends: ops\n---\n"
+    );
+    let about = |start: &str| {
         said.iter()
-            .find(|line| line.starts_with(&format!("• personas/ops/persona.md: `{key}:`")))
-            .unwrap_or_else(|| panic!("{key}: {said:#?}"))
+            .find(|line| line.starts_with(start))
+            .unwrap_or_else(|| panic!("{start}: {said:#?}"))
             .clone()
     };
-    for key in ["agent-tools", "memory"] {
-        let line = about(key);
-        assert!(
-            line.starts_with(&format!(
-                "• personas/ops/persona.md: `{key}:` is no longer read: "
-            )),
-            "{line}"
-        );
-        assert!(line.contains("(#1460)"), "{line}");
-        assert!(line.ends_with("The line is left where it is."), "{line}");
-    }
-    // D-1451-19: what widened, in the persona's own line of the report.
+    // D-1451-19: what widened, in the persona's own line of the report, with what it held.
+    let tools = about("✓ personas/ops/persona.md: removed `agent-tools: Read, Bash`.");
     assert!(
-        about("agent-tools")
-            .contains("As a sub-agent this persona could not edit files; as a chat it can"),
-        "{}",
-        about("agent-tools")
+        tools.contains("As a sub-agent this persona could not edit files; as a chat it can"),
+        "{tools}"
     );
-    // `dispatch-isolation` is read again (#1453), and so is `skills` (#2768; `persona lint`
-    // checks it, #2934), so the fix says nothing of either.
+    about("✓ personas/ops/persona.md: removed `memory: project`.");
+    // `skills` and `dispatch-isolation` are read again, so nothing is said of them.
     assert!(
-        !said.iter().any(|line| line.contains("`skills:`")),
+        !said.iter().any(|line| line.contains("`skills:")),
         "{said:#?}"
     );
     assert!(
         !said.iter().any(|line| line.contains("dispatch-isolation")),
         "{said:#?}"
     );
-    // `disallowed-tools` is not retired: it says where it holds.
+    assert!(!said.iter().any(|line| line.contains("#1460")), "{said:#?}");
+    // `disallowed-tools` is not retired: it says where it holds, and its line stays.
     assert_eq!(
-        about("disallowed-tools"),
+        about("• personas/ops/persona.md: `disallowed-tools:`"),
         "• personas/ops/persona.md: `disallowed-tools:` is honoured on Claude Code: a chat as \
          this persona is started with those tools denied. On Codex and opencode purlis cannot \
          deny them, so a chat as this persona is refused there, and so is a dispatch to it."
@@ -360,11 +363,78 @@ fn a_key_nothing_reads_is_reported_with_what_widened_and_its_line_is_kept() {
           `purlis persona lint` says which of them wait for an approval."
         ]
     );
-    assert_eq!(
-        said.last().unwrap(),
-        "✓ no generated persona sub-agent file to remove and no persona key to carry over: \
-         nothing was changed."
+    assert!(
+        said.last()
+            .unwrap()
+            .starts_with("✓ removed 0 generated sub-agent files and changed 3 persona keys."),
+        "{said:#?}"
     );
+}
+
+#[test]
+fn a_model_that_names_no_profile_is_removed() {
+    let p = project();
+    p.write(
+        "personas/ops/persona.md",
+        "---\nrole: Ops\nmodel: opus\n---\n",
+    );
+    // Beside a `profile:` line `model:` is never read, whatever the chain above it names.
+    p.write(
+        "personas/named/persona.md",
+        "---\nextends: base\nprofile: codex\nmodel: haiku\n---\n",
+    );
+    p.write(
+        "personas/base/persona.md",
+        "---\nrole: Base\nmodel: codex\n---\n",
+    );
+
+    let said = p.fix(&["codex"]);
+
+    assert_eq!(p.read("personas/ops/persona.md"), "---\nrole: Ops\n---\n");
+    assert_eq!(
+        p.read("personas/named/persona.md"),
+        "---\nextends: base\nprofile: codex\n---\n"
+    );
+    assert!(
+        said.iter().any(|line| line
+            .starts_with("✓ personas/ops/persona.md: removed `model: opus`. It named no profile")),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_model_that_stands_in_front_of_a_parent_s_profile_is_kept_and_said() {
+    // Removing it would move this persona's chats onto the parent's profile.
+    let p = project();
+    p.write(
+        "personas/base/persona.md",
+        "---\nrole: Base\nmodel: work\n---\n",
+    );
+    let kid = "---\nextends: base\nmodel: opus\n---\n";
+    p.write("personas/kid/persona.md", kid);
+
+    let said = p.fix_where(&["work"], &[], &|_| true);
+
+    assert_eq!(p.read("personas/kid/persona.md"), kid);
+    assert!(
+        said.iter().any(
+            |line| line.starts_with("• personas/kid/persona.md: `model: opus`")
+                && line.contains("`base`")
+        ),
+        "{said:#?}"
+    );
+}
+
+#[test]
+fn a_built_in_profile_this_machine_does_not_offer_is_still_a_profile() {
+    // A teammate's machine offers it, so the line is not profile-less.
+    let p = project();
+    let ops = "---\nrole: Ops\nmodel: codex\n---\n";
+    p.write("personas/ops/persona.md", ops);
+
+    p.fix_where(&["claude"], &["claude", "codex"], &|_| true);
+
+    assert_eq!(p.read("personas/ops/persona.md"), ops);
 }
 
 #[test]
@@ -387,7 +457,7 @@ fn a_generated_file_git_cannot_give_back_is_left_and_named() {
              track it or it has changes that are not committed, so removing it could not be \
              undone. \
              Commit it or remove it yourself, then run this again.",
-            "✓ removed 1 generated sub-agent file and rewrote 0 persona keys. Nothing is \
+            "✓ removed 1 generated sub-agent file and changed 0 persona keys. Nothing is \
              committed: the change is in the working tree for the project's next save. To take \
              it back before then: `git restore -- .claude/agents personas`.",
         ]
@@ -470,18 +540,12 @@ fn a_second_run_changes_nothing_and_says_again_what_it_left() {
     let second = p.fix(&["codex"]);
 
     assert_eq!(tree(&p.root), after, "the second run wrote something");
-    assert_eq!(first.iter().filter(|line| line.starts_with('✓')).count(), 4);
+    assert_eq!(first.iter().filter(|line| line.starts_with('✓')).count(), 5);
     assert_eq!(
         second,
         [
             "• left alone .claude/agents/runner.md: hand-written (it does not carry purlis's \
              marker).",
-            "• personas/ops/persona.md: `agent-tools:` is no longer read: it was the tool \
-             list of the generated sub-agent. As a sub-agent this persona could not edit \
-             files; as a chat it can, and it has every other tool of its harness too. Tool \
-             rules that allow one persona's chats only some tools are not in this version yet \
-             (#1460); `disallowed-tools:` denies a chat the ones it names. The line is left \
-             where it is.",
             "✓ no generated persona sub-agent file to remove and no persona key to carry \
              over: nothing was changed.",
         ]
