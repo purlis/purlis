@@ -985,6 +985,21 @@ fn a_secret_passed_as_an_addresss_parameter_is_hidden_and_the_rest_is_kept() {
             "https://h.example/?next=%2Fcb%3Ftoken%3Dfixture-s3cret%26page%3D2",
             "https://h.example/?next=%2Fcb%3Ftoken%3D…%26page%3D2",
         ),
+        // Escaped twice over: an address inside an address inside an address.
+        (
+            "https://h.example/?next=%252Fcb%253Ftoken%253Dfixture-s3cret%2526page%253D2",
+            "https://h.example/?next=%252Fcb%253Ftoken%253D…%2526page%253D2",
+        ),
+        // An escaped `&` deeper than its parameter is part of the value.
+        (
+            "https://h.example/?next=%3Ftoken%3Dfixture%2526s3cret%26page%3D2",
+            "https://h.example/?next=%3Ftoken%3D…%26page%3D2",
+        ),
+        // A `;` may be part of a value: the rest of the word is hidden with it.
+        (
+            "https://h.example/x;token=fixture;s3cret=1;page=2",
+            "https://h.example/x;token=…",
+        ),
         // A value holding an `@`: nothing of the address after its `://`.
         ("https://h.example/?password=fixture@s3cret", "https://…"),
         ("tcp://someone:pa?token=ss@engine.example", "tcp://…"),

@@ -591,9 +591,10 @@ pub fn read_no_link(root: &std::path::Path, path: &std::path::Path) -> std::io::
             format!("{} is not a plain file", path.display()),
         ));
     }
-    // Sized whole before the first byte: a buffer that grows leaves its old copies behind,
-    // and a vault's file is read through here (#3770).
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    // std reserves a file's whole size before the first byte, and answers an error where it
+    // cannot: a buffer that grows leaves its old copies behind, and a vault's file is read
+    // through here (#3770).
+    let mut bytes = Vec::new();
     open.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
