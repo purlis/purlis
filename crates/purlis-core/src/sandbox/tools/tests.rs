@@ -591,7 +591,10 @@ fn a_tool_runs_with_its_own_vault_and_hand_over_and_nothing_more() {
     for file in [&other_key, &two, &Vec::new()] {
         let why = super::declared(None, &armed, &[], "devops", &asked("kubectl", file))
             .expect_err("not its hand-over");
-        assert!(why.contains("a chat runs it with those values or some of them"), "{why}");
+        assert!(
+            why.contains("a chat runs it with those values or some of them"),
+            "{why}"
+        );
         assert!(
             why.contains("`purlis secret exec devops --file KUBECONFIG=kubeconfig -- kubectl`"),
             "{why}"
