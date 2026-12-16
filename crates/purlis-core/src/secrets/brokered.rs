@@ -3772,6 +3772,17 @@ pub(crate) fn serve_recorded(
             program: &command[0],
         },
     );
+    // A tool's run that fails on its vault says where it came from (#8262): run by its plain
+    // name, "no vault named …" alone reads as the network refusing.
+    if let Ok(ready) = &declared {
+        vault_refused = vault_refused.map(|why| {
+            let name = &ready.tool.name;
+            format!(
+                "{why} This run is {persona}'s tool {name}, declared at \
+                 [sandbox.personas.{persona}].tools.{name} in the project's settings."
+            )
+        });
+    }
     // Only a run a person can allow gets past a vault its persona may not use: never a server's,
     // and never where policy locks a vault to its persona (ADR 0112).
     let may_ask_for_the_vault = missing.is_some()

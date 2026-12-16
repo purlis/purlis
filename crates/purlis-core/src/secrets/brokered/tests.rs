@@ -2384,7 +2384,8 @@ fn a_vault_tagged_for_another_persona_is_refused_naming_both_ways_forward() {
          then run the command again (no restart is needed); or, to have 'ops', the persona the \
          vault is tagged for, do the work, dispatch to it: `purlis dispatch --to ops`. A chat's \
          persona is fixed for its life, so nothing run in this chat changes which vaults it may \
-         use."
+         use. This run is devops's tool sh, declared at \
+         [sandbox.personas.devops].tools.sh in the project's settings."
     );
 }
 
@@ -2506,12 +2507,14 @@ fn a_grant_for_a_vault_the_registry_no_longer_holds_opens_nothing() {
     // Allow on, and nobody to dispatch to. A mistyped name reads the same.
     assert_eq!(
         refusal(&frames),
-        "no vault named 'gone'. Register one with `purlis vault add gone`."
+        "no vault named 'gone'. Register one with `purlis vault add gone`. This run is devops's tool sh, declared at \
+         [sandbox.personas.devops].tools.sh in the project's settings."
     );
     let typo = served(&asker(root, Some("devops")), wants_token(root, "op"));
     assert_eq!(
         refusal(&typo),
-        "no vault named 'op'. Register one with `purlis vault add op`."
+        "no vault named 'op'. Register one with `purlis vault add op`. This run is devops's tool sh, declared at \
+         [sandbox.personas.devops].tools.sh in the project's settings."
     );
     for why in [refusal(&frames), refusal(&typo)] {
         assert!(!why.contains("Allow"), "{why}");
