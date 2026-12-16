@@ -52,6 +52,11 @@ fn every_push() -> Vec<Pushed> {
             project: "01J9PRJCT00000000000000000".into(),
             workspace: "alpha".into(),
         },
+        Pushed::CodeFetchProgress {
+            send_id: 1,
+            bytes: 1,
+            phase: session::FetchPhase::Fetching,
+        },
     ]
 }
 

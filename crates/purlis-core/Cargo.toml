@@ -390,6 +390,10 @@ workspace = true
 # `process` too, for the guard oracle (O2): a subreaper, and killing and reaping what it catches,
 # as safe calls.
 rustix = { version = "1", features = ["time", "process"] }
+# The fixture forge (B1, #9339): `git http-backend` behind https with its own CA on this
+# machine's loopback, which the runner's forge quarantine is tested against (#9362). A test's
+# dependency only: `tools/release-features.mjs` fails a shipping build that resolves it.
+fixture-forge.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The guard oracle's second read observer (O2): an inotify watch on the stand-in vault folder.

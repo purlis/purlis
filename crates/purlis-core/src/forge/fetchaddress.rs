@@ -52,6 +52,16 @@ pub enum Refused {
 }
 
 impl FetchAddress {
+    /// **A forge repository's address, as a runner's host fetches from it** (#9362): one that
+    /// holds what every address holds, vouched for by the runner image's certificate store
+    /// alone. No production path names any other authority.
+    pub fn new(url: &str) -> Result<FetchAddress, Refused> {
+        Ok(FetchAddress {
+            url: checked(url)?,
+            ca: None,
+        })
+    }
+
     /// The fixture forge's address at `url`, vouched for by `ca_pem`: in a fenced (test) build
     /// only.
     #[cfg(feature = "fenced")]
@@ -98,10 +108,7 @@ impl fmt::Debug for FetchAddress {
     }
 }
 
-/// `text` as a URL that holds what every [`FetchAddress`] holds. Only the fixture's constructor
-/// asks it until the forge fetch's own constructor lands (G2), so a build without `fenced` has
-/// no caller.
-#[cfg_attr(not(feature = "fenced"), expect(dead_code))]
+/// `text` as a URL that holds what every [`FetchAddress`] holds.
 fn checked(text: &str) -> Result<url::Url, Refused> {
     let url = url::Url::parse(text).map_err(|why| Refused::NotAnAddress(why.to_string()))?;
     if url.scheme() != "https" {

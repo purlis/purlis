@@ -65,6 +65,24 @@ struct Recorded {
     take_refuses: Arc<Mutex<Option<Refusal>>>,
     /// The takes a test holds running (#9352).
     gate: Gate,
+    /// Each forge fetch made (#9362): the project, the repository, the address, the wants, the
+    /// bytes it may bring and how long it was given.
+    fetches: Arc<Mutex<Vec<ForgeFetched>>>,
+    /// What its forge fetch answers in place of the wants, where a test makes it stray.
+    fetch_answers: Arc<Mutex<Option<Vec<session::ForgeWant>>>>,
+    /// Whether its forge fetch runs until it is dropped or out of time.
+    fetch_runs_on: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// One forge fetch the runner's binary was asked for.
+#[derive(Debug, Clone)]
+struct ForgeFetched {
+    project: PathBuf,
+    repo: String,
+    address: String,
+    wants: Vec<session::ForgeWant>,
+    most_bytes: u64,
+    within: Duration,
 }
 
 /// **Takes held running** (#9352): while shut, each take waits here before it ends.
@@ -255,6 +273,58 @@ impl Code for Recorded {
         Ok(session::FileRead::NotPlain {
             path: format!("/runner/{path}"),
         })
+    }
+
+    fn forge_repository(&self, address: &str) -> Result<PathBuf, Refusal> {
+        Ok(Path::new("/code-store/quarantine").join(address.trim_start_matches("https://")))
+    }
+
+    fn fetch_forge(
+        &self,
+        project: &Path,
+        repo: &str,
+        fetch: &crate::ForgeFetch<'_>,
+    ) -> Result<Vec<session::ForgeWant>, Refusal> {
+        self.fetches.lock().unwrap().push(ForgeFetched {
+            project: project.to_path_buf(),
+            repo: repo.to_owned(),
+            address: fetch.address.to_owned(),
+            wants: fetch.wants.to_vec(),
+            most_bytes: fetch.most_bytes,
+            within: fetch
+                .until
+                .saturating_duration_since(std::time::Instant::now()),
+        });
+        for bytes in [0, 10, 20, 30] {
+            (fetch.told)(bytes, session::FetchPhase::Fetching);
+        }
+        (fetch.told)(30, session::FetchPhase::Entering);
+        if self.fetch_runs_on.load(std::sync::atomic::Ordering::SeqCst) {
+            loop {
+                if fetch.dropped.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(Refusal {
+                        code: session::NOT_STARTED.into(),
+                        why: "dropped".into(),
+                        data: None,
+                    });
+                }
+                if std::time::Instant::now() >= fetch.until {
+                    return Err(Refusal {
+                        code: session::OUT_OF_TIME.into(),
+                        why: "out of time".into(),
+                        data: None,
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.gate.pass();
+        Ok(self
+            .fetch_answers
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| fetch.wants.to_vec()))
     }
 
     fn heads_held(&self, project: &Path, repo: &str) -> Result<Vec<CodeRef>, Refusal> {
@@ -1132,7 +1202,13 @@ async fn heads_held_answers_the_runners_abilities() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(held.abilities, vec![session::Ability::TypedRefusals]);
+    assert_eq!(
+        held.abilities,
+        vec![
+            session::Ability::TypedRefusals,
+            session::Ability::FetchForge
+        ]
+    );
     assert_eq!(held.abilities, session::ABILITIES);
 }
 
@@ -1715,4 +1791,323 @@ async fn a_take_whose_link_ended_holds_its_repository_until_it_ends() {
     })
     .await
     .expect("free once the take ends");
+}
+
+/// The forge a fetch in these tests is made from.
+const FORGE: &str = "https://github.com/acme/app.git";
+
+fn upstream(oid: char) -> session::ForgeWant {
+    session::ForgeWant {
+        role: session::ForgeRole::Upstream,
+        oid: oid.to_string().repeat(40),
+    }
+}
+
+/// How one forge fetch names itself.
+#[derive(Clone, Copy)]
+struct Fetching {
+    repo: &'static str,
+    send_id: u64,
+    waits: bool,
+    within_secs: u64,
+}
+
+const FETCHES: Fetching = Fetching {
+    repo: REPO,
+    send_id: 70,
+    waits: true,
+    within_secs: 60,
+};
+
+fn fetch_of(how: Fetching) -> session::Command {
+    session::Command::FetchForge {
+        project: PROJECT.into(),
+        repo: how.repo.into(),
+        address: FORGE.into(),
+        wants: vec![upstream('a')],
+        bases: vec!["b".repeat(40)],
+        most_bytes: u64::MAX,
+        within_secs: how.within_secs,
+        send_id: how.send_id,
+        waits: how.waits,
+    }
+}
+
+impl Window {
+    async fn fetches(&self, how: Fetching) -> Result<Answer, CallError> {
+        self.client.call(fetch_of(how)).await
+    }
+
+    /// [`Self::fetches`] on a task of its own.
+    fn has_begun_fetching(
+        self,
+        how: Fetching,
+    ) -> tokio::task::JoinHandle<Result<Answer, CallError>> {
+        tokio::spawn(async move { self.fetches(how).await })
+    }
+}
+
+/// **The window fetches from a forge through a runner, and no other client may** (R-098,
+/// #9362): the runner's binary is asked for the wants into the project's repository, and the
+/// window hears what it holds; a runner chat's own scopes are refused, and nothing is fetched.
+#[tokio::test]
+async fn the_window_fetches_from_a_forge_through_a_runner_and_no_other_client_may() {
+    let runner = a_runner();
+    let window = a_window(&runner).await;
+
+    let held = tokio::time::timeout(PATIENCE, window.client.fetch_forge(fetch_of(FETCHES)))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(held, vec![upstream('a')]);
+    let fetched = runner.recorded.fetches.lock().unwrap().clone();
+    assert_eq!(fetched.len(), 1);
+    assert_eq!(fetched[0].project, runner.projects.join(PROJECT));
+    assert_eq!(fetched[0].repo, REPO);
+    assert_eq!(fetched[0].address, FORGE);
+    assert_eq!(fetched[0].wants, vec![upstream('a')]);
+    // Never more than the most a bundle may carry (R-104), and never longer than a transfer.
+    assert_eq!(fetched[0].most_bytes, code::HIGHEST_BUNDLE_BYTES);
+    assert!(
+        fetched[0].within <= Duration::from_secs(60),
+        "{:?}",
+        fetched[0].within
+    );
+
+    for scope in [Scope::Terminal, Scope::FleetMcp] {
+        let (client, _streams) = through_the_relay(scope, &runner).await;
+        let refused = tokio::time::timeout(PATIENCE, client.call(fetch_of(FETCHES)))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            refused.refusal().expect("refused").code,
+            session::NOT_ALLOWED,
+            "{scope:?}"
+        );
+        let refused = tokio::time::timeout(PATIENCE, client.code_drop(70))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            refused.refusal().expect("refused").code,
+            session::NOT_ALLOWED,
+            "{scope:?}"
+        );
+    }
+    assert_eq!(runner.recorded.fetches.lock().unwrap().len(), 1);
+}
+
+/// **A fetch takes its turn in the repository's order with every take** (R-103, #9362, E2a):
+/// while a take runs, a fetch that waits is told `busy` at once; while a fetch runs, so is a
+/// take; neither reached the binary.
+#[tokio::test]
+async fn a_fetch_takes_its_turn_in_the_repositorys_order_with_every_take() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let mut second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let taking = first.has_sent(1, WAITS).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    busy(
+        tokio::time::timeout(PATIENCE, second.fetches(FETCHES))
+            .await
+            .expect("answered at once"),
+    );
+    assert!(runner.recorded.fetches.lock().unwrap().is_empty());
+    runner.recorded.gate.open();
+    answered(taking).await.expect("the take lands");
+
+    runner.recorded.gate.shut();
+    let third = a_window(&runner).await;
+    let fetching = third.has_begun_fetching(FETCHES);
+    runner.recorded.gate.until_begun(2).await;
+    busy(second.is_answered(2, WAITS).await);
+    runner.recorded.gate.open();
+    answered(fetching).await.expect("the fetch lands");
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
+}
+
+/// **Two repositories fetching one forge repository take turns** (R-107, #9362): the
+/// quarantine's repository is one, whichever clone it is for, so a second fetch of it is told
+/// `busy` while the first runs.
+#[tokio::test]
+async fn a_quarantine_repository_is_under_the_order() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let fetching = first.has_begun_fetching(FETCHES);
+    runner.recorded.gate.until_begun(1).await;
+
+    busy(
+        tokio::time::timeout(
+            PATIENCE,
+            second.fetches(Fetching {
+                repo: "workspaces/other/app",
+                send_id: 71,
+                ..FETCHES
+            }),
+        )
+        .await
+        .expect("answered at once"),
+    );
+
+    runner.recorded.gate.open();
+    answered(fetching).await.expect("the first fetch lands");
+    assert_eq!(runner.recorded.fetches.lock().unwrap().len(), 1);
+}
+
+/// **A `code_drop` of a fetch's send ends it** (R-105, #9362, D10.7): the fetch is refused as
+/// not started, and a drop naming no running fetch is answered all the same.
+#[tokio::test]
+async fn a_code_drop_of_a_fetchs_send_ends_it() {
+    let runner = a_runner();
+    runner
+        .recorded
+        .fetch_runs_on
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let window = a_window(&runner).await;
+    let dropping = a_window(&runner).await;
+    let fetching = window.has_begun_fetching(FETCHES);
+    tokio::time::timeout(PATIENCE, async {
+        while runner.recorded.fetches.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the fetch began");
+
+    dropping
+        .client
+        .code_drop(99)
+        .await
+        .expect("a drop of nothing is answered");
+    dropping.client.code_drop(FETCHES.send_id).await.unwrap();
+
+    let refused = answered(fetching).await.expect_err("ended");
+    assert_eq!(
+        refused.refusal().expect("refused").code,
+        session::NOT_STARTED
+    );
+}
+
+/// **A fetch that waits its turn past its time is out of time** (R-104, #9362): nothing of it
+/// reaches the binary.
+#[tokio::test]
+async fn a_fetch_that_waits_its_turn_past_its_time_is_out_of_time() {
+    let runner = a_runner();
+    let first = a_window(&runner).await;
+    let second = a_window(&runner).await;
+    runner.recorded.gate.shut();
+    let taking = first.has_sent(1, WAITS).await;
+    runner.recorded.gate.until_begun(1).await;
+
+    let refused = tokio::time::timeout(
+        PATIENCE,
+        second.fetches(Fetching {
+            waits: false,
+            within_secs: 1,
+            ..FETCHES
+        }),
+    )
+    .await
+    .expect("answered once its time ran out")
+    .expect_err("out of time");
+
+    assert_eq!(
+        refused.refusal().expect("refused").code,
+        session::OUT_OF_TIME
+    );
+    assert!(runner.recorded.fetches.lock().unwrap().is_empty());
+    runner.recorded.gate.open();
+    answered(taking).await.expect("the take lands");
+}
+
+/// **A fetch's progress is told to the link that asked, and no other** (R-106, #9362): a
+/// count of bytes and a phase, no more often than [`code::PROGRESS_EVERY`] within a phase.
+#[tokio::test]
+async fn a_fetchs_progress_is_told_to_the_link_that_asked_and_no_other() {
+    let runner = a_runner();
+    let link = as_scope(Scope::LocalUi, runner.host.clone()).await;
+    let (asking, _streams, mut heard) = Client::new(link);
+    asking.hold_project(PROJECT, "").await.unwrap();
+    asking.subscribe(Default::default()).await.unwrap();
+    let link = as_scope(Scope::LocalUi, runner.host.clone()).await;
+    let (other, _other_streams, mut other_heard) = Client::new(link);
+    other.hold_project(PROJECT, "").await.unwrap();
+    other.subscribe(Default::default()).await.unwrap();
+
+    tokio::time::timeout(PATIENCE, asking.fetch_forge(fetch_of(FETCHES)))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut told = Vec::new();
+    while let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(200), heard.recv()).await
+    {
+        if let session::Told::Pushed(session::Pushed::CodeFetchProgress {
+            send_id,
+            bytes,
+            phase,
+        }) = event
+        {
+            told.push((send_id, bytes, phase));
+        }
+    }
+    assert_eq!(
+        told,
+        vec![
+            (FETCHES.send_id, 0, session::FetchPhase::Fetching),
+            (FETCHES.send_id, 30, session::FetchPhase::Entering),
+        ]
+    );
+    while let Ok(Some(event)) =
+        tokio::time::timeout(Duration::from_millis(50), other_heard.recv()).await
+    {
+        assert!(
+            !matches!(
+                event,
+                session::Told::Pushed(session::Pushed::CodeFetchProgress { .. })
+            ),
+            "{event:?}"
+        );
+    }
+}
+
+/// **What the binary answers is held to what was asked** (R-101, #9362): a want it answers
+/// that was not asked is no answer.
+#[tokio::test]
+async fn a_want_the_binary_answers_that_was_not_asked_is_no_answer() {
+    let runner = a_runner();
+    *runner.recorded.fetch_answers.lock().unwrap() = Some(vec![upstream('c')]);
+    let window = a_window(&runner).await;
+
+    let refused = tokio::time::timeout(PATIENCE, window.fetches(FETCHES))
+        .await
+        .unwrap()
+        .expect_err("refused");
+
+    assert_eq!(
+        refused.refusal().expect("refused").code,
+        session::NOT_STARTED
+    );
+}
+
+/// **A window before 1.113 is told of no forge fetch** (R-108, #9362): `heads_held` names no
+/// such ability to it, so it never asks.
+#[tokio::test]
+async fn a_window_before_1_113_is_told_of_no_forge_fetch() {
+    let runner = a_runner();
+    let before = Version {
+        minor: session::FETCHES_FORGE.minor - 1,
+        ..session::FETCHES_FORGE
+    };
+    let window = a_window_speaking(&runner, before).await;
+
+    let held = window.client.heads_held(PROJECT, REPO).await.unwrap();
+
+    assert_eq!(held.abilities, vec![session::Ability::TypedRefusals]);
 }
