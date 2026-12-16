@@ -201,8 +201,8 @@ fn an_exit_status_is_python_s_returncode() {
 fn what_a_cli_said_is_debugged_as_its_size_and_its_status_as_itself() {
     let ran = Ran {
         code: 2,
-        stdout: "value".into(),
-        stderr: String::new(),
+        stdout: String::from("value").into(),
+        stderr: String::new().into(),
     };
     assert_eq!(
         format!("{ran:?}"),

@@ -138,7 +138,7 @@ fn a_value_is_read_with_op_read_of_that_one_field_under_the_vaults_identity() {
         "env": {"OP_SERVICE_ACCOUNT_TOKEN": "OP_TEAM"}
     }));
     // One trailing newline is `op`'s; the rest is the value's.
-    assert_eq!(get(&fake.ctx, &v, "KEY").unwrap(), "s3cret\n");
+    assert_eq!(get(&fake.ctx, &v, "KEY").unwrap().as_str(), "s3cret\n");
     assert_eq!(
         fake.calls(),
         ["read --no-newline op://Eng/charter-team/KEY"]
@@ -603,7 +603,7 @@ impl Elsewhere {
 fn an_op_installed_only_where_a_login_shell_looks_is_found_and_run() {
     let at = Elsewhere::new();
     std::fs::write(at.plane.path().join("read.out"), "hunter2").unwrap();
-    assert_eq!(get(&at.ctx, &eng(), "A").unwrap(), "hunter2");
+    assert_eq!(get(&at.ctx, &eng(), "A").unwrap().as_str(), "hunter2");
     let (ok, said) = health(&at.ctx, &eng());
     assert_ne!((ok, said.as_str()), (false, "op CLI not found"));
 }
