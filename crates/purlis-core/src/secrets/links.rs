@@ -458,8 +458,8 @@ pub(super) fn read_through(
     v: &Vault,
     key: &str,
     to: &Target,
-    read: impl FnOnce(&Vault, &str) -> Result<String, VaultError>,
-) -> Result<String, VaultError> {
+    read: impl FnOnce(&Vault, &str) -> Result<super::Zeroizing<String>, VaultError>,
+) -> Result<super::Zeroizing<String>, VaultError> {
     let target = match registry::vault(ctx, &to.vault) {
         Ok(target) => target,
         Err(e) if e.kind == Kind::NotConfigured => return Err(broken(v, key)),

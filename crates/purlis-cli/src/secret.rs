@@ -11,7 +11,7 @@
 //! error because the commands were not here.
 
 use std::ffi::OsString;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Write};
 
 use clap::{Args, Subcommand};
 use purlis_core::secrets::cmd::{self, Io, Say};
@@ -305,9 +305,11 @@ impl Io for Console {
     }
 
     fn read_stdin(&mut self) -> String {
-        let mut text = String::new();
-        let _ = std::io::stdin().read_to_string(&mut text);
-        text
+        // Read so that no buffer it outgrew is left behind (#3770): it may be a value.
+        let bytes = purlis_core::secrets::wipe::read_wiped(std::io::stdin());
+        std::str::from_utf8(&bytes)
+            .map(str::to_owned)
+            .unwrap_or_default()
     }
 
     fn read_hidden(&mut self, prompt: &str) -> String {

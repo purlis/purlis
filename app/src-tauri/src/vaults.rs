@@ -43,6 +43,15 @@ pub(crate) struct VaultSummary {
 #[serde(transparent)]
 pub(crate) struct SecretValue(String);
 
+/// Wiped once it has been stored, or written out to the window.
+impl Drop for SecretValue {
+    fn drop(&mut self) {
+        drop(purlis_core::secrets::Zeroizing::new(std::mem::take(
+            &mut self.0,
+        )));
+    }
+}
+
 impl From<&str> for SecretValue {
     fn from(value: &str) -> Self {
         Self(value.to_owned())
@@ -51,8 +60,8 @@ impl From<&str> for SecretValue {
 
 impl SecretValue {
     /// The value, held from now on in memory wiped as it is dropped.
-    pub(crate) fn into_value(self) -> purlis_core::secrets::Zeroizing<String> {
-        purlis_core::secrets::Zeroizing::new(self.0)
+    pub(crate) fn into_value(mut self) -> purlis_core::secrets::Zeroizing<String> {
+        purlis_core::secrets::Zeroizing::new(std::mem::take(&mut self.0))
     }
 }
 
@@ -955,7 +964,7 @@ fn handed_out(ctx: &Ctx, vault: &str, key: &str, to: Handed) -> Result<SecretVal
     cmd::trace_secret_use(
         ctx,
         "secret-reveal",
-        std::slice::from_ref(&value),
+        std::slice::from_ref(&*value),
         &[
             ("vault", Value::String(vault.into())),
             ("key_names", Value::Array(vec![Value::String(key.into())])),
@@ -963,7 +972,8 @@ fn handed_out(ctx: &Ctx, vault: &str, key: &str, to: Handed) -> Result<SecretVal
             ("to", Value::String(to.as_str().into())),
         ],
     );
-    Ok(SecretValue(value))
+    let mut value = value;
+    Ok(SecretValue(std::mem::take(&mut *value)))
 }
 
 /// One secret's value, for the window to show: the one answer that holds a value. A keyring

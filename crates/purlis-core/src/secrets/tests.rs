@@ -163,8 +163,8 @@ fn nothing_that_holds_a_value_prints_it_in_debug() {
     let ctx = Ctx::new(std::path::Path::new("/p"), env.clone());
     let ran = run::Ran {
         code: 0,
-        stdout: "debug-leak-value".into(),
-        stderr: "debug-leak-value".into(),
+        stdout: String::from("debug-leak-value").into(),
+        stderr: String::from("debug-leak-value").into(),
     };
     let from = cmd::SetFrom {
         value: Some("debug-leak-value".into()),
@@ -215,7 +215,7 @@ fn renaming_a_secret_moves_its_value_to_the_new_key_and_the_old_one_is_gone() {
             "{provider}"
         );
         assert_eq!(
-            cmd::get_value(&ctx, &v, "NEW").unwrap(),
+            cmd::get_value(&ctx, &v, "NEW").unwrap().as_str(),
             "rename-value-7c1e"
         );
     }
@@ -231,8 +231,14 @@ fn a_rename_onto_a_key_that_exists_is_refused_and_both_are_left_as_they_were() {
 
     assert!(err.message.contains("'B'"), "{}", err.message);
     assert!(!err.message.contains("value-of"), "{}", err.message);
-    assert_eq!(cmd::get_value(&ctx, &v, "A").unwrap(), "value-of-a-19f");
-    assert_eq!(cmd::get_value(&ctx, &v, "B").unwrap(), "value-of-b-2d8");
+    assert_eq!(
+        cmd::get_value(&ctx, &v, "A").unwrap().as_str(),
+        "value-of-a-19f"
+    );
+    assert_eq!(
+        cmd::get_value(&ctx, &v, "B").unwrap().as_str(),
+        "value-of-b-2d8"
+    );
 }
 
 #[test]
@@ -1285,7 +1291,7 @@ fn a_keyring_held_reference_runs_the_pinned_op_and_refuses_any_other_cli() {
     // No PATH at all: only the pinned absolute `op` can answer.
     let bare = Ctx::new(root, Env::of(&[]));
     assert_eq!(
-        reference::get(&bare, &v, "A").unwrap(),
+        reference::get(&bare, &v, "A").unwrap().as_str(),
         "resolved-through-the-pin"
     );
     let err = reference::get(&bare, &v, "B").unwrap_err();
@@ -1661,14 +1667,17 @@ mod the_keys_lock {
         assert_eq!(index.keys["A"].updated, "t3");
         let read = FileStore::at(stub);
         assert_eq!(
-            keyring::get_with(&read, &c, &ops(), "A").unwrap(),
+            keyring::get_with(&read, &c, &ops(), "A").unwrap().as_str(),
             "a-second"
         );
         assert_eq!(
-            keyring::get_with(&read, &c, &ops(), "B").unwrap(),
+            keyring::get_with(&read, &c, &ops(), "B").unwrap().as_str(),
             "b-second"
         );
-        assert_eq!(keyring::get_with(&read, &c, &ops(), "Z").unwrap(), "z");
+        assert_eq!(
+            keyring::get_with(&read, &c, &ops(), "Z").unwrap().as_str(),
+            "z"
+        );
     }
 
     /// A store that holds items to the app, over the stub: every read of an item written
@@ -1753,7 +1762,7 @@ mod the_keys_lock {
         for w in 0..WRITERS {
             let key = format!("K{w}");
             assert_eq!(
-                keyring::get_with(&read, &c, &ops(), &key).unwrap(),
+                keyring::get_with(&read, &c, &ops(), &key).unwrap().as_str(),
                 format!("v{w}-{ROUNDS:02}"),
                 "a move wrote an older value of {key} over its last"
             );

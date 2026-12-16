@@ -122,8 +122,11 @@ fn held_flags(m: &Machine) -> Vec<bool> {
 fn reads_everything(m: &Machine) {
     let ctx = ctx(&m.plane);
     let ops = vault(&m.plane, "ops");
-    assert_eq!(keyring::get(&ctx, &ops, "API_TOKEN").unwrap(), API);
-    assert_eq!(keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap(), DB);
+    assert_eq!(keyring::get(&ctx, &ops, "API_TOKEN").unwrap().as_str(), API);
+    assert_eq!(
+        keyring::get(&ctx, &ops, "DB_PASSWORD").unwrap().as_str(),
+        DB
+    );
     assert_eq!(
         identity::from_keyring(&ctx, &vault(&m.plane, "team"), SOURCE)
             .unwrap()

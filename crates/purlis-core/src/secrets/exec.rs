@@ -28,7 +28,7 @@
 //! filesystem.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -285,13 +285,7 @@ pub(crate) fn prepare(
     within: Option<&std::path::Path>,
     caught: &dyn Fn() -> Option<i32>,
 ) -> Result<Prepared, Stopped> {
-    prepare_from(
-        &|key| cmd::get_value(ctx, v, key).map(Zeroizing::new),
-        req,
-        env,
-        within,
-        caught,
-    )
+    prepare_from(&|key| cmd::get_value(ctx, v, key), req, env, within, caught)
 }
 
 /// [`prepare`], each value read by `read`: a vault's provider, or the values a runner's desktop
@@ -638,16 +632,8 @@ pub fn exec(ctx: &Ctx, req: &Request, io: &mut dyn Io) -> i32 {
     };
     let mut out_pipe = spawned.stdout.take().expect("stdout was piped");
     let mut err_pipe = spawned.stderr.take().expect("stderr was piped");
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = err_pipe.read_to_end(&mut buf);
-        buf
-    });
+    let out_reader = std::thread::spawn(move || super::wipe::read_wiped(&mut out_pipe));
+    let err_reader = std::thread::spawn(move || super::wipe::read_wiped(&mut err_pipe));
     let code = supervise(spawned, &signals, CTRL_C_GRACE);
     if code >= 128 && signals.caught().is_some() {
         // Died on a signal charter caught: the child is gone and nothing it said is printed.

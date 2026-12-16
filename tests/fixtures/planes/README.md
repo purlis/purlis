@@ -22,6 +22,11 @@ recorded answer assumes these exact bytes.
 git add -f tests/fixtures/planes    # a plane's .gitignore hides its own files
 ```
 
+Some names are tracked with a `.fixture` suffix, which a copy takes off
+(`purlis_core::testfixture`): `.claude` and `opencode.json`, which a sandboxed chat may not write
+(#2089), and `daily/`'s vault folder, `.charter/vaults.fixture`, because a chat may not read a
+vault folder wherever it is (#7802). Copy a plane before you read either by its real name.
+
 ## What was pinned, and why
 
 charter records who did a thing and when, and both would otherwise change on every run and

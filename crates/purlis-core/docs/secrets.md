@@ -126,7 +126,7 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
   **Which commands it runs: only the persona's declared tools** (D-PE-ruling-2, the operator's
   ruling of 2026-10-12). The command must be one of the chat's persona's tools (below), armed
   as the chat started (allowed on this machine, its program found where no chat writes), asked
-  for with exactly that tool's vault, key and hand-over. It runs as the tool's own program, by
+  for with that tool's vault and its declared keys and hand-overs, all of them or some. It runs as the tool's own program, by
   its absolute path, from a `PATH` without the project, the chat's folders and the temporary
   folders, and without the chat's variables that make a program load code (the dynamic
   loader's, and `NODE_OPTIONS`, `PYTHONPATH` and their kind). Anything else, a shell or an interpreter among them, is refused with a sentence that
@@ -201,8 +201,17 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
 
   Its script runs `purlis secret exec cloud --env AWS_ACCESS_KEY_ID=aws-access-key-id --env
   AWS_SECRET_ACCESS_KEY=aws-secret-access-key -- /usr/local/bin/aws`, so `aws s3 ls` in the chat
-  signs its requests with both, and a chat's own `secret exec` of it runs only with exactly that
-  set. A tool is written one way or the other, never both; it takes at most 16 values, each in a
+  signs its requests with both. A chat's own `secret exec` of it asks for every declared value,
+  each with its own variable and hand-over, and for nothing else. A value may be left out only
+  where its declaration says `optional = true` (#6963):
+
+  ```toml
+  WRITE_TOKEN = { key = "triage-token", as = "env", optional = true }
+  ```
+
+  A call that only reads then leaves the write token out. A variable it leaves out is not set in
+  the run, not even to the chat's own value. The Allow's line says which values are optional.
+  Leave a server's address, or anything else that says where a credential goes, without it. A tool is written one way or the other, never both; it takes at most 16 values, each in a
   variable of its own.
 
   **curl reads no credential from a variable by itself**, and a chat's `$VAR` on the command
@@ -223,6 +232,23 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
 
   The single quotes keep `{{…}}` away from the chat's shell; curl fills them from its own
   environment, and stops with an error where a variable is not set.
+
+  **A tool that runs plain by its own name** (#6883). A tool is otherwise run through its vault
+  on every call, so a persona that needs a token for one use of `curl` hands it to every `curl`,
+  and every call waits on the vault. With `plain = true` it doesn't:
+
+  ```toml
+  [sandbox.personas.steward]
+  tools = { curl = { vault = "sentry", key = "intake-read-token", as = "SENTRY_TOKEN env",
+                     plain = true } }
+  ```
+
+  `curl https://example.com` in the chat then runs curl itself, in the chat's sandbox: no vault
+  is read and no value is handed, and it says so in one line on stderr. Only
+  `purlis secret exec sentry --env SENTRY_TOKEN=intake-read-token -- curl …` is handed the
+  value, brokered as any tool's run is, with the tool's `args` applying. Adding or removing
+  `plain` asks for the Allow again. It takes `true` or `false`, and a browser login, a
+  secret-fill line and a forge's tool don't take it.
 
   **A general-purpose program can show the values it receives in the chat's output** (T-4,
   ruled by the operator on 2026-10-14). curl, wget, httpie, base64, tee and the like fetch,
@@ -366,8 +392,9 @@ the keys and the command — never a value.
   already uses.
 - **`reference`** — the file holds URIs, not values, resolved at read time:
   `op://<vault>/<item>/<field>` through `op read`, `vault://<path>#<FIELD>` through
-  `vault kv get`. A reference file is safe to commit. `browser://` references are recognised
-  and refused: the browser lane is not in this version yet (#996).
+  `vault kv get`. A reference file is safe to commit. A `browser://` reference is refused when
+  it is written, and one already in a file is refused when read: purlis fills a value into a page
+  and never reads one out of a browser session.
 - **`1password`** — purlis keeps the vault in one 1Password item (`charter-<vault>`, or
   `--op-item`), each secret a concealed field of it, read and written through the `op` CLI; a
   value reaches `op` on stdin, never in its arguments. When `op` signs in with a

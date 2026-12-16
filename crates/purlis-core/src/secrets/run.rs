@@ -21,7 +21,9 @@
 //!   and reading the app's settings, which macOS keeps in its group container, made macOS ask
 //!   the person whether purlis may "access data from other apps" on every run.
 
-use std::io::{Read, Write};
+use super::Zeroizing;
+use super::wipe::read_wiped;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -67,8 +69,8 @@ fn from_purlis(name: &std::ffi::OsStr) -> bool {
 #[derive(Clone, Default)]
 pub struct Ran {
     pub code: i32,
-    pub stdout: String,
-    pub stderr: String,
+    pub stdout: Zeroizing<String>,
+    pub stderr: Zeroizing<String>,
 }
 
 /// The signal a command that takes over termination caught, shared with every CLI it runs.
@@ -182,23 +184,15 @@ pub fn run(
     let mut child = crate::forklock::spawn(&mut command).map_err(RunError::Spawn)?;
     let writer = input.map(|text| {
         let mut pipe = child.stdin.take().expect("stdin was piped");
-        let text = text.to_owned();
+        let text = Zeroizing::new(text.to_owned());
         std::thread::spawn(move || {
             let _ = pipe.write_all(text.as_bytes());
         })
     });
     let mut out_pipe = child.stdout.take().expect("stdout was piped");
     let mut err_pipe = child.stderr.take().expect("stderr was piped");
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = err_pipe.read_to_end(&mut buf);
-        buf
-    });
+    let out_reader = std::thread::spawn(move || read_wiped(&mut out_pipe));
+    let err_reader = std::thread::spawn(move || read_wiped(&mut err_pipe));
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -225,8 +219,8 @@ pub fn run(
     let stderr = err_reader.join().unwrap_or_default();
     Ok(Ran {
         code: exit_code(&status),
-        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        stdout: Zeroizing::new(String::from_utf8_lossy(&stdout).into_owned()),
+        stderr: Zeroizing::new(String::from_utf8_lossy(&stderr).into_owned()),
     })
 }
 

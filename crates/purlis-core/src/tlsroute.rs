@@ -513,10 +513,8 @@ pub(crate) fn vault_key_in(
     let ctx = crate::secrets::Ctx::new(plane, env);
     let provider = crate::secrets::cmd::provider(&ctx, vault)
         .map_err(|why| format!("can't be read: {}", why.message))?;
-    let value = Zeroizing::new(
-        crate::secrets::cmd::get_value(&ctx, &provider, key)
-            .map_err(|why| format!("can't be read: {}", why.message))?,
-    );
+    let value = crate::secrets::cmd::get_value(&ctx, &provider, key)
+        .map_err(|why| format!("can't be read: {}", why.message))?;
     let value = Zeroizing::new(value.as_bytes().to_vec());
     KEPT.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

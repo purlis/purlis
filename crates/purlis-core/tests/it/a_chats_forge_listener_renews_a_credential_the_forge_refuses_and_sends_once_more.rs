@@ -247,6 +247,7 @@ fn a_token_nothing_can_renew_is_refused_as_no_sign_in_and_the_chat_is_not_told_t
     assert_eq!(reply.status, 403, "{}", reply.text());
     let text = reply.text();
     assert!(text.contains("NoCredential"), "{text}");
+    assert!(text.contains("Settings › You › Accounts"), "{text}");
     assert!(
         !text.contains("renewing") && !text.contains("Try again"),
         "{text}"
