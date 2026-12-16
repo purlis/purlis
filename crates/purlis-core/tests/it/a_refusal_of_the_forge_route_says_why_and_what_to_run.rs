@@ -146,7 +146,6 @@ fn a_colon_is_read_only_in_a_labels_or_a_milestones_value() {
     let cause = Refusal::SearchNotCarried(SearchRef::QuotedColon);
     for q in [
         "x:\"a: b\" repo:acme/app",
-        "x:org:\"a: b\" repo:acme/app",
         "LABEL:\"a: b\" repo:acme/app",
         "--label:\"a: b\" repo:acme/app",
         "author:\"a: b\" repo:acme/app",
@@ -157,6 +156,9 @@ fn a_colon_is_read_only_in_a_labels_or_a_milestones_value() {
         }
     }
     assert!(cause.advice().expect("advice").contains("label:"));
+    // A name that itself holds a qualifier is refused as reaching past the chat's repo.
+    let out = search(&s, "x:org:\"a: b\" repo:acme/app");
+    assert!(is_refused(&out, Refusal::GraphqlOtherRepo), "{out:?}");
 }
 
 #[test]

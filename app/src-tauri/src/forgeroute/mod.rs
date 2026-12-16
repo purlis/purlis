@@ -2243,6 +2243,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::SearchNotCarried(purlis_core::forge::proxy::SearchRef::QuotedScope) => {
             "a search's quoted value names a repo or an owner qualifier, so it is not carried"
         }
+        Refusal::SearchNotCarried(purlis_core::forge::proxy::SearchRef::QuotedColon) => {
+            "a search takes a colon in a quoted value only under label: or milestone:"
+        }
         Refusal::GraphqlFieldNotCarried => {
             "the GraphQL document asks for a field that is not on the list of what a chat may read"
         }
