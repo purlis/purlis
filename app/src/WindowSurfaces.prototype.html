@@ -116,6 +116,16 @@ button:disabled{color:var(--text-quiet);background:var(--control-base)}
 #said{margin-top:var(--space-8);padding:var(--space-2) var(--space-6);background:var(--surface-sunken);color:var(--text-muted);font-family:var(--font-mono);font-size:var(--font-size-xs);min-height:1.8rem}
 nav{margin-top:var(--space-3);display:flex;gap:var(--space-3);flex-wrap:wrap;background:var(--surface-raised);border-top:1px solid var(--border-strong);padding:var(--space-3) var(--space-6)}
 nav button[aria-current=page]{background:var(--list-selected);border-color:var(--accent-base)}
+.summary{margin:0 auto 0 0;align-self:center}
+.trouble{margin:0;color:var(--text-primary);border-left:3px solid var(--state-waiting);padding-left:var(--space-4);font-size:var(--font-size-sm)}
+table{border-collapse:collapse;width:100%;font-size:var(--font-size-sm);background:var(--surface-raised);border-radius:var(--radius-lg)}
+th,td{text-align:left;vertical-align:top;padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border-subtle);font-weight:var(--font-weight-regular)}
+thead th,tbody th{font-weight:var(--font-weight-medium)}
+.menu li.desc span{display:block;font-size:var(--font-size-xs);color:var(--text-muted)}
+.quiet{display:flex;gap:var(--space-4);align-items:center;flex-wrap:wrap;border-top:1px solid var(--border-subtle);padding-top:var(--space-4)}
+pre{white-space:pre-wrap;margin:var(--space-4) 0 0;font-size:var(--font-size-xs)}
+.notice code{overflow-wrap:anywhere}
+.ask .menu{width:auto}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -128,170 +138,234 @@ const P = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = P.get("theme") === "light" ? "light" : "dark";
 const said = (t) => { document.getElementById("said").textContent = t; };
 const $ = (s, r = document) => r.querySelector(s);
-const radio = (name, value, label, says, o = {}) =>
-  `<label class="radio" ${o.off ? "data-off" : ""}><input type="radio" name="${name}" value="${value}" ${o.on ? "checked" : ""} ${o.off ? "disabled" : ""}><span>${label}</span><span class="says">${says}</span></label>`;
+const col = (title, html, note = "") => `<div class="col"><h2>${title}</h2>${html}${note ? `<p class="note">${note}</p>` : ""}</div>`;
+const row = (...cols) => `<div class="row">${cols.join("")}</div>`;
+const table = (head, rows) => `<table><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr><th scope="row">${r[0]}</th>${r.slice(1).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
 /* ---- 1. where ------------------------------------------------------------------------------ */
-function where(id, opts = {}) {
-  const several = `<div class="sub" data-repo="branch" ${opts.pick === "branch" ? "" : "hidden"}><label for="${id}-repo">Repo</label><select id="${id}-repo"><option value="">Choose a repo</option><option>purlis</option><option>purlis-plane</option></select></div>`;
-  const ws = `<div class="sub" data-ws ${opts.pick === "workspace" ? "" : "hidden"}>
-    <label for="${id}-ws">Workspace</label><select id="${id}-ws"><option value="">Choose a workspace</option><option ${opts.pick === "workspace" ? "selected" : ""}>runners</option><option>docs</option></select>
-    <label class="radio"><input type="checkbox" id="${id}-wsb" ${opts.pick === "workspace" ? "checked" : ""}><span>On a branch of its own there</span><span class="says">Cut from that workspace's repo. Nothing is merged for it.</span></label>
-    <div data-wsrepo ${opts.pick === "workspace" ? "" : "hidden"}><label for="${id}-wsr">Repo in runners</label><select id="${id}-wsr"><option value="">Choose a repo</option><option>purlis</option><option>runner-image</option></select></div></div>`;
-  return `<fieldset data-where><legend>Where it works</legend>
-    ${radio(id, "here", "This chat's folder", "Beside <code>steward 3</code>, in the same files.", { on: !opts.pick })}
-    ${radio(id, "branch", "A branch of its own", "purlis cuts a new branch, in a folder of its own. Nothing is merged for it: its report names the branch.", { on: opts.pick === "branch" })}
-    ${several}
-    ${radio(id, "workspace", "Another workspace", "In that workspace, with its todos, memory and session records.", { on: opts.pick === "workspace" })}
-    ${ws}</fieldset>`;
-}
-const runsOn = (id) => `<div class="field"><label for="${id}-pool">Runs on</label>
-  <select id="${id}-pool" data-pool><option value="">Workspace default (this machine)</option><option value="this-machine">This machine</option><option value="pool:ci">Pool ci</option><option value="pool:gpu">Pool gpu</option></select>
-  <p class="says">Pools you have set up on this machine. Picking one is your approval: purlis doesn't ask again.</p></div>`;
-function askDialog(id, pick, extra = "") {
-  return `<form class="dialog" data-ask aria-labelledby="${id}-t" onsubmit="return false">
-    <header><b id="${id}-t">Ask devops</b><p>A chat starts as devops under <code>steward 3</code>. Its report comes back there.</p></header>
-    <div class="body">
-      <div class="field"><label for="${id}-n">Task name</label><input type="text" id="${id}-n" value="check the runner image"></div>
-      <div class="field"><label for="${id}-a">What to do</label><textarea id="${id}-a" rows="2">Why does the nightly image build fail?</textarea></div>
-      ${P.get("v") === "b" ? whereB(id, pick) : where(id, { pick })}
-      ${runsOn(id)}${extra}
-    </div>
-    <footer><button type="button">Cancel</button><button type="submit" data-v="primary">Ask devops</button></footer>
-  </form>`;
-}
-/* Variant B: two selects, shorter, but the sentences that explain each place are lost. */
-function whereB(id, pick) {
-  return `<div class="field"><label for="${id}-w">Workspace</label><select id="${id}-w"><option>This chat's (smart-ide)</option><option ${pick === "workspace" ? "selected" : ""}>runners</option></select></div>
-  <div class="field"><label for="${id}-f">Folder</label><select id="${id}-f"><option>The workspace's own folder</option><option ${pick ? "selected" : ""}>A new branch of purlis</option><option>A new branch of purlis-plane</option></select></div>`;
+/* What one core command (`ask_places`) tells the dialog; the window guesses none of it. */
+const WS = { "smart-ide": { repos: ["purlis", "purlis-plane"], pool: null }, runners: { repos: ["purlis", "runner-image"], pool: "ci" }, docs: { repos: ["site"], pool: null } };
+const POOLS = ["ci", "gpu"];
+const radio = (name, value, label, says, on) =>
+  `<label class="radio"><input type="radio" name="${name}" value="${value}" ${on ? "checked" : ""}><span>${label}</span><span class="says" data-says="${value}">${says}</span></label>`;
+const pick = (id, key, label, options, o = {}) =>
+  `<div class="field" data-row="${key}" ${o.shown ? "" : "hidden"}><label for="${id}-${key}">${label}</label><select id="${id}-${key}" data-k="${key}" required><option value="">Choose</option>${options.map((v) => `<option ${o.chosen === v ? "selected" : ""}>${v}</option>`).join("")}</select></div>`;
+function askDialog(id, o = {}) {
+  const isolates = o.isolates;
+  return `<form class="dialog" data-ask data-isolates="${isolates ? 1 : ""}" aria-labelledby="${id}-t" onsubmit="return false">
+  <header><b id="${id}-t">Ask devops</b><p>A chat starts as devops under <code>steward 3</code>. Its report comes back there.</p></header>
+  <div class="body">
+    <div class="field"><label for="${id}-n">Task name</label><input type="text" id="${id}-n" value="check the runner image"></div>
+    <div class="field"><label for="${id}-a">What to do</label><textarea id="${id}-a" rows="2">Why does the nightly image build fail?</textarea></div>
+    <fieldset><legend>Where it works</legend>
+      ${radio(id, "here", "This chat's folder", "", !isolates && !o.where)}
+      ${radio(id, "worktree", "A branch of its own there", "purlis cuts a new branch of the repo, in a folder of its own. Nothing is merged for it.", isolates || o.where === "worktree")}
+      ${radio(id, "workspace", "Another workspace", "In that workspace, with its todos, memory and session records.", o.where === "workspace")}
+    </fieldset>
+    ${isolates ? `<p class="says">devops works on a branch of its own unless you choose otherwise.</p>` : ""}
+    ${pick(id, "repo", "Repo", WS["smart-ide"].repos)}
+    ${pick(id, "ws", "Workspace", ["runners", "docs"], { chosen: o.ws })}
+    <div data-row="tick" hidden><label class="radio"><input type="checkbox" data-k="tick" ${o.tick ? "checked" : ""}><span>A branch of its own there</span><span class="says">Cut from the workspace's repo. Nothing is merged for it.</span></label></div>
+    ${pick(id, "wsrepo", "Repo in that workspace", WS.runners.repos)}
+    <div class="field"><label for="${id}-pool">Runs on</label><select id="${id}-pool" data-k="pool"></select><p class="says" data-poolsays></p></div>
+  </div>
+  <footer><span class="says summary" data-summary role="status"></span><button type="button">Cancel</button><button type="submit" data-v="primary">Ask devops</button></footer></form>`;
 }
 function wireAsk(form) {
-  const fs = $("[data-where]", form), go = $("[type=submit]", form);
-  const word = () => {
-    const pool = $("[data-pool]", form).value;
-    let place = null, ok = true;
-    if (fs) {
-      const w = $("input[type=radio]:checked", fs).value;
-      const repo = $("[data-repo]", fs), ws = $("[data-ws]", fs);
-      repo.hidden = w !== "branch"; ws.hidden = w !== "workspace";
-      if (w === "branch") { const r = $("select", repo).value; place = "worktree:" + r; ok = !!r; }
-      if (w === "workspace") {
-        const n = $("select", ws).value, b = $("input[type=checkbox]", ws).checked, r = $("[data-wsrepo] select", ws).value;
-        $("[data-wsrepo]", ws).hidden = !b;
-        place = "workspace:" + n + (b ? ":worktree:" + r : ""); ok = !!n && (!b || !!r);
-      }
-    }
-    go.disabled = !ok;
-    said(ok ? `ask_persona_chat { place: ${JSON.stringify(place)}, runsOn: ${JSON.stringify(pool || null)} }` : "Ask is off until the repo or workspace is chosen.");
+  const k = (n) => $(`[data-k=${n}]`, form), rowOf = (n) => $(`[data-row=${n}]`, form), go = $("[type=submit]", form);
+  const draw = () => {
+    const where = $("input[type=radio]:checked", form).value, ws = k("ws").value, at = where === "workspace" ? ws : "smart-ide";
+    const info = WS[at];
+    rowOf("repo").hidden = !(where === "worktree" && WS["smart-ide"].repos.length > 1);
+    rowOf("ws").hidden = where !== "workspace";
+    rowOf("tick").hidden = !(where === "workspace" && ws);
+    const tick = k("tick").checked;
+    rowOf("wsrepo").hidden = !(where === "workspace" && ws && tick && info.repos.length > 1);
+    /* The default follows the picked workspace, and always says what it comes to. */
+    const def = info ? info.pool : null, sel = k("pool"), was = sel.value;
+    sel.innerHTML = `<option value="">Workspace default (${def ? "pool " + def : "this machine"})</option>` +
+      (def ? `<option value="this-machine">This machine, whatever the workspace says</option>` : "") +
+      POOLS.filter((p) => p !== def).map((p) => `<option value="pool:${p}">Pool ${p}</option>`).join("");
+    if ([...sel.options].some((x) => x.value === was)) sel.value = was;
+    const pool = sel.value.startsWith("pool:") ? sel.value.slice(5) : sel.value === "" ? def : null;
+    $("[data-poolsays]", form).textContent = !pool ? "Pools you have set up on this machine." :
+      (sel.value ? "You chose where it runs, so purlis doesn't ask about that. " : `The workspace's default is pool ${pool}. `) + "Its tools and logins there still ask.";
+    $("[data-says=here]", form).textContent = pool ? `A copy of this workspace's code on pool ${pool}, uncommitted work included. Its files are not the files here.` : "Beside steward 3, in the same files.";
+    let missing = "";
+    if (where === "worktree" && !rowOf("repo").hidden && !k("repo").value) missing = "Choose a repo.";
+    if (where === "workspace" && !ws) missing = "Choose a workspace.";
+    else if (!rowOf("wsrepo").hidden && !k("wsrepo").value) missing = "Choose a repo.";
+    go.disabled = !!missing;
+    go.textContent = pool ? `Ask devops on pool ${pool}` : "Ask devops";
+    $("[data-summary]", form).textContent = missing || (pool ? `Runs on pool ${pool}.` : "");
+    const place = where === "here" ? "here" : where === "worktree" ? "worktree" + (rowOf("repo").hidden ? "" : ":" + k("repo").value)
+      : "workspace:" + ws + (tick ? ":worktree" + (rowOf("wsrepo").hidden ? "" : ":" + k("wsrepo").value) : "");
+    form.dataset.send = `ask_persona_chat { place: "${place}", runsOn: ${JSON.stringify(sel.value || null)} }`;
+    said(missing || form.dataset.send);
   };
-  form.addEventListener("change", word);
-  go.addEventListener("click", word);
-  word();
+  form.addEventListener("change", draw);
+  go.addEventListener("click", () => said(form.dataset.send));
+  draw();
 }
+const places = table(["Where it works", "This machine", "A pool"], [
+  ["This chat's folder (<code>here</code>)", "Offered. “Beside steward 3, in the same files.”", "Offered. “A copy of this workspace's code on pool ci, uncommitted work included. Its files are not the files here.”"],
+  ["…chat at the project's root", "Offered.", "Off: “A chat at the project's root runs on this machine, so it can't run on pool ci.”"],
+  ["A branch of its own (<code>worktree[:repo]</code>)", "Offered. Off where the chat works in no repo, with the core's sentence.", "Offered if the core sends a branch to a runner; else off with the core's sentence. <b>The build settles this cell.</b>"],
+  ["Another workspace (<code>workspace:name</code>)", "Offered.", "Offered. A copy of that workspace's code."],
+  ["…on a branch there (<code>…:worktree[:repo]</code>)", "Offered (PR #9726).", "As the branch row. <b>The build settles this cell.</b>"],
+  ["Asked from a chat that is on a pool", "“This chat's folder” names the workspace's folder here, not the runner's files, and says so.", "Its own pool is named in the default. <b>The build settles both from the core.</b>"],
+]);
 
 /* ---- 2. restart without the sandbox -------------------------------------------------------- */
-const menu = (off) => `<ul class="menu" role="menu" aria-label="steward 3">
-  <li role="menuitem" tabindex="0">Rename…</li><li role="menuitem" tabindex="-1">Ask devops…</li><li role="menuitem" tabindex="-1">Restart</li>
-  ${off ? `<li role="menuitem" tabindex="-1" class="off" aria-disabled="true">Restart without the sandbox…<span>${off}</span></li>`
-        : `<li role="menuitem" tabindex="-1" class="mark" data-open="restart">Restart without the sandbox…</li>`}
+const VERB = "Restart without the sandbox…";
+const menu = (rowHtml, name = "steward 3") => `<ul class="menu" role="menu" aria-label="${name}">
+  <li role="menuitem" tabindex="0">Rename…</li><li role="menuitem" tabindex="-1">Ask devops…</li><li role="menuitem" tabindex="-1">Restart</li>${rowHtml}
   <li class="sep" role="separator"></li><li role="menuitem" tabindex="-1">Close</li></ul>`;
+const item = (label, o = "") => `<li role="menuitem" tabindex="-1" ${o}>${label}</li>`;
+const offItem = (why) => `<li role="menuitem" tabindex="-1" class="off" aria-disabled="true">${VERB}<span>${why}</span></li>`;
+const asksRow = `<div class="ask"><span><span class="who">devops 2</span> wants to reach <code>registry.npmjs.org</code>.</span>
+  <div class="answers"><button data-v="grants">Allow only for this chat</button><button aria-expanded="false">Other scopes…</button><button>Keep blocked</button><button>Go to chat</button><button aria-label="More for devops 2" aria-haspopup="menu" aria-expanded="true">…</button></div>
+  ${menu(item(VERB, 'data-open="restart" class="mark"'), "devops 2")}</div>`;
+const noGrant = `<div class="notice" data-v="trouble" role="group" aria-label="Sandbox block"><span>The sandbox blocked a Unix socket: <code>~/.docker/run/docker.sock</code>. purlis grants nothing for this block.</span>
+  <div class="answers"><button data-open="restart">${VERB}</button><button>Dismiss</button></div></div>`;
 const restartDialog = `<div class="dialog" role="alertdialog" aria-labelledby="rs-t" aria-describedby="rs-d">
   <header><b id="rs-t">Restart steward 3 without the sandbox?</b></header>
   <div class="body" id="rs-d">
-    <div>It restarts on the same conversation. The turn it is on and the commands it is running end.
-    Then it can read and write anything you can on this machine, and reach any host.</div>
-    <div class="says">Tasks it already started keep their sandbox. The next time it starts a task as steward, purlis asks you once.</div>
-    <div class="field"><label for="rs-r">Why (optional)</label><input type="text" id="rs-r" aria-describedby="rs-rh"><p class="says" id="rs-rh">Kept on this machine with the record that this chat ran without the sandbox.</p></div>
+    <div>It restarts on the same conversation. The turn it is on and the commands it is running end.</div>
+    <div>Then it runs as you: its commands can read and write what you can, and reach any host. purlis's guards still check each command. They are not a sandbox.</div>
+    <div><b>Until this chat is restarted or closed.</b></div>
+    <div class="says">Tasks it already started keep their sandbox. The next time it starts a task as steward, purlis asks you.</div>
+    <div class="field"><label for="rs-r">Why (optional)</label><input type="text" id="rs-r" maxlength="400" data-noreturn aria-describedby="rs-rh"><p class="says" id="rs-rh">Kept on this machine with the record that this chat ran without the sandbox. Return here does nothing.</p></div>
   </div>
   <footer><button data-say="Nothing restarts." autofocus>Cancel</button><button data-v="grants" data-say="restart_chat_without_sandbox { session: 3, reason }">Restart without the sandbox</button></footer></div>`;
-const treeAsk = `<div class="notice" data-v="attention" role="group" aria-label="Sandbox for tasks">
-  <span>? <span class="who">steward 3</span> runs without the sandbox and started the task <b>measure the fetch</b> as steward. Run its tasks without the sandbox too?
-  One answer covers every task as steward under <span class="who">steward 3</span>. Tasks as other personas keep their sandbox. The task starts after you answer.</span>
-  <div class="answers"><button data-v="grants" data-say="Kept for this task tree: the task starts without the sandbox. Audited.">Run its steward tasks without it</button>
-  <button data-say="The task starts in the sandbox. Not asked again for this tree.">Keep them sandboxed</button></div></div>`;
+
+/* ---- 2b. tasks of a chat without the sandbox ------------------------------------------------ */
+const treeAsk = (n) => `<div class="notice" data-v="attention" role="group" aria-label="Sandbox for steward 3's tasks">
+  <span>? <span class="who">steward 3</span> runs without the sandbox and started 3 tasks as steward. Run its steward tasks without the sandbox too, until <span class="who">steward 3</span> restarts or closes?</span>
+  <ul aria-label="Waiting tasks"><li>measure the fetch</li><li>read the CI log</li><li>file the follow-ups</li></ul>
+  <span>Tasks as other personas, and tasks on a pool, stay sandboxed. They wait for your answer for 10 minutes, then start sandboxed.</span>
+  <div class="answers"><button data-v="grants" aria-expanded="false" data-more="tc${n}">Run its steward tasks without it…</button><button data-say="The 3 tasks start sandboxed. Audited. Change it from steward 3's tab.">Keep them sandboxed</button></div>
+  <div id="tc${n}" hidden class="answers" role="group" aria-label="Run steward 3's steward tasks without the sandbox?"><span style="flex-basis:100%"><b>Run them without the sandbox?</b> Each can read and write what you can, and so can the steward tasks they start.</span>
+  <button data-v="grants" data-say="Kept in the app's memory for steward 3's unsandboxed run. The 3 tasks start. Audited.">Run them without the sandbox</button><button data-cancel>Cancel</button></div></div>`;
+const chain = table(["Who dispatches", "Task as steward", "Task as devops"], [
+  ["steward 3 (you restarted it without the sandbox), answer yes", "Without the sandbox", "Sandboxed"],
+  ["its steward task that started without the sandbox", "Without the sandbox", "Sandboxed"],
+  ["its devops task", "<b>Sandboxed</b> (the chain broke)", "Sandboxed"],
+  ["a steward task started before the answer (sandboxed)", "<b>Sandboxed</b>", "Sandboxed"],
+  ["any steward task, after steward 3 restarts, hibernates or closes, or the app restarts", "Sandboxed", "Sandboxed"],
+  ["a task on a pool", "Sandboxed, never asked", "Sandboxed, never asked"],
+]);
+
+/* ---- 3. explain ------------------------------------------------------------------------------ */
+const what = `<span>A tour in the chat. It is asked to change nothing, and asks you before it saves what it learned.</span>`;
+const curate = (rows) => `<ul class="menu" role="menu" aria-label="Curate smart-ide"><li role="menuitem" tabindex="0">Safe remove</li><li role="menuitem" tabindex="-1">Compact &amp; improve</li><li role="menuitem" tabindex="-1">Create a theme</li>${rows.map((r) => `<li role="menuitem" tabindex="-1" class="mark desc" data-say="Opens a chat with the prompt typed, not sent.">${r}${what}</li>`).join("")}</ul>`;
+const firstTask = `<div class="ask"><b>First task</b><div class="says">The two runs, as today.</div><div class="list" style="padding:var(--space-4)">1. Ask a chat for a small change · 2. Run it again</div>
+  <div class="quiet"><span class="says" style="margin:0">New to purlis, the repo? A chat reads it and gives you a short tour.</span><button data-v="link" data-say="Runs charter/explain-repo for the clone the first task used.">Explain purlis</button></div></div>`;
 
 /* ---- 4. task group keep blocked ------------------------------------------------------------- */
-const taskNotice = `<div class="notice" data-v="trouble" role="group" aria-label="Sandbox block for 3 tasks">
+const taskNotice = (id, open) => `<div class="notice" data-v="trouble" role="group" aria-label="Sandbox block for 3 tasks">
   <span>3 tasks want to reach <code>registry.npmjs.org</code>: fetch-a, fetch-b and fetch-c. The sandbox blocked it in each. One answer applies to each task listed, and to no other chat.</span>
   <ul aria-label="Tasks this answers"><li>fetch-a</li><li>fetch-b</li><li>fetch-c</li></ul>
-  <div data-reason hidden><input type="text" maxlength="400" aria-label="Why you keep it blocked, told to these 3 tasks" placeholder="Why keep it blocked? (optional, each task is told)"></div>
-  <div class="answers"><button data-v="grants" data-say="Allowed for these 3 tasks.">Allow only for these 3 tasks</button><button aria-expanded="false">Other scopes…</button><button data-keep>Keep blocked</button></div></div>`;
+  <div class="answers"><button data-v="grants" data-say="Allowed for these 3 tasks.">Allow only for these 3 tasks</button><button aria-expanded="false">Other scopes…</button><button data-keep>Keep blocked</button><button data-v="link" aria-expanded="${!!open}" aria-controls="${id}" data-why>Say why…</button></div>
+  <div id="${id}" ${open ? "" : "hidden"}><input type="text" maxlength="200" aria-label="Why you keep it blocked, told to these 3 tasks" placeholder="Why? Each task is told (optional)"></div></div>`;
 function wireKeep(root) {
-  const keep = $("[data-keep]", root), box = $("[data-reason]", root), input = $("input", box);
-  const send = () => said(`keep_sandbox_block_for_tasks { reason: ${JSON.stringify(input.value.trim() || null)} }`);
-  keep.addEventListener("click", () => {
-    if (box.hidden) { box.hidden = false; said("The reason box opens; the keyboard stays on Keep blocked. Press again to send, with or without a reason."); }
-    else send();
-  });
-  input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+  const keep = $("[data-keep]", root), why = $("[data-why]", root), box = document.getElementById(why.getAttribute("aria-controls")), input = $("input", box);
+  const send = () => said(`keep_sandbox_block_for_tasks { reason: ${JSON.stringify(box.hidden ? null : input.value.trim() || null)} }`);
+  const set = (open) => { box.hidden = !open; why.setAttribute("aria-expanded", open); };
+  keep.addEventListener("click", send);
+  why.addEventListener("click", () => set(box.hidden));
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); if (e.key === "Escape") { input.value = ""; set(false); why.focus(); } });
 }
 
-/* ---- 5. vault token boxes ------------------------------------------------------------------- */
-const tokenRow = (v, stored) => `<div class="field"><label for="t-${v}"><code>$${v}</code> <span class="badge">${stored ? "in your keychain" : "no token yet"}</span></label>
-  <div class="answers" style="flex-wrap:nowrap"><input type="password" id="t-${v}" placeholder="Paste the token" autocomplete="off">
-  <button style="white-space:nowrap" aria-label="Store the token for $${v} in your system keychain" data-say="vault_identity_put { variable: '${v}' } (value read once from the box, then cleared)">${stored ? "Replace" : "Store"}</button></div></div>`;
-const vaultTab = `<section class="ask" aria-labelledby="v-t"><b id="v-t">team-secrets</b>
-  <div class="says">purlis reads this vault through 2 variables. Each token goes into your system keychain, and no chat is given it.</div>
-  ${tokenRow("OP_PLATFORM_TOKEN", true)}${tokenRow("OP_BILLING_TOKEN", false)}
-  <div class="notice" data-v="trouble" role="group" aria-label="Old token not removed">
-    <span>The new token for <code>$OP_PLATFORM_TOKEN</code> is stored and in use. The old one is still in your keychain: macOS refused to remove the item <code>purlis-vault-identity</code> (access denied).</span>
-    <div class="answers"><button data-say="Retries the removal; the line goes if it succeeds.">Remove it again</button><button data-say="Copied the item's name, to find it in Keychain Access.">Copy the item's name</button></div></div></section>`;
-const doctorRow = `<ul class="list" aria-label="Doctor"><li><span><b>! vault tokens</b><br><span class="says">team-secrets: no token for $OP_BILLING_TOKEN.</span></span>
-  <button data-say="Opens the team-secrets vault tab, keyboard on the empty box.">Open team-secrets</button></li></ul>`;
+/* ---- 5. vault tokens ------------------------------------------------------------------------ */
+const badge = (t) => `<span class="badge">${t}</span>`;
+const boxRow = (v, state, extra = "") => `<div class="field"><label for="t-${v}"><code>$${v}</code> ${badge(state)}</label>
+  <div class="answers" style="flex-wrap:nowrap"><input type="password" id="t-${v}" placeholder="Paste the token" autocomplete="off" data-gate="b-${v}"><button id="b-${v}" disabled style="white-space:nowrap" aria-label="Store the token for $${v}" data-say="vault_identity_put { variable: '${v}' } (read once from the box, then cleared)">Store</button></div>${extra}</div>`;
+const keptRow = (v, state, says) => `<div class="field"><span><code>$${v}</code> ${badge(state)}</span><span class="says" style="margin:0">${says}</span>
+  <div class="answers"><button aria-expanded="false" data-more="c-${v}" aria-label="Change the token for $${v}">Change</button></div><div id="c-${v}" hidden>${boxRow(v + "_NEW", "new token").replace("$" + v + "_NEW", "$" + v)}</div></div>`;
+const tab = (body) => `<section class="ask"><b>team-secrets</b><div class="says" style="margin:0">purlis reads this vault through 2 variables. It needs a token for each, and no chat is given them.</div>${body}</section>`;
+const oneMissing = tab(keptRow("OP_PLATFORM_TOKEN", "in your system keychain", "Read through it: worked.") + boxRow("OP_BILLING_TOKEN", "no token yet") +
+  `<p class="trouble">The vault still needs <code>$OP_BILLING_TOKEN</code>.</p>`);
+const otherStates = tab(`<div class="field"><span><code>$OP_PLATFORM_TOKEN</code> ${badge("in purlis's environment")}</span><span class="says" style="margin:0">Not moved yet.</span></div>` +
+  keptRow("OP_BILLING_TOKEN", "kept, sign-in refused", "The sign-in with this token was refused. Change it.") +
+  `<div class="answers"><button data-say="vault_identity_move: moves every token of this vault that the environment holds.">Move the tokens from purlis's environment</button><button>Read again</button></div>`);
+const left = `<div class="notice" data-v="trouble" role="group" aria-label="An old token is still in your keychain">
+  <span>The new token for <code>$OP_PLATFORM_TOKEN</code> is stored and in use. purlis could not remove the old one (access denied). It is this keychain item:</span>
+  <code>service purlis/@identity/7f3a…c2 · account OP_PLATFORM_TOKEN</code>
+  <div class="answers"><button data-say="Retries; the line and purlis's record of it go if it succeeds.">Remove it again</button><button data-say="Copied: service purlis/@identity/7f3a…c2, account OP_PLATFORM_TOKEN">Copy service and account</button></div></div>`;
+const doctor = `<ul class="list" aria-label="Doctor"><li><span><b>! vault tokens</b><br><span class="says">team-secrets: no token for $OP_BILLING_TOKEN.<br>team-secrets: an old token is still in your keychain (service purlis/@identity/7f3a…c2).</span></span><button data-say="Opens the team-secrets tab, keyboard on the empty box.">Open team-secrets</button></li></ul>
+  <pre class="ask mono">$ purlis doctor
+! vault tokens  team-secrets: no token for $OP_BILLING_TOKEN.
+                Open this vault's tab in the app.</pre>`;
 
 /* ---- 6. standing pool allow ----------------------------------------------------------------- */
-const poolAsk = `<div class="ask" role="group" aria-label="Tool run on a pool">
+const ALWAYS = "Always allow kubectl on pool ci for devops";
+const poolAsk = (n, changed, open) => `<div class="ask" role="group" aria-label="Tool run on a pool">
+  ${changed ? `<p class="trouble">You always allowed this on 16 Dec. Since then <b>the pool's image changed</b>, so purlis asks again.</p>` : ""}
   <span><span class="who">devops 2</span> wants to run kubectl on pool ci, which runs on Docker on this Mac, with devops's values from vault infra. Allow this run sends them from your vault for this run alone; the runner keeps none.</span>
-  <div class="answers"><button data-v="grants" data-say="Sends the values for this run.">Allow this run</button>
-  <button data-v="grants" aria-expanded="false" data-scope>Always allow kubectl on pool ci…</button><button data-say="This run is refused.">Keep off</button></div>
-  <div data-confirm hidden class="answers" role="group" aria-label="Always allow kubectl on pool ci?">
-    <span style="flex-basis:100%"><b>Always allow kubectl on pool ci?</b> Every chat running as devops in this project runs it there with its values from vault infra, without asking. purlis asks again if the pool, its image, its runner or the tool's declaration changes.</span>
-    <button data-v="grants" data-say="Stored: devops · kubectl · pool ci, bound to the pool, image, runner and declaration. Listed under Allowed.">Always allow</button>
-    <button data-cancel>Cancel</button></div></div>`;
-const allowed = `<ul class="list" aria-label="Allowed">
-  <li><span>Chats as devops run kubectl on pool ci with its values from vault infra without asking. Asks again if the pool, its image, its runner or the tool changes · This project on this machine · allowed by you, 16 Dec 2026, 14:20</span>
-    <span class="small answers" style="flex-wrap:nowrap"><button data-v="link" data-say="Opens the devops persona.">Show devops</button><button aria-label="Remove devops running kubectl on pool ci" data-say="Removed. The next run of kubectl on ci asks again.">Remove</button></span></li>
-  <li><span>Chats as devops may have their browser logins filled on the pool's runner: grafana · This project on this machine · allowed by you</span><span class="small"><button aria-label="Remove devops's browser login grafana">Remove</button></span></li></ul>`;
+  <div class="answers"><button data-v="grants" data-say="Sends the values for this run.">Allow this run</button><button aria-expanded="${!!open}" data-more="pw${n}">Other scopes…</button><button data-say="This run is refused.">Keep off</button></div>
+  <div id="pw${n}" ${open ? "" : "hidden"} class="answers" role="group" aria-label="Other scopes"><button data-v="grants" aria-expanded="${!!open}" data-more="pc${n}">${ALWAYS}</button></div>
+  <div id="pc${n}" ${open ? "" : "hidden"} class="answers" role="group" aria-label="${ALWAYS}?"><span style="flex-basis:100%">Every chat running as devops in this project runs it there with its values from vault infra, without asking. purlis asks again if the pool, its image, its runner, its engine, your <i>This is my own</i> mark, the tool's declaration or its vault changes. Remove it in Settings › Project › Sandbox › Network › Allowed.</span>
+  <button data-v="grants" data-say="Stored for devops · kubectl · pool ci · this runner${changed ? "; the old opt-in is removed" : ""}.">Always allow</button><button data-cancel>Cancel</button></div></div>`;
+const allowedRow = (says, meta, label) => `<li><span>${says}<br><span class="says">${meta}</span></span><button aria-label="${label}" data-say="Removed. A run already under way finishes; the next one asks.">Remove</button></li>`;
+const allowed = `<ul class="list" aria-label="Allowed">${allowedRow("devops runs kubectl on pool ci with its values from vault infra, without asking.", "This project on this machine · you, 16 Dec 2026", "Remove kubectl on pool ci for devops") +
+  allowedRow(`<b>No longer holds: the pool's image changed.</b> devops runs helm on pool gpu; the next run asks.`, "This project on this machine · you, 2 Dec 2026", "Remove helm on pool gpu for devops") +
+  allowedRow(`<b>No longer holds: the pool's runner changed.</b> devops's browser login grafana on pool ci.`, "This project on this machine · you", "Remove devops's browser login grafana")}</ul>`;
+const sent = `<ul class="list" aria-label="Network"><li><span>kubectl on pool ci · values from vault infra<br><span class="says">14:22 · sent under your standing Allow</span></span><button data-v="link">Show the Allow</button></li></ul>`;
+const runnerAsk = `<div class="notice" data-v="attention" role="group" aria-label="Secret for a chat on a pool">
+  <span><span class="who">devops 2</span> runs on pool ci and wants <code>helm</code> to get <code>KUBE_TOKEN</code> from vault infra. On a pool purlis gives a program a value only when it is a tool devops declares, so there is no Run grant here.</span>
+  <span>To declare it, add this line to the project's settings under <code>[sandbox.personas.devops] tools</code>. Then allow devops's tools in Settings › Project › Sandbox. The next run asks you on the pool.</span>
+  <code>{ program = "helm", vault = "infra", env = ["KUBE_TOKEN"] }</code>
+  <div class="answers"><button data-say="Copied the line.">Copy the line</button><button data-say="Opens Settings › Project › Sandbox, at devops's row.">Open Sandbox settings</button><button data-say="The chat is told it was not sent.">Don't send</button></div></div>`;
 
 /* ---- surfaces ------------------------------------------------------------------------------- */
-const col = (title, html, note = "") => `<div class="col"><h2>${title}</h2>${html}${note ? `<p class="note">${note}</p>` : ""}</div>`;
 const S = {
   where: ["1. Where", "Where a person's “Ask a persona…” works: repo, workspace and pool (#3912, #9727)", () =>
-    `<div class="row">${col("A workspace with two repos", askDialog("a", "branch"))}${col("Another workspace, on a branch there", askDialog("b", "workspace"))}</div>`],
-  restart: ["2. Restart", "Restart without the sandbox, from every place a chat is shown (#7612 part 1)", () =>
-    `<div class="row">${col("Tab menu and Chats tree row menu (one catalogue row)", menu(""), "The palette gets the same row as “Restart steward 3 without the sandbox…”.")}
-     ${col("When it can't", menu("This project's policy keeps every chat sandboxed."), "Other reasons, same place: “Wake it first.” (hibernated) · “A chat on a pool always runs sandboxed.” A chat already without it has no row.")}
-     ${col("Inbox row and Dispatches row", `<div class="ask"><span><span class="who">devops 2</span> wants to reach <code>registry.npmjs.org</code>.</span><div class="answers"><button data-v="grants">Allow only for this chat</button><button>Keep blocked</button><button data-open="restart">Restart without the sandbox…</button></div></div>
-       <ul class="list" style="margin-top:var(--space-4)"><li><span><b>measure the fetch</b> · devops · working</span><span class="small answers"><button>Open</button><button aria-label="More for devops 2" aria-haspopup="menu">…</button></span></li></ul>`, "Inbox: a third button beside the answers of a sandbox ask only, never preselected. Dispatches: a row in the “…” menu.")}
-     </div><div class="row">${col("Confirmation: keyboard starts on Cancel", restartDialog)}</div>`],
-  tree: ["2b. Task tree Ask", "Part 2: one Ask per task tree, for own-persona tasks only (#7612)", () =>
-    `<div class="row">${col("On the parent chat's pane", `<div class="tabs"><span class="tab">steward 3 · no sandbox</span></div>${treeAsk}`, "Not shown where policy is strict or locked: the task starts sandboxed. Not shown for another persona.")}
-     ${col("The same question in Asks", treeAsk)}</div>`],
-  explain: ["3. Explain", "“Explain this repo” is a built-in curation action, and the first task points at it (#616)", () =>
-    `<div class="row">${col("Curate, on a workspace", `<ul class="menu" role="menu" aria-label="Curate smart-ide"><li role="menuitem" tabindex="0" class="mark" data-say="Opens a chat with the prompt typed, not sent.">Explain this repo</li><li role="menuitem" tabindex="-1">Safe remove</li><li role="menuitem" tabindex="-1">Compact &amp; improve</li><li role="menuitem" tabindex="-1">Create a theme</li></ul>`, "Menu tooltip: “A short tour of the repo, in the chat. Reads only, and asks before it saves anything.”")}
-     ${col("First task tab, once the second chat has run", `<div class="ask"><b>New to this repo?</b><span class="says" style="margin:0">A chat reads it and gives you a short tour. It changes nothing, and asks before it saves what it learned.</span><div class="answers"><button data-say="Runs curation charter/explain-repo on the workspace: tab opens, prompt typed, you press Enter.">Explain this repo</button></div></div>`)}
-     ${col("What the tab shows", `<div class="ask mono" style="font-size:var(--font-size-sm)">&gt; /purlis-explain-repo explain the workspace smart-ide▏</div>`)}</div>`],
+    row(col("Default is this machine, two repos", askDialog("a", { where: "worktree" }), "The second halves open below the radio group, so no radio moves."),
+      col("Another workspace whose default is a pool", askDialog("b", { where: "workspace", ws: "runners" }), "The default names what it comes to, and the button says the pool."),
+      col("A persona that isolates", askDialog("c", { isolates: true }), "Preselected, not forced: This chat's folder sends <code>here</code> and is honoured (core word, filed apart).")) +
+    `<h2>Every place, on this machine and on a pool</h2>${places}`],
+  restart: ["2. Restart", "Restart without the sandbox: one catalogue action (#7612 part 1)", () =>
+    row(col("Tab and tree row menu", menu(item(VERB, 'class="mark" data-open="restart"')), "The palette has the row only for a chat that can."),
+      col("When it can't", menu(offItem("This project's policy keeps every chat sandboxed. Your organisation set it; see Open policy.")), "Also: “Wake it first.” · “A chat on a pool always runs sandboxed.”"),
+      col("A chat already without it", menu(item("Restart in the sandbox", 'class="mark" data-say="Restarts sandboxed, after a confirm."')))) +
+    row(col("Asks: no new answer beside the answers", asksRow, "A row of the ask's “…” menu."), col("A block with no grant to offer", noGrant, "Stays a button, as today, now with the same verb and dialog.")) +
+    row(col("Confirmation: keyboard starts on Cancel", restartDialog))],
+  tree: ["2b. Tasks", "Passing it on: an unbroken chain of one persona (#7612 part 2)", () =>
+    row(col("On steward 3's pane and in Asks", `<div class="tabs"><span class="tab">steward 3 · no sandbox</span></div>${treeAsk(1)}`, "High-risk: the grant asks once more. Not shown under strict or locked policy."),
+      col("After the answer, and the way back", `<div class="tabs"><span class="tab">steward 3 · no sandbox · its steward tasks too</span></div>` + menu(item("Keep its steward tasks sandboxed", 'class="mark" data-say="Later tasks start sandboxed. Running ones keep what they have."'))
+        + `<div class="tabs"><span class="tab">steward 3 · no sandbox · its tasks sandboxed</span></div>` + menu(item("Run its steward tasks without the sandbox…", 'class="mark" data-say="Asks once more, then applies to tasks started after."')))) +
+    `<h2>Who starts without the sandbox</h2>${chain}`],
+  explain: ["3. Explain", "“Explain this repo”: a built-in curation action (#616)", () =>
+    row(col("Curate, one clone", curate(["Explain this repo"]), "Added last, so no row moves. The words are on the row, not in a tooltip."),
+      col("Curate, two clones", curate(["Explain purlis", "Explain purlis-plane"]), "One row per clone: no question as the first answer."),
+      col("First task tab, from the start", firstTask, "Secondary, under the two runs."),
+      col("What the tab shows", `<div class="ask mono">&gt; /purlis-explain-repo explain the repo purlis▏</div>`, "Typed by each harness's own route, never sent."))],
   keep: ["4. Keep blocked", "A reason for a task group's Keep blocked (#2088)", () =>
-    `<div class="row">${col("At rest (as today)", taskNotice.replace("data-v=\"trouble\"", "data-v=\"trouble\" data-one"))}${col("After the first press of Keep blocked", taskNotice.replace("data-reason hidden", "data-reason data-open-now"), "Same pattern as the Inbox's row (AskDecision): the first press opens the box and leaves the keyboard on Keep blocked, the second sends.")}</div>`],
-  vault: ["5. Vault token", "A box per variable, a failed removal, and Doctor's link (#1528)", () =>
-    `<div class="row">${col("Vault tab: two variables", vaultTab)}${col("Settings › Doctor", doctorRow)}</div>`],
+    row(col("At rest: one press keeps blocked, no reason", taskNotice("k1")), col("Say why… opened", taskNotice("k2", true), "Below the answers: no answer moves. Keep blocked or Return sends the text; Esc closes and clears.")) +
+    row(col("A held connection ran out while typing", taskNotice("k3", true).replace("</span>\n  <ul", " <b>fetch-a's connection was already refused; your reason still reaches it.</b></span>\n  <ul")))],
+  vault: ["5. Vault token", "A row per variable, an old token left behind, and Doctor (#1528)", () =>
+    row(col("One stored, one missing", oneMissing, "A stored token shows a sentence and Change, as the single box does today."), col("In the environment; sign-in refused", otherStates)) +
+    row(col("The old token could not be removed", left, "Drawn from purlis's record of the item, each time the tab opens, until removed."), col("Doctor, in the app and in the CLI", doctor))],
   pool: ["6. Pool Allow", "A standing Allow for a persona's tool on your pool (#3409, #5234)", () =>
-    `<div class="row">${col("The Ask (pane and Asks)", poolAsk)}${col("Press of “Always allow…”: a second press", poolAsk.replace("data-confirm hidden", "data-confirm"), "The keyboard stays where it was: neither Always allow takes it.")}</div>
-     <h2>Settings › Project › Sandbox › Network › Allowed</h2><div style="max-width:52rem">${allowed}</div>`],
+    row(col("The Ask (pane and Asks, one list from the core)", poolAsk(1)), col("Other scopes… → Always allow asks once more", poolAsk(2, false, true)), col("Something changed", poolAsk(3, true))) +
+    row(col("Settings › Project › Sandbox › Network › Allowed", allowed), col("The chat's Network tab", sent), col("#5234: a runner chat wants an undeclared program", runnerAsk, "No Run grant on a runner. The Notice says what would work."))],
 };
 const key = S[P.get("s")] ? P.get("s") : "where";
-$("#main").innerHTML = `<h1>${S[key][1]}</h1><p class="q">Prototype. Nothing is stored or sent.</p>${S[key][2]()}`;
+$("#main").innerHTML = `<h1>${S[key][1]}</h1><p class="q">Prototype, round 2. Nothing is stored or sent.</p>${S[key][2]()}`;
 document.querySelectorAll("[data-ask]").forEach(wireAsk);
-document.querySelectorAll("#main .notice").forEach((n) => $("[data-keep]", n) && wireKeep(n));
+document.querySelectorAll("[data-why]").forEach((b) => wireKeep(b.closest(".notice")));
+$("#main").addEventListener("input", (e) => { if (e.target.dataset.gate) document.getElementById(e.target.dataset.gate).disabled = !e.target.value; });
 $("#main").addEventListener("click", (e) => {
   const b = e.target.closest("button, li[role=menuitem]");
   if (!b) return;
   if (b.dataset.say) said(b.dataset.say);
   if (b.dataset.open) { const d = $("[role=alertdialog]"); if (d) $("[autofocus]", d).focus(); }
-  if (b.hasAttribute("data-scope")) { $("[data-confirm]", b.closest(".ask")).hidden = false; b.setAttribute("aria-expanded", "true"); }
-  if (b.hasAttribute("data-cancel")) b.closest("[data-confirm]").hidden = true;
+  if (b.dataset.more) { const t = document.getElementById(b.dataset.more); t.hidden = !t.hidden; b.setAttribute("aria-expanded", !t.hidden); }
+  if (b.hasAttribute("data-cancel")) { const g = b.closest("[role=group]"); g.hidden = true; $(`[data-more="${g.id}"]`).setAttribute("aria-expanded", "false"); $(`[data-more="${g.id}"]`).focus(); }
 });
 $("#main").addEventListener("keydown", (e) => {
+  if (e.target.dataset.noreturn !== undefined && e.key === "Enter") { e.preventDefault(); said("Return in the Why box does nothing."); return; }
   const li = e.target.closest("[role=menu] li[role=menuitem]");
   if (!li) return;
   const all = [...li.parentNode.querySelectorAll("li[role=menuitem]")], i = all.indexOf(li);
@@ -302,7 +376,7 @@ $("#main").addEventListener("keydown", (e) => {
 const go = (patch) => { const q = new URLSearchParams(P); for (const k in patch) q.set(k, patch[k]); location.search = q; };
 const nav = $("nav");
 for (const k in S) { const b = document.createElement("button"); b.textContent = S[k][0]; if (k === key) b.setAttribute("aria-current", "page"); b.onclick = () => go({ s: k }); nav.append(b); }
-for (const [label, patch] of [["Light / dark", { theme: P.get("theme") === "light" ? "dark" : "light" }], ["Where: layout A / B", { v: P.get("v") === "b" ? "a" : "b" }]]) { const b = document.createElement("button"); b.textContent = label; b.onclick = () => go(patch); nav.append(b); }
+const t = document.createElement("button"); t.textContent = "Light / dark"; t.onclick = () => go({ theme: P.get("theme") === "light" ? "dark" : "light" }); nav.append(t);
 </script>
 </body>
 </html>
