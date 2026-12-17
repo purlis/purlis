@@ -242,7 +242,12 @@ fn a_file_whose_label_is_a_builtins_in_any_case_is_refused() {
 #[test]
 fn a_workspace_action_labelled_as_a_tour_of_a_repo_is_refused() {
     // #9770: purlis's own rows read "Explain this repo", or "Explain <repo>" for several.
-    for label in ["Explain web", "explain the backlog", "EXPLAIN\tweb", "Explain"] {
+    for label in [
+        "Explain web",
+        "explain the backlog",
+        "EXPLAIN\tweb",
+        "Explain",
+    ] {
         let parsed = parse(
             "ops",
             "tour",
