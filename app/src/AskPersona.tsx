@@ -2,28 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createContext, useContext, useEffect, useState } from "react";
-import type { AskPlaces } from "./bindings";
+import {
+  asksRepo,
+  onPool,
+  placeOf,
+  placePicked,
+  runsAt,
+  runsOnOf,
+  runsOnOptions,
+  runsOnSaid,
+  type Where,
+} from "./askWhere";
+import type { AskPlaces, RunsOnPick } from "./bindings";
 import { Choice, Field, SettingRow } from "./settings/components";
 import { Dialog } from "./ui/dialog/Dialog";
-
-/** Where the new chat works, as the dialog holds the pick. */
-type Where = "here" | "branch" | "workspace";
-
-/**
- * **The word the core reads for where a chat works** (`ask_persona_chat`'s `place`, #1453):
- * `here` for the asking chat's folder, `worktree` for a branch of its own, `workspace:<name>` for
- * another workspace. The same words a chat's own dispatch has, and nothing else: the dialog
- * names no folder and no branch.
- *
- * **A word is always sent** (#9733): left out, the persona's own default would decide, and a
- * person who picked this chat's folder would get a branch nobody merges. `undefined` is a
- * workspace still to be picked, which sends nothing.
- */
-export function placeOf(where: Where, workspace: string): string | undefined {
-  if (where === "here") return "here";
-  if (where === "branch") return "worktree";
-  return workspace === "" ? undefined : `workspace:${workspace}`;
-}
 
 /**
  * **Ask a persona…**, from a chat tab's menu, the palette, or a Notice that names the persona
@@ -38,10 +30,19 @@ export function placeOf(where: Where, workspace: string): string | undefined {
  * that purlis cuts from the repo this chat works in (the window says *branch*, ADR 0072 §4),
  * or another workspace of the project. Nothing is merged for a branch of its own.
  *
+ * **What a place still needs opens under the three** (#3912, #9727), so none of them moves: the
+ * repo, where the workspace holds several; the other workspace, then a branch of its own there
+ * and its repo. Until each is made, Ask is off and the summary says which one is missing.
+ *
+ * **Runs on** (#9727) is drawn where this machine keeps a pool. Its default says what it comes to
+ * in the workspace picked, and a press that would run on a pool names the pool. A place or a
+ * pool the core would refuse is off, with the core's own sentence.
+ *
  * **The person's pick wins; the persona's default only fills silence** (#9733). For a persona
  * that works on a branch of its own by default the branch is picked as the dialog opens, and the
  * dialog says so; where none can be cut, this chat's folder is, and it says why. The core says
- * all of that in one answer (`ask_places`), and nothing is asked until it has.
+ * all of that in one answer (`ask_places`), and nothing is asked until it has. Where it can't,
+ * it says why, and nothing is sent.
  *
  * **Tasks already working in the folder it would work in are named before it starts** (#1534):
  * there are no file locks between tasks, so the dialog says who works there with no branch of
@@ -55,7 +56,6 @@ export function placeOf(where: Where, workspace: string): string | undefined {
 export function AskPersona({
   persona,
   chat,
-  workspaces,
   prefill,
   from,
   trouble,
@@ -75,62 +75,99 @@ export function AskPersona({
   from?: AskFrom;
   /** Why the last attempt started nothing, in the core's sentence, unchanged. */
   trouble?: string;
-  /** The project's other workspaces, by name: where else the new chat can work. */
-  workspaces: readonly string[];
   /** Whether purlis is starting the chat right now, so the answer cannot be given twice. */
   asking: boolean;
-  /** Where the task could work, as the core says it (`ask_places`), or `undefined` where it
-   *  could not say: the dialog then opens on this chat's folder. */
-  readPlaces: () => Promise<AskPlaces | undefined>;
+  /** Where the task could work and run, as the core says it (`ask_places`). It is refused with
+   *  the core's own sentence. */
+  readPlaces: () => Promise<AskPlaces>;
   /** The core's sentence naming the open tasks already working at `place` with no branch of
    *  their own, or `undefined` where none does (`task_folder_shared`). */
   folderShared?: (place: string) => Promise<string | undefined>;
-  /** `place` is the core's word for where it works ({@link placeOf}). */
-  onAsk: (name: string, ask: string, place: string) => void;
+  /** `place` is the core's word for where it works ({@link placeOf}), and `runsOn` where it runs:
+   *  `null` is as the workspace it works in has it. */
+  onAsk: (name: string, ask: string, place: string, runsOn: RunsOnPick | null) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(prefill?.name ?? "");
   const [ask, setAsk] = useState(prefill?.ask ?? "");
-  /** What the core said of the places, once it has; `places` is `undefined` where it could not. */
-  const [read, setRead] = useState<{ places?: AskPlaces }>();
+  /** What the core said of the places, once it has, or why it could not. */
+  const [read, setRead] = useState<{ places: AskPlaces } | { unread: string }>();
   useEffect(() => {
     let live = true;
     void readPlaces()
-      .catch(() => undefined)
-      .then((places) => {
-        if (live) setRead({ places });
+      .then((places) => ({ places }))
+      .catch((why: unknown) => ({ unread: why instanceof Error ? why.message : String(why) }))
+      .then((said) => {
+        if (live) setRead(said);
       });
     return () => {
       live = false;
     };
   }, [readPlaces]);
-  const isolates = read?.places?.isolates === true;
-  const noBranch = read?.places?.branch.refused ?? undefined;
+  const places = read !== undefined && "places" in read ? read.places : undefined;
+  const unread = read !== undefined && "unread" in read ? read.unread : undefined;
+  const isolates = places?.isolates === true;
+  const noBranch = places?.here.branch.refused ?? undefined;
+
   /** The person's pick, once they make one; until then the persona's default fills it. */
   const [picked, setPicked] = useState<Where>();
   const where: Where = picked ?? (isolates && noBranch === undefined ? "branch" : "here");
+  const [repoPicked, setRepo] = useState<string>();
+  /** The repo this chat works in is picked as the dialog opens: its branch is the likely one. */
+  const repo = repoPicked ?? places?.here.branch.stands_in ?? "";
   const [workspace, setWorkspace] = useState("");
+  const [branchThere, setBranchThere] = useState(false);
+  const [repoThere, setRepoThere] = useState("");
+  const [runsOn, setRunsOn] = useState("");
+
+  const there = places && placePicked(places, workspace);
+  const onBranchThere = branchThere && there?.branch.refused === null;
+  const said = places && placeOf(places, { where, repo, workspace, branchThere, repoThere });
+  const word = said && "word" in said ? said.word : undefined;
+  /** The place picked, once it is: what Runs on's default is read for. */
+  const at = where === "workspace" ? there : places?.here;
+  const runs = at && runsAt(at, runsOn);
+  const pool = runs?.pool;
+  /** What this chat's folder would run on, for the line under it. */
+  const herePool = places && runsAt(places.here, runsOn).pool;
+  // The pool picked can't take a chat at the project's root, so that place is off until the
+  // pool is changed.
+  const hereOff =
+    where === "workspace" && runs?.pool !== undefined && runs.value === onPool(runs.pool)
+      ? (places?.here.no_pool ?? undefined)
+      : undefined;
+  const stuck = runs?.value === "" && at !== undefined && at.pool_refused !== null;
+  const summary =
+    said && "missing" in said
+      ? said.missing
+      : stuck
+        ? "Choose where it runs."
+        : pool === undefined
+          ? undefined
+          : `Runs on pool ${pool}.`;
+
   /** Who already works where it would, for the place it is said of. */
   const [shared, setShared] = useState<{ place: string; says: string }>();
-  // Another workspace is a pick that needs its second half before there is something to send.
-  const place = read === undefined ? undefined : placeOf(where, workspace);
+  /** The folder it would share: none for a branch, which is a folder purlis cuts for it. */
+  const folder = where === "branch" || (where === "workspace" && onBranchThere) ? undefined : word;
   useEffect(() => {
-    if (folderShared === undefined || place === undefined || place === "worktree") return;
+    if (folderShared === undefined || folder === undefined) return;
     let live = true;
-    void folderShared(place)
+    void folderShared(folder)
       .then((says) => {
-        if (live) setShared(says === undefined ? undefined : { place, says });
+        if (live) setShared(says === undefined ? undefined : { place: folder, says });
       })
       // A question that cannot be answered warns of nothing.
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [folderShared, place]);
-  const ready = name.trim() !== "" && ask.trim() !== "" && place !== undefined && !asking;
+  }, [folderShared, folder]);
+  const ready = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck && !asking;
   const send = () => {
-    if (ready) onAsk(name, ask, place);
+    if (ready) onAsk(name, ask, word, runsOnOf(runs?.value ?? ""));
   };
+  const onItsPool = pool === undefined ? "" : ` on pool ${pool}`;
   // The focus goes back, as the dialog closes, to where it was as it opened, as `EndingChat`'s
   // does.
   return (
@@ -151,11 +188,12 @@ export function AskPersona({
         return (prefill?.name ? boxes[1] : boxes[0]) ?? boxes[0];
       }}
       main={{
-        children: asking ? `Asking ${persona}…` : `Ask ${persona}`,
-        reserve: [`Ask ${persona}`, `Asking ${persona}…`],
+        children: asking ? `Asking ${persona}…` : `Ask ${persona}${onItsPool}`,
+        reserve: [`Ask ${persona}${onItsPool}`, `Asking ${persona}…`],
         isDisabled: !ready,
         onPress: send,
       }}
+      summary={summary}
     >
       <SettingRow
         label="Task name"
@@ -204,55 +242,146 @@ export function AskPersona({
               {
                 value: "here",
                 label: "This chat's folder",
-                says: (
+                says: hereOff ?? (
                   <>
-                    Beside <code>{chat}</code>, in the same files.
+                    {herePool === undefined ? (
+                      <>
+                        Beside <code>{chat}</code>, in the same files.
+                      </>
+                    ) : (
+                      `A copy of this workspace's code on pool ${herePool}, uncommitted work included. Its files are not the files here.`
+                    )}
+                    {places?.asker_on != null &&
+                      ` This chat runs on pool ${places.asker_on}: the folder meant is the one on this machine, not the files there.`}
                   </>
                 ),
+                disabled: hereOff !== undefined,
               },
               {
                 value: "branch",
                 label: "A branch of its own there",
                 says:
                   noBranch ??
-                  "purlis cuts a new branch, in a folder of its own, from the repo this chat works in. Nothing is merged for it: its report names the branch.",
+                  `purlis cuts a new branch, in a folder of its own, from the repo ${asksRepo(places?.here) ? "you choose" : "this chat works in"}. Nothing is merged for it: its report names the branch.`,
                 disabled: noBranch !== undefined,
               },
               {
                 value: "workspace",
                 label: "Another workspace",
                 says: "In that workspace's folder, with its todos, memory and session records.",
-                disabled: workspaces.length === 0,
+                disabled: places !== undefined && places.workspaces.length === 0,
               },
             ]}
           />
         )}
       />
+      {where === "branch" && places && asksRepo(places.here) && (
+        <SettingRow
+          label="Repo"
+          help={
+            repo !== "" && repo === places.here.branch.stands_in
+              ? "Required. Cut from where this chat works in it."
+              : "Required. Cut from the branch its remote names as the default."
+          }
+          control={(ids) => (
+            <Choice
+              ids={ids}
+              kind="select"
+              value={repo}
+              unset="Choose a repo"
+              onValueChange={setRepo}
+              options={places.here.branch.repos.map((one) => ({ value: one, label: one }))}
+            />
+          )}
+        />
+      )}
       {where === "workspace" && (
         <SettingRow
           label="Workspace"
+          help={there === undefined ? "Required." : undefined}
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={workspace}
               unset="Choose a workspace"
-              onValueChange={setWorkspace}
-              options={workspaces.map((one) => ({ value: one, label: one }))}
+              onValueChange={(to) => {
+                setWorkspace(to);
+                setRepoThere("");
+              }}
+              options={(places?.workspaces ?? []).map((one) => ({
+                value: one.workspace ?? "",
+                label: one.workspace ?? "",
+                disabled: one.refused !== null,
+                title: one.refused ?? undefined,
+              }))}
+            />
+          )}
+        />
+      )}
+      {where === "workspace" && there && (
+        <SettingRow
+          label="A branch of its own there"
+          help={
+            there.branch.refused ??
+            `Cut from the branch the remote of ${
+              asksRepo(there) ? "the repo you choose" : there.branch.repos[0]
+            } names as the default. Nothing is merged for it.`
+          }
+          control={(ids) => (
+            <Choice
+              ids={ids}
+              kind="toggle"
+              checked={onBranchThere}
+              disabled={there.branch.refused !== null}
+              onCheckedChange={setBranchThere}
+            />
+          )}
+        />
+      )}
+      {where === "workspace" && onBranchThere && asksRepo(there) && (
+        <SettingRow
+          label="Repo in that workspace"
+          help="Required."
+          control={(ids) => (
+            <Choice
+              ids={ids}
+              kind="select"
+              value={repoThere}
+              unset="Choose a repo"
+              onValueChange={setRepoThere}
+              options={(there?.branch.repos ?? []).map((one) => ({ value: one, label: one }))}
             />
           )}
         />
       )}
 
-      {shared !== undefined && shared.place === place && (
+      {places && at && runs && (places.pools.length > 0 || at.pool !== null || stuck) && (
+        <SettingRow
+          label="Runs on"
+          help={runsOnSaid(at, runs, places.pools)}
+          control={(ids) => (
+            <Choice
+              ids={ids}
+              kind="select"
+              value={runs.value}
+              onValueChange={setRunsOn}
+              options={runsOnOptions(at, places.pools)}
+            />
+          )}
+        />
+      )}
+
+      {/* On a pool it works on a copy, so it shares no files with them. */}
+      {shared !== undefined && shared.place === folder && pool === undefined && (
         <p className="honest" data-testid="ask-folder-shared">
           {shared.says}
         </p>
       )}
 
-      {trouble && (
+      {(trouble ?? unread) && (
         <p className="trouble" role="alert">
-          {trouble}
+          {trouble ?? unread}
         </p>
       )}
     </Dialog>

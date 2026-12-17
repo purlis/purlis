@@ -3876,6 +3876,22 @@ export type AskOffer = {
 	locked_for: AskLocked[],
 };
 
+/**  One place a task could work: the asking chat's folder, or another workspace. */
+export type AskPlace = {
+	/**  The workspace, or `null` for a chat at the project's root. */
+	workspace: string | null,
+	/**  Why no chat can start there, in the window's words. */
+	refused: string | null,
+	/**  A branch of its own there. */
+	branch: AskBranch,
+	/**  The pool a chat there runs on where nothing else is picked, or `null` for this machine. */
+	pool: string | null,
+	/**  Why none can start there as things are set: the pool named is gone, or can't start one. */
+	pool_refused: string | null,
+	/**  Why no pool is offered there. */
+	no_pool: string | null,
+};
+
 /**  What the "Ask <persona>…" dialog is told of where its task could work. */
 export type AskPlaces = {
 	/**
@@ -3883,8 +3899,14 @@ export type AskPlaces = {
 	 *  (`dispatch-isolation: worktree`).
 	 */
 	isolates: boolean,
-	/**  A branch of its own where the asking chat works. */
-	branch: AskBranch,
+	/**  The asking chat's folder. */
+	here: AskPlace,
+	/**  Every other workspace of the project, by name. */
+	workspaces: AskPlace[],
+	/**  The pools this machine keeps, as Start chat offers them. */
+	pools: PoolInPicker[],
+	/**  The pool the asking chat itself runs on: its files there are not the files here. */
+	asker_on: string | null,
 };
 
 /**  Which source an ask waits on. */

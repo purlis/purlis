@@ -4817,9 +4817,12 @@ pub struct PersonAsk {
     /// What to ask.
     pub ask: String,
     /// Where the new chat works, as the dialog's choice spells it (#1453): `here` for that
-    /// chat's folder (#9733), `worktree`, or `workspace:<name>`. None is the persona's own
-    /// default, else that chat's folder.
+    /// chat's folder (#9733), `worktree[:<repo>]`, or `workspace:<name>[:worktree[:<repo>]]`.
+    /// None is the persona's own default, else that chat's folder.
     pub place: Option<String>,
+    /// Where it runs, as the person picked it (#9727): none is as the workspace it works in
+    /// has it.
+    pub runs_on: Option<purlis_core::machine::StartChoice>,
 }
 
 /// **The person dispatches to a persona from a chat's tab** (#1438): a persona chat starts
@@ -4870,10 +4873,12 @@ pub fn ask_persona(
         // The person asks for a task; a handoff is a chat's own to make.
         moved: None,
         long: false,
-        runs_on: None,
+        // Theirs, so it is asked of nobody (#4536): only a chat's own pick waits for them.
+        runs_on: asked.runs_on.clone(),
         // The person's ask is answered in the window, never asked again by a command.
         start: None,
     };
+    crate::askplaces::can_run_there(held, &wanted)?;
     match dispatch_it(held, plane, &wanted, size)? {
         Dispatched::Started { it, .. } => Ok(*it),
         // The decision never asks the person for a grant of their own dispatch.
@@ -5052,7 +5057,12 @@ pub async fn ask_persona_offer(
 /// chat's number; the window is told of it as it is told of any chat another chat started.
 ///
 /// `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
-/// its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
+/// its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
+/// `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
+/// its own there (#9727).
+///
+/// `runs_on` is where it runs, as you picked it, and `null` is as that workspace has it. You
+/// are not asked about it again.
 // On a blocking thread, as `start_chat` is: a chat on a profile resolves its launch.
 #[tauri::command]
 #[specta::specta]
@@ -5065,6 +5075,7 @@ pub async fn ask_persona_chat(
     name: String,
     ask: String,
     place: Option<String>,
+    runs_on: Option<crate::RunsOnPick>,
     columns: u16,
     rows: u16,
 ) -> Result<u32, String> {
@@ -5075,6 +5086,7 @@ pub async fn ask_persona_chat(
         name,
         ask,
         place,
+        runs_on: runs_on.map(crate::RunsOnPick::choice).transpose()?,
     };
     let arrived = tauri::async_runtime::spawn_blocking(move || {
         asked_from_a_tab(&held, &plane, &asked, Size { columns, rows })

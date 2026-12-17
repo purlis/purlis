@@ -163,7 +163,6 @@ describe("asking a persona", () => {
       <AskPersona
         persona="devops"
         chat="steward 3"
-        workspaces={[]}
         asking={false}
         readPlaces={() => new Promise(() => {})}
         onAsk={none}

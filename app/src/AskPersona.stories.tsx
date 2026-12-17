@@ -4,24 +4,68 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { AskPersona } from "./AskPersona";
-import type { AskPlaces } from "./bindings";
+import type { AskPlace, AskPlaces } from "./bindings";
 import { untilFocused } from "./stories.testkit";
+
+const place = (workspace: string | null, over: Partial<AskPlace> = {}): AskPlace => ({
+  workspace,
+  refused: null,
+  branch: { repos: ["purlis"], stands_in: null, refused: null },
+  pool: null,
+  pool_refused: null,
+  no_pool: null,
+  ...over,
+});
+
+const RUNNERS = place("runners", {
+  branch: { repos: ["purlis", "runner-image"], stands_in: null, refused: null },
+  pool: "ci",
+});
+const POOLS = ["ci", "gpu"].map((pool) => ({ pool, offered: true, said: null }));
 
 /** A chat that works in its workspace's one repo, asking a persona that isolates. */
 const ISOLATES: AskPlaces = {
   isolates: true,
-  branch: { repos: ["api"], stands_in: "api", refused: null },
+  here: place("smart-ide", {
+    branch: { repos: ["purlis"], stands_in: "purlis", refused: null },
+  }),
+  workspaces: [place("docs"), RUNNERS],
+  pools: [],
+  asker_on: null,
 };
 
 /** A chat that works in no repo, asking the same persona: the core's own sentence. */
 const IN_NO_REPO: AskPlaces = {
-  isolates: true,
-  branch: {
-    repos: [],
-    stands_in: null,
-    refused:
-      "That chat works in no repo, so there is none to cut a branch of its own from. Choose that chat's folder, or ask from a chat that works in a repo.",
+  ...ISOLATES,
+  here: place("smart-ide", {
+    branch: {
+      repos: [],
+      stands_in: null,
+      refused:
+        "That chat works in no repo, so there is none to cut a branch of its own from. Choose that chat's folder, or ask from a chat that works in a repo.",
+    },
+  }),
+};
+
+/** A chat in its workspace's own folder, over two clones. */
+const SEVERAL: AskPlaces = {
+  ...ISOLATES,
+  isolates: false,
+  here: place("smart-ide", {
+    branch: { repos: ["purlis", "purlis-plane"], stands_in: null, refused: null },
+  }),
+};
+
+/** A chat at the project's root, which no pool takes. */
+const AT_THE_ROOT: AskPlaces = {
+  ...IN_NO_REPO,
+  isolates: false,
+  here: {
+    ...IN_NO_REPO.here,
+    workspace: null,
+    no_pool: "A chat at the project's root runs on this machine, so it can't run on a pool.",
   },
+  pools: POOLS,
 };
 
 /** What the core says, the same function for each draw of a story, as the window's is. */
@@ -42,7 +86,6 @@ const meta: Meta<typeof AskPersona> = {
   args: {
     persona: "devops",
     chat: "steward 3",
-    workspaces: ["runners", "docs"],
     prefill: {
       name: "check the runner image",
       ask: "Why does the nightly image build fail?",
@@ -76,6 +119,7 @@ export const AnIsolatingPersona: Story = {
       "check the runner image",
       "Why does the nightly image build fail?",
       "here",
+      null,
     );
     // Back on the persona's own default, which is what the picture shows.
     await userEvent.click(branch);
@@ -100,5 +144,125 @@ export const AnIsolatingPersonaInNoRepo: Story = {
     await expect(await radio(page, "Another workspace")).toBeChecked();
     await userEvent.keyboard("{ArrowUp}");
     await expect(here).toBeChecked();
+  },
+};
+
+/** Opens the select the keyboard is on and picks `name` from its list. */
+async function pickHere(page: ReturnType<typeof within>, name: string) {
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(await page.findByRole("option", { name }));
+  await waitFor(() => expect(page.queryByRole("listbox")).toBeNull());
+}
+
+/** Several repos and none chosen: the keyboard goes from the picked radio straight to the unset
+ *  select, and the summary says what is missing while Ask is off (#3912). */
+export const SeveralReposNoneChosen: Story = {
+  args: { readPlaces: says(SEVERAL) },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await untilFocused(() => page.getByLabelText("What to ask"), "It starts on the question");
+    await userEvent.tab();
+    await expect(await radio(page, "This chat's folder")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(await radio(page, "A branch of its own there")).toBeChecked();
+    await userEvent.tab();
+    await untilFocused(() => page.getByLabelText("Repo"), "Tab reaches the unset select");
+    await expect(page.getByText("Choose a repo.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Ask devops" })).toBeDisabled();
+  },
+};
+
+/** The same, with a repo chosen: Ask is on, and sends that repo. */
+export const SeveralReposOneChosen: Story = {
+  args: { readPlaces: says(SEVERAL) },
+  play: async ({ canvasElement, args }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await radio(page, "A branch of its own there"));
+    page.getByLabelText("Repo").focus();
+    await pickHere(page, "purlis-plane");
+    await userEvent.click(page.getByRole("button", { name: "Ask devops" }));
+    await expect(args.onAsk).toHaveBeenCalledWith(
+      "check the runner image",
+      "Why does the nightly image build fail?",
+      "worktree:purlis-plane",
+      null,
+    );
+  },
+};
+
+/** A default of this machine: Runs on says what it comes to, and the button names no pool. */
+export const RunsOnThisMachine: Story = {
+  args: { readPlaces: says({ ...SEVERAL, pools: POOLS }) },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const runsOn = await page.findByLabelText("Runs on");
+    await expect(runsOn).toHaveTextContent("Workspace default (this machine)");
+    await expect(page.getByRole("button", { name: "Ask devops" })).toBeEnabled();
+  },
+};
+
+/** Another workspace, whose default is a pool: the default, the summary and the button follow
+ *  the workspace picked, and a branch there asks for its repo (#9727). */
+export const AnotherWorkspaceOnAPool: Story = {
+  args: { readPlaces: says({ ...SEVERAL, pools: POOLS }) },
+  play: async ({ canvasElement, args }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await radio(page, "Another workspace"));
+    await expect(page.getByText("Choose a workspace.")).toBeVisible();
+    page.getByLabelText("Workspace").focus();
+    await pickHere(page, "docs");
+    await expect(page.getByLabelText("Runs on")).toHaveTextContent(
+      "Workspace default (this machine)",
+    );
+    await pickHere(page, "runners");
+    await expect(page.getByLabelText("Runs on")).toHaveTextContent("Workspace default (pool ci)");
+    await userEvent.tab();
+    await expect(page.getByRole("checkbox", { name: "A branch of its own there" })).toHaveFocus();
+    await userEvent.keyboard(" ");
+    await expect(page.getByText("Choose a repo.")).toBeVisible();
+    await userEvent.tab();
+    await pickHere(page, "runner-image");
+    await userEvent.click(page.getByRole("button", { name: "Ask devops on pool ci" }));
+    await expect(args.onAsk).toHaveBeenCalledWith(
+      "check the runner image",
+      "Why does the nightly image build fail?",
+      "workspace:runners:worktree:runner-image",
+      null,
+    );
+  },
+};
+
+/** Asked at the project's root with a pool picked: this chat's folder is off there, with the
+ *  core's sentence, and the keyboard passes it by (#9727). */
+export const OffOnAPool: Story = {
+  args: { readPlaces: says(AT_THE_ROOT) },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const elsewhere = await radio(page, "Another workspace");
+    await userEvent.click(elsewhere);
+    page.getByLabelText("Workspace").focus();
+    await pickHere(page, "docs");
+    page.getByLabelText("Runs on").focus();
+    await pickHere(page, "Pool gpu");
+    await expect(page.getByRole("button", { name: "Ask devops on pool gpu" })).toBeEnabled();
+    await expect(await radio(page, "This chat's folder")).toBeDisabled();
+    elsewhere.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(elsewhere).toBeChecked();
+  },
+};
+
+/** The core refused: what was typed and picked stays, and its own sentence says why. */
+export const TheCoreRefused: Story = {
+  args: {
+    readPlaces: says(ISOLATES),
+    trouble:
+      "Persona 'devops' is still a draft, and a draft persona runs no chat. Finish its definition first.",
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(await page.findByRole("alert")).toHaveTextContent("is still a draft");
+    await waitFor(async () => expect(await radio(page, "A branch of its own there")).toBeChecked());
+    await untilFocused(() => page.getByLabelText("What to ask"), "It starts on the question");
   },
 };

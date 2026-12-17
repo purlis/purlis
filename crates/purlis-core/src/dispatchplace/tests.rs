@@ -2196,6 +2196,43 @@ fn a_branch_asked_for_in_another_workspace_is_cut_from_that_workspace_s_clone() 
 }
 
 #[test]
+fn what_a_branch_could_be_cut_from_in_another_workspace_is_said_before_one_is_asked_for() {
+    // #9727: what the window draws its tick and its repo select from.
+    let (_dir, root) = project();
+    let api = clone_in(&root, "alpha", "api");
+    let of = || branch_there(&root, "beta", Some(&api));
+
+    assert_eq!(
+        of(),
+        BranchThere {
+            refused: Some(Refused::NoRepoThere {
+                workspace: "beta".to_owned(),
+                named: None,
+                repos: Vec::new(),
+            }),
+            ..BranchThere::default()
+        }
+    );
+    clone_in(&root, "beta", "site");
+    assert_eq!(
+        of(),
+        BranchThere {
+            repos: vec!["site".to_owned()],
+            ..BranchThere::default()
+        }
+    );
+    // Several clones are a choice, never a refusal.
+    clone_in(&root, "beta", "db");
+    assert_eq!(
+        of(),
+        BranchThere {
+            repos: vec!["db".to_owned(), "site".to_owned()],
+            ..BranchThere::default()
+        }
+    );
+}
+
+#[test]
 fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
     let (_dir, root) = project();
     let api = clone_in(&root, "alpha", "api");

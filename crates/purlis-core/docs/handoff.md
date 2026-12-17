@@ -487,7 +487,6 @@ persona's default, unless the dispatch says one word about where:
   `--in here` too. **Ask a persona…** in the window picks the branch as it opens for such a
   persona and says so, or this chat's folder and why where none can be cut, and always sends
   the word you picked.
-
 - **`--in workspace:<name>:worktree`** (#1472) gives it a branch of its own in another
   workspace: a worktree of that workspace's one clone, or with
   `--in workspace:<name>:worktree:<repo>` of the clone named. A workspace that holds no clone,
@@ -495,6 +494,24 @@ persona's default, unless the dispatch says one word about where:
   of both words holds: the limits of both workspaces, the rule for a chat nobody is at, and
   who merges the branch. Where the asking chat itself stands in a clone of that workspace, the
   branch is cut from where it stands.
+
+**Ask a persona… in the window offers every one of these**, with the repo to cut from where a
+workspace holds several, and **Runs on** where this machine keeps a pool. Runs on starts as the
+workspace you picked has it, and says what that comes to. A pool you pick there starts with no
+further question about where it runs; everything else the task does is asked about as ever.
+What the core would refuse is off before you press, with its sentence:
+
+| Where it works | On this machine | On a pool |
+|---|---|---|
+| This chat's folder (`here`) | in the same files | a copy of this workspace's code, uncommitted work included: its files are not the files here |
+| …asked at the project's root | offered | off: a chat at the project's root runs on this machine |
+| A branch of its own (`worktree[:<repo>]`) | offered; off where the chat works in no repo | offered: the branch is checked out on the runner, and its commits come back to the branch here |
+| Another workspace (`workspace:<name>`) | offered | offered: a copy of that workspace's code |
+| …on a branch there (`workspace:<name>:worktree[:<repo>]`) | offered; off where that workspace holds no repo | as a branch of its own |
+| Asked from a chat that is itself on a pool | the workspace's folder on this machine, not the files on that chat's runner, and the dialog says so | a copy made from this machine's folder, not from that chat's runner |
+
+One thing is known only at the start: a runner too old to take a branch folder refuses it then,
+and says to update the runner.
 
 **A handoff says where its work goes itself**, by the workspace its command names, and takes
 no `--in`. **Its persona's `dispatch-isolation: worktree` is read there** (#1472): such a

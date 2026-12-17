@@ -567,6 +567,7 @@ fn every_start_the_person_presses_holds_before_its_checks_while_a_prerequisite_i
             name: String::new(),
             ask: String::new(),
             place: None,
+            runs_on: None,
         };
         crate::handoff::asked_from_a_tab(held, &id, &asked, SIZE).map(|_| ())
     });

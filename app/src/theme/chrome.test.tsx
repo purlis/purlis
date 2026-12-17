@@ -981,8 +981,8 @@ const DIALOGS: Opened[] = [
         <AskPersona
           persona="devops"
           chat="claude 4"
-          workspaces={["beta"]}
           trouble="devops could not start: no profile"
+          readPlaces={() => new Promise(() => {})}
           asking={false}
           onAsk={nothing}
           onCancel={nothing}

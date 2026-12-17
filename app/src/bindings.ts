@@ -2287,15 +2287,21 @@ export const commands = {
 	 *  chat's number; the window is told of it as it is told of any chat another chat started.
 	 * 
 	 *  `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
-	 *  its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
+	 *  its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
+	 *  `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
+	 *  its own there (#9727).
+	 *
+	 *  `runs_on` is where it runs, as you picked it, and `null` is as that workspace has it. You
+	 *  are not asked about it again.
 	 */
-	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, columns, rows })),
+	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, runsOn: RunsOnPick | null, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, runsOn, columns, rows })),
 	/**
-	 *  What **Ask <persona>…** from chat `session`'s tab is told of where the task could work:
-	 *  whether `persona` works on a branch of its own by default, and whether one can be cut. It
-	 *  starts nothing and changes nothing.
-	 * 
-	 *  Off the window's thread: it reads the persona's definition and the workspace's folders.
+	 *  What **Ask <persona>…** from chat `session`'s tab is told of where the task could work and
+	 *  where it would run: whether `persona` works on a branch of its own by default, which repos a
+	 *  branch can be cut from in each workspace, and which pools it can run on. It starts nothing
+	 *  and changes nothing.
+	 *
+	 *  Off the window's thread: it reads the persona's definition and the workspaces' folders.
 	 */
 	askPlaces: (plane: PlaneId, session: number, persona: string) => typedError<AskPlaces, string>(__TAURI_INVOKE("ask_places", { plane, session, persona })),
 	/**
@@ -7488,6 +7494,22 @@ export type AskOffer = {
 	locked_for: AskLocked[],
 };
 
+/**  One place a task could work: the asking chat's folder, or another workspace. */
+export type AskPlace = {
+	/**  The workspace, or `null` for a chat at the project's root. */
+	workspace: string | null,
+	/**  Why no chat can start there, in the window's words. */
+	refused: string | null,
+	/**  A branch of its own there. */
+	branch: AskBranch,
+	/**  The pool a chat there runs on where nothing else is picked, or `null` for this machine. */
+	pool: string | null,
+	/**  Why none can start there as things are set: the pool named is gone, or can't start one. */
+	pool_refused: string | null,
+	/**  Why no pool is offered there. */
+	no_pool: string | null,
+};
+
 /**  What the "Ask <persona>…" dialog is told of where its task could work. */
 export type AskPlaces = {
 	/**
@@ -7495,8 +7517,14 @@ export type AskPlaces = {
 	 *  (`dispatch-isolation: worktree`).
 	 */
 	isolates: boolean,
-	/**  A branch of its own where the asking chat works. */
-	branch: AskBranch,
+	/**  The asking chat's folder. */
+	here: AskPlace,
+	/**  Every other workspace of the project, by name. */
+	workspaces: AskPlace[],
+	/**  The pools this machine keeps, as Start chat offers them. */
+	pools: PoolInPicker[],
+	/**  The pool the asking chat itself runs on: its files there are not the files here. */
+	asker_on: string | null,
 };
 
 /**  Which source an ask waits on. */

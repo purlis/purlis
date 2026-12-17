@@ -9072,10 +9072,12 @@ export const PlaneView = memo(function PlaneView({
   const askingFrom = askingPersona?.session;
   const askingFor = askingPersona?.persona;
   /** Where the dialog's task could work, as the core says it (#9733). */
-  const readAskPlaces = useCallback(async (): Promise<AskPlaces | undefined> => {
-    if (askingFrom === undefined || askingFor === undefined) return undefined;
+  const readAskPlaces = useCallback(async (): Promise<AskPlaces> => {
+    if (askingFrom === undefined || askingFor === undefined)
+      throw new Error("The chat to ask from is closed.");
     const said = await commands.askPlaces(plane, askingFrom, askingFor);
-    return said.status === "ok" ? (said.data ?? undefined) : undefined;
+    if (said.status === "error") throw new Error(said.error);
+    return said.data;
   }, [askingFor, askingFrom, plane]);
   /** Who already works where the dialog's task would, by the core's sentence (#1534). */
   const folderShared = useCallback(
@@ -9092,7 +9094,7 @@ export const PlaneView = memo(function PlaneView({
    * started, so its tab arrives behind the one being read. A refusal stays in the dialog.
    */
   const sendAsk = useCallback(
-    async (name: string, ask: string, place: string) => {
+    async (name: string, ask: string, place: string, runsOn: RunsOnPick | null) => {
       const asked = askingPersona;
       if (asked === undefined || asked.busy) return;
       setAskingPersona({ ...asked, trouble: undefined, busy: true });
@@ -9104,6 +9106,7 @@ export const PlaneView = memo(function PlaneView({
           name,
           ask,
           place,
+          runsOn,
           STARTING_SIZE.columns,
           STARTING_SIZE.rows,
         )
@@ -13345,19 +13348,13 @@ export const PlaneView = memo(function PlaneView({
                     key={`${askingPersona.session}:${askingPersona.persona}`}
                     persona={askingPersona.persona}
                     chat={nameOf(askingPersona.session)}
-                    // Every workspace but the one that chat works in: there, "this chat's folder" is it.
-                    workspaces={(sidebar?.workspaces ?? [])
-                      .filter(
-                        (ws) => !ws.chats.some((chat) => chat.session === askingPersona.session),
-                      )
-                      .map((ws) => ws.name)}
                     prefill={askingPersona.prefill}
                     from={askingPersona.from}
                     trouble={askingPersona.trouble}
                     asking={askingPersona.busy}
                     readPlaces={readAskPlaces}
                     folderShared={folderShared}
-                    onAsk={(name, ask, place) => void sendAsk(name, ask, place)}
+                    onAsk={(name, ask, place, runsOn) => void sendAsk(name, ask, place, runsOn)}
                     onCancel={() => setAskingPersona(undefined)}
                   />
                 )}

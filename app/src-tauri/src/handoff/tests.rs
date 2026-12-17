@@ -7502,6 +7502,7 @@ fn ask_from_the_tab(
             name: name.to_owned(),
             ask: "Is prod healthy? Say what you checked.\n".to_owned(),
             place: None,
+            runs_on: None,
         },
         &purlis_core::sandbox::policy::Locks::none(),
         STARTING,
@@ -7532,6 +7533,7 @@ fn the_person_s_ask_names_where_the_new_chat_works_and_a_refusal_is_in_the_windo
                 name: "check prod".to_owned(),
                 ask: "Is prod healthy?".to_owned(),
                 place: Some(place.to_owned()),
+                runs_on: None,
             },
             &purlis_core::sandbox::policy::Locks::none(),
             STARTING,
@@ -7588,8 +7590,8 @@ fn an_isolating_persona_asked_into_this_chat_s_folder_is_cut_no_branch() {
 
     let told = crate::askplaces::places(&held, steward, "devops").expect("read");
     assert!(told.isolates);
-    assert_eq!(told.branch.refused, None);
-    assert!(told.branch.stands_in.is_some());
+    assert_eq!(told.here.branch.refused, None);
+    assert_eq!(told.here.branch.stands_in.as_deref(), Some("api"));
     assert!(
         !crate::askplaces::places(&held, steward, "steward")
             .expect("read")
@@ -7605,6 +7607,7 @@ fn an_isolating_persona_asked_into_this_chat_s_folder_is_cut_no_branch() {
             name: "check prod".to_owned(),
             ask: "Is prod healthy?".to_owned(),
             place: Some("here".to_owned()),
+            runs_on: None,
         },
         &purlis_core::sandbox::policy::Locks::none(),
         STARTING,
@@ -7621,9 +7624,128 @@ fn an_isolating_persona_asked_into_this_chat_s_folder_is_cut_no_branch() {
     let told = crate::askplaces::places(&held, at_the_root, "devops").expect("read");
     assert!(told.isolates);
     assert_eq!(
-        told.branch.refused,
+        told.here.branch.refused,
         Some(purlis_core::dispatchplace::Refused::NotInARepo.in_window())
     );
+}
+
+#[test]
+#[cfg(unix)]
+fn the_person_s_ask_is_told_every_place_and_pool_before_it_is_sent() {
+    // #3912, #9727: what is off in the dialog is off for the reason the core would refuse it.
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let root = held.root().to_path_buf();
+    a_clone_in(&root, "alpha");
+    for (ws, repo) in [("alpha", "web"), ("beta", "site")] {
+        let clone = root.join("workspaces").join(ws).join(repo);
+        std::fs::create_dir_all(clone.join(".git")).expect("a clone");
+    }
+    std::fs::create_dir_all(root.join("workspaces/gamma")).expect("gamma");
+    purlis_core::machine::update(config.path(), |store| {
+        store.remember(&root, 1);
+        for (ws, pool) in [("beta", "builds"), ("gamma", "gone")] {
+            store
+                .set_chats_run_on(&root, ws, Some(pool))
+                .expect("named");
+        }
+    })
+    .expect("kept");
+    let alpha = root.join("workspaces/alpha");
+    let steward = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+
+    let told = crate::askplaces::places(&held, steward, "devops").expect("read");
+
+    assert!(!told.isolates);
+    assert_eq!(told.asker_on, None);
+    assert_eq!(told.here.workspace.as_deref(), Some("alpha"));
+    // In the workspace's own folder, over two clones: which one is asked, and it is no refusal.
+    assert_eq!(told.here.branch.repos, ["api", "web"]);
+    assert_eq!(told.here.branch.stands_in, None);
+    assert_eq!(told.here.branch.refused, None);
+    assert_eq!((&told.here.pool, &told.here.no_pool), (&None, &None));
+    let of = |name: &str| {
+        told.workspaces
+            .iter()
+            .find(|one| one.workspace.as_deref() == Some(name))
+            .expect("listed")
+    };
+    assert!(
+        told.workspaces
+            .iter()
+            .all(|one| one.workspace.as_deref() != Some("alpha")),
+        "the chat's own workspace is this chat's folder"
+    );
+    assert_eq!(of("beta").pool.as_deref(), Some("builds"));
+    assert_eq!(of("beta").branch.repos, ["site"]);
+    // A workspace that names a pool this machine no longer keeps: the start's own refusal.
+    assert_eq!(of("gamma").pool.as_deref(), Some("gone"));
+    assert_eq!(
+        of("gamma").pool_refused,
+        purlis_core::pools::chat_place(config.path(), &root, Some("gamma"), None).err()
+    );
+    assert!(of("gamma").pool_refused.is_some());
+    assert!(of("gamma").branch.refused.is_some(), "it holds no repo");
+    assert_eq!(
+        told.pools
+            .iter()
+            .map(|one| one.pool.as_str())
+            .collect::<Vec<_>>(),
+        ["builds"]
+    );
+
+    let at_the_root = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let told = crate::askplaces::places(&held, at_the_root, "devops").expect("read");
+    assert_eq!(told.here.workspace, None);
+    assert!(told.here.no_pool.is_some());
+}
+
+#[test]
+#[cfg(unix)]
+fn a_pool_the_person_picks_is_checked_before_anything_starts_and_asked_of_nobody() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let root = held.root().to_path_buf();
+    let alpha = root.join("workspaces/alpha");
+    let steward = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let at_the_root = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let ask_on = |chat: u32, pool: &str| {
+        ask_persona(
+            &held,
+            &id,
+            &PersonAsk {
+                chat,
+                persona: "devops".to_owned(),
+                name: "check prod".to_owned(),
+                ask: "Is prod healthy?".to_owned(),
+                place: Some("here".to_owned()),
+                runs_on: Some(purlis_core::machine::StartChoice::Pool(pool.to_owned())),
+            },
+            &purlis_core::sandbox::policy::Locks::none(),
+            STARTING,
+        )
+    };
+    let before = held.chats().record().chats.len();
+
+    // Neither can start, and neither leaves anything behind.
+    let gone = ask_on(steward, "gone").expect_err("not kept");
+    assert!(gone.contains("pool gone"), "{gone}");
+    let root_on_a_pool = ask_on(at_the_root, "builds").expect_err("the root runs here");
+    assert!(
+        root_on_a_pool.contains("A chat at the project's root runs on this machine"),
+        "{root_on_a_pool}"
+    );
+    assert_eq!(held.chats().record().chats.len(), before);
+
+    // Their own pick is never held for them to approve, whatever its start then comes to.
+    ask_on(steward, "builds").ok();
+    assert!(held.runner_dispatches().every().is_empty());
 }
 
 /// The vault registry of the operator's case: `prod` is tagged for `devops`.
@@ -7986,6 +8108,7 @@ fn the_person_s_ask_is_held_to_the_same_checks_and_limits_and_refused_in_the_per
             name: "check prod".to_owned(),
             ask: " \n".to_owned(),
             place: None,
+            runs_on: None,
         },
         &purlis_core::sandbox::policy::Locks::none(),
         STARTING,
@@ -8173,6 +8296,7 @@ fn where_policy_locks_all_dispatch_the_ask_offers_nothing_says_who_and_starts_no
             name: "check prod".to_owned(),
             ask: "Is prod healthy?".to_owned(),
             place: None,
+            runs_on: None,
         },
         &locks,
         STARTING,
@@ -9847,6 +9971,7 @@ fn a_pair_policy_locks_is_off_the_tabs_of_chats_running_as_its_first_and_starts_
                 name: "x y".to_owned(),
                 ask: "Is prod healthy?".to_owned(),
                 place: None,
+                runs_on: None,
             },
             &locks,
             STARTING,

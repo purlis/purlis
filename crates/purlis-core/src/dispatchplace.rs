@@ -662,6 +662,23 @@ pub fn branch_here(root: &Path, cwd: Option<&Path>) -> BranchThere {
     }
 }
 
+/// [`BranchThere`] in workspace `ws`, which the person may name, for a chat standing at `cwd`:
+/// what `workspace:<ws>:worktree` and `workspace:<ws>:worktree:<repo>` come to (#9727).
+pub fn branch_there(root: &Path, ws: &str, cwd: Option<&Path>) -> BranchThere {
+    let found = repo_there(root, ws, cwd, None);
+    BranchThere {
+        repos: clones_in(root, ws).unwrap_or_default(),
+        stands_in: cwd
+            .and_then(|cwd| stands_in(root, cwd).ok())
+            .filter(|repo| repo.workspace == ws)
+            .map(|repo| repo.repo),
+        // Several clones is no refusal: one of them is named.
+        refused: found.err().filter(
+            |refused| !matches!(refused, Refused::NoRepoThere { repos, .. } if !repos.is_empty()),
+        ),
+    }
+}
+
 /// `repo` where its names can be a workspace's and a repo's and its clone holds a `.git`.
 fn is_a_clone(root: &Path, repo: Repo) -> Result<Repo, Refused> {
     let named = crate::contain::workspace_name_ok(&repo.workspace)
