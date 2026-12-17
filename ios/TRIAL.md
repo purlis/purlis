@@ -4,8 +4,8 @@
 data, and call the client protocol's Rust. The changes are listed under [Before it
 ships](#before-it-ships).
 
-Measured on 2026-12-17: an iPhone 17 simulator on iOS 26.5, Xcode 26.6, on an Apple M4 Pro with other
-work running (load 21). **Nothing has run on a real iPhone**, so the times and the key's hardware
+Measured in two runs, on 2026-12-17 and 2026-12-18: an iPhone 17 simulator on iOS 26.5, Xcode 26.6,
+on an Apple M4 Pro with other work running (load 21 at the start of both). **Nothing has run on a real iPhone**, so the times and the key's hardware
 are still to be checked on one.
 
 ## What was shown
@@ -14,11 +14,12 @@ are still to be checked on one.
 |---|---|---|
 | Does the window's interface draw in the app, from its bundle? | Yes | The theme, stylesheet, and button, card, badge and list families, at 402 points wide, with no overflow sideways |
 | Can the page reach Rust? | Yes | Page to Swift to Rust and back. Rust read the page's sample snapshot: 3 asks, 60 chats |
-| Can a key the app cannot read sign for Rust? | Yes | A Secure Enclave key signed in 0.36 ms, and Rust verified it and refused changed bytes. A simulator stands in for the hardware |
+| Can a key the app cannot read sign for Rust? | Yes | A Secure Enclave key signed in 0.31 and 0.36 ms, and Rust verified it and refused changed bytes. A simulator stands in for the hardware |
 | Do Apple's signatures and Rust's check agree? | Yes | On a Mac, 500 of 500 verified, and 500 of 500 over changed bytes refused |
 | Does the Noise XK link build for iOS? | It compiles | `purlis-session-protocol` passes `cargo check` for the simulator, unchanged. No link was made |
-| Does it scroll? | Yes | By script, 2,948 points in 241 frames: median 17 ms, worst 33 ms. A real swipe scrolls too |
-| Can a finger hit the targets? | Yes | 64 targets, the smallest 44 points. A real press on Allow once works |
+| Does it scroll? | Yes | By script, about 2,950 points in 241 frames: median 17 ms, worst 33 ms, the same in both runs. Real swipes reach the end of 60 rows |
+| Can a finger hit the targets? | Yes | 64 targets, the smallest 44 points. A real press on Allow once works, and so does one on the last row |
+| Is a screen reader told of the rows? | Yes | Each row is an element named by its words, such as "Chat 60". VoiceOver itself was not tried |
 
 | Size | KB |
 |---|---|
@@ -27,20 +28,21 @@ are still to be checked on one.
 | The program in it, with the Rust | 832 |
 | Zipped | 504 |
 
-| Start, from the process to the page drawn | ms |
-|---|---|
-| First start after the install | 2,093 |
-| Four of the next five | 900 to 966 |
-| The other one | 2,364 |
+| Start, from the process to the page drawn | First run, ms | Second run, ms |
+|---|---|---|
+| First start after the install | 2,093 | 1,585 |
+| The five after it | 900 to 966, and one of 2,364 | 895 to 912 |
 
 About 500 ms of a usual start is the web view starting and loading the page.
 
 ## Still open
 
-- The first UI test stopped looking for the last row by its words, after its press and its swipe
-  had passed. The list had reached its end. The test now finds the end another way, and a second
-  test asks whether a screen reader is told of the rows. Both wait for a run. If the rows are not
-  told, the list family needs a fix for iOS.
+- **The press test has not passed yet, and the page is not at fault.** It failed in both runs on how
+  it looked for words. In the second, the elements saved at the failure show the last row in focus
+  and the line "Opened chat 59", which is that row's id, so the press worked. The page had written
+  the line as two pieces of text, and WebKit on iOS makes an element of each, so no one element held
+  the words the test asked for. The page now writes such a line as one string. That fix is type-checked
+  and built, and has not been run on a simulator.
 - Not tried: the keyboard, coming back from the background, larger text sizes, a key that needs
   Face ID, and anything on a real iPhone.
 
@@ -70,7 +72,7 @@ Nothing in them rules the app out. Apple decides each case.
 1. A ruling on generated `unsafe` (below).
 2. A run on a real iPhone: start, scrolling, the Secure Enclave and a key behind Face ID.
 3. The network in Rust, not in the page, so the page's policy can go on allowing no connection.
-4. The page drawn sooner, or a launch screen in the theme's ground, to cover the first two seconds.
+4. The page drawn sooner, or a launch screen in the theme's ground, to cover a first start of about two seconds.
 5. Licence notices for the app's crates and packages, as the desktop app has.
 6. A CI job for `ios/`. None builds it today. Until `tools/ci-scope.mjs` names the folder, a
    change here runs every desktop job.
@@ -98,6 +100,7 @@ Nothing in them rules the app out. Apple decides each case.
   own text size.
 - Four more screens: an answer card, a report, a read-only diff and a masked terminal screen. The
   diff and the terminal bring the two largest libraries, so the page's 808 KB will grow.
+- Lines with a value in them written as one string, so a reader is not told them in pieces.
 - A layout for the keyboard, hover-only hints, and moving between screens by touch.
 - A place in `app/src` for the screens, with stories at phone width. The trial's are in `ios/web`.
 

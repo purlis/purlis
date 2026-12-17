@@ -28,14 +28,14 @@ function AskCard({
 }) {
   return (
     <Card as="li" variant="ask" className="phone-ask">
-      <CardTitle as="h3">
-        {ask.project} · {(ask.chain ?? []).join(" › ")}
-      </CardTitle>
+      <CardTitle as="h3">{`${ask.project} · ${(ask.chain ?? []).join(" › ")}`}</CardTitle>
       <p className="phone-says">{ask.says}</p>
       <p className="phone-facts">
-        Chat {ask.chat}
-        {ask.since !== undefined && ` · waiting ${ago(now - ask.since)}`}
-        {ask.risk !== undefined && ` · ${ask.risk}`}
+        {[
+          `Chat ${ask.chat}`,
+          ...(ask.since === undefined ? [] : [`waiting ${ago(now - ask.since)}`]),
+          ...(ask.risk === undefined ? [] : [ask.risk]),
+        ].join(" · ")}
       </p>
       {ask.answer_on_your_computer === true ? (
         <p className="phone-facts">Answer on your computer</p>
@@ -78,6 +78,10 @@ function Native({ found, trouble }: { found?: Probe; trouble?: string }) {
   );
 }
 
+/**
+ * A line with a value in it is written as one string: WebKit on iOS gives each text node an
+ * element of its own, so `Chat {number}` is told as "Chat" and "60", apart.
+ */
 export function Inbox({
   snapshot,
   found,
@@ -119,7 +123,7 @@ export function Inbox({
         <h2>On this phone</h2>
         <Native found={found} trouble={trouble} />
         <h2>Chats</h2>
-        {opened !== undefined && <p className="phone-facts">Opened chat {opened}</p>}
+        {opened !== undefined && <p className="phone-facts">{`Opened chat ${opened}`}</p>}
         <List
           aria-label="Chats"
           items={snapshot.chats.map((chat) => ({ ...chat, id: chat.chat }))}
@@ -127,7 +131,7 @@ export function Inbox({
         >
           {(chat) => (
             <ListRow id={chat.id} textValue={`Chat ${chat.number}`} className="phone-target">
-              <RowLabel>Chat {chat.number}</RowLabel>
+              <RowLabel>{`Chat ${chat.number}`}</RowLabel>
               <RowDescription>{chat.project}</RowDescription>
               <RowTrail>{chat.state === "running" ? "Running" : "Ended"}</RowTrail>
             </ListRow>
