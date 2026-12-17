@@ -7454,6 +7454,35 @@ fn planes_keeping_pools(host: &Pretend, pools: &[&str]) -> (Planes, tempfile::Te
     (planes, config)
 }
 
+/// `config` keeps the cluster pool `pool` and its runner, so a chat may start there. It is not
+/// marked as the person's own, so no start asks its cluster, or Docker, for anything.
+fn a_pool_with_its_runner(config: &Path, pool: &str) {
+    let kept = serde_json::json!({
+        "version": 1,
+        "pools": [{
+            "name": pool, "kind": "cluster", "kubeconfig": "/opt/kube/config",
+            "context": "team", "pool": "default", "namespace": "ada",
+            "operatorKey": format!("ed25519:{}", "ab".repeat(32)),
+            "cluster": "3e9a4b2c-7d10-4f5e-8a6b-9c0d1e2f3a4b",
+            "holds": ["/opt/homebrew/bin/kubectl"],
+        }],
+        "runners": [{
+            "name": pool, "pool": "cluster", "namespace": "ada", "claim": "team-1",
+            "claimUid": "6f1c2b8e-0f43-4c2e-9d7a-1b2c3d4e5f60", "requester": "ada",
+            "pod": "team-1", "device": "01JB0RUNNER0000000000000003",
+            "key": "03".repeat(32), "paired": 1_800_000_000_u64,
+        }],
+    });
+    purlis_same_user::PrivateDirectory::open(&purlis_core::machine::dir(config))
+        .expect("the config home")
+        .replace_file(
+            purlis_core::machine::RUNNERS_FILE,
+            kept.to_string().as_bytes(),
+        )
+        .expect("the pool and its runner");
+    purlis_core::runners::runner_of(config, pool).expect("a runner to start on");
+}
+
 /// Planes whose chats run on `host`, which runs nothing: no pty, so these run wherever
 /// the tests do. What a chat was started on is `host.openings()`.
 fn planes_on(host: &Pretend) -> Planes {
@@ -13618,18 +13647,15 @@ fn a_chats_dispatch_to_a_pool_it_was_let_use_is_not_held_and_another_pool_still_
 /// the runner was asked to start it without the sandbox.
 #[test]
 fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_sandbox() {
-    use purlis_core::sandbox::personal;
     let plane = Plane::new();
+    crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
     let host = Pretend::default();
-    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let (planes, config) = planes_keeping_pools(&host, &[]);
+    a_pool_with_its_runner(config.path(), "builds");
+    let planes = crate::sandboxing::keeping_events_for_tests(planes, &config.path().join("events"));
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     let asking = a_chat_on_work(&held, &plane.root);
-    let local = plane.root.join(purlis_core::profiles::LOCAL_FILE);
-    let mut text = std::fs::read_to_string(&local).expect("the local file");
-    text.push_str("\n[sandbox]\nlevel = \"off\"\n");
-    std::fs::write(&local, text).expect("the local file");
-    personal::set_by_you(&plane.root, None, Some(personal::Choice::Off)).expect("your level");
     let tickets = Tickets::default();
     let ticket = ticket(&held, &id, &tickets, asking);
     let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
@@ -13643,7 +13669,7 @@ fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_san
     ));
     let waiting = held.runner_dispatches().every()[0].id;
 
-    crate::runnerdispatches::approved_keeping(
+    let said = crate::runnerdispatches::approved_keeping(
         &held,
         &id,
         waiting,
@@ -13652,6 +13678,7 @@ fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_san
     )
     .expect("approved, it starts");
 
+    assert!(said.starts_with("Started chat"), "{said}");
     let named = host.named();
     assert_eq!(named.len(), 1, "started on the runner: {named:?}");
     assert!(

@@ -122,6 +122,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "what the format or a tool holds: the first git with --attr-source",
     ),
     (
+        "crates/purlis-core/src/codelink/moving.rs",
+        "MOST_NOTED",
+        Internal,
+        "how many branch tips one send notes as a fetch's base: past it, a fetch back only carries more (#9793)",
+    ),
+    (
         "crates/purlis-core/src/codelink/seed.rs",
         "SEEDS_SINCE",
         Security,

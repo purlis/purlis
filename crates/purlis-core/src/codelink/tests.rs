@@ -1571,24 +1571,73 @@ fn a_fetch_from_a_pool_offers_only_what_was_sent_there() {
     note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
     let since = commit(&world.desktop, "since.txt", "made here since\n");
 
-    let kept = fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, _| {
-        Ok((
-            vec![branch_at("fix", &sent), branch_at("other", &since)],
-            false,
-        ))
-    })
-    .unwrap();
+    let refused = |other: &str| {
+        fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, _| {
+            Ok((
+                vec![branch_at("fix", &sent), branch_at("other", other)],
+                false,
+            ))
+        })
+        .expect_err("a branch that neither came nor was sent there")
+        .to_string()
+    };
 
-    assert_eq!(
-        kept,
-        [Ref {
-            name: "refs/remotes/builds/fix".into(),
-            oid: sent.clone(),
-        }]
-    );
+    let nowhere = "1".repeat(40);
+    assert_eq!(refused(&since), refused(&nowhere));
+    assert!(refused(&since).contains("refs/heads/other"));
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
     assert_eq!(notes(&world.desktop), [noted("builds", &sent)]);
     let (told, _) = told_to_a_left_pool(&world, &runner);
     assert_eq!(told, [sent]);
+}
+
+/// #9793: a runner leaves a branch out of its bundle where the offer reaches it, so one at an
+/// earlier commit than was sent is kept.
+#[test]
+fn a_pools_branch_at_an_earlier_commit_than_was_sent_is_kept() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let earlier = git(&world.desktop, &["rev-parse", "fix~1"]);
+    git(&runner, &["branch", "earlier", &earlier]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert_eq!(told, [sent]);
+    assert_eq!(
+        git(
+            &world.desktop,
+            &["rev-parse", "refs/remotes/builds/earlier"]
+        ),
+        earlier
+    );
+}
+
+/// #9793: a pool whose branches can't be kept here is not asked for them.
+#[test]
+fn a_pool_named_as_a_remote_of_the_clone_is_not_asked() {
+    let world = World::new();
+    git(
+        &world.desktop,
+        &["remote", "add", "builds", "https://example.invalid/app.git"],
+    );
+    let asked = std::cell::Cell::new(0);
+    let ask = |_: Vec<String>, _: &Path| {
+        asked.set(asked.get() + 1);
+        Ok((Vec::new(), false))
+    };
+
+    let scratch = world.scratch();
+    let answers = [
+        fetch_back_left(&world.desktop, "builds", false, &scratch, ask),
+        fetch_back(&world.desktop, "builds", &scratch, ask),
+        fetch_back_with_turns(&world.desktop, "builds", &scratch, ask),
+        fetch_back_left(&world.desktop, "not/a pool", false, &scratch, ask),
+    ];
+
+    assert!(answers.iter().all(Result::is_err), "{answers:?}");
+    assert_eq!(asked.get(), 0);
 }
 
 /// #9793: with nothing recorded of a send, a pool is offered nothing.
@@ -1628,11 +1677,8 @@ fn a_send_replaces_the_notes_it_reaches_and_keeps_the_rest() {
     note_sent(&world.desktop, "builds", &[branch_at("fix", &second)]).unwrap();
     assert_eq!(notes(&world.desktop), [noted("builds", &second)]);
 
-    git(
-        &world.desktop,
-        &["commit", "-q", "--amend", "-m", "rewritten"],
-    );
-    let rewritten = git(&world.desktop, &["rev-parse", "fix"]);
+    git(&world.desktop, &["reset", "-q", "--soft", "HEAD~"]);
+    let rewritten = commit(&world.desktop, "fix.txt", "rewritten\n");
     note_sent(&world.desktop, "builds", &[branch_at("fix", &rewritten)]).unwrap();
     let mut both = [noted("builds", &second), noted("builds", &rewritten)];
     both.sort();

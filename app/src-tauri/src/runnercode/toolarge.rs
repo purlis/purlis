@@ -195,16 +195,23 @@ pub(crate) fn notices(root: &Path) -> Vec<String> {
         .map(|(of, was)| {
             let named = purlis_core::dispatchgrant::inert(super::shown(&of.rel));
             let pool = purlis_core::dispatchgrant::inert(&of.pool);
-            let clears = if was.left {
-                "a new chat started there sends your code again, and the next fetch leaves that \
-                 out"
-            } else {
-                "check out the pushed branch here, and the next fetch leaves out what it holds"
+            let clears = match (was.left, was.the_runner_says) {
+                // A fetch from a pool offers only what was sent there, and what the runner would
+                // send past that is too large by its own word: sending again may change nothing.
+                (true, true) => "",
+                (true, _) => {
+                    ": a new chat started there sends your code again, and the next fetch leaves \
+                     that out"
+                }
+                (false, _) => {
+                    ": check out the pushed branch here, and the next fetch leaves out what it \
+                     holds"
+                }
             };
             format!(
                 "what pool {pool} holds of {named} did not come back: {}. To save work made \
                  there, have a chat on the pool push its branch to your forge. This goes once a \
-                 fetch from the pool works: {clears}. It also goes once that runner is gone.",
+                 fetch from the pool works{clears}. It also goes once that runner is gone.",
                 limit_said(was.the_runner_says)
             )
         })
@@ -296,14 +303,41 @@ mod tests {
         refused_for_tests(&root, REL, "two-runners", "one");
         refused_for_tests(&root, REL, "two-runners", "two");
         assert_eq!(notices(&root).len(), 1);
+        let still_there = || -> Vec<String> {
+            refused()
+                .iter()
+                .filter(|(of, was)| of.root == root && !was.gone)
+                .filter_map(|(of, _)| of.runner.clone())
+                .collect()
+        };
+        assert_eq!(still_there(), ["one", "two"]);
 
         asked_every_runner(&root, "app", "two-runners", |runner| runner == "two");
+        assert_eq!(still_there(), ["two"]);
         assert_eq!(notices(&root).len(), 1, "one of them is still there");
         asked_every_runner(&root, "other", "two-runners", |_| false);
-        assert_eq!(notices(&root).len(), 1, "another workspace's fetch");
+        assert_eq!(still_there(), ["two"], "another workspace's fetch");
 
         asked_every_runner(&root, "app", "two-runners", |_| false);
         assert_eq!(notices(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_clears_a_left_pools_notice_is_said_only_where_it_helps() {
+        let (_dir, root) = a_project();
+        refused_for_tests(&root, REL, "left-pool", "one");
+        let said = |the_runner_says: bool| {
+            for (of, was) in refused().iter_mut() {
+                if of.root == root {
+                    was.the_runner_says = the_runner_says;
+                }
+            }
+            notices(&root).remove(0)
+        };
+
+        assert!(!said(true).contains("sends your code again"));
+        assert!(said(true).contains("push its branch to your forge"));
+        assert!(said(false).contains("sends your code again"));
     }
 
     #[test]

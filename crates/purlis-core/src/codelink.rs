@@ -1630,16 +1630,9 @@ pub fn take_back(
     take_back_as(repo, pool, Taking::default(), bundle, heads)
 }
 
-/// [`take_back`], where `beside` leaves every branch it did not name: a draining runner's come
-/// back beside those of the pool's runner now (#4248), and neither's fetch removes the other's.
-fn take_back_as(
-    repo: &Path,
-    pool: &str,
-    taking: Taking,
-    bundle: Option<&Path>,
-    heads: &[Ref],
-) -> Result<Vec<Ref>, Refused> {
-    let beside = taking.beside;
+/// **The pool whose name `pool`'s branches are kept under in `repo`**, or why none can be: asked
+/// before a runner is, so nothing is offered where nothing would be kept (#9793).
+fn kept_under<'a>(repo: &Path, pool: &'a str) -> Result<&'a str, Refused> {
     if !pool_ok(pool) {
         return Err(not_allowed(format!(
             "`{pool}` is not a pool's name refs can be kept under, so nothing was fetched"
@@ -1652,6 +1645,20 @@ fn take_back_as(
              would write over, so nothing was fetched: rename the pool or the remote"
         )));
     }
+    Ok(pool_itself)
+}
+
+/// [`take_back`], where `beside` leaves every branch it did not name: a draining runner's come
+/// back beside those of the pool's runner now (#4248), and neither's fetch removes the other's.
+fn take_back_as(
+    repo: &Path,
+    pool: &str,
+    taking: Taking,
+    bundle: Option<&Path>,
+    heads: &[Ref],
+) -> Result<Vec<Ref>, Refused> {
+    let beside = taking.beside;
+    let pool_itself = kept_under(repo, pool)?;
     // The pool's own runner never writes where a chat's fresh runner's branches are kept (#4569).
     let own = |name: &str| {
         pool != pool_itself || !name.strip_prefix(HEADS).is_some_and(of_a_fresh_runner)
@@ -1866,8 +1873,9 @@ pub fn fetch_back_beside(
 /// only what it already has, and nothing of what happened here since: what came back from it, and
 /// what this desktop sent it ([`SENT_TO`], [`AT_RUNNER`], [`RAN_AT_RUNNER`]), so the first fetch
 /// carries what was made there and not the whole history (#9793). With none of that here, it is
-/// offered nothing. A fetch from a pool offers only what was sent there, so a branch whose commit
-/// neither came nor is reached from the offer is not kept.
+/// offered nothing. A fetch from a pool offers only what was sent there, and a branch whose commit
+/// neither came nor is reached from the offer refuses the whole fetch: a runner leaves out of its
+/// bundle only what the offer reaches.
 pub fn fetch_back_left(
     repo: &Path,
     pool: &str,
@@ -1878,6 +1886,7 @@ pub fn fetch_back_left(
     if !a_repository(repo) {
         return Ok(Vec::new());
     }
+    kept_under(repo, pool)?;
     let its_own = [
         format!("refs/remotes/{pool}/"),
         format!("{AT_RUNNER}{pool}/"),
@@ -1888,32 +1897,30 @@ pub fn fetch_back_left(
     let have = oids_under(repo, &its_own)?;
     let offered = have.clone();
     let through = |have: Vec<String>, into: &Path| {
-        let (mut heads, wrote) = through(have, into)?;
+        let (heads, wrote) = through(have, into)?;
         let carries = if wrote {
             heads_of(repo, into).map_err(|why| why.to_string())?
         } else {
             Vec::new()
         };
-        heads.retain(|head| {
-            let kept = carries.contains(head)
-                || offered.contains(&head.oid)
-                || !a_held_commit(repo, &head.oid)
-                || reached_from(repo, &head.oid, &offered);
-            if !kept {
-                tracing::warn!(
-                    "purlis: a branch of pool {pool} was not kept, as its commit did not come"
-                );
-            }
-            kept
-        });
+        if let Some(head) = heads
+            .iter()
+            .find(|head| !carries.contains(head) && !reached_from(repo, &head.oid, &offered))
+        {
+            return Err(format!(
+                "the runner named `{}` at a commit it did not send and was not sent, so nothing \
+                 was fetched",
+                head.name
+            ));
+        }
         Ok((heads, wrote))
     };
     fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
 }
 
-/// Whether commit `oid` is one of `from`, or one they reach.
+/// Whether `oid`, a full commit name, is one of `from`, or one they reach.
 fn reached_from(repo: &Path, oid: &str, from: &[String]) -> bool {
-    if from.is_empty() {
+    if from.is_empty() || !an_oid(oid) {
         return false;
     }
     let mut args = vec!["rev-list", "--max-count=1", oid, "--not"];
@@ -1933,6 +1940,7 @@ fn fetch_back_as(
     if !a_repository(repo) {
         return Ok(Vec::new());
     }
+    kept_under(repo, pool)?;
     let have = oids_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?;
     fetch_back_having(repo, pool, taking, have, scratch, through)
 }

@@ -14182,6 +14182,8 @@ fn a_pools_chat_moved_here_is_marked_as_your_level_has_it() {
     let host = Pretend::default();
     host.on_pool("builds");
     let chats = restartable_chats_of(plane.path(), host.clone());
+    // No chat runs here without the sandbox unless its event is written.
+    chats.when_the_sandbox_is_decided(Box::new(|_| Ok(())));
     let there = chats
         .start(&a_resumable_chat_in(plane.path()), SIZE)
         .expect("it starts on the pool");
