@@ -16,8 +16,9 @@ export const MOST_WHY_CHARS = 400;
  *
  * It starts on Cancel, and Return in the Why box does nothing: the answer is a grant, which the
  * dialog family never lets Return find. What it says holds on every harness: purlis arms its
- * guards for a chat whether or not it is sandboxed, and the harness's own settings apply as they
- * did (ADR 0067, amended 2026-12-17).
+ * guards for a chat whether or not it is sandboxed, but a harness may run none until the person
+ * trusts them there, which purlis cannot see, and the harness's own settings apply as they did
+ * (ADR 0067, amended 2026-12-17).
  */
 export function RestartWithoutSandbox({
   plane,
@@ -62,16 +63,19 @@ export function RestartWithoutSandbox({
         <>
           <p className="honest">
             It restarts on the same conversation. The turn it is on and the commands it is running
-            end.
+            end. Anything allowed for it that it has not yet taken is dropped.
           </p>
           <p className="honest">
             Then its commands can read and write what you can, and reach any host, except where the
-            harness&apos;s own settings stop them. purlis&apos;s guards still check each command.
-            They are not a sandbox.
+            harness&apos;s own settings stop them. purlis&apos;s guards still check each command
+            where the harness runs them: Codex does only once you trust them there. They are not a
+            sandbox.
           </p>
           <p className="honest">
-            <span className="ui-text-strong">Until this chat is restarted or closed.</span> Tasks it
-            already started keep their sandbox.
+            <span className="ui-text-strong">
+              Until this chat is restarted, hibernated or closed.
+            </span>{" "}
+            Tasks it already started keep their sandbox.
           </p>
         </>
       }

@@ -22779,10 +22779,10 @@ export type SvgShape = {
 /**
  *  **What holds a chat in its sandbox, or out of it** (#7612): why a restart would not switch it.
  *  A policy that forbids a chat without the sandbox; the pool whose runner it runs on, where every
- *  chat is sandboxed; or the person's own level, which is no sandbox, so a restart starts it
- *  without one again.
+ *  chat is sandboxed; the person's own level, which is no sandbox, so a restart starts it
+ *  without one again; or no conversation to start again on, where every restart is refused.
  */
-export type SwitchHeld = "policy" | "pool" | "your_level";
+export type SwitchHeld = "policy" | "pool" | "your_level" | "no_conversation";
 
 /**  One tab window: the project it is of, and its number in that project's record. */
 export type TabWindow = {

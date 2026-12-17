@@ -507,7 +507,7 @@ describe("Restart chat on a chat's tab", () => {
 
   it("says on the new run's tab that a chat which ran without the sandbox runs in it again", async () => {
     const line =
-      "This chat ran without the sandbox until this restart. It runs in the sandbox now, because that choice lasts for one start.";
+      "This chat ran without the sandbox before it started again. It runs in the sandbox now, because that choice lasts for one start.";
     await aChat({ notices: [line] });
     await act(() => moved(WAITING));
 
@@ -593,6 +593,26 @@ describe("a chat's sandbox, switched from its list (#7612)", () => {
     const row = within(await restarts()).getByRole("menuitem", { name: WITHOUT });
     expect(row).toHaveAttribute("aria-disabled", "true");
     expect(row).toHaveAccessibleDescription(why);
+  });
+
+  it("is off for a chat with no conversation, until its first turn names one", async () => {
+    const { asked, core } = await aChat({
+      levels: [{ ...LEVEL, switch_held: "no_conversation" }],
+    });
+    const row = within(await restarts()).getByRole("menuitem", { name: WITHOUT });
+    expect(row).toHaveAccessibleDescription(HELD_SAID.no_conversation);
+    await userEvent.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    const before = asked("chats_level_why").length;
+    core.levels = [LEVEL];
+    await act(() => moved(WAITING));
+
+    await waitFor(() => expect(asked("chats_level_why").length).toBeGreaterThan(before));
+    await settled();
+    expect(within(await restarts()).getByRole("menuitem", { name: WITHOUT })).not.toHaveAttribute(
+      "aria-disabled",
+    );
   });
 
   it("restarts a chat without the sandbox in it again, from the same place, after one question", async () => {

@@ -8360,6 +8360,14 @@ export const PlaneView = memo(function PlaneView({
     (session: number) => switchOf(chatLevels.get(session), hibernatedHere?.[session] === true),
     [chatLevels, hibernatedHere],
   );
+  /** The states of the chats held only by having no conversation to resume. A harness names its
+   *  conversation as its first turn begins, so a move of one asks the core again. */
+  const unnamedMoves = useChatsSelect(chats, (states) =>
+    [...chatLevels]
+      .filter(([, level]) => level.switch_held === "no_conversation")
+      .map(([session]) => `${session}=${states.bySession[session] ?? ""}`)
+      .join(","),
+  );
   /** The chat whose sandbox a restart is asked about switching, and which way: one question for
    *  every place it is asked from. Nothing is restarted before its answer. */
   const [switchingSandbox, setSwitchingSandbox] = useState<{
@@ -8534,11 +8542,12 @@ export const PlaneView = memo(function PlaneView({
    * The chats still running under an older sandbox than the project's settings decide now
    * (#1428), asked again when those settings change on disk, when the window changes them
    * itself, when its chats change, and when a chat comes to be owed a restart or stops being
-   * (the core leaves out a chat that is owed one).
+   * (the core leaves out a chat that is owed one). And as a chat with no conversation moves, for
+   * what its level says after it ({@link unnamedMoves}).
    */
   const olderSandbox = useOlderSandbox(
     plane,
-    `${settingsChanges}:${sandboxCommands}:${chatsOpen}:${owedRestarts.join(",")}`,
+    `${settingsChanges}:${sandboxCommands}:${chatsOpen}:${owedRestarts.join(",")}:${unnamedMoves}`,
     inFront,
   );
   const restartThem = useCallback(

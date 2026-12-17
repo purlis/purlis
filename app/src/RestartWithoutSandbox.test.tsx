@@ -49,8 +49,12 @@ describe("Restart without the sandbox?", () => {
       name: "Restart steward 4 without the sandbox?",
     });
     expect(dialog).toHaveTextContent("The turn it is on and the commands it is running end.");
-    expect(dialog).toHaveTextContent("They are not a sandbox.");
-    expect(dialog).toHaveTextContent("Until this chat is restarted or closed.");
+    expect(dialog).toHaveTextContent("that it has not yet taken is dropped.");
+    // Not on every harness: Codex runs none of purlis's guards until the person trusts them.
+    expect(dialog).toHaveTextContent(
+      "purlis's guards still check each command where the harness runs them: Codex does only once you trust them there. They are not a sandbox.",
+    );
+    expect(dialog).toHaveTextContent("Until this chat is restarted, hibernated or closed.");
     expect(dialog).toHaveTextContent("Tasks it already started keep their sandbox.");
     await waitFor(() => expect(cancel()).toHaveFocus());
     expect(restart()).toHaveAttribute("data-variant", "grants");

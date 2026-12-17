@@ -14,10 +14,14 @@ running had to wait for a block.
   keyboard starts on Cancel, the answer is a grant, and Return in the reason's box does nothing.
 - **The reason is the person's own.** What they type is on the `trust.sandbox.off` record, one
   line of at most 400 characters (it was 200). The Notice's fixed sentence is gone: no reason
-  typed records none.
+  typed records none. One that holds a secret, by the rule a dispatch's messages are kept by, is
+  refused before anything starts, and any other start's reason is kept with the secret masked.
 - **What holds a chat in its sandbox is said on the row**: a policy that forbids the opt-out, or
-  a pool, whose runner sandboxes every chat. The start still refuses on its own; the row only
-  says it sooner. A hibernated chat is woken first.
+  a pool, whose runner sandboxes every chat. So is a chat with no conversation to resume, which
+  no restart starts again. The start still refuses on its own; the row only says it sooner. A
+  hibernated chat is woken first.
+- **Hibernation ends it, as a restart does.** A wake is a new start, so the chat is sandboxed
+  again, and its tab says so.
 - **The way back is in the same place.** A restart has always sandboxed the chat again, since an
   opt-out is never inherited. A chat that runs without the sandbox is now offered that by name.
 
@@ -25,8 +29,9 @@ Nothing about a task changes: one already started keeps its sandbox.
 
 ## What the dialog may say
 
-It says purlis's guards still check each command and that the harness's own settings may still
-stop one. Both were checked against what a start without a sandbox arms:
+It says purlis's guards still check each command where the harness runs them, and that the
+harness's own settings may still stop one. It names Codex, which runs none until the person trusts
+them there: purlis cannot see whether they did. Both were checked against what a start without a sandbox arms:
 
 | Harness | purlis's guards, without the sandbox | The harness's own limits |
 | --- | --- | --- |

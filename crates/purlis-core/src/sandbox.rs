@@ -8614,14 +8614,24 @@ impl OptOut {
     /// The longest reason kept, in characters: what the window's Why box takes (#7612).
     pub const MOST_REASON_CHARS: usize = 400;
 
+    /// Whether the reason holds a secret, by the rule a dispatch's messages are kept by
+    /// ([`crate::dispatchrecord::holds_a_secret`]): the window's restart refuses it, so the person
+    /// can take it out.
+    pub fn holds_a_secret(&self) -> bool {
+        self.reason
+            .as_deref()
+            .is_some_and(crate::dispatchrecord::holds_a_secret)
+    }
+
     /// The reason as the audit keeps it: one line, its whitespace runs made one space, clipped
-    /// to [`Self::MOST_REASON_CHARS`] with its ellipsis, and none when it is blank.
+    /// to [`Self::MOST_REASON_CHARS`] with its ellipsis, and none when it is blank. Any secret in
+    /// it is masked first, whole, as a dispatch's brief is drawn.
     fn kept_reason(&self) -> Option<String> {
         let words: Vec<&str> = self.reason.as_deref()?.split_whitespace().collect();
         if words.is_empty() {
             return None;
         }
-        let reason = words.join(" ");
+        let reason = crate::dispatchrecord::masked(&words.join(" "));
         let whole = crate::shown::one_line(&reason, Self::MOST_REASON_CHARS);
         // Clipped, it is one longer by its ellipsis, so it is clipped one shorter.
         Some(if whole.chars().count() > Self::MOST_REASON_CHARS {
