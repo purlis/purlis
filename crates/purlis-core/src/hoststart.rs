@@ -730,6 +730,19 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
         .map(crate::harness::SessionId::new)
         .transpose()
         .map_err(|why| format!("the conversation to resume is not one: {why}"))?;
+    // One carried here is kept for its workspace's folder, and this chat runs in another (#9798).
+    if let (Some(workspace), Some(_), Some(conversation)) =
+        (&start.workspace, &start.branch_folder, &resume)
+    {
+        crate::conversationmove::OfAChat {
+            root,
+            workspace,
+            profile: &profile,
+            conversation: conversation.as_str(),
+        }
+        .stands_for(&cwd)
+        .map_err(|why| why.to_string())?;
+    }
     let ready = crate::start::ready(
         &crate::start::Start {
             profile: Some(profile),

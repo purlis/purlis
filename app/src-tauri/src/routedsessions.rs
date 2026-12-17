@@ -776,6 +776,46 @@ impl RoutedSessions {
         }
     }
 
+    /// **Each older runner `pool` is moving off that this window reaches** (#9798): those its own
+    /// chats stayed on, and those that still run, by their own names. An error for one that could
+    /// not be told of.
+    fn moving_off(&self, pool: &str) -> Vec<Result<Arc<dyn SessionHost>, String>> {
+        let mut older: Vec<Result<Arc<dyn SessionHost>, String>> = lock(&self.shared.left)
+            .iter()
+            .filter(|left| left.link.pool == pool)
+            .map(|left| Ok(Arc::clone(&left.host)))
+            .collect();
+        for named in (self.draining_of)(pool) {
+            match named {
+                // None is one a host above reaches already.
+                Ok(named) => older.extend(self.asking(pool, &named).map(|(_, host)| Ok(host))),
+                Err(why) => older.push(Err(why)),
+            }
+        }
+        older
+    }
+
+    /// The commits of `workspace` back from `host`, one of `pool`'s runners (#9798), one fetch at
+    /// a time as every fetch into a clone is. That the runner holds no such repository is nothing
+    /// to bring.
+    fn fetches_from(
+        &self,
+        host: &Arc<dyn SessionHost>,
+        pool: &str,
+        workspace: &str,
+    ) -> Vec<String> {
+        let routed = (self.on_pools)().remove(pool).unwrap_or_default();
+        let _one_at_a_time = lock(&self.shared.fetching);
+        let said = if routed.iter().any(|one| one == workspace) {
+            host.fetch_back(workspace, pool)
+        } else {
+            host.fetch_back_left(workspace, pool)
+        };
+        said.into_iter()
+            .filter(|why| !why.contains(purlis_core::codelink::NO_REPOSITORY_THERE))
+            .collect()
+    }
+
     /// The chats on the runner of `pool`, made now where they were not, and told what every
     /// host of the project is told.
     fn pool(&self, pool: &str) -> Result<Arc<dyn SessionHost>, String> {
@@ -2328,6 +2368,72 @@ impl SessionHost for RoutedSessions {
     fn move_in(&self, pool: &str, chats: &[crate::host::Moving]) -> Result<(), String> {
         let (host, _under_way) = self.pool_for_a_move(pool)?;
         host.move_in(pool, chats)
+    }
+
+    /// Its pool's runner now is asked first: a chat carried there once has left an older copy on
+    /// the runner it came from.
+    fn ready_to_resume(
+        &self,
+        pool: &str,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<(), String> {
+        use crate::runnerresume as resume;
+        let (now, _under_way) = self
+            .pool_for_a_move(pool)
+            .map_err(|why| format!("pool {pool}'s runner could not be reached: {why}"))?;
+        // Started by this window and not closed: it runs on whichever runner it started on.
+        if lock(&self.shared.chats).contains_key(&chat.number) {
+            return Err(resume::still_runs(pool));
+        }
+        if !chat.can_be_carried {
+            return if self.moving_off(pool).is_empty() {
+                resume::runs_no_more(now.as_ref(), pool, chat)
+            } else {
+                Err(resume::cannot_be_carried(pool))
+            };
+        }
+        let scratch = tempfile::Builder::new()
+            .prefix("purlis-resume-")
+            .tempdir()
+            .map_err(|why| format!("there is no room on this machine to look for it: {why}"))?;
+        let (seen, was) = (scratch.path().join("now"), scratch.path().join("older"));
+        let on_now = now.conversation_there(&chat.chat, &seen);
+        let mut not_told = None;
+        for older in self.moving_off(pool) {
+            let older = match older {
+                Ok(older) => older,
+                Err(why) => {
+                    not_told.get_or_insert(why);
+                    continue;
+                }
+            };
+            if older.conversation_there(&chat.chat, &was).is_err() {
+                continue;
+            }
+            // A copy carried by an earlier press is gone by only where it is whole.
+            if on_now.is_ok() {
+                match resume::copied(&seen, &was).map_err(|why| {
+                    format!("its copies on pool {pool}'s runners could not be compared: {why}")
+                })? {
+                    resume::Copied::Whole => continue,
+                    resume::Copied::Part => {}
+                    resume::Copied::Differs => return Err(resume::two_conversations(pool)),
+                }
+                resume::runs_no_more(now.as_ref(), pool, chat)?;
+            }
+            return resume::carry(
+                &self.root,
+                (older.as_ref(), now.as_ref()),
+                pool,
+                chat,
+                || self.fetches_from(&older, pool, &chat.chat.workspace),
+            );
+        }
+        let not_now = match on_now {
+            Ok(_) => return resume::runs_no_more(now.as_ref(), pool, chat),
+            Err(why) => why,
+        };
+        Err(resume::not_found(pool, &not_told.unwrap_or(not_now)))
     }
 
     fn move_out(

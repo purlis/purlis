@@ -213,6 +213,60 @@ fn off_its_runner(record: &Record) -> Option<&'static str> {
     }
 }
 
+/// **Where `record`'s task is started again** (#9798): where it ran, so where its conversation
+/// is. `None` leaves it to where its workspace runs its chats, which is where it ran.
+///
+/// A record from before purlis kept that says nothing. It ran on this machine where this machine
+/// keeps no pool, or where its conversation is here. Any other is refused, never guessed: a start
+/// in the wrong place finds no conversation.
+fn starts_again_on(
+    held: &Held,
+    record: &Record,
+    (profile, conversation): (&str, &purlis_core::harness::SessionId),
+) -> Result<Option<purlis_core::machine::StartChoice>, String> {
+    use purlis_core::conversationmove::Held as Conversation;
+    use purlis_core::machine::StartChoice;
+    let workspace = record.place.workspace.as_deref();
+    // Its workspace may have moved to a pool since: this start says this machine then.
+    let here = || {
+        held.chats()
+            .sessions()
+            .pool_for(workspace, None)
+            .map(|_| StartChoice::ThisMachine)
+    };
+    match record.where_it_ran() {
+        Some(StartChoice::ThisMachine) => Ok(here()),
+        Some(pool) => Ok(Some(pool)),
+        None if !keeps_a_pool(held) => Ok(None),
+        None => {
+            match purlis_core::conversationmove::on_this_device(held.root(), profile, conversation)
+            {
+                Conversation::Here => Ok(here()),
+                Conversation::NotHere | Conversation::CannotTell => Err(format!(
+                    "'{}' cannot be reopened: an older purlis did not record where it ran, and its \
+                 conversation was not found on this machine. If it ran on a pool, its conversation \
+                 is on that pool's runner. Dispatch a new task to go on.",
+                    name_of(record)
+                )),
+            }
+        }
+    }
+}
+
+/// Whether this machine keeps a pool a task could have run on: one that can't be read may.
+#[cfg(unix)]
+fn keeps_a_pool(held: &Held) -> bool {
+    held.chats().pools_in().is_some_and(|config| {
+        purlis_core::runners::pools(&config).map_or(true, |pools| !pools.is_empty())
+    })
+}
+
+/// [`keeps_a_pool`]: pools run on Unix alone.
+#[cfg(not(unix))]
+fn keeps_a_pool(_held: &Held) -> bool {
+    false
+}
+
 /// `row`, saying why its last Reopen did not hold, where one did not.
 fn with_why_not_reopened(held: &Held, row: FinishedTask) -> FinishedTask {
     FinishedTask {
@@ -854,7 +908,8 @@ pub(crate) fn reopening(
     // default persona's grants where this persona's reach past them, until the person allows
     // its own on its tab.
     let held_grants = purlis_core::sessionresume::resumed_holds(root, record.persona.as_deref());
-    let ready = purlis_core::start::ready(
+    let runs_on = starts_again_on(held, &record, (&profile, &resume))?;
+    let ready = held.chats().ready_where_composed(
         &purlis_core::start::Start {
             profile: Some(profile.clone()),
             persona: record.persona.clone(),
@@ -867,7 +922,7 @@ pub(crate) fn reopening(
             made: purlis_core::sandbox::Made::Window,
             ..Default::default()
         },
-        root,
+        runs_on.as_ref(),
     )?;
     // **The harness the record's conversation is in must be the one this profile runs now.**
     // A profile pointed at another harness since would be handed an id it cannot resume.
@@ -905,6 +960,8 @@ pub(crate) fn reopening(
             resumed_from: record.worker.chat.id.clone(),
             ..Default::default()
         },
+        // Where it ran, whatever its workspace says now: the person's Reopen is all it needs.
+        runs_on,
         // A chat the person opened has a tab from its start.
         ..Default::default()
     };
@@ -934,20 +991,27 @@ pub(crate) fn reopen(
     // the record or anything else is read, so every check below and the launch are what is
     // there once they answer (ADR 0130 §5).
     let started = crate::prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)
-        .and_then(|_| match dispatchrecord::read(held.root(), id) {
-            Some(record) if record.cleared => Err(
-                "That task was reopened or cleared already, so there is no row to reopen."
-                    .to_owned(),
-            ),
-            _ => reopening(held, id).and_then(|(chat, ready)| {
-                // The reports of the tasks it asked for, kept because it had gone (#1546).
-                match chat.identity.resumed_from.clone() {
-                    Some(was) => crate::restored::reopening(held, &was, || {
-                        held.chats().start_ready(&chat, &ready, size)
-                    }),
-                    None => held.chats().start_ready(&chat, &ready, size),
-                }
-            }),
+        .and_then(|_| {
+            let record = dispatchrecord::read(held.root(), id);
+            if record.as_ref().is_some_and(|record| record.cleared) {
+                return Err(
+                    "That task was reopened or cleared already, so there is no row to reopen."
+                        .to_owned(),
+                );
+            }
+            let (chat, ready) = reopening(held, id)?;
+            if let Some(record) = &record {
+                held.chats()
+                    .ready_where_it_ran(&chat, record.worker.chat.chat)
+                    .map_err(|why| format!("'{}' was not reopened: {why}", name_of(record)))?;
+            }
+            // The reports of the tasks it asked for, kept because it had gone (#1546).
+            match chat.identity.resumed_from.clone() {
+                Some(was) => crate::restored::reopening(held, &was, || {
+                    held.chats().start_ready(&chat, &ready, size)
+                }),
+                None => held.chats().start_ready(&chat, &ready, size),
+            }
         });
     match started {
         Ok(session) => {

@@ -688,6 +688,50 @@ pub trait SessionHost: Send + Sync {
         Err(MOVES_NO_CHAT.to_owned())
     }
 
+    /// **Readies pool `pool`'s runner now for a chat to start again there on its conversation**
+    /// (#9798, [`crate::runnerresume`]): its conversation is there and the chat runs nowhere on
+    /// the pool. One still on an older runner the pool is moving off is carried over first.
+    /// Refused, in a sentence that names the pool, where that can't be shown.
+    fn ready_to_resume(
+        &self,
+        pool: &str,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<(), String> {
+        let _ = (pool, chat);
+        Ok(())
+    }
+
+    /// **Writes the conversation `chat` names, as this host's runner keeps it, into `into`**
+    /// (#9798), and answers where its harness keeps it. An error where it has none, or could not
+    /// say.
+    fn conversation_there(&self, chat: &Moving, into: &std::path::Path) -> Result<String, String> {
+        let _ = (chat, into);
+        Err(MOVES_NO_CHAT.to_owned())
+    }
+
+    /// **Has this host's runner keep the conversation at `from`** as `chat`'s (#9798), where its
+    /// harness keeps it (`file`, as [`Self::conversation_there`] answered), the project and the
+    /// workspace's code sent before it.
+    fn keeps_conversation(
+        &self,
+        chat: &Moving,
+        file: &str,
+        from: &std::path::Path,
+    ) -> Result<(), String> {
+        let _ = (chat, file, from);
+        Err(MOVES_NO_CHAT.to_owned())
+    }
+
+    /// **What this host's runner says of the work no commit has where `chat` works** (#9798). An
+    /// error where the runner could not be asked.
+    fn uncommitted_there(
+        &self,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<crate::runnerresume::Uncommitted, String> {
+        let _ = chat;
+        Err(MOVES_NO_CHAT.to_owned())
+    }
+
     /// **Whether who is open in this project is the session host's to say** (H1.1, R-630): where
     /// its chats run in a host, the sweeper asks it ([`SessionHost::ask_who_is_open`]) rather
     /// than the window, which knows only once its chats are back. None here, by default.
@@ -1451,6 +1495,18 @@ pub(crate) mod pretend {
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
         refusing: Mutex<Option<String>>,
+        /// The conversation its runner keeps ([`Pretend::keeps`], #9798).
+        conversation: Mutex<Option<Vec<u8>>>,
+        /// What its runner keeps of a conversation sent to it, in place of what was sent
+        /// ([`Pretend::spoils_a_copy`]).
+        spoils: Mutex<Option<Vec<u8>>>,
+        /// Why it takes no conversation ([`Pretend::takes_no_copy`]).
+        takes_no_copy: Mutex<Option<String>>,
+        /// What it says of uncommitted work ([`Pretend::says_uncommitted`]).
+        uncommitted: Mutex<Option<crate::runnerresume::Uncommitted>>,
+        /// Each chat it was asked to ready, and why it refuses one ([`Pretend::resumes`]).
+        resumes: Mutex<Vec<(String, crate::runnerresume::Resuming)>>,
+        refuses_resume: Mutex<Option<String>>,
         /// What runs as a session is opened, once its number is announced
         /// ([`Pretend::while_opening`]).
         while_opening: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -1698,6 +1754,44 @@ pub(crate) mod pretend {
         /// Its link reaches the runner `runner` from now on.
         pub fn reaches(&self, runner: &str) {
             *lock(&self.seen.reaches) = Some(runner.to_owned());
+        }
+
+        /// Its runner keeps `conversation` (#9798).
+        pub fn keeps(&self, conversation: &str) {
+            *lock(&self.seen.conversation) = Some(conversation.as_bytes().to_vec());
+        }
+
+        /// The conversation its runner keeps.
+        pub fn kept_conversation(&self) -> Option<String> {
+            lock(&self.seen.conversation)
+                .as_ref()
+                .map(|kept| String::from_utf8_lossy(kept).into_owned())
+        }
+
+        /// A conversation sent to its runner is kept there as `part` alone.
+        pub fn spoils_a_copy(&self, part: &str) {
+            *lock(&self.seen.spoils) = Some(part.as_bytes().to_vec());
+        }
+
+        pub fn takes_no_copy(&self, why: &str) {
+            *lock(&self.seen.takes_no_copy) = Some(why.to_owned());
+        }
+
+        pub fn says_uncommitted(&self, said: crate::runnerresume::Uncommitted) {
+            *lock(&self.seen.uncommitted) = Some(said);
+        }
+
+        /// Each chat a pool was readied for, by the pool, in order.
+        pub fn resumes(&self) -> Vec<(String, crate::runnerresume::Resuming)> {
+            lock(&self.seen.resumes).clone()
+        }
+
+        pub fn refuses_resume(&self, why: &str) {
+            *lock(&self.seen.refuses_resume) = Some(why.to_owned());
+        }
+
+        pub fn resumes_again(&self) {
+            *lock(&self.seen.refuses_resume) = None;
         }
 
         /// Its runner drains from now on: its chats stay there, and new ones go elsewhere.
@@ -2227,6 +2321,47 @@ pub(crate) mod pretend {
                 lock(&self.seen.moved).push(("out", pool.to_owned(), chat.workspace.clone()));
             }
             Ok(super::CameBack::default())
+        }
+        fn ready_to_resume(
+            &self,
+            pool: &str,
+            chat: &crate::runnerresume::Resuming,
+        ) -> Result<(), String> {
+            lock(&self.seen.resumes).push((pool.to_owned(), chat.clone()));
+            lock(&self.seen.refuses_resume).clone().map_or(Ok(()), Err)
+        }
+        fn conversation_there(
+            &self,
+            _chat: &super::Moving,
+            into: &std::path::Path,
+        ) -> Result<String, String> {
+            let kept = lock(&self.seen.conversation)
+                .clone()
+                .ok_or("there is no such conversation")?;
+            std::fs::write(into, kept).map_err(|why| why.to_string())?;
+            Ok("{config}/projects/{cwd_key}/it.jsonl".to_owned())
+        }
+        fn keeps_conversation(
+            &self,
+            _chat: &super::Moving,
+            _file: &str,
+            from: &std::path::Path,
+        ) -> Result<(), String> {
+            if let Some(why) = lock(&self.seen.takes_no_copy).clone() {
+                return Err(why);
+            }
+            let sent = std::fs::read(from).map_err(|why| why.to_string())?;
+            let kept = lock(&self.seen.spoils).clone().unwrap_or(sent);
+            *lock(&self.seen.conversation) = Some(kept);
+            Ok(())
+        }
+        fn uncommitted_there(
+            &self,
+            _chat: &crate::runnerresume::Resuming,
+        ) -> Result<crate::runnerresume::Uncommitted, String> {
+            Ok(lock(&self.seen.uncommitted)
+                .clone()
+                .unwrap_or(crate::runnerresume::Uncommitted::None))
         }
         fn fetch_back_whole(&self, workspace: &str, runner: &str) -> Vec<String> {
             if let Some(why) = lock(&self.seen.fetch_fails).clone() {

@@ -534,13 +534,19 @@ fn ending_of(
 }
 
 /// Dispatch `record` has ended, with its persona chat `session` in the conversation the app
-/// follows it in: kept on the record, which is what a Reopen of the finished task resumes
-/// (#1485). Asked while the app still knows the chat.
+/// follows it in: kept on the record with where it runs, which is what a Reopen of the finished
+/// task resumes (#1485), and where (#9798). Asked while the app still knows the chat.
 fn ended_in(held: &Held, session: u32, record: &Record) {
     let Some(conversation) = conversation_of(held, session) else {
         return;
     };
-    if let Err(why) = dispatchrecord::ended_in(held.root(), &record.id, &conversation) {
+    use purlis_core::machine::StartChoice;
+    // Where it runs as it ends, not where it started: a chat can move between the two (#9798).
+    let on = held
+        .chats()
+        .pool_of(session)
+        .map_or(StartChoice::ThisMachine, StartChoice::Pool);
+    if let Err(why) = dispatchrecord::ended_in(held.root(), &record.id, &conversation, Some(&on)) {
         tracing::warn!("purlis: a dispatch's record was not given its conversation ({why})");
     }
 }

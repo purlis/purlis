@@ -1610,6 +1610,10 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "stayed_on",
         "let_go_of_its_link",
         "when_a_program_ends",
+        // What a resume asks of each runner of the pool (#9798): the routing is asked to ready one.
+        "conversation_there",
+        "keeps_conversation",
+        "uncommitted_there",
     ];
     let unsaid: Vec<&String> = every
         .iter()
@@ -2029,4 +2033,194 @@ fn an_owed_move_is_spent_only_by_a_fetch_that_every_runner_answered() {
     machine.builds.fetch_fails_with(None);
     assert!(window.fetches_back_from("builds", "app").is_empty());
     assert_eq!(marks(), "");
+}
+
+/// A chat of `app` about to start again on `builds`, having last run as chat 7 (#9798).
+fn a_resuming_chat() -> crate::runnerresume::Resuming {
+    crate::runnerresume::Resuming {
+        number: 7,
+        chat: crate::host::Moving {
+            workspace: "app".into(),
+            profile: "claude".into(),
+            conversation: "0d6f3c1e".into(),
+        },
+        can_be_carried: true,
+        folder: None,
+    }
+}
+
+/// **A chat whose conversation is on its pool's runner now starts there with nothing carried**
+/// (#9798), though an older runner still drains with a copy of it.
+#[test]
+fn a_chat_resumes_on_the_runner_that_has_its_conversation() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    machine.builds.keeps("as it was, and on");
+    old.keeps("as it was");
+
+    window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .unwrap();
+
+    assert_eq!(
+        machine.builds.kept_conversation().as_deref(),
+        Some("as it was, and on")
+    );
+    assert!(old.fetched().is_empty());
+}
+
+/// **A conversation still on a runner the pool is moving off is carried to its runner now**
+/// (#9798), since the older one starts no chat: its commits first, then the conversation.
+#[test]
+fn a_chat_whose_conversation_is_on_a_draining_runner_is_carried_to_the_pools_runner_now() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    old.keeps("the conversation");
+
+    window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .unwrap();
+
+    assert_eq!(
+        machine.builds.kept_conversation().as_deref(),
+        Some("the conversation")
+    );
+    assert_eq!(
+        old.fetched(),
+        vec![("app".to_owned(), "builds".to_owned())],
+        "its commits came home"
+    );
+    assert_eq!(
+        old.kept_conversation().as_deref(),
+        Some("the conversation"),
+        "the older runner keeps its own"
+    );
+}
+
+/// **What would lose work or start a chat twice refuses, names the pool and carries nothing**
+/// (#9798).
+#[test]
+fn a_conversation_on_a_draining_runner_is_not_carried_where_work_could_be_lost() {
+    use crate::runnerresume::Uncommitted;
+    type Given = fn(&Pretend);
+    let cases: [(Given, &str); 4] = [
+        (|old| old.leaves_running(7, None), "it still runs on pool"),
+        (
+            |old| old.says_uncommitted(Uncommitted::In("workspaces/app/api".into())),
+            "workspaces/app/api on pool builds's older runner has changes",
+        ),
+        (
+            |old| old.says_uncommitted(Uncommitted::NotSaid("it is busy".into())),
+            "could not say",
+        ),
+        (
+            |old| old.fetch_fails("the link is down"),
+            "its commits did not come back",
+        ),
+    ];
+    for (given, said) in cases {
+        let machine = AMachine::new();
+        let (window, old) = a_window_with_a_draining_runner(&machine);
+        old.keeps("the conversation");
+        given(&old);
+
+        let why = window
+            .ready_to_resume("builds", &a_resuming_chat())
+            .expect_err(said);
+
+        assert!(why.contains(said), "{why}");
+        assert!(why.contains("builds"), "{why}");
+        assert_eq!(machine.builds.kept_conversation(), None, "{said}");
+    }
+}
+
+/// **A copy that failed, or came out as less than was sent, starts nothing** (#9798).
+#[test]
+fn a_conversation_copied_in_part_or_not_at_all_is_refused() {
+    let cases: [fn(&Pretend); 2] = [
+        |now| now.takes_no_copy("there is no room"),
+        |now| now.spoils_a_copy("the conv"),
+    ];
+    for given in cases {
+        let machine = AMachine::new();
+        let (window, old) = a_window_with_a_draining_runner(&machine);
+        old.keeps("the conversation");
+        given(&machine.builds);
+
+        let why = window
+            .ready_to_resume("builds", &a_resuming_chat())
+            .expect_err("refused");
+
+        assert!(
+            why.contains("was not copied to pool builds's new runner"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_chat_still_running_on_its_pools_runner_is_not_started_again() {
+    let machine = AMachine::new();
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+    machine.builds.keeps("the conversation");
+    machine.builds.leaves_running(7, None);
+
+    let why = window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .expect_err("refused");
+
+    assert!(why.contains("it still runs on pool builds"), "{why}");
+}
+
+#[test]
+fn a_conversation_on_no_runner_of_its_pool_is_refused_by_the_pools_name() {
+    let machine = AMachine::new();
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+    for pool in ["builds", "gone"] {
+        let why = window
+            .ready_to_resume(pool, &a_resuming_chat())
+            .expect_err("refused");
+        assert!(why.contains(&format!("pool {pool}'s runner")), "{why}");
+    }
+}
+
+/// A harness whose conversations purlis can't look for starts where its pool runs, and not while
+/// the pool has two runners: which has it can't be told.
+#[test]
+fn a_conversation_that_can_not_be_looked_for_is_never_guessed_at_between_two_runners() {
+    let codex = crate::runnerresume::Resuming {
+        can_be_carried: false,
+        ..a_resuming_chat()
+    };
+    let machine = AMachine::new();
+    machine.window().ready_to_resume("builds", &codex).unwrap();
+
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+    let why = window
+        .ready_to_resume("builds", &codex)
+        .expect_err("refused");
+    assert!(
+        why.contains("pool builds is moving to a new runner"),
+        "{why}"
+    );
+}
+
+/// **A copy cut short by an earlier press is never started on** (#9798): the next press carries
+/// the conversation again, and refuses where the two copies are not one conversation.
+#[test]
+fn a_second_press_does_not_start_on_the_copy_the_first_one_refused() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    old.keeps("the conversation");
+    machine.builds.spoils_a_copy("the conv");
+    let press = || window.ready_to_resume("builds", &a_resuming_chat());
+    press().expect_err("cut short");
+    press().expect_err("cut short again, and not started on");
+
+    machine.builds.spoils_a_copy("the conversation");
+    press().expect("carried whole");
+
+    machine.builds.keeps("another one");
+    let why = press().expect_err("which is whole can't be told");
+    assert!(why.contains("different conversations"), "{why}");
 }

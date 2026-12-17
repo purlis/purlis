@@ -1423,3 +1423,105 @@ fn a_task_that_reported_done_or_failed_still_sends_nothing_up() {
         }
     }
 }
+
+/// A task that ran on pool `builds`'s runner from a workspace on this machine, finished (#9798).
+fn a_finished_task_of_a_pool() -> (Plane, Pretend, Planes, Arc<Held>, String, u32) {
+    let (plane, host, planes, id, held, _, task) = a_steward_and_its_task();
+    host.runs_on_pool(task, "builds");
+    reports_and_ends(&held, &id, task);
+    let record = record_of(&held, task);
+    assert_eq!(record.ran_on.as_deref(), Some("pool:builds"), "{record:?}");
+    // What it is composed on from here on is the pool's runner.
+    host.on_pool("builds");
+    (plane, host, planes, held, record.id, task)
+}
+
+/// **Reopen starts a task that ran on a pool there, on its conversation** (#9798): the person's
+/// press is all it needs, and its workspace's own place decides nothing.
+#[test]
+fn reopen_starts_a_pools_task_on_that_pool_on_its_conversation() {
+    use purlis_core::machine::StartChoice;
+    let (_plane, host, _planes, held, dispatch, task) = a_finished_task_of_a_pool();
+    let conversation = record_of(&held, task)
+        .conversation
+        .expect("it ended in one");
+
+    let reopened = crate::finished::reopen(&held, &dispatch, A_SIZE).expect("reopened");
+
+    let asked = host.resumes();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].0, "builds");
+    assert_eq!(asked[0].1.number, task, "the run that must have ended");
+    assert_eq!(asked[0].1.chat.conversation, conversation);
+    let chat = held.chats().recorded_chat(reopened).expect("open");
+    assert_eq!(chat.runs_on, Some(StartChoice::Pool("builds".into())));
+    let (number, named, _) = host.named().pop().expect("started on the runner");
+    assert_eq!(number, reopened);
+    assert_eq!(named.resume.as_deref(), Some(conversation.as_str()));
+}
+
+/// **Where its conversation can't be had there, nothing starts anywhere** (#9798), and the row
+/// is still there to press again.
+#[test]
+fn reopen_refused_by_its_pool_names_the_pool_and_opens_no_chat() {
+    let (_plane, host, _planes, held, dispatch, task) = a_finished_task_of_a_pool();
+    host.refuses_resume("pool builds's runner could not be reached: it is off");
+    let (chats, openings, named) = (
+        open_chats(&held).len(),
+        host.openings().len(),
+        host.named().len(),
+    );
+
+    let why = crate::finished::reopen(&held, &dispatch, A_SIZE).expect_err("refused");
+
+    assert_eq!(
+        why,
+        "'check prod' was not reopened: pool builds's runner could not be reached: it is off"
+    );
+    assert_eq!(open_chats(&held).len(), chats);
+    assert_eq!(
+        (host.openings().len(), host.named().len()),
+        (openings, named)
+    );
+    assert!(!record_of(&held, task).cleared);
+}
+
+/// **A record from before purlis kept where a task ran is reopened as before on a machine with no
+/// pool, and not guessed at on one with a pool** (#9798).
+#[test]
+fn a_task_whose_record_does_not_say_where_it_ran_is_not_guessed_at() {
+    let older = |held: &Held, task: u32| {
+        let record = record_of(held, task);
+        let at = purlis_core::dispatchrecord::dir(held.root()).join(format!("{}.json", record.id));
+        let mut kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&at).expect("its record")).expect("json");
+        kept.as_object_mut().expect("a record").remove("ran_on");
+        std::fs::write(&at, serde_json::to_vec_pretty(&kept).expect("json")).expect("written");
+        assert_eq!(record_of(held, task).where_it_ran(), None);
+        record.id
+    };
+    let (_plane, _host, _planes, id, held, _, task) = a_steward_and_its_task();
+    reports_and_ends(&held, &id, task);
+    let dispatch = older(&held, task);
+    let (chat, _) = crate::finished::reopening(&held, &dispatch).expect("as before");
+    assert_eq!(chat.runs_on, None);
+
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let steward = a_chat_as(
+        &held,
+        &plane.root,
+        Some("steward"),
+        &plane.root.join("workspaces/alpha"),
+    );
+    let task = a_task_of(&held, &id, steward, "check prod");
+    reports_and_ends(&held, &id, task);
+    let dispatch = older(&held, task);
+    let why = crate::finished::reopening(&held, &dispatch)
+        .map(|_| ())
+        .expect_err("refused");
+    assert!(why.contains("did not record where it ran"), "{why}");
+}

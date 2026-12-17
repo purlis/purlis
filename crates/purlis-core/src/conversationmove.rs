@@ -456,6 +456,18 @@ impl OfAChat<'_> {
         find(&located.declaration, &located.folders, &located.id)
     }
 
+    /// **Puts the conversation where its harness resumes it for a chat that runs in `cwd`**
+    /// (#9798), where the copy written last was kept for another directory: a carried one is
+    /// kept for its workspace's folder, and a chat in a branch folder runs in another. Nothing
+    /// is done where there is none here, or where its harness's conversations do not move: the
+    /// harness then says what it can resume.
+    pub fn stands_for(&self, cwd: &Path) -> Result<(), Refused> {
+        let Ok(located) = self.located() else {
+            return Ok(());
+        };
+        stand_in(&located.declaration, &located.folders, &located.id, cwd)
+    }
+
     /// **Keeps the conversation carried as `shape`, at `from`, on this device** ([`place_of`],
     /// [`keep`]), where the chat's harness resumes it.
     pub fn keep(&self, shape: &str, from: &Path) -> Result<(), Refused> {
@@ -475,6 +487,74 @@ impl OfAChat<'_> {
             .map_err(|why| Refused::Io(format!("the harness's folder could not be made: {why}")))?;
         keep(root, &at, from)
     }
+}
+
+/// [`OfAChat::stands_for`], of the conversation `id` in `folders`.
+fn stand_in(
+    declaration: &Declaration,
+    folders: &Folders,
+    id: &SessionId,
+    cwd: &Path,
+) -> Result<(), Refused> {
+    let Ok(found) = find(declaration, folders, id) else {
+        return Ok(());
+    };
+    // The harness names a directory as the system resolves it.
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let at = place_of(declaration, folders, &cwd, id, &found.shape)?;
+    if at == found.path {
+        return Ok(());
+    }
+    let root_word = found.shape.split('/').next().unwrap_or_default();
+    let root = folders.of(root_word).ok_or_else(|| {
+        Refused::NotAllowed(format!("`{}` is in no folder of this profile", found.shape))
+    })?;
+    keep(root, &at, &found.path)
+}
+
+/// What this device can say of whether it holds a conversation ([`on_this_device`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    Here,
+    NotHere,
+    /// Its harness keeps its conversations in no file purlis can look for, or the profile or
+    /// its folders are not known here.
+    CannotTell,
+}
+
+/// **Whether conversation `id` of `profile`, in the project at `root`, is on this device**
+/// (#9798): what a Reopen goes by for a task whose record does not say where it ran. Its
+/// harness's own file is looked for, whatever folder the chat ran in.
+pub fn on_this_device(root: &Path, profile: &str, id: &SessionId) -> Held {
+    let declared = crate::harness_declaration::read(root);
+    let profiles = crate::profiles::derive_in(root, &declared);
+    let located = profiles.get(profile).and_then(|profile| {
+        let declaration = declared.get(&profile.kind)?;
+        let home = dirs::home_dir()?;
+        let folders = Folders::for_profile(profile, declaration, &home, &|name| {
+            std::env::var(name).ok()
+        })?;
+        Some((declaration, folders))
+    });
+    let Some((declaration, folders)) = located else {
+        return Held::CannotTell;
+    };
+    match find(declaration, &folders, id) {
+        Ok(_) => Held::Here,
+        Err(Refused::NotFound(_)) => Held::NotHere,
+        Err(_) => Held::CannotTell,
+    }
+}
+
+/// **Whether the conversations of `profile`'s harness can be carried to another device**
+/// (#9798), as its declaration says: one kept as a single file alone is.
+pub fn moves(root: &Path, profile: &str) -> bool {
+    let declared = crate::harness_declaration::read(root);
+    let profiles = crate::profiles::derive_in(root, &declared);
+    profiles
+        .get(profile)
+        .and_then(|profile| declared.get(&profile.kind))
+        .is_some_and(|declaration| one_file(declaration).is_ok())
 }
 
 #[cfg(test)]

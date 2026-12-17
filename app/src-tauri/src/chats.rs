@@ -4810,7 +4810,11 @@ impl Chats {
                     ..was
                 }
                 .renumbered();
-                self.start_recorded_told(&again, size, Why::Relaunch, None, None)
+                self.ready_where_it_ran(&again, session)
+                    .map_err(|why| format!("purlis did not resume chat {session}: {why}"))
+                    .and_then(|()| {
+                        self.start_recorded_told(&again, size, Why::Relaunch, None, None)
+                    })
             }
         };
         if started.is_ok() {
@@ -4857,10 +4861,72 @@ impl Chats {
                 "purlis did not reopen chat {number}: it is open again under another number."
             ))
         } else {
-            self.start_recorded_told(&again, size, Why::Relaunch, None, None)
+            self.ready_where_it_ran(&again, number)
+                .map_err(|why| format!("purlis did not reopen chat {number}: {why}"))
+                .and_then(|()| self.start_recorded_told(&again, size, Why::Relaunch, None, None))
         };
         self.unclaim_conversation(&record.id);
         started
+    }
+
+    /// **Readies the pool `chat` ran on, as chat `number`, for it to start there again on its
+    /// conversation** (#9798, [`crate::runnerresume`]): its profile kept there, and its
+    /// conversation on the pool's runner now. Nothing for a chat that ran on this machine, or
+    /// has a runner of its own, which holds its conversation. Refused, in a sentence that names
+    /// the pool, where that can't be shown, and then nothing is to be started.
+    pub(crate) fn ready_where_it_ran(&self, chat: &Chat, number: u32) -> Result<(), String> {
+        let Some(purlis_core::machine::StartChoice::Pool(pool)) = &chat.runs_on else {
+            return Ok(());
+        };
+        if let Some(id) = chat.identity.id.as_deref()
+            && self.own_runner_of(id).is_some()
+        {
+            return Ok(());
+        }
+        let workspace = workspace_at_start(Some(&self.project), chat.cwd.as_deref());
+        let (Some(workspace), Some(profile), Some(conversation)) =
+            (workspace, chat.profile.clone(), chat.resume.as_ref())
+        else {
+            return Ok(());
+        };
+        self.ready_profile_on(pool, &profile).map_err(|not_yet| {
+            use purlis_core::profilestore::onrunner::NotYet;
+            match not_yet {
+                NotYet::SignIn(_) => format!(
+                    "its profile '{profile}' is not signed in on pool {pool}. Sign it in there, \
+                     then try again."
+                ),
+                NotYet::Refused(why) => {
+                    format!("its profile '{profile}' is not ready on pool {pool}: {why}")
+                }
+            }
+        })?;
+        let folder = chat
+            .cwd
+            .as_deref()
+            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.project, cwd))
+            .map(|(_, folder)| crate::runnerresume::InAFolder {
+                path: format!(
+                    "workspaces/{workspace}/.worktrees/{}/{}",
+                    folder.repo, folder.piece
+                ),
+                repo: folder.repo,
+                branch: folder.branch,
+            });
+        let can_be_carried = purlis_core::conversationmove::moves(&self.project, &profile);
+        self.sessions.ready_to_resume(
+            pool,
+            &crate::runnerresume::Resuming {
+                number,
+                chat: crate::host::Moving {
+                    workspace,
+                    profile,
+                    conversation: conversation.as_str().to_owned(),
+                },
+                can_be_carried,
+                folder,
+            },
+        )
     }
 
     /// Chat `session` as it would start again on its conversation: the same chat under its id,
@@ -7339,7 +7405,14 @@ impl Chats {
         lock(&self.untaken).remove(&session);
         lock(&self.ended).remove(&session);
         lock(&self.made_there).remove(&session);
-        let gone = lock(&self.open).remove(&session);
+        let mut gone = lock(&self.open).remove(&session);
+        // **Its conversation is on the pool it ran on, so its Resume and its Reopen start it
+        // there** (#9798), wherever its workspace runs its chats by then.
+        if let Some(gone) = gone.as_mut()
+            && let Some(pool) = self.sessions.pool_of(session)
+        {
+            gone.chat.runs_on = Some(purlis_core::machine::StartChoice::Pool(pool));
+        }
         if let Some(id) = gone.as_ref().and_then(|one| one.chat.identity.id.as_ref()) {
             lock(&self.one_jobs).remove(id);
         }

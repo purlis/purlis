@@ -206,3 +206,34 @@ fn a_profiles_folder_is_its_own_variable_then_the_inherited_one_then_the_harness
     );
     assert_eq!(relative, None);
 }
+
+/// **A chat in a branch folder resumes a conversation carried for its workspace's folder**
+/// (#9798): it is put where its harness looks for that folder, the newest copy whichever it is.
+#[test]
+fn a_carried_conversation_stands_where_a_chat_in_a_branch_folder_resumes_it() {
+    let home = tempfile::tempdir().unwrap();
+    let claude = declared("claude");
+    let folders = Folders::config(home.path());
+    let id = SessionId::new(ID).unwrap();
+    let cwd = Path::new("/data/projects/01J/workspaces/ship/.worktrees/api/fix");
+    let of = |key: &str| home.path().join(format!("projects/{key}/{ID}.jsonl"));
+    let carried = of("-data-projects-01J-workspaces-ship");
+    let its = of("-data-projects-01J-workspaces-ship--worktrees-api-fix");
+
+    // None here is the harness's to say.
+    stand_in(&claude, &folders, &id, cwd).unwrap();
+    assert!(!its.exists());
+
+    write(&carried, "carried\n");
+    stand_in(&claude, &folders, &id, cwd).unwrap();
+    assert_eq!(std::fs::read_to_string(&its).unwrap(), "carried\n");
+
+    // The chat has gone on since: its own copy stands.
+    write(&its, "carried\nand on\n");
+    let older = std::fs::File::options().write(true).open(&carried).unwrap();
+    older
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+    stand_in(&claude, &folders, &id, cwd).unwrap();
+    assert_eq!(std::fs::read_to_string(&its).unwrap(), "carried\nand on\n");
+}

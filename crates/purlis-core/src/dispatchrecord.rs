@@ -66,6 +66,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::machine::StartChoice;
+
 pub mod askers;
 pub(crate) mod ended;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
@@ -463,6 +465,11 @@ pub struct Record {
     /// for a chat whose harness named none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// Where the persona chat ran as the dispatch ended, so where [`Self::conversation`] is
+    /// (#9798), as [`StartChoice::word`] spells it: read through [`Self::where_it_ran`]. Absent
+    /// from every record written before the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on: Option<String>,
     /// Whether the finished task's row was taken off its asking chat's list (#1485): by
     /// Clear finished, by Reopen, or because the asking chat closed. The record itself stays,
     /// and is collected as any record is.
@@ -655,6 +662,12 @@ impl Record {
                 .as_ref()
                 .is_some_and(|report| report.text == crate::handback::ENDED_LEFT_BEHIND)
     }
+
+    /// **Where its persona chat ran as it ended, so where its conversation is** (#9798): `None`
+    /// where the record does not say, as every one written before [`Self::ran_on`].
+    pub fn where_it_ran(&self) -> Option<StartChoice> {
+        self.ran_on.as_deref().and_then(StartChoice::read)
+    }
 }
 
 /// What the app knows of a dispatch as it starts one.
@@ -738,6 +751,7 @@ pub fn open_as(
         last_note: None,
         usage: None,
         conversation: None,
+        ran_on: None,
         cleared: false,
         ended_by: None,
         ended_way: None,
@@ -1334,16 +1348,29 @@ pub fn stopped_at(
     })
 }
 
-/// Dispatch `id` ended with its persona chat in `conversation` (#1485): kept, so the finished
-/// task can be reopened on it. `false` for a record that is not there, is still running, or
-/// already names the same one. Held to a name's cap, as every id a record keeps is.
-pub fn ended_in(root: &Path, id: &str, conversation: &str) -> io::Result<bool> {
+/// Dispatch `id` ended with its persona chat in `conversation` (#1485), where it ran (`on`,
+/// #9798): kept, so the finished task can be reopened on it, there. `on` is `None` where that is
+/// not known, and then what the record says of it stands. `false` for a record that is not there,
+/// is still running, or already says the same. Held to a name's cap, as every id a record keeps
+/// is.
+pub fn ended_in(
+    root: &Path,
+    id: &str,
+    conversation: &str,
+    on: Option<&StartChoice>,
+) -> io::Result<bool> {
     let conversation = cut(conversation, MOST_NAME_BYTES);
+    let on = on.map(StartChoice::word);
     change(root, id, |record| {
-        if record.running() || record.conversation.as_deref() == Some(conversation.as_str()) {
+        if record.running() {
+            return false;
+        }
+        let on = on.or_else(|| record.ran_on.clone());
+        if record.conversation.as_deref() == Some(conversation.as_str()) && record.ran_on == on {
             return false;
         }
         record.conversation = Some(conversation);
+        record.ran_on = on;
         true
     })
 }
@@ -2308,6 +2335,7 @@ fn capped(record: &Record) -> Record {
         last_note: record.last_note.clone(),
         usage: record.usage,
         conversation: record.conversation.as_deref().map(name),
+        ran_on: record.ran_on.as_deref().map(name),
         cleared: record.cleared,
         ended_by: record.ended_by,
         ended_way: record.ended_way,
@@ -2417,6 +2445,7 @@ pub fn sound(record: &Record) -> bool {
             name(ended) && a_time(ended) && in_order(&record.started, ended)
         })
         && maybe(&record.conversation, &name)
+        && maybe(&record.ran_on, &name)
         && record.talk.len() <= MOST_SAID
         && record
             .talk
