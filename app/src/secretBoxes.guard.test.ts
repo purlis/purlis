@@ -20,6 +20,8 @@ const SRC = join(process.cwd(), "src");
  *  GitLab access's boxes went with their setup (#8244). */
 const SECRET_BOXES: Record<string, number> = {
   "VaultTab.tsx": 2,
+  // The token of one variable of several (#1528).
+  "VaultVariables.tsx": 1,
   "VaultSignIn.tsx": 1,
   "ForgeTokenSignIn.tsx": 1,
   "SecretAskNotice.tsx": 1,

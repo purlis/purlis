@@ -29,7 +29,14 @@
 //!
 //! Then **the person is asked about this run** ([`PoolTools`]), as one Ask in the Inbox, and the
 //! command waits for the answer at most [`purlis_core::hookwire::relay::A_HANDED_LINE_WAITS_AT_MOST`].
-//! There is no standing Allow: each run asks. An asker that hangs up meanwhile is told here by
+//! **The person may allow the persona's tool on the pool without an Ask** (#3409, their ruling of
+//! 2026-12-16): "Always allow" on the Ask keeps a sealed standing Allow
+//! (`purlis_core::poollogins::OptIns::allow_tool`) for this project, persona, tool and pool, bound
+//! to the pool, its runner and the tool's declaration and vault. A run under it passes every
+//! other check above and is sent without an Ask, once its record is written; it is listed as
+//! sent so. Any change asks again, naming what changed, and Keep off on that Ask takes the Allow
+//! away. A call that waited for the window is asked afresh.
+//! An asker that hangs up meanwhile is told here by
 //! its runner, and its Ask goes with it; a chat that closes takes its Asks with it. On Allow the
 //! pool and its runner are read again and must be as the Ask showed them; then the values of
 //! exactly the tool's keys are read here, from the vault, and sent to the runner's host for that
@@ -58,7 +65,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use purlis_core::hookwire::relay::{A_HANDED_LINE_WAITS_AT_MOST, waits_at_most_said};
-use purlis_core::poollogins::{Bound, NotSent};
+use purlis_core::poollogins::{
+    Bound, NotSent, OptIns, Thing, ToolStanding, ToolUse, declaration_digest,
+};
 use purlis_core::sandbox::tools::{self, Tool};
 use purlis_core::secrets::ask::{Held, Need};
 use purlis_core::secrets::brokered::{self, Forwarded, Frame, Handed, Sent};
@@ -80,6 +89,12 @@ pub struct PoolToolWaits {
     pub tool: String,
     /// The vault its values come from.
     pub vault: String,
+    /// The digest of the tool's declaration, as the Ask shows it.
+    pub declared: String,
+    /// The persona's declared line for the tool, whole: what Always allow covers.
+    pub line: String,
+    /// The day the person always allowed it, and what changed since, where they did.
+    pub changed: Option<(u64, Vec<Thing>)>,
     /// When it began to wait, in seconds since 1970.
     pub since: u64,
     /// It waited on its runner for this desktop to come back.
@@ -90,13 +105,13 @@ pub struct PoolToolWaits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
     Allowed,
+    /// Allowed, and every run after it too, while nothing it is bound to changes (#3409).
+    AlwaysAllowed,
     KeptOff,
     /// Its chat closed before the person answered.
     ChatClosed,
 }
 
-/// **Every run of a runner chat's tool that waits on the person**, each its own Ask (the
-/// person's ruling of 2026-10-26: no standing Allow).
 /// Each run that waits, by its chat and its number: what its Ask says, and what it is told.
 type Asks = HashMap<(u32, u32), (PoolToolWaits, mpsc::Sender<Answered>)>;
 
@@ -107,10 +122,24 @@ pub type ToolsOf<'a> = &'a dyn Fn(&Path, &str) -> (Vec<Tool>, Vec<Tool>);
 /// read for the persona named first: a link into a vault it may not use is refused (#5795).
 pub type Reads<'a> = &'a dyn Fn(&str, &Tool) -> Result<Vec<(String, Zeroizing<String>)>, String>;
 
+/// **One run sent under the person's standing Allow** (#3409), as its chat's Network view lists
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentUnder {
+    pub tool: String,
+    pub pool: String,
+    /// When, in seconds since 1970.
+    pub at: u64,
+}
+
+/// The most runs sent under a standing Allow listed for one chat: the newest.
+const MOST_SENT_LISTED: usize = 50;
+
 #[derive(Default)]
 pub struct PoolTools {
     asks: Mutex<Asks>,
     next: AtomicU32,
+    sent: Mutex<HashMap<u32, Vec<SentUnder>>>,
 }
 
 impl PoolTools {
@@ -142,17 +171,60 @@ impl PoolTools {
     /// **The person answers run `run` of chat `session`'s tool**: Allow for that run alone, or
     /// Keep off. The run it answered, or none where it waits no more.
     pub fn answer(&self, session: u32, run: u32, allow: bool) -> Option<PoolToolWaits> {
+        self.answered_with(
+            session,
+            run,
+            if allow {
+                Answered::Allowed
+            } else {
+                Answered::KeptOff
+            },
+        )
+    }
+
+    /// **The person presses Always allow on run `run` of chat `session`'s tool** (#3409). The
+    /// run it answered, or none where it waits no more.
+    pub fn answer_always(&self, session: u32, run: u32) -> Option<PoolToolWaits> {
+        self.answered_with(session, run, Answered::AlwaysAllowed)
+    }
+
+    fn answered_with(&self, session: u32, run: u32, with: Answered) -> Option<PoolToolWaits> {
         let (waits, answer) = self.asks().remove(&(session, run))?;
-        let _ = answer.send(if allow {
-            Answered::Allowed
-        } else {
-            Answered::KeptOff
-        });
+        let _ = answer.send(with);
         Some(waits)
+    }
+
+    /// Run `run` of chat `session`'s, where it still waits on the person.
+    pub fn one(&self, session: u32, run: u32) -> Option<PoolToolWaits> {
+        self.asks()
+            .get(&(session, run))
+            .map(|(waits, _)| waits.clone())
+    }
+
+    /// Lists a run of chat `session`'s sent under a standing Allow.
+    pub fn sent_under(&self, session: u32, one: SentUnder) {
+        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
+        let listed = sent.entry(session).or_default();
+        listed.insert(0, one);
+        listed.truncate(MOST_SENT_LISTED);
+    }
+
+    /// The runs of chat `session`'s sent under a standing Allow, newest first.
+    pub fn sends_of(&self, session: u32) -> Vec<SentUnder> {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&session)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Chat `session` has closed: each of its runs that waits is told so, and its Ask goes.
     pub fn forget(&self, session: u32) {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&session);
         let mut asks = self.asks();
         let closed: Vec<(u32, u32)> = asks
             .keys()
@@ -272,7 +344,10 @@ impl Vaults for Ctx {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checked {
     pub persona: String,
+    /// The tool as the run asks for it: what is read and sent.
     pub tool: Tool,
+    /// The tool as its persona declares it: what a standing Allow is bound to and shows.
+    pub declared: Tool,
     pub bound: Bound,
     pub run: String,
 }
@@ -283,6 +358,7 @@ pub struct Checked {
 pub struct Unbound {
     pub persona: String,
     pub tool: Tool,
+    pub declared: Tool,
     pub run: String,
 }
 
@@ -326,9 +402,14 @@ fn unbound(gate: &Gate<'_>) -> Result<Unbound, String> {
              adding it again makes it afresh)"
         ));
     };
-    let tool = allowed_tool(gate, &persona, &name, wanted)?;
+    let (tool, declared) = allowed_tool(gate, &persona, &name, wanted)?;
     gate.vaults.authorised(&persona, &wanted.vault)?;
-    Ok(Unbound { persona, tool, run })
+    Ok(Unbound {
+        persona,
+        tool,
+        declared,
+        run,
+    })
 }
 
 impl Unbound {
@@ -337,6 +418,7 @@ impl Unbound {
         Checked {
             persona: self.persona,
             tool: self.tool,
+            declared: self.declared,
             bound,
             run: self.run,
         }
@@ -525,13 +607,13 @@ pub fn decided(
 /// vault and hand-over: the persona's tools as the project declares them and this machine
 /// allowed them, read now (the runner armed the chat's tools, of which this window holds no
 /// record), run with arguments it allows. Refused in the words a chat of this machine is refused
-/// in otherwise.
+/// in otherwise. Answered as the run asks for it, and as it is declared.
 fn allowed_tool(
     gate: &Gate<'_>,
     persona: &str,
     name: &str,
     wanted: &brokered::Wanted,
-) -> Result<Tool, String> {
+) -> Result<(Tool, Tool), String> {
     let (declared, allowed) = (gate.tools)(gate.root, persona);
     let armed: Vec<tools::Ready> = allowed
         .into_iter()
@@ -567,14 +649,20 @@ fn allowed_tool(
         .cloned()
         .collect();
     tools::allows(ready, &args)?;
-    // Only what the run asks for is shown, read and sent (#6963).
-    Ok(ready.tool.asked_of(&wanted.env, &wanted.file))
+    // Only what the run asks for is shown as read, read and sent (#6963); what Always allow
+    // covers is the declaration whole.
+    Ok((
+        ready.tool.asked_of(&wanted.env, &wanted.file),
+        ready.tool.clone(),
+    ))
 }
 
 /// **What a run that passed the gate waits on**: the person's answer, whether its asker went,
 /// and what reads the values.
 pub struct Waiting<'a> {
     pub tools: &'a PoolTools,
+    /// The standing Allows the person gave (#3409).
+    pub allows: &'a OptIns,
     /// Set once the run's asker has gone.
     pub gone: &'a AtomicBool,
     /// Told once the run's Ask is raised or goes.
@@ -593,6 +681,8 @@ pub struct Waiting<'a> {
 pub struct Approved {
     pub handed: Handed,
     pub checked: Checked,
+    /// Sent under the person's standing Allow, with no Ask for this run (#3409).
+    pub standing: bool,
 }
 
 /// **Asks the person about one run that passed the gate, and waits for the answer** (module
@@ -605,6 +695,88 @@ pub fn answered(
     writer: &mut dyn Write,
 ) -> Result<Approved, String> {
     let ask = gate.ask;
+    let declared = declaration_digest(&checked.declared);
+    let used = ToolUse {
+        project: gate.root,
+        persona: &checked.persona,
+        tool: &checked.tool.name,
+        vault: &checked.tool.vault,
+        declared: &declared,
+    };
+    let standing = waiting.allows.tool_standing(&used, &checked.bound);
+    // A call that waited for the window is asked afresh, as a login is.
+    let under_standing = matches!(standing, ToolStanding::Allowed { .. }) && !ask.waited;
+    let always = if under_standing {
+        false
+    } else {
+        let changed = match standing {
+            ToolStanding::Changed { at, changed } => Some((at, changed)),
+            ToolStanding::Allowed { .. } | ToolStanding::Unasked => None,
+        };
+        asked_the_person(gate, &checked, &declared, changed, waiting, writer)?
+    };
+    if waiting.gone.load(Ordering::SeqCst) {
+        return Err(format!("the command of {} went", checked.tool.name));
+    }
+    // The pool and its runner as the person was shown them, still.
+    let as_shown = || {
+        let now = gate
+            .pools_in
+            .as_deref()
+            .map(|config| (gate.owned)(config, gate.pool));
+        if matches!(&now, Some(Ok(bound)) if *bound == checked.bound) {
+            Ok(())
+        } else {
+            Err(changed_said(&checked.tool.name, gate.pool))
+        }
+    };
+    as_shown()?;
+    // Kept only once the pool is seen to be as the Ask showed it (#3409).
+    if always {
+        waiting
+            .allows
+            .allow_tool(&used, checked.bound.clone(), waiting.now);
+    }
+    let values = (waiting.read)(&checked.persona, &checked.tool)?;
+    // And once they are read: a vault may wait on a sign-in for as long as it takes (#4071).
+    as_shown()?;
+    // Whatever the run prints of them, the chat's kept screen never keeps one (#6309). A token
+    // minted with the entry is made once, and named so.
+    let form = match checked.tool.mint {
+        Some(_) => purlis_core::secrets::handedto::Form::Unrepeatable,
+        None => purlis_core::secrets::handedto::Form::AsRead,
+    };
+    for (key, value) in &values {
+        let entry = purlis_core::secrets::handedto::Entry::new(&checked.tool.vault, key)
+            .in_form(form.clone());
+        purlis_core::secrets::handedto::remember(
+            gate.root,
+            ask.chat,
+            gate.id.as_deref(),
+            &entry,
+            value,
+        )
+        .map_err(|why| brokered::not_named_said(&why))?;
+    }
+    Ok(Approved {
+        handed: Handed::of(ask.chat, &checked.tool.name, &checked.run, values),
+        checked,
+        standing: under_standing,
+    })
+}
+
+/// **Raises run `checked`'s Ask and waits for the person**: whether they pressed Always allow,
+/// or what the asker is told.
+fn asked_the_person(
+    gate: &Gate<'_>,
+    checked: &Checked,
+    declared: &str,
+    changed: Option<(u64, Vec<Thing>)>,
+    waiting: &Waiting<'_>,
+    writer: &mut dyn Write,
+) -> Result<bool, String> {
+    let ask = gate.ask;
+    let about_a_change = changed.is_some();
     let (answered, run) = waiting.tools.ask(PoolToolWaits {
         session: ask.chat,
         run: 0,
@@ -612,6 +784,9 @@ pub fn answered(
         bound: checked.bound.clone(),
         tool: checked.tool.name.clone(),
         vault: checked.tool.vault.clone(),
+        declared: declared.to_owned(),
+        line: checked.declared.whole(),
+        changed,
         since: waiting.now,
         waited: ask.waited,
     });
@@ -649,57 +824,30 @@ pub fn answered(
         }
     };
     match answer {
-        Answered::Allowed => {}
-        Answered::KeptOff => return Err(kept_off_said(&checked.tool.name)),
-        Answered::ChatClosed => return Err(chat_closed_said(&checked.tool.name)),
-    }
-    if waiting.gone.load(Ordering::SeqCst) {
-        return Err(format!("the command of {} went", checked.tool.name));
-    }
-    // The pool and its runner as the person was shown them, still.
-    let as_shown = || {
-        let now = gate
-            .pools_in
-            .as_deref()
-            .map(|config| (gate.owned)(config, gate.pool));
-        if matches!(&now, Some(Ok(bound)) if *bound == checked.bound) {
-            Ok(())
-        } else {
-            Err(changed_said(&checked.tool.name, gate.pool))
+        Answered::Allowed => Ok(false),
+        Answered::AlwaysAllowed => Ok(true),
+        Answered::KeptOff => {
+            // Kept off where something changed: the Allow from before goes, so it never counts
+            // again if the change is undone. A removal the store could not take is logged there.
+            if about_a_change {
+                let _ = waiting.allows.remove_tool(
+                    gate.root,
+                    &checked.persona,
+                    &checked.tool.name,
+                    &checked.bound.pool,
+                );
+            }
+            Err(kept_off_said(&checked.tool.name))
         }
-    };
-    as_shown()?;
-    let values = (waiting.read)(&checked.persona, &checked.tool)?;
-    // And once they are read: a vault may wait on a sign-in for as long as it takes (#4071).
-    as_shown()?;
-    // Whatever the run prints of them, the chat's kept screen never keeps one (#6309). A token
-    // minted with the entry is made once, and named so.
-    let form = match checked.tool.mint {
-        Some(_) => purlis_core::secrets::handedto::Form::Unrepeatable,
-        None => purlis_core::secrets::handedto::Form::AsRead,
-    };
-    for (key, value) in &values {
-        let entry = purlis_core::secrets::handedto::Entry::new(&checked.tool.vault, key)
-            .in_form(form.clone());
-        purlis_core::secrets::handedto::remember(
-            gate.root,
-            ask.chat,
-            gate.id.as_deref(),
-            &entry,
-            value,
-        )
-        .map_err(|why| brokered::not_named_said(&why))?;
+        Answered::ChatClosed => Err(chat_closed_said(&checked.tool.name)),
     }
-    Ok(Approved {
-        handed: Handed::of(ask.chat, &checked.tool.name, &checked.run, values),
-        checked,
-    })
 }
 
 /// **Sends the values the person allowed through `hand`, and records on this desktop, in
 /// project `root`, that they were sent** (#3406, ADR 0078 §10): `secret.forwarded`, naming the
 /// vault, the keys, the runner's device id, the pool, the chat, its persona, the tool and the
-/// request, and never a value. Written once `hand` has handed them to the link, measured to fit
+/// request, and never a value. Under a standing Allow nobody saw the run, so it is written first,
+/// and where it cannot be, nothing is handed on. Otherwise it is written once `hand` has handed them to the link, measured to fit
 /// a frame ([`hand_on_the_link`]), so a run whose values were not handed on is never recorded as
 /// sent; a reply the session host refuses after that is told only in its log, so it may
 /// over-record (D-3406-2).
@@ -707,20 +855,37 @@ pub fn sent(
     root: &Path,
     approved: Approved,
     hand: impl FnOnce(Handed) -> Result<(), ()>,
-) -> Result<(), ()> {
-    let Approved { handed, checked } = approved;
+) -> Result<(), Unsent> {
+    let Approved {
+        handed,
+        checked,
+        standing,
+    } = approved;
     let forwarded = Forwarded::of(&handed);
-    hand(handed)?;
-    forwarded.record(
-        root,
-        &Sent {
-            persona: &checked.persona,
-            vault: &checked.tool.vault,
-            pool: &checked.bound.pool,
-            runner: &checked.bound.runner,
-        },
-    );
+    let as_sent = Sent {
+        persona: &checked.persona,
+        vault: &checked.tool.vault,
+        pool: &checked.bound.pool,
+        runner: &checked.bound.runner,
+        standing,
+    };
+    if standing && !forwarded.record(root, &as_sent) {
+        return Err(Unsent::Unrecorded);
+    }
+    hand(handed).map_err(|()| Unsent::NotHanded)?;
+    if !standing {
+        forwarded.record(root, &as_sent);
+    }
     Ok(())
+}
+
+/// Why a run's values were not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsent {
+    /// A run under a standing Allow whose record could not be written.
+    Unrecorded,
+    /// The link did not take them.
+    NotHanded,
 }
 
 /// **The vault checks of runner chat `session`'s runs on this desktop**, under the strictest
@@ -828,6 +993,7 @@ pub fn run_on_its_runner(
         &missing,
         &Waiting {
             tools: held.pool_tools(),
+            allows: held.browsers().pool_opt_ins(),
             gone: &gone,
             moved: &moved,
             read: &read_or_mint,
@@ -836,22 +1002,45 @@ pub fn run_on_its_runner(
         },
         &mut *writer,
     );
+    let under = decided
+        .as_ref()
+        .ok()
+        .filter(|one| one.standing)
+        .map(|one| SentUnder {
+            tool: one.checked.tool.name.clone(),
+            pool: pool.to_owned(),
+            at: crate::sandboxing::now_secs(),
+        });
     match decided {
         Ok(approved) => match sent(
             root,
             approved,
             while_its_asker_waits(&gone, hand_on_the_link),
         ) {
-            Ok(()) => tracing::info!(
-                "purlis: chat {session} on pool {pool} ran {} with its values sent from this \
-                 desktop",
-                ask.runs_as.as_deref().unwrap_or_default()
-            ),
-            Err(()) => brokered::refused(
+            Ok(()) => {
+                if let Some(one) = under {
+                    held.pool_tools().sent_under(session, one);
+                }
+                tracing::info!(
+                    "purlis: chat {session} on pool {pool} ran {} with its values sent from this \
+                     desktop",
+                    ask.runs_as.as_deref().unwrap_or_default()
+                );
+            }
+            Err(why) => brokered::refused(
                 writer,
-                "purlis could not send this run its values over the link to the runner, so \
-                 nothing ran"
-                    .to_owned(),
+                match why {
+                    Unsent::Unrecorded => {
+                        "purlis could not record that it would send this run its values under \
+                         the person's standing Allow, so it sent none and nothing ran: tell the \
+                         person"
+                    }
+                    Unsent::NotHanded => {
+                        "purlis could not send this run its values over the link to the runner, \
+                         so nothing ran"
+                    }
+                }
+                .to_owned(),
             ),
         },
         Err(Refused { why, code }) => {
@@ -1009,6 +1198,81 @@ pub async fn answer_pool_tool(
         move || pool_tool_answered(&held, session, run, allow),
     )
     .await
+}
+
+/// **Always allow on run `run` of chat `session`'s tool on its pool** (#3409): the run is sent
+/// its values, and a standing Allow is kept for the persona's tool on that pool. `shown` is what
+/// the person was shown it covers, and must still be what it covers. Audited first
+/// (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
+/// waits.
+#[tauri::command]
+#[specta::specta]
+pub async fn always_allow_pool_tool(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    session: u32,
+    run: u32,
+    shown: String,
+) -> Result<(), String> {
+    let held = planes.held(&plane)?;
+    let network = planes.network().cloned();
+    crate::answer(
+        "always_allow_pool_tool",
+        "always allowing a pool's tool",
+        move || {
+            let audit = held.audit_then_record(network.as_ref());
+            pool_tool_always_allowed(&held, session, run, &shown, &audit)
+        },
+    )
+    .await
+}
+
+/// [`always_allow_pool_tool`]'s work.
+pub fn pool_tool_always_allowed(
+    held: &crate::planes::Held,
+    session: u32,
+    run: u32,
+    shown: &str,
+    audit: crate::sandboxing::Audit<'_>,
+) -> Result<(), String> {
+    let Some(waits) = held.pool_tools().one(session, run) else {
+        return Err(WAITS_NO_MORE.to_owned());
+    };
+    if !covers_as_shown(&waits, shown) {
+        return Err(
+            "What Always allow covers is not what was shown. Read it again, then press it again."
+                .to_owned(),
+        );
+    }
+    audit(
+        Some(session),
+        &purlis_core::sandbox::grant::Audited {
+            granted: true,
+            what: crate::sandboxing::POOL_TOOL,
+            target: &format!(
+                "{}: {} on {} (runner {}, declaration {})",
+                waits.persona,
+                waits.tool,
+                waits.bound.pool,
+                waits.bound.runner,
+                waits.declared.chars().take(12).collect::<String>()
+            ),
+            level: purlis_core::sandbox::grant::Level::Machine,
+        },
+    )?;
+    if held.pool_tools().answer_always(session, run).is_none() {
+        return Err(WAITS_NO_MORE.to_owned());
+    }
+    held.chats().asks_may_have_moved();
+    Ok(())
+}
+
+/// Whether `shown` is what Always allow on `waits` says it covers now.
+fn covers_as_shown(waits: &PoolToolWaits, shown: &str) -> bool {
+    crate::asking::pool_tool(waits)
+        .options
+        .iter()
+        .any(|option| option.confirm.as_deref() == Some(shown))
 }
 
 /// [`answer_pool_tool`]'s work.

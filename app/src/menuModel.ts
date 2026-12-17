@@ -38,9 +38,10 @@ import { deleteKeySaid, onAMac, RENAME_KEY_SAID } from "./tabKeys";
  *    not say its name again. The menu says it once, as its own accessible name ({@link
  *    MenuDrawn.about}). A row keeps a name only when it is another thing's: *Go to steward 4*,
  *    *Merge into svc*.
- * 2. **A row's note is its tooltip and its description**, not a line under it. Two kinds of line
- *    stay under a row, and neither is ever cut: what a row that cannot be undone costs, and why
- *    a row cannot run.
+ * 2. **A row's note is its tooltip and its description**, not a line under it. Three kinds of
+ *    line stay under a row, and none is ever cut: what a row that cannot be undone costs, why a
+ *    row cannot run, and what a row acts on or is asked to do where its words cannot say it (a
+ *    link's target, a curation action's `says`).
  * 3. **Rows of one kind are one row that opens a submenu**: *Open*, *Ask*, *Stop*, *Curate*,
  *    *Move to*.
  * 4. **The danger colour is for what cannot be undone**: a program ended, a thing deleted.
@@ -487,6 +488,7 @@ const plain = (offer: Offer, said: string, untipped?: true): RowDrawn => ({
   offer,
   said: withItsEllipsis(said, offer),
   danger: false,
+  target: offer.says,
   untipped,
 });
 

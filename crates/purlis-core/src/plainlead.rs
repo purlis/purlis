@@ -26,13 +26,15 @@
 //! too, and a vault path built from braces or globs is refused wherever it stands. Its scan
 //! reads each character once, substitutions, quotes and heredoc bodies and all. Its readers stop
 //! growing: a finding tier 1 misses moves its trigger into tier 1 instead, unless the ADR puts
-//! it out of scope (a directory change or a symlink into the state folder, a path a variable
-//! builds, #8742). The leak guard's arms read the first two, asking this module whether a path
-//! they joined onto a directory may name a secret (`could_name_a_secret`).
+//! it out of scope. The leak guard's arms follow what neither tier does (a `cd` or a link into
+//! the state folder, much of what a variable builds, #8742, #8971), asking this module whether
+//! a path they joined onto a directory may name a secret (`could_name_a_secret`), and they read
+//! the words of any program handed a path (#8627).
 //!
-//! A program handed text it runs itself (a shell, `eval`, an interpreter's `-c`, a git alias,
-//! `awk`'s `getline`) is the ceiling: the grammar refuses the shells and `eval`, and the sandbox
-//! denies the rest their reads.
+//! Text a program runs itself (a shell, `eval`, an interpreter's `-c`, a git alias, `awk`'s
+//! `getline`) is the ceiling: the grammar refuses the shells and `eval`, a path such text spells
+//! is read by the arms like any word, except a reader's own script, and the sandbox denies what
+//! neither sees.
 
 use std::sync::OnceLock;
 

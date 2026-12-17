@@ -222,6 +222,18 @@ impl Set {
         }
     }
 
+    /// **Anchors an empty live list one past this set's counter**, with no write of the file:
+    /// every entry on disk then reads as broken, and counts as none. For a removal the file
+    /// could not take.
+    pub fn void(&self, store: &str, clone: &str) -> std::io::Result<()> {
+        super::seal::keep(
+            &anchor_kind(store),
+            clone,
+            &Self::live_text(self.generation.saturating_add(1), &[]),
+        )
+        .map_err(std::io::Error::other)
+    }
+
     /// **Rewrites the set from what verifies**: each entry that counts and `keep` keeps, then
     /// each of `add` not already among them, sealed at a counter one past the last, and the new
     /// live list anchored in the keyring **before** the caller writes the set back, so a set
