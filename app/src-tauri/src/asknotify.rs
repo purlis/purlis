@@ -1146,6 +1146,7 @@ fn kind_said(ask: &Shown) -> &'static str {
         AskSource::ProposedChange => "Proposes a change for you to apply",
         AskSource::RunnerWrite => "Asks, from a pool's runner, to change this project",
         AskSource::RunnerDispatch => "Asks, from a pool's runner, to start a chat here",
+        AskSource::PoolMove => "Asks to run a task on a pool",
         AskSource::Terminal => "Waiting in its terminal",
         AskSource::Question => "Waiting on your reply",
         AskSource::TaskQuestion => "A task asks you a question",

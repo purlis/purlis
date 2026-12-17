@@ -118,7 +118,10 @@ fn a_plain_file_vault_is_read_and_written_where_rename_local_moved_it() {
 
     let ctx = ctx(&m);
     let app = registry::vault(&ctx, "app").unwrap();
-    assert_eq!(plain_file::get(&ctx, &app, "TOKEN").unwrap(), "s3cret");
+    assert_eq!(
+        plain_file::get(&ctx, &app, "TOKEN").unwrap().as_str(),
+        "s3cret"
+    );
     assert_eq!(plain_file::keys(&ctx, &app).unwrap(), ["TOKEN"]);
 
     plain_file::set(&ctx, &app, "NEW", "value", day()).unwrap();
@@ -151,7 +154,10 @@ fn an_absolute_vault_file_in_the_state_folder_follows_it_where_rename_local_move
 
     let ctx = ctx(&m);
     let app = registry::vault(&ctx, "app").unwrap();
-    assert_eq!(plain_file::get(&ctx, &app, "TOKEN").unwrap(), "s3cret");
+    assert_eq!(
+        plain_file::get(&ctx, &app, "TOKEN").unwrap().as_str(),
+        "s3cret"
+    );
 
     plain_file::set(&ctx, &app, "NEW", "value", day()).unwrap();
     let moved = std::fs::read_to_string(m.plane.join(".purlis/vaults/app.json")).unwrap();
@@ -185,5 +191,8 @@ fn the_undo_puts_the_vaults_back_byte_for_byte_and_they_still_read() {
     assert_eq!(files(&m.plane), before);
     let ctx = ctx(&m);
     let app = registry::vault(&ctx, "app").unwrap();
-    assert_eq!(plain_file::get(&ctx, &app, "TOKEN").unwrap(), "s3cret");
+    assert_eq!(
+        plain_file::get(&ctx, &app, "TOKEN").unwrap().as_str(),
+        "s3cret"
+    );
 }

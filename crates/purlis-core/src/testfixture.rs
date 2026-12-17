@@ -9,6 +9,9 @@
 //! it. A test that needs the real name copies the fixture with [`copy`], which takes the
 //! suffix off every name on the way. The guard test
 //! `no_tracked_file_is_one_a_sandboxed_chat_may_not_write` holds the tree to it.
+//!
+//! A vault folder of a fixture plane is tracked the same way, as `vaults.fixture`: no chat
+//! may read a state folder's `vaults`, wherever it is (#7802).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};

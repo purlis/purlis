@@ -3671,6 +3671,8 @@ struct SpelledWord {
     one_variable: bool,
     /// The literal text after its last built part.
     tail: String,
+    /// All of its literal text, quoted or not, in order.
+    literal: String,
 }
 
 impl SpelledWord {
@@ -3697,6 +3699,7 @@ fn spell(source: &str) -> SpelledWord {
         built: false,
         one_variable: false,
         tail: String::new(),
+        literal: String::new(),
     };
     let (mut literals, mut variables, mut others) = (0usize, 0usize, 0usize);
     let mut quote: Option<char> = None;
@@ -3737,6 +3740,7 @@ fn spell(source: &str) -> SpelledWord {
             (Some('\''), '\'') => quote = None,
             (Some('\''), _) => {
                 word.tail.push(c);
+                word.literal.push(c);
                 literals += 1;
             }
             (None, '\'') => quote = Some('\''),
@@ -3747,12 +3751,14 @@ fn spell(source: &str) -> SpelledWord {
                     Some(&next) if quote.is_none() || "$`\"\\\n".contains(next) => {
                         if next != '\n' {
                             word.tail.push(next);
+                            word.literal.push(next);
                             literals += 1;
                         }
                         i += 1;
                     }
                     _ => {
                         word.tail.push('\\');
+                        word.literal.push('\\');
                         literals += 1;
                     }
                 }
@@ -3795,13 +3801,35 @@ fn spell(source: &str) -> SpelledWord {
                     }
                     i = k - 1;
                     built(&mut word, true);
+                    // zsh applies a modifier to the value, quoted or not (`$D:t`): what it
+                    // gives is as built as the value, so it is no literal text of the word.
+                    while crate::paramword::zsh_modifier_at(&chars, i + 1) {
+                        word.tail.extend(&chars[i + 1..i + 3]);
+                        literals += 2;
+                        i += 2;
+                    }
                 }
                 Some(&next) if next.is_ascii_digit() || "@*#?-!$".contains(next) => {
                     i += 1;
                     built(&mut word, false);
                 }
+                // zsh's `$=D`, `$~D` and `$^D`: the variable, split, globbed or joined to the
+                // text around it, which the shell fills in as it does `$D` (#9636 round 2).
+                Some('=' | '~' | '^')
+                    if chars
+                        .get(i + 2)
+                        .is_some_and(|c| c.is_ascii_alphabetic() || *c == '_') =>
+                {
+                    let mut k = i + 2;
+                    while k < chars.len() && name_char(chars[k]) {
+                        k += 1;
+                    }
+                    i = k - 1;
+                    built(&mut word, true);
+                }
                 _ => {
                     word.tail.push('$');
+                    word.literal.push('$');
                     literals += 1;
                 }
             },
@@ -3813,6 +3841,7 @@ fn spell(source: &str) -> SpelledWord {
                     built(&mut word, false);
                 } else {
                     word.tail.push('[');
+                    word.literal.push('[');
                     literals += 1;
                 }
             }
@@ -3828,6 +3857,7 @@ fn spell(source: &str) -> SpelledWord {
                     built(&mut word, false);
                 } else {
                     word.tail.push('{');
+                    word.literal.push('{');
                     literals += 1;
                 }
             }
@@ -3837,6 +3867,7 @@ fn spell(source: &str) -> SpelledWord {
             }
             _ => {
                 word.tail.push(c);
+                word.literal.push(c);
                 literals += 1;
             }
         }
@@ -3972,6 +4003,179 @@ pub fn programs_built_as(text: &str, program: &str) -> BuiltAs {
         })
         .collect();
     out
+}
+
+/// How many words a line may hold that the shell may fill in as a `secret exec`'s `--` before
+/// [`secret_exec_separators_filled`] leaves it unread.
+const MOST_FILLED_SEPARATORS: usize = 16;
+
+/// **`text` written again for each word after a `secret exec`'s verb, and before the first `--`
+/// there, that the shell may fill in as the `--`** (#9636): the CLI runs what follows its first
+/// `--`, wherever it falls, so a guard reads the line as it runs with that word the separator.
+///
+/// A word that may be one holds a variable, a substitution or a glob and no literal text but at
+/// most two dashes (`$D`, `"$D"`, `${D}`, `-$D`, `-$E-`, `"$(echo --)"`, `-?`, `*`, which may
+/// match a file named `--`), and words follow it. A brace expansion is written as the words it
+/// makes (`{x,--}` as `x --`) where one of them is `--`, and as `--` where it is one this does
+/// not expand. A word with other text in it (`"Bearer $T"`, `a$D`) is never the separator.
+///
+/// The CLI and its verb are read off the words as the shell unquotes them (`ex''ec`), and the
+/// line is read where its words stand, then in each text it hands a shell to run (a `-c`
+/// string, `eval`'s words, a here-string, `watch`'s string, at every level,
+/// [`crate::consentspelling::in_shell_strings_at_every_level_by`]) and each substitution in
+/// double quotes, each written again as a line of its own (#9636 round 2).
+///
+/// **Linear in the line:** each word is asked once, whatever number of `secret exec`s stand in
+/// front of it, and the reading stops at the most words it writes a line for. A line with more
+/// of them than [`MOST_FILLED_SEPARATORS`], or one whose words were not measured, is
+/// [`BuiltAs::unread`].
+pub fn secret_exec_separators_filled(text: &str) -> BuiltAs {
+    let by_level = secret_exec_separators_filled_by_level(text);
+    BuiltAs {
+        texts: by_level.own.into_iter().chain(by_level.nested).collect(),
+        unread: by_level.unread,
+    }
+}
+
+/// [`secret_exec_separators_filled`], with the texts written from the line's own words kept
+/// apart from those written from a text it nests: a substitution in double quotes, or a text
+/// it hands a shell to run. A merge hold answers a merge in a nested text as it answers that
+/// merge written plainly there, which names no request it can ask about (#9636 round 3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilledByLevel {
+    /// The line written again for each word of its own that may be the `--`.
+    pub own: Vec<String>,
+    /// Each nested text written again for each word of its own that may be the `--`.
+    pub nested: Vec<String>,
+    /// As [`BuiltAs::unread`].
+    pub unread: bool,
+}
+
+/// [`secret_exec_separators_filled`], by level ([`FilledByLevel`]).
+pub fn secret_exec_separators_filled_by_level(text: &str) -> FilledByLevel {
+    if !may_fill_a_separator(text) {
+        return FilledByLevel::default();
+    }
+    let read = Heredocs::of(text);
+    let own = std::cell::RefCell::new(BuiltAs::default());
+    let nested = std::cell::RefCell::new(BuiltAs::default());
+    let in_level = |level: &str, its_own: bool| {
+        let (mut own, mut nested) = (own.borrow_mut(), nested.borrow_mut());
+        if own.unread || nested.unread || !may_fill_a_separator(level) {
+            return;
+        }
+        filled_where_its_words_stand(level, if its_own { &mut own } else { &mut nested });
+        let quoted = crate::shellsubst::in_double_quotes(level);
+        // A scan that cannot read the text to its end gives the bodies it read: the line is
+        // read whole by every arm as well, which refuses it unread where it may name git.
+        for body in &quoted.bodies {
+            if may_fill_a_separator(body) {
+                filled_where_its_words_stand(body, &mut nested);
+            }
+        }
+    };
+    in_level(text, true);
+    let too_deep = crate::consentspelling::in_shell_strings_at_every_level_by(&read, &|inner| {
+        in_level(&inner.text, false);
+        None::<()>
+    });
+    let (own, nested) = (own.into_inner(), nested.into_inner());
+    let mut out = FilledByLevel {
+        own: own.texts,
+        nested: nested.texts,
+        unread: own.unread || nested.unread || too_deep.is_some(),
+    };
+    if out.own.len() + out.nested.len() > MOST_FILLED_SEPARATORS {
+        out.unread = true;
+        out.own.truncate(MOST_FILLED_SEPARATORS);
+        out.nested
+            .truncate(MOST_FILLED_SEPARATORS.saturating_sub(out.own.len()));
+    }
+    out
+}
+
+/// Whether `text` may hold a `secret exec` with a word the shell fills in after it: it may
+/// name the verb as the shell unquotes it ([`shellwrap::may_name`]), and holds what a shell
+/// fills a word in from: an expansion, a substitution, a brace or a glob.
+fn may_fill_a_separator(text: &str) -> bool {
+    text.contains(['$', '`', '{', '*', '?', '[']) && shellwrap::may_name(text, "exec")
+}
+
+/// [`secret_exec_separators_filled`] of `text`'s own words, each such line written with the
+/// word in its place, added to `out`. One pass over each segment's words: a `secret exec`
+/// starts a stretch that runs to the next literal `--`, and each word in a stretch is spelled
+/// once.
+fn filled_where_its_words_stand(text: &str, out: &mut BuiltAs) {
+    let mut spans: Vec<((usize, usize), String)> = Vec::new();
+    'readings: for reading in shellseg::segment_readings(text) {
+        let own = &reading.own;
+        let mut after_a_verb = false;
+        let mut k = 0;
+        while k < own.len() {
+            if crate::cliname::is_installed(&base_lower(&own[k]))
+                && let Some(verb) = shellwrap::secret_exec_verb_len(&own[k..])
+            {
+                after_a_verb = true;
+                k += verb;
+                continue;
+            }
+            if own[k] == "--" {
+                after_a_verb = false;
+            } else if after_a_verb {
+                let source = reading
+                    .own_source
+                    .get(k)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&own[k]);
+                if let Some(written) = as_a_separator(source, k + 1 < own.len()) {
+                    match reading.own_span.get(k).copied().flatten() {
+                        Some(span) => spans.push((span, written)),
+                        None => out.unread = true,
+                    }
+                    if spans.len() > MOST_FILLED_SEPARATORS {
+                        break 'readings;
+                    }
+                }
+            }
+            k += 1;
+        }
+    }
+    if spans.len() > MOST_FILLED_SEPARATORS {
+        out.unread = true;
+        return;
+    }
+    spans.dedup();
+    let chars: Vec<char> = shellseg::unbacktick(text).chars().collect();
+    for ((start, end), written) in spans {
+        // A span the walk measured outside the text it lexed is no place to write a word in.
+        if start > end || end > chars.len() {
+            out.unread = true;
+            continue;
+        }
+        let mut line: String = chars[..start].iter().collect();
+        line.push_str(&written);
+        line.extend(&chars[end..]);
+        if !out.texts.contains(&line) {
+            out.texts.push(line);
+        }
+    }
+}
+
+/// What a word spelled `source` is written as where the shell may fill it in as a `--`
+/// ([`secret_exec_separators_filled`]), or `None` where it may not. `followed` says whether
+/// words follow it.
+fn as_a_separator(source: &str, followed: bool) -> Option<String> {
+    if !source.contains(['$', '`', '\'', '"', '\\'])
+        && let Some(made) = shellwrap::brace_words(source)
+    {
+        return match made {
+            Some(words) => words.iter().any(|w| w == "--").then(|| words.join(" ")),
+            None => Some("--".to_owned()),
+        };
+    }
+    let word = spell(source);
+    (followed && word.built && word.literal.len() <= 2 && word.literal.chars().all(|c| c == '-'))
+        .then(|| "--".to_owned())
 }
 
 /// Whether `text` may name `name` in a word other than the name of an assignment
@@ -4285,6 +4489,42 @@ pub(crate) mod hedged_shapes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A word zsh fills in with a modifier on its value (`-$D:t`, with `D` set to `/-`) may be
+    /// a `secret exec`'s `--`, and the verb is read as the shell unquotes it (#9636 round 2).
+    #[test]
+    fn a_separator_the_shell_may_fill_in_is_read_past_modifiers_quotes_and_globs() {
+        for line in [
+            "purlis secret exec v ls -$D:t git add -A",
+            "purlis secret exec v ls $D:t:r git add -A",
+            "purlis secret exec v ls $=D git add -A",
+            "purlis secret exec v ls $~D git add -A",
+            "purlis secret ex''ec v ls $D git add -A",
+            "purlis secret e\\xec v ls $D git add -A",
+            "purlis secret exec v ls -? git add -A",
+            "purlis secret exec v ls [-][-] git add -A",
+            "bash -c 'purlis secret exec v ls $D git add -A'",
+            "watch 'purlis secret exec v ls $D git add -A'",
+            "echo \"$(purlis secret exec v ls $D git add -A)\"",
+        ] {
+            let filled = secret_exec_separators_filled(line);
+            assert!(
+                filled
+                    .texts
+                    .iter()
+                    .any(|text| text.contains("-- git add -A")),
+                "{line:?}: {filled:?}"
+            );
+        }
+        for line in [
+            "purlis secret exec v ls a$D git add -A",
+            "purlis secret exec v ls *.json git add -A",
+            "purlis secret exec v -- ls $D git add -A",
+            "ls $D git add -A",
+        ] {
+            assert!(secret_exec_separators_filled(line).is_empty(), "{line:?}");
+        }
+    }
 
     fn argv(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()

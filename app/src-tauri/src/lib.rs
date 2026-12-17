@@ -72,6 +72,8 @@ mod chatpush;
 mod chats;
 mod clipath;
 mod clonevouch;
+#[cfg(unix)]
+mod codeseed;
 mod createproject;
 mod curation;
 mod gitlabaccess;
@@ -4791,6 +4793,13 @@ pub fn run() {
             // (#2893): off the launch's path, and only those older than a day.
             #[cfg(unix)]
             std::thread::spawn(purlis_core::dockerpool::settings::sweep_at_start);
+            // The bundles of sends that did not land, past their time (#9356).
+            std::thread::spawn(|| {
+                if let Some(kept) = purlis_core::codelink::kept::root_here() {
+                    purlis_core::codelink::kept::Store::at(kept)
+                        .sweep(std::time::SystemTime::now());
+                }
+            });
             // Each harness folder this machine uses becomes a profile in place, before any chat
             // starts (ADR 0095 §2, #2033): from the app's own environment, which its chats are
             // started from. Off in the scenario build, whose home is the person's.

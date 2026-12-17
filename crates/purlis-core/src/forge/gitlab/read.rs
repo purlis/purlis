@@ -118,7 +118,8 @@ impl GitLab {
         let call = Call::get(
             format!("projects/{}/issues/{iid}", crate::forge::quote(path)),
             LIST_TIMEOUT,
-        );
+        )
+        .keepable();
         let issue = self.0.ask(caller, &call, &doing)?;
         let mut item = super::item_of(&issue, None, &doing)?;
         item.assignees = super::assignees_of(&issue);

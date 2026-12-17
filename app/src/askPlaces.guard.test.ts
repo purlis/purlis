@@ -41,6 +41,7 @@ const PLACES = {
   "proposed-change": { at: "pane" },
   "runner-write": { at: "pane" },
   "runner-dispatch": { at: "pane" },
+  "pool-move": { at: "pane" },
   terminal: { at: "pane" },
   question: { at: "its-own", how: "a reply in Asks, or in its own terminal" },
   "task-question": { at: "its-own", how: "the task's question band on its pane" },

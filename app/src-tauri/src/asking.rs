@@ -701,6 +701,9 @@ pub enum AskSource {
     /// An open or a dispatch a chat on a pool's runner asked for, which starts only on the
     /// person's Approve.
     RunnerDispatch,
+    /// **A dispatch of a chat of this machine that names a pool to run on** (#9677): held for the
+    /// person, who answers it in the ask itself, once or kept for the chat or its persona.
+    PoolMove,
     /// A prompt shown in the harness's own terminal that purlis holds nothing for.
     Terminal,
     /// A chat whose turn ended with the next move the person's.
@@ -2222,20 +2225,8 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
     Shown {
         session: waits.session,
         ask: merge_key(waits.session, key),
-        says: said_inertly(&match waits.act {
-            LandAs::Merge => format!(
-                "Merge request {} of {} at {}? There is no undo.",
-                key.number,
-                key.repo.as_str(),
-                &key.head.as_str()[..12]
-            ),
-            LandAs::Enqueue => format!(
-                "Enqueue request {} of {} at {} in the merge queue?",
-                key.number,
-                key.repo.as_str(),
-                &key.head.as_str()[..12]
-            ),
-        }),
+        // The chat's 403 names the ask by these same words (#9728).
+        says: said_inertly(&purlis_core::heldact::said::merge_row(waits.act, key)),
         options: vec![
             Offered {
                 id: MERGE.to_owned(),
@@ -3824,6 +3815,11 @@ pub const DISMISS: &str = "dismiss";
 pub const OPEN: &str = "open";
 /// The id of Refuse on a runner chat's held open or dispatch.
 pub const REFUSE: &str = "refuse";
+/// The ids of Approve on a held dispatch that names a pool (#9677): this once, and kept for the
+/// chat or for its persona in its workspace.
+pub const APPROVE: &str = "approve";
+pub const APPROVE_CHAT: &str = "approve-chat";
+pub const APPROVE_PERSONA: &str = "approve-persona";
 
 /// The key of chat `session`'s proposal `id`.
 fn proposal_key(id: u32) -> String {
@@ -3973,12 +3969,58 @@ fn runner_dispatch_key(id: u32) -> String {
 /// whole in its own tab, where Approve is pressed; **Refuse** starts nothing. Never "always
 /// approve".
 pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
+    use crate::runnerdispatches::Keep;
+    let line = one.said();
+    let says = said_inertly(&line);
+    // **A dispatch of a chat here that names a pool is answered in its ask** (#9677): Approve,
+    // and how long to keep it, where the row shows it whole, so what is read is what starts.
+    let pool_word = match &one.wanted.runs_on {
+        Some(purlis_core::machine::StartChoice::Pool(pool)) if one.pool.is_none() => {
+            Some(pool.as_str())
+        }
+        _ => None,
+    };
+    let reading = || vec![refuses(OPEN, "Open"), refuses(REFUSE, "Refuse")];
+    let (options, source) = match pool_word {
+        Some(pool) if says == line && !one.offers.is_empty() => {
+            let yes = |id: &str, label: String| Offered {
+                id: id.to_owned(),
+                label: said_inertly(&label),
+                allows: true,
+                preselected: None,
+                scope: None,
+            };
+            let mut options: Vec<Offered> = one
+                .offers
+                .iter()
+                .map(|keep| match keep {
+                    Keep::Once => yes(APPROVE, "Approve".to_owned()),
+                    Keep::Chat => yes(
+                        APPROVE_CHAT,
+                        format!("Approve, and let this chat use pool {pool}"),
+                    ),
+                    Keep::Persona => yes(
+                        APPROVE_PERSONA,
+                        format!(
+                            "Approve, and let {} in {} use pool {pool}",
+                            one.from.as_deref().unwrap_or("this persona"),
+                            one.works_in.as_deref().unwrap_or("this workspace"),
+                        ),
+                    ),
+                })
+                .collect();
+            options.push(refuses(REFUSE, "Refuse"));
+            (options, AskSource::PoolMove)
+        }
+        Some(_) => (reading(), AskSource::PoolMove),
+        None => (reading(), AskSource::RunnerDispatch),
+    };
     Shown {
         session: one.session,
         ask: runner_dispatch_key(one.id),
-        says: said_inertly(&one.said()),
-        options: vec![refuses(OPEN, "Open"), refuses(REFUSE, "Refuse")],
-        source: AskSource::RunnerDispatch,
+        says,
+        options,
+        source,
         chain: Vec::new(),
         answer: AnswerPath::RunnerDispatch { id: one.id },
         since: None,

@@ -1,0 +1,438 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A chat's held enqueue, on GitHub's fake** (#9728): the forge route hands the app a pinned
+//! `enqueuePullRequest` it held, the app reads the request from the fake forge
+//! (`crates/fake-forge`) and raises its ask, the chat's 403 names that ask as its row in Asks
+//! draws it, and the person's press puts the request in the fake's merge queue. A request the
+//! fake says conflicts with its base is answered with the conflict, and nobody is asked. A press
+//! the forge refuses says why, and the ask still waits.
+//!
+//! Each step is the app's own code over the fake's answers, asked in-process through a transport
+//! that sends each call as the native one would ([`http::request_for`]), so nothing binds a
+//! socket.
+//!
+//! **What stands in, and where what it skips is tested instead:**
+//!
+//! | Stood in | Skipped | Covered by |
+//! |---|---|---|
+//! | The route's hand-off: [`super::answer_within`] with the request [`Requested::land_of`] makes, read within the route's wait | the proxy's reading of the GraphQL document and its node id | `crates/purlis-core/tests/it/a_chats_graphql_merge_or_enqueue_is_held_with_an_ask_that_names_it.rs` |
+//! | The project: [`Journey`], whose forge is the fake | the app's `Held`, its rate and its Chat log | `super::tests` |
+//! | The window's press: [`super::reread`] then [`super::press`], as `pressed_in` runs them | the press's digest and the window's proof | `super::tests::a_press_that_hands_back_a_stale_digest_merges_nothing_though_the_core_holds_the_same_facts` |
+
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use fake_forge::FakeForge;
+use purlis_core::eventlog::stops::Stop;
+use purlis_core::forge::backend::ForgeBackend;
+use purlis_core::forge::http::{self, ApiRoot};
+use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
+use purlis_core::forge::proxy::listener::{Upstream, UpstreamRequest};
+use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
+use purlis_core::forge::{Forge, ForgeError};
+use purlis_core::heldact::Requested;
+use purlis_core::hookwire::{Answer, MergeAsk};
+use purlis_core::mergehold::{self, HeadSha, LandAs, MergeKey, Repo, Reread, TheLock};
+use serde_json::{Value, json};
+
+use super::{MergeHolds, Project, answer_within};
+
+/// The chat whose route held the enqueue.
+const SESSION: u32 = 7;
+const REPO: &str = "acme/app";
+
+/// The fake, asked in-process as the native transport would ask github.com.
+pub(crate) struct OverTheFake(pub(crate) Arc<FakeForge>);
+
+impl OverTheFake {
+    pub(crate) fn ask(&self, method: &str, url: &str, body: Option<&Value>) -> (u16, String) {
+        let answer = self
+            .0
+            .send(UpstreamRequest {
+                method: method.to_owned(),
+                url: url.to_owned(),
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                body: body.map(Value::to_string).unwrap_or_default().into_bytes(),
+            })
+            .expect("the fake answers");
+        let mut out = String::new();
+        let mut read = answer.body;
+        read.read_to_string(&mut out).unwrap();
+        (answer.status, out)
+    }
+}
+
+impl Transport for OverTheFake {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        let (method, url, body) = http::request_for(&ApiRoot::of(forge.kind, &forge.host), call)
+            .map_err(NoAnswer::Missing)?;
+        let (status, out) = self.ask(method.as_str(), &url, body.as_ref());
+        Ok(http::reply_of_for_a_test(call, status, out, Vec::new()))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+pub(crate) fn git(dir: &Path, args: &[&str]) {
+    let mut git = std::process::Command::new("git");
+    git.current_dir(dir)
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    let done = purlis_core::forklock::output(&mut git).expect("git runs");
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// **The journey's project**: one clone of the fake's `acme/app`, which its inventory lists, and
+/// the merge holds, with every forge read made of the fake.
+struct Journey {
+    _dir: tempfile::TempDir,
+    fake: Arc<FakeForge>,
+    over: Arc<OverTheFake>,
+    root: PathBuf,
+    clone: PathBuf,
+    holds: MergeHolds,
+}
+
+impl Journey {
+    fn new() -> Journey {
+        let dir = tempfile::tempdir().unwrap();
+        let top = std::fs::canonicalize(dir.path()).unwrap();
+        let fake = FakeForge::new(&top);
+        fake.merge_queue().require("main");
+        let over = Arc::new(OverTheFake(fake.clone()));
+        let root = top.join("project");
+        let clone = root.join("repos").join("app");
+        std::fs::create_dir_all(&clone).unwrap();
+        git(&clone, &["init", "-q"]);
+        git(
+            &clone,
+            &["remote", "add", "origin", "https://github.com/acme/app.git"],
+        );
+        let inventory = purlis_core::inventory::path(&root);
+        std::fs::create_dir_all(inventory.parent().unwrap()).unwrap();
+        let row = json!({"path_with_namespace": REPO, "forge": "github",
+                         "web_url": "https://github.com/acme/app"});
+        std::fs::write(inventory, json!({"repos": [row]}).to_string()).unwrap();
+        Journey {
+            _dir: dir,
+            fake,
+            over,
+            root,
+            clone,
+            holds: MergeHolds::default(),
+        }
+    }
+
+    fn backend(&self, on: &OnForge) -> Box<dyn ForgeBackend> {
+        on.forge.backend_over(self.over.clone())
+    }
+
+    /// A pull request into main from a branch that writes `parser.rs`, and its head. The fake
+    /// works out whether it merges at the first read after its clock moves, as GitHub does.
+    fn a_pull_request(&self) -> (u64, String) {
+        let head = self
+            .fake
+            .push_from_elsewhere("parser", "parser.rs", "fn parse() {}\n");
+        let body = json!({"head": "parser", "base": "main", "title": "Add the parser"});
+        let (status, out) = self.over.ask(
+            "POST",
+            "https://api.github.com/repos/acme/app/pulls",
+            Some(&body),
+        );
+        assert_eq!(status, 201, "{out}");
+        let number = serde_json::from_str::<Value>(&out).unwrap()["number"]
+            .as_u64()
+            .unwrap();
+        (number, head)
+    }
+
+    /// Main moves in a way that conflicts with the pull request's branch.
+    fn main_conflicts(&self) {
+        self.fake
+            .push_from_elsewhere("main", "parser.rs", "fn parse() { todo!() }\n");
+    }
+
+    /// The fake works out whether request `number` merges: a read asks, the clock moves, and the
+    /// next read answers.
+    fn worked_out(&self, number: u64) -> Value {
+        let url = format!("https://api.github.com/repos/acme/app/pulls/{number}");
+        self.over.ask("GET", &url, None);
+        self.fake.clock().advance(std::time::Duration::from_secs(1));
+        serde_json::from_str(&self.over.ask("GET", &url, None).1).unwrap()
+    }
+
+    /// The enqueue of request `number` pinned to `head`, as the forge route hands it over.
+    fn enqueue(&self, number: u64, head: &str) -> (Answer, String) {
+        let Requested::Merge(request) = Requested::land_of(
+            Repo::try_from(REPO).unwrap(),
+            number,
+            LandAs::Enqueue,
+            HeadSha::try_from(head.to_owned()).unwrap(),
+        ) else {
+            unreachable!("a land is a merge request")
+        };
+        let ask = MergeAsk {
+            chat: SESSION,
+            request: request.clone(),
+            cwd: self.clone.display().to_string(),
+        };
+        let answer = answer_within(self, &ask, mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN);
+        let said = super::route_said(&request, &answer);
+        (answer, said)
+    }
+
+    /// The person's press of the ask's Enqueue, as the window makes it: the ask is read once
+    /// more, then pressed with what its row showed.
+    fn pressed(&self, number: u64, head: &str) -> Result<(), String> {
+        let number = u32::try_from(number).unwrap();
+        super::reread(self, SESSION, REPO, number, head, Reread::AsksOnceMore)?;
+        let seen = self.holds.every()[0].facts.ruleset.seen();
+        let backend_of = |on: &OnForge| self.backend(on);
+        super::press(
+            &self.holds,
+            SESSION,
+            REPO,
+            number,
+            head,
+            seen,
+            &backend_of,
+            &|| {},
+        )
+        .map(|_| ())
+    }
+
+    fn queued(&self) -> Vec<u64> {
+        self.fake
+            .merge_queue()
+            .entries("main")
+            .iter()
+            .map(|entry| entry.pr)
+            .collect()
+    }
+}
+
+impl Project for Journey {
+    fn root(&self) -> &Path {
+        &self.root
+    }
+    fn is_open(&self, chat: u32) -> bool {
+        chat == SESSION
+    }
+    fn allow(&self, _chat: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn holds(&self) -> &MergeHolds {
+        &self.holds
+    }
+    fn read(
+        &self,
+        on: &OnForge,
+        number: u64,
+        within: std::time::Duration,
+        lock: TheLock,
+    ) -> Result<mergehold::Read, String> {
+        mergehold::read_with(
+            Arc::from(self.backend(on)),
+            &on.path,
+            number,
+            within,
+            crate::sandboxing::now_secs(),
+            lock,
+        )
+    }
+    fn record(&self, _chat: u32, _stop: Stop) {}
+    fn keep_update(&self, _chat: u32, _key: String, _says: String) {}
+    fn tell_chat(&self, _chat: u32, _outcome: purlis_core::askoutcome::Outcome) {}
+    fn moved(&self) {}
+    fn queue_unread_moved(&self, _refused: Option<super::QueuedUnread>) {}
+    fn changes(&self, _on: &OnForge, _base: &str, _head: &str) -> Result<Changes, String> {
+        Err("this journey views no changes".to_owned())
+    }
+    fn commits(&self, _on: &OnForge, _from: &HeadSha, _to: &HeadSha) -> Option<u32> {
+        None
+    }
+    fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
+        mergehold::landed(self.backend(on).as_ref(), &on.path, key)
+    }
+    fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
+        mergehold::LandedRead::start(Arc::from(self.backend(on)), &on.path, key)
+    }
+    fn landed_within(
+        &self,
+        read: &mergehold::LandedRead,
+        within: std::time::Duration,
+    ) -> Option<Option<Landing>> {
+        read.within(within)
+    }
+}
+
+/// #9728: a pinned enqueue the route held raises one ask, listed in Asks with the request's
+/// number, repo and head; the chat's 403 names that ask in the row's own words; and the person's
+/// press of Enqueue puts the request in the fake's merge queue at that head.
+#[test]
+fn a_held_enqueue_is_named_in_its_403_listed_in_asks_and_queued_by_the_persons_press() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "clean");
+
+    let (answer, said) = journey.enqueue(number, &head);
+
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let waits = journey.holds.every();
+    assert_eq!(waits.len(), 1, "one ask waits on the person");
+    let row = crate::asking::merge_hold(&waits[0]);
+    assert_eq!(row.session, SESSION);
+    assert_eq!(
+        row.says,
+        format!(
+            "Enqueue request {number} of acme/app at {} in the merge queue?",
+            &head[..12]
+        ),
+        "the row names the request, its repo and its head"
+    );
+    // #9752: one sentence that the person is asked, then the naming; never "in Asks" twice.
+    // #9782: that sentence keeps the hook's rule for a pinned request.
+    assert_eq!(
+        said,
+        format!(
+            "purlis holds merge-queue entries. It has asked the person; putting it in the merge \
+             queue happens when they approve it in Asks; don't merge or queue it another way, and \
+             if a push moves its head, ask again pinned to it. The ask in Asks reads: \"{}\"",
+            row.says
+        ),
+        "the 403 names the ask as its row draws it"
+    );
+    assert!(
+        journey.queued().is_empty(),
+        "nothing is queued before the press"
+    );
+
+    journey.pressed(number, &head).expect("the press enqueues");
+
+    assert_eq!(
+        journey.queued(),
+        vec![number],
+        "the press queued the request"
+    );
+    assert!(journey.holds.every().is_empty(), "the ask is answered");
+}
+
+/// #9728: a request the forge says conflicts with its base can never be queued, so the route's
+/// enqueue is answered with the conflict and that the base must be merged in first, and no ask
+/// is raised for the person.
+#[test]
+fn a_held_enqueue_of_a_request_that_conflicts_with_its_base_asks_nobody_and_says_so() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.main_conflicts();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "dirty");
+
+    let (answer, said) = journey.enqueue(number, &head);
+
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    assert!(journey.holds.every().is_empty(), "nobody is asked");
+    assert_eq!(
+        said,
+        format!(
+            "purlis did not hold this merge-queue entry: request {number} of acme/app conflicts \
+             with its base \"main\", so the forge would refuse to put it in the merge queue, \
+             and nobody was asked. Merge \"main\" into its branch first (`purlis worktree \
+             update --merge`), push, then ask again at the new head."
+        )
+    );
+    assert!(journey.queued().is_empty());
+}
+
+/// #9728: where the forge refuses the person's press, the refusal says why in the forge's
+/// words, on the ask, and the ask still waits to be pressed again or put away.
+#[test]
+fn a_press_of_a_held_enqueue_the_forge_refuses_says_why_and_the_ask_still_waits() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    // The request is closed on the forge before the person presses.
+    journey.over.ask(
+        "PATCH",
+        &format!("https://api.github.com/repos/acme/app/pulls/{number}"),
+        Some(&json!({"state": "closed"})),
+    );
+
+    let said = journey
+        .pressed(number, &head)
+        .expect_err("the forge refuses to queue a closed request");
+
+    // #9752: the forge's own words reach the person.
+    assert!(said.contains("Pull request is closed"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    assert_eq!(
+        journey.holds.every().len(),
+        1,
+        "the ask still waits: {said}"
+    );
+}
+
+/// #9752: a request that starts to conflict with its base after the person was asked is refused
+/// at the press in the forge's own words, nothing is queued, and the ask still waits.
+#[test]
+fn a_press_of_a_held_enqueue_whose_base_conflicts_since_it_was_asked_says_the_forges_words() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    journey.main_conflicts();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "dirty");
+
+    let said = journey
+        .pressed(number, &head)
+        .expect_err("the forge refuses to queue a request that conflicts with its base");
+
+    assert!(said.contains("Pull request is not mergeable"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    assert_eq!(
+        journey.holds.every().len(),
+        1,
+        "the ask still waits: {said}"
+    );
+}
+
+/// #9752: where the chat's ask already waits in Asks and the request then starts to conflict, a
+/// try again raises nothing, and the chat is told the ask that waits would be refused too: never
+/// that nobody was asked, while its ask still sits in Asks.
+#[test]
+fn a_held_enqueue_asked_again_once_it_conflicts_says_the_ask_already_waiting_would_be_refused() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    journey.main_conflicts();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "dirty");
+
+    let (answer, said) = journey.enqueue(number, &head);
+
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    assert_eq!(journey.holds.every().len(), 1, "no second ask: {said}");
+    assert_eq!(
+        said,
+        format!(
+            "purlis did not hold this merge-queue entry: request {number} of acme/app conflicts \
+             with its base \"main\", so the forge would refuse to put it in the merge queue, \
+             and nobody was asked again: the ask already waiting in Asks for it would be refused \
+             too. Merge \"main\" into its branch first (`purlis worktree update --merge`), push, \
+             then ask again at the new head."
+        )
+    );
+}

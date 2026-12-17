@@ -41,28 +41,68 @@ pub(super) fn holding_secrets(path: impl Into<String>) -> Call {
     Call::get(path, LIST_TIMEOUT).never_kept()
 }
 
-/// **Whether a REST `GET` of `path` answers GitLab project records** (#9674): a project, or a
-/// listing of them. Each may hold the project's runners registration token (`runners_token`)
-/// for a Maintainer, so [`super::backend::Asker::send`] sends every such read
-/// [`Call::never_kept`], however its caller built it. The path is read without its query, each
-/// project id or namespace quoted into one segment, as every caller here spells it:
+/// **Whether a REST `GET` of `path` answers GitLab project records** (#9674, #9685): a project,
+/// a listing of them, or a group's own record, which embeds its projects and, for an Owner, the
+/// group's runners registration token. Each may hold a registration token (`runners_token`), so
+/// [`super::backend::Asker::send`] sends every such read [`Call::never_kept`], even one its
+/// caller marked [`Call::keepable`]. The path is read without its query:
 ///
 /// - `projects`, `projects/<id>` and `projects/<id>/forks`;
-/// - `groups/<group>/projects` and `groups/<group>/shared_projects`;
+/// - `groups/<group>`, `groups/<group>/projects` and `groups/<group>/shared_projects`;
 /// - `users/<user>/projects`, `users/<user>/starred_projects` and
 ///   `users/<user>/contributed_projects`.
+///
+/// **A path with raw slashes** (`projects/acme/api`, not the quoted `projects/acme%2Fapi`)
+/// cannot be told from a read under a project: a project's id is a number or a path holding a
+/// slash, so a `projects/` path whose first segment is neither may name a project at any depth,
+/// and is read as a project record. Under `groups/`, where a top-level group's name holds no
+/// slash, a path is a group's record unless its third segment is one of the group's own reads
+/// this backend makes ([`GROUP_READS`]); `groups/acme/sub`, a subgroup's record spelt raw, is.
 pub(super) fn answers_project_records(path: &str) -> bool {
     let path = path.split_once('?').map_or(path, |(path, _)| path);
     let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
     match segments.as_slice() {
-        ["projects"] | ["projects", _] | ["projects", _, "forks"] => true,
-        ["groups", _, listing] => matches!(*listing, "projects" | "shared_projects"),
+        ["projects"] => true,
+        ["projects", id, rest @ ..] if one_segment_id(id) => {
+            matches!(rest, [] | ["forks"])
+        }
+        // A raw-slashed project path: whatever follows may be the project's own name.
+        ["projects", ..] => true,
+        ["groups", _] => true,
+        ["groups", .., listing] if matches!(*listing, "projects" | "shared_projects") => true,
+        ["groups", _, read, ..] => !GROUP_READS.contains(read),
         ["users", _, listing] => matches!(
             *listing,
             "projects" | "starred_projects" | "contributed_projects"
         ),
         _ => false,
     }
+}
+
+/// **The reads under a group this backend makes, besides its project listings**: its
+/// milestones, iterations and epics, and the work items under `-/` (#9685). Any other third segment of a
+/// `groups/` path may be a subgroup's name spelt with a raw slash, so it is read as a group's
+/// record ([`answers_project_records`]).
+const GROUP_READS: &[&str] = &[
+    "milestones",
+    "iterations",
+    "epics",
+    "issues",
+    "work_items",
+    "-",
+];
+
+/// A status line's best-effort read of `path` (a branch's merge request or its newest pipeline),
+/// marked [`Call::keepable`]: it is asked on every refresh, and holds no secret.
+fn kept_status_read(path: String) -> Call {
+    Call::get(path, super::STATUS_TIMEOUT).keepable()
+}
+
+/// Whether `id`, a `projects/` path's first segment, names a project in one segment: a number,
+/// or a namespaced path quoted whole (its slashes as `%2F`).
+fn one_segment_id(id: &str) -> bool {
+    !id.is_empty()
+        && (id.bytes().all(|b| b.is_ascii_digit()) || id.to_ascii_lowercase().contains("%2f"))
 }
 mod read;
 mod readiness;
@@ -86,7 +126,8 @@ impl GitLab {
                     quote(path)
                 ),
                 LIST_TIMEOUT,
-            ),
+            )
+            .keepable(),
             &format!("reading the pipelines of merge request !{request} of {path}"),
         )
     }
@@ -190,7 +231,8 @@ impl GitLab {
             &Call::get(
                 format!("projects/{}/pipelines?per_page=20", quote(path)),
                 LIST_TIMEOUT,
-            ),
+            )
+            .keepable(),
             &doing,
         )?;
         let newest = answer.as_array().ok_or_else(|| {
@@ -455,7 +497,11 @@ impl Repos for GitLab {
         let mut page = 1;
         loop {
             let path = format!("projects/{rid}/repository/tree?per_page=100&page={page}{ref_q}");
-            let batch = self.0.strict(caller, &path, "GitLab API call")?;
+            let batch = self.0.strict_call(
+                caller,
+                &Call::get(path, LIST_TIMEOUT).keepable(),
+                "GitLab API call",
+            )?;
             let items = batch.as_array().cloned().unwrap_or_default();
             if items.is_empty() {
                 break;
@@ -609,7 +655,8 @@ impl WorkItems for GitLab {
                 &Call::get(
                     format!("projects/{}/issues/{number}", crate::forge::quote(path)),
                     LIST_TIMEOUT,
-                ),
+                )
+                .keepable(),
                 &doing,
             )?;
             let mut item = item_of(&issue, None, &doing)?;
@@ -808,7 +855,7 @@ impl Requests for GitLab {
         let doing = format!("looking for an open merge request from {head} into {base}");
         let found = self
             .0
-            .ask(caller, &Call::get(&lookup, LIST_TIMEOUT), &doing)?;
+            .ask(caller, &Call::get(&lookup, LIST_TIMEOUT).keepable(), &doing)?;
         let call = match own_mr(&found) {
             Some(open) => {
                 let mr = pr_of(open, "iid", "web_url", &doing)?;
@@ -931,7 +978,9 @@ impl Requests for GitLab {
             "finding the merge request from {}:{branch} in {path}",
             fork.path()
         );
-        let listing = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let listing = self
+            .0
+            .ask(caller, &Call::get(&api, LIST_TIMEOUT).keepable(), &doing)?;
         // GitLab matches `source_branch` by name across every fork, so only one from this fork
         // is the person's. Newest first, as GitLab lists them.
         let fork_id = fork.id().0.parse::<u64>().ok();
@@ -958,7 +1007,9 @@ impl Requests for GitLab {
     fn head(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<HeadAt, ForgeError> {
         let api = format!("projects/{}/merge_requests/{}", quote(path), pr.number);
         let doing = format!("reading merge request !{}'s head in {path}", pr.number);
-        let record = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let record = self
+            .0
+            .ask(caller, &Call::get(&api, LIST_TIMEOUT).keepable(), &doing)?;
         let sha = record["sha"]
             .as_str()
             .filter(|sha| is_object_name(sha))
@@ -983,6 +1034,7 @@ impl Requests for GitLab {
                 .as_bool()
                 .or_else(|| record["squash"].as_bool())
                 .unwrap_or(false),
+            conflicts: mergeable_of(&record) == super::pr::Mergeable::Conflicts,
         })
     }
 
@@ -1009,7 +1061,13 @@ impl Requests for GitLab {
             quote(branch)
         );
         let doing = format!("reading whether {branch} is protected in {path}");
-        let Some(record) = self.0.found(caller, &api, &doing, no_branch)? else {
+        let Some(record) = self.0.found_call(
+            caller,
+            &Call::get(&api, LIST_TIMEOUT).keepable(),
+            &doing,
+            no_branch,
+        )?
+        else {
             return Ok(false);
         };
         record["protected"].as_bool().ok_or_else(|| {
@@ -1022,7 +1080,9 @@ impl Requests for GitLab {
     fn state(&self, caller: &Caller, path: &str, pr: &Pr) -> Result<State, ForgeError> {
         let api = format!("projects/{}/merge_requests/{}", quote(path), pr.number);
         let doing = format!("reading merge request !{} of {path}", pr.number);
-        let record = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let record = self
+            .0
+            .ask(caller, &Call::get(&api, LIST_TIMEOUT).keepable(), &doing)?;
         state_of(&record, &doing)
     }
 
@@ -1032,7 +1092,9 @@ impl Requests for GitLab {
             "reading merge request !{}'s description in {path}",
             pr.number
         );
-        let record = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let record = self
+            .0
+            .ask(caller, &Call::get(&api, LIST_TIMEOUT).keepable(), &doing)?;
         // GitLab answers `"description": null` for a merge request opened with none.
         Ok(record["description"]
             .as_str()
@@ -1087,7 +1149,9 @@ impl Requests for GitLab {
             quote(branch)
         );
         let doing = format!("finding the merge request from {branch} in {path}");
-        let listing = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let listing = self
+            .0
+            .ask(caller, &Call::get(&api, LIST_TIMEOUT).keepable(), &doing)?;
         // GitLab matches `source_branch` by name across forks too, so only an MR from the
         // project itself is this member's.
         let found = own_mr(&listing);
@@ -1146,7 +1210,9 @@ impl Requests for GitLab {
         };
         let mr = format!("{project}/merge_requests/{}", pr.number);
         let doing = format!("reading !{} of {path}", pr.number);
-        let record = self.0.ask(caller, &Call::get(&mr, LIST_TIMEOUT), &doing)?;
+        let record = self
+            .0
+            .ask(caller, &Call::get(&mr, LIST_TIMEOUT).keepable(), &doing)?;
         let pipeline = record["head_pipeline"]["status"].as_str().unwrap_or("");
         if !GITLAB_ACTIVE.contains(&pipeline) {
             return Ok(AutoMerge::NotQueued(format!(
@@ -1227,7 +1293,7 @@ impl Requests for GitLab {
         let number = pr.number;
         let record = self.0.ask(
             caller,
-            &Call::get(&mr, LIST_TIMEOUT),
+            &Call::get(&mr, LIST_TIMEOUT).keepable(),
             &format!("reading !{number} of {path}"),
         )?;
         match record["state"].as_str() {
@@ -1474,7 +1540,10 @@ impl Requests for GitLab {
             "reading !{} of {path} after cancelling its merge",
             pr.number
         );
-        match self.0.ask(caller, &Call::get(&mr, LIST_TIMEOUT), &read) {
+        match self
+            .0
+            .ask(caller, &Call::get(&mr, LIST_TIMEOUT).keepable(), &read)
+        {
             Ok(after) if !set_to_merge_later(&after) => Err(ForgeError::new(format!(
                 "{doing}: GitLab set it to merge later instead of merging it, and purlis \
                  cancelled that"
@@ -1553,7 +1622,9 @@ impl Requests for GitLab {
             "reading whether merge request !{} of {path} landed at {head_sha}",
             pr.number
         );
-        let record = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let record = self
+            .0
+            .ask(caller, &Call::get(&api, LIST_TIMEOUT).keepable(), &doing)?;
         let (Some(state), Some(sha), Some(into)) = (
             record["state"].as_str(),
             record["sha"].as_str(),
@@ -1580,7 +1651,13 @@ impl Requests for GitLab {
             quote(path),
             pr.number
         );
-        let Some(car) = self.0.found(caller, &train, &doing, no_car)? else {
+        let Some(car) = self.0.found_call(
+            caller,
+            &Call::get(&train, LIST_TIMEOUT).keepable(),
+            &doing,
+            no_car,
+        )?
+        else {
             return Ok(Landing::Open);
         };
         if car["merge_request"]["iid"].as_u64() != Some(pr.number) {
@@ -1619,7 +1696,8 @@ impl Requests for GitLab {
                     quote(path)
                 ),
                 LIST_TIMEOUT,
-            ),
+            )
+            .keepable(),
             &format!("reading the failed jobs of pipeline #{pipeline} of {path}"),
         )?;
         Ok(checks::gitlab_failed_jobs(&answer)?)
@@ -1639,7 +1717,7 @@ impl Requests for GitLab {
             quote(path),
             quote(branch)
         );
-        let Some(answer) = self.0.best_effort(caller, &asked) else {
+        let Some(answer) = self.0.best_effort_call(caller, &kept_status_read(asked)) else {
             return Ok(None);
         };
         if falsy(&answer) {
@@ -1662,7 +1740,7 @@ impl Requests for GitLab {
             quote(path),
             quote(branch)
         );
-        let answer = self.0.best_effort(caller, &asked);
+        let answer = self.0.best_effort_call(caller, &kept_status_read(asked));
         let at = first_field(answer.clone(), "sha")
             .ok()
             .flatten()

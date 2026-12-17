@@ -31,7 +31,8 @@ use serde_json::{Map, Value};
 
 use super::registry::Vault;
 use super::run::{self, Ran, RunError};
-use super::{Cause, Ctx, VaultError};
+use super::wipe::{Wipe, Wiped};
+use super::{Cause, Ctx, VaultError, Zeroizing};
 use crate::counts::{counted, plural};
 use crate::names::ONEPASSWORD_TAG;
 use crate::tui::Markup;
@@ -266,7 +267,7 @@ fn fail(vault: &Vault, what: &str, ran: &Ran, write: bool) -> VaultError {
 }
 
 /// `get`: one field via `op read` — one call, and only this secret.
-pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
+pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     let v = op_vault(vault)?;
     let item = op_item(vault)?;
     let uri = format!("op://{v}/{item}/{key}");
@@ -282,17 +283,20 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<String, VaultError> {
             vault.name
         )));
     }
-    let value = ran.stdout;
-    Ok(value.strip_suffix('\n').map(str::to_owned).unwrap_or(value))
+    let mut value = ran.stdout;
+    if value.ends_with('\n') {
+        value.pop();
+    }
+    Ok(value)
 }
 
 /// `keys`: the item's field names. Empty when the item PROVABLY does not exist; an error when
 /// charter could not tell (#322).
 pub fn keys(ctx: &Ctx, vault: &Vault) -> Result<Vec<String>, VaultError> {
     let doc = document(ctx, vault, false)?;
-    let mut keys: Vec<String> = fields_of(vault, doc.as_ref())?
-        .into_iter()
-        .map(|(k, _)| k)
+    let mut keys: Vec<String> = fields_of(vault, doc.as_deref())?
+        .iter()
+        .map(|(k, _)| k.clone())
         .collect();
     keys.sort();
     Ok(keys)
@@ -343,7 +347,7 @@ pub fn document(
     ctx: &Ctx,
     vault: &Vault,
     reveal: bool,
-) -> Result<Option<Map<String, Value>>, VaultError> {
+) -> Result<Option<Wiped<Map<String, Value>>>, VaultError> {
     let v = op_vault(vault)?;
     let item = op_item(vault)?;
     let mut args = vec![
@@ -382,11 +386,14 @@ pub fn document(
         ))
     })?;
     match doc {
-        Value::Object(map) => Ok(Some(map)),
-        _ => Err(VaultError::new(format!(
-            "could not parse 1Password item '{item}': `op item get` succeeded but did not return \
+        Value::Object(map) => Ok(Some(Wiped(map))),
+        mut other => {
+            other.wipe();
+            Err(VaultError::new(format!(
+                "could not parse 1Password item '{item}': `op item get` succeeded but did not return \
              a JSON object"
-        ))),
+            )))
+        }
     }
 }
 
@@ -405,12 +412,12 @@ fn field_name(f: &Map<String, Value>) -> String {
 pub fn fields_of(
     vault: &Vault,
     doc: Option<&Map<String, Value>>,
-) -> Result<Vec<(String, Value)>, VaultError> {
-    let mut out: Vec<(String, Value)> = Vec::new();
+) -> Result<Wiped<Vec<(String, Value)>>, VaultError> {
+    let mut out: Wiped<Vec<(String, Value)>> = Wiped::default();
     let fields = doc
         .and_then(|d| d.get("fields"))
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     for f in fields.iter().filter_map(Value::as_object) {
         let name = field_name(f);
@@ -438,7 +445,7 @@ fn ids_of(doc: Option<&Map<String, Value>>) -> Vec<(String, String)> {
     let fields = doc
         .and_then(|d| d.get("fields"))
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     for f in fields.iter().filter_map(Value::as_object) {
         let name = field_name(f);
@@ -492,7 +499,8 @@ fn write(
         ]),
     );
     template.insert("fields".into(), Value::Array(rendered));
-    let template = crate::pyjson::dumps(&Value::Object(template), None, ", ", ": ");
+    let template = Wiped(Value::Object(template));
+    let template = Zeroizing::new(crate::pyjson::dumps(&template, None, ", ", ": "));
     let (argv, what) = if creating {
         (
             op_argv(vault, &["item", "create", "-", "--vault", &v]),
@@ -515,16 +523,19 @@ fn write(
 /// `--reveal`, verified by reading the field back.
 pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), VaultError> {
     let doc = document(ctx, vault, true)?;
-    let mut fields = fields_of(vault, doc.as_ref())?;
+    let mut fields = fields_of(vault, doc.as_deref())?;
     match fields.iter_mut().find(|(n, _)| n == key) {
-        Some(slot) => slot.1 = Value::String(value.to_string()),
+        Some(slot) => {
+            slot.1.wipe();
+            slot.1 = Value::String(value.to_string());
+        }
         None => fields.push((key.to_string(), Value::String(value.to_string()))),
     }
-    write(ctx, vault, &fields, &ids_of(doc.as_ref()), doc.is_none())?;
+    write(ctx, vault, &fields, &ids_of(doc.as_deref()), doc.is_none())?;
     let v = op_vault(vault)?;
     let item = op_item(vault)?;
     match get(ctx, vault, key) {
-        Ok(got) if got == value => Ok(()),
+        Ok(got) if got.as_str() == value => Ok(()),
         Ok(_) => Err(VaultError::new(format!(
             "wrote '{key}' to 1Password item '{item}' but reading it back did not return what was \
              written. Another writer may have replaced the item between the read and the write — \
@@ -555,8 +566,11 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
 /// `delete`: remove one field. The item survives — it is the vault, not the secret.
 pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
     let doc = document(ctx, vault, true)?;
-    let mut fields = fields_of(vault, doc.as_ref())?;
+    let mut fields = fields_of(vault, doc.as_deref())?;
     let before = fields.len();
+    for (_, value) in fields.iter_mut().filter(|(n, _)| n == key) {
+        value.wipe();
+    }
     fields.retain(|(n, _)| n != key);
     if fields.len() == before {
         return Err(VaultError::not_found(format!(
@@ -564,7 +578,7 @@ pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
             vault.name
         )));
     }
-    write(ctx, vault, &fields, &ids_of(doc.as_ref()), false)
+    write(ctx, vault, &fields, &ids_of(doc.as_deref()), false)
 }
 
 /// `health`: whether the item is reachable and how many fields it holds. Never a value.

@@ -3974,6 +3974,27 @@ fn grants_of(
         }
         out.push(one);
     }
+    // The grants for a dispatch that names a pool (#9677): where Revoke takes them away.
+    let seen_pools = dispatchwithin::noticed(root);
+    for one in purlis_core::sandbox::local::dispatch_mine_pool(root) {
+        out.push(DispatchGrant {
+            id: format!(
+                "pool{SEP}{}{SEP}{}{SEP}{}",
+                one.asking, one.workspace, one.pool
+            ),
+            asking: Some(one.asking.clone()),
+            target: format!("pool {}", one.pool),
+            level: GrantLevel::You,
+            by: None,
+            at: None,
+            chat: None,
+            locked: locked(Some(&one.asking), &format!("pool {}", one.pool)),
+            waiting: false,
+            declined: false,
+            workspace: Some(one.workspace.clone()),
+            nowhere: seen_pools.why_not(&one.workspace, one.seen),
+        });
+    }
     // The grants limited to one workspace (#1505), pairs only: "any persona" is listed with
     // what stands. Mine, then the project's.
     let seen = dispatchwithin::noticed(root);
@@ -4054,6 +4075,37 @@ fn revoke(root: &Path, store: &Store, id: &str, audit: Audit<'_>) -> Result<(), 
             store.revoke_chat(chat, &pair, works_in);
             store.drop_once(pair.asking.as_deref(), Some(target));
             Ok(())
+        }
+        // A grant for a dispatch that names a pool (#9677).
+        ["pool", asking, workspace, pool] => {
+            let one = purlis_core::dispatchpool::PoolGrant::new(asking, workspace, pool)
+                .map_err(|_| gone())?;
+            let target = format!("pool {pool}");
+            if !purlis_core::sandbox::local::dispatch_mine_pool(root)
+                .iter()
+                .any(|kept| {
+                    kept.asking == one.asking
+                        && kept.workspace == one.workspace
+                        && kept.pool == one.pool
+                })
+            {
+                return Err(gone());
+            }
+            audit(
+                None,
+                &dispatchgrant::Audited {
+                    act: dispatchgrant::Act::Revoke,
+                    asking: Some(&one.asking),
+                    target: &target,
+                    level: Level::You,
+                    workspace: Some(&one.workspace),
+                },
+            )?;
+            match purlis_core::dispatchpool::revoke(root, &one) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(gone()),
+                Err(why) => Err(format!("purlis could not revoke it: {why}")),
+            }
         }
         // A grant limited to one workspace (#1505), a pair or any persona (`*`).
         ["in", level, asking, target, workspace] => {

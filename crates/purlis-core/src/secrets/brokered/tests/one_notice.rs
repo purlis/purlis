@@ -91,6 +91,7 @@ fn armed(mut asker: Asker, wanted: &Wanted) -> Asker {
             var: var.to_owned(),
             handed: Handed::Env,
             key: key.to_owned(),
+            optional: false,
         })
         .collect();
     let mut tool = Tool::one("printenv", &wanted.vault, "unused", Handed::Env, "unused");

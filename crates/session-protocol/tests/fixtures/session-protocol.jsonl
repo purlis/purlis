@@ -312,3 +312,15 @@
 {"call":{"id":236,"command":"heads_held","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","waits":true}}
 {"call":{"id":237,"command":"build_slots"}}
 {"reply":{"re":237,"ok":{"build_slots":{"slots":3,"width":4,"builds":[{"id":3,"project":"01J9PRJCT00000000000000000","chat":4,"label":"cargo test","standing":"held","for_secs":754},{"id":5,"label":"cargo build","standing":"narrow","for_secs":41},{"id":8,"project":"01J9PRJCT00000000000000000","chat":12,"label":"a build","standing":"waiting","place":1,"for_secs":320}]}}}}
+{"call":{"id":238,"command":"fetch_forge","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","address":"https://github.com/acme/app.git","wants":[{"role":"upstream","oid":"1111111111111111111111111111111111111111"},{"role":"base-default","oid":"2222222222222222222222222222222222222222"}],"bases":["3333333333333333333333333333333333333333"],"most_bytes":1073741824,"within_secs":600,"send_id":42,"waits":true}}
+{"pushed":{"code_fetch_progress":{"send_id":42,"bytes":4096,"phase":"fetching"}}}
+{"reply":{"re":238,"ok":{"forge_fetched":{"held":[{"role":"upstream","oid":"1111111111111111111111111111111111111111"}]}}}}
+{"call":{"id":239,"command":"code_drop","send_id":42}}
+{"reply":{"re":239,"ok":"done"}}
+{"call":{"id":240,"command":"fetch_forge","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","address":"https://github.com/acme/app.git","wants":[{"role":"default","oid":"1111111111111111111111111111111111111111"}],"most_bytes":1000,"within_secs":600,"send_id":43}}
+{"reply":{"re":240,"refused":{"code":"over_size","why":"the forge sent more than the 1000 bytes it was given, so the fetch was ended and nothing it brought was kept"}}}
+{"call":{"id":241,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":18,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"held":{"most_bytes":1073741824,"within_secs":600,"bytes":9,"send_id":"0123456789abcdef0123456789abcdef","sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","from":4},"waits":true}}
+{"reply":{"re":241,"refused":{"code":"wrong_offset","why":"the runner holds another part of this send, so nothing was taken","data":{"bytes_held":7}}}}
+{"call":{"id":242,"command":"code_resume","send_id":"0123456789abcdef0123456789abcdef"}}
+{"reply":{"re":242,"ok":{"resume":{"bytes_held":4,"sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}}}
+{"call":{"id":243,"command":"code_drop","send_id":"0123456789abcdef0123456789abcdef"}}

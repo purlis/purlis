@@ -103,7 +103,10 @@ fn setup_at_no_sandbox_moves_the_vaults_in_the_same_step() {
     ] {
         let held = registry::vault(&plane.ctx, name).unwrap();
         assert_eq!(held.provider, "keyring", "{name}");
-        assert_eq!(keyring::get(&plane.ctx, &held, "k").unwrap(), value);
+        assert_eq!(
+            keyring::get(&plane.ctx, &held, "k").unwrap().as_str(),
+            value
+        );
     }
     assert!(!one.exists() && !two.exists(), "a plain file was left");
 }
@@ -343,7 +346,7 @@ fn a_second_vault_that_fails_to_move_leaves_the_level_unwritten() {
     let moved = registry::vault(&plane.ctx, "aaa-moves").unwrap();
     assert_eq!(moved.provider, "keyring");
     assert_eq!(
-        keyring::get(&plane.ctx, &moved, "k").unwrap(),
+        keyring::get(&plane.ctx, &moved, "k").unwrap().as_str(),
         "moves-value-71"
     );
     assert_eq!(

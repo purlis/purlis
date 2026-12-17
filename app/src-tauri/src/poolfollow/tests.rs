@@ -102,6 +102,11 @@ fn nothing_held(_: &ToARunner) -> Result<Vec<String>, String> {
     Ok(Vec::new())
 }
 
+/// A runner too old to list what it holds: nothing of it is seeded, and nothing is linked.
+fn lists_nothing(_: &ToARunner) -> Result<Option<crate::runnerlinks::Held>, String> {
+    Ok(None)
+}
+
 fn names(machine: &Machine) -> Vec<String> {
     runners::read(&machine.config)
         .unwrap()
@@ -133,7 +138,7 @@ fn a_draining_runner_with_no_chat_left_stays_until_its_work_is_fetched() {
     })
     .unwrap();
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
     assert!(
@@ -150,7 +155,7 @@ fn a_draining_runner_with_no_chat_left_stays_until_its_work_is_fetched() {
         store.branches_fetched(plane, "first", "ide");
     })
     .unwrap();
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
 }
@@ -170,7 +175,7 @@ fn a_draining_runner_holding_work_no_fetch_brings_stays_and_the_pools_group_says
         )])
     };
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &holds_work);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &holds_work, &lists_nothing);
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     assert!(
@@ -184,7 +189,7 @@ fn a_draining_runner_holding_work_no_fetch_brings_stays_and_the_pools_group_says
     let left = left_on(&machine.config, "first");
     assert!(left.iter().any(|one| one.contains(project)), "{left:?}");
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
     assert_eq!(left_on(&machine.config, "first"), Vec::<String>::new());
@@ -196,10 +201,16 @@ fn a_draining_runner_that_lists_again_and_holds_nothing_goes_and_is_said_no_more
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(0), &|_| Err("down".into()));
+    follow_and_drain(
+        &machine,
+        None,
+        &|_| Ok(0),
+        &|_| Err("down".into()),
+        &lists_nothing,
+    );
     assert_eq!(left_on(&machine.config, "first").len(), 1);
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
     assert_eq!(left_on(&machine.config, "first"), Vec::<String>::new());
@@ -213,7 +224,13 @@ fn a_draining_runner_that_does_not_list_what_it_holds_stays() {
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &|_| Err("down".into()));
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| Ok(0),
+        &|_| Err("down".into()),
+        &lists_nothing,
+    );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     let left = left_on(&machine.config, "first");
@@ -315,7 +332,7 @@ fn a_chat_on_the_pools_next_runner_does_not_hold_a_draining_one_back() {
     })
     .unwrap();
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
 }
@@ -357,7 +374,7 @@ fn a_draining_runner_that_owes_a_fetch_stays_without_a_link() {
         Ok(Vec::new())
     };
 
-    let said = follow_and_drain(&machine, None, &counted, &listed);
+    let said = follow_and_drain(&machine, None, &counted, &listed, &lists_nothing);
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     assert_eq!(
@@ -384,8 +401,8 @@ fn what_a_draining_runner_waits_on_is_said_once_and_a_folder_not_here_is_named_s
             .collect()
     };
 
-    let first = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
-    let again = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let first = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+    let again = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
 
     let first = owed_lines(&first);
     assert_eq!(first.len(), 1, "{first:?}");
@@ -395,7 +412,13 @@ fn what_a_draining_runner_waits_on_is_said_once_and_a_folder_not_here_is_named_s
     let here = config.path().join("here");
     std::fs::create_dir(&here).unwrap();
     work_owed_into(&machine, &here);
-    let changed = owed_lines(&follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held));
+    let changed = owed_lines(&follow_and_drain(
+        &machine,
+        None,
+        &|_| Ok(0),
+        &nothing_held,
+        &lists_nothing,
+    ));
     assert_eq!(changed.len(), 1, "what it waits on changed: {changed:?}");
 }
 
@@ -423,17 +446,17 @@ fn a_chat_of_unknown_runner_holds_a_draining_runner_only_while_one_runs_there() 
     })
     .unwrap();
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash, &lists_nothing);
     assert_eq!(
         names(&machine),
         ["first", "first-fedcba98"],
         "it holds work no fetch brings: {said:?}"
     );
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
 }
 
@@ -464,7 +487,7 @@ fn a_draining_runner_too_old_to_list_stays_for_a_chat_whose_record_names_no_runn
         crate::runnerlinks::left_on_a_runner_that_cannot_list(&machine.config, "first")
     };
 
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &too_old_to_list);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &too_old_to_list, &lists_nothing);
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     let left = left_by(&machine.config, "first", "first");
@@ -477,7 +500,7 @@ fn a_draining_runner_too_old_to_list_stays_for_a_chat_whose_record_names_no_runn
         store.forget_chat_on_pool(plane, 7);
     })
     .unwrap();
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &too_old_to_list);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &too_old_to_list, &lists_nothing);
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
 }
 
@@ -489,11 +512,11 @@ fn a_runner_kept_for_what_it_owes_drops_the_chat_count_an_older_look_found() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(2), &nothing_held);
+    follow_and_drain(&machine, None, &|_| Ok(2), &nothing_held, &lists_nothing);
     assert_eq!(waiting_on(&machine.config, "first"), 2);
 
     work_owed_into(&machine, std::path::Path::new("/planes/a"));
-    let said = follow_and_drain(&machine, None, &|_| Ok(2), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(2), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
     assert_eq!(waiting_on(&machine.config, "first"), 0, "{said:?}");
@@ -563,7 +586,7 @@ fn a_draining_runner_is_removed_once_no_chat_is_left_on_it_and_not_before() {
     .unwrap();
 
     // Chats still run on it: it stays, and the pool says how many it waits on.
-    follow_and_drain(&machine, None, &|_| Ok(2), &nothing_held);
+    follow_and_drain(&machine, None, &|_| Ok(2), &nothing_held, &lists_nothing);
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
     assert_eq!(waiting_on(&machine.config, "first"), 2);
     // Nor is a sign-in of it carried to the pool's runner while they run (#4055): a new chat
@@ -571,7 +594,13 @@ fn a_draining_runner_is_removed_once_no_chat_is_left_on_it_and_not_before() {
     let log = std::fs::read_to_string(config.path().join("log")).unwrap_or_default();
     assert!(!log.contains("-copy "), "{log}");
     // It does not answer: not known to be idle, so it stays.
-    let said = follow_and_drain(&machine, None, &|_| Err("down".into()), &nothing_held);
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| Err("down".into()),
+        &nothing_held,
+        &lists_nothing,
+    );
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
     assert!(
         said.iter()
@@ -580,7 +609,7 @@ fn a_draining_runner_is_removed_once_no_chat_is_left_on_it_and_not_before() {
     );
 
     // No chat is left: it is removed, its container and home with it, and the pool's own stays.
-    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held);
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
     assert_eq!(names(&machine), ["first-fedcba98"]);
     assert!(
         said.iter().any(|line| line.contains("is removed")),
@@ -626,6 +655,7 @@ fn a_pool_already_of_this_versions_image_or_of_a_teams_own_is_left_as_it_is() {
         Some(&Image::pinned(NEW).unwrap()),
         &|_| Ok(2),
         &nothing_held,
+        &lists_nothing,
     );
 
     assert!(said.is_empty(), "{said:?}");
@@ -648,7 +678,7 @@ fn a_release_with_no_runner_image_leaves_the_pools_where_they_are() {
 
     note_named(&Ok(Found::NoneNamed));
     assert_eq!(this_versions_image_named(), Some(false));
-    follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held);
+    follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
 
     assert_eq!(runners::read(&machine.config).unwrap(), before);
     assert_eq!(runners::pools(&machine.config).unwrap(), pools);
@@ -727,7 +757,7 @@ fn a_removed_pools_waiting_chats_are_let_go_of() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(3), &nothing_held);
+    follow_and_drain(&machine, None, &|_| Ok(3), &nothing_held, &lists_nothing);
     assert_eq!(waiting_on(&machine.config, "first"), 3);
 
     forget_waiting(&machine.config, "first");
@@ -787,6 +817,7 @@ fn a_runner_that_stopped_before_its_drain_began_stays_unchecked_and_is_not_woken
         None,
         &|_| panic!("a suspended runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -844,14 +875,21 @@ fn a_runner_kept_unchecked_is_checked_once_it_runs_again() {
         None,
         &|_| panic!("a suspended runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     let again = a_machine_whose_runners_were_started_again(config.path());
     let asked = std::cell::Cell::new(false);
-    let said = follow_and_drain(&again, None, &|_| Ok(0), &|_| {
-        asked.set(true);
-        Ok(Vec::new())
-    });
+    let said = follow_and_drain(
+        &again,
+        None,
+        &|_| Ok(0),
+        &|_| {
+            asked.set(true);
+            Ok(Vec::new())
+        },
+        &lists_nothing,
+    );
 
     assert!(asked.get(), "it is asked what it holds: {said:?}");
     assert!(
@@ -875,6 +913,7 @@ fn a_stopped_runner_kept_unchecked_is_let_go_without_being_woken() {
         None,
         &|_| panic!("a suspended runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     let_go(
@@ -914,6 +953,7 @@ fn a_draining_runner_found_stopped_keeps_its_home() {
         None,
         &|_| panic!("a stopped runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -935,6 +975,7 @@ fn a_runner_that_stopped_during_its_drain_keeps_its_home() {
         None,
         &|_| panic!("a stopped runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -965,6 +1006,7 @@ fn a_runner_a_link_started_again_during_its_drain_keeps_its_home() {
         None,
         &|_| panic!("its answer says nothing"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -982,6 +1024,7 @@ fn a_held_runner_stays_held_once_it_runs_again() {
         None,
         &|_| panic!("a stopped runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     let again = a_machine(config.path());
@@ -990,6 +1033,7 @@ fn a_held_runner_stays_held_once_it_runs_again() {
         None,
         &|_| panic!("its answer says nothing"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&again), ["first", "first-fedcba98"], "{said:?}");
@@ -1008,9 +1052,13 @@ fn an_unpaired_runner_is_removed_without_being_asked_again() {
         .unwrap();
     drop(locked);
 
-    let said = follow_and_drain(&machine, None, &|_| panic!("it is not asked"), &|_| {
-        panic!("it is not asked what it holds")
-    });
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| panic!("it is not asked"),
+        &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
+    );
 
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
 }
@@ -1051,6 +1099,7 @@ fn a_runner_with_only_its_home_left_is_only_removed() {
         None,
         &|_| panic!("nothing is left to ask"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert!(said[0].contains("is not all removed"), "{said:?}");
@@ -1062,6 +1111,7 @@ fn a_runner_with_only_its_home_left_is_only_removed() {
         None,
         &|_| panic!("nothing is left to ask"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert!(said[0].contains("had no chat left"), "{said:?}");
@@ -1089,9 +1139,13 @@ fn a_held_runner_with_only_its_home_left_is_left_alone() {
     drop(locked);
     std::fs::remove_file(config.path().join("volume-stays")).unwrap();
 
-    let said = follow_and_drain(&machine, None, &|_| panic!("it is not asked"), &|_| {
-        panic!("it is not asked what it holds")
-    });
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| panic!("it is not asked"),
+        &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
+    );
 
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
@@ -1110,7 +1164,13 @@ fn a_runner_whose_home_is_not_listed_either_is_not_removed_on_dockers_word() {
     drop(locked);
     std::fs::write(config.path().join("no-home"), "").unwrap();
 
-    let said = follow_and_drain(&machine, None, &|_| Err("down".into()), &nothing_held);
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| Err("down".into()),
+        &nothing_held,
+        &lists_nothing,
+    );
 
     assert!(said[0].contains("stays until it answers"), "{said:?}");
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
@@ -1124,7 +1184,13 @@ fn a_runner_whose_drain_did_not_begin_is_still_asked_when_docker_lists_no_contai
     let machine = a_machine_with_only_a_home_left(config.path());
     a_pool_draining(&machine);
 
-    let said = follow_and_drain(&machine, None, &|_| Err("down".into()), &nothing_held);
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| Err("down".into()),
+        &nothing_held,
+        &lists_nothing,
+    );
 
     assert!(said[0].contains("stays until it answers"), "{said:?}");
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
@@ -1142,7 +1208,7 @@ fn a_runner_carried_from_but_not_unpaired_is_still_asked() {
         .unwrap();
     drop(locked);
 
-    follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held);
+    follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
 }
@@ -1162,6 +1228,7 @@ fn a_runner_that_stopped_before_its_drain_keeps_a_home_that_holds_a_conversation
         None,
         &|_| panic!("a suspended runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -1175,9 +1242,13 @@ fn a_runner_that_stopped_before_its_drain_keeps_a_home_that_holds_a_conversation
     let log = std::fs::read_to_string(config.path().join("log")).unwrap();
     assert!(!log.contains("start "), "{log}");
     assert!(
-        follow_and_drain(&machine, None, &|_| panic!("not asked"), &|_| panic!(
-            "it is not asked what it holds"
-        ))
+        follow_and_drain(
+            &machine,
+            None,
+            &|_| panic!("not asked"),
+            &|_| panic!("it is not asked what it holds"),
+            &lists_nothing
+        )
         .is_empty()
     );
 }
@@ -1197,6 +1268,7 @@ fn a_stopped_runner_whose_home_could_not_be_read_stays() {
         None,
         &|_| panic!("a suspended runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -1264,6 +1336,7 @@ fn a_pruned_draining_runner_keeps_a_home_that_holds_a_conversation() {
         None,
         &|_| panic!("a pruned runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -1293,6 +1366,7 @@ fn a_pruned_draining_runner_whose_home_holds_no_conversation_stays_unchecked() {
         None,
         &|_| panic!("a pruned runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
@@ -1317,6 +1391,7 @@ fn a_pruned_draining_runner_kept_unchecked_is_forgotten_once_let_go() {
         None,
         &|_| panic!("a pruned runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     let_go(
@@ -1352,6 +1427,7 @@ fn a_pruned_draining_runner_whose_home_is_gone_too_is_forgotten() {
         None,
         &|_| panic!("a pruned runner is not asked"),
         &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
     );
 
     assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
@@ -1388,7 +1464,7 @@ fn a_runner_kept_for_work_left_on_it_goes_when_the_person_lets_it_go_and_the_poo
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash);
+    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash, &lists_nothing);
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
     assert_eq!(left_by(&machine.config, "first", "first").len(), 1);
 
@@ -1483,7 +1559,7 @@ fn a_kept_runner_with_a_chat_on_it_or_that_does_not_answer_is_not_let_go() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash);
+    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash, &lists_nothing);
 
     let running = let_go(
         &machine,
@@ -1516,7 +1592,7 @@ fn a_kept_runner_that_holds_more_than_the_person_was_shown_is_not_let_go() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash);
+    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash, &lists_nothing);
     let more = |to: &ToARunner| -> Result<Vec<String>, String> {
         let mut left = holds_a_stash(to)?;
         left.push("in project ide, HEAD of the project's own repository is at a commit no ref here reaches".to_owned());
@@ -1543,7 +1619,7 @@ fn a_kept_runner_whose_work_is_still_to_be_fetched_is_not_let_go() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
-    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash);
+    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash, &lists_nothing);
     let plane = std::path::Path::new("/planes/a");
     purlis_core::machine::update(&machine.config, |store| {
         store.remember(plane, 1);

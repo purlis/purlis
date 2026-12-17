@@ -113,6 +113,11 @@ impl ApiRoot {
 }
 
 impl ApiRoot {
+    /// The REST root, for a read this crate makes with no token ([`super::publicread`]).
+    pub(crate) fn rest(&self) -> &str {
+        &self.rest
+    }
+
     /// **Forge `kind`'s API on `host`, served at `base` on this machine** (#9501): the address
     /// [`ApiRoot::of`] names, its `https://` spelled `<base>/`, as the fake forge's loopback
     /// server serves `https://<host>/<path>` at `<base>/<host>/<path>`. Only a build with the

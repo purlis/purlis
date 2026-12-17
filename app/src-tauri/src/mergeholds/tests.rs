@@ -85,6 +85,7 @@ fn at(sha: &str) -> mergehold::Read {
             title: "Add the parser".to_owned(),
             author: "octo".to_owned(),
             squash: false,
+            conflicts: false,
         },
         facts: facts(),
     }

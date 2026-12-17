@@ -192,7 +192,7 @@ fn the_etag_store_is_the_machine_tiers_outlives_the_process_and_holds_no_token()
     rt.block_on(server.verify());
     let store = config
         .path()
-        .join("charter/forge-etags/v2/native-github-github.com-octocat");
+        .join("charter/forge-etags/v3/native-github-github.com-octocat");
     let files: Vec<_> = std::fs::read_dir(&store).unwrap().flatten().collect();
     assert_eq!(files.len(), 1);
     let written = std::fs::read_to_string(files[0].path()).unwrap();

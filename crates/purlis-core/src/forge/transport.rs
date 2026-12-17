@@ -135,6 +135,11 @@ pub struct Conditional {
     /// secrets ([`Call::never_kept`]): neither its body nor its tag is stored, and no stored tag
     /// is asked, so no file of the store ever holds such an answer.
     pub kept: bool,
+    /// **Whether its caller marked the answer keepable** ([`Call::keepable`], #9685). On GitLab
+    /// the store keeps only what is so marked: [`super::backend::Asker::send`] sends every other
+    /// GitLab `GET` [`Call::never_kept`], so a new endpoint is never kept by default. GitHub's
+    /// reads do not read it.
+    pub keepable: bool,
 }
 
 impl Default for Conditional {
@@ -143,6 +148,7 @@ impl Default for Conditional {
             ask: true,
             keep_body: true,
             kept: true,
+            keepable: false,
         }
     }
 }
@@ -216,6 +222,14 @@ impl Call {
         self
     }
 
+    /// **The same call, marked keepable** ([`Conditional::keepable`], #9685): its answer holds
+    /// no secret, and the ETag store may keep it. GitLab's store keeps nothing unmarked. A
+    /// call also built [`Call::never_kept`] is still never kept.
+    pub fn keepable(mut self) -> Call {
+        self.conditional.keepable = true;
+        self
+    }
+
     /// **The same call, its answer never stored** ([`Conditional::kept`]): for an answer that
     /// holds secrets, as a CI/CD variables list holds each value and a GitLab project record may
     /// hold its runners' registration token (#7214). Nothing of it reaches the ETag store, which
@@ -225,6 +239,7 @@ impl Call {
             ask: false,
             keep_body: false,
             kept: false,
+            keepable: false,
         };
         self
     }

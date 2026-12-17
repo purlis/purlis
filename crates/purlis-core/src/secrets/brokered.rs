@@ -1103,7 +1103,7 @@ fn fills_missing(asker: &Asker, ctx: &Ctx, wanted: &Wanted) -> Vec<super::ask::r
         if read_out_of_reach(ctx, persona, &wanted.vault, &[key]).is_some() {
             continue;
         }
-        let lacks = cmd::get_value(ctx, &v, key).map(zeroize::Zeroizing::new);
+        let lacks = cmd::get_value(ctx, &v, key);
         if lacks
             .as_ref()
             .is_err_and(|e| matches!(e.kind, super::Kind::NotFound | super::Kind::BrokenLink))
@@ -2841,7 +2841,7 @@ fn read_for_fill(
     if let Some(why) = read_out_of_reach(&ctx, persona, vault, &[key]) {
         return Err(why);
     }
-    let got = cmd::get_value(&ctx, &provider, key).map(zeroize::Zeroizing::new);
+    let got = cmd::get_value(&ctx, &provider, key);
     // And again once read: a link written meanwhile is seen, and what was read goes unused.
     if let Some(why) = read_out_of_reach(&ctx, persona, vault, &[key]) {
         return Err(why);
@@ -2892,7 +2892,9 @@ fn read_login(
     let read_once = |key: &str| {
         let mut once = || cmd::get_value(ctx, &v, key);
         let Some(missing) = missing else {
-            return once().map(Secret::new).map_err(|e| refused(&e));
+            return once()
+                .map(|mut value| Secret::new(std::mem::take(&mut *value)))
+                .map_err(|e| refused(&e));
         };
         let need = super::ask::Need {
             chat: Some(asker.chat),
@@ -2913,7 +2915,7 @@ fn read_login(
         };
         missing
             .read_asking(need, &mut once)
-            .map(Secret::new)
+            .map(|mut value| Secret::new(std::mem::take(&mut *value)))
             .map_err(|unread| match unread {
                 super::ask::Unread::Vault(e) => refused(&e),
                 super::ask::Unread::Asked(line) => format!("{line}, so nothing was filled"),
@@ -3770,6 +3772,22 @@ pub(crate) fn serve_recorded(
             program: &command[0],
         },
     );
+    // A tool's run that fails on its vault says where it came from (#8262): run by its plain
+    // name, "no vault named …" alone reads as the network refusing.
+    if let Ok(ready) = &declared {
+        vault_refused = vault_refused.map(|why| {
+            let name = &ready.tool.name;
+            // Where it is declared, as [`tools::keyed`]'s own sentences name it.
+            format!(
+                "{why} This run is {persona}'s tool {name}, declared at \
+                 {}.{}.{persona}.{}.{name} in {}.",
+                crate::sandbox::TABLE,
+                crate::sandbox::persona::KEY,
+                crate::sandbox::tools::KEY,
+                crate::sandbox::FILE,
+            )
+        });
+    }
     // Only a run a person can allow gets past a vault its persona may not use: never a server's,
     // and never where policy locks a vault to its persona (ADR 0112).
     let may_ask_for_the_vault = missing.is_some()
@@ -4075,12 +4093,19 @@ pub(crate) fn serve_recorded(
     } else {
         crate::sandbox::tools::a_run_starts_from
     };
+    // Nor the chat's own value for a variable its tool declares (#6963): a run that leaves a
+    // value out runs without that variable, never with the chat's in its place.
+    let tools_own: Vec<&str> = its_repository
+        .iter()
+        .flat_map(|ready| &ready.tool.values)
+        .map(|value| value.var.as_str())
+        .collect();
     let mut base: Vec<(OsString, OsString)> = wanted
         .environment
         .into_iter()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
-            may_hand_on(&k) && starts_from(&k)
+            may_hand_on(&k) && starts_from(&k) && !tools_own.contains(&k.as_ref())
         })
         .collect();
     for (k, v) in its_entry_sets.into_iter().filter(|(k, _)| may_hand_on(k)) {
@@ -4217,7 +4242,7 @@ pub(crate) fn serve_recorded(
                     if let Some(why) = read_out_of_reach(&ctx, persona, &wanted.vault, &[key]) {
                         return Err(super::VaultError::new(why));
                     }
-                    let got = cmd::get_value(&ctx, v, key).map(zeroize::Zeroizing::new);
+                    let got = cmd::get_value(&ctx, v, key);
                     // And again once read: a link written meanwhile is seen (#5795).
                     if let Some(why) = read_out_of_reach(&ctx, persona, &wanted.vault, &[key]) {
                         return Err(super::VaultError::new(why));

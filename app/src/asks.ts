@@ -650,6 +650,14 @@ export async function answerTaken(
           return { status: "ok" };
         }
         if (option === "refuse") return commands.refuseRunnerDispatch(plane, path.id);
+        // A dispatch of a chat here that names a pool is approved in its ask (#9677), once or
+        // kept for the chat or its persona in its workspace.
+        if (option === "approve")
+          return commands.approveRunnerDispatchKeeping(plane, path.id, "once");
+        if (option === "approve-chat")
+          return commands.approveRunnerDispatchKeeping(plane, path.id, "chat");
+        if (option === "approve-persona")
+          return commands.approveRunnerDispatchKeeping(plane, path.id, "persona");
         break;
       case "sign-in":
         // Sign in sends nothing (#2035): the project's window opens a shell tab where the core

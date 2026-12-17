@@ -508,6 +508,13 @@ dispatch` by each spelling it has (`--name`, `--to`, `--profile` first, and `rep
     editor chosen, the button asks for one.
     **ADR 0081 §3.**
 
+### The phone inbox — added 2026-12-17
+
+36. **A phone is a second client of purlis.** On an iPhone on the same private network as the
+    computer, the person sees what waits on them, answers it, reads the result and the diff, sends
+    a message, and stops or starts a chat. A project has one **home**, and every client attaches to
+    it. The spec is [`docs/phone-inbox.md`](phone-inbox.md). **ADR 0134.**
+
 ## Limits (acceptance)
 
 Only what a person would notice. Each limit after _Open chats_ and _Hot chats_, which are

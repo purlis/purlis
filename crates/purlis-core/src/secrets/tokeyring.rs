@@ -17,7 +17,7 @@
 use serde_json::Map;
 
 use super::registry::{self, Vault};
-use super::{Ctx, VaultError, keyring, plain_file};
+use super::{Ctx, VaultError, Zeroizing, keyring, plain_file};
 use crate::tui::Markup;
 
 /// The provider a plain-file vault is registered with.
@@ -102,9 +102,9 @@ pub fn move_to_keyring_with(
     };
     clear_an_old_index(ctx, &held)?;
     let file = plain_file::file_path(ctx, &plain)?;
-    let secrets: Vec<(String, String)> = plain_file::load(ctx, &plain, "secret")?
+    let secrets: Vec<(String, Zeroizing<String>)> = plain_file::load(ctx, &plain, "secret")?
         .iter()
-        .map(|(key, value)| (key.clone(), super::py_str(value)))
+        .map(|(key, value)| (key.clone(), Zeroizing::new(super::py_str(value))))
         .collect();
     let mut written: Vec<String> = Vec::new();
     let mut service = None;
@@ -180,7 +180,7 @@ fn write_all(
     store: &dyn keyring::Store,
     ctx: &Ctx,
     held: &Vault,
-    secrets: &[(String, String)],
+    secrets: &[(String, Zeroizing<String>)],
     service: &mut Option<String>,
     written: &mut Vec<String>,
 ) -> Result<(), VaultError> {
@@ -209,8 +209,8 @@ fn write_all(
         keyring::save_index(ctx, held, &index)?;
         written.push(key.clone());
         let kept = store.set(&made, key, value)?;
-        let back = store.get(&made, key)?.map(keyring::Secret::into_inner);
-        if back.as_deref() != Some(value.as_str()) {
+        let back = store.get(&made, key)?.map(keyring::Secret::into_zeroizing);
+        if back.as_ref().map(|back| back.as_str()) != Some(value.as_str()) {
             return Err(VaultError::new(format!(
                 "the keychain gave back something else for '{key}'"
             )));

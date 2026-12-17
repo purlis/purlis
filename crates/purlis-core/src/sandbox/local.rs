@@ -454,6 +454,11 @@ struct OnDisk {
     /// everywhere, and does not read this key at all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dispatch_mine_in: Vec<DispatchIn>,
+    /// **Your grants for a dispatch that names a pool** (#9677): a persona's chats, for work in
+    /// one workspace, may start on one pool. A key of its own, so a build that does not know it
+    /// reads no grant, never a wider one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dispatch_pool: Vec<PoolIn>,
     /// The project's grants limited to one workspace that you accepted on this machine
     /// (#1505). Kept apart from `dispatch_seen` and `dispatch_any_seen`, so accepting a grant
     /// for one workspace never accepts the same pair for every workspace, or the reverse.
@@ -534,6 +539,22 @@ impl DispatchIn {
             && self.any == any
             && (any || self.target == target)
             && self.workspace == workspace
+    }
+}
+
+/// One grant for a dispatch that names a pool (#9677), as this file keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PoolIn {
+    pub asking: String,
+    pub workspace: String,
+    pub pool: String,
+    #[serde(default)]
+    pub seen: u32,
+}
+
+impl PoolIn {
+    fn is(&self, asking: &str, workspace: &str, pool: &str) -> bool {
+        self.asking == asking && self.workspace == workspace && self.pool == pool
     }
 }
 
@@ -2704,6 +2725,8 @@ pub enum DispatchKind {
     Any,
     /// A grant of yours for one workspace (`dispatch_mine_in`).
     MineIn,
+    /// A grant of yours for a dispatch that names a pool (`dispatch_pool`, #9677).
+    MinePool,
     /// A pair of the project's this machine accepted (`dispatch_seen`).
     Seen,
     /// "Any persona" of the project's this machine accepted (`dispatch_any_seen`).
@@ -2717,10 +2740,11 @@ pub enum DispatchKind {
 }
 
 impl DispatchKind {
-    const ALL: [DispatchKind; 8] = [
+    const ALL: [DispatchKind; 9] = [
         DispatchKind::Mine,
         DispatchKind::Any,
         DispatchKind::MineIn,
+        DispatchKind::MinePool,
         DispatchKind::Seen,
         DispatchKind::AnySeen,
         DispatchKind::SeenIn,
@@ -2734,6 +2758,7 @@ impl DispatchKind {
             DispatchKind::Mine => "mine",
             DispatchKind::Any => "any",
             DispatchKind::MineIn => "mine-in",
+            DispatchKind::MinePool => "mine-pool",
             DispatchKind::Seen => "seen",
             DispatchKind::AnySeen => "any-seen",
             DispatchKind::SeenIn => "seen-in",
@@ -2747,7 +2772,11 @@ impl DispatchKind {
     fn yours(self) -> bool {
         matches!(
             self,
-            DispatchKind::Mine | DispatchKind::Any | DispatchKind::MineIn | DispatchKind::Dormant
+            DispatchKind::Mine
+                | DispatchKind::Any
+                | DispatchKind::MineIn
+                | DispatchKind::MinePool
+                | DispatchKind::Dormant
         )
     }
 }
@@ -2804,6 +2833,9 @@ fn dispatch_answers(held: &OnDisk) -> Vec<(DispatchKind, String)> {
     }
     for one in &held.dispatch_mine_in {
         out.push((DispatchKind::MineIn, limited_text(one)));
+    }
+    for one in &held.dispatch_pool {
+        out.push((DispatchKind::MinePool, pool_text(one)));
     }
     for said in held.dispatch_seen.iter().flatten() {
         out.push((DispatchKind::Seen, said.clone()));
@@ -3049,6 +3081,7 @@ pub fn clear_dispatch_grants(root: &Path) -> io::Result<()> {
         held.dispatch_mine.clear();
         held.dispatch_any.clear();
         held.dispatch_mine_in.clear();
+        held.dispatch_pool.clear();
         held.dispatch_seen = Some(Vec::new());
         held.dispatch_any_seen.clear();
         held.dispatch_seen_in.clear();
@@ -3231,6 +3264,11 @@ fn granted_names(held: &OnDisk) -> Vec<String> {
         if !one.any {
             add(&one.target);
         }
+    }
+    // A pool grant names its asking persona too (#9677): one removed and made again under the
+    // name holds none of what the old one was given.
+    for one in &held.dispatch_pool {
+        add(&one.asking);
     }
     names
 }
@@ -3427,6 +3465,8 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
                 }
             }
         }
+        // A pool grant (#9677) names no condition a record set aside could keep, so it ends.
+        held.dispatch_pool.retain(|one| !gone(&one.asking));
         for one in &out.grants {
             if !held.dispatch_dormant.contains(one) {
                 held.dispatch_dormant.push(one.clone());
@@ -3737,6 +3777,67 @@ pub fn dispatch_seen_in(root: &Path) -> Vec<DispatchIn> {
     let held = read(root);
     let seen = held.dispatch_seen_in.clone();
     counting(root, &held, DispatchKind::SeenIn, seen, limited_text)
+}
+
+/// Your grants for a dispatch that names a pool (#9677) that count here: each whose seal
+/// holds where seals decide.
+pub fn dispatch_mine_pool(root: &Path) -> Vec<PoolIn> {
+    let held = read(root);
+    let mine = held.dispatch_pool.clone();
+    counting(root, &held, DispatchKind::MinePool, mine, pool_text)
+}
+
+/// Keeps `grant` among your pool grants, in one write, sealed as the person's answer of now.
+pub fn keep_dispatch_pool(root: &Path, grant: &PoolIn) -> io::Result<()> {
+    change_sealing(
+        root,
+        &[(DispatchKind::MinePool, pool_text(grant))],
+        |held| {
+            held.dispatch_pool
+                .retain(|one| !one.is(&grant.asking, &grant.workspace, &grant.pool));
+            held.dispatch_pool.push(grant.clone());
+        },
+    )
+}
+
+/// Takes the pool grant of `asking` in `workspace` for `pool` away. Whether it was there.
+pub fn drop_dispatch_pool(
+    root: &Path,
+    asking: &str,
+    workspace: &str,
+    pool: &str,
+) -> io::Result<bool> {
+    let mut was = false;
+    change(root, |held| {
+        let before = held.dispatch_pool.len();
+        held.dispatch_pool
+            .retain(|one| !one.is(asking, workspace, pool));
+        was = held.dispatch_pool.len() != before;
+    })?;
+    Ok(was)
+}
+
+/// Takes every grant for `pool` away, in every workspace and for every persona: a pool removed
+/// and added again under its name inherits none of them (#9677). How many went.
+pub fn drop_dispatch_pool_named(root: &Path, pool: &str) -> io::Result<usize> {
+    if !read(root).dispatch_pool.iter().any(|one| one.pool == pool) {
+        return Ok(0);
+    }
+    let mut gone = 0;
+    change(root, |held| {
+        let before = held.dispatch_pool.len();
+        held.dispatch_pool.retain(|one| one.pool != pool);
+        gone = before - held.dispatch_pool.len();
+    })?;
+    Ok(gone)
+}
+
+/// The text a pool grant is sealed as, with the count of times its workspace was seen gone.
+fn pool_text(one: &PoolIn) -> String {
+    format!(
+        "{} -> pool {} in {} #{}",
+        one.asking, one.pool, one.workspace, one.seen
+    )
 }
 
 /// What this machine knows of the workspaces limited grants name.

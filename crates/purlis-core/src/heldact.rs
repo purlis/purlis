@@ -517,10 +517,14 @@ pub enum Refused {
     /// A commit the push is compared with could not be read, so purlis could not look at what it
     /// changes, for this reason in purlis's words (#8243): trying again reads it again.
     CannotCheck(String),
-    /// The tip does not contain the commit the push would be made on, named here as the person
-    /// knows it (`main`, or the branch on the forge): one commit on it with the tip's files would
-    /// undo what it has that the tip lacks (#7690).
+    /// The tip does not contain the default branch's tip, named here (`main`), which the push of a
+    /// branch new to the forge would be made on: one commit on it with the tip's files would undo
+    /// what it has that the tip lacks (#7690).
     Behind(String),
+    /// The tip does not contain the branch's own tip on the forge, the branch named here, which
+    /// the push would be made on (#7690). Its CI files are compared with the default branch's tip
+    /// all the same (#9782).
+    BehindItsBranch(String),
     /// The host or the organization forbids the person forking the repo.
     ForkNotAllowed(Repo),
     /// The forge did not say, in its words.

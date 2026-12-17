@@ -2235,6 +2235,7 @@ export const commands = {
 	dismissRunnerWrite: __WINDOW_ONLY_RESULT,
 	runnerDispatch: __WINDOW_ONLY_RESULT,
 	approveRunnerDispatch: __WINDOW_ONLY_RESULT,
+	approveRunnerDispatchKeeping: __WINDOW_ONLY_RESULT,
 	refuseRunnerDispatch: __WINDOW_ONLY_RESULT,
 	setChatsRunOn: __WINDOW_ONLY_RESULT,
 	followProjectChatsRunOn: __WINDOW_ONLY_RESULT,
@@ -2245,6 +2246,8 @@ export const commands = {
 	poolHeldRunners: __WINDOW_ONLY_RESULT,
 	sendLeavesOut: __WINDOW_ONLY_RESULT,
 	setSendLeavesOut: __WINDOW_ONLY_RESULT,
+	sendFromForge: __WINDOW_ONLY_RESULT,
+	setSendFromForge: __WINDOW_ONLY_RESULT,
 	/**  Look for a newer charter now. The answer arrives as [`CHECKED`] or [`FAILED`]. */
 	checkForUpdate: () => __TAURI_INVOKE<void>("check_for_update"),
 	installUpdate: __WINDOW_ONLY,
@@ -2964,7 +2967,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -3892,6 +3895,11 @@ export type AskSource =
  *  person's Approve.
  */
 "runner-dispatch" | 
+/**
+ *  **A dispatch of a chat of this machine that names a pool to run on** (#9677): held for the
+ *  person, who answers it in the ask itself, once or kept for the chat or its persona.
+ */
+"pool-move" | 
 /**  A prompt shown in the harness's own terminal that purlis holds nothing for. */
 "terminal" | 
 /**  A chat whose turn ended with the next move the person's. */
@@ -9006,6 +9014,23 @@ export type InvisibleMark = {
 	said: string,
 };
 
+/**
+ *  **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
+ *  chat's later dispatches to the same pool: once, for this chat, or for its persona in its
+ *  workspace. A locked policy and an unattended chat are asked as they were: this answers only
+ *  where the task runs.
+ */
+export type Keep = 
+/**  This dispatch only. */
+"once" | 
+/**  This chat's dispatches to this pool, while it runs. */
+"chat" | 
+/**
+ *  This persona's chats, for work in this workspace, to this pool: a standing grant, listed
+ *  in Settings, which Revoke takes away.
+ */
+"persona";
+
 /**  How much of the brief the record holds. */
 export type Kept = 
 /**  All of it. */
@@ -12208,10 +12233,14 @@ export type PoolCodeSettingRow = {
 	help: string,
 	/**  The value in force, as its choices say it. */
 	value: string,
-	/**  purlis's default, as its choices say it. */
+	/**  The value in force, in the words it is picked by. */
+	value_said: string,
+	/**  purlis's default, in the words it is picked by. */
 	default_said: string,
 	/**  Every value it takes, in order. */
 	choices: string[],
+	/**  The words each of `choices` is picked by, in the same order. */
+	choices_said: string[],
 	/**
 	 *  Where its value comes from: the window words it, and Reset has something to forget only
 	 *  where the person set it or it could not be read.

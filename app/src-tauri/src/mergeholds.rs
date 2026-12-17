@@ -65,8 +65,8 @@ use purlis_core::forge::proxy::MergeWaits;
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
-    self, Base, ByForge, HeadSha, Holds, Invalid, LandedRead, MergeKey, OnHost, Raised, Refreshed,
-    Repo, Request, Reread, Seen, TheLock, Watched,
+    self, Base, ByForge, HeadSha, Holds, Invalid, LandAs, LandedRead, MergeKey, OnHost, Raised,
+    Refreshed, Repo, Request, Reread, Seen, TheLock, Watched,
 };
 use purlis_core::mergequeued::{self, Queued};
 
@@ -106,6 +106,22 @@ pub struct MergeHolds {
     /// place of the forge ([`MergeHolds::forge_says_for_a_test`]).
     #[cfg(test)]
     landed_for_a_test: Mutex<Option<Option<Landing>>>,
+    /// Where a test set it, the transport every read of a request goes over in place of the
+    /// project's forge ([`MergeHolds::forge_over_for_a_test`], #9752).
+    #[cfg(test)]
+    read_over_for_a_test: Mutex<Option<ReadOver>>,
+}
+
+/// The transport a test's project reads requests over (#9752).
+#[cfg(test)]
+#[derive(Clone)]
+struct ReadOver(std::sync::Arc<dyn purlis_core::forge::transport::Transport>);
+
+#[cfg(test)]
+impl std::fmt::Debug for ReadOver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ReadOver")
+    }
 }
 
 /// A request the watch asks the forge about, and how many rounds in a row it has not said.
@@ -404,6 +420,34 @@ impl MergeHolds {
             .unwrap_or_else(PoisonError::into_inner) = Some(landing);
     }
 
+    /// **The project's requests are read over `transport`** (#9752), a fake forge's, so a test
+    /// that drives the app's own project raises its asks from what that forge says.
+    #[cfg(test)]
+    pub(crate) fn forge_over_for_a_test(
+        &self,
+        transport: std::sync::Arc<dyn purlis_core::forge::transport::Transport>,
+    ) {
+        *self
+            .read_over_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ReadOver(transport));
+    }
+
+    /// The backend a request of the repo `on` names is read with: the project's forge, or the
+    /// transport a test set ([`MergeHolds::forge_over_for_a_test`]).
+    fn reads_with(&self, on: &OnForge) -> Box<dyn ForgeBackend> {
+        #[cfg(test)]
+        if let Some(ReadOver(transport)) = self
+            .read_over_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return on.forge.backend_over(transport);
+        }
+        on.backend()
+    }
+
     /// **The read of where `one` landed that a retarget waits on** (#9592): the one still at the
     /// forge, or one `start`ed now where none is, and whether it is the first: **joined**, begun
     /// before this retarget arrived (#9625). A read that has answered is not asked again: the
@@ -596,7 +640,7 @@ impl Project for Held {
         lock: TheLock,
     ) -> Result<mergehold::Read, String> {
         mergehold::read_with(
-            on.backend().into(),
+            self.merge_holds().reads_with(on).into(),
             &on.path,
             number,
             within,
@@ -757,6 +801,37 @@ pub fn asked(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
 /// cold read takes ([`mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`], #9317).
 pub fn handed(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
     asked_within(held, ask, mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN)
+}
+
+/// **What the forge route's 403 says of a merge it handed over** as `answered` (#9728): ADR 0128
+/// D8.1's one sentence, then the ask named as its row in Asks draws it, which the app's answer
+/// ends with (#9752: never a second sentence that the person is asked); or why nobody was asked,
+/// such as a request that conflicts with its base. The one sentence keeps the hook's rule (#9782):
+/// not another way, and, for a pinned request, a moved head is asked again pinned to it.
+pub(crate) fn route_said(request: &Request, answered: &Answer) -> String {
+    use purlis_core::heldact::said;
+    let requested = purlis_core::heldact::Requested::Merge(request.clone());
+    match answered {
+        Answer::MergeHeld { said: answer } => {
+            let asked = said::asked(&requested);
+            let not = match request.act {
+                LandAs::Merge => "don't merge it another way",
+                LandAs::Enqueue => "don't merge or queue it another way",
+            };
+            let pinned = if request.pin.is_some() {
+                ", and if a push moves its head, ask again pinned to it"
+            } else {
+                ""
+            };
+            let asked = format!("{}; {not}{pinned}.", asked.trim_end_matches('.'));
+            match answer.find(said::MERGE_NAMED) {
+                Some(at) => format!("{asked} {}", &answer[at..]),
+                None => asked,
+            }
+        }
+        Answer::No { why } => format!("purlis did not hold this {}: {why}", requested.word()),
+        _ => format!("purlis did not hold this {}.", requested.word()),
+    }
 }
 
 /// [`asked`], the forge read within `within`.
@@ -1100,6 +1175,18 @@ fn raise(
             head: HeadSha::try_from(read.at.sha.as_str()).map_err(|why| why.to_string())?,
             base: Base::try_from(read.at.base.as_str()).map_err(|why| why.to_string())?,
         };
+        // The forge refuses to land a request that conflicts with its base, so a press could
+        // never perform it: nobody is asked (#9728). The base named is the one checked, quoted,
+        // and an ask of the chat's that already waits for the request is said (#9752).
+        if read.at.conflicts {
+            let waiting = holds
+                .every()
+                .iter()
+                .any(|one| one.session == chat && one.key.same_request(&key));
+            return Err(purlis_core::heldact::said::conflicts(
+                request, &key.base, waiting,
+            ));
+        }
         // Refused before it is raised, so a read on another forge never refreshes the ask.
         if holds.forge_of(chat, &key).is_some_and(|was| was != on) {
             return Err(format!(
@@ -1155,7 +1242,12 @@ fn raise(
     // A try again at a moved head is one path that finds the move (Q277).
     counted(project);
     project.moved();
-    Ok(mergehold::handed_said(&request))
+    // The ask named as its row draws it, so the chat can say which one it waits on (#9728).
+    Ok(format!(
+        "{} {}",
+        mergehold::handed_said(&request),
+        purlis_core::heldact::said::merge_naming(request.act, &key)
+    ))
 }
 
 /// The repo and head a press names, checked as they are made: a refusal is the core's
@@ -1865,3 +1957,7 @@ fn stopped_waiting(project: &dyn Project, host: &str, repo: &str, number: u32) {
 #[cfg(test)]
 #[path = "mergeholds/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mergeholds/journey.rs"]
+pub(crate) mod journey;

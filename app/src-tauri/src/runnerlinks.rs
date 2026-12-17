@@ -989,6 +989,55 @@ pub fn repos_held_on(to: &ToARunner) -> Result<Option<Held>, String> {
     .map_err(|why| crate::devices::shown_safely(&why))
 }
 
+/// **Which of `wants` the successor `to` is free to be seeded with** (#9359, D13): its host's
+/// order of each repository is asked first, so one it takes a send of now (`busy`) or holds
+/// already is left out. A successor that cannot be asked takes no send of ours, so all are named:
+/// the seed leaves alone what is there, and publishes by one rename.
+#[cfg(unix)]
+pub fn free_to_seed(
+    to: &ToARunner,
+    wants: Vec<purlis_core::codelink::Want>,
+) -> Vec<purlis_core::codelink::Want> {
+    use purlis_session_protocol::session::{Answer, BUSY, Command};
+    let within = purlis_core::codelink::held::LOOK_WITHIN + to.answer;
+    let asked = on_one_link_within(to, HeldTo::Ours(within), async |linked| {
+        let client = linked.map_err(|down| down.why)?;
+        let mut free = Vec::new();
+        for want in &wants {
+            client
+                .hold_project(&want.project, "")
+                .await
+                .map_err(|why| refused_by_the_runner(&why))?;
+            let held = client
+                .call(Command::HeadsHeld {
+                    project: want.project.clone(),
+                    repo: want.repo.clone(),
+                    waits: true,
+                })
+                .await;
+            let taken = match held {
+                Ok(Answer::Code { heads, .. }) => !heads.is_empty(),
+                Err(purlis_session_protocol::session::CallError::Refused(refusal)) => {
+                    refusal.code == BUSY
+                }
+                _ => false,
+            };
+            if !taken {
+                free.push(want.clone());
+            }
+        }
+        Ok(free)
+    });
+    asked.unwrap_or_else(|why| {
+        tracing::warn!(
+            step = "code_seed",
+            "purlis: the successor was not asked what it takes now: {}",
+            crate::devices::shown_safely(&why)
+        );
+        wants.clone()
+    })
+}
+
 /// **What the runner `to` holds that no fetch brings here** (ruled 2026-11-07), in sentences,
 /// each project found among those this machine knows in `config`
 /// ([`purlis_core::pools::left_beyond_a_fetch`]). Why, where it did not list.

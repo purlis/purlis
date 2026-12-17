@@ -183,12 +183,26 @@ pub enum Refusal {
     /// An administrator's policy pins this forge as never allowed (ADR 0128 D3g): refused for
     /// the chat entirely, whatever its repos and whoever is signed in.
     Pinned,
+    /// A search of the chat's own repo whose query the route does not read as scoped to it, and
+    /// why (#9393, #7689).
+    SearchNotCarried(SearchRef),
     /// A workflow dispatch (`POST actions/workflows/{id}/dispatches`) whose `ref` is not a branch
     /// this chat owns, and why (#8381).
     WorkflowDispatch(DispatchRef),
     /// A GitLab job's or pipeline's retry (`POST jobs/{id}/retry`, `POST pipelines/{id}/retry`)
     /// whose ref is not a branch this chat owns, and why (G9b-D, part of #7795).
     CiRetry(RetryRef),
+}
+
+/// **Why a search of the chat's own repo was refused** (#9393, #7689).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchRef {
+    /// `OR`, `AND` or `NOT`, which can widen a search past the repo it names.
+    Operator,
+    /// A quoted value holding `repo:`, `org:` or another qualifier that says which repos.
+    QuotedScope,
+    /// A quoted value holding a `:` anywhere but a label's or a milestone's ASCII value.
+    QuotedColon,
 }
 
 /// **Why a GitLab retry was refused** (G9b-D, the person's ruling of 2026-12-10 on #7795): the
@@ -305,7 +319,9 @@ impl Refusal {
             Self::QuickAction => Some(
                 "of GitLab's quick actions only /label and /unlabel with labels by name (~bug, ~\"needs review\"), /assign_reviewer or /reviewer with @usernames, and /estimate with a duration (1d 4h) are carried, one action to a line: leave every other one out of the text, set a milestone through the API's milestone_id, and set other labels through the API's labels field",
             ),
-            Self::LabelById => Some("name labels in the API's labels field, not by id"),
+            Self::LabelById => Some(
+                "labels are carried by name, never by id, and `gh`'s --label sends ids: create with `gh api repos/OWNER/REPO/issues -f title=... -f body=... -f 'labels[]=NAME'`, or add to an issue or pull request there is with `gh api -X POST repos/OWNER/REPO/issues/N/labels -f 'labels[]=NAME'` (on GitLab, `glab api -X PUT projects/ID/issues/N -f add_labels=NAME`)",
+            ),
             Self::RetargetWhileAsked => Some(
                 "a merge ask waits on this request in the window, so a chat does not change its base while it waits: ask the person to withdraw the ask (Don't merge) first, or retarget once it is settled and ask for the merge again",
             ),
@@ -342,15 +358,43 @@ impl Refusal {
                 "push your commits to a branch with another name; or ask the person to make this one on the forge, then push to it and answer the ask Let this chat push it",
             ),
             Self::UnownedPullHead => Some(
-                "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. Ask the person to open a pull request from another chat's branch. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
+                "open a pull request only from a branch this chat pushed itself, or one the person let it push (push to the branch from this chat: the refusal raises the ask Let this chat push it in the window), and open it again once it is this chat's. For a branch a repo workflow pushed, or another chat's, a push of the commit it already holds moves nothing and raises no ask: cut a fresh branch folder off the default branch (`purlis worktree add <repo> <piece>`), bring the change in, commit, push it with `purlis worktree push`, and open the pull request from that branch. Ask the person to open a pull request from another chat's branch as it stands. Deleting the source branch on merge is asked only on a branch this chat pushed itself",
             ),
             Self::RefWrite => Some(REF_WRITE_ADVICE),
             Self::RefDelete => Some(REF_DELETE_ADVICE),
             Self::RefTag => Some(REF_TAG_ADVICE),
             Self::CommitWrite => Some(COMMIT_WRITE_ADVICE),
+            // The source says no more than that it has none, so this covers a sign-in that is
+            // missing or ended, one that may not serve this repo, and a forge it could not reach
+            // to renew one (#8662). `gitsay` has git's shorter line.
+            Self::NoCredential => Some(
+                "purlis has no sign-in it can use for this repo just now, so nothing was sent: ask the person to check Settings › You › Accounts (sign in, or sign in again); if the account is fine, the forge may not have been reachable, so try once more later, and do not poll",
+            ),
+            Self::CredentialRenewing => Some(
+                "purlis's sign-in to this forge is renewing, so nothing was sent; try again in a minute",
+            ),
+            Self::SearchNotCarried(why) => Some(why.advice()),
             Self::WorkflowDispatch(why) => Some(why.advice()),
             Self::CiRetry(why) => Some(why.advice()),
             _ => None,
+        }
+    }
+}
+
+impl SearchRef {
+    /// What the chat is told: why, and what would be carried.
+    #[must_use]
+    pub fn advice(self) -> &'static str {
+        match self {
+            Self::Operator => {
+                "a search with OR, AND or NOT can reach past the repo it names, so it is not carried: run one search for each term, with `gh issue list --search TERM` (or `gh pr list`), or `gh api -X GET search/issues -f q='repo:OWNER/REPO TERM'`"
+            }
+            Self::QuotedColon => {
+                "a quoted value with a colon is searched only under label: or milestone:, and in ASCII: leave the value or its colon out of the search"
+            }
+            Self::QuotedScope => {
+                "a quoted value that holds repo:, org:, user:, owner:, team: or enterprise: is not carried, because the forge may read it as that qualifier: search without that word and its colon"
+            }
         }
     }
 }
@@ -1670,9 +1714,8 @@ impl ChatPolicy {
                     .iter()
                     .all(|(k, _)| ["q", "sort", "order", "per_page", "page"].contains(&k.as_str()));
                 let one_q = target.query.iter().filter(|(k, _)| k == "q").count() == 1;
-                let at = target
-                    .query_value("q")
-                    .and_then(|q| graphql::search_repo(q, &candidates));
+                let q = target.query_value("q");
+                let at = q.and_then(|q| graphql::search_repo(q, &candidates));
                 return match at {
                     Some(at) if only_known && one_q => Ok(allowed(
                         candidates[at],
@@ -1681,7 +1724,10 @@ impl ChatPolicy {
                         segments,
                         &target,
                     )),
-                    _ => Err(Refusal::OtherRepo),
+                    _ => Err(q
+                        .filter(|_| only_known && one_q)
+                        .and_then(|q| graphql::search_refusal(q, &candidates))
+                        .map_or(Refusal::OtherRepo, Refusal::SearchNotCarried)),
                 };
             }
         }

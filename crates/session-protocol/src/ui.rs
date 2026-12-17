@@ -1246,6 +1246,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // What a workspace's sends to a runner leave out (#2046): the person's list, in their window.
     "send_leaves_out",
     "set_send_leaves_out",
+    // Where a workspace's history may come from on a runner (#9364), in the same settings.
+    "send_from_forge",
+    "set_send_from_forge",
     // A runner chat's held change to the project (#2046): only the person's press applies it,
     // and the change whole, for its own tab, is the person's to read.
     "apply_runner_write",
@@ -1255,6 +1258,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // the ask whole, for its own tab, is the person's to read.
     "runner_dispatch",
     "approve_runner_dispatch",
+    // Approve with a standing grant (#9677): once, or kept for the chat or its persona.
+    "approve_runner_dispatch_keeping",
     "refuse_runner_dispatch",
     // Taking a browser over, driving it and handing it back (#2014): what the person types into
     // a page is theirs, and only the window, where they see it, sends it.

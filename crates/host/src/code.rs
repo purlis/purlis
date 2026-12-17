@@ -31,11 +31,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use purlis_session_protocol::code::{self, Header};
+use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::code::{self, BundleSha256, Header, SendId};
 use purlis_session_protocol::session::{self, Answer, CodeHeld, CodeRef, Peer, Refusal};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::hosting::Hosting;
+
+mod partials;
+pub(crate) use partials::Partials;
+use partials::{Cut, Partial, Receiving};
 
 /// The longest one transfer of code may take, its bytes and its git calls together.
 pub const TRANSFER_WITHIN: Duration = Duration::from_secs(600);
@@ -201,6 +207,30 @@ pub trait Code: Send + Sync + 'static {
         Err(moves_none())
     }
 
+    /// **Where the quarantine keeps the forge repository at `address`** (1.113, #9362): what a
+    /// host orders fetches of it by, made of the address's parsed parts. Refused for an
+    /// address no fetch is made from. A binary that fetches nothing refuses it.
+    fn forge_repository(&self, address: &str) -> Result<PathBuf, Refusal> {
+        let _ = address;
+        Err(moves_none())
+    }
+
+    /// **Fetch `fetch`'s wants from a forge into the quarantine, then into the repository at
+    /// `repo` in the project at `project`** (1.113, #9362, D6 of #9337): answers the wants the
+    /// repository holds after it, each as `refs/purlis/forge/<role>`; one the forge does not
+    /// serve costs only itself. Ends as soon as [`ForgeFetch::dropped`] is raised, at
+    /// [`ForgeFetch::until`], and past [`ForgeFetch::most_bytes`] ([`session::OVER_SIZE`]). A
+    /// binary that fetches nothing refuses it.
+    fn fetch_forge(
+        &self,
+        project: &Path,
+        repo: &str,
+        fetch: &ForgeFetch<'_>,
+    ) -> Result<Vec<session::ForgeWant>, Refusal> {
+        let _ = (project, repo, fetch);
+        Err(moves_none())
+    }
+
     /// **A program is about to start on this host, which keeps its projects in `projects`**
     /// (#4781): told before each, so what a task leaves outside its project since the first is
     /// known as its own, after the host starts again too (#4933). Refused, the program does not
@@ -253,6 +283,26 @@ pub trait Code: Send + Sync + 'static {
         let _ = (project, workspace, repos);
         BTreeMap::new()
     }
+}
+
+/// **One forge fetch, as the host hands it to its binary** (1.113, #9362).
+pub struct ForgeFetch<'a> {
+    /// The confirmed forge repository's address, as the window named it.
+    pub address: &'a str,
+    /// The commits wanted, each with its role.
+    pub wants: &'a [session::ForgeWant],
+    /// The commits the clone holds that the wants stand on, as the window named them.
+    pub bases: &'a [String],
+    /// The most bytes the forge may send.
+    pub most_bytes: u64,
+    /// When it is out of time.
+    pub until: std::time::Instant,
+    /// Raised by a `code_drop` naming its send, or as its time runs out.
+    pub dropped: &'a AtomicBool,
+    /// Told how far it has come, numbers and a phase alone.
+    pub told: &'a (dyn Fn(u64, session::FetchPhase) + Sync),
+    /// The id of the project it is for.
+    pub project: &'a str,
 }
 
 /// **A conversation a moving chat carries** (1.44, #2048): what `take_conversation` and
@@ -328,6 +378,17 @@ struct Room {
 }
 
 impl Room {
+    /// The room for a send that names `held`, only its rest where it goes on from a partial.
+    fn needed_by(held: Option<CodeHeld>, free: Option<u64>) -> Room {
+        Room {
+            needs: held.and_then(|held| {
+                held.bytes
+                    .map(|bytes| bytes.saturating_sub(held.from.unwrap_or(0)))
+            }),
+            free,
+        }
+    }
+
     /// Refused [`session::NO_ROOM`], in `why`, with its numbers as data.
     fn refused(self, why: impl std::fmt::Display) -> Refusal {
         Refusal {
@@ -378,7 +439,7 @@ struct Sends {
     /// The number the last one was given.
     last: u64,
     /// Each, by its number, with the id its client named it by.
-    taking: BTreeMap<u64, Option<u64>>,
+    taking: BTreeMap<u64, Option<SendId>>,
 }
 
 impl Orders {
@@ -399,7 +460,7 @@ impl Order {
     /// **A send of this repository**, named `send_id` by its client, held until the claim is
     /// dropped. One that `waits` is refused while another is held; one that doesn't is not, and
     /// waits its turn when it takes ([`Claim::turn`]).
-    fn claim(self: Arc<Self>, send_id: Option<u64>, waits: bool) -> Result<Claim, Refusal> {
+    fn claim(self: Arc<Self>, send_id: Option<SendId>, waits: bool) -> Result<Claim, Refusal> {
         let mut sends = self.sends();
         if waits {
             sends.refuse_while_taking(send_id)?;
@@ -437,7 +498,7 @@ fn waits_on_busy(waits: bool, peer: &Peer) -> bool {
 impl Sends {
     /// [`session::BUSY`] while any send is held: naming `send_id` where that send is one of
     /// them, else the first that named itself.
-    fn refuse_while_taking(&self, send_id: Option<u64>) -> Result<(), Refusal> {
+    fn refuse_while_taking(&self, send_id: Option<SendId>) -> Result<(), Refusal> {
         if self.taking.is_empty() {
             return Ok(());
         }
@@ -477,6 +538,172 @@ impl Drop for Claim {
     fn drop(&mut self) {
         self.order.sends().taking.remove(&self.number);
     }
+}
+
+/// **The forge fetches running on a host, by their send** (#9362, D10.7 of #9337): what a
+/// `code_drop` naming a send raises.
+#[derive(Default)]
+pub(crate) struct Fetches {
+    running: Mutex<HashMap<u64, Vec<Arc<AtomicBool>>>>,
+}
+
+impl Fetches {
+    /// A fetch of `send_id` runs until what this answers is dropped; raised, it ends.
+    fn running(&self, send_id: u64) -> Running<'_> {
+        let dropped = Arc::new(AtomicBool::new(false));
+        self.held()
+            .entry(send_id)
+            .or_default()
+            .push(Arc::clone(&dropped));
+        Running {
+            fetches: self,
+            send_id,
+            dropped,
+        }
+    }
+
+    /// Ends every fetch of `send_id` that runs: whether one did.
+    pub(crate) fn end(&self, send_id: u64) -> bool {
+        let held = self.held();
+        let running = held.get(&send_id).map(Vec::as_slice).unwrap_or_default();
+        for one in running {
+            one.store(true, Ordering::SeqCst);
+        }
+        !running.is_empty()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Vec<Arc<AtomicBool>>>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// One forge fetch [`Fetches`] holds, let go of as it is dropped.
+struct Running<'a> {
+    fetches: &'a Fetches,
+    send_id: u64,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut held = self.fetches.held();
+        if let Some(running) = held.get_mut(&self.send_id) {
+            running.retain(|one| !Arc::ptr_eq(one, &self.dropped));
+            if running.is_empty() {
+                held.remove(&self.send_id);
+            }
+        }
+    }
+}
+
+/// **What a `fetch_forge` asks** (1.113, #9362), its project and repository apart.
+pub(crate) struct FetchAsked {
+    pub(crate) address: String,
+    pub(crate) wants: Vec<session::ForgeWant>,
+    pub(crate) bases: Vec<String>,
+    pub(crate) most_bytes: u64,
+    pub(crate) within_secs: u64,
+    pub(crate) send_id: u64,
+    pub(crate) waits: bool,
+}
+
+/// **How often a fetch's progress is told** at most: a phase that changes is told at once.
+pub const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// **A send that can be resumed** (#9353): one its client named with its length, its SHA-256
+/// and its id.
+#[derive(Clone, Copy)]
+struct Resumable {
+    id: SendId,
+    bytes: u64,
+    sha256: BundleSha256,
+    from: Option<u64>,
+}
+
+impl Resumable {
+    fn of(held: Option<CodeHeld>) -> Option<Resumable> {
+        let held = held?;
+        Some(Resumable {
+            id: held.send_id?,
+            bytes: held.bytes?,
+            sha256: held.sha256?,
+            from: held.from,
+        })
+    }
+}
+
+fn wrong_offset(bytes_held: u64) -> Refusal {
+    Refusal {
+        code: session::WRONG_OFFSET.into(),
+        why: format!(
+            "this runner holds {bytes_held} bytes of this send, so nothing was taken; send the \
+             rest from there"
+        ),
+        data: session::RefusalData {
+            bytes_held: Some(bytes_held),
+            ..session::RefusalData::default()
+        }
+        .held(),
+    }
+}
+
+/// A send that did not bring what it named, so nothing was taken.
+fn came_short(why: String) -> Refusal {
+    Refusal {
+        code: session::CAME_SHORT.into(),
+        why,
+        data: None,
+    }
+}
+
+/// A send ended while it was still coming, by `code_resume` or `code_drop`.
+fn stopped() -> Refusal {
+    came_short("the send was ended before all of it had arrived, so nothing was taken".to_owned())
+}
+
+/// Whether a take refused so would be refused again however it was sent, so nothing of the
+/// send is worth keeping.
+fn no_resume_mends(refusal: &Refusal) -> bool {
+    [session::MISSING_BASE, session::TOO_LARGE, session::NO_ROOM].contains(&refusal.code.as_str())
+}
+
+/// **Reads the rest of a resumable send from `stream` into its partial**, and answers only once
+/// the partial holds what the send named.
+async fn take_rest(
+    stream: &mut purlis_session_protocol::link::Stream,
+    receiving: &mut Receiving,
+    named: Resumable,
+    partials: &Partials,
+    room: Room,
+) -> Result<u64, Refusal> {
+    let cut = receiving.read(stream, named.bytes).await;
+    let partial = receiving.partial();
+    let (held, sha256) = partial.so_far();
+    let whole = named.bytes;
+    let refused = match cut {
+        Cut::Ended if held < whole => {
+            return Err(came_short(format!(
+                "the bundle came short: {held} of its {whole} bytes arrived, so nothing was taken"
+            )));
+        }
+        Cut::Ended if sha256 == named.sha256 => return Ok(held),
+        Cut::Ended => came_short(
+            "the bytes that arrived are not the bundle the send named, so nothing was taken"
+                .to_owned(),
+        ),
+        Cut::Longer => came_short(format!(
+            "more arrived than the {whole} bytes the send named, so nothing was taken"
+        )),
+        Cut::Stopped => return Err(stopped()),
+        Cut::Read(why) => return Err(not_started(format!("the code stream broke: {why}"))),
+        Cut::Write(why) if why.kind() == std::io::ErrorKind::StorageFull => room.refused(why),
+        Cut::Write(why) => {
+            return Err(not_started(format!("the bundle could not be kept: {why}")));
+        }
+    };
+    // What did not match, or does not fit, no resume mends.
+    partials.remove(partial);
+    Err(refused)
 }
 
 /// Which way a transfer's bundle goes.
@@ -573,6 +800,16 @@ impl Hosting {
     ) -> Result<Answer, Refusal> {
         let code = self.code();
         let kept_in = self.code_scratch(&at);
+        let (most, within) = way.held_to(self.most_bundle());
+        let held = match &way {
+            Way::In { held, .. } => *held,
+            _ => None,
+        };
+        let resumable = Resumable::of(held);
+        let partials = self.partials();
+        // Declared before the claim, so a send that fails lets its claim go first: whoever
+        // waited for this stream to stop then finds its repository free.
+        let mut receiving: Option<Receiving> = None;
         // Held before a byte is asked for, so a second sender that waits is told at once
         // (#9352).
         let claim = match &way {
@@ -584,36 +821,72 @@ impl Hosting {
         };
         // Measured before a byte is kept, so a send that cannot fit is refused with its numbers,
         // never part way through (#9345).
-        let room = Room {
-            needs: match &way {
-                Way::In {
-                    held: Some(held), ..
-                } => held.bytes,
-                _ => None,
-            },
-            free: self.free_at(&kept_in),
-        };
-        if let Some(refused) = room.short() {
-            return Err(refused);
+        let free_in = partials
+            .as_ref()
+            .filter(|_| resumable.is_some())
+            .map_or(kept_in.as_path(), |partials| partials.folder());
+        let room = Room::needed_by(held, self.free_at(free_in));
+        match (resumable, &partials) {
+            (Some(named), Some(partials)) => {
+                if named.bytes > most {
+                    partials.drop_send(named.id).await;
+                    return Err(Refusal {
+                        code: session::TOO_LARGE.into(),
+                        why: code::Unread::TooLarge { most }.to_string(),
+                        data: None,
+                    });
+                }
+                let began = partials
+                    .receiving(named.id, &at.join(&repo), named.from)
+                    .await
+                    .map_err(|why| match why {
+                        partials::Refused::Offset(held) => wrong_offset(held),
+                        partials::Refused::Kept(why) => {
+                            room.or_not_started("the bundle could not be kept", &why)
+                        }
+                    })?;
+                if let Some(refused) = room.short() {
+                    partials.remove(began.partial());
+                    return Err(refused);
+                }
+                receiving = Some(began);
+            }
+            _ => {
+                // Nothing is held of a send this host keeps no partial of.
+                if held.is_some_and(|held| held.from.is_some_and(|from| from > 0)) {
+                    return Err(wrong_offset(0));
+                }
+                if let Some(refused) = room.short() {
+                    return Err(refused);
+                }
+            }
         }
         let scratch = tempfile::Builder::new()
             .prefix(".code-")
             .tempdir_in(&kept_in)
             .map_err(|why| room.or_not_started("there is no room for the bundle", &why))?;
         let file = scratch.path().join("transfer.bundle");
-        let (most, within) = way.held_to(self.most_bundle());
         // Set while a take waits its turn, so a send out of time there says what it waited on.
         let queued = AtomicBool::new(false);
         let moved = tokio::time::timeout(within, async {
-            let mut stream = peer
-                .opener()
-                .open()
-                .await
-                .map_err(|why| not_started(format!("the code stream did not open: {why}")))?;
-            stream
-                .write_all(&Header { transfer }.to_bytes())
-                .await
-                .map_err(|why| not_started(format!("the code stream broke: {why}")))?;
+            let opening = async {
+                let mut stream =
+                    peer.opener().open().await.map_err(|why| {
+                        not_started(format!("the code stream did not open: {why}"))
+                    })?;
+                stream
+                    .write_all(&Header { transfer }.to_bytes())
+                    .await
+                    .map_err(|why| not_started(format!("the code stream broke: {why}")))?;
+                Ok::<_, Refusal>(stream)
+            };
+            let mut stream = match &receiving {
+                Some(receiving) => tokio::select! {
+                    () = receiving.told_to_stop() => return Err(stopped()),
+                    opened = opening => opened?,
+                },
+                None => opening.await?,
+            };
             let (at, file) = (at.clone(), file.clone());
             match way {
                 Way::In {
@@ -623,7 +896,19 @@ impl Hosting {
                     held,
                     waits: _,
                 } => {
-                    let read = take_in(&mut stream, &file, most, room).await?;
+                    // The partial the take reads, where this send is resumable.
+                    let mut partial: Option<(Arc<Partials>, Arc<Partial>)> = None;
+                    let read = match (&mut receiving, resumable, &partials) {
+                        (Some(coming), Some(named), Some(partials)) => {
+                            let read =
+                                take_rest(&mut stream, coming, named, partials, room).await?;
+                            partial = Some((Arc::clone(partials), Arc::clone(coming.partial())));
+                            read
+                        }
+                        _ => take_in(&mut stream, &file, most, room).await?,
+                    };
+                    // Every byte is here, so nothing of it is still coming.
+                    receiving = None;
                     tracing::info!(
                         target: CODE_TRANSFER_LOG,
                         transfer,
@@ -632,7 +917,8 @@ impl Hosting {
                     );
                     // A send given up on resets its stream, which reads as its end: what came
                     // short of the length its client named is never taken (1.103, #3070).
-                    if let Some(named) = held.and_then(|held| held.bytes)
+                    if partial.is_none()
+                        && let Some(named) = held.and_then(|held| held.bytes)
                         && read != named
                     {
                         return Err(Refusal {
@@ -661,7 +947,12 @@ impl Hosting {
                     let taken = blocking(move || {
                         // Held by the take itself, which runs on where its link ends.
                         let _turn = turn;
-                        let came = (read > 0).then_some(file.as_path());
+                        let kept = partial.as_ref().map(|(_, partial)| partial);
+                        if kept.is_some_and(|partial| partial.is_dropped()) {
+                            return Err(stopped());
+                        }
+                        let bundle = kept.map_or(file.as_path(), |partial| partial.file());
+                        let came = (read > 0).then_some(bundle);
                         let heads = match (moving, checkout) {
                             (true, Some(checkout)) => {
                                 code.take_work(&at, &repo, came, &refs, &checkout)
@@ -674,9 +965,14 @@ impl Hosting {
                             (false, checkout) => {
                                 code.take(&at, &repo, came, &refs, checkout.as_deref())
                             }
-                        }?;
+                        };
+                        if let Some((partials, partial)) = &partial
+                            && heads.as_ref().err().is_none_or(no_resume_mends)
+                        {
+                            partials.remove(partial);
+                        }
                         Ok(Answer::Code {
-                            heads,
+                            heads: heads?,
                             abilities: Vec::new(),
                         })
                     })
@@ -754,6 +1050,142 @@ impl Hosting {
         Ok(moved)
     }
 
+    /// **Fetch from a forge into the quarantine, then into `repo` of `project`** (1.113, #9362,
+    /// D6 of #9337): held in the repository's order, and in the forge repository's, with every
+    /// take ([`session::BUSY`] at once to a caller that `waits`); ended past its time, its bytes,
+    /// or a `code_drop` of its send; its progress told to the link that asked, numbers and a
+    /// phase alone. Answers the wants the repository holds after it, never one it did not ask.
+    pub(crate) async fn fetch_forge(
+        &self,
+        project: &str,
+        repo: String,
+        asked: FetchAsked,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
+        let at = self.kept_project_held(project, peer)?;
+        let code = self.code();
+        let forge = code.forge_repository(&asked.address)?;
+        let waits = waits_on_busy(asked.waits, peer);
+        let send_id = asked.send_id;
+        // Registered first, so a `code_drop` that arrives while this waits is not lost.
+        let running = self.fetches().running(send_id);
+        // Both held before anything is fetched, so a second sender that waits is told at once.
+        let claim = self
+            .order_of(at.join(&repo))
+            .claim(Some(SendId(send_id.into())), waits)?;
+        let quarantined = self
+            .order_of(forge)
+            .claim(Some(SendId(send_id.into())), waits)?;
+        let within = Duration::from_secs(asked.within_secs.min(code::LONGEST_TRANSFER_SECS));
+        let until = std::time::Instant::now() + within;
+        tracing::info!(
+            target: CODE_TRANSFER_LOG,
+            send = send_id,
+            wants = asked.wants.len(),
+            "purlis: a forge fetch started"
+        );
+        let turns = tokio::time::timeout(within, async {
+            // Always the clone's turn first, then the forge repository's, so no two fetches wait
+            // on each other's.
+            let repo_turn = claim.turn().await;
+            let forge_turn = quarantined.turn().await;
+            (repo_turn, forge_turn)
+        })
+        .await
+        .map_err(|_| Refusal {
+            code: session::OUT_OF_TIME.into(),
+            why: "another send of this code was still running when the fetch's time ran out, so \
+                  nothing was fetched"
+                .into(),
+            data: None,
+        })?;
+        let dropped = Arc::clone(&running.dropped);
+        let told = Told::to(self.clone(), peer.link(), send_id);
+        let wants = asked.wants.clone();
+        let project_id = project.to_owned();
+        let fetched = blocking(move || {
+            // Held by the fetch itself, which runs on where its link ends.
+            let _turns = turns;
+            let tell = |bytes: u64, phase: session::FetchPhase| told.tell(bytes, phase);
+            code.fetch_forge(
+                &at,
+                &repo,
+                &ForgeFetch {
+                    address: &asked.address,
+                    wants: &asked.wants,
+                    bases: &asked.bases,
+                    most_bytes: asked.most_bytes.min(code::HIGHEST_BUNDLE_BYTES),
+                    until,
+                    dropped: &dropped,
+                    told: &tell,
+                    project: &project_id,
+                },
+            )
+        })
+        .await;
+        drop(running);
+        tracing::info!(
+            target: CODE_TRANSFER_LOG,
+            send = send_id,
+            outcome = match &fetched {
+                Ok(_) => "fetched",
+                Err(refusal) => refusal.code.as_str(),
+            },
+            "purlis: a forge fetch ended"
+        );
+        let held = fetched?;
+        // What the binary answers is held to what was asked: a want never asked is no answer.
+        if let Some(stray) = held.iter().find(|one| !wants.contains(one)) {
+            return Err(not_started(format!(
+                "the fetch answered {} as `{}`, which was not asked, so nothing is held from it",
+                stray.oid,
+                stray.role.word()
+            )));
+        }
+        Ok(Answer::ForgeFetched { held })
+    }
+
+    /// **How much of the send `id` is held here** (#9353): any stream still bringing it is
+    /// ended first, and then it is answered in its repository's order, `busy` while a send
+    /// holds that repository.
+    pub(crate) async fn code_resume(&self, id: SendId, peer: &Peer) -> Result<Answer, Refusal> {
+        for_the_link_alone(peer)?;
+        let partial = match self.partials() {
+            Some(partials) => partials.stopped(id).await,
+            None => None,
+        };
+        let (bytes_held, sha256) = match &partial {
+            Some(partial) => {
+                self.order_of(partial.repo().to_path_buf())
+                    .refuse_if_held(true)?;
+                partial.so_far()
+            }
+            None => (0, BundleSha256(Sha256::digest(b"").into())),
+        };
+        Ok(Answer::Resume { bytes_held, sha256 })
+    }
+
+    /// **Lets go of the send `id`**, ending it if it is still coming: its forge fetch (1.113,
+    /// #9362), refused with what it was bringing removed, and what is held of it (#9353).
+    /// Nothing where there is neither.
+    pub(crate) async fn code_drop(&self, id: SendId, peer: &Peer) -> Result<Answer, Refusal> {
+        for_the_link_alone(peer)?;
+        // A forge fetch's send id is a number (1.113), so no wider id names one.
+        if let Ok(send_id) = u64::try_from(id.0)
+            && self.fetches().end(send_id)
+        {
+            tracing::info!(
+                target: CODE_TRANSFER_LOG,
+                send = send_id,
+                "purlis: a forge fetch was dropped"
+            );
+        }
+        if let Some(partials) = self.partials() {
+            partials.drop_send(id).await;
+        }
+        Ok(Answer::Done)
+    }
+
     /// **The clones a project the host keeps holds in `workspace`** (1.51, #3811): no stream,
     /// only the folder names the binary reads, and where each came from to a link of 1.54 or
     /// later (#3985).
@@ -795,10 +1227,13 @@ impl Hosting {
         let heads = blocking(move || code.heads_held(&at, &repo)).await?;
         // What this host can do: a link that does not know the words is told none, where the
         // answer is written to it (`Answer::said_to`, #9345).
-        Ok(Answer::Code {
-            heads,
-            abilities: session::ABILITIES.to_vec(),
-        })
+        let keeps_partials = self.partials().is_some();
+        let abilities = session::ABILITIES
+            .iter()
+            .filter(|ability| keeps_partials || **ability != session::Ability::Resumes)
+            .copied()
+            .collect();
+        Ok(Answer::Code { heads, abilities })
     }
 
     /// **Every repository in the projects the host keeps** (1.69, #4569): no stream, only what
@@ -823,6 +1258,61 @@ impl Hosting {
             .map(Path::to_path_buf)
             .unwrap_or_else(std::env::temp_dir)
     }
+}
+
+/// **How a forge fetch's progress is told** to the link that asked (#9362): at most every
+/// [`PROGRESS_EVERY`], and at once where its phase changes.
+struct Told {
+    hosting: Hosting,
+    link: u64,
+    send_id: u64,
+    last: Mutex<Option<(std::time::Instant, session::FetchPhase, u64)>>,
+}
+
+impl Told {
+    fn to(hosting: Hosting, link: u64, send_id: u64) -> Told {
+        Told {
+            hosting,
+            link,
+            send_id,
+            last: Mutex::new(None),
+        }
+    }
+
+    fn tell(&self, bytes: u64, phase: session::FetchPhase) {
+        let now = std::time::Instant::now();
+        {
+            let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((at, was, told)) = *last
+                && was == phase
+                && (told == bytes || now.duration_since(at) < PROGRESS_EVERY)
+            {
+                return;
+            }
+            *last = Some((now, phase, bytes));
+        }
+        self.hosting.tell_one_link(
+            self.link,
+            session::Pushed::CodeFetchProgress {
+                send_id: self.send_id,
+                bytes,
+                phase,
+            },
+        );
+    }
+}
+
+/// What a partial is asked about is another host's link's to ask, never a client of this
+/// host's own: nothing running on a runner learns of a send, or ends one.
+fn for_the_link_alone(peer: &Peer) -> Result<(), Refusal> {
+    if peer.scope() == Scope::RemoteLink {
+        return Ok(());
+    }
+    Err(Refusal {
+        code: session::NOT_ALLOWED.into(),
+        why: "what a runner holds of a send is asked over its link alone".into(),
+        data: None,
+    })
 }
 
 /// Runs `work`, the binary's git or file work, off the link's threads.

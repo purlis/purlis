@@ -3102,6 +3102,21 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             });
         }
     }
+    // ...and the bundles the desktop keeps of sends that did not land (#9356, ADR 0067 as
+    // amended 2026-12-16), in the app's data folder: a chat that wrote one would choose what a
+    // runner's clone holds. Held before the app first makes it.
+    for data in Homes::app_data_bases(machine) {
+        for id in crate::names::BUNDLE_ID.spellings() {
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(id).join(crate::codelink::kept::DIR),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
+        }
+    }
     // A list that is not whole is never held by the store alone.
     keyring |= unresolved.is_some();
     KeptList {
@@ -4553,6 +4568,22 @@ impl Homes {
         // names the same folder for both, and the folder rename-local moved it to, once it has
         // (RN-5).
         crate::datahome::root_with(&|name: &str| machine.env.get(name), system)
+    }
+
+    /// **Every folder an app on `machine` keeps its data folder in**: the OS's data folder, the
+    /// one a variable names first.
+    pub(crate) fn app_data_bases(machine: &Machine) -> Vec<PathBuf> {
+        let named = machine
+            .env
+            .get("XDG_DATA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute() && machine.os != Os::MacOs);
+        let system = machine.home.as_ref().map(|home| match machine.os {
+            Os::MacOs => home.join("Library/Application Support"),
+            Os::Linux | Os::Windows | Os::Other => home.join(".local/share"),
+        });
+        named.into_iter().chain(system).collect()
     }
 
     /// **Every folder the data home's ladder can name on `machine`**, there or not: the one in use

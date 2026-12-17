@@ -711,3 +711,18 @@ fn each_part_of_a_forget_answer_is_shown_safely_on_its_own() {
         "{said}"
     );
 }
+
+/// Both ways of forgetting a pool without its machine come through `let_go_of` (#9677): what a
+/// chat was let do on a pool of that name ends there.
+#[cfg(unix)]
+#[test]
+fn a_pool_let_go_of_ends_what_chats_were_let_do_on_it() {
+    let config = tempfile::tempdir().unwrap();
+    let held = crate::runnerdispatches::RunnerDispatches::default();
+    held.let_chat_use(4, "forgotten-here");
+    assert!(held.chat_may_use(4, "forgotten-here"));
+
+    let_go_of(config.path(), "forgotten-here");
+
+    assert!(!held.chat_may_use(4, "forgotten-here"));
+}

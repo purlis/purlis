@@ -290,3 +290,105 @@ fn a_dispatch_of_a_start_token_already_held_is_one_row() {
         .expect("held");
     assert_eq!(held.every().len(), 3, "no token, no claim to be the same");
 }
+
+/// **A dispatch of a chat here that names a pool is answered in its ask** (#9677): Approve at
+/// each length the app offered, then Refuse, and no Open: the row says where it works and what
+/// it asks for, so nothing is read in another tab.
+#[test]
+fn a_move_to_a_pool_offers_approve_at_each_length_offered_and_refuse_in_its_ask() {
+    let held = RunnerDispatches::default();
+    let mut wanted = a_task(4, "check prod", "look at the cluster");
+    wanted.runs_on = Some(StartChoice::Pool("builds".to_owned()));
+    let id = held
+        .note(None, Some("devops".to_owned()), wanted, 100)
+        .expect("held");
+    held.describe(
+        id,
+        vec![Keep::Once, Keep::Chat, Keep::Persona],
+        Some("runners".to_owned()),
+        Some("works in runners".to_owned()),
+    );
+
+    let shown = crate::asking::runner_dispatch(&held.every()[0]);
+
+    assert_eq!(shown.source, crate::asking::AskSource::PoolMove);
+    let offered: Vec<(&str, bool)> = shown
+        .options
+        .iter()
+        .map(|one| (one.id.as_str(), one.allows))
+        .collect();
+    assert_eq!(
+        offered,
+        vec![
+            (crate::asking::APPROVE, true),
+            (crate::asking::APPROVE_CHAT, true),
+            (crate::asking::APPROVE_PERSONA, true),
+            (crate::asking::REFUSE, false),
+        ]
+    );
+    assert!(shown.says.contains("on pool builds"), "{}", shown.says);
+    assert!(shown.says.contains("works in runners"), "{}", shown.says);
+    let persona = &shown.options[2].label;
+    assert!(
+        persona.contains("devops") && persona.contains("runners") && persona.contains("builds"),
+        "{persona}"
+    );
+}
+
+#[test]
+fn a_move_to_a_pool_whose_answers_were_not_read_offers_open_and_refuse_only() {
+    let held = RunnerDispatches::default();
+    let mut wanted = a_task(4, "t", "b");
+    wanted.runs_on = Some(StartChoice::Pool("builds".to_owned()));
+    held.note(None, None, wanted, 100).expect("held");
+
+    let shown = crate::asking::runner_dispatch(&held.every()[0]);
+
+    let offered: Vec<&str> = shown.options.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(offered, vec![crate::asking::OPEN, crate::asking::REFUSE]);
+}
+
+#[test]
+fn a_chat_let_use_a_pool_may_until_it_closes_and_only_that_pool() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "builds");
+    assert!(held.chat_may_use(4, "builds"));
+    assert!(!held.chat_may_use(4, "tests"), "another pool still asks");
+    assert!(!held.chat_may_use(5, "builds"), "another chat still asks");
+    held.forget(4);
+    assert!(!held.chat_may_use(4, "builds"));
+}
+
+#[test]
+fn a_chat_started_again_keeps_the_pools_it_was_let_use() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "builds");
+    held.followed(4, 9);
+    assert!(held.chat_may_use(9, "builds"));
+}
+
+#[test]
+fn a_chat_let_use_a_pool_that_is_removed_and_added_again_is_asked_again() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "removed-and-back");
+    held.let_chat_use(5, "removed-and-back");
+    assert!(held.chat_may_use(4, "removed-and-back"));
+    pool_gone("removed-and-back");
+    assert!(
+        !held.chat_may_use(4, "removed-and-back"),
+        "a pool of that name added again inherits no yes"
+    );
+    assert!(!held.chat_may_use(5, "removed-and-back"));
+    held.let_chat_use(4, "removed-and-back");
+    assert!(held.chat_may_use(4, "removed-and-back"), "a new yes holds");
+    assert!(!held.chat_may_use(5, "removed-and-back"));
+}
+
+#[test]
+fn a_keep_followed_to_a_restarted_chat_ends_with_its_pool_too() {
+    let held = RunnerDispatches::default();
+    held.let_chat_use(4, "removed-after-restart");
+    held.followed(4, 9);
+    pool_gone("removed-after-restart");
+    assert!(!held.chat_may_use(9, "removed-after-restart"));
+}
