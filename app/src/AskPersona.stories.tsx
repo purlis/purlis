@@ -159,6 +159,15 @@ async function pickHere(page: ReturnType<typeof within>, name: string) {
   await waitFor(() => expect(page.queryByRole("listbox")).toBeNull());
 }
 
+/** Presses the button `name` from the keyboard, which leaves no hover on it: a press of the
+ *  pointer's does or doesn't, run to run, and the picture is of the button after it. */
+async function pressOnTheKeyboard(page: ReturnType<typeof within>, name: string) {
+  const button = page.getByRole("button", { name });
+  button.focus();
+  await untilFocused(() => button, `The keyboard is on ${name}`);
+  await userEvent.keyboard("{Enter}");
+}
+
 /** Several repos and none chosen: the keyboard goes from the picked radio straight to the unset
  *  select, and the summary says what is missing while Ask is off (#3912). */
 export const SeveralReposNoneChosen: Story = {
@@ -186,7 +195,7 @@ export const SeveralReposOneChosen: Story = {
     await userEvent.click(await radioOn(page, "A branch of its own there"));
     page.getByLabelText("Repo").focus();
     await pickHere(page, "purlis-plane");
-    await userEvent.click(page.getByRole("button", { name: "Ask devops" }));
+    await pressOnTheKeyboard(page, "Ask devops");
     await expect(args.onAsk).toHaveBeenCalledWith(
       "check the runner image",
       "Why does the nightly image build fail?",
@@ -228,7 +237,7 @@ export const AnotherWorkspaceOnAPool: Story = {
     await waitFor(() => expect(page.getByText("Choose a repo.")).toBeVisible());
     await userEvent.tab();
     await pickHere(page, "runner-image");
-    await userEvent.click(page.getByRole("button", { name: "Ask devops on pool ci" }));
+    await pressOnTheKeyboard(page, "Ask devops on pool ci");
     await expect(args.onAsk).toHaveBeenCalledWith(
       "check the runner image",
       "Why does the nightly image build fail?",
