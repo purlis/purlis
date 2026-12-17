@@ -4516,6 +4516,24 @@ fn a_system_with_no_backend_that_is_not_windows_still_fails_closed() {
 }
 
 #[test]
+fn a_typed_reason_is_kept_whole_up_to_four_hundred_characters() {
+    // The window's Why box takes as many (#7612), so what fits there is recorded as typed.
+    let typed = "y".repeat(400);
+    let plane = plane_saying(ON);
+    let Ok(Some(Decided::Unsandboxed(lifted))) = decide(
+        Harness::ClaudeCode,
+        plane.path(),
+        &machine(Os::MacOs),
+        &|_| true,
+        Some(&off(Some(&typed))),
+        None,
+    ) else {
+        panic!("unsandboxed");
+    };
+    assert_eq!(lifted.reason, Some(typed));
+}
+
+#[test]
 fn a_typed_reason_is_kept_to_one_short_line() {
     let long = format!("first line\nsecond {}", "x".repeat(600));
     let plane = plane_saying(ON);

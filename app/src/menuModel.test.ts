@@ -113,6 +113,8 @@ function world(over: Partial<Now> = {}): { now: Now; offers: Catalogued; tabs: N
     ask: { personas: PERSONAS, locked: null },
     askable: () => true,
     restartable: () => true,
+    // One chat runs in the sandbox and one without it: each is offered the other way (#7612).
+    sandboxSwitch: (session) => ({ to: session === 7 ? "without" : "in" }),
     linkable: () => true,
     workItems: { 7: "PRJ-1" },
     listed: [
@@ -399,10 +401,12 @@ describe("every menu", () => {
         "task.discard",
       ].sort(),
     );
-    // Restart keeps the conversation; a branch's folder goes and its branch stays; a repo
+    // Restart keeps the conversation, in the sandbox or without it; a branch's folder goes and its branch stays; a repo
     // taken out of a workspace is deleted nowhere; a close ends nothing (#4756).
     for (const stem of [
       "chat.restart",
+      "chat.unsandbox",
+      "chat.sandbox",
       "worktree.remove",
       "absent.drop",
       "tab.close",
@@ -511,7 +515,7 @@ describe("a chat's list (#4753)", () => {
         "Open ▸ [Focus workspace beta, Links in this pane…, Activity, Network, Chat log]",
         "Ignore until it asks again",
       ],
-      ["Restart"],
+      ["Restart", "Restart without the sandbox…"],
       // The ways to stop it end something too: in the last group, above the row that ends it.
       ["Stop ▸ [Stop, Stop and everything below it, Stop all tasks]", "Start fresh", "End…"],
     ]);

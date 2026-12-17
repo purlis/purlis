@@ -469,6 +469,24 @@ pub fn parse(persona: &str, id: &str, text: &str) -> Parsed {
                 crate::names::own_id(builtin.id)
             ),
         );
+    } else if label
+        .split_whitespace()
+        .next()
+        .is_some_and(|first| first.eq_ignore_ascii_case("explain"))
+        && on
+            .as_ref()
+            .is_some_and(|kinds| kinds.contains(&Kind::Workspace))
+    {
+        // Purlis's own rows there read "Explain this repo" or "Explain <repo>" (`explain_rows`),
+        // so any label that starts so could pass for one (#9770).
+        error(
+            &mut issues,
+            format!(
+                "the label '{label}' starts with Explain, which on a workspace is purlis's own \
+                 ({}) — choose another",
+                crate::names::own_id(EXPLAIN_REPO)
+            ),
+        );
     }
 
     let template = crate::personas::charter_body(text);

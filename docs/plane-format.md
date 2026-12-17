@@ -4529,7 +4529,9 @@ that runs it.
     with a warning naming the file. So is one whose id or label is one of purlis's built-in
     actions' (`charter/safe-remove`, `charter/compact`, `charter/add-curation-action`,
     `charter/create-theme`, `charter/explain-repo`; labels compared case-insensitively): a built-in cannot be
-    overridden or impersonated. Nor is any action of a persona named `charter`, whose ids would
+    overridden or impersonated. Nor is one offered on a workspace whose label starts with the
+    word "Explain", in any case: purlis's own rows there read "Explain this repo" or "Explain
+    <repo>". Nor is any action of a persona named `charter`, whose ids would
     read `charter/<id>`; the name is reserved (see [`personas/`](#personas)).
   - **Keep the prompt to one short line.** It is typed to be read before the operator presses
     Enter, and a harness draws a longer paste as a placeholder nobody can read: Claude Code

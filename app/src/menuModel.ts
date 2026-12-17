@@ -259,6 +259,10 @@ const DRESS: Readonly<Record<string, Dress>> = {
   "chat.log": { said: SAID.chatLog, slot: "open", under: "open" },
   "needs.ignore": { said: SAID.ignore, slot: "open" },
   "chat.restart": { said: SAID.restart, midTurn: SAID.restartMidTurn, slot: "run" },
+  // Neither loses the conversation, so neither is in the danger colour; what the first gives up is
+  // the dialog's to say (#7612).
+  "chat.unsandbox": { said: SAID.restartWithoutSandbox, slot: "run" },
+  "chat.sandbox": { said: SAID.restartInSandbox, slot: "run" },
   // **The first way to stop it** (#7877): it ends the program at a turn boundary and keeps the
   // conversation, which Restart chat picks up again, so it is under Stop ▸ and, as rule 4 has it
   // for a row that loses nothing, in no danger colour. The list stays ten rows at most.

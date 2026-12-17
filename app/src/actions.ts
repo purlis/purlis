@@ -92,6 +92,7 @@ import { searchFromFocus, type SearchAsk } from "./contentSearch";
 import { pieceFilesTitle, pieceFilesView, type Place } from "./pieceViews";
 import { screenReaderMode, setScreenReaderMode } from "./screenReader";
 import { QUIET_NOW, quietNow, setQuietNow } from "./quiet";
+import type { SandboxSwitch } from "./sandboxSwitch";
 import { searchKeySaid } from "./searchKey";
 import { SESSION_VIEW, sessionTitle, sessionTitleOf, sessionView } from "./sessions";
 import { shellKeySaid } from "./shellKey";
@@ -426,6 +427,10 @@ export type Does =
   | { verb: "startFresh"; session: number }
   /** Restarts a chat on its conversation (#1462): by its number, with a tab or without. */
   | { verb: "restartChat"; session: number }
+  /** Asks, then restarts a chat without the sandbox on a yes (#7612). */
+  | { verb: "restartWithoutSandbox"; session: number }
+  /** Asks, then restarts in the sandbox a chat that runs without it (#7612). */
+  | { verb: "restartInSandbox"; session: number }
   /** Hibernates a chat by hand (SC-4a, #7630): its program ends at a turn boundary and its
    *  conversation is kept. Its Resume is Restart chat's. */
   | { verb: "hibernateChat"; session: number }
@@ -1127,6 +1132,9 @@ export type Now = {
   /** Whether a chat can be restarted on its conversation: it has a Restart chat row. A shell
    *  has no conversation, and no row. */
   restartable?: (session: number) => boolean;
+  /** Which way a restart could switch a chat's sandbox, and what holds it where it is (#7612,
+   *  `sandboxSwitch.ts`). Nothing for a chat the core has said nothing of. */
+  sandboxSwitch?: (session: number) => SandboxSwitch | undefined;
   /** Whether a chat has a conversation at all, so a Start fresh row (NO-3): not a shell. Unlike
    *  {@link restartable}, true for a chat whose conversation went with its runner (#8486), since
    *  a fresh start needs none. Where not given, {@link restartable} answers. */
@@ -1250,6 +1258,10 @@ export type Doing = {
   startFresh: (session: number) => void;
   /** Restarts the chat on its conversation, once its turn has ended. A task is asked first. */
   restartChat: (session: number) => void;
+  /** Opens the question that restarts the chat without the sandbox (#7612). */
+  restartWithoutSandbox: (session: number) => void;
+  /** Opens the question that restarts the chat in the sandbox again (#7612). */
+  restartInSandbox: (session: number) => void;
   /** Hibernates the chat (SC-4a, #7630): the core refuses, in a sentence, where it may not. */
   hibernateChat?: (session: number) => void;
   /** Asks for the chat to move to pool `to`'s runner, or here (#2048). */
@@ -4015,6 +4027,12 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "restartChat":
       doing.restartChat(does.session);
       return DID;
+    case "restartWithoutSandbox":
+      doing.restartWithoutSandbox(does.session);
+      return DID;
+    case "restartInSandbox":
+      doing.restartInSandbox(does.session);
+      return DID;
     case "hibernateChat":
       doing.hibernateChat?.(does.session);
       return DID;
@@ -4947,6 +4965,16 @@ export function restartId(session: number): string {
   return `chat.restart:${session}`;
 }
 
+/** The catalogue's id for Restart chat without the sandbox… (#7612). */
+export function unsandboxId(session: number): string {
+  return `chat.unsandbox:${session}`;
+}
+
+/** The catalogue's id for Restart chat in the sandbox (#7612). */
+export function sandboxId(session: number): string {
+  return `chat.sandbox:${session}`;
+}
+
 /** The catalogue's id for Hibernate chat on a chat's row (SC-4a, #7630). */
 export function hibernateId(session: number): string {
   return `chat.hibernate:${session}`;
@@ -5153,6 +5181,28 @@ function chatRows(now: Now): Offer[] {
         midTurn: { session, title: `Restart chat ${name} when this turn ends` },
         noState: { session, note: restartNoteNoState(name) },
       });
+
+    // **Its sandbox, switched** (#7612): a restart without it, or, for a chat that runs without
+    // it, a restart in it, in the same place. Each asks first. Where a restart would switch
+    // nothing the row is off and says why, in the chat's list alone: the palette has no such row.
+    const toSwitch = restartable ? now.sandboxSwitch?.(session) : undefined;
+    if (toSwitch !== undefined) {
+      const without = toSwitch.to === "without";
+      const id = without ? unsandboxId(session) : sandboxId(session);
+      const title = without
+        ? `Restart chat ${name} without the sandbox…`
+        : `Restart chat ${name} in the sandbox`;
+      offers.push(
+        toSwitch.held === undefined
+          ? can(
+              id,
+              title,
+              { verb: without ? "restartWithoutSandbox" : "restartInSandbox", session },
+              name,
+            )
+          : { ...cannot(id, title, toSwitch.held, name), menuOnly: true },
+      );
+    }
 
     // **Hibernate** (SC-4a, #7630): the chat's program ends at a turn boundary and its
     // conversation is kept; Restart chat is its Resume. Where it may not be hibernated the core
@@ -6332,6 +6382,9 @@ export function menuOn(what: MenuOn): { above: string[]; below: string[] } {
         ],
         below: [
           restartId(at),
+          // Its sandbox, switched (#7612): one of the two, by what the chat runs in now.
+          unsandboxId(at),
+          sandboxId(at),
           freshId(at),
           // **Hibernate** (#7630): the first of the ways to stop it, under Stop ▸ as `menuModel`
           // dresses it, which keeps the list ten rows at most (#7877); greyed with its reason on

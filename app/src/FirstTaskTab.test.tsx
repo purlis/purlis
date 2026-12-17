@@ -435,6 +435,40 @@ describe("the First task tab's pointer to a tour of the repo (#616)", () => {
     expect(explain).toHaveBeenCalledOnce();
   });
 
+  it("keeps the pointer and the runs read back for a clone under repos/ (#9770)", async () => {
+    const { calls } = machine();
+    const asked = vi.fn(() => vi.fn());
+    render(
+      <FirstTaskTab
+        plane={PLANE}
+        clone={`${PLANE}/workspaces/shop/repos/widget`}
+        does={{ ...DOES, explains: asked }}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Explain widget" })).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith("shop", "widget");
+    expect(calls("first_task_started")[0].args).toMatchObject({
+      workspace: "shop",
+      repo: "widget",
+    });
+  });
+
+  it("reads a clone at the top of a workspace named repos (#9770)", async () => {
+    machine();
+    const asked = vi.fn(() => vi.fn());
+    render(
+      <FirstTaskTab
+        plane={PLANE}
+        clone={`${PLANE}/workspaces/repos/widget`}
+        does={{ ...DOES, explains: asked }}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Explain widget" })).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith("repos", "widget");
+  });
+
   it("draws nothing where no tour is offered", async () => {
     machine();
     render(

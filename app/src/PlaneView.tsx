@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useAskedVault } from "./vaultBoxAsk";
+import { useShowAskedVault } from "./vaultBoxAsk";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -561,7 +561,9 @@ import { DRAFT, isMemory, memoryRefOf } from "./memories";
 import type { FirstTaskDoes } from "./FirstTaskTab";
 import { onAMac } from "./tabKeys";
 import { pressed, SIDE_KEY_IDS } from "./keys/registry";
-import { useLevelWhys, useOlderSandbox } from "./SandboxChanged";
+import { useChatLevels, useLevelWhys, useOlderSandbox } from "./SandboxChanged";
+import { switchOf } from "./sandboxSwitch";
+import { RestartWithoutSandbox } from "./RestartWithoutSandbox";
 import { useSandboxCommands } from "./sandboxAsked";
 import { useAskOffer } from "./askOffer";
 import {
@@ -5304,11 +5306,11 @@ export const PlaneView = memo(function PlaneView({
   );
   /** The Doctor's **Open <vault>** (#1528): the vault's tab comes to the front, and takes the
    *  keyboard to the box of the token it lacks (`vaultBoxAsk.ts`). */
-  const askedVault = useAskedVault(plane);
-  useEffect(() => {
-    if (askedVault === undefined) return;
-    showView({ from: null, view: "vault", key: askedVault }, askedVault);
-  }, [askedVault, showView]);
+  const showVault = useCallback(
+    (vault: string) => showView({ from: null, view: "vault", key: vault }, vault),
+    [showView],
+  );
+  useShowAskedVault(plane, showVault);
 
   /** A write on the person's own workspace files (#5376), while it asks; a new file opens in
    *  its file tab once made. */
@@ -8349,6 +8351,30 @@ export const PlaneView = memo(function PlaneView({
     const left = of("runner_left_behind_before_this_launch");
     return [new Set([...of("runner_gone_before_this_launch"), ...left]), new Set(left)] as const;
   }, [reopened, sidebar]);
+  /**
+   * **Which way a restart could switch a chat's sandbox** (#7612), as the core says of its level
+   * and as it is hibernated or not: what its list offers, wherever the chat is shown.
+   */
+  const chatLevels = useChatLevels(plane);
+  const hibernatedHere = useChatsSelect(chats, (states) => states.hibernated);
+  const sandboxSwitch = useCallback(
+    (session: number) => switchOf(chatLevels.get(session), hibernatedHere?.[session] === true),
+    [chatLevels, hibernatedHere],
+  );
+  /** The chat whose sandbox a restart is asked about switching, and which way: one question for
+   *  every place it is asked from. Nothing is restarted before its answer. */
+  const [switchingSandbox, setSwitchingSandbox] = useState<{
+    session: number;
+    to: "without" | "in";
+  }>();
+  const restartWithoutSandbox = useCallback(
+    (session: number) => setSwitchingSandbox({ session, to: "without" }),
+    [],
+  );
+  const restartInSandbox = useCallback(
+    (session: number) => setSwitchingSandbox({ session, to: "in" }),
+    [],
+  );
   const hibernatable = useCallback(
     (session: number) => rowOf(session)?.hibernates === true,
     [rowOf],
@@ -9186,6 +9212,8 @@ export const PlaneView = memo(function PlaneView({
       unlinkWorkItem,
       startFresh: askStartFresh,
       restartChat,
+      restartWithoutSandbox,
+      restartInSandbox,
       hibernateChat,
       moveChat,
       endChat,
@@ -9342,6 +9370,8 @@ export const PlaneView = memo(function PlaneView({
       toggleRegionSeen,
       moveSideView,
       restartChat,
+      restartWithoutSandbox,
+      restartInSandbox,
       hibernateChat,
       moveChat,
       endChat,
@@ -10323,6 +10353,7 @@ export const PlaneView = memo(function PlaneView({
             linkable: (session) => filedIn(session) !== OUTSIDE,
             planeUpdated: planeUpdates,
             restartable,
+            sandboxSwitch,
             conversational,
             hibernatable,
             hibernateGreyed,
@@ -10404,6 +10435,7 @@ export const PlaneView = memo(function PlaneView({
       filedIn,
       planeUpdates,
       restartable,
+      sandboxSwitch,
       conversational,
       hibernatable,
       hibernateGreyed,
@@ -12335,7 +12367,7 @@ export const PlaneView = memo(function PlaneView({
         askRestart={askRestart}
         sandboxBlocks={sandboxBlocks}
         dismissBlock={dismissBlock}
-        chatRestarted={chatRestarted}
+        askWithoutSandbox={restartWithoutSandbox}
         oweRestart={oweRestart}
         restartsSaid={restartsSaid}
         answerRestart={answerRestart}
@@ -12390,7 +12422,7 @@ export const PlaneView = memo(function PlaneView({
       askRestart,
       sandboxBlocks,
       dismissBlock,
-      chatRestarted,
+      restartWithoutSandbox,
       oweRestart,
       restartsSaid,
       answerRestart,
@@ -12770,6 +12802,9 @@ export const PlaneView = memo(function PlaneView({
                       // **The empty Asks' parts** (ADR 0121 decision 23): All chats filtered.
                       onAllChats={openAllChatsFrom}
                       onStop={stopFromARow}
+                      // A sandbox ask's … is its chat's own list (#7612).
+                      offers={besideRows}
+                      onPress={pressHeld}
                     />
                   ),
                   // **Updates** (#5644): the project's updates, as the Inbox listed them.
@@ -13085,7 +13120,7 @@ export const PlaneView = memo(function PlaneView({
                                   onRestartChat={askRestart}
                                   blocks={frontBlocks}
                                   onDismissBlock={dismissBlock}
-                                  onRestarted={chatRestarted}
+                                  onWithoutSandbox={restartWithoutSandbox}
                                   onAllowed={oweRestart}
                                   restartsSaid={restartsSaid}
                                   onRestartAnswer={answerRestart}
@@ -13613,6 +13648,32 @@ export const PlaneView = memo(function PlaneView({
                       restartNow.current(session);
                     }}
                     onCancel={() => setRestartingTask(undefined)}
+                  />
+                )}
+                {switchingSandbox?.to === "without" && (
+                  <RestartWithoutSandbox
+                    key={switchingSandbox.session}
+                    plane={plane}
+                    session={switchingSandbox.session}
+                    name={nameOf(switchingSandbox.session)}
+                    onRestarted={(chat) => {
+                      setSwitchingSandbox(undefined);
+                      chatRestarted(switchingSandbox.session, chat);
+                    }}
+                    onCancel={() => setSwitchingSandbox(undefined)}
+                  />
+                )}
+                {switchingSandbox?.to === "in" && (
+                  <ChatAsk
+                    title={`Restart ${nameOf(switchingSandbox.session)} in the sandbox?`}
+                    says="It restarts on the same conversation, and its commands then run in the sandbox. Mid-turn, it waits for the turn to end, where purlis can see the turn."
+                    answer="Restart in the sandbox"
+                    busy={false}
+                    onAnswer={() => {
+                      setSwitchingSandbox(undefined);
+                      restartNow.current(switchingSandbox.session);
+                    }}
+                    onCancel={() => setSwitchingSandbox(undefined)}
                   />
                 )}
                 {endingChat && (

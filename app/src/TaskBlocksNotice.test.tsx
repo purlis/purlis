@@ -249,8 +249,7 @@ function keeping() {
 }
 
 const why = () => screen.getByRole("button", { name: "Say why…" });
-const box = () =>
-  screen.queryByRole("textbox", { name: "Why you keep it blocked, told to these 2 tasks" });
+const box = () => screen.queryByRole("textbox", { name: "Why keep it blocked? (optional)" });
 const keep = () => screen.getByRole("button", { name: "Keep blocked" });
 
 describe("a reason for the tasks' Keep blocked (#2088)", () => {
@@ -272,6 +271,30 @@ describe("a reason for the tasks' Keep blocked (#2088)", () => {
     const id = why().getAttribute("aria-controls") ?? "";
     expect(document.getElementById(id)?.contains(box())).toBe(true);
     expect(box()?.getAttribute("maxlength")).toBe("200");
+  });
+
+  it("puts the keyboard in the box as it opens, under a label that stays (#9770)", async () => {
+    keeping();
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    await waitFor(() => expect(box()).toHaveFocus());
+    await userEvent.keyboard("use the mirror");
+    expect((box() as HTMLInputElement).value).toBe("use the mirror");
+    expect(screen.getByText("Why keep it blocked? (optional)")).toBeVisible();
+    expect(box()).toHaveAccessibleDescription("Each of these 2 tasks is told.");
+  });
+
+  it("keeps what was typed when Say why is pressed again, and goes back to the box (#9770)", async () => {
+    const sent = keeping();
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    await userEvent.type(box() as HTMLElement, "use the mirror");
+    await userEvent.click(why());
+    expect((box() as HTMLInputElement).value).toBe("use the mirror");
+    expect(box()).toHaveFocus();
+    clock.now += 5_000;
+    await userEvent.click(keep());
+    await waitFor(() => expect(sent).toEqual(["use the mirror"]));
   });
 
   it("sends the trimmed reason on Keep blocked", async () => {
@@ -325,10 +348,8 @@ describe("a reason for the tasks' Keep blocked (#2088)", () => {
     await userEvent.type(box() as HTMLElement, "ask devops");
     clock.now += 5_000;
     view.rerender(listing([...of.members, { session: 6, whose: "probe", block: blocked(6) }]));
-    const widened = screen.getByRole<HTMLInputElement>("textbox", {
-      name: "Why you keep it blocked, told to these 3 tasks",
-    });
-    expect(widened.value).toBe("ask devops");
+    expect((box() as HTMLInputElement).value).toBe("ask devops");
+    expect(box()).toHaveAccessibleDescription("Each of these 3 tasks is told.");
     await userEvent.click(keep());
     expect(sent).toEqual([]);
     expect(screen.getByRole("status").textContent).toContain("nothing was answered");

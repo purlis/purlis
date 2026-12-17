@@ -9320,11 +9320,20 @@ export type LevelWaiting = {
 
 /**
  *  **Why one open chat runs at its level** (#5207), in the core's words
- *  ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say.
+ *  ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say. And
+ *  which way a restart could switch its sandbox (#7612): what the chat's list offers.
  */
 export type LevelWhy = {
 	session: number,
-	why: string,
+	/**
+	 *  Null for a chat held by a sandbox this window has no compile of, whose level no reason
+	 *  here describes.
+	 */
+	why: string | null,
+	/**  Whether it runs without the sandbox now, so what it is offered is a restart in it. */
+	unsandboxed: boolean,
+	/**  What holds it where it is, so no restart switches it. Null where a restart would. */
+	switch_held: SwitchHeld | null,
 };
 
 /**
@@ -19207,6 +19216,14 @@ export type SvgShape = {
 	tag: string,
 	attributes: { [key in string]: string },
 };
+
+/**
+ *  **What holds a chat in its sandbox, or out of it** (#7612): why a restart would not switch it.
+ *  A policy that forbids a chat without the sandbox; the pool whose runner it runs on, where every
+ *  chat is sandboxed; or the person's own level, which is no sandbox, so a restart starts it
+ *  without one again.
+ */
+export type SwitchHeld = "policy" | "pool" | "your_level";
 
 /**  One tab window: the project it is of, and its number in that project's record. */
 export type TabWindow = {

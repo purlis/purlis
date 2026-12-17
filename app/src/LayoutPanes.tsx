@@ -31,7 +31,6 @@ import {
   type ChatUsage,
   type HarnessGlance,
   type FinishedTask,
-  type OpenChat,
   type PlaneId,
   type MemoryView,
 } from "./bindings";
@@ -1290,7 +1289,7 @@ export function LayoutPanes({
   onRestartChat,
   blocks,
   onDismissBlock,
-  onRestarted,
+  onWithoutSandbox,
   onAllowed,
   restartsSaid,
   onRestartAnswer,
@@ -1413,9 +1412,9 @@ export function LayoutPanes({
   /** What each chat's sandbox blocked, by session (#1338). */
   blocks: Blocks;
   onDismissBlock: (session: number, block: ChatBlocked) => void;
-  /** A chat started again in its place from a sandbox block's Notice (#1342): `was` is its old
-   *  session. */
-  onRestarted: (was: number, chat: OpenChat) => void;
+  /** Opens the question that restarts a chat without the sandbox, from a block's Notice (#1342,
+   *  #7612). */
+  onWithoutSandbox: (session: number) => void;
   /** Something was allowed for chat `session`: it is owed a restart (#1342). */
   onAllowed: (session: number) => void;
   /** What each chat's pane says of its restart, by session (#1342, #1428). */
@@ -1600,6 +1599,7 @@ export function LayoutPanes({
               onAsk={() => onAsk(layout.pane)}
               onVaultChanged={onVaultChanged}
               offerFor={offerFor}
+              offers={offers}
               onPress={(offer) => onPaneDoes(layout.pane, offer)}
               changed={memory.changed}
               onMemorySaved={memory.onSaved}
@@ -1628,7 +1628,7 @@ export function LayoutPanes({
         onRestart={() => onRestartChat(session)}
         blocks={blocks[session]}
         onDismissBlock={(block) => onDismissBlock(session, block)}
-        onRestarted={(chat) => onRestarted(session, chat)}
+        onWithoutSandbox={() => onWithoutSandbox(session)}
         onAllowed={() => onAllowed(session)}
         restartSaid={restartsSaid[session]}
         onRestartAnswer={(act) => onRestartAnswer(session, act)}
@@ -1912,7 +1912,7 @@ export function LayoutPanes({
       onRestartChat={onRestartChat}
       blocks={blocks}
       onDismissBlock={onDismissBlock}
-      onRestarted={onRestarted}
+      onWithoutSandbox={onWithoutSandbox}
       onAllowed={onAllowed}
       restartsSaid={restartsSaid}
       onRestartAnswer={onRestartAnswer}
