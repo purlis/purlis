@@ -52,6 +52,9 @@ export const SAID = {
   network: "Network",
   chatLog: "Chat log",
   restart: "Restart",
+  // Its sandbox, switched by a restart (#7612). Each asks first.
+  restartWithoutSandbox: "Restart without the sandbox…",
+  restartInSandbox: "Restart in the sandbox",
   hibernate: "Hibernate",
   restartMidTurn: "Restart when this turn ends",
   startFresh: "Start fresh",

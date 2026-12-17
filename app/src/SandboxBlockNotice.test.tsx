@@ -439,9 +439,7 @@ describe("the certificate check's Notice (R1, 2026-10-13)", () => {
     expect(screen.getByText(/This project turns certificate checks off/)).toBeTruthy();
     expect(screen.getByText(/Settings › Sandbox/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Restart without the sandbox…" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restart without the sandbox…" })).toBeTruthy();
   });
 
   it("says who locked them and offers nothing where policy forbids the way out too", () => {

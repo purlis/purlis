@@ -126,11 +126,7 @@ describe("a socket the sandbox did not name", () => {
     const buttons = within(notice())
       .getAllByRole("button")
       .map((one) => one.textContent);
-    expect(buttons).toEqual([
-      "Choose the socket…",
-      "Restart without the sandbox…",
-      "Dismiss",
-    ]);
+    expect(buttons).toEqual(["Choose the socket…", "Restart without the sandbox…", "Dismiss"]);
     expect(notice()).toHaveTextContent("so you can choose it");
     expect(notice()).not.toHaveTextContent("there is no socket to allow");
     // Nothing is looked for, and nothing is drawn to choose, before the press.
@@ -323,9 +319,7 @@ describe("the choice is the window's alone", () => {
   it("still offers the choice where policy forbids starting without the sandbox", () => {
     drawn({ ...UNNAMED, offer: "policy" });
     expect(screen.getByRole("button", { name: "Choose the socket…" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Restart without the sandbox…" }),
-    ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restart without the sandbox…" })).toBeNull();
   });
 });
 

@@ -977,7 +977,9 @@ fn a_chats_grants_are_its_own_queue_its_restart_and_end_when_it_closes() {
     chats.claim(session).expect("claimed");
     let twice = chats.restart(session, size).unwrap_err();
     assert!(twice.contains("already starting"), "{twice}");
-    let twice = chats.restart_without_sandbox(session, None, size).unwrap_err();
+    let twice = chats
+        .restart_without_sandbox(session, None, size)
+        .unwrap_err();
     assert!(twice.contains("already starting"), "{twice}");
     chats.owe_restart(session, "third".to_owned());
     assert_eq!(lock(&chats.owed)[&session], ["first", "second", "third"]);

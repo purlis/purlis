@@ -1289,7 +1289,9 @@ describe("a dispatch's …, while its chat is open (#7612)", () => {
       await screen.findByRole("menuitem", { name: "Restart without the sandbox…" }),
     );
 
-    expect(await screen.findByRole("alertdialog", { name: /without the sandbox\?$/ })).toBeVisible();
+    expect(
+      await screen.findByRole("alertdialog", { name: /without the sandbox\?$/ }),
+    ).toBeVisible();
     expect(asked.filter((one) => one.cmd === "restart_chat_without_sandbox")).toEqual([]);
   });
 

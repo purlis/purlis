@@ -8611,15 +8611,24 @@ pub struct OptOut {
 }
 
 impl OptOut {
-    /// The longest reason kept, in characters.
-    pub const MOST_REASON_CHARS: usize = 200;
+    /// The longest reason kept, in characters: what the window's Why box takes (#7612).
+    pub const MOST_REASON_CHARS: usize = 400;
 
     /// The reason as the audit keeps it: one line, its whitespace runs made one space, clipped
     /// to [`Self::MOST_REASON_CHARS`] with its ellipsis, and none when it is blank.
     fn kept_reason(&self) -> Option<String> {
         let words: Vec<&str> = self.reason.as_deref()?.split_whitespace().collect();
-        (!words.is_empty())
-            .then(|| crate::shown::one_line(&words.join(" "), Self::MOST_REASON_CHARS - 1))
+        if words.is_empty() {
+            return None;
+        }
+        let reason = words.join(" ");
+        let whole = crate::shown::one_line(&reason, Self::MOST_REASON_CHARS);
+        // Clipped, it is one longer by its ellipsis, so it is clipped one shorter.
+        Some(if whole.chars().count() > Self::MOST_REASON_CHARS {
+            crate::shown::one_line(&reason, Self::MOST_REASON_CHARS - 1)
+        } else {
+            whole
+        })
     }
 }
 
