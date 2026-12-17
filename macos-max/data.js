@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797519924437,
+  "lastUpdate": 1797521413911,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37480,6 +37480,126 @@ window.BENCHMARK_DATA = {
             "value": 123.5,
             "unit": "ms",
             "extra": "median of 10 switches: 139, 132, 119, 122, 121, 127, 118, 123, 124, 159 ms; worst 159 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2d51316c830ad9798dae1941ab6874d8c50be157",
+          "message": "Train D: a standing Allow for a persona's tool on the person's own pool (#3409) (#9744)\n\n* test: a persona's tool keeps a standing Allow on a pool, sealed, asked again on any change (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* Keep pool login opt-ins and tools' standing Allows in one sealed set (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* A run of a tool under the person's standing Allow is sent without an Ask, listed and revocable (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* test: the pool tool gate and Ask under a standing Allow (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* A pool Allow that no longer holds says so in the Allowed list (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* The pane and Asks offer Always allow for a pool's tool, under Other scopes, and Settings and Network list it (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* docs: a tool's standing Allow on a pool, and the sealed store it shares with pool logins (#3409)\n\nCloses #3409\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* Make the branch compile: a refusal's words as a String, the test-only reaches, and the tests' missing field and helper (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* test: where the kept pool answers live and what reaches them, what Always allow shows and binds, and a standing send's record (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Keep the pool answers in purlis's config folder and deny them to chats; show and bind the whole declaration; record a standing send before it goes (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Make the kept answer's type as visible as the method that takes it (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Give the app tests' literals the two new fields (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* List Always allow's write in the window's table, and hold the store's tests to where it is and how it fails now (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Put Always allow of a pool's tool in the sandbox lane (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Name the kept answers' two paths in the denied-list test (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Hold that a run asking part of a tool is covered by its standing Allow and handed that part (#3409, #6963)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T14:03:21Z",
+          "tree_id": "9749924de9f171d1f3212fe23fe5d765c062e033",
+          "url": "https://github.com/purlis/purlis/commit/2d51316c830ad9798dae1941ab6874d8c50be157"
+        },
+        "date": 1797521396432,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 41, 37, 39, 40, 43, 40, 41, 38 ms; worst 49 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 42, 43, 45, 46, 45, 44, 42, 49, 45 ms; worst 70 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 51, 49, 67, 50, 51, 51, 48, 51, 47 ms; worst 67 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 48, 50, 48, 53, 49, 51, 50, 50, 50 ms; worst 53 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 43, 51, 41, 39, 41, 51, 39, 43 ms; worst 51 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 314.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 315, 306, 323, 302, 314, 303, 324, 307, 315, 320 ms; worst 324 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 37, 42, 40, 42, 42, 64, 43, 52, 43 ms; worst 64 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 125, 134, 130, 143, 126, 152, 130, 124, 129 ms; worst 152 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 44, 40, 39, 40, 41, 41, 37, 47 ms; worst 48 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 39, 39, 38, 39, 38, 38, 39, 40 ms; worst 40 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 45, 42, 44, 41, 45, 48, 42, 41, 43 ms; worst 48 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 31, 41, 43, 37, 44, 39, 43, 44, 41 ms; worst 57 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 37, 48, 41, 42, 50, 52, 41, 40, 48 ms; worst 52 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 263, 259, 262, 276, 267, 262, 271, 254, 275, 258 ms; worst 276 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 44, 44, 55, 50, 45, 40, 54, 44, 43 ms; worst 55 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 144, 134, 128, 124, 129, 137, 126, 126, 127 ms; worst 144 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
