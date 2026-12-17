@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797515964324,
+  "lastUpdate": 1797519924437,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37360,6 +37360,126 @@ window.BENCHMARK_DATA = {
             "value": 128.5,
             "unit": "ms",
             "extra": "median of 10 switches: 122, 129, 129, 119, 128, 127, 127, 137, 147, 131 ms; worst 147 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a24fbca6d4c50dfe8079c51dabf3dc5171371e7e",
+          "message": "Train C: personas, dispatch and window surfaces (#9738)\n\n* Tests for #1460's small half and #1583 item 1, red before the change\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* persona-agents removes the persona keys nothing reads (#1460)\n\nagent-tools is not coming back as an allow-list, and neither is memory or a\nmodel that names no profile. The fix removes the lines and says what each\nheld; lint names the fix instead of the issue number. A model that hides a\nparent's profile is kept.\n\nCloses #1460\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A checkout withdraws settings the project stopped generating (#1583)\n\nThe generated .claude/settings.json leaves a clone or worktree on the proofs\na mirrored file needs: recorded, offered at that path, unedited, untracked,\nand the project's own file proved gone or holding nothing that travels. A\nfile that will not parse keeps the copy. settings.local.json stays.\n\nCloses #1583\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A handoff reads dispatch-isolation, and --in can name a branch in another workspace (#1472)\n\nA handoff to a persona that works in a worktree of its own gets a branch of\nthe repo in the workspace the work moves into. A task may ask for one in\nanother workspace with --in workspace:<name>:worktree[:<repo>].\n\nCloses #1472\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The inline --settings cases run at the app's joined start (#3187)\n\nCloses #3187\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The person's ask starts sandboxed on a harness the sandbox vouches for (#1468)\n\nCloses #1468\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* Red tests: dispatch under load (#8368, #8558, #8411)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A cancel or a pass-on a busy app answers late is asked again (#8368)\n\nEach was asked once with two seconds, and said the app did not answer while\nthe app carried it out. Both do the same asked twice, so both are asked as\nclose is. A dispatch and a close were fixed by #8429.\n\nCloses #8368\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A command the full app turned away asks again (#8558)\n\nThe hook channel serves 128 connections. One past that is answered and closed\nunread, so asking again sends nothing twice. Both ways a command reaches the\napp do: Asking::on, and the walk that finds the app for a commit or a push.\n\nThe rest of #8558 landed in #9626, #9633 (a close reads only its task's\nrecord) and #9668 (a chat's builds run below the window).\n\nCloses #8558\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A follow-up and a report are taken only once their turn has them (#8411)\n\nThe turn's hook asked the app to remove them and printed what the app said it\ntook, waiting 750 ms. A busy app removed the files and answered later: the\ntext was gone and no turn was ever told it, while the line typed into the\nchat said it was attached.\n\nThe hook now reads, prints, and only then says what it took, as it already did\nfor what the person said. For reports the app first says which it wrote, with\nnothing removed (OwnHandbacks). A chat whose turn has everything that waited is\ntyped no line about it, which a follow-up landing as a turn began got.\n\nCloses #8411\nCloses #8617\nCloses #9012\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* feat: Say why… on a task group's Keep blocked (#2088)\n\nCloses #2088\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A token per variable in a vault, and an item left behind is said until removed (#1528)\n\nA vault takes a token for each variable, with a row and a box each. An item\nthat could not be removed is recorded and said until it is, and the Doctor\nopens the vault.\n\nCloses #1528\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* feat: Explain this repo, a curation action the First task tab points at (#616)\n\nCloses #616\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A task asked into a branch in another workspace is told nothing of sharing (#1472)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A story waits for focus with untilFocused (#1528)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* Prettier on the window surfaces (#2088, #1528, #616)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The window's guards know the variable rows' box and Remove it again (#1528)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The Doctor-asked focus test runs its frames on its own timers (#1528)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* Removing an old token answers through the door (#1528)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* persona-agents says which profile a model: line is kept or removed for (#1460)\n\nA model: naming a profile the project carries and this machine does not offer\nis kept, and the fix says so. The removal sentence says whose profiles were\nlooked in.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The settings withdrawal test keeps what still holds (#1583)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* Discard keeps a handoff's unmerged branch, and two dispatch tests are set up right (#1472, #3187)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* Red tests: what still waits is read under the ledger, and a pass-on asked twice (#8411, #8368)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* What still waits is read with the ledger held, and a pass-on asked twice is done (#8411, #8368)\n\nThe take read the folder, then locked the ledger: a report or follow-up left\nbetween the two had its line forgotten, and nothing woke the chat for it. The\nfolder is now read under the lock. A pass-on the app carried out late was\nrefused when asked again; the app now answers it as passed on.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A sandboxed hook with no app hands on no message, as no report (#8411, #7178)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* A same-persona crossing refused with nobody there is not said as kept (#1472)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The built-in prompt test gives its workspace a clone, for Explain this repo (#616)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The Doctor's Open keeps its ask until the box takes the keyboard, and removing an old token keeps the keyboard in the tab (#1528)\n\nBoth animation frames are called off, and the ask is let go only once the box\nhas the focus. Remove it again is busy while it is out, and focus stays in the\ntab once its Notice is gone.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* The explain-repo and browser skill descriptions say explain and sign in (#616)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n* Story baselines for the vault variables and the task blocks question (#1528, #2088)\n\nDrawn by this pull request's stories run.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZA191V3YT05SSK2TGCJ4EW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T14:03:17Z",
+          "tree_id": "604730eb5e969b14dc4e1c931ee1d1e3011822b2",
+          "url": "https://github.com/purlis/purlis/commit/a24fbca6d4c50dfe8079c51dabf3dc5171371e7e"
+        },
+        "date": 1797519913126,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 40, 34, 40, 44, 39, 41, 39, 41 ms; worst 46 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 41, 45, 44, 44, 45, 44, 43, 42 ms; worst 56 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 50, 48, 52, 66, 50, 44, 51, 51, 50 ms; worst 66 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 44, 50, 49, 50, 58, 50, 51, 50, 46 ms; worst 58 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 43, 39, 48, 49, 42, 36, 42, 38 ms; worst 49 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 307, 310, 311, 311, 322, 324, 311, 309, 324 ms; worst 324 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 49, 41, 50, 66, 52, 42, 53, 40, 40 ms; worst 66 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 121, 127, 145, 138, 115, 132, 129, 129, 142 ms; worst 145 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 42, 42, 40, 40, 44, 40, 43, 43 ms; worst 46 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 39, 39, 40, 40, 39, 38, 37, 39 ms; worst 40 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 42, 43, 39, 45, 41, 43, 39, 42 ms; worst 45 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 34, 43, 42, 43, 42, 40, 42, 45, 42 ms; worst 45 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 37, 52, 45, 42, 45, 54, 39, 44, 37 ms; worst 54 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 268, 269, 257, 252, 253, 266, 269, 262, 261 ms; worst 271 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 41, 44, 36, 41, 36, 53, 62, 41 ms; worst 62 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 123.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 139, 132, 119, 122, 121, 127, 118, 123, 124, 159 ms; worst 159 ms; commit a24fbca6d4c50dfe8079c51dabf3dc5171371e7e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
