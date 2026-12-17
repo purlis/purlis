@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797541344159,
+  "lastUpdate": 1797542333404,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79548,6 +79548,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2229375,
             "unit": "ms",
             "extra": "median of 5 runs: 100.615, 100.642, 101.223, 101.823, 103.752 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7f0b28eaf73e5027e329ebd545e8d61ac3212c61",
+          "message": "A runner's commits come home from a big repository, and Your level stays on this machine (#9793, #9794) (#9800)\n\n* A pool's commits come home from a big repository (#9793)\n\nA fetch from a pool the workspace does not run on now has a base from the first: what this\ndesktop sent there, or the runner's own heads that are held here. A fetch refused as too large\nis not asked again until something changes, and the Inbox says once which limit it hit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* A chat starts on a pool where Your level is no sandbox (#9794)\n\nYour level is about chats on this machine, so a chat a pool's runner composes starts in the\nrunner's sandbox whatever it is here, and its tab says so. A lift made by hand for one chat is\nstill refused on a runner, now before anything else of the start is asked.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* A fetch from a pool offers only what was sent there (#9793)\n\nReview fixes. Each send notes the branch tips this machine sent, named by their commit, and a fetch\nfrom a pool the workspace does not run on offers those and what came back, and nothing else. The\nNotice of a refused fetch says whose limit it was and what clears it, and goes with its runner, its\npool or its repository.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* A start readied for a runner is started only there (#9794)\n\nReview fixes. What a runner says of its run is held to what was asked of it. A chat on a runner of\nits own, a Resume and the chats the window opens with a prompt are readied where they run, as the\nwindow's other starts are.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* Review and CI fixes: a fetch from a pool offers only what was sent there (#9793, #9794)\n\nA branch a pool's runner names that neither came nor was sent there\nrefuses the fetch, and a pool whose branches can't be kept here is not\nasked. A left pool's too-large notice says a new chat clears it only\nwhere that helps.\n\nTests: the dispatch to a pool wrote a second [sandbox] table and its pool\nhad no runner, so both refusals were right; it now has one sandbox level,\nan event log and a pool with a runner, and reads what Approve answered.\nThe chat moved here has an event log, the rewritten branch is committed\nwith the tests' own identity, MOST_NOTED has its group, and the two-runner\nnotice test can fail.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T20:28:57Z",
+          "tree_id": "10e747c0ab3f2accd0461c2d8860aefde1d1a18c",
+          "url": "https://github.com/purlis/purlis/commit/7f0b28eaf73e5027e329ebd545e8d61ac3212c61"
+        },
+        "date": 1797542313196,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5251724999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.505, 0.507, 0.525, 0.534, 0.551 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.304873,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.235, 16.236, 16.305, 16.381, 16.496 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.3227395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.929, 102.106, 102.323, 103.232, 104.069 ms"
           }
         ]
       }
