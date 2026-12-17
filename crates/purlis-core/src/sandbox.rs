@@ -3833,20 +3833,21 @@ pub fn besides_read_as(
     };
     Besides {
         folders: granted_folders(root, machine, &grant::Grants::default(), plane, locks).len(),
-        ..counted_hosts(&granted_hosts(&policy, root, &[], &[], locks))
+        ..counted_hosts(&granted_hosts(&policy, root, &[], &[], locks).given)
     }
 }
 
 /// The hosts every level grants a chat in the project at `root`: the project's, this
 /// machine's with `chat`'s own, then `persona`'s, each held to `locks` and none an address of
-/// this machine. The one place a chat's start and Settings' count read them ([`besides`]).
+/// this machine; and those left out because its addresses could not be read. The one place a
+/// chat's start and Settings' count read them ([`besides`]).
 fn granted_hosts(
     policy: &Policy,
     root: &Path,
     persona: &[hosts::Host],
     chat: &[hosts::Host],
     locks: &policy::Locks,
-) -> Vec<hosts::Granted> {
+) -> hosts::OffThisMachine {
     // What an Allow kept, for the person or for the project, only at a scope policy leaves
     // open (#1927); a line someone wrote stays its file's.
     let made = local::made(root);
@@ -3859,7 +3860,7 @@ fn granted_hosts(
     }
     hosts::off_this_machine(
         hosts::in_force(&project, &personal, persona, locks),
-        &hosts::own_addresses(),
+        hosts::own_addresses_read().as_deref(),
     )
 }
 
@@ -4330,6 +4331,9 @@ pub struct Compiled {
     /// eval's shell's (#4476, [`policy::holding_to_its_folder`]). A compiler denies them its
     /// harness's own shared temp folder ([`claude::SHARED_TEMP`]).
     pub own_temp_only: bool,
+    /// The hosts given as an address that are left out, since this machine's own addresses could
+    /// not be read to tell them apart ([`hosts::off_this_machine`]).
+    pub hosts_not_given: Vec<String>,
 }
 
 /// What a project's sandbox widens past the hosts it lets a chat reach (spec #1330's coupled
@@ -4771,6 +4775,7 @@ impl Compiled {
                 ..Homes::of(machine)
             },
             own_temp_only: locks.holds_to_its_folder(),
+            hosts_not_given: Vec::new(),
         }
     }
 
@@ -4876,7 +4881,8 @@ impl Compiled {
         } else {
             &[]
         };
-        for one in granted_hosts(policy, root, &personas, held_hosts, &locks) {
+        let granted = granted_hosts(policy, root, &personas, held_hosts, &locks);
+        for one in granted.given {
             let spelled = one.host.to_string();
             let by = match one.level {
                 hosts::Level::Project => reach::By::Open,
@@ -4980,6 +4986,7 @@ impl Compiled {
                 ..Homes::of(machine)
             },
             own_temp_only: locks.holds_to_its_folder(),
+            hosts_not_given: granted.not_given,
         }
     }
 }
@@ -5046,6 +5053,9 @@ pub struct Applied {
     /// What [`Self::answered`] found to say once about an older Claude Code, and the version it
     /// names, marked said once a tab shows it ([`older_shown`]).
     older: Option<(String, ClaudeCodeVersion)>,
+    /// The hosts its project or person listed that it was not given
+    /// ([`Compiled::hosts_not_given`]).
+    hosts_not_given: Vec<String>,
     /// The shared folders of the home a chat at the floor finds made ([`usual_home_folders`]).
     usual_folders: Vec<PathBuf>,
     /// gh's and glab's folders as the person's environment names them by a relative path, which
@@ -5138,6 +5148,20 @@ impl Applied {
         self.older
             .as_ref()
             .map(|(said, version)| (said.as_str(), *version))
+    }
+
+    /// **What a chat's tab says of the hosts it was not given** because this machine's own
+    /// addresses could not be read as it started; `None` where it was given them all.
+    pub fn said_of_hosts_not_given(&self) -> Option<String> {
+        if self.hosts_not_given.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "purlis could not read this machine's own network addresses, so this chat was not \
+             given the hosts listed as an address: {}. Check this machine's network connection, \
+             then start the chat again.",
+            self.hosts_not_given.join(", ")
+        ))
     }
 
     /// Whether the chat's network goes through purlis's proxy (#1665): what
@@ -5597,6 +5621,11 @@ impl Applied {
             line.env
                 .retain(|(key, _)| !caches.env.iter().any(|(set, _)| set == key));
             line.env.extend(caches.env.iter().cloned());
+        }
+        // A wrapped chat at the floor on macOS connects over IPv4: asked for here, and set where
+        // its whole environment is known ([`ipv4`]).
+        if ipv4::wanted(self.level()) && !matches!(*self.form, Form::ClaudeCode(_)) {
+            line.env.push((ipv4::MARKER.to_owned(), "1".to_owned()));
         }
         // The persona's tools (#1407): their shims first on the chat's `PATH`.
         if let Some(resolved) = self.tools_for_line(at.confinement) {
@@ -7046,6 +7075,7 @@ fn never_with(compile: Option<Compiler>, held_back: Option<u32>, os: Os) -> Opti
         homes: Homes::default(),
         widened: Widened::default(),
         own_temp_only: false,
+        hosts_not_given: Vec::new(),
     };
     match compile(&nothing) {
         Err(Uncompilable {
@@ -8349,6 +8379,7 @@ pub(crate) fn applied_of(
         // Claude Code on its own sandbox waits for its program's answer ([`Applied::answered`]).
         through_proxy: harness != Harness::ClaudeCode || wrapped,
         older: None,
+        hosts_not_given: compiled.hosts_not_given.clone(),
         usual_folders: usual_home_folders(compiled.level, machine),
         forge_relative: forge_folders_relative(machine),
         forge: None,
@@ -9245,6 +9276,7 @@ pub mod held;
 pub mod hosted;
 pub mod hosts;
 pub mod internal;
+pub mod ipv4;
 pub mod kubeconfig;
 pub mod level_why;
 pub mod local;

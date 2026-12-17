@@ -4135,6 +4135,11 @@ pub(crate) fn serve_recorded(
     for (k, v) in crate::sandbox::tools::home_of_its_own(beside.tmp()) {
         exec::set_var(&mut base, &k, v);
     }
+    // What makes Java and .NET connect over IPv4 at the floor on macOS, as its chat has it: set
+    // here, after the chat's own options were left out, so a run's are purlis's alone.
+    if crate::sandbox::ipv4::wanted(confines.level) {
+        base = crate::sandbox::ipv4::arm(base);
+    }
     // Its git held to the repository judged above (#3868).
     for (k, v) in held_to {
         exec::set_var(&mut base, &k, v);
@@ -4671,7 +4676,7 @@ fn tunnelled(
     let client = Client::of(program, env_var(&prepared.env, PGSSLMODE).flatten());
     let mut opening = Opening {
         reach: confines.decides(),
-        own: crate::sandbox::hosts::own_addresses(),
+        own: crate::sandbox::hosts::own_addresses_read(),
         reached,
         refusals,
         tunnels: Vec::new(),
@@ -4697,7 +4702,7 @@ fn tunnelled(
             pair.as_ref()
                 .map_or_else(|| value.to_string(), |pair| pair.target.clone()),
         );
-        let mut routed = route(&routed, &client, &opening.reach, &opening.own);
+        let mut routed = route(&routed, &client, &opening.reach, opening.own.as_deref());
         if pair
             .as_ref()
             .is_some_and(|pair| pair.by_name && !client.reads_hostaddr)
@@ -4733,7 +4738,7 @@ fn tunnelled(
                 Some(entry) => format!("{entry} in {}", handed.envvar),
                 None => handed.envvar.clone(),
             };
-            let routed = route(value, &client, &opening.reach, &opening.own);
+            let routed = route(value, &client, &opening.reach, opening.own.as_deref());
             if let Some((pointed, at)) = opening.open(&name, routed)? {
                 // The value it was is wiped as the file is pointed (#3420).
                 let was = zeroize::Zeroizing::new(std::mem::replace(value, pointed.at(at)));
@@ -4791,7 +4796,7 @@ fn handed_body(entries: &[(Option<String>, String)]) -> std::io::Result<String> 
 /// The tunnels one brokered run opens, and what it says of the values it does not point.
 struct Opening<'a> {
     reach: crate::sandbox::reach::Reach,
-    own: Vec<std::net::IpAddr>,
+    own: Option<Vec<std::net::IpAddr>>,
     reached: Option<crate::sandbox::egress::Reached>,
     refusals: &'a crate::sandbox::egress::Refusals,
     tunnels: Vec<crate::sandbox::tunnel::Tunnel>,
@@ -4853,6 +4858,13 @@ impl Opening<'_> {
                 self.notes.push(format!(
                     "{name} points at this machine, a link-local address or a cloud metadata \
                      service, which purlis's sandbox never reaches, so it was handed as it is."
+                ));
+                Ok(None)
+            }
+            Route::Unread(_) => {
+                self.notes.push(format!(
+                    "purlis could not read this machine's own addresses, so it opened no tunnel \
+                     for {name}, which was handed as it is."
                 ));
                 Ok(None)
             }

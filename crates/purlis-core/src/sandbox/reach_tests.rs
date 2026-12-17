@@ -398,3 +398,26 @@ fn a_host_policy_pins_never_allowed_is_pinned_though_a_layer_lists_it() {
     assert!(!reach.pinned_never("gitlab.com", 443));
     assert!(!Reach::open(vec!["github.com".to_owned()]).pinned_never("github.com", 443));
 }
+
+#[test]
+fn the_address_list_is_required_before_any_host_is_carried() {
+    let unknown = Decision::Refused(Refused::ThisMachineUnknown);
+    let listed = Reach::of(vec![
+        ("127.0.0.1:5432".to_owned(), By::Chat),
+        ("192.168.1.20:443".to_owned(), By::You),
+        ("api.example.com".to_owned(), By::Open),
+    ]);
+    for reach in [listed, Reach::anything()] {
+        for host in ["192.168.1.20", "93.184.216.34", "api.example.com"] {
+            assert_eq!(reach.decide_here(host, 443, HTTPS, None), unknown, "{host}");
+        }
+        assert_eq!(
+            reach.decide_here("127.0.0.1", 6379, HTTPS, None),
+            Decision::Refused(Refused::LocalAddress)
+        );
+        assert_eq!(
+            reach.decide_here("127.0.0.1", 5432, HTTPS, None).carries(),
+            !reach.is_anything()
+        );
+    }
+}

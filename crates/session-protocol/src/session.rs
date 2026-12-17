@@ -2326,7 +2326,8 @@ pub struct ReachNow {
 pub enum SandboxTold {
     /// It refused `host` on `port`, which nothing lists.
     Refused { host: String, port: u16 },
-    /// It refused `host` on `port` as an address of the machine, or a link-local one.
+    /// It refused `host` on `port` as an address of the machine, or a link-local one; or, where
+    /// `host` is the sentence that says so, because the machine's addresses could not be read.
     RefusedLocal { host: String, port: u16 },
     /// It has refused `count` hosts past the ones it names.
     RefusedMore { count: u64 },

@@ -243,6 +243,11 @@ pub enum Kind {
     /// An internet address a program connected to directly, past the sandbox's proxy (#2423):
     /// no host a grant could name, since no host is allowed but through the proxy.
     Address,
+    /// One of this machine's own network addresses, other than its loopback's, where a chat
+    /// reaches a service on it.
+    OwnAddress,
+    /// An address purlis could not judge, since this machine's own addresses could not be read.
+    UnreadAddresses,
     /// A local socket.
     LocalSocket,
     /// A service on this Mac: whatever listens on one port of the loopback interface, which a
@@ -265,7 +270,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order they are listed.
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 20] = [
         Self::ProjectFiles,
         Self::ProjectState,
         Self::ProtectedFile,
@@ -278,6 +283,8 @@ impl Kind {
         Self::System,
         Self::Host,
         Self::Address,
+        Self::OwnAddress,
+        Self::UnreadAddresses,
         Self::LocalSocket,
         Self::LocalService,
         Self::CertificateCheck,
@@ -301,6 +308,8 @@ impl Kind {
             Self::System => "system",
             Self::Host => "host",
             Self::Address => "address",
+            Self::OwnAddress => "own-address",
+            Self::UnreadAddresses => "unread-addresses",
             Self::LocalSocket => "local-socket",
             Self::LocalService => "local-service",
             Self::CertificateCheck => "certificate-check",
@@ -343,6 +352,11 @@ impl Kind {
             Self::System => "a system folder",
             Self::Host => "an internet host this project does not allow",
             Self::Address => "an internet address, dialled past the sandbox's proxy",
+            Self::OwnAddress => "one of this machine's own network addresses",
+            Self::UnreadAddresses => {
+                "an address purlis could not check, because it could not read this machine's own \
+                 network addresses"
+            }
             Self::LocalSocket => "a local socket",
             Self::LocalService => "a service on this Mac",
             Self::CertificateCheck => "the system's certificate check",

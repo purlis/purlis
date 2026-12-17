@@ -969,6 +969,18 @@ const PAST_THE_PROXY_ROUTE: &str = "This program connects to an internet address
                                     sandbox's proxy, such as curl, gh or kubectl, reaches a host \
                                     this project allows.";
 
+/// The way round a connection to another address of this machine than its loopback's.
+const OWN_ADDRESS_ROUTE: &str = "A chat reaches a service on this machine at 127.0.0.1 only, on \
+                                 a port you allow. Have the program connect to 127.0.0.1 \
+                                 instead.";
+
+/// What to do where this machine's own addresses could not be read: no Allow would help.
+const UNREAD_ADDRESSES_ROUTE: &str = "Until purlis can read this machine's network addresses, \
+                                      this chat reaches only the ports of this machine you \
+                                      allowed, and allowing a host does not change that. Check \
+                                      this machine's network connection, then have the chat try \
+                                      again.";
+
 /// What the quiet line of a connection dialled past the proxy says of it (#2423): nothing
 /// waits on it, since nothing the person allows lets it through.
 const PAST_THE_PROXY_SAID: &str = "A program connected to an internet address directly, \
@@ -1858,6 +1870,16 @@ fn offered_to(
                 .map(|address| address.to_string()),
             Some(PAST_THE_PROXY_ROUTE.to_owned()),
         ),
+        // Another address of this machine: its services are reached on its loopback alone, so the
+        // address is shown and never offered.
+        (Operation::Connect, Kind::OwnAddress) => (
+            BlockOffer::Unsandboxed,
+            target
+                .and_then(|address| address.parse::<std::net::SocketAddr>().ok())
+                .map(|address| address.to_string()),
+            Some(OWN_ADDRESS_ROUTE.to_owned()),
+        ),
+        (Operation::Connect, Kind::UnreadAddresses) => without_the_sandbox(UNREAD_ADDRESSES_ROUTE),
         // A local socket (D-sock-1): Allow, naming it whole, with what allowing it means.
         (Operation::Connect, Kind::LocalSocket) => {
             let Some(path) = target else {
