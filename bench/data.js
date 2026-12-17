@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797506109111,
+  "lastUpdate": 1797512312599,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79296,6 +79296,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2222385,
             "unit": "ms",
             "extra": "median of 5 runs: 101.034, 101.061, 101.222, 101.478, 102.048 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cb8dce45a10873dd2161b9332be22786d97284c1",
+          "message": "Runner image base: weekly re-pin by digest (2026-12-14) (#9705)\n\nFrom runner-image-base/pins as pushed by runner-image-base.yml on 2026-12-14 (run 49391921431).\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M6DXRMV9Z66A6VB0924XV43K\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T12:04:16Z",
+          "tree_id": "4f7cb1f961e0cae1631fc84e0512b63d32165294",
+          "url": "https://github.com/purlis/purlis/commit/cb8dce45a10873dd2161b9332be22786d97284c1"
+        },
+        "date": 1797512291669,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.527504,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.515, 0.525, 0.528, 0.528, 0.538 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.606349,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.320, 16.473, 16.606, 16.630, 16.751 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.8600825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.338, 100.585, 100.860, 101.616, 102.113 ms"
           }
         ]
       }
