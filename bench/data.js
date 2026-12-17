@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797519118854,
+  "lastUpdate": 1797519234901,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79422,6 +79422,48 @@ window.BENCHMARK_DATA = {
             "value": 101.30040050000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.757, 100.940, 101.300, 101.452, 102.591 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2d51316c830ad9798dae1941ab6874d8c50be157",
+          "message": "Train D: a standing Allow for a persona's tool on the person's own pool (#3409) (#9744)\n\n* test: a persona's tool keeps a standing Allow on a pool, sealed, asked again on any change (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* Keep pool login opt-ins and tools' standing Allows in one sealed set (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* A run of a tool under the person's standing Allow is sent without an Ask, listed and revocable (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* test: the pool tool gate and Ask under a standing Allow (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* A pool Allow that no longer holds says so in the Allowed list (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* The pane and Asks offer Always allow for a pool's tool, under Other scopes, and Settings and Network list it (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* docs: a tool's standing Allow on a pool, and the sealed store it shares with pool logins (#3409)\n\nCloses #3409\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z8AH5TW89CXA8H9VQ0SK7N\nPurlis-Persona: steward\n\n* Make the branch compile: a refusal's words as a String, the test-only reaches, and the tests' missing field and helper (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* test: where the kept pool answers live and what reaches them, what Always allow shows and binds, and a standing send's record (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Keep the pool answers in purlis's config folder and deny them to chats; show and bind the whole declaration; record a standing send before it goes (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Make the kept answer's type as visible as the method that takes it (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Give the app tests' literals the two new fields (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* List Always allow's write in the window's table, and hold the store's tests to where it is and how it fails now (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Put Always allow of a pool's tool in the sandbox lane (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Name the kept answers' two paths in the denied-list test (#3409)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n* Hold that a run asking part of a tool is covered by its standing Allow and handed that part (#3409, #6963)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZAC1C9G7Z2T2CXJN1ERQH1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T14:03:21Z",
+          "tree_id": "9749924de9f171d1f3212fe23fe5d765c062e033",
+          "url": "https://github.com/purlis/purlis/commit/2d51316c830ad9798dae1941ab6874d8c50be157"
+        },
+        "date": 1797519220032,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.42807649999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.426, 0.427, 0.428, 0.433, 0.449 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.335172999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.165, 16.311, 16.335, 16.340, 16.389 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.431129,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.224, 101.854, 102.431, 102.485, 102.685 ms"
           }
         ]
       }
