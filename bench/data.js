@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797494213177,
+  "lastUpdate": 1797496200165,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79212,6 +79212,48 @@ window.BENCHMARK_DATA = {
             "value": 101.596237,
             "unit": "ms",
             "extra": "median of 5 runs: 100.060, 100.982, 101.596, 101.881, 102.676 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "633ce9a9aa88e66b0074e1c60f108a34976ba198",
+          "message": "Held merges and held pushes say who was asked and the way that works (#9752, #9746, #9782) (#9787)\n\n* Held merges and held pushes say who was asked and the way that works (#9752, #9746)\n\nA held merge that conflicts with its base names the base the forge gave,\nchecked and quoted, and where the chat's ask already waits in Asks it says\nthat ask would be refused too, never that nobody was asked. The route's 403\nsays once that the person was asked, then names the ask. A refusal of a pull\nrequest from a branch a repo workflow pushed names the way that works: a\nfresh branch folder off the default branch. A CI-file push from a branch\nbehind its base says nobody was asked, why, and the ways through.\n\nTests: the fake forge journey asserts the forge's words on a refused press\nand on a base that conflicts after the ask; a GitLab head read's conflicts;\na route-raised ask reaching the window through the project's Held; the\nrefusal on the fake through the real gh; the behind-main push sentence.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA07TC1Y4F9G2YH5E38B8GGA\nPurlis-Persona: steward\n\n* Behind-base refusal fits its line; a branch behind its own forge tip gets its own wording; the route's 403 keeps the pin rule (#9782)\n\nThe behind-base sentence no longer fits whole in a withdrawn ask's line with a long base\nname, which turned askoutcome's withdrawn-reason test red. It is now one short sentence with\nthe base quoted once. A branch behind its own tip on the forge is Refused::BehindItsBranch:\nits sentence says CI files are compared with the default branch's tip, and its remedy merges\nthat branch in. The forge route's 403 for a held merge folds the hook's rule into its one\nsentence: not another way, and a moved head is asked again pinned to it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0TMZE7AQ0E4G1CE3P8QMAT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T07:37:48Z",
+          "tree_id": "33768eb512b928bf4d2bec773e3bd0a5fa3feb5f",
+          "url": "https://github.com/purlis/purlis/commit/633ce9a9aa88e66b0074e1c60f108a34976ba198"
+        },
+        "date": 1797496184302,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7048939999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.692, 0.698, 0.705, 0.711, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.465154,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.215, 16.339, 16.465, 16.466, 16.616 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.74585400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.769, 101.718, 101.746, 102.051, 102.662 ms"
           }
         ]
       }
