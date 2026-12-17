@@ -121,6 +121,9 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/doctor/fix/move_into_repos.rs: Fix": BESIDE,
   "crates/purlis-core/src/doctor/fix/move_into_repos.rs: Trust these clones": TRUST_THESE,
   "crates/purlis-core/src/doctor/sandbox.rs: File report": BESIDE,
+  // The `vault tokens` row draws its own Open button, to the tab Remove it again stands in (#1528).
+  "crates/purlis-core/src/doctor/vaults.rs: Remove it":
+    "the row's own Open goes to the tab it is in",
   // A retarget refused while its request waits in a merge queue (#9491): its reader is the chat.
   "crates/purlis-core/src/forge/proxy/policy.rs: Stop waiting": CHAT,
   "crates/purlis-core/src/forge/readiness.rs: Add protected branch": ELSEWHERE,

@@ -5500,7 +5500,12 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// A clone `api` in workspace `alpha` of the project at `root`, with one commit on `main`.
 fn a_clone(root: &Path) -> PathBuf {
-    let clone = root.join("workspaces/alpha/api");
+    a_clone_in(root, "alpha")
+}
+
+/// [`a_clone`], in workspace `workspace`.
+fn a_clone_in(root: &Path, workspace: &str) -> PathBuf {
+    let clone = root.join("workspaces").join(workspace).join("api");
     std::fs::create_dir_all(&clone).expect("the clone's folder");
     git(&clone, &["init", "-q", "-b", "main", "."]);
     git(&clone, &["config", "commit.gpgsign", "false"]);
@@ -16736,4 +16741,409 @@ fn a_started_task_is_kept_for_its_token_a_hold_briefly_and_a_refusal_not_at_all(
         kept_for(&Answer::WaitingOnMemory { to: None }),
         ANSWERED_AGAIN_FOR
     );
+}
+
+// ----- a branch in the workspace a handoff or a dispatch names (#1472) ------------------
+
+/// [`a_plane_with_personas`], with `steward` working in a worktree of its own by default.
+fn a_plane_where_steward_isolates() -> Plane {
+    let plane = a_plane_with_personas();
+    std::fs::write(
+        plane.root.join("personas/steward/persona.md"),
+        "---\nname: steward\ndescription: keeps the project\ndispatch-isolation: worktree\n\
+         ---\n# steward\n",
+    )
+    .expect("its definition");
+    plane
+}
+
+/// #1472: a handoff names its workspace and takes no `--in`, so its persona's
+/// `dispatch-isolation: worktree` gives its chat a branch of its own there, and gives way
+/// where that workspace holds no repo.
+#[test]
+fn a_handoff_to_a_persona_that_isolates_works_on_a_branch_of_its_own_where_it_moves() {
+    let plane = a_plane_where_steward_isolates();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+
+    // Before alpha holds a repo, the default gives way, and the asking chat is told.
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, note } = said else {
+        panic!("opened, not {said:?}")
+    };
+    assert_eq!(
+        note,
+        Some(purlis_core::dispatchplace::handoff_fell_back_note(
+            "steward", "alpha"
+        ))
+    );
+    assert_eq!(record_of(&held, chat).place.worktree, None);
+
+    let clone = a_clone(held.root());
+    let main = git(&clone, &["rev-parse", "refs/heads/main"]);
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, note } = said else {
+        panic!("opened, not {said:?}")
+    };
+
+    let record = record_of(&held, chat);
+    let tree = record.place.worktree.clone().expect("a worktree");
+    let branch = tree.branch.clone().expect("its branch");
+    assert!(branch.starts_with("handoff-"), "{branch}");
+    assert_eq!(record.mode, purlis_core::dispatchrecord::Mode::Handoff);
+    assert!(!record.report_owed, "a handoff owes no report");
+    assert_eq!(record.task, None);
+    assert_eq!(record.place.workspace.as_deref(), Some("alpha"));
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    let child = held.chats().recorded_chat(chat).expect("recorded");
+    assert_eq!(
+        child.cwd.as_deref().map(|cwd| cwd.canonicalize().unwrap()),
+        Some(folder.canonicalize().expect("the worktree is there"))
+    );
+    let note = note.expect("the asking chat is told the branch");
+    assert!(
+        note.contains(&format!(
+            "it works in a worktree of its own, on the branch `{branch}` in api"
+        )),
+        "{note}"
+    );
+    // The new chat is told under its stamp, above the brief.
+    let told = purlis_core::dispatchplace::told_the_handed_off_chat(
+        "api",
+        &branch,
+        purlis_core::dispatchplace::starts_sandboxed(held.root()),
+    );
+    let expected = format!("⟨{told}⟩\n\n# Ship it");
+    let handed = || {
+        plane
+            .runs()
+            .iter()
+            .any(|argv| argv.last().is_some_and(|last| last.contains(&expected)))
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    while !handed() && Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(handed(), "{:?}", plane.runs());
+    // Nothing was merged.
+    assert_eq!(git(&clone, &["rev-parse", "refs/heads/main"]), main);
+}
+
+#[test]
+fn a_task_may_name_another_workspace_and_a_branch_of_its_own_there() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    a_clone(held.root());
+    let beta = held.root().join("workspaces/beta");
+    std::fs::create_dir_all(&beta).expect("beta");
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &beta);
+
+    let (said, _) = dispatch_in(
+        &held,
+        &id,
+        &Tickets::default(),
+        asking,
+        (None, "check the queue"),
+        "workspace:alpha:worktree",
+    );
+
+    let Answer::Dispatched { chat, works, .. } = said else {
+        panic!("dispatched, not {said:?}")
+    };
+    let tree = the_worktree(&held, chat);
+    let branch = tree.branch.clone().expect("its branch");
+    let works = works.expect("where it works");
+    assert!(
+        works.starts_with(&format!(
+            "in workspace 'alpha', in a worktree of its own, on the branch `{branch}` in api"
+        )),
+        "{works}"
+    );
+    assert_eq!(
+        record_of(&held, chat).place.workspace.as_deref(),
+        Some("alpha")
+    );
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    let child = held.chats().recorded_chat(chat).expect("recorded");
+    assert_eq!(
+        child.cwd.as_deref().map(|cwd| cwd.canonicalize().unwrap()),
+        Some(folder.canonicalize().expect("the worktree is there"))
+    );
+}
+
+/// D-1453-16 holds for a branch in another workspace as it does for the workspace alone.
+#[test]
+fn a_chat_nobody_is_at_cuts_no_branch_in_another_workspace_without_a_named_grant() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    // The asking chat stands in alpha, so the other workspace is beta.
+    a_clone_in(held.root(), "beta");
+    held.chats().recorded_as_confined(steward);
+    its_harness_reports(&held, steward, true);
+    let before = held.chats().open_now().len();
+
+    let (said, _) = dispatch_in(
+        &held,
+        &id,
+        &Tickets::default(),
+        steward,
+        (None, "check prod"),
+        "workspace:beta:worktree",
+    );
+
+    let crossing = purlis_core::dispatchplace::Refused::NobodyToAsk {
+        workspace: "beta".to_owned(),
+        asking: Some("steward".to_owned()),
+        target: Some("steward".to_owned()),
+    }
+    .say();
+    // Not said as kept for the person: a chat's own persona is no pair an Allow could mend.
+    assert_eq!(said, Answer::No { why: crossing });
+    assert_eq!(held.chats().open_now().len(), before);
+    assert!(
+        !held.root().join("workspaces/beta/.worktrees").exists(),
+        "nothing was cut"
+    );
+    held.chats().end_all();
+}
+
+/// ADR 0072 §4, for a record of a handoff (#1472): discarding its folder keeps the branch that
+/// holds a commit, and Delete branch refuses it.
+#[test]
+fn discarding_a_handoff_s_folder_keeps_its_unmerged_branch_and_it_cannot_be_deleted() {
+    use crate::dispatches::{discard, loss_of};
+
+    let plane = a_plane_where_steward_isolates();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let clone = a_clone(held.root());
+    let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let (said, _) = a_handoff(&held, &id, asking, None, None, ("alpha", None));
+    let Answer::Opened { chat, .. } = said else {
+        panic!("opened, not {said:?}")
+    };
+    let record = record_of(&held, chat);
+    assert_eq!(record.mode, purlis_core::dispatchrecord::Mode::Handoff);
+    let tree = the_worktree(&held, chat);
+    let branch = tree.branch.clone().expect("its branch");
+    let folder = held
+        .root()
+        .join("workspaces/alpha/.worktrees/api")
+        .join(&tree.piece);
+    std::fs::write(folder.join("fix.txt"), "fixed\n").expect("its work");
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "fix"]);
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let _ = held.close_chat(chat);
+
+    let loss = loss_of(&held, &record.id).expect("what would be lost");
+    assert_eq!(loss.unmerged, 1);
+    assert_eq!(discard(&held, &record.id, &loss), Ok(()));
+    assert!(folder.symlink_metadata().is_err(), "its folder is gone");
+    let kept = format!("refs/heads/{branch}");
+    assert_eq!(git(&clone, &["rev-parse", &kept]), tip);
+
+    assert_eq!(
+        crate::taskchanges::delete_branch(&held, &record.id, tip.trim()),
+        Err(purlis_core::dispatchplace::NotDeleted::NotMerged.in_window("api", &branch))
+    );
+    assert_eq!(git(&clone, &["rev-parse", &kept]), tip);
+}
+
+// ----- the inline `--settings` cases at the joined start (#3187) ------------------------
+
+/// A plane with a profile `inline`, whose command is `work`'s with `--settings=<settings>`.
+fn a_plane_with_inline_settings(settings: &str) -> Plane {
+    let plane = a_plane_with_personas()
+        .with_a_profile_whose_command_adds("inline", &format!("--settings={settings}"));
+    // These are about the words the chat starts on, not about its sandbox.
+    crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
+    plane
+}
+
+/// `[policy] mode = "log"`, for this test's thread alone; put away as it goes. A test's
+/// process is not the app, so without an answer every family is enforced, whatever the
+/// project's file says.
+struct HarnessModeLogged;
+
+fn harness_mode_logged_here() -> HarnessModeLogged {
+    let resolved = purlis_core::enforcement::Resolved::of(
+        &purlis_core::enforcement::Settings::from_text(Some(
+            "[policy]\ntemplate = \"strict\"\nmode = \"log\"\n",
+        )),
+        &purlis_core::sandbox::policy::Locks::none(),
+    );
+    purlis_core::enforcement::answered_on_this_thread(Some(resolved));
+    HarnessModeLogged
+}
+
+impl Drop for HarnessModeLogged {
+    fn drop(&mut self) {
+        purlis_core::enforcement::answered_on_this_thread(None);
+    }
+}
+
+/// Core's cases for inline `--settings` (`dispatchunattended`'s tests), at the app's joined
+/// start: what each carries, the words the refusal names it by, and what is left of it
+/// where the chat starts anyway (`None`: the flag is dropped whole). A prompts-off mode set
+/// outside the command's words is #7148's and is not one of these.
+const INLINE_SETTINGS: &[(&str, &str, Option<&str>)] = &[
+    (
+        r#"{"permissions":{"defaultMode":"bypassPermissions","allow":["Read"]},"model":"x"}"#,
+        "permissions.defaultMode",
+        Some(r#"{"permissions":{"allow":["Read"]},"model":"x"}"#),
+    ),
+    (
+        r#"{"permissions":{"allow":["Bash","Read"]},"model":"x"}"#,
+        "permissions.allow of Bash",
+        Some(r#"{"permissions":{"allow":["Read"]},"model":"x"}"#),
+    ),
+    (
+        r#"{"hooks":{"PreToolUse":[]},"model":"x"}"#,
+        "hooks",
+        Some(r#"{"model":"x"}"#),
+    ),
+    (
+        r#"{"disableAllHooks":true,"model":"x"}"#,
+        "disableAllHooks",
+        Some(r#"{"model":"x"}"#),
+    ),
+    (
+        r#"{"allowManagedHooksOnly":true,"model":"x"}"#,
+        "allowManagedHooksOnly",
+        Some(r#"{"model":"x"}"#),
+    ),
+    (
+        r#"{"env":{"HOME":"/nonexistent-home/x","KEEP":"1"}}"#,
+        "env that moves its guards",
+        Some(r#"{"env":{"KEEP":"1"}}"#),
+    ),
+    ("{not json", "cannot tell whether", None),
+];
+
+#[test]
+fn a_dispatch_on_inline_settings_that_switch_prompts_or_guards_off_is_refused_at_the_joined_start()
+{
+    for &(settings, named, _) in INLINE_SETTINGS {
+        let plane = a_plane_with_inline_settings(settings);
+        let planes = planes();
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+        let before = held.chats().open_now().len();
+
+        let (said, _) = dispatch_with(&held, &id, asking, None, "task", "Look.\n", Some("inline"));
+
+        let Answer::No { why } = said else {
+            panic!("{settings}: refused, not {said:?}")
+        };
+        assert!(
+            why.starts_with("the dispatch names profile 'inline'") && why.contains(named),
+            "{settings}: {why}"
+        );
+        assert_eq!(held.chats().open_now().len(), before, "{settings}");
+        held.chats().end_all();
+    }
+}
+
+#[test]
+fn a_task_let_through_on_inline_settings_starts_without_what_switches_prompts_or_guards_off() {
+    for &(settings, _, kept) in INLINE_SETTINGS {
+        let plane = a_plane_with_inline_settings(settings);
+        let _logged = harness_mode_logged_here();
+        let planes = planes();
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let asking = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+
+        let (said, _) = dispatch_with(&held, &id, asking, None, "task", "Look.\n", Some("inline"));
+
+        assert!(
+            matches!(said, Answer::Dispatched { .. }),
+            "{settings}: {said:?}"
+        );
+        assert!(!tasks_first_message(&plane).is_empty(), "{settings}");
+        let task = plane
+            .runs()
+            .into_iter()
+            .find(|argv| {
+                argv.last()
+                    .is_some_and(|last| last.starts_with("⟨task from"))
+            })
+            .expect("the task's run");
+        let inline: Vec<&str> = task
+            .iter()
+            .filter_map(|word| word.strip_prefix("--settings="))
+            .collect();
+        assert_eq!(inline, kept.into_iter().collect::<Vec<_>>(), "{settings}");
+        held.chats().end_all();
+    }
+}
+
+// ----- the person's ask, sandboxed (#1468) ----------------------------------------------
+
+/// The person asks from the tab of a chat that runs without the sandbox, in a project that
+/// turns the sandbox on: on a harness the sandbox vouches for, the new chat starts, and what
+/// it was compiled to is the project's sandbox, not its asker's opt-out.
+#[test]
+fn in_a_sandboxed_project_the_person_s_ask_starts_a_chat_compiled_to_the_projects_sandbox() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    assert!(sandboxed_here(), "work runs sandboxed here");
+    let plane = a_plane_with_personas();
+    std::fs::write(
+        plane.root.join(purlis_core::plane::MANIFEST),
+        format!(
+            "[persona]\ndefault = \"steward\"\n[sandbox]\nmode = \"on\"\n\
+             hosts = [\"{CLUSTER_API}\"]\n"
+        ),
+    )
+    .expect("the manifest");
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = Chat {
+        program: "/bin/sh".to_owned(),
+        name: "1".to_owned(),
+        profile: Some("work".to_owned()),
+        persona: Some("steward".to_owned()),
+        cwd: Some(plane.root.clone()),
+        unsandboxed: true,
+        ..Default::default()
+    };
+    let steward = held.chats().start(&asking, STARTING).expect("it runs");
+    assert_eq!(held.chats().confines_of(steward), None, "not vacuous");
+
+    let arrived = ask_from_the_tab(&held, &id, steward, "devops", "check prod").expect("it starts");
+
+    let confines = held
+        .chats()
+        .confines_of(arrived.session)
+        .expect("compiled to a sandbox");
+    assert!(cluster_held(&confines).0, "{:?}", confines.hosts);
+    let chat = held
+        .chats()
+        .recorded_chat(arrived.session)
+        .expect("recorded");
+    assert!(!chat.unsandboxed);
+    assert_eq!(chat.persona.as_deref(), Some("devops"));
+    held.chats().end_all();
 }

@@ -70,6 +70,18 @@ pub fn record_values(
     fields: &[(&str, serde_json::Value)],
     stamp: jiff::civil::DateTime,
 ) {
+    let _ = record_values_written(root, session, event, fields, stamp);
+}
+
+/// [`record_values`], answering whether the line was written: for a record a caller will not go
+/// on without.
+pub fn record_values_written(
+    root: &Path,
+    session: &str,
+    event: &str,
+    fields: &[(&str, serde_json::Value)],
+    stamp: jiff::civil::DateTime,
+) -> bool {
     let path = file(root, session);
     let mut rec = serde_json::Map::new();
     rec.insert(
@@ -86,7 +98,7 @@ pub fn record_values(
         "{}\n",
         crate::pyjson::dumps(&serde_json::Value::Object(rec), None, ", ", ": ")
     );
-    let _ = append_private(root, &path, line.as_bytes());
+    append_private(root, &path, line.as_bytes()).is_ok()
 }
 
 /// Append `bytes` to a file of charter's own state: every directory it has to make at

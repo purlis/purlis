@@ -63,6 +63,10 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
+use crate::asks::{
+    AnswerOnce, AnswerToCarry, AskAnswered, AskChange, AskCursor, AskOutcome, AskShown,
+    AsksNowHeld, AsksSnapshot,
+};
 use crate::auth::Scope;
 use crate::code::{BundleSha256, SendId};
 use crate::grants::Power;
@@ -764,9 +768,27 @@ use crate::view::{Limits, Views};
 /// [`WRONG_OFFSET`]. `heads_held` says it can ([`Ability::Resumes`]). A window asks neither
 /// command of a runner that does not say so, and a runner tells [`WRONG_OFFSET`] only to a link
 /// of 1.114 or later ([`KNOWS_RESUME`]).
+///
+/// 1.115 has a host hold its projects' permission asks and take their answers (#9756, ADR 0135
+/// as it applies to asks). The window gives its own host a project's asks as it shows them
+/// ([`Command::HoldAsks`]), for a chat on this machine and for one on a runner alike. A client
+/// follows them from a cursor ([`Command::FollowAsks`]): a snapshot at a revision
+/// ([`Pushed::Asks`]), then each change ([`Pushed::AskChanged`]). An `answer` that carries
+/// `once` ([`Command::Answer`]) lands once, on the ask as it was shown, and is answered
+/// [`Answer::AskAnswered`]: the first answer wins, and a later one is told who answered. The
+/// host has the window that gave it the ask carry the answer out ([`Pushed::CarryAnswer`],
+/// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as a host before 1.115
+/// refuses every one; such a host refuses the new commands `unknown_command`, and a window
+/// ([`HOLDS_ASKS`]) then answers its chats' asks itself, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 114,
+    minor: 115,
+};
+
+/// The version that first holds its projects' asks and takes their answers (#9756).
+pub const HOLDS_ASKS: Version = Version {
+    major: 1,
+    minor: 115,
 };
 
 /// The version that first fetches from a forge into a runner's quarantine (#9362): a link before
@@ -1357,7 +1379,7 @@ pub const REFUSALS: &[&str] = &[
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
-/// some.
+/// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -1379,11 +1401,38 @@ pub enum Command {
     Resize { chat: String, cols: u16, rows: u16 },
     /// The answer to one of a chat's asks (a needs-you). Only a human scope answers one
     /// (`local-ui` and `approval`), and an ask that elicits a secret only `local-ui`
-    /// ([`crate::grants`]).
+    /// ([`crate::grants`]). **It lands once** (1.115, #9756): `chat` is the chat's number in the
+    /// project `once` names, `answer` the id of the choice, and the host answers
+    /// [`Answer::AskAnswered`], the same to every retry of one `once`. One without `once` is
+    /// refused [`NO_SUCH_CHAT`], as by every host before 1.115.
     Answer {
         chat: String,
         ask: String,
         answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once: Option<Box<AnswerOnce>>,
+    },
+    /// **Every permission ask open in `project`, as the window shows it** (1.115, #9756), for the
+    /// host to hold in place of those this link gave before: answered [`Answer::AsksHeld`], and
+    /// refused [`TOO_LARGE`] past [`crate::asks::MOST_HELD_OF_A_PROJECT`] or
+    /// [`crate::asks::MOST_BYTES_OF_A_PROJECT`]. The host lets go of them as the link ends. The
+    /// window's alone, on its own host ([`crate::grants::Power::HoldAsks`]).
+    HoldAsks {
+        project: String,
+        asks: Vec<AskShown>,
+    },
+    /// **The window carried out, or could not, the answer the host handed it** as `question`
+    /// ([`Pushed::CarryAnswer`], 1.115). Answered [`Answer::Done`], also where nobody waits for
+    /// it any more.
+    AnswerCarried { question: u64, outcome: AskOutcome },
+    /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
+    /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
+    /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
+    /// [`Pushed::AskChanged`]), then each change as it is made. Answered [`Answer::Done`]. It ends
+    /// with the subscription, and a client that subscribes again follows again.
+    FollowAsks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<AskCursor>,
     },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
@@ -3318,6 +3367,11 @@ pub enum Answer {
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
     /// (1.112).
     BuildSlots(BuildSlots),
+    /// The asks the host holds now of the project the window named, each with its digest:
+    /// [`Command::HoldAsks`] (1.115).
+    AsksHeld(AsksNowHeld),
+    /// What an answer to an ask came to: [`Command::Answer`] with `once` (1.115).
+    AskAnswered(Box<AskAnswered>),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -4039,6 +4093,17 @@ pub enum Pushed {
         project_path: String,
         ask: GradeAsk,
     },
+    /// **Every ask the host holds, at a revision** (1.115, #9756): pushed to a link that follows
+    /// them ([`Command::FollowAsks`]), which replaces what it had with it.
+    Asks(AsksSnapshot),
+    /// **One change to the asks the host holds** (1.115): pushed to a link that follows them, in
+    /// the order the changes were made.
+    AskChanged(AskChange),
+    /// **Carry this answer out** (1.115): pushed to the window's link that gave the host the ask,
+    /// which answers it on the chat's own hook and says how that ended
+    /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
+    /// on none a runner's host says.
+    CarryAnswer(AnswerToCarry),
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4179,6 +4244,9 @@ wire_words!(Command {
     Write => "write",
     Resize => "resize",
     Answer => "answer",
+    HoldAsks => "hold_asks",
+    AnswerCarried => "answer_carried",
+    FollowAsks => "follow_asks",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4273,6 +4341,8 @@ impl Command {
             Command::Write { .. } => Power::Write,
             Command::Resize { .. } => Power::Resize,
             Command::Answer { .. } => Power::Answer,
+            Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
+            Command::FollowAsks { .. } => Power::FollowAsks,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
             Command::Start(_) | Command::StartProgram(_) => Power::Start,
@@ -4378,6 +4448,8 @@ impl Pushed {
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
+            Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
+            Pushed::CarryAnswer(_) => Some(Power::HoldAsks),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
@@ -4426,6 +4498,8 @@ wire_words!(Answer {
     SignInStarted => "sign_in_started",
     SignInPrinted => "sign_in_printed",
     BuildSlots => "build_slots",
+    AsksHeld => "asks_held",
+    AskAnswered => "ask_answered",
     Done => "done",
 });
 
@@ -4458,6 +4532,9 @@ wire_words!(Pushed {
     GradeAsked => "grade_asked",
     StopGrade => "stop_grade",
     GradeStep => "grade_step",
+    Asks => "asks",
+    AskChanged => "ask_changed",
+    CarryAnswer => "carry_answer",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -4858,6 +4935,8 @@ enum Lane {
     Record,
     /// The moves and reads of one held project's kept board, by the project (1.10).
     Board(String),
+    /// The lists of one project's asks, by the project (1.115).
+    Asks(String),
     /// The acts asked of one browser (1.11): in order among themselves, and never ahead of or
     /// behind its views, so a long wait for text holds up no view of it.
     Browsing(String),
@@ -4886,6 +4965,8 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
+            // Never behind the answer it ends the wait of (1.115).
+            | Command::AnswerCarried { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -4945,9 +5026,13 @@ impl Lane {
             | Command::ChangeReach { confinement, .. }
             | Command::ReachOf { confinement } => Some(Lane::Confinement(confinement.clone())),
             // Where the log ends is asked before the subscribe that starts from it (1.41).
-            Command::Subscribe { .. } | Command::Unsubscribe | Command::LogEnd => {
-                Some(Lane::Subscription)
-            }
+            // And a follow of the asks comes on the subscription asked for before it (1.115).
+            Command::Subscribe { .. }
+            | Command::Unsubscribe
+            | Command::LogEnd
+            | Command::FollowAsks { .. } => Some(Lane::Subscription),
+            // The later list of a project's asks is never overtaken by the one before it.
+            Command::HoldAsks { project, .. } => Some(Lane::Asks(project.clone())),
             // The replies to one line keep their order: a command's frames, one after another.
             Command::ReplyHeard { heard, .. } => Some(Lane::Heard(*heard)),
             // A grade's answer and its steps keep their order: its end comes last.
@@ -5456,13 +5541,66 @@ impl Client {
         .await
     }
 
+    /// 1.0's `answer`, which names nothing it was given on: every host refuses it.
     pub async fn answer(&self, chat: &str, ask: &str, answer: &str) -> Result<(), CallError> {
         self.done(Command::Answer {
             chat: chat.into(),
             ask: ask.into(),
             answer: answer.into(),
+            once: None,
         })
         .await
+    }
+
+    /// **Answers chat `chat`'s ask `ask` with `answer`, once** (1.115, #9756).
+    pub async fn answer_once(
+        &self,
+        chat: u32,
+        ask: &str,
+        answer: &str,
+        once: AnswerOnce,
+    ) -> Result<AskAnswered, CallError> {
+        let command = Command::Answer {
+            chat: chat.to_string(),
+            ask: ask.into(),
+            answer: answer.into(),
+            once: Some(Box::new(once)),
+        };
+        match self.call(command).await? {
+            Answer::AskAnswered(answered) => Ok(*answered),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Gives the host every permission ask open in `project`** (1.115, #9756).
+    pub async fn hold_asks(
+        &self,
+        project: &str,
+        asks: Vec<AskShown>,
+    ) -> Result<AsksNowHeld, CallError> {
+        let command = Command::HoldAsks {
+            project: project.into(),
+            asks,
+        };
+        match self.call(command).await? {
+            Answer::AsksHeld(held) => Ok(held),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Follows the asks the host holds** (1.115, #9756), from `since` where it can.
+    pub async fn follow_asks(&self, since: Option<AskCursor>) -> Result<(), CallError> {
+        self.done(Command::FollowAsks { since }).await
+    }
+
+    /// **Says how the answer the host handed over as `question` ended** (1.115, #9756).
+    pub async fn answer_carried(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::AnswerCarried { question, outcome })
+            .await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
@@ -6569,7 +6707,11 @@ impl Subscribed {
                 | Pushed::CodeFetchProgress { .. }
                 | Pushed::GradeAsked { .. }
                 | Pushed::StopGrade { .. }
-                | Pushed::GradeStep { .. } => {}
+                | Pushed::GradeStep { .. }
+                // The asks have a cursor of their own, which their client keeps (1.115).
+                | Pushed::Asks(_)
+                | Pushed::AskChanged(_)
+                | Pushed::CarryAnswer(_) => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

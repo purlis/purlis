@@ -866,10 +866,11 @@ fn fix_persona_agents_by_name_removes_what_purlis_generated_and_says_every_line(
         "✓ removed .claude/agents/ops.md (purlis generated it).",
         "• left alone .claude/agents/runner.md: hand-written (it does not carry purlis's marker).",
         "✓ personas/ops/persona.md: `color: cyan` is now `color: teal`.",
-        "• personas/ops/persona.md: `agent-tools:` is no longer read: ",
+        "✓ personas/ops/persona.md: removed `agent-tools: Read, Bash`. `agent-tools:` is no \
+         longer read: ",
         "• left alone .claude/agents/late.md: it is a file purlis generated, but git does not \
          track it",
-        "✓ removed 1 generated sub-agent file and rewrote 1 persona key.",
+        "✓ removed 1 generated sub-agent file and changed 2 persona keys.",
         "`git restore -- .claude/agents personas`",
     ] {
         assert!(said.contains(line), "{line}\n--\n{said}");
@@ -882,7 +883,7 @@ fn fix_persona_agents_by_name_removes_what_purlis_generated_and_says_every_line(
     );
     let ops = std::fs::read_to_string(root.join("personas/ops/persona.md")).unwrap();
     assert!(
-        ops.contains("\ncolor: teal\nagent-tools: Read, Bash\n"),
+        ops.contains("\ncolor: teal\n---\n") && !ops.contains("agent-tools"),
         "{ops}"
     );
 

@@ -2980,12 +2980,17 @@ fn dispatch_noting(
         By::Person => refused.in_window(),
     };
     //
-    // **A handoff's place is the workspace it names, and nothing here** (D-T61-2): where its
-    // work moves is its own word, checked by [`moving`], so it is given no `--in` and its
-    // persona's default worktree is not cut for it. The rule for a chat nobody is at that
-    // crosses workspaces is a task's (D-1453-16): a handoff's own is ruling V99f's.
+    // **A handoff's workspace is the one it names** (D-T61-2): where its work moves is its own
+    // word, checked by [`moving`], and it is given no `--in`. Its persona's default worktree
+    // is cut there (#1472). The rule for a chat nobody is at that crosses workspaces is a
+    // task's (D-1453-16): a handoff's own is ruling V99f's.
     let ground = match &wanted.moved {
-        Some(_) => Ground::Asker { fell_back: false },
+        Some(moved) => dispatchplace::ground_of_a_handoff(
+            root,
+            &moved.workspace,
+            pair.to.as_deref(),
+            asking.cwd.as_deref(),
+        ),
         None => dispatchplace::asked(wanted.place.as_deref())
             .and_then(|asked| {
                 dispatchplace::ground(root, asked, pair.to.as_deref(), asking.cwd.as_deref())
@@ -2994,12 +2999,13 @@ fn dispatch_noting(
     };
     // A worktree's folder and branch are named for the dispatch, so its record's id is minted
     // now and the record is opened under it once the chat has started.
-    // Only a task is given one, and a task has a name.
-    let named_for = match (&ground, &label) {
-        (Ground::Worktree(repo), Some(task)) => {
+    // A task has a name; a handoff may give none, and its branch is then called `handoff`.
+    let named_for = match &ground {
+        Ground::Worktree(repo) => {
             let id = dispatchrecord::mint();
-            let piece = dispatchplace::piece_name(task, &id);
-            Some((id, repo.clone(), piece, task.clone()))
+            let task = label.clone().unwrap_or_else(|| "handoff".to_owned());
+            let piece = dispatchplace::piece_name(&task, &id);
+            Some((id, repo.clone(), piece, task))
         }
         _ => None,
     };
@@ -3031,12 +3037,16 @@ fn dispatch_noting(
     let sandboxed = named_for.is_some() && dispatchplace::starts_sandboxed(root);
     let mut on_a_branch: Vec<String> = named_for
         .iter()
-        .map(|(_, repo, piece, _)| dispatchplace::told_the_chat(&repo.repo, piece, sandboxed))
+        .map(|(_, repo, piece, _)| match &wanted.moved {
+            None => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
+            Some(_) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
+        })
         .collect();
     // And one started in another workspace than its asker's is told which is its own: the
     // stamp names the asking chat's (D-1453-28).
-    if let Ground::Workspace { name, .. } = &ground
-        && workspace.as_deref() != Some(name.as_str())
+    if wanted.moved.is_none()
+        && let Some(name) = ground.workspace()
+        && workspace.as_deref() != Some(name)
     {
         on_a_branch.push(dispatchplace::told_of_its_workspace(
             name,
@@ -3055,8 +3065,11 @@ fn dispatch_noting(
     // of `on_a_branch` (D-T61-2).
     let when = jiff::Zoned::now().datetime();
     let message = match (&wanted.moved, wanted.by) {
-        (Some(moved), _) => handoff::delivered_noting(&moved.message, &asker, note.as_deref())
-            .expect("the stamp was read a moment ago"),
+        (Some(moved), _) => on_a_branch.iter().fold(
+            handoff::delivered_noting(&moved.message, &asker, note.as_deref())
+                .expect("the stamp was read a moment ago"),
+            |message, line| dispatchplace::under_the_stamp(&message, line),
+        ),
         (None, By::Chat) => handoff::task_message_telling(
             &asker,
             &place,
@@ -3127,6 +3140,8 @@ fn dispatch_noting(
     let to_another = pair.to.is_some() && pair.to != pair.asking;
     let crosses_into = match (&wanted.moved, &ground) {
         (None, Ground::Workspace { name, .. }) => Some(name.as_str()),
+        // A branch cut in another workspace is a crossing too (#1472).
+        (None, Ground::Worktree(repo)) => Some(repo.workspace.as_str()),
         (Some(_), _) if to_another => moves_into.as_deref(),
         _ => None,
     };
@@ -3477,6 +3492,7 @@ fn dispatch_noting(
                 workspace: ground.workspace().map(str::to_owned).or(workspace.clone()),
                 brief: &wanted.brief,
                 by_person: wanted.by == By::Person,
+                handoff: wanted.moved.as_ref().map(|_| label.clone()),
             },
         );
     }
@@ -3578,7 +3594,11 @@ fn dispatch_noting(
             // The workspace it works in, which is where it is filed and what its record says:
             // the one a handoff moved the work to, or the one a task's place names.
             workspace: match &wanted.moved {
-                Some(moved) => Some(moved.workspace.clone()),
+                // By the folder's own name where its branch was cut there.
+                Some(moved) => ground
+                    .workspace()
+                    .map(str::to_owned)
+                    .or_else(|| Some(moved.workspace.clone())),
                 None => ground.workspace().map(str::to_owned).or(workspace.clone()),
             },
             number: Some(number),
@@ -3696,9 +3716,10 @@ fn dispatch_noting(
     // default worktree that gave way, and what the cut found (a dirty clone's changes stay
     // behind).
     let fell_back = match (&ground, to.as_deref()) {
-        (Ground::Asker { fell_back: true }, Some(persona)) => {
-            Some(dispatchplace::fell_back_note(persona))
-        }
+        (Ground::Asker { fell_back: true }, Some(persona)) => Some(match &wanted.moved {
+            None => dispatchplace::fell_back_note(persona),
+            Some(moved) => dispatchplace::handoff_fell_back_note(persona, &moved.workspace),
+        }),
         _ => None,
     };
     // A second task in the same folder, with no branch of its own, is named beside the first
@@ -3722,6 +3743,13 @@ fn dispatch_noting(
         .chain(sharing)
         .chain(claimed)
         .chain(cant_report)
+        // A handoff's answer has no line of its own for where the chat works: its note says
+        // the branch (#1472).
+        .chain(
+            cut.iter()
+                .filter(|_| wanted.moved.is_some())
+                .map(|cut| format!("it works {}", dispatchplace::said_of_a_handoffs_branch(cut))),
+        )
         .chain(cut.iter().flat_map(|cut| {
             cut.notes
                 .iter()
@@ -3731,7 +3759,15 @@ fn dispatch_noting(
         .collect();
     // Said only where it is not simply the asking chat's folder.
     let works = match (&ground, &cut) {
+        _ if wanted.moved.is_some() => None,
         (Ground::Asker { .. }, None) => None,
+        (Ground::Worktree(repo), _) if workspace.as_deref() != Some(repo.workspace.as_str()) => {
+            Some(format!(
+                "in workspace '{}', {}",
+                repo.workspace,
+                dispatchplace::said_to_the_asker(&ground, cut.as_ref(), sandboxed)
+            ))
+        }
         _ => Some(dispatchplace::said_to_the_asker(
             &ground,
             cut.as_ref(),
@@ -4066,7 +4102,18 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             moving(root, wanted.chat, moved)?;
             let works = match moved.create_vision {
                 Some(_) => format!("workspace {}, which it creates", moved.workspace),
-                None => format!("workspace {}", moved.workspace),
+                None => match dispatchplace::ground_of_a_handoff(
+                    root,
+                    &moved.workspace,
+                    pair.to.as_deref(),
+                    asking.cwd.as_deref(),
+                ) {
+                    Ground::Worktree(repo) => format!(
+                        "workspace {}, on a new branch of {}",
+                        moved.workspace, repo.repo
+                    ),
+                    _ => format!("workspace {}", moved.workspace),
+                },
             };
             (works, Some(moved.workspace.clone()))
         }
@@ -4085,8 +4132,15 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             ),
             Ground::Workspace { name, .. } => (format!("workspace {name}"), Some(name)),
             Ground::Worktree(repo) => (
-                format!("a new worktree and branch of {}", repo.repo),
-                at_the_asker,
+                if at_the_asker.as_deref() == Some(repo.workspace.as_str()) {
+                    format!("a new worktree and branch of {}", repo.repo)
+                } else {
+                    format!(
+                        "a new worktree and branch of {} in workspace {}",
+                        repo.repo, repo.workspace
+                    )
+                },
+                Some(repo.workspace),
             ),
         },
     };
@@ -4529,6 +4583,8 @@ struct EarlyFacts<'a> {
     workspace: Option<String>,
     brief: &'a str,
     by_person: bool,
+    /// Set for a handoff (#1472), with the name it gave, where it gave one.
+    handoff: Option<Option<String>>,
 }
 
 /// **Opens the record of a worktree task before its worktree is cut** (#1472): `ids` are the
@@ -4559,7 +4615,10 @@ fn early_record(
         held,
         id,
         dispatchrecord::Opening {
-            mode: dispatchrecord::Mode::Task,
+            mode: match facts.handoff {
+                Some(_) => dispatchrecord::Mode::Handoff,
+                None => dispatchrecord::Mode::Task,
+            },
             asker: Asker {
                 chat: asker,
                 workspace: asked_from,
@@ -4578,7 +4637,10 @@ fn early_record(
                 profile: Some(facts.profile.to_owned()),
                 session_record: None,
             },
-            task: Some(task.to_owned()),
+            task: match &facts.handoff {
+                Some(named) => named.clone(),
+                None => Some(task.to_owned()),
+            },
             place: Worked {
                 workspace: facts.workspace.clone(),
                 folder: None,
@@ -4591,7 +4653,7 @@ fn early_record(
                 }),
             },
             brief: facts.brief.to_owned(),
-            report_owed: true,
+            report_owed: facts.handoff.is_none(),
         },
     );
 }

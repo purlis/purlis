@@ -3100,6 +3100,8 @@ describe("curation actions (ADR 0061)", () => {
       id,
       label,
       declared_by: by,
+      says: null,
+      repo: null,
       runner,
       cwd: "/plane/workspaces/alpha",
       prompt: `${label}.`,
