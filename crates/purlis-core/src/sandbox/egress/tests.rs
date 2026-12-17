@@ -2772,7 +2772,8 @@ fn a_chat_cannot_reach_the_route_through_its_proxy_tunnels_socks_or_browser() {
 }
 
 /// Nor where the person gave the chat services of this machine (by this Mac's name, or one left
-/// out of its plan and allowed since), nor where a range it may reach holds this machine.
+/// out of its plan, which is asked about on any other port), nor where a range it may reach holds
+/// this machine.
 #[cfg(unix)]
 #[test]
 fn a_chat_with_the_localhost_preset_or_an_allowed_private_range_cannot_reach_the_route() {
@@ -2786,10 +2787,19 @@ fn a_chat_with_the_localhost_preset_or_an_allowed_private_range_cannot_reach_the
     );
 
     let (proxy, asks, _heard) = leaving_out(vec![route], route);
-    let (_client, answered) = tunnel_to_localhost(&proxy, route);
-    until_held(&asks);
-    asks.allow_left_out(route);
-    assert_eq!(answered.join().unwrap(), "HTTP/1.1 403 Forbidden");
+    // Refused at once, never held to be asked about, and no less once something allowed it.
+    for allowed in [false, true] {
+        if allowed {
+            asks.allow_left_out(route);
+        }
+        let (_client, answered) = tunnel_to_localhost(&proxy, route);
+        assert_eq!(
+            answered.join().unwrap(),
+            "HTTP/1.1 403 Forbidden",
+            "allowed: {allowed}"
+        );
+        assert!(asks.asked().is_empty(), "allowed: {allowed}");
+    }
 
     let own = crate::sandbox::hosts::own_addresses_read().expect("this machine's addresses");
     assert!(!own.is_empty());

@@ -834,6 +834,7 @@ describe("the one list of actions", () => {
       "Your settings: This machine",
       "Your settings: Browsers",
       "Your settings: Pools",
+      "Your settings: Phones",
       "Your settings: Accounts",
       "Your settings: Profiles",
       "Your settings: Previews",
@@ -2943,8 +2944,8 @@ describe("the palette at fifty chats", () => {
     // Detailed remote log for one hour, a setting's row. 1498 since #7637: the project's Chats
     // group and its Hibernate after, a setting's row. 1500 since G12a (#7208): the project's
     // Repo locks group and its lock row, a setting's row. 1501 since W6: Open work, for the
-    // workspace in front.
-    expect(offers).toHaveLength(1501);
+    // workspace in front. 1506 since #9759: Your settings: Phones, and its four settings' rows.
+    expect(offers).toHaveLength(1506);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(

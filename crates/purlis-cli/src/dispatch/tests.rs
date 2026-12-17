@@ -35,7 +35,6 @@ fn a_sender_kept_from_the_queue_is_pointed_to_the_tools_only_where_they_queue() 
 /// and `--long` is a task's flag, never a subcommand's.
 #[test]
 fn a_long_first_line_reaches_no_subcommand() {
-    use clap::Parser as _;
     for words in [
         vec!["purlis", "dispatch", "--long", "cancel", "9"],
         vec!["purlis", "dispatch", "--long", "close", "9"],
@@ -51,7 +50,7 @@ fn a_long_first_line_reaches_no_subcommand() {
         vec!["purlis", "dispatch", "--long", "tell", "9", "x"],
         vec!["purlis", "dispatch", "cancel", "9", "--long"],
     ] {
-        assert!(crate::Cli::try_parse_from(&words).is_err(), "{words:?}");
+        assert!(crate::parsing::parsed(&words).is_err(), "{words:?}");
     }
     for words in [
         vec!["purlis", "dispatch", "--long", "--name", "x"],
@@ -60,7 +59,7 @@ fn a_long_first_line_reaches_no_subcommand() {
             "purlis", "dispatch", "--long", "--to", "devops", "--name", "x",
         ],
     ] {
-        assert!(crate::Cli::try_parse_from(&words).is_ok(), "{words:?}");
+        assert!(crate::parsing::parsed(&words).is_ok(), "{words:?}");
     }
 }
 

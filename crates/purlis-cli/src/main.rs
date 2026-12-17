@@ -6639,6 +6639,10 @@ fn home_spelled(folder: &std::path::Path) -> String {
 }
 
 #[cfg(test)]
+#[path = "main/tests/parsing.rs"]
+mod parsing;
+
+#[cfg(test)]
 #[path = "main/tests/core_words.rs"]
 mod core_word_tests;
 

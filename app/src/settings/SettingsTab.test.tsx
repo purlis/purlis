@@ -72,6 +72,7 @@ describe("the Settings tab, at the You level", () => {
       "This machine",
       "Browsers",
       "Pools",
+      "Phones",
       "Accounts",
       "Profiles",
       "Previews",
