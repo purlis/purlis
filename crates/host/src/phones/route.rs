@@ -11,8 +11,9 @@
 //!
 //! **A connection proves a paired key before anything it says is read** ([`let_in`]). Before
 //! that, the route reads a request of a few headers, the link's version hello and the handshake,
-//! each bounded, all within one time limit and a few at once. A connection from an address of
-//! this machine is dropped unread: a chat runs here, and no phone does.
+//! each bounded, all within one time limit and a few at once. A connection that did not come by
+//! the chosen network is dropped unread, and so is one from this machine or from a network of its
+//! own, such as its containers': a chat runs there, and no phone does.
 //!
 //! **A runner has no route.** Only the binary that starts the person's own host gives it one
 //! ([`Hosting::routing_phones`]), and a host given none refuses to turn it on.
@@ -38,7 +39,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, watch};
 
 use self::advertise::{Advert, Advertise, Advertised, TheSystem};
-use self::networks::{Known, Network, Networks, ThisMachine};
+use self::networks::{Known, Network, Networks, Place, ThisMachine};
 use self::throttle::{Permit, Throttle};
 use super::pairing::{Pairing, Spent, arriving};
 use super::websocket;
@@ -173,6 +174,8 @@ pub(crate) struct Route {
 /// What the route should listen on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Wanted {
+    /// The network it is, less its router, which may answer only later.
+    place: Place,
     at: Vec<SocketAddr>,
     service: Option<String>,
     host: Option<String>,
@@ -219,7 +222,14 @@ impl Route {
             on: setting.on,
             port: setting.port,
             network: setting.network.as_ref().map(Known::shown),
-            networks: networks.iter().map(|one| one.known.shown()).collect(),
+            networks: networks
+                .iter()
+                .filter_map(|one| match &setting.network {
+                    // As it was chosen, so the window knows the two for one.
+                    Some(chosen) if chosen.may_be(&one.known) => Some(chosen.shown()),
+                    _ => one.offered.then(|| one.known.shown()),
+                })
+                .collect(),
             listening: standing.listening.iter().map(ToString::to_string).collect(),
             trouble: standing.trouble,
         })
@@ -239,8 +249,9 @@ impl Route {
                 self.networks
                     .now()?
                     .into_iter()
+                    .filter(|one| one.offered)
                     .map(|one| one.known)
-                    .find(|known| known.id() == id)
+                    .find(|known| known.is_named(id))
                     .ok_or("this computer is not on that network now")?,
             ),
         };
@@ -370,13 +381,15 @@ impl Route {
         let here = setting
             .network
             .as_ref()
-            .and_then(|chosen| networks.into_iter().find(|one| one.known == *chosen))
+            .and_then(|chosen| networks.into_iter().find(|one| chosen.may_be(&one.known)))
             .ok_or(RouteTrouble::AnotherNetwork)?;
+        self.knows_its_router(&here.known);
         let at: Vec<SocketAddr> = self.addresses(&here, setting.port);
         if at.is_empty() {
             return Err(RouteTrouble::CannotListen);
         }
         Ok(Some(Wanted {
+            place: here.known.place(),
             at,
             service: setting.service,
             host: setting.host,
@@ -392,13 +405,44 @@ impl Route {
             .collect()
     }
 
-    /// Whether `peer` is this machine itself, or may be: a chat runs here, and no phone does.
-    fn is_this_machine(&self, peer: IpAddr) -> bool {
-        let peer = peer.to_canonical();
-        match self.networks.own() {
-            Ok(own) => own.iter().any(|one| one.to_canonical() == peer),
-            Err(_) => true,
+    /// **Keeps the router of the chosen network** as it first answers, where it had not when the
+    /// person chose: from then on another router there is another network.
+    fn knows_its_router(&self, here: &Known) {
+        if here.router.is_none() {
+            return;
         }
+        let mut setting = held(&self.setting);
+        let Ok(new) = setting.as_ref() else { return };
+        let mut new = new.clone();
+        match &mut new.network {
+            Some(chosen) if chosen.router.is_none() && chosen.may_be(here) => {
+                chosen.router.clone_from(&here.router);
+            }
+            _ => return,
+        }
+        // One that cannot be written is tried again at the next look.
+        if self.write(&new).is_ok() {
+            *setting = Ok(new);
+        }
+    }
+
+    /// **Lets paired phones in while the route is on**, read under the lock that turning it off
+    /// writes under, so a look begun before that admits nobody after it. Whether it is on.
+    fn lets_in(&self) -> bool {
+        let setting = held(&self.setting);
+        let on = setting.as_ref().is_ok_and(|one| one.on);
+        if on {
+            self.phones.lets_in();
+        }
+        on
+    }
+
+    /// Whether a connection from `peer` to `at` came by the network at `place`. Not where this
+    /// machine's addresses cannot be read.
+    fn comes_by(&self, place: &Place, at: IpAddr, peer: IpAddr) -> bool {
+        self.networks.own().is_ok_and(|own| {
+            networks::comes_by(place, at, peer, &own, networks::answers_from)
+        })
     }
 }
 
@@ -448,8 +492,9 @@ pub(crate) async fn keep(hosting: Hosting, route: Arc<Route>) {
                 }
             }
         }
-        if listening.is_some() {
-            route.phones.lets_in();
+        if listening.is_some() && !route.lets_in() {
+            // Turned off since it was looked at: closed here, and not at the next look.
+            listening = None;
         }
         let standing = Standing {
             listening: listening
@@ -514,6 +559,7 @@ async fn listen(
                 hosting.clone(),
                 Arc::clone(route),
                 Arc::clone(&ours),
+                wanted.place.clone(),
                 closes.clone(),
             ))
         })
@@ -543,6 +589,7 @@ async fn accept(
     hosting: Hosting,
     route: Arc<Route>,
     ours: Arc<Identity>,
+    place: Place,
     closes: watch::Receiver<()>,
 ) {
     loop {
@@ -557,9 +604,9 @@ async fn accept(
             continue;
         };
         let (hosting, route, ours) = (hosting.clone(), Arc::clone(&route), Arc::clone(&ours));
-        let mut closes = closes.clone();
+        let (place, mut closes) = (place.clone(), closes.clone());
         tokio::spawn(async move {
-            let proving = prove(&route, &ours, stream, peer);
+            let proving = prove(&route, &ours, stream, place, peer);
             let proved = tokio::select! {
                 // The listener closed first, so this one has no way in either.
                 _ = closes.changed() => return,
@@ -567,7 +614,7 @@ async fn accept(
             };
             let proved = match proved {
                 Ok(Ok(proved)) => proved,
-                Ok(Err(NotProved::FromThisMachine)) => return,
+                Ok(Err(NotProved::ByAnotherNetwork)) => return,
                 Ok(Err(NotProved::Refused)) | Err(_) => {
                     route.throttle.failed(peer);
                     return;
@@ -585,8 +632,9 @@ async fn accept(
 
 /// Why a connection proved nothing.
 enum NotProved {
-    /// It came from this machine, and was dropped unread.
-    FromThisMachine,
+    /// It came by another network than the chosen one, or from this machine, and was dropped
+    /// unread.
+    ByAnotherNetwork,
     /// It did not complete a handshake, or the key it proved is in no phone record.
     Refused,
 }
@@ -619,14 +667,18 @@ async fn prove(
     route: &Arc<Route>,
     ours: &Identity,
     stream: TcpStream,
+    place: Place,
     peer: IpAddr,
 ) -> Result<Arrived, NotProved> {
     let looked = Arc::clone(route);
-    let local = tokio::task::spawn_blocking(move || looked.is_this_machine(peer))
-        .await
-        .unwrap_or(true);
-    if local {
-        return Err(NotProved::FromThisMachine);
+    let by_it = match stream.local_addr() {
+        Ok(at) => tokio::task::spawn_blocking(move || looked.comes_by(&place, at.ip(), peer))
+            .await
+            .unwrap_or(false),
+        Err(_) => false,
+    };
+    if !by_it {
+        return Err(NotProved::ByAnotherNetwork);
     }
     let _ = stream.set_nodelay(true);
     let refused = |_| NotProved::Refused;
@@ -700,7 +752,7 @@ impl Hosting {
     /// once, as the binary builds the person's own host, after [`Hosting::keeping_phones_in`]:
     /// a runner's host is given none.
     pub fn routing_phones(self, here: impl OnThisMachine + 'static) -> Hosting {
-        self.routing_phones_with(Arc::new(here), Arc::new(ThisMachine), Arc::new(TheSystem))
+        self.routing_phones_with(Arc::new(here), Arc::new(ThisMachine::default()), Arc::new(TheSystem))
     }
 
     pub(crate) fn routing_phones_with(

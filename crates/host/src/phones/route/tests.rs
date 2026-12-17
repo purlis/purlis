@@ -6,7 +6,6 @@
 //! the test's own [`Here`] allows.
 
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
@@ -16,6 +15,7 @@ use purlis_session_protocol::hostlink::{LinkKey, LinkRefused, Pinned};
 use purlis_session_protocol::version::{self, Speaks, Version};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
+use super::networks::{Kind, Own, Router};
 use super::*;
 use crate::asks::answers::hex;
 use crate::phones::PhoneRecord;
@@ -28,9 +28,11 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// A machine whose one network is its loopback, where a test may listen.
 struct Here {
     key: LinkKey,
-    router: Mutex<String>,
-    /// Whether the test's own connections are taken as this machine's.
-    local: AtomicBool,
+    /// The network's router, where it has answered.
+    router: Mutex<Option<String>>,
+    /// This machine's other addresses. The test dials from [`Ipv4Addr::LOCALHOST`], which is
+    /// another machine's on the chosen network unless it is here.
+    others: Mutex<Vec<Own>>,
     taken: Mutex<Vec<u16>>,
     /// A port a chat may reach already.
     given: Mutex<Option<u16>>,
@@ -68,24 +70,35 @@ impl OnThisMachine for Arc<Here> {
     }
 }
 
+/// `address` on `interface`, with its mask and no router.
+fn an_address(interface: &str, address: [u8; 4], mask: [u8; 4]) -> Own {
+    Own {
+        interface: interface.into(),
+        kind: Kind::Local,
+        address: IpAddr::V4(address.into()),
+        mask: Some(mask.into()),
+        router: Router::None,
+    }
+}
+
 impl Networks for Arc<Here> {
     fn now(&self) -> Result<Vec<Network>, String> {
         Ok(vec![Network {
             known: Known {
                 interface: "lo0".into(),
                 range: "127.0.0.0/8".into(),
-                router: Some(held(&self.router).clone()),
+                router: held(&self.router).clone(),
+                private: false,
             },
             addresses: vec![Ipv4Addr::LOCALHOST],
+            offered: true,
         }])
     }
 
-    fn own(&self) -> Result<Vec<IpAddr>, String> {
-        Ok(if self.local.load(Ordering::SeqCst) {
-            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
-        } else {
-            Vec::new()
-        })
+    fn own(&self) -> Result<Vec<Own>, String> {
+        let mut own = vec![an_address("lo0", [127, 0, 0, 9], [255, 0, 0, 0])];
+        own.extend(held(&self.others).iter().cloned());
+        Ok(own)
     }
 
     fn may_listen_on(&self, _address: Ipv4Addr) -> bool {
@@ -187,8 +200,8 @@ impl Home {
     fn new() -> Self {
         let here = Arc::new(Here {
             key: LinkKey::generate().unwrap(),
-            router: Mutex::new("04:d9:f5:00:1a:2b".into()),
-            local: AtomicBool::new(false),
+            router: Mutex::new(Some("04:d9:f5:00:1a:2b".into())),
+            others: Mutex::default(),
             taken: Mutex::default(),
             given: Mutex::default(),
             adverts: Arc::default(),
@@ -419,7 +432,7 @@ async fn a_route_connection_from_an_address_of_this_machine_is_refused() {
     home.pair(&keys, PHONE);
     home.turn_on();
     home.listening().await;
-    home.here.local.store(true, Ordering::SeqCst);
+    held(&home.here.others).push(an_address("en0", [127, 0, 0, 1], [255, 255, 255, 255]));
 
     let mut stream = home.connected().await.unwrap();
     let mut said = Vec::new();
@@ -429,6 +442,98 @@ async fn a_route_connection_from_an_address_of_this_machine_is_refused() {
         .unwrap();
     assert!(said.is_empty());
     assert!(home.linked(&keys).await.is_err());
+}
+
+#[tokio::test]
+async fn a_route_connection_from_a_network_of_this_machines_own_is_refused() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    assert!(home.linked(&keys).await.is_ok());
+    // The peer's address is in a network of this machine's containers.
+    held(&home.here.others).push(an_address("bridge100", [127, 0, 0, 2], [255, 255, 255, 0]));
+
+    assert!(home.linked(&keys).await.is_err());
+}
+
+#[tokio::test]
+async fn a_router_that_answers_no_more_ends_no_link_and_closes_no_listener() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    let io = home.linked(&keys).await.unwrap();
+
+    *held(&home.here.router) = None;
+    for _ in 0..3 {
+        home.route().look_again();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+
+    let now = home.route().now().unwrap();
+    assert!(!now.listening.is_empty());
+    assert_eq!(now.trouble, None);
+    // The window still knows it for the one chosen.
+    assert_eq!(now.network.unwrap().id, now.networks[0].id);
+    assert!(speaks_the_client_protocol(io).await);
+}
+
+#[tokio::test]
+async fn a_network_chosen_before_its_router_answered_is_known_by_it_once_it_does() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    *held(&home.here.router) = None;
+    home.turn_on();
+    home.listening().await;
+
+    *held(&home.here.router) = Some("04:d9:f5:00:1a:2b".into());
+    home.until(|now| {
+        now.network
+            .as_ref()
+            .is_some_and(|one| one.id.ends_with("04:d9:f5:00:1a:2b"))
+    })
+    .await;
+    assert!(!home.route().now().unwrap().listening.is_empty());
+
+    *held(&home.here.router) = Some("04:d9:f5:00:1a:2c".into());
+    let now = home.until(|now| now.listening.is_empty()).await;
+    assert_eq!(now.trouble, Some(RouteTrouble::AnotherNetwork));
+}
+
+/// What the route was found to want just before it was turned off lets nobody in after it.
+#[tokio::test]
+async fn a_look_begun_before_the_route_was_turned_off_lets_nobody_in_after_it() {
+    let home = Home::new();
+    // Nothing looks but this test.
+    home.keeping.abort();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    let phones = home.hosting.phones().unwrap();
+    let hash = [9u8; 32];
+    let (link_key, signature) = (keys.link.public(), keys.proof(&hash));
+    let admitted = || {
+        phones.admit(
+            &Proved {
+                link_key: link_key.as_bytes(),
+                hash: &hash,
+                signature: &signature,
+            },
+            7,
+        )
+    };
+    assert!(home.route().wanted().unwrap().is_some());
+
+    home.turn_off();
+    assert!(!home.route().lets_in());
+
+    assert!(admitted().is_none());
+    home.turn_on();
+    assert!(home.route().lets_in());
+    assert!(admitted().is_some());
 }
 
 #[tokio::test]
@@ -509,7 +614,7 @@ async fn moving_to_another_network_stops_the_listener_until_the_person_says() {
     home.turn_on();
     home.listening().await;
 
-    *held(&home.here.router) = "04:d9:f5:00:1a:2c".into();
+    *held(&home.here.router) = Some("04:d9:f5:00:1a:2c".into());
 
     let now = home.until(|now| now.listening.is_empty()).await;
     assert_eq!(now.trouble, Some(RouteTrouble::AnotherNetwork));
@@ -804,7 +909,7 @@ async fn no_code_is_made_while_the_route_is_off_or_listens_on_nothing() {
     let home = Home::new();
     assert!(home.route().pairs_one().await.is_err());
     home.turn_on();
-    *held(&home.here.router) = "04:d9:f5:99:99:99".into();
+    *held(&home.here.router) = Some("04:d9:f5:99:99:99".into());
 
     assert!(home.route().pairs_one().await.is_err());
 
