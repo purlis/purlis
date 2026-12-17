@@ -87,7 +87,31 @@ fn a_conversation_that_is_not_there_is_said_and_not_carried() {
     let here = tempfile::tempdir().unwrap();
     let id = SessionId::new(ID).unwrap();
     let found = find(&declared("claude"), &Folders::config(here.path()), &id);
-    assert!(matches!(found, Err(Refused::NotFound(_))), "{found:?}");
+    assert!(
+        matches!(&found, Err(Refused::NotFound(why)) if why.ends_with(NOTHING_TO_CARRY)),
+        "{found:?}"
+    );
+}
+
+/// **A device with no profile or workspace for a conversation says it has none** (#9798), in the
+/// words that tell that from one that could not say: a runner a pool has just made holds neither
+/// until a chat of the workspace starts there.
+#[test]
+fn a_device_with_no_profile_or_workspace_for_a_conversation_has_none_to_carry() {
+    let project = tempfile::tempdir().unwrap();
+    for (profile, workspace) in [("nobody", "ship"), ("claude", "nowhere")] {
+        let found = OfAChat {
+            root: project.path(),
+            workspace,
+            profile,
+            conversation: ID,
+        }
+        .find();
+        assert!(
+            matches!(&found, Err(Refused::NotFound(why)) if why.ends_with(NOTHING_TO_CARRY)),
+            "{profile} in {workspace}: {found:?}"
+        );
+    }
 }
 
 #[test]

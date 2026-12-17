@@ -38,7 +38,7 @@ fn held(project: &str, path: &str, changed: &[&str]) -> Held {
             .iter()
             .map(|path| Changed {
                 path: (*path).into(),
-                now: None,
+                now: Some("blob:0000".into()),
             })
             .collect(),
     }
@@ -53,7 +53,8 @@ fn uncommitted_work_is_looked_for_where_the_chat_works_and_nowhere_else() {
         held("mine", "workspaces/application/api", &["c.rs"]),
         held("another", "workspaces/app/.worktrees/api/fix", &["d.rs"]),
     ];
-    let of = |held: &[Held], folder| uncommitted(held, &[], "mine", &a_chat(folder));
+    let here = tempfile::tempdir().unwrap();
+    let of = |held: &[Held], folder| uncommitted(here.path(), held, &[], "mine", &a_chat(folder));
 
     assert_eq!(of(&all, in_fix()), Uncommitted::None);
     assert_eq!(
@@ -72,20 +73,40 @@ fn uncommitted_work_is_looked_for_where_the_chat_works_and_nowhere_else() {
 /// A list that is not whole says nothing of a folder it leaves out.
 #[test]
 fn a_folder_a_runner_could_not_list_is_not_said_to_hold_nothing() {
+    let here = tempfile::tempdir().unwrap();
     let unread = ["api could not be read".to_owned()];
-    let chat = a_chat(in_fix());
+    let of = |held: &[Held], unread: &[String]| {
+        uncommitted(here.path(), held, unread, "mine", &a_chat(in_fix()))
+    };
     assert_eq!(
-        uncommitted(&[], &unread, "mine", &chat),
+        of(&[], &unread),
         Uncommitted::NotSaid("api could not be read".into())
     );
     // Listed itself, what else was not read is nothing of its.
     let listed = [held("mine", "workspaces/app/.worktrees/api/fix", &[])];
-    assert_eq!(
-        uncommitted(&listed, &unread, "mine", &chat),
-        Uncommitted::None
-    );
+    assert_eq!(of(&listed, &unread), Uncommitted::None);
     // The runner never had the folder.
-    assert_eq!(uncommitted(&[], &[], "mine", &chat), Uncommitted::None);
+    assert_eq!(of(&[], &[]), Uncommitted::None);
+}
+
+/// **What this machine sent uncommitted, and nobody changed since, is nothing to lose** (#9798): a
+/// chat in a clone with changes of the person's own can be reopened.
+#[test]
+fn a_file_the_runner_holds_as_this_machine_does_is_not_uncommitted_work() {
+    let here = tempfile::tempdir().unwrap();
+    let repo = here.path().join("workspaces/app/api");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::os::unix::fs::symlink("theirs", repo.join("a")).unwrap();
+    let there = |now: Option<&str>| {
+        let mut api = held("mine", "workspaces/app/api", &["a"]);
+        api.changed[0].now = now.map(str::to_owned);
+        uncommitted(here.path(), &[api], &[], "mine", &a_chat(None))
+    };
+
+    assert_eq!(there(Some("link:theirs")), Uncommitted::None);
+    let lost = Uncommitted::In("workspaces/app/api".into());
+    assert_eq!(there(Some("link:the chat's")), lost);
+    assert_eq!(there(None), lost, "the chat deleted it");
 }
 
 /// **A chat never goes on from an older commit than its own last** (#9798): its branch here holds

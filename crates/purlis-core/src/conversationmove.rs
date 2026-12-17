@@ -114,6 +114,12 @@ pub enum Refused {
     Io(String),
 }
 
+/// **What ends each sentence of a device asked for a conversation it has none of** (#9798):
+/// none there, or no profile, workspace or folder for one to be in. It is how a window tells a
+/// runner's "there is none" from one that could not say, with no word of the session protocol
+/// changed. A purlis before it says it only where the conversation itself is not there.
+pub const NOTHING_TO_CARRY: &str = "so there is nothing to carry";
+
 /// A conversation found where its harness keeps it on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -209,7 +215,7 @@ pub fn find(
     })?;
     let root = folders.of(root_word).ok_or_else(|| {
         Refused::NotFound(format!(
-            "{} keeps its conversations in a folder this profile has none of",
+            "{} keeps its conversations in a folder this profile has none of, {NOTHING_TO_CARRY}",
             declaration.title
         ))
     })?;
@@ -266,7 +272,7 @@ pub fn find(
         .max_by_key(|(path, _)| written(path))
         .ok_or_else(|| {
             Refused::NotFound(format!(
-                "{} has no conversation {} on this device, so there is nothing to carry",
+                "{} has no conversation {} on this device, {NOTHING_TO_CARRY}",
                 declaration.title,
                 id.as_str()
             ))
@@ -438,8 +444,15 @@ impl OfAChat<'_> {
                 declaration.title, self.profile
             ))
         })?;
-        let (_, cwd) = crate::dispatchplace::workspace_folder(self.root, self.workspace)
-            .map_err(|refused| Refused::NotFound(refused.in_window()))?;
+        let (_, cwd) = crate::dispatchplace::workspace_folder(self.root, self.workspace).map_err(
+            |refused| match refused {
+                crate::dispatchplace::Refused::NoWorkspace(name) => Refused::NotFound(format!(
+                    "there is no workspace {} on this device",
+                    crate::shown::short(&name)
+                )),
+                other => Refused::NotFound(other.in_window()),
+            },
+        )?;
         // The harness names a directory as the system resolves it.
         let cwd = cwd.canonicalize().unwrap_or(cwd);
         Ok(Located {
@@ -450,9 +463,14 @@ impl OfAChat<'_> {
         })
     }
 
-    /// **The chat's conversation on this device**, to carry ([`find`]).
+    /// **The chat's conversation on this device**, to carry ([`find`]). Where it can't be here,
+    /// for no profile, workspace or home folder for it, there is none to carry
+    /// ([`NOTHING_TO_CARRY`]).
     pub fn find(&self) -> Result<Found, Refused> {
-        let located = self.located()?;
+        let located = self.located().map_err(|refused| match refused {
+            Refused::NotFound(why) => Refused::NotFound(format!("{why}, {NOTHING_TO_CARRY}")),
+            other => other,
+        })?;
         find(&located.declaration, &located.folders, &located.id)
     }
 

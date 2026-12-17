@@ -1017,6 +1017,14 @@ fn a_fresh_runner_whose_fetch_failed_is_not_looked_through() {
 /// A window with `app`'s chats on `builds`, one of whose runners, `old`, drains, reached under its
 /// own name, as a window that started again reaches it.
 fn a_window_with_a_draining_runner(machine: &AMachine) -> (RoutedSessions, Pretend) {
+    a_window_with_a_draining_runner_at(machine, Path::new("/planes/a"))
+}
+
+/// [`a_window_with_a_draining_runner`], of the project at `root`.
+fn a_window_with_a_draining_runner_at(
+    machine: &AMachine,
+    root: &Path,
+) -> (RoutedSessions, Pretend) {
     let old = Pretend::default();
     old.on_a_runner();
     let to_a_pool: ToAPool = {
@@ -1033,7 +1041,7 @@ fn a_window_with_a_draining_runner(machine: &AMachine) -> (RoutedSessions, Prete
     });
     let store: Arc<dyn KeptPlaces> = machine.store.clone();
     let window = RoutedSessions::new(
-        Path::new("/planes/a"),
+        root,
         Box::new(machine.here.clone()),
         runs_on,
         on_pools(),
@@ -2260,15 +2268,119 @@ fn a_chat_still_running_on_its_pools_runner_is_not_started_again() {
 }
 
 #[test]
-fn a_conversation_on_no_runner_of_its_pool_is_refused_by_the_pools_name() {
+fn a_conversation_no_runner_of_its_pool_has_is_refused_by_the_pools_name() {
     let machine = AMachine::new();
     let (window, _) = a_window_with_a_draining_runner(&machine);
-    for pool in ["builds", "gone"] {
-        let why = window
-            .ready_to_resume(pool, &a_resuming_chat())
-            .expect_err("refused");
-        assert!(why.contains(&format!("pool {pool}'s runner")), "{why}");
+
+    let why = window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .expect_err("refused");
+
+    assert!(why.starts_with("no runner of pool builds has"), "{why}");
+}
+
+/// **A runner that can't be asked is never read as one that has no such conversation** (#9798):
+/// the pool's runner now, and an older one, whose copy the new one's may be only a part of.
+#[test]
+fn a_runner_that_can_not_be_asked_refuses_the_resume() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    let refused = |window: &RoutedSessions, resuming: &crate::runnerresume::Resuming| {
+        window
+            .ready_to_resume("builds", resuming)
+            .expect_err("refused")
+    };
+    old.cannot_say_what_it_keeps("the link is down");
+    for on_now in [false, true] {
+        if on_now {
+            machine.builds.keeps("the conversation");
+        }
+        let why = refused(&window, &a_resuming_chat());
+        assert!(
+            why.starts_with("pool builds's older runner could not be asked"),
+            "{why}"
+        );
     }
+    machine.builds.cannot_say_what_it_keeps("the link is down");
+    let why = refused(&window, &a_resuming_chat());
+    assert!(
+        why.starts_with("pool builds's runner could not be asked"),
+        "{why}"
+    );
+
+    // One no link could even be made to, for a harness that can be looked for and one that can't.
+    let machine = AMachine::new();
+    machine.builds.keeps("the conversation");
+    let window = machine
+        .window()
+        .taking_back_from(Arc::new(|_: &str| vec![Ok("builds/unreached".to_owned())]));
+    let why = refused(&window, &a_resuming_chat());
+    assert!(why.contains("older runner could not be asked"), "{why}");
+    let codex = crate::runnerresume::Resuming {
+        can_be_carried: false,
+        ..a_resuming_chat()
+    };
+    let why = refused(&window, &codex);
+    assert!(why.contains("moving to a new runner"), "{why}");
+}
+
+/// **A chat carried from a draining runner goes on from its own last commit** (#9798), read from
+/// the clone here its branch folder is sent from.
+#[test]
+fn a_chat_is_carried_only_where_its_branch_here_holds_its_last_commit() {
+    let project = tempfile::tempdir().unwrap();
+    let repo = project.path().join("workspaces/app/api");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::worktree::git::run_untimed(&repo, args).expect("git runs");
+        assert!(done.ok(), "git {args:?}: {done:?}");
+        done.out.trim().to_owned()
+    };
+    let commit = |words: &str| {
+        git(&[
+            "-c",
+            "user.name=Person",
+            "-c",
+            "user.email=person",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            words,
+        ]);
+        git(&["rev-parse", "HEAD"])
+    };
+    git(&["init", "-q", "-b", "fix", "."]);
+    let cut = commit("cut");
+    let its_last = commit("the chat's");
+    git(&["checkout", "-q", "--detach"]);
+    // What the fetch brought, with the branch here still where it was cut.
+    git(&["update-ref", "refs/remotes/builds/fix", &its_last]);
+    git(&["update-ref", "refs/heads/fix", &cut]);
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner_at(&machine, project.path());
+    old.keeps("the conversation");
+    let in_fix = crate::runnerresume::Resuming {
+        folder: Some(crate::runnerresume::InAFolder {
+            repo: "api".into(),
+            branch: "fix".into(),
+            path: "workspaces/app/.worktrees/api/fix".into(),
+        }),
+        ..a_resuming_chat()
+    };
+
+    let why = window
+        .ready_to_resume("builds", &in_fix)
+        .expect_err("an older commit");
+    assert!(why.contains("They are in builds/fix"), "{why}");
+    assert_eq!(machine.builds.kept_conversation(), None);
+
+    git(&["update-ref", "refs/heads/fix", &its_last]);
+    window.ready_to_resume("builds", &in_fix).expect("carried");
+    assert_eq!(
+        machine.builds.kept_conversation().as_deref(),
+        Some("the conversation")
+    );
 }
 
 /// A harness whose conversations purlis can't look for starts where its pool runs, and not while

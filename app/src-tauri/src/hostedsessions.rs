@@ -8230,9 +8230,13 @@ impl SessionHost for HostedSessions {
         &self,
         chat: &crate::host::Moving,
         into: &Path,
-    ) -> Result<String, String> {
+    ) -> Result<Option<String>, String> {
         let (link, project) = self.moving_link()?;
-        link.fetch_conversation(&project, &carried(chat, ""), into)
+        match link.fetch_conversation(&project, &carried(chat, ""), into) {
+            Ok(file) => Ok(Some(file)),
+            Err(why) if why.contains(purlis_core::conversationmove::NOTHING_TO_CARRY) => Ok(None),
+            Err(why) => Err(why),
+        }
     }
 
     /// The workspace's code goes first, as a start's does: the runner keeps the conversation for
@@ -8257,13 +8261,14 @@ impl SessionHost for HostedSessions {
         let (link, project) = self.moving_link()?;
         Ok(match link.repos_held_within(link.proof_within()) {
             Ok(Some((repos, unread))) => crate::runnerresume::uncommitted(
+                &self.root,
                 &crate::runnercode::held_of(repos),
                 &unread,
                 &project,
                 chat,
             ),
             Ok(None) => Uncommitted::NotSaid("it is too old to list what it holds".to_owned()),
-            Err(why) => Uncommitted::NotSaid(why),
+            Err(why) => return Err(why),
         })
     }
 

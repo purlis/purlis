@@ -214,42 +214,40 @@ fn off_its_runner(record: &Record) -> Option<&'static str> {
 }
 
 /// **Where `record`'s task is started again** (#9798): where it ran, so where its conversation
-/// is. `None` leaves it to where its workspace runs its chats, which is where it ran.
+/// is. `None` leaves it to where its workspace runs its chats, which is here.
 ///
-/// A record from before purlis kept that says nothing. It ran on this machine where this machine
-/// keeps no pool, or where its conversation is here. Any other is refused, never guessed: a start
-/// in the wrong place finds no conversation.
-fn starts_again_on(
+/// A record from before purlis kept that says nothing, and is followed as it was: to its
+/// workspace's pool, which is asked for the conversation before anything starts, or here. It is
+/// refused only where that is sure to find nothing: here, with a pool kept that it may have run
+/// on, and its conversation looked for and not found.
+pub(crate) fn starts_again_on(
     held: &Held,
     record: &Record,
     (profile, conversation): (&str, &purlis_core::harness::SessionId),
 ) -> Result<Option<purlis_core::machine::StartChoice>, String> {
-    use purlis_core::conversationmove::Held as Conversation;
+    use purlis_core::conversationmove::{Held as Conversation, on_this_device};
     use purlis_core::machine::StartChoice;
     let workspace = record.place.workspace.as_deref();
-    // Its workspace may have moved to a pool since: this start says this machine then.
-    let here = || {
-        held.chats()
-            .sessions()
-            .pool_for(workspace, None)
-            .map(|_| StartChoice::ThisMachine)
-    };
-    match record.where_it_ran() {
-        Some(StartChoice::ThisMachine) => Ok(here()),
-        Some(pool) => Ok(Some(pool)),
-        None if !keeps_a_pool(held) => Ok(None),
-        None => {
-            match purlis_core::conversationmove::on_this_device(held.root(), profile, conversation)
-            {
-                Conversation::Here => Ok(here()),
-                Conversation::NotHere | Conversation::CannotTell => Err(format!(
-                    "'{}' cannot be reopened: an older purlis did not record where it ran, and its \
+    let its_pool = held.chats().sessions().pool_for(workspace, None);
+    match (record.where_it_ran(), its_pool) {
+        // Its workspace may have moved to a pool since: this start says this machine then.
+        (Some(StartChoice::ThisMachine), its_pool) => {
+            Ok(its_pool.map(|_| StartChoice::ThisMachine))
+        }
+        (Some(pool), _) => Ok(Some(pool)),
+        (None, Some(pool)) => Ok(Some(StartChoice::Pool(pool))),
+        (None, None)
+            if keeps_a_pool(held)
+                && on_this_device(held.root(), profile, conversation) == Conversation::NotHere =>
+        {
+            Err(format!(
+                "'{}' cannot be reopened: its record does not say where it ran, and its \
                  conversation was not found on this machine. If it ran on a pool, its conversation \
                  is on that pool's runner. Dispatch a new task to go on.",
-                    name_of(record)
-                )),
-            }
+                name_of(record)
+            ))
         }
+        (None, None) => Ok(None),
     }
 }
 

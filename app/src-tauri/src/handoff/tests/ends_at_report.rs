@@ -1508,42 +1508,89 @@ fn reopen_refused_by_its_pool_names_the_pool_and_opens_no_chat() {
     assert!(!record_of(&held, task).cleared);
 }
 
-/// **A record from before purlis kept where a task ran is reopened as before on a machine with no
-/// pool, and not guessed at on one with a pool** (#9798).
+/// **Where a task runs is on its record from its start** (#9798), though it only followed its
+/// workspace to the pool: a launch that can't start it again has nothing else to go by.
 #[test]
-fn a_task_whose_record_does_not_say_where_it_ran_is_not_guessed_at() {
-    let older = |held: &Held, task: u32| {
-        let record = record_of(held, task);
-        let at = purlis_core::dispatchrecord::dir(held.root()).join(format!("{}.json", record.id));
-        let mut kept: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&at).expect("its record")).expect("json");
-        kept.as_object_mut().expect("a record").remove("ran_on");
-        std::fs::write(&at, serde_json::to_vec_pretty(&kept).expect("json")).expect("written");
-        assert_eq!(record_of(held, task).where_it_ran(), None);
-        record.id
-    };
-    let (_plane, _host, _planes, id, held, _, task) = a_steward_and_its_task();
-    reports_and_ends(&held, &id, task);
-    let dispatch = older(&held, task);
-    let (chat, _) = crate::finished::reopening(&held, &dispatch).expect("as before");
-    assert_eq!(chat.runs_on, None);
-
+fn a_task_that_followed_its_workspace_to_a_pool_has_the_pool_on_its_record_at_once() {
     let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    host.runs_on_pool(steward + 1, "builds");
+
+    let task = a_task_of(&held, &id, steward, "check prod");
+
+    assert_eq!(task, steward + 1);
+    let record = record_of(&held, task);
+    assert!(record.running());
+    assert_eq!(record.ran_on.as_deref(), Some("pool:builds"));
+    assert_eq!(
+        held.chats().recorded_chat(task).expect("open").runs_on,
+        None
+    );
+}
+
+/// **A record from before purlis kept where a task ran follows its workspace as before** (#9798),
+/// and is refused only where that is here, a pool is kept, and its conversation was looked for
+/// and is not here.
+#[test]
+fn a_task_whose_record_does_not_say_where_it_ran_is_refused_only_where_nothing_can_be_resumed() {
+    use purlis_core::machine::StartChoice;
+    let plane = a_plane_with_personas().with_a_codex_persona();
+    let config = plane.root.join("claude-config");
+    let local = plane.root.join(purlis_core::profiles::LOCAL_FILE);
+    let mut profiles = std::fs::read_to_string(&local).expect("the local file");
+    profiles.push_str(&format!(
+        "\n[harness.mine]\nkind = \"claude\"\ncommand = [\"claude\"]\n\
+         env = {{ CLAUDE_CONFIG_DIR = {:?} }}\n",
+        config.display().to_string()
+    ));
+    std::fs::write(&local, profiles).expect("the profiles");
     let host = Pretend::default();
     let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
-    let steward = a_chat_as(
-        &held,
-        &plane.root,
-        Some("steward"),
-        &plane.root.join("workspaces/alpha"),
-    );
+    let alpha = plane.root.join("workspaces/alpha");
+    let steward = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
     let task = a_task_of(&held, &id, steward, "check prod");
+    let mut record = record_of(&held, task);
+    record.ran_on = None;
+    let conversation =
+        purlis_core::harness::SessionId::new("0d6f3c1e-1111-4222-8333-444455556666").expect("one");
+    let on =
+        |profile: &str| crate::finished::starts_again_on(&held, &record, (profile, &conversation));
+
+    let why = on("mine").expect_err("looked for, and not here");
+    assert!(why.contains("does not say where it ran"), "{why}");
+    assert!(!why.contains("older purlis"), "{why}");
+    // A harness whose conversations can't be looked for is reopened as before.
+    assert_eq!(on("cx"), Ok(None));
+
+    let its = config.join("projects/any");
+    std::fs::create_dir_all(&its).expect("its folder");
+    std::fs::write(its.join(format!("{}.jsonl", conversation.as_str())), "{}\n").expect("kept");
+    assert_eq!(on("mine"), Ok(None), "its conversation is here");
+
+    // Its workspace runs on a pool: there, which is asked for the conversation before a start.
+    host.on_pool("builds");
+    for profile in ["mine", "cx"] {
+        assert_eq!(on(profile), Ok(Some(StartChoice::Pool("builds".into()))));
+    }
+}
+
+/// On a machine that keeps no pool, nothing is looked for.
+#[test]
+fn a_task_whose_record_does_not_say_where_it_ran_is_reopened_as_before_where_no_pool_is_kept() {
+    let (_plane, _host, _planes, id, held, _, task) = a_steward_and_its_task();
     reports_and_ends(&held, &id, task);
-    let dispatch = older(&held, task);
-    let why = crate::finished::reopening(&held, &dispatch)
-        .map(|_| ())
-        .expect_err("refused");
-    assert!(why.contains("did not record where it ran"), "{why}");
+    let record = record_of(&held, task);
+    let at = dispatchrecord::dir(held.root()).join(format!("{}.json", record.id));
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&at).expect("its record")).expect("json");
+    kept.as_object_mut().expect("a record").remove("ran_on");
+    std::fs::write(&at, serde_json::to_vec_pretty(&kept).expect("json")).expect("written");
+
+    let (chat, _) = crate::finished::reopening(&held, &record.id).expect("as before");
+
+    assert_eq!(chat.runs_on, None);
 }

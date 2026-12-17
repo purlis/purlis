@@ -59,9 +59,12 @@ pub enum Uncommitted {
 
 /// **Whether `held`, what a runner listed for `project` with what it could not read, has work no
 /// commit has where `chat` works**: in its branch folder, or in any clone of its workspace where
-/// it works in those.
+/// it works in those. A file this project at `root` holds as the runner does is none of it, as a
+/// drain reads it ([`purlis_core::codelink::held::changed_there_alone`]): a start sends what is
+/// not committed here too.
 #[cfg(unix)]
 pub fn uncommitted(
+    root: &Path,
     held: &[Held],
     unread: &[String],
     project: &str,
@@ -78,7 +81,7 @@ pub fn uncommitted(
     for one in held.iter().filter(|one| one.project == project) {
         if its(&one.path) {
             listed = true;
-            if !one.changed.is_empty() {
+            if !purlis_core::codelink::held::changed_there_alone(root, one).is_empty() {
                 return Uncommitted::In(one.path.clone());
             }
         }
@@ -127,13 +130,22 @@ pub(crate) fn cannot_be_carried(pool: &str) -> String {
     )
 }
 
-/// The conversation is on no runner of `pool` that answered.
+/// No runner of `pool` has the conversation, and each said so.
 #[cfg(unix)]
-pub(crate) fn not_found(pool: &str, why: &str) -> String {
+pub(crate) fn on_no_runner(pool: &str) -> String {
     format!(
-        "its conversation could not be read on pool {pool}'s runner ({why}). If Devices shows an \
-         older runner of {pool} that purlis kept, press Bring back conversations there, then try \
-         again."
+        "no runner of pool {pool} has its conversation. If Devices shows an older runner of \
+         {pool} that purlis kept, press Bring back conversations there, then try again."
+    )
+}
+
+/// `which`, a runner of `pool`, did not say whether it has the conversation. Why says what helps:
+/// one too large to read is no smaller the next time.
+#[cfg(unix)]
+pub(crate) fn did_not_say(pool: &str, which: &str, why: &str) -> String {
+    format!(
+        "pool {pool}'s {which} could not be asked for its conversation ({why}), so it was not \
+         started."
     )
 }
 
@@ -152,7 +164,13 @@ pub(crate) fn carry(
     runs_no_more(old, pool, chat)?;
     // No fetch brings work no commit has, so the chat would go on without it. It is not lost: a
     // draining runner stays while it holds work that is not here ([`crate::poolfollow`]).
-    match old.uncommitted_there(chat)? {
+    let uncommitted = old.uncommitted_there(chat).map_err(|why| {
+        format!(
+            "pool {pool}'s older runner could not be asked what it holds that is not committed \
+             ({why}). Try again."
+        )
+    })?;
+    match uncommitted {
         Uncommitted::None => {}
         Uncommitted::In(folder) => {
             return Err(format!(
@@ -164,14 +182,15 @@ pub(crate) fn carry(
         Uncommitted::NotSaid(why) => {
             return Err(format!(
                 "pool {pool}'s older runner could not say whether this chat's folder has changes \
-                 that are not committed ({why}), and the chat would go on without them. Try again."
+                 that are not committed ({why}), and the chat would go on without them, so it was \
+                 not started."
             ));
         }
     }
     if let Some(why) = fetch().into_iter().next() {
         return Err(format!(
-            "its commits did not come back from the runner pool {pool} is moving off ({why}), and \
-             the chat would go on from an older one. Try again."
+            "its commits did not come back from pool {pool}'s older runner ({why}), and the chat \
+             would go on from an older one, so it was not started."
         ));
     }
     its_commits_are_here(root, pool, chat)?;
@@ -181,20 +200,31 @@ pub(crate) fn carry(
         .tempdir()
         .map_err(|why| format!("there is no room on this machine to carry it: {why}"))?;
     let (out, back) = (scratch.path().join("out"), scratch.path().join("back"));
+    // Why says what helps: a conversation too large to carry is no smaller the next time.
     let failed = |why: String| {
-        format!("its conversation was not copied to pool {pool}'s new runner ({why}). Try again.")
+        format!(
+            "its conversation was not copied to pool {pool}'s new runner ({why}), so it was not \
+             started."
+        )
     };
-    let shape = old.conversation_there(&chat.chat, &out).map_err(failed)?;
+    let gone = || failed("the older runner no longer has it".to_owned());
+    let shape = old
+        .conversation_there(&chat.chat, &out)
+        .map_err(failed)?
+        .ok_or_else(gone)?;
     now.keeps_conversation(&chat.chat, &shape, &out)
         .map_err(failed)?;
-    now.conversation_there(&chat.chat, &back).map_err(failed)?;
+    now.conversation_there(&chat.chat, &back)
+        .map_err(failed)?
+        .ok_or_else(|| failed("the new runner does not have what it was sent".to_owned()))?;
     let whole = std::fs::metadata(&out)
         .and_then(|sent| Ok(sent.len() == std::fs::metadata(&back)?.len()))
         .and_then(|same| Ok(same && copied(&back, &out)? == Copied::Whole))
         .map_err(|why| failed(why.to_string()))?;
     if !whole {
-        return Err(failed(
-            "what the new runner holds is not what was sent".to_owned(),
+        return Err(format!(
+            "{} Try again.",
+            failed("the new runner holds only part of what it was sent".to_owned())
         ));
     }
     Ok(())
@@ -230,8 +260,8 @@ fn its_commits_are_here(root: &Path, pool: &str, chat: &Resuming) -> Result<(), 
             }
             At::NotFetched | At::NotKnown => {
                 return Err(format!(
-                    "{branch} did not come back from the runner pool {pool} is moving off, so the \
-                     chat would go on from an older commit. Try again."
+                    "{branch} did not come back from pool {pool}'s older runner, so the chat would \
+                     go on from an older commit, and it was not started."
                 ));
             }
         }
@@ -270,8 +300,8 @@ pub(crate) fn copied(now: &Path, old: &Path) -> std::io::Result<Copied> {
 #[cfg(unix)]
 pub(crate) fn two_conversations(pool: &str) -> String {
     format!(
-        "pool {pool}'s new runner and the one it is moving off hold different conversations for \
-         this chat, and purlis can't tell which is whole, so neither was started."
+        "pool {pool}'s new runner and its older one hold different conversations for this chat, and \
+         purlis can't tell which is whole, so neither was started. Start a new chat to go on."
     )
 }
 

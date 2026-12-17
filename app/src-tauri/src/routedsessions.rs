@@ -801,7 +801,10 @@ impl RoutedSessions {
         for named in (self.draining_of)(pool) {
             match named {
                 // None is one a host above reaches already.
-                Ok(named) => older.extend(self.asking(pool, &named).map(|(_, host)| Ok(host))),
+                Ok(named) => match self.asking(pool, &named) {
+                    Ok(asked) => older.extend(asked.map(|(_, host)| Ok(host))),
+                    Err(why) => older.push(Err(why)),
+                },
                 Err(why) => older.push(Err(why)),
             }
         }
@@ -876,24 +879,25 @@ impl RoutedSessions {
     /// **The host a window's restart asks the draining `runner` of `pool` through** (#4271), made
     /// the first time. `None` where this window moved the project off a draining runner itself: a
     /// link of its own to that runner holds what it started, and a second would be refused its name.
-    fn asking(&self, pool: &str, runner: &str) -> Option<NumberedHost> {
+    /// An error where no host could be made for it.
+    fn asking(&self, pool: &str, runner: &str) -> Result<Option<NumberedHost>, String> {
         let replacing = replacing_of(&self.shared, pool);
         let _one_at_a_time = lock(&replacing);
         if let Some((made, host)) = lock(&self.shared.asked).get(runner) {
-            return Some((*made, Arc::clone(host)));
+            return Ok(Some((*made, Arc::clone(host))));
         }
         if lock(&self.shared.left)
             .iter()
             .any(|left| left.link == RunnerLink::of_the_pool(pool))
         {
-            return None;
+            return Ok(None);
         }
         asked_through(
             &self.shared,
             &self.to_a_pool,
             &RunnerLink::to(pool, Some(runner)),
         )
-        .ok()
+        .map(Some)
     }
 
     /// Whether `pool`'s runner now, or one that drains, says it runs chat `number`, which is kept
@@ -906,7 +910,7 @@ impl RoutedSessions {
             return true;
         }
         for runner in (self.draining_of)(&pool).into_iter().flatten() {
-            if let Some((made, host)) = self.asking(&pool, &runner)
+            if let Ok(Some((made, host))) = self.asking(&pool, &runner)
                 && host.left_running(number)
             {
                 self.stays_where_it_was_found(number, pool, &runner, made, host);
@@ -940,7 +944,11 @@ impl RoutedSessions {
             return Ok(Some(host));
         }
         for runner in (self.draining_of)(pool) {
-            let (_, host) = self.asking(pool, &runner.map_err(|_| ())?).ok_or(())?;
+            let (_, host) = self
+                .asking(pool, &runner.map_err(|_| ())?)
+                .ok()
+                .flatten()
+                .ok_or(())?;
             if host.left_known(number).ok_or(())? {
                 return Ok(Some(host));
             }
@@ -1045,7 +1053,7 @@ impl RoutedSessions {
                         for runner in (self.draining_of)(pool).into_iter().flatten() {
                             each.spawn(move || {
                                 if is_routed {
-                                    if let Some((_, host)) = self.asking(pool, &runner) {
+                                    if let Ok(Some((_, host))) = self.asking(pool, &runner) {
                                         host.hold_here();
                                     }
                                 } else {
@@ -1106,7 +1114,7 @@ impl RoutedSessions {
     /// on is that chat's: its link stays, and its browsers are read with the rest of the hosts
     /// left on a draining runner ([`SessionHost::browsers_left`]).
     fn ask_a_draining_runner_moved_off(&self, pool: &str, runner: &str) {
-        if let Some((made, host)) = self.asking(pool, runner) {
+        if let Ok(Some((made, host))) = self.asking(pool, runner) {
             if lock(&self.shared.left).iter().any(|left| left.made == made) {
                 host.hold_here();
                 return;
@@ -2474,21 +2482,24 @@ impl SessionHost for RoutedSessions {
             .tempdir()
             .map_err(|why| format!("there is no room on this machine to look for it: {why}"))?;
         let (seen, was) = (scratch.path().join("now"), scratch.path().join("older"));
-        let on_now = now.conversation_there(&chat.chat, &seen);
-        let mut not_told = None;
+        let on_now = now
+            .conversation_there(&chat.chat, &seen)
+            .map_err(|why| resume::did_not_say(pool, "runner", &why))?
+            .is_some();
         for older in self.moving_off(pool) {
-            let older = match older {
-                Ok(older) => older,
-                Err(why) => {
-                    not_told.get_or_insert(why);
-                    continue;
-                }
-            };
-            if older.conversation_there(&chat.chat, &was).is_err() {
+            // One that can't be asked may have the conversation, or the whole of a copy that is
+            // only in part on the runner now.
+            let silent = |why: String| resume::did_not_say(pool, "older runner", &why);
+            let older = older.map_err(silent)?;
+            if older
+                .conversation_there(&chat.chat, &was)
+                .map_err(silent)?
+                .is_none()
+            {
                 continue;
             }
             // A copy carried by an earlier press is gone by only where it is whole.
-            if on_now.is_ok() {
+            if on_now {
                 match resume::copied(&seen, &was).map_err(|why| {
                     format!("its copies on pool {pool}'s runners could not be compared: {why}")
                 })? {
@@ -2506,11 +2517,11 @@ impl SessionHost for RoutedSessions {
                 || self.fetches_from(&older, pool, &chat.chat.workspace),
             );
         }
-        let not_now = match on_now {
-            Ok(_) => return resume::runs_no_more(now.as_ref(), pool, chat),
-            Err(why) => why,
-        };
-        Err(resume::not_found(pool, &not_told.unwrap_or(not_now)))
+        if on_now {
+            resume::runs_no_more(now.as_ref(), pool, chat)
+        } else {
+            Err(resume::on_no_runner(pool))
+        }
     }
 
     fn move_out(

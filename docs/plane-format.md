@@ -7954,14 +7954,15 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     asking chat and so is no task. Absent for a chat whose harness named none, and such a
     task is not offered Reopen. Reopen is refused where `worker.harness` is not the harness
     that profile runs now.
-  - `ran_on` — where the persona chat ran as the dispatch ended, so where `conversation` is
-    (#9798): `"pool:<name>"` for a pool's runner, or `"this-machine"`. The app's own fact, never
-    a runner's word, written with `conversation`. **Reopen starts the chat there**, whatever
+  - `ran_on` — where the persona chat runs, and once the dispatch has ended where it ran, so
+    where `conversation` is (#9798): `"pool:<name>"` for a pool's runner, or `"this-machine"`.
+    The app's own fact, never a runner's word, written at its start, as a move takes it
+    elsewhere, and with `conversation`. **Reopen starts the chat there**, whatever
     place its workspace runs its chats on by then. It names the pool and not the runner: a pool's
     runner is replaced as purlis is updated, and which of them holds the conversation is asked as
-    Reopen is pressed. Absent from a record written before it (and from one whose end named no
-    conversation): that task is reopened as before where this machine keeps no pool, or where the
-    conversation is found on this machine, and else is refused, since nothing says where it ran.
+    Reopen is pressed. Absent from a record written before it: that task is reopened where its
+    workspace runs its chats by then, as before. Only where that is this machine, this machine
+    keeps a pool, and the conversation was looked for here and not found is it refused.
     A value that is neither is read as absent.
   - `cleared` — `true` once the finished task's row was taken off its asking chat's list: by
     Clear finished, by a Reopen whose new chat was heard from (or lived past a quarter of a

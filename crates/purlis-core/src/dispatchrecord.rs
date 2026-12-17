@@ -725,6 +725,18 @@ pub fn open_as(
     opening: Opening,
     now: jiff::Timestamp,
 ) -> io::Result<Record> {
+    open_on(root, id, opening, None, now)
+}
+
+/// [`open_as`], of a persona chat that runs `on` (#9798): kept from its start, so a task whose
+/// end nobody saw still says where its conversation is.
+pub fn open_on(
+    root: &Path,
+    id: String,
+    opening: Opening,
+    on: Option<&StartChoice>,
+    now: jiff::Timestamp,
+) -> io::Result<Record> {
     if !an_id(&id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -751,7 +763,7 @@ pub fn open_as(
         last_note: None,
         usage: None,
         conversation: None,
-        ran_on: None,
+        ran_on: on.map(StartChoice::word),
         cleared: false,
         ended_by: None,
         ended_way: None,
@@ -1344,6 +1356,19 @@ pub fn stopped_at(
             return false;
         }
         record.limit = Some(reached);
+        true
+    })
+}
+
+/// The persona chat of the running dispatch `id` runs `on` from now on (#9798), as a move takes
+/// it there. `false` for a record that is not there, has ended, or already says so.
+pub fn now_runs_on(root: &Path, id: &str, on: &StartChoice) -> io::Result<bool> {
+    let on = Some(on.word());
+    change(root, id, |record| {
+        if !record.running() || record.ran_on == on {
+            return false;
+        }
+        record.ran_on = on;
         true
     })
 }

@@ -702,9 +702,13 @@ pub trait SessionHost: Send + Sync {
     }
 
     /// **Writes the conversation `chat` names, as this host's runner keeps it, into `into`**
-    /// (#9798), and answers where its harness keeps it. An error where it has none, or could not
-    /// say.
-    fn conversation_there(&self, chat: &Moving, into: &std::path::Path) -> Result<String, String> {
+    /// (#9798), and answers where its harness keeps it: `None` where the runner says it has none.
+    /// An error where it could not say.
+    fn conversation_there(
+        &self,
+        chat: &Moving,
+        into: &std::path::Path,
+    ) -> Result<Option<String>, String> {
         let _ = (chat, into);
         Err(MOVES_NO_CHAT.to_owned())
     }
@@ -1497,6 +1501,8 @@ pub(crate) mod pretend {
         refusing: Mutex<Option<String>>,
         /// The conversation its runner keeps ([`Pretend::keeps`], #9798).
         conversation: Mutex<Option<Vec<u8>>>,
+        /// Why it can't say what it keeps ([`Pretend::cannot_say_what_it_keeps`]).
+        cannot_say: Mutex<Option<String>>,
         /// What its runner keeps of a conversation sent to it, in place of what was sent
         /// ([`Pretend::spoils_a_copy`]).
         spoils: Mutex<Option<Vec<u8>>>,
@@ -1765,6 +1771,11 @@ pub(crate) mod pretend {
         /// Its runner keeps `conversation` (#9798).
         pub fn keeps(&self, conversation: &str) {
             *lock(&self.seen.conversation) = Some(conversation.as_bytes().to_vec());
+        }
+
+        /// Its runner can't say whether it keeps a conversation.
+        pub fn cannot_say_what_it_keeps(&self, why: &str) {
+            *lock(&self.seen.cannot_say) = Some(why.to_owned());
         }
 
         /// The conversation its runner keeps.
@@ -2340,12 +2351,15 @@ pub(crate) mod pretend {
             &self,
             _chat: &super::Moving,
             into: &std::path::Path,
-        ) -> Result<String, String> {
-            let kept = lock(&self.seen.conversation)
-                .clone()
-                .ok_or("there is no such conversation")?;
+        ) -> Result<Option<String>, String> {
+            if let Some(why) = lock(&self.seen.cannot_say).clone() {
+                return Err(why);
+            }
+            let Some(kept) = lock(&self.seen.conversation).clone() else {
+                return Ok(None);
+            };
             std::fs::write(into, kept).map_err(|why| why.to_string())?;
-            Ok("{config}/projects/{cwd_key}/it.jsonl".to_owned())
+            Ok(Some("{config}/projects/{cwd_key}/it.jsonl".to_owned()))
         }
         fn keeps_conversation(
             &self,

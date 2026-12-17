@@ -4027,3 +4027,29 @@ fn a_task_with_no_workspace_on_either_side_is_no_lineage() {
     });
     assert!(!lineage(&root, CUT));
 }
+
+/// **Where a task runs is kept from its start, through a move, and stands where its end could not
+/// say** (#9798): a launch that can't start it again knows only what the record says.
+#[test]
+fn where_a_task_runs_is_kept_from_its_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pool = |name: &str| StartChoice::Pool(name.to_owned());
+    let now = at("2026-12-18T09:00:00Z");
+    let opened = open_on(root, mint(), a_handoff(), Some(&pool("builds")), now).unwrap();
+    let ran = || read(root, &opened.id).unwrap().where_it_ran();
+    assert_eq!(ran(), Some(pool("builds")));
+
+    assert!(now_runs_on(root, &opened.id, &StartChoice::ThisMachine).unwrap());
+    assert!(!now_runs_on(root, &opened.id, &StartChoice::ThisMachine).unwrap());
+    assert!(now_runs_on(root, &opened.id, &pool("tests")).unwrap());
+
+    let ending = Ending {
+        report: None,
+        usage: None,
+    };
+    assert!(close(root, &opened.id, ending, now).unwrap());
+    assert!(!now_runs_on(root, &opened.id, &pool("builds")).unwrap());
+    assert!(ended_in(root, &opened.id, "conv-1", None).unwrap());
+    assert_eq!(ran(), Some(pool("tests")));
+}

@@ -106,9 +106,13 @@ pub(crate) fn folder(root: &Path, cwd: &Path) -> String {
 pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
     let now = jiff::Timestamp::now();
     let brief = opening.brief.clone();
+    let on = where_it_runs(held, opening.worker.chat.chat);
     let written = match id {
-        Some(id) => dispatchrecord::open_as(held.root(), id, opening, now),
-        None => dispatchrecord::open(held.root(), opening, now),
+        Some(id) => dispatchrecord::open_on(held.root(), id, opening, Some(&on), now),
+        None => {
+            let id = dispatchrecord::mint();
+            dispatchrecord::open_on(held.root(), id, opening, Some(&on), now)
+        }
     };
     match written {
         // An open Activity tab hears of the dispatch as it starts (#1495). And the brief the
@@ -119,6 +123,27 @@ pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
             crate::activity::dispatched(held, &record);
         }
         Err(why) => tracing::warn!("purlis: a dispatch's record was not written ({why})"),
+    }
+}
+
+/// Where chat `session` runs now, whatever its start chose or its workspace says (#9798).
+fn where_it_runs(held: &Held, session: u32) -> purlis_core::machine::StartChoice {
+    use purlis_core::machine::StartChoice;
+    held.chats()
+        .pool_of(session)
+        .map_or(StartChoice::ThisMachine, StartChoice::Pool)
+}
+
+/// Chat `session` was moved: the record of the dispatch it works on says where it runs now.
+pub(crate) fn moved(held: &Held, session: u32) {
+    let Some(record) =
+        chat_ref(held, session).and_then(|me| dispatchrecord::running_for(held.root(), &me))
+    else {
+        return;
+    };
+    let on = where_it_runs(held, session);
+    if let Err(why) = dispatchrecord::now_runs_on(held.root(), &record.id, &on) {
+        tracing::warn!("purlis: a dispatch's record does not say where it moved ({why})");
     }
 }
 
@@ -540,12 +565,8 @@ fn ended_in(held: &Held, session: u32, record: &Record) {
     let Some(conversation) = conversation_of(held, session) else {
         return;
     };
-    use purlis_core::machine::StartChoice;
     // Where it runs as it ends, not where it started: a chat can move between the two (#9798).
-    let on = held
-        .chats()
-        .pool_of(session)
-        .map_or(StartChoice::ThisMachine, StartChoice::Pool);
+    let on = where_it_runs(held, session);
     if let Err(why) = dispatchrecord::ended_in(held.root(), &record.id, &conversation, Some(&on)) {
         tracing::warn!("purlis: a dispatch's record was not given its conversation ({why})");
     }
