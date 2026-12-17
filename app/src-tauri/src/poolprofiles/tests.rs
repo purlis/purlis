@@ -1514,7 +1514,7 @@ fn where_history_comes_from_is_shown_only_where_the_link_leaves_this_machine() {
             .collect::<Vec<_>>()
     };
     let tries = ("codeTries".to_owned(), "3".to_owned());
-    assert_eq!(keys(true), [tries.clone()]);
+    assert_eq!(keys(true), std::slice::from_ref(&tries));
     assert_eq!(
         keys(false),
         [

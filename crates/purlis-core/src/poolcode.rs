@@ -112,8 +112,9 @@ pub const CODE_SOURCE: Key = Key {
     accepts: |value| CodeSource::of(value).is_some(),
     choices: || vec![Value::from("auto"), Value::from("link")],
     measured: crate::poollimits::Measurement {
-        on: "one forge fetch of purlis/purlis by exact oid in a runner container, 2026-12-16 \
-             (#9341, Actions run 49773484891); purlis itself fetches from no forge yet",
+        on: "one forge fetch of this project's repository by exact oid in a runner container, \
+             2026-12-16 (#9341, Actions run 49773484891); purlis itself fetches from no forge \
+             yet",
         found: "105.3 s for 2770 MiB; every code send still goes over the link, so `link` \
                 changes nothing",
         chosen_because: "`link` until a release has run the forge fetch, when `auto` becomes the \
@@ -156,9 +157,9 @@ pub const FORGE_FLOOR: Key = Key {
     // No control offers it: its default alone.
     choices: || vec![Value::from(FORGE_FLOOR_MIB)],
     measured: crate::poollimits::Measurement {
-        on: "one forge fetch of purlis/purlis by exact oid into an empty repository, 2026-12-16 \
-             (#9341, Actions run 49773484891), beside B2's sends through a pool's link \
-             (#9340, PR #9525)",
+        on: "one forge fetch of this project's repository by exact oid into an empty \
+             repository, 2026-12-16 (#9341, Actions run 49773484891), beside B2's sends \
+             through a pool's link (#9340, PR #9525)",
         found: "the forge: 27 s before its pack's first byte (18.7 s connecting and \
                 negotiating, 8.5 s counting), then 2770 MiB kept, 105.3 s in all, 0.04 s a \
                 MiB; the link: about 0.22 s a MiB on local Docker, 0.46 over SSH",
@@ -184,9 +185,9 @@ pub const FORGE_MARGIN: Key = Key {
     // No control offers it: its default alone.
     choices: || vec![Value::from(FORGE_MARGIN_TIMES)],
     measured: crate::poollimits::Measurement {
-        on: "one forge fetch of purlis/purlis by exact oid into an empty repository, 2026-12-16 \
-             (#9341, Actions run 49773484891), beside B2's sends through a pool's link \
-             (#9340, PR #9525)",
+        on: "one forge fetch of this project's repository by exact oid into an empty \
+             repository, 2026-12-16 (#9341, Actions run 49773484891), beside B2's sends \
+             through a pool's link (#9340, PR #9525)",
         found: "the forge brings a MiB in 0.04 s (26.3 MiB/s); the link in about 0.22 s on \
                 local Docker, 0.46 over SSH",
         chosen_because: "kept at 1.5: a large download would allow far more, but at the floor \

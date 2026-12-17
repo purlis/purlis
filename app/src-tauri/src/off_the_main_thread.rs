@@ -566,6 +566,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "secret_ask_entries",
             "secret_need_personas",
             "see_inbox",
+            "send_from_forge",
             "send_leaves_out",
             "set_aside_inbox_findings",
             "set_browser_limit",
