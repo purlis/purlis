@@ -76,7 +76,7 @@ use purlis_terminal::session::{Session, Spec};
 use tokio::sync::mpsc;
 
 use crate::asks::Claimed;
-use crate::asks::answers::Known;
+use crate::asks::answers::{Known, Named};
 
 use crate::browsers::{Browser, Browsers, NoBrowsers};
 use crate::confining::{Confine, ConfinesNothing, Confining, Planned, ToConfine};
@@ -670,6 +670,9 @@ struct Inner {
     /// The answers it took to the asks it holds, by the id each client made (#9756): in the
     /// host's own folder, or in memory only (a test's).
     answers: Arc<crate::asks::answers::Answers>,
+    /// The time its asks and their answers are told and judged by, which never steps back. Its
+    /// hold takes no other.
+    asks_clock: Mutex<crate::asks::Clock>,
     /// What reads a stop written elsewhere (#2190): the binary's, or nothing.
     elsewhere: OnceLock<Box<dyn StopsElsewhere>>,
     /// The stop written elsewhere the last look found: the host acts on each stop as it is
@@ -1346,9 +1349,13 @@ impl Hosting {
             None => crate::reach::Runners::default(),
         });
         let answers = Arc::new(match switch.folder() {
-            Some(folder) => crate::asks::answers::Answers::kept_in(folder, crate::asks::now_secs()),
+            Some(folder) => {
+                crate::asks::answers::Answers::kept_in(folder, crate::asks::wall().as_secs())
+            }
             None => crate::asks::answers::Answers::in_memory(),
         });
+        let asks_clock =
+            crate::asks::Clock::starting(crate::asks::wall(), answers.newest(), Instant::now());
         Hosting {
             inner: Arc::new(Inner {
                 compose: Box::new(compose),
@@ -1364,6 +1371,7 @@ impl Hosting {
                 porting: Mutex::new(()),
                 switch,
                 answers,
+                asks_clock: Mutex::new(asks_clock),
                 elsewhere: OnceLock::new(),
                 relays: OnceLock::new(),
                 claimed: Arc::default(),
@@ -2144,6 +2152,7 @@ impl Hosting {
         peer: &Peer,
     ) -> Result<Answer, Refusal> {
         let link = link_of(peer);
+        let now = self.asks_now();
         let mut state = self.state();
         let state = &mut *state;
         // Under the hold its going takes too: nothing is held for a link that went.
@@ -2152,13 +2161,7 @@ impl Hosting {
         }
         let asks = state
             .asks
-            .hold(
-                link,
-                project,
-                asks,
-                crate::asks::now_secs(),
-                &mut telling(&state.subscribers),
-            )
+            .hold(link, project, asks, now, &mut telling(&state.subscribers))
             .map_err(|why| Refusal {
                 code: session::TOO_LARGE.into(),
                 why,
@@ -2166,18 +2169,29 @@ impl Hosting {
             })?;
         Ok(Answer::AsksHeld(AsksNowHeld {
             store: self.inner.answers.id(),
+            now,
             asks,
         }))
     }
 
+    /// The time this host's asks are told and their answers judged by ([`crate::asks::Clock`]).
+    fn asks_now(&self) -> u64 {
+        self.inner
+            .asks_clock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .now()
+    }
+
     /// **`peer` follows the asks this host holds**, from `since` where it can (#9756), and is
-    /// sent the host's time while nothing changes.
+    /// sent the host's time while nothing changes. A follow replaces the link's one before it, and
+    /// what sent that one the time ends with it.
     fn follow_asks(&self, since: Option<&AskCursor>, peer: &Peer) -> Result<Answer, Refusal> {
         let link = link_of(peer);
         let store = self.inner.answers.id();
+        let mut state = self.state();
+        let state = &mut *state;
         let follow = {
-            let mut state = self.state();
-            let state = &mut *state;
             if peer.has_ended() || !state.subscribers.iter().any(|one| one.link == link) {
                 return Err(Refusal {
                     code: session::MALFORMED.into(),
@@ -2191,12 +2205,12 @@ impl Hosting {
                 peer.scope(),
                 &store,
                 since,
-                crate::asks::now_secs(),
+                self.asks_now(),
                 &mut telling(&state.subscribers),
             )
         };
         let inner = Arc::downgrade(&self.inner);
-        tokio::spawn(async move {
+        let timer = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(crate::asks::QUIET_FOR).await;
                 let Some(inner) = inner.upgrade() else { return };
@@ -2210,7 +2224,7 @@ impl Hosting {
                 if !subscribes {
                     state.asks.follows_no_more(link);
                 }
-                let now = crate::asks::now_secs();
+                let now = hosting.asks_now();
                 if !state
                     .asks
                     .quiet(follow, &store, now, &mut telling(&state.subscribers))
@@ -2219,6 +2233,8 @@ impl Hosting {
                 }
             }
         });
+        let timer = crate::asks::Timer(timer.abort_handle());
+        state.asks.timed_by(follow, timer);
         Ok(Answer::Done)
     }
 
@@ -2241,11 +2257,18 @@ impl Hosting {
                 data: None,
             });
         }
-        let said = |outcome: AskOutcome| Ok(Answer::AskAnswered(Box::new(outcome.into())));
+        let scope = peer.scope();
+        let (project, asked) = (once.project.clone(), ask.clone());
+        let said = |outcome: AskOutcome| {
+            let outcome = self
+                .state()
+                .asks
+                .as_it_is_now(outcome, scope, &project, &asked);
+            Ok(Answer::AskAnswered(Box::new(outcome.into())))
+        };
         if once.store != self.inner.answers.id() {
             return said(AskOutcome::NotKnown {});
         }
-        let scope = peer.scope();
         let seen_at = once.seen_at.to_string();
         let words = self.inner.answers.words(&[
             scope.word(),
@@ -2262,13 +2285,17 @@ impl Hosting {
             Claimed::Already(outcome) => outcome,
             Claimed::Mine(says) => {
                 let outcome = says.subscribe();
-                let hosting = self.clone();
+                let mut working = AtWork {
+                    hosting: self.clone(),
+                    action: once.action.clone(),
+                    taken: None,
+                };
                 tokio::spawn(async move {
-                    let action = once.action.clone();
-                    let came_to = hosting
+                    let came_to = working
                         .carry_an_answer_through(scope, &chat, &ask, &answer, &once, &words)
                         .await;
-                    hosting.state().asks.unclaim(&action);
+                    // Its claim goes first, so whoever is told may send it again at once.
+                    drop(working);
                     let _ = says.send(Some(came_to));
                 });
                 outcome
@@ -2279,55 +2306,6 @@ impl Hosting {
             Err(_) => None,
         };
         said(came_to.unwrap_or(AskOutcome::NotKnown {}))
-    }
-
-    /// What `answer` comes to: its id is this call's alone to work on.
-    async fn carry_an_answer_through(
-        &self,
-        scope: Scope,
-        chat: &str,
-        ask: &str,
-        answer: &str,
-        once: &AnswerOnce,
-        words: &str,
-    ) -> AskOutcome {
-        match self.inner.answers.known(&once.action, words) {
-            Known::New => {}
-            Known::Ended(outcome) => return outcome,
-            Known::Begun => return AskOutcome::NotKnown {},
-            Known::ForOthers => return another_answers_id(),
-        }
-        let now = crate::asks::now_secs();
-        if let Err(outcome) = self
-            .state()
-            .asks
-            .accept(scope, chat, ask, answer, once, now)
-        {
-            return outcome;
-        }
-        // The id is on disk before anything is done for it.
-        let answers = Arc::clone(&self.inner.answers);
-        let (action, kept) = (once.action.clone(), words.to_owned());
-        let begun = tokio::task::spawn_blocking(move || answers.begin(&action, &kept, now)).await;
-        let outcome = match begun {
-            Ok(Ok(Known::New)) => self.carried_by_the_window(&once.project, ask, answer).await,
-            Ok(Ok(_)) | Err(_) => AskOutcome::NotKnown {},
-            Ok(Err(why)) => {
-                let outcome = AskOutcome::Refused {
-                    why: format!("this answer could not be written down first ({why})"),
-                };
-                self.an_answer_ended(&once.project, ask, &outcome);
-                return outcome;
-            }
-        };
-        let answers = Arc::clone(&self.inner.answers);
-        let (action, kept, came_to) = (once.action.clone(), words.to_owned(), outcome.clone());
-        let _ = tokio::task::spawn_blocking(move || {
-            answers.end(&action, &kept, crate::asks::now_secs(), &came_to);
-        })
-        .await;
-        self.an_answer_ended(&once.project, ask, &outcome);
-        outcome
     }
 
     /// Hands an accepted answer to the window its ask came from, and waits for how it ended.
@@ -2354,15 +2332,12 @@ impl Hosting {
     }
 
     fn an_answer_ended(&self, project: &str, ask: &str, outcome: &AskOutcome) {
+        let now = self.asks_now();
         let mut state = self.state();
         let state = &mut *state;
-        state.asks.answered(
-            project,
-            ask,
-            outcome,
-            crate::asks::now_secs(),
-            &mut telling(&state.subscribers),
-        );
+        state
+            .asks
+            .answered(project, ask, outcome, now, &mut telling(&state.subscribers));
     }
 
     /// One step of a grade the window runs for a terminal, pushed to that terminal's link alone.
@@ -2647,7 +2622,7 @@ impl Hosting {
             state.asks.project_let_go(
                 link,
                 project,
-                crate::asks::now_secs(),
+                self.asks_now(),
                 &mut telling(&state.subscribers),
             );
         }
@@ -5442,7 +5417,7 @@ impl session::Host for Hosting {
             let state = &mut *state;
             state.asks.link_gone(
                 link_of(peer),
-                crate::asks::now_secs(),
+                self.asks_now(),
                 &mut telling(&state.subscribers),
             );
         }
@@ -6021,6 +5996,202 @@ pub(crate) fn records_no_turns() -> Refusal {
         code: session::NOT_ALLOWED.into(),
         why: "this host records no turns of its chats, so it has none to undo".into(),
         data: None,
+    }
+}
+
+/// **An answer this host is at work on**, under the claim of its id. However the work ends, a
+/// panic among the ways, its claim goes, and an ask it was taken for is open to another answer.
+struct AtWork {
+    hosting: Hosting,
+    action: String,
+    /// The project and the ask it was taken for, until that is told how it ended.
+    taken: Option<(String, String)>,
+}
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        self.ended(&AskOutcome::NotKnown {});
+        self.hosting.state().asks.unclaim(&self.action);
+    }
+}
+
+impl AtWork {
+    /// The ask it was taken for is told it ended as `outcome`, once.
+    fn ended(&mut self, outcome: &AskOutcome) {
+        if let Some((project, ask)) = self.taken.take() {
+            self.hosting.an_answer_ended(&project, &ask, outcome);
+        }
+    }
+
+    /// Keeps `outcome` as what `named` came to, off the runtime.
+    async fn keep(&self, named: Named<'_>, outcome: &AskOutcome) {
+        let (answers, now) = (
+            Arc::clone(&self.hosting.inner.answers),
+            self.hosting.asks_now(),
+        );
+        let (action, by, words) = (
+            named.action.to_owned(),
+            named.by.to_owned(),
+            named.words.to_owned(),
+        );
+        let outcome = outcome.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let named = Named {
+                action: &action,
+                by: &by,
+                words: &words,
+            };
+            answers.end(named, now, &outcome);
+        })
+        .await;
+    }
+
+    /// What `answer` comes to: its id is this call's alone to work on.
+    async fn carry_an_answer_through(
+        &mut self,
+        scope: Scope,
+        chat: &str,
+        ask: &str,
+        answer: &str,
+        once: &AnswerOnce,
+        words: &str,
+    ) -> AskOutcome {
+        let hosting = self.hosting.clone();
+        let named = Named {
+            action: &once.action,
+            by: scope.word(),
+            words,
+        };
+        match hosting.inner.answers.known(named) {
+            Known::New => {}
+            Known::Ended(outcome) => return outcome,
+            Known::Begun => return AskOutcome::NotKnown {},
+            Known::ForOthers => return another_answers_id(),
+        }
+        let now = hosting.asks_now();
+        let not_taken = {
+            let mut state = hosting.state();
+            let taken = state.asks.accept(scope, chat, ask, answer, once, now);
+            match taken {
+                Ok(()) => {
+                    self.taken = Some((once.project.clone(), ask.to_owned()));
+                    None
+                }
+                Err(outcome) => {
+                    // Another answer is first only once it has landed: until then it may still
+                    // fail, and this one, sent again, be the first.
+                    let settled = !matches!(outcome, AskOutcome::AnsweredElsewhere { .. })
+                        || !state.asks.is_being_answered(&once.project, ask);
+                    Some((outcome, settled))
+                }
+            }
+        };
+        if let Some((outcome, settled)) = not_taken {
+            if settled {
+                self.keep(named, &outcome).await;
+            }
+            return outcome;
+        }
+        // The id is on disk before anything is done for it.
+        let answers = Arc::clone(&hosting.inner.answers);
+        let (action, by, kept) = (once.action.clone(), scope.word(), words.to_owned());
+        let begun = tokio::task::spawn_blocking(move || {
+            let named = Named {
+                action: &action,
+                by,
+                words: &kept,
+            };
+            answers.begin(named, now)
+        })
+        .await;
+        let outcome = match begun {
+            Ok(Ok(Known::New)) => {
+                hosting
+                    .carried_by_the_window(&once.project, ask, answer)
+                    .await
+            }
+            Ok(Ok(_)) | Err(_) => AskOutcome::NotKnown {},
+            Ok(Err(why)) => {
+                let outcome = AskOutcome::Refused {
+                    why: format!("this answer could not be written down first ({why})"),
+                };
+                self.ended(&outcome);
+                return outcome;
+            }
+        };
+        self.keep(named, &outcome).await;
+        self.ended(&outcome);
+        outcome
+    }
+}
+
+#[cfg(test)]
+mod an_answer_at_work {
+    use purlis_session_protocol::asks::AskChoice;
+
+    use super::*;
+
+    fn once(digest: &str, seen_at: u64) -> AnswerOnce {
+        AnswerOnce {
+            action: "01JB2Z3V5K7M9P1R3T5W7Y9A1D".into(),
+            store: "S".into(),
+            project: "P".into(),
+            digest: digest.into(),
+            seen_at,
+        }
+    }
+
+    #[tokio::test]
+    async fn work_that_panics_leaves_its_ask_and_its_id_free() {
+        let hosting = Hosting::new(crate::ComposesNothing);
+        let shown = AskShown {
+            ask: "A".into(),
+            chat: 3,
+            chain: Vec::new(),
+            says: "Run ls".into(),
+            choices: vec![AskChoice {
+                id: "deny".into(),
+                label: "Deny".into(),
+                allows: false,
+                in_the_window: false,
+            }],
+            risk: None,
+            since: None,
+            expires: None,
+            timed_out: None,
+            elicits_a_secret: false,
+        };
+        let take = |once: &AnswerOnce| {
+            hosting
+                .state()
+                .asks
+                .accept(Scope::Approval, "3", "A", "deny", once, 11)
+        };
+        let held = hosting
+            .state()
+            .asks
+            .hold(1, "P", vec![shown], 10, &mut |_, _| true)
+            .unwrap();
+        let once = once(&held[0].digest, 10);
+        let claimed = hosting.state().asks.claim(&once.action, "words");
+        assert!(matches!(claimed, Claimed::Mine(_)));
+        take(&once).unwrap();
+        let working = AtWork {
+            hosting: hosting.clone(),
+            action: once.action.clone(),
+            taken: Some(("P".into(), "A".into())),
+        };
+
+        let ended = tokio::spawn(async move {
+            let _working = working;
+            panic!("the work failed");
+        })
+        .await;
+
+        assert!(ended.is_err());
+        let again = hosting.state().asks.claim(&once.action, "words");
+        assert!(matches!(again, Claimed::Mine(_)));
+        assert_eq!(take(&once), Ok(()));
     }
 }
 

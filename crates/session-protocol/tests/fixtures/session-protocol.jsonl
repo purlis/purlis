@@ -325,12 +325,12 @@
 {"reply":{"re":242,"ok":{"resume":{"bytes_held":4,"sha256":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}}}}
 {"call":{"id":243,"command":"code_drop","send_id":"0123456789abcdef0123456789abcdef"}}
 {"call":{"id":244,"command":"hold_asks","project":"01J9PRJCT00000000000000000","asks":[{"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}]}}
-{"reply":{"re":244,"ok":{"asks_held":{"store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","asks":[{"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}}}}
+{"reply":{"re":244,"ok":{"asks_held":{"store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","now":1797500001,"asks":[{"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}}}}
 {"call":{"id":245,"command":"follow_asks"}}
 {"pushed":{"asks":{"store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":1,"now":1797500001,"asks":[{"project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}]}}}
 {"reply":{"re":245,"ok":"done"}}
 {"call":{"id":246,"command":"answer","chat":"3","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","once":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1F","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","seen_at":1797500010}}}
-{"pushed":{"carry_answer":{"question":1,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","answer":"allow","by":"approval"}}}
+{"pushed":{"carry_answer":{"question":1,"project":"01J9PRJCT00000000000000000","chat":3,"ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","answer":"allow","by":"approval"}}}
 {"call":{"id":247,"command":"answer_carried","question":1,"outcome":{"done":{}}}}
 {"reply":{"re":247,"ok":"done"}}
 {"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500011,"closed":{"project":"01J9PRJCT00000000000000000","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","by":"approval"}}}}

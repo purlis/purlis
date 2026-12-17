@@ -106,6 +106,9 @@ pub struct HeldAsk {
 pub struct AsksNowHeld {
     /// The id of the host's store of answers ([`AnswerOnce::store`]).
     pub store: String,
+    /// The host's time, in seconds since 1970, which the window's own answers name
+    /// ([`AnswerOnce::seen_at`]).
+    pub now: u64,
     /// Each ask held of the project, with its digest.
     pub asks: Vec<AskDigest>,
 }
@@ -167,7 +170,13 @@ pub enum AskMoved {
 }
 
 /// **What makes an answer land once, on what the client was shown** (ADR 0135 §4, §5).
+///
+/// **A field this host does not know is refused, not ignored**, unlike the rest of a command: the
+/// answer is told `malformed`, with nothing done, rather than carried out without what the field
+/// says. No older client is refused by it, since 1.115 is the first version that sends one. A
+/// later version that adds a field sends it only to a host that knows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AnswerOnce {
     /// The id the client made for this answer, a ULID, the same for every retry of it.
     pub action: String,
@@ -178,7 +187,7 @@ pub struct AnswerOnce {
     /// The ask's digest, as the client was sent it.
     pub digest: String,
     /// The host's time of the last thing the client had heard when the person answered, in
-    /// seconds since 1970.
+    /// seconds since 1970: one the host sent, so never later than the host's time now.
     pub seen_at: u64,
 }
 
@@ -209,8 +218,11 @@ pub enum OutcomeClass {
 }
 
 /// What an answer came to.
+///
+/// One a later version adds is read as [`AskOutcome::Unknown`], so the rest of what it came in,
+/// its [`OutcomeClass`] above all, is read all the same.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", remote = "Self")]
 pub enum AskOutcome {
     /// It was carried out.
     Done {},
@@ -232,14 +244,32 @@ pub enum AskOutcome {
     Refused { why: String },
     /// The host or the window stopped while doing it: look before answering again.
     NotKnown {},
+    /// An outcome this version does not know. What it came in says its class
+    /// ([`AskAnswered::class`]).
+    Unknown {},
+}
+
+// Written as derived, and read so that an outcome this version cannot read is
+// [`AskOutcome::Unknown`]: `serde(other)` reads only a bare word, and an outcome has a body.
+impl Serialize for AskOutcome {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AskOutcome {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let said = serde_json::Value::deserialize(deserializer)?;
+        Ok(Self::deserialize(said).unwrap_or(Self::Unknown {}))
+    }
 }
 
 impl AskOutcome {
-    /// Whether anything was done.
+    /// Whether anything was done. Of one this version does not know, that is not known.
     pub fn class(&self) -> OutcomeClass {
         match self {
             Self::Done {} | Self::KeptForTheRetry {} => OutcomeClass::Done,
-            Self::NotKnown {} => OutcomeClass::NotKnown,
+            Self::NotKnown {} | Self::Unknown {} => OutcomeClass::NotKnown,
             Self::AnsweredElsewhere { .. }
             | Self::Changed { .. }
             | Self::Gone {}
@@ -258,7 +288,68 @@ pub struct AnswerToCarry {
     pub project: String,
     pub chat: u32,
     pub ask: String,
+    /// The digest of the ask the answer was taken on, as the host gave it to the window
+    /// ([`AsksNowHeld::asks`]): the window carries the answer out only on that ask.
+    pub digest: String,
     pub answer: String,
     /// The scope of the client that answered, in the word its credential is named by.
     pub by: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_outcome_of_a_later_version_leaves_its_class_readable() {
+        for said in [
+            r#"{"class":"nothing_done","outcome":{"put_off":{"until":5}}}"#,
+            r#"{"class":"nothing_done","outcome":"put_off"}"#,
+        ] {
+            let answered: AskAnswered = serde_json::from_str(said).expect("read");
+
+            assert_eq!(answered.class, OutcomeClass::NothingDone);
+            assert_eq!(answered.outcome, AskOutcome::Unknown {});
+        }
+    }
+
+    #[test]
+    fn every_outcome_is_read_back_as_it_was_written() {
+        for outcome in [
+            AskOutcome::Done {},
+            AskOutcome::KeptForTheRetry {},
+            AskOutcome::AnsweredElsewhere {
+                by: "approval".into(),
+            },
+            AskOutcome::Changed { ask: None },
+            AskOutcome::Gone {},
+            AskOutcome::TooOld {},
+            AskOutcome::Refused { why: "no".into() },
+            AskOutcome::NotKnown {},
+        ] {
+            let said = serde_json::to_string(&outcome).unwrap();
+
+            assert_eq!(
+                serde_json::from_str::<AskOutcome>(&said).unwrap(),
+                outcome,
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_with_a_field_this_version_does_not_know_is_refused() {
+        let mut said = serde_json::json!({
+            "command": "answer", "chat": "3", "ask": "A", "answer": "allow",
+            "once": {"action": "I", "store": "S", "project": "P", "digest": "D", "seen_at": 1},
+        });
+        let read = |said: &serde_json::Value| {
+            serde_json::from_value::<crate::session::Command>(said.clone())
+        };
+        read(&said).expect("one it knows every field of is read");
+
+        said["once"]["only_if"] = "quiet".into();
+
+        assert!(read(&said).is_err());
+    }
 }

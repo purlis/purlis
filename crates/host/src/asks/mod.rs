@@ -13,7 +13,7 @@
 pub(crate) mod answers;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use purlis_session_protocol::asks::{
     AnswerOnce, AnswerToCarry, AskChange, AskCursor, AskDigest, AskMoved, AskOutcome, AskShown,
@@ -45,6 +45,84 @@ const MOST_CHANGE_BYTES: usize = 1024 * 1024;
 /// The most asks answered here that are remembered by who answered.
 const MOST_ANSWERED: usize = 1024;
 
+/// The most characters kept, and sent on, of the words a window says of an answer.
+pub(crate) const MOST_WORDS: usize = 200;
+
+/// **The host's time, which never steps back**: the wall clock's, or, where that stepped back,
+/// the time given last and what a steady clock counted since. So how old an answer is only ever
+/// grows, and every time a client is sent is no later than the next one. A steady clock alone
+/// stands still while the machine sleeps, which the wall clock does not.
+pub(crate) struct Clock {
+    given: Duration,
+    at: Instant,
+}
+
+impl Clock {
+    /// One that starts no earlier than `newest`, the newest time an earlier host kept, where
+    /// that is within a day: one further ahead is a wall clock that was wrong then.
+    pub(crate) fn starting(wall: Duration, newest: Option<u64>, at: Instant) -> Self {
+        let newest = newest
+            .filter(|newest| newest.saturating_sub(wall.as_secs()) <= OLDEST_ANSWER_SECS)
+            .map_or(Duration::ZERO, Duration::from_secs);
+        Self {
+            given: wall.max(newest),
+            at,
+        }
+    }
+
+    /// The time, in seconds since 1970, where the wall clock says `wall` and the steady one `at`.
+    pub(crate) fn reads(&mut self, wall: Duration, at: Instant) -> u64 {
+        let counted = self.given + at.saturating_duration_since(self.at);
+        self.given = wall.max(counted);
+        self.at = at;
+        self.given.as_secs()
+    }
+
+    pub(crate) fn now(&mut self) -> u64 {
+        self.reads(wall(), Instant::now())
+    }
+}
+
+/// The wall clock's time since 1970.
+pub(crate) fn wall() -> Duration {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+/// What a link that follows is sent the host's time by: it ends with the follow.
+pub(crate) struct Timer(pub(crate) tokio::task::AbortHandle);
+
+impl Drop for Timer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// **`outcome`, as a window said an answer ended, as it is kept and sent on**: its words cut to
+/// [`MOST_WORDS`] and written out inertly, and no ask of the window's making in it, since what an
+/// ask shows now is read from the book ([`Book::as_it_is_now`]).
+pub(crate) fn said_by_the_window(outcome: AskOutcome) -> AskOutcome {
+    let cut = |said: String| -> String {
+        let said: String = said.chars().take(MOST_WORDS).collect();
+        purlis_unicode::marked(&said, purlis_unicode::Breaks::Marked)
+            .chars()
+            .take(MOST_WORDS)
+            .collect()
+    };
+    match outcome {
+        AskOutcome::Refused { why } => AskOutcome::Refused { why: cut(why) },
+        AskOutcome::AnsweredElsewhere { by } => AskOutcome::AnsweredElsewhere { by: cut(by) },
+        AskOutcome::Changed { .. } => AskOutcome::Changed { ask: None },
+        AskOutcome::Unknown {} => AskOutcome::NotKnown {},
+        outcome @ (AskOutcome::Done {}
+        | AskOutcome::KeptForTheRetry {}
+        | AskOutcome::Gone {}
+        | AskOutcome::TooOld {}
+        | AskOutcome::NotKnown {}) => outcome,
+    }
+}
+
 /// An ask, by its project and its key.
 type Key = (String, String);
 
@@ -60,6 +138,8 @@ struct Held {
 /// The first answer to an ask, while the window carries it out.
 struct Answering {
     by: String,
+    /// The digest of the ask it was taken on, whatever the ask shows since.
+    digest: String,
     /// Whether the window's list left the ask out since: it goes as the answer ends.
     left_out: bool,
 }
@@ -72,6 +152,8 @@ struct Follower {
     scope: Scope,
     /// Whether a push to it found no room: it is sent a snapshot next, never a gap.
     behind: bool,
+    /// What sends it the host's time: one for each link, which a follow after it replaces.
+    timer: Option<Timer>,
 }
 
 /// An answer being carried out, by its question.
@@ -252,6 +334,7 @@ impl Book {
             number,
             scope,
             behind: false,
+            timer: None,
         };
         let oldest = self
             .changes
@@ -279,6 +362,13 @@ impl Book {
         }
         self.followers.push(follower);
         number
+    }
+
+    /// `timer` sends follow `number` the host's time, for as long as it follows.
+    pub(crate) fn timed_by(&mut self, number: u64, timer: Timer) {
+        if let Some(one) = self.followers.iter_mut().find(|one| one.number == number) {
+            one.timer = Some(timer);
+        }
     }
 
     /// **Nothing changed for a while**: the link of follow `number` is sent the host's time, or,
@@ -365,6 +455,9 @@ impl Book {
     /// **Takes the answer `answer` to `chat`'s ask, from `scope`**, as the first one, or says
     /// what it comes to with nothing done. One taken is the ask's answer until
     /// [`Book::answered`] says how it ended.
+    ///
+    /// How old it is is read from the time it names, which the host sent the client: one later
+    /// than `now` is no time the host sent, and is refused. `now` never steps back ([`Clock`]).
     pub(crate) fn accept(
         &mut self,
         scope: Scope,
@@ -380,7 +473,9 @@ impl Book {
                 why: why.to_owned(),
             })
         };
-        let age = now.saturating_sub(once.seen_at);
+        let Some(age) = now.checked_sub(once.seen_at) else {
+            return refused("this answer names a time the session host has not reached");
+        };
         if age > OLDEST_ANSWER_SECS {
             return Err(AskOutcome::TooOld {});
         }
@@ -417,9 +512,38 @@ impl Book {
         }
         held.answering = Some(Answering {
             by: scope.word().to_owned(),
+            digest: once.digest.clone(),
             left_out: false,
         });
         Ok(())
+    }
+
+    /// Whether an answer to `project`'s ask `ask` is being carried out, so nobody knows yet
+    /// whether it is the ask's first.
+    pub(crate) fn is_being_answered(&self, project: &str, ask: &str) -> bool {
+        self.held
+            .get(&(project.to_owned(), ask.to_owned()))
+            .is_some_and(|held| held.answering.is_some())
+    }
+
+    /// **`outcome` as a client of `scope` is told it now**: one that says the ask changed, with
+    /// the ask as it is now, where it is still held.
+    pub(crate) fn as_it_is_now(
+        &self,
+        outcome: AskOutcome,
+        scope: Scope,
+        project: &str,
+        ask: &str,
+    ) -> AskOutcome {
+        match outcome {
+            AskOutcome::Changed { .. } => AskOutcome::Changed {
+                ask: self
+                    .held
+                    .get(&(project.to_owned(), ask.to_owned()))
+                    .map(|held| Box::new(ask_for_scope(held.ask.clone(), scope))),
+            },
+            outcome => outcome,
+        }
     }
 
     /// **Hands the accepted answer to the window its ask came from**, and what says how it
@@ -432,7 +556,8 @@ impl Book {
         tell: Tell<'_>,
     ) -> Option<(u64, oneshot::Receiver<AskOutcome>)> {
         let held = self.held.get(&(project.to_owned(), ask.to_owned()))?;
-        let by = held.answering.as_ref()?.by.clone();
+        let answering = held.answering.as_ref()?;
+        let (by, digest) = (answering.by.clone(), answering.digest.clone());
         self.asked += 1;
         let question = self.asked;
         let link = held.link;
@@ -441,6 +566,7 @@ impl Book {
             project: project.to_owned(),
             chat: held.ask.shown.chat,
             ask: ask.to_owned(),
+            digest,
             answer: answer.to_owned(),
             by,
         };
@@ -452,8 +578,8 @@ impl Book {
         Some((question, outcome))
     }
 
-    /// `link`'s window says how `question` ended: nothing, where it was not asked it or nobody
-    /// waits any more.
+    /// `link`'s window says how `question` ended ([`said_by_the_window`]): nothing, where it was
+    /// not asked it or nobody waits any more.
     pub(crate) fn carried(&mut self, link: u64, question: u64, outcome: AskOutcome) {
         if self
             .carrying
@@ -461,7 +587,7 @@ impl Book {
             .is_some_and(|one| one.link == link)
             && let Some(one) = self.carrying.remove(&question)
         {
-            let _ = one.ended.send(outcome);
+            let _ = one.ended.send(said_by_the_window(outcome));
         }
     }
 
@@ -606,13 +732,6 @@ fn digest_of(project: &str, shown: &AskShown) -> String {
 
 fn size_of(what: &impl serde::Serialize) -> usize {
     serde_json::to_vec(what).map_or(usize::MAX / 4, |said| said.len())
-}
-
-/// The host's time, in seconds since 1970.
-pub(crate) fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
 }
 
 #[cfg(test)]

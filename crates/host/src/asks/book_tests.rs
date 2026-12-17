@@ -504,3 +504,169 @@ fn a_link_that_follows_again_ends_the_follow_before_it() {
     book.follows_no_more(OTHER);
     assert!(!book.quiet(second, "S", 104, &mut |_, _| true));
 }
+
+#[test]
+fn an_answer_that_names_a_time_later_than_the_hosts_is_refused() {
+    let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
+    let mut answered_at = |seen_at, now| {
+        let once = once(&held[0].digest, seen_at);
+        book.accept(Scope::Approval, "7", "A", "allow", &once, now)
+    };
+
+    assert!(matches!(
+        answered_at(102, 101),
+        Err(AskOutcome::Refused { .. })
+    ));
+    assert_eq!(answered_at(101, 101), Ok(()), "the time now is no later");
+}
+
+#[test]
+fn an_answer_exactly_as_old_as_one_may_be_is_taken() {
+    for (answer, oldest) in [("allow", OLDEST_ALLOW_SECS), ("deny", OLDEST_ANSWER_SECS)] {
+        let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
+        let once = once(&held[0].digest, 1_000);
+
+        assert_eq!(
+            book.accept(Scope::Approval, "7", "A", answer, &once, 1_000 + oldest),
+            Ok(()),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn a_wall_clock_that_steps_back_makes_no_answer_younger() {
+    let secs = Duration::from_secs;
+    let start = Instant::now();
+    let mut clock = Clock::starting(secs(10_000), None, start);
+    let seen_at = clock.reads(secs(10_000), start);
+    let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
+
+    // An hour back, then on as before: the time given goes on from where it was.
+    assert_eq!(clock.reads(secs(6_400), start), 10_000);
+    let later = OLDEST_ALLOW_SECS + 1;
+    let now = clock.reads(secs(6_400 + later), start + secs(later));
+
+    assert_eq!(now, 10_000 + later);
+    assert_eq!(
+        book.accept(
+            Scope::Approval,
+            "7",
+            "A",
+            "allow",
+            &once(&held[0].digest, seen_at),
+            now
+        ),
+        Err(AskOutcome::TooOld {})
+    );
+}
+
+#[test]
+fn a_clock_follows_the_wall_clock_on_while_the_steady_one_stands_still() {
+    let start = Instant::now();
+    let mut clock = Clock::starting(Duration::from_secs(100), None, start);
+
+    assert_eq!(clock.reads(Duration::from_secs(900), start), 900);
+}
+
+#[test]
+fn a_clock_starts_no_earlier_than_what_an_earlier_host_kept_within_a_day() {
+    let (wall, at) = (Duration::from_secs(1_000_000), Instant::now());
+    let starts = |newest| Clock::starting(wall, Some(newest), at).reads(wall, at);
+
+    assert_eq!(starts(1_000_500), 1_000_500);
+    assert_eq!(starts(999_000), 1_000_000);
+    assert_eq!(
+        starts(1_000_000 + OLDEST_ANSWER_SECS + 1),
+        1_000_000,
+        "a time that far ahead was a wrong one"
+    );
+}
+
+#[test]
+fn an_answer_is_carried_with_the_digest_of_the_ask_it_was_taken_on() {
+    let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
+    let once = once(&held[0].digest, 100);
+    book.accept(Scope::LocalUi, "7", "A", "allow", &once, 101)
+        .unwrap();
+    book.hold(
+        WINDOW,
+        PROJECT,
+        vec![an_ask("A", "Run rm")],
+        102,
+        &mut |_, _| true,
+    )
+    .unwrap();
+    let mut told = Told::default();
+
+    book.carry(PROJECT, "A", "allow", &mut told.tell()).unwrap();
+
+    let Pushed::CarryAnswer(carry) = told.last_to(WINDOW) else {
+        panic!("nothing to carry")
+    };
+    assert_eq!(carry.digest, held[0].digest);
+}
+
+#[test]
+fn what_a_window_says_of_an_answer_is_cut_and_written_out_inertly() {
+    let said = format!("no\u{202E}\n{}", "x".repeat(5_000));
+
+    let AskOutcome::Refused { why } = said_by_the_window(AskOutcome::Refused { why: said.clone() })
+    else {
+        panic!("not refused")
+    };
+    let AskOutcome::AnsweredElsewhere { by } =
+        said_by_the_window(AskOutcome::AnsweredElsewhere { by: said })
+    else {
+        panic!("not answered elsewhere")
+    };
+
+    for said in [why, by] {
+        assert!(said.chars().count() <= MOST_WORDS);
+        assert!(!said.contains(['\u{202E}', '\n']), "{said}");
+    }
+}
+
+#[test]
+fn a_window_that_says_an_ask_changed_says_nothing_of_what_it_shows_now() {
+    let (book, _) = holding(vec![an_ask("A", "Run ls")]);
+    let made_up = HeldAsk {
+        project: PROJECT.into(),
+        digest: "D".into(),
+        shown: an_ask("A", "Run rm"),
+    };
+
+    let said = said_by_the_window(AskOutcome::Changed {
+        ask: Some(Box::new(made_up)),
+    });
+    assert_eq!(said, AskOutcome::Changed { ask: None });
+
+    let AskOutcome::Changed { ask: Some(ask) } =
+        book.as_it_is_now(said, Scope::Approval, PROJECT, "A")
+    else {
+        panic!("the ask is still held")
+    };
+    assert_eq!(ask.shown.says, "Run ls");
+    assert!(
+        ask.shown.choices.iter().all(|one| !one.in_the_window),
+        "as that client is sent it"
+    );
+}
+
+#[tokio::test]
+async fn a_follow_after_another_on_a_link_ends_what_sent_the_first_the_time() {
+    let (mut book, _) = holding(Vec::new());
+    let follows = |book: &mut Book| {
+        let follow = book.follow(OTHER, Scope::LocalUi, "S", None, 101, &mut |_, _| true);
+        let sends = tokio::spawn(std::future::pending::<()>());
+        book.timed_by(follow, Timer(sends.abort_handle()));
+        sends
+    };
+    let first = follows(&mut book);
+    let second = follows(&mut book);
+
+    assert!(first.await.unwrap_err().is_cancelled());
+    assert!(!second.is_finished());
+    book.follows_no_more(OTHER);
+    assert!(second.await.unwrap_err().is_cancelled());
+}

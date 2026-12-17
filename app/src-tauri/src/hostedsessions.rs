@@ -2364,8 +2364,9 @@ struct Shared {
     /// project's id: its plane's board (#2002).
     turns: Mutex<HashMap<String, Turns>>,
     /// Who carries out the answers the host took to a project's asks, by the project's id
-    /// (#9756): the window that gave the host the asks.
-    asks_here: Mutex<HashMap<String, Arc<dyn crate::hostedasks::AsksHere>>>,
+    /// (#9756): the window that gave the host the asks, and gives the next host them once this
+    /// link ends.
+    asks_here: Mutex<HashMap<String, std::sync::Weak<crate::hostedasks::AsksInTheHost>>>,
     /// Whether the host says the link to the runner is down (#9347).
     runner_down: std::sync::atomic::AtomicBool,
     /// Whether it last said it resumes a send (1.114).
@@ -4620,6 +4621,14 @@ fn everything_ended_with_the_host(shared: &Shared, link: u64) {
     for tell in ends {
         tell(Ending::WithTheHost);
     }
+    // The asks it held went with it: the host that comes after it is given them (#9756).
+    let asks: Vec<_> = lock(&shared.asks_here)
+        .drain()
+        .filter_map(|(_, asks)| asks.upgrade())
+        .collect();
+    for asks in asks {
+        asks.given_again();
+    }
     // Nothing more comes from a host that has gone: each pane is told now, once, and drawn
     // into no more.
     let views: Vec<u32> = {
@@ -5154,7 +5163,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // An answer the host took to an ask this window gave it (#9756): carried out off the
             // runtime, since it reads the plane.
             Told::Pushed(Pushed::CarryAnswer(answer)) => {
-                let here = lock(&shared.asks_here).get(&answer.project).cloned();
+                let here = lock(&shared.asks_here)
+                    .get(&answer.project)
+                    .and_then(std::sync::Weak::upgrade);
                 let client = Arc::clone(&client);
                 tokio::spawn(async move {
                     use purlis_session_protocol::asks::AskOutcome;
@@ -5397,8 +5408,6 @@ pub struct HostedSessions {
     skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
     /// The project's permission asks, as this machine's host holds them (#9756).
     asks: Arc<crate::hostedasks::AsksInTheHost>,
-    /// What wakes the thread that gives the host them, once it runs.
-    asks_moved: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 /// The chats the window was told are reconnecting, until each is reconnected, and who is told
@@ -5462,7 +5471,6 @@ impl HostedSessions {
             sending: Mutex::default(),
             skill_runs: Arc::default(),
             asks: Arc::default(),
-            asks_moved: Mutex::default(),
         }
     }
 
@@ -6804,15 +6812,30 @@ struct AsksHost {
 
 impl AsksHost {
     /// The host `holding`'s project is held on, which hands the answers it takes to `asks`' own
-    /// window from now on.
-    fn reached(holding: &Holding, asks: &crate::hostedasks::AsksInTheHost) -> Option<AsksHost> {
+    /// window from now on, and has it give them again as the link to it ends.
+    fn reached(
+        holding: &Holding,
+        asks: &Arc<crate::hostedasks::AsksInTheHost>,
+    ) -> Option<AsksHost> {
         let (link, project) = held_on(holding, false)
             .inspect_err(|why| {
-                tracing::warn!("purlis: the session host holds none of this project's asks: {why}");
+                tracing::debug!(
+                    "purlis: the session host holds none of this project's asks: {why}"
+                );
             })
             .ok()?;
-        lock(&link.shared.asks_here).insert(project.clone(), asks.here()?);
+        lock(&link.shared.asks_here).insert(project.clone(), Arc::downgrade(asks));
         Some(AsksHost { link, project })
+    }
+
+    /// [`Self::reached`], over a link open now alone: a host that is not there holds no ask, so
+    /// an answer to one never waits for it.
+    fn there_now(
+        holding: &Holding,
+        asks: &Arc<crate::hostedasks::AsksInTheHost>,
+    ) -> Option<AsksHost> {
+        holding.connection.held_link_of(&holding.root)?;
+        Self::reached(holding, asks)
     }
 }
 
@@ -7903,38 +7926,16 @@ impl SessionHost for HostedSessions {
         self.asks.kept_by(here);
     }
 
-    /// Given from a thread of its own, so nobody who says so waits on the host; a burst of moves
-    /// is one list.
     fn asks_moved(&self) {
-        let mut moved = lock(&self.asks_moved);
-        if let Some(moved) = &*moved
-            && moved.send(()).is_ok()
-        {
-            return;
-        }
-        let (tell, told) = std::sync::mpsc::channel();
-        let _ = tell.send(());
-        let (asks, holding) = (Arc::clone(&self.asks), self.holding());
-        let started = std::thread::Builder::new()
-            .name("asks-to-the-host".into())
-            .spawn(move || {
-                while told.recv().is_ok() {
-                    while told.try_recv().is_ok() {}
-                    let _ = asks.give(|| AsksHost::reached(&holding, &asks));
-                }
-            });
-        match started {
-            Ok(_) => *moved = Some(tell),
-            Err(why) => tracing::warn!(
-                "purlis: this project's asks were not given to the session host: {why}"
-            ),
-        }
+        let holding = self.holding();
+        self.asks
+            .moved(move |asks| AsksHost::reached(&holding, asks));
     }
 
     fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
         let holding = self.holding();
         self.asks.answer(
-            || AsksHost::reached(&holding, &self.asks),
+            || AsksHost::there_now(&holding, &self.asks),
             session,
             ask,
             option,

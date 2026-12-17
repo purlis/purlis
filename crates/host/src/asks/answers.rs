@@ -11,8 +11,8 @@
 //!
 //! **One file, [`ASK_ANSWERS`], in the host's own folder**, which every chat's sandbox denies
 //! reading and writing: JSON Lines, `0600`, its first line the store's own id and the key its
-//! digests are made with. It holds ids, outcomes, times and a keyed digest of each answer's
-//! words, never the words. An id is kept for [`KEPT_FOR_SECS`]; an answer older than a day is
+//! digests are made with. It holds ids, the scope each came from, outcomes, times
+//! and a keyed digest of each answer's words, never the words. An id is kept for [`KEPT_FOR_SECS`]; an answer older than a day is
 //! refused as too old, so no id is forgotten while it could still be acted on.
 //!
 //! **The store has an id of its own**, which an answer names. A file that is missing, or that
@@ -42,10 +42,17 @@ const NEVER_FORGOTTEN_WITHIN_SECS: u64 = 25 * 60 * 60;
 /// a new answer is refused.
 const MOST_KEPT: usize = 20_000;
 
-/// The most of the file a host reads: one larger is not one this host wrote.
-const READ_AT_MOST: u64 = 32 * 1024 * 1024;
+/// The most ids kept of one client's answers, so no client's leave the others' no room: past it
+/// its own oldest go early, as past [`MOST_KEPT`].
+const MOST_OF_A_CLIENT: usize = MOST_KEPT / 4;
 
-/// How large the file grows before it is written again with only what is still kept.
+/// The most of the file a host reads: one larger is not one this host wrote. Above twice the
+/// most that is kept, each outcome's words cut ([`crate::asks::MOST_WORDS`]).
+const READ_AT_MOST: u64 = 64 * 1024 * 1024;
+
+/// How large the file grows at least before it is written again with only what is still kept:
+/// and never before it is twice what it was when last written whole, so however much is kept,
+/// the whole is written once in thousands of answers and never for each.
 const REWRITTEN_PAST: u64 = 4 * 1024 * 1024;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -56,21 +63,35 @@ enum Line {
     /// The answer `action` is begun on.
     Began {
         action: String,
+        by: String,
         words: String,
         at: u64,
     },
     /// What the answer `action` came to.
     Ended {
         action: String,
+        by: String,
         words: String,
         at: u64,
         outcome: AskOutcome,
     },
 }
 
+/// An answer, as the store names it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Named<'a> {
+    /// The id its client made.
+    pub(crate) action: &'a str,
+    /// The client that made it, by its scope's word.
+    pub(crate) by: &'a str,
+    /// The digest of its words ([`Answers::words`]).
+    pub(crate) words: &'a str,
+}
+
 /// One id kept.
 #[derive(Debug, Clone)]
 struct One {
+    by: String,
     words: String,
     at: u64,
     /// None while it is begun and not ended.
@@ -95,7 +116,9 @@ struct Kept {
     key: String,
     ones: HashMap<String, One>,
     file: Option<File>,
+    /// How long the file is, and how long it was when last written whole.
     bytes: u64,
+    whole: u64,
 }
 
 /// The answers a host keeps.
@@ -154,6 +177,11 @@ impl Answers {
         answers
     }
 
+    /// When the newest of them was kept.
+    pub(crate) fn newest(&self) -> Option<u64> {
+        self.kept().ones.values().map(|one| one.at).max()
+    }
+
     /// The store's own id.
     pub(crate) fn id(&self) -> String {
         self.kept().id.clone()
@@ -173,34 +201,34 @@ impl Answers {
         hex(&mac.finalize().into_bytes())
     }
 
-    /// What is kept of `action`, an answer of `words`.
-    pub(crate) fn known(&self, action: &str, words: &str) -> Known {
-        known(&self.kept(), action, words)
+    /// What is kept of `answer`.
+    pub(crate) fn known(&self, answer: Named<'_>) -> Known {
+        known(&self.kept(), answer)
     }
 
-    /// **Begins on `action`, an answer of `words`, at `now`**: [`Known::New`] once it is on
-    /// disk, and anything else where the id is kept already. Refused, with nothing begun, where
-    /// it cannot be written.
-    pub(crate) fn begin(&self, action: &str, words: &str, now: u64) -> std::io::Result<Known> {
+    /// **Begins on `answer` at `now`**: [`Known::New`] once it is on disk, and anything else
+    /// where the id is kept already. Refused, with nothing begun, where it cannot be written.
+    pub(crate) fn begin(&self, answer: Named<'_>, now: u64) -> std::io::Result<Known> {
         let mut kept = self.kept();
-        let known = known(&kept, action, words);
+        let known = known(&kept, answer);
         if known != Known::New {
             return Ok(known);
         }
-        self.keep(&mut kept, action, words, now, None)?;
+        self.keep(&mut kept, answer, now, None)?;
         Ok(Known::New)
     }
 
-    /// **`action`, an answer of `words`, ended as `outcome`** at `now`. One whose outcome cannot
-    /// be written is said, and stays as it was on disk: begun, and so not known to a later host.
-    pub(crate) fn end(&self, action: &str, words: &str, now: u64, outcome: &AskOutcome) {
+    /// **`answer` ended as `outcome`** at `now`, begun or refused before anything was done. One
+    /// whose outcome cannot be written is said, and stays as it was on disk: begun, and so not
+    /// known to a later host, or never kept.
+    pub(crate) fn end(&self, answer: Named<'_>, now: u64, outcome: &AskOutcome) {
         // What an ask now shows is the ask's, not the answer's: it is read again when asked.
         let outcome = match outcome {
             AskOutcome::Changed { .. } => AskOutcome::Changed { ask: None },
             other => other.clone(),
         };
         let mut kept = self.kept();
-        if let Err(why) = self.keep(&mut kept, action, words, now, Some(outcome)) {
+        if let Err(why) = self.keep(&mut kept, answer, now, Some(outcome)) {
             crate::say(&format!(
                 "what came of an answer to a chat's ask could not be kept ({why})"
             ));
@@ -210,27 +238,25 @@ impl Answers {
     fn keep(
         &self,
         kept: &mut Kept,
-        action: &str,
-        words: &str,
+        Named { action, by, words }: Named<'_>,
         now: u64,
         outcome: Option<AskOutcome>,
     ) -> std::io::Result<()> {
-        if !kept.ones.contains_key(action) && kept.ones.len() >= MOST_KEPT {
-            forget(kept, now);
-            if kept.ones.len() >= MOST_KEPT {
-                return Err(std::io::Error::other(
-                    "more answers came in a day than are kept",
-                ));
-            }
-            self.write_whole(kept)?;
+        // What goes early here goes from the file when that is next written whole.
+        if !kept.ones.contains_key(action) && !has_room(kept, by, now) {
+            return Err(std::io::Error::other(
+                "more answers came in a day than are kept",
+            ));
         }
         let one = One {
+            by: by.to_owned(),
             words: words.to_owned(),
             at: now,
-            outcome: outcome.clone(),
+            outcome,
         };
         if self.folder.is_some() {
-            if kept.bytes > REWRITTEN_PAST || kept.file.is_none() {
+            let most = REWRITTEN_PAST.max(kept.whole.saturating_mul(2));
+            if kept.bytes > most || kept.file.is_none() {
                 forget(kept, now);
                 self.write_whole(kept)?;
             }
@@ -266,6 +292,7 @@ impl Answers {
         opened.replace_file(ASK_ANSWERS, &whole)?;
         kept.file = Some(opened.append_file(ASK_ANSWERS)?);
         kept.bytes = whole.len() as u64;
+        kept.whole = kept.bytes;
         Ok(())
     }
 
@@ -274,10 +301,10 @@ impl Answers {
     }
 }
 
-fn known(kept: &Kept, action: &str, words: &str) -> Known {
-    match kept.ones.get(action) {
+fn known(kept: &Kept, answer: Named<'_>) -> Known {
+    match kept.ones.get(answer.action) {
         None => Known::New,
-        Some(one) if one.words != words => Known::ForOthers,
+        Some(one) if one.words != answer.words => Known::ForOthers,
         Some(One {
             outcome: Some(outcome),
             ..
@@ -297,6 +324,24 @@ fn forget(kept: &mut Kept, now: u64) {
     }
 }
 
+/// Whether there is room for one more of `by`'s answers, once the oldest past
+/// [`NEVER_FORGOTTEN_WITHIN_SECS`] went to make some.
+fn has_room(kept: &mut Kept, by: &str, now: u64) -> bool {
+    let of_the_client = |kept: &Kept| kept.ones.values().filter(|one| one.by == by).count();
+    if of_the_client(kept) >= MOST_OF_A_CLIENT {
+        kept.ones.retain(|_, one| {
+            one.by != by || now.saturating_sub(one.at) < NEVER_FORGOTTEN_WITHIN_SECS
+        });
+        if of_the_client(kept) >= MOST_OF_A_CLIENT {
+            return false;
+        }
+    }
+    if kept.ones.len() >= MOST_KEPT {
+        forget(kept, now);
+    }
+    kept.ones.len() < MOST_KEPT
+}
+
 fn a_new_store() -> Kept {
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).expect("the system's random source");
@@ -306,6 +351,7 @@ fn a_new_store() -> Kept {
         ones: HashMap::new(),
         file: None,
         bytes: 0,
+        whole: 0,
     }
 }
 
@@ -324,9 +370,15 @@ fn read(said: &str) -> Option<Kept> {
     for line in lines {
         let (action, one) = match serde_json::from_str(line).ok()? {
             Line::Store { .. } => return None,
-            Line::Began { action, words, at } => (
+            Line::Began {
+                action,
+                by,
+                words,
+                at,
+            } => (
                 action,
                 One {
+                    by,
                     words,
                     at,
                     outcome: None,
@@ -334,12 +386,14 @@ fn read(said: &str) -> Option<Kept> {
             ),
             Line::Ended {
                 action,
+                by,
                 words,
                 at,
                 outcome,
             } => (
                 action,
                 One {
+                    by,
                     words,
                     at,
                     outcome: Some(outcome),
@@ -354,15 +408,23 @@ fn read(said: &str) -> Option<Kept> {
         ones,
         file: None,
         bytes: said.len() as u64,
+        whole: 0,
     })
 }
 
 fn line_of(action: &str, one: &One) -> std::io::Result<Vec<u8>> {
-    let (action, words, at) = (action.to_owned(), one.words.clone(), one.at);
+    let action = action.to_owned();
+    let (by, words, at) = (one.by.clone(), one.words.clone(), one.at);
     one_line(&match one.outcome.clone() {
-        None => Line::Began { action, words, at },
+        None => Line::Began {
+            action,
+            by,
+            words,
+            at,
+        },
         Some(outcome) => Line::Ended {
             action,
+            by,
             words,
             at,
             outcome,

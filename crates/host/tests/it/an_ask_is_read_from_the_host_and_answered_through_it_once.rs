@@ -350,3 +350,99 @@ async fn asks_of_a_project_the_window_does_not_hold_are_refused() {
         session::NO_SUCH_PROJECT
     );
 }
+
+#[tokio::test]
+async fn a_refused_answer_sent_again_is_told_the_same_also_where_it_would_be_taken_now() {
+    let (folder, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let host = host_in(folder.path());
+    let (window, mut told) = a_window(&host, project.path()).await;
+    let (shell, mut heard) = linked(&host, Scope::Approval).await;
+    let snapshot = read(&shell, &mut heard).await;
+    let for_b = AnswerOnce {
+        digest: snapshot.asks[0].digest.clone(),
+        ..once(&snapshot, FIRST)
+    };
+    let gone = shell
+        .answer_once(CHAT, "B", "deny", for_b.clone())
+        .await
+        .unwrap();
+    assert_eq!(gone.outcome, AskOutcome::Gone {});
+
+    let held = window
+        .hold_asks(PROJECT, vec![an_ask("A"), an_ask("B")])
+        .await
+        .unwrap();
+    assert!(held.asks.iter().any(|one| one.ask == "B"));
+    let again = shell.answer_once(CHAT, "B", "deny", for_b).await.unwrap();
+
+    assert_eq!(again, gone);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), to_carry(&mut told))
+            .await
+            .is_err(),
+        "nothing is carried out for it"
+    );
+}
+
+#[tokio::test]
+async fn the_same_answer_twice_at_once_is_carried_out_once_and_both_are_told_so() {
+    let (folder, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let host = host_in(folder.path());
+    let (window, mut told) = a_window(&host, project.path()).await;
+    let (shell, mut heard) = linked(&host, Scope::Approval).await;
+    let (other, _others) = linked(&host, Scope::Approval).await;
+    let once = once(&read(&shell, &mut heard).await, FIRST);
+    let answering = [shell, other].map(|client| {
+        let once = once.clone();
+        tokio::spawn(async move { client.answer_once(CHAT, "A", "allow", once).await })
+    });
+
+    let carry = to_carry(&mut told).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), to_carry(&mut told))
+            .await
+            .is_err(),
+        "it is handed over once"
+    );
+    window
+        .answer_carried(carry.question, AskOutcome::Done {})
+        .await
+        .unwrap();
+
+    for one in answering {
+        assert_eq!(one.await.unwrap().unwrap().outcome, AskOutcome::Done {});
+    }
+}
+
+#[tokio::test]
+async fn an_answer_told_another_was_first_may_be_sent_again_where_that_one_failed() {
+    let (folder, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let host = host_in(folder.path());
+    let (window, mut told) = a_window(&host, project.path()).await;
+    let (shell, mut heard) = linked(&host, Scope::Approval).await;
+    let snapshot = read(&shell, &mut heard).await;
+    let first = {
+        let (window, once) = (Arc::clone(&window), once(&snapshot, FIRST));
+        tokio::spawn(async move { window.answer_once(CHAT, "A", "allow", once).await })
+    };
+    let carry = to_carry(&mut told).await;
+    let second = once(&snapshot, SECOND);
+    let meanwhile = shell
+        .answer_once(CHAT, "A", "allow", second.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        meanwhile.outcome,
+        AskOutcome::AnsweredElsewhere { .. }
+    ));
+    let failed = AskOutcome::Refused { why: "no".into() };
+    window
+        .answer_carried(carry.question, failed.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.await.unwrap().unwrap().outcome, failed);
+
+    let again = answered(&shell, &window, &mut told, second).await;
+
+    assert_eq!(again.outcome, AskOutcome::Done {});
+}

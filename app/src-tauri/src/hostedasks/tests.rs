@@ -9,15 +9,20 @@ use purlis_session_protocol::asks::{AskAnswered, AskDigest};
 
 use super::*;
 
-/// A window that shows the asks it is given.
-struct Shows(Vec<AskShown>);
+/// A window that shows the asks it is given, and keeps each answer it carries out.
+#[derive(Clone, Default)]
+struct Shows {
+    asks: Arc<Mutex<Vec<AskShown>>>,
+    carried: Arc<Mutex<Vec<String>>>,
+}
 
 impl AsksHere for Shows {
     fn shown(&self) -> Option<Vec<AskShown>> {
-        Some(self.0.clone())
+        Some(self.asks.lock().unwrap().clone())
     }
 
-    fn carry(&self, _answer: &AnswerToCarry) -> AskOutcome {
+    fn carry(&self, answer: &AnswerToCarry) -> AskOutcome {
+        self.carried.lock().unwrap().push(answer.answer.clone());
         AskOutcome::Done {}
     }
 }
@@ -77,6 +82,7 @@ fn an_ask() -> AskShown {
 fn held() -> Result<Answer, session::Refusal> {
     Ok(Answer::AsksHeld(AsksNowHeld {
         store: "S".into(),
+        now: 1_797_500_001,
         asks: vec![AskDigest {
             ask: "A".into(),
             digest: "D".into(),
@@ -97,9 +103,29 @@ fn refused(code: &str) -> Result<Answer, session::Refusal> {
 }
 
 fn showing(asks: Vec<AskShown>) -> AsksInTheHost {
+    shown_by(&Shows {
+        asks: Arc::new(Mutex::new(asks)),
+        ..Shows::default()
+    })
+}
+
+fn shown_by(window: &Shows) -> AsksInTheHost {
     let in_the_host = AsksInTheHost::default();
-    in_the_host.kept_by(Arc::new(Shows(asks)));
+    in_the_host.kept_by(Arc::new(window.clone()));
     in_the_host
+}
+
+/// The answer `answer` to ask `A`, taken from `by` on the ask of digest `digest`.
+fn to_carry(answer: &str, by: &str, digest: &str) -> AnswerToCarry {
+    AnswerToCarry {
+        question: 1,
+        project: "P".into(),
+        chat: 3,
+        ask: "A".into(),
+        digest: digest.into(),
+        answer: answer.into(),
+        by: by.into(),
+    }
 }
 
 #[test]
@@ -124,6 +150,7 @@ fn the_windows_answer_goes_through_the_host_with_the_digest_the_host_gave() {
         ("3", "A", "allow")
     );
     assert_eq!((once.store.as_str(), once.digest.as_str()), ("S", "D"));
+    assert_eq!(once.seen_at, 1_797_500_001, "the host's time, not its own");
 }
 
 #[test]
@@ -140,7 +167,8 @@ fn an_answer_that_came_second_says_who_answered_first() {
     assert_eq!(
         answered,
         Some(Err(
-            "This ask was answered first from a terminal, so your answer was not used.".to_owned()
+            "This ask was answered first from another client, so your answer was not used."
+                .to_owned()
         ))
     );
 }
@@ -161,35 +189,135 @@ fn the_window_answers_its_chats_ask_itself_where_no_host_holds_it() {
 }
 
 #[test]
-fn an_answer_the_host_never_spoke_of_again_is_never_given_a_second_way() {
+fn an_answer_the_host_does_not_speak_of_in_time_is_given_by_the_window_itself() {
     let host = Scripted::new(vec![held(), refused("")]);
 
     let answered = showing(vec![an_ask()]).answer(|| Some(host), 3, "A", "allow");
 
-    assert_eq!(answered, Some(Err(NOT_KNOWN.to_owned())));
+    assert_eq!(answered, None);
+}
+
+/// A host that has the window carry its answer out, and then never says what it came to.
+struct CarriesAndGoesQuiet<'a>(&'a AsksInTheHost);
+
+impl Host for CarriesAndGoesQuiet<'_> {
+    fn project(&self) -> &str {
+        "P"
+    }
+
+    fn holds_asks(&self) -> bool {
+        true
+    }
+
+    fn call(&self, command: Command, _within: Duration) -> Result<Answer, session::Refusal> {
+        match command {
+            Command::HoldAsks { .. } => held(),
+            _ => {
+                self.0.carry(&to_carry("allow", "local-ui", "D"));
+                refused("")
+            }
+        }
+    }
+}
+
+#[test]
+fn an_answer_the_window_carried_out_for_a_host_that_goes_quiet_is_not_given_twice() {
+    let window = Shows::default();
+    window.asks.lock().unwrap().push(an_ask());
+    let asks = shown_by(&window);
+
+    let answered = asks.answer(|| Some(CarriesAndGoesQuiet(&asks)), 3, "A", "allow");
+
+    assert_eq!(answered, Some(Ok(())));
+    assert_eq!(*window.carried.lock().unwrap(), ["allow"]);
+}
+
+#[test]
+fn an_answer_is_carried_out_only_on_the_ask_whose_digest_it_names() {
+    let window = Shows::default();
+    window.asks.lock().unwrap().push(an_ask());
+    let asks = shown_by(&window);
+    asks.give(|| Some(Scripted::new(vec![held()])));
+    let changed = AskOutcome::Changed { ask: None };
+
+    assert_eq!(asks.carry(&to_carry("allow", "approval", "E")), changed);
+    assert!(window.carried.lock().unwrap().is_empty());
+    assert_eq!(
+        asks.carry(&to_carry("allow", "approval", "D")),
+        AskOutcome::Done {}
+    );
+
+    // It shows something else since, which the host was not given yet.
+    window.asks.lock().unwrap()[0].says = "Run a command: rm".into();
+    assert_eq!(asks.carry(&to_carry("allow", "approval", "D")), changed);
+    window.asks.lock().unwrap().clear();
+    assert_eq!(
+        asks.carry(&to_carry("allow", "approval", "D")),
+        AskOutcome::Gone {}
+    );
+    assert_eq!(window.carried.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_ask_whose_wait_ended_since_is_still_the_ask_the_host_was_given() {
+    let window = Shows::default();
+    window.asks.lock().unwrap().push(an_ask());
+    let asks = shown_by(&window);
+    asks.give(|| Some(Scripted::new(vec![held()])));
+
+    window.asks.lock().unwrap()[0].timed_out = Some(5);
+
+    assert_eq!(
+        asks.carry(&to_carry("allow", "approval", "D")),
+        AskOutcome::Done {}
+    );
+}
+
+#[test]
+fn an_outcome_of_a_later_host_is_told_by_its_class() {
+    let told = |class| {
+        said(AskAnswered {
+            class,
+            outcome: AskOutcome::Unknown {},
+        })
+    };
+
+    assert_eq!(told(OutcomeClass::Done), Ok(()));
+    assert!(told(OutcomeClass::NothingDone).is_err());
+    assert_eq!(told(OutcomeClass::NotKnown), Err(NOT_KNOWN.to_owned()));
 }
 
 #[test]
 fn a_project_with_no_ask_and_none_given_before_asks_nothing_of_the_host() {
     let asks = showing(Vec::new());
-    assert!(
-        asks.give(|| -> Option<Scripted> { panic!("the host was reached") })
-            .is_none()
-    );
+    assert!(matches!(
+        asks.give(|| -> Option<Scripted> { panic!("the host was reached") }),
+        Giving::NotHeld
+    ));
 }
 
 fn raised(payload: serde_json::Value) -> Vec<AskShown> {
+    shown(&holding(&payload), Instant::now(), &nobody)
+}
+
+/// Who asks, where a test asks nothing of it.
+fn nobody(_: u32) -> Vec<String> {
+    Vec::new()
+}
+
+/// Chat 3's hooks, holding the one ask `payload` is.
+fn holding(payload: &serde_json::Value) -> HookAsks {
     let hooks = HookAsks::new(Arc::new(purlis_core::harness::asks::Asks::new()));
     let now = Instant::now();
     hooks
         .raise(
             "3",
             purlis_core::harness::hooked::Source::ClaudeCode,
-            &payload,
+            payload,
             now,
         )
         .expect("held");
-    shown(&hooks, now)
+    hooks
 }
 
 fn bash(command: &str) -> serde_json::Value {
@@ -242,21 +370,59 @@ fn what_is_not_shown_whole_is_allowed_in_the_window_alone_and_denied_anywhere() 
 
 #[test]
 fn an_ask_given_again_later_is_the_same_ask() {
-    let hooks = HookAsks::new(Arc::new(purlis_core::harness::asks::Asks::new()));
-    let now = Instant::now();
-    hooks
-        .raise(
-            "3",
-            purlis_core::harness::hooked::Source::ClaudeCode,
-            &bash("ls"),
-            now,
-        )
-        .expect("held");
+    let (hooks, now) = (holding(&bash("ls")), Instant::now());
 
     assert_eq!(
-        shown(&hooks, now),
-        shown(&hooks, now + Duration::from_secs(2))
+        shown(&hooks, now, &nobody),
+        shown(&hooks, now + Duration::from_secs(2), &nobody)
     );
+}
+
+#[test]
+fn an_ask_says_who_asks_and_each_choice_is_drawn_inertly() {
+    let hooks = holding(&bash("ls"));
+    let mut raised = hooks.pending(Instant::now()).remove(0);
+    raised.ask.options[0].label = "Allow\u{202E} once\nmore".into();
+
+    let shown = one(raised, false, &|chat| {
+        vec!["plan".into(), format!("fix\u{202E} login {chat}")]
+    })
+    .expect("a chat of the project");
+
+    assert_eq!(shown.chain[0], "plan");
+    assert!(shown.chain[1].ends_with("login 3"), "{:?}", shown.chain);
+    for said in [&shown.chain[1], &shown.choices[0].label] {
+        assert!(!said.contains(['\u{202E}', '\n']), "{said}");
+    }
+}
+
+#[test]
+fn an_answer_from_another_client_is_carried_out_only_where_that_client_is_offered_it() {
+    for payload in [bash("ls -la"), bash("ls\nrm -rf x")] {
+        let (hooks, now) = (holding(&payload), Instant::now());
+        let ask = shown(&hooks, now, &nobody).remove(0);
+        for choice in &ask.choices {
+            let from = |by: &str| {
+                let answer = AnswerToCarry {
+                    ask: ask.ask.clone(),
+                    ..to_carry(&choice.id, by, "D")
+                };
+                may_carry(&hooks, now, &answer)
+            };
+
+            assert_eq!(from("local-ui"), Ok(()), "{choice:?}");
+            assert_eq!(
+                from("approval").is_ok(),
+                !choice.in_the_window,
+                "{choice:?}"
+            );
+        }
+        let unoffered = AnswerToCarry {
+            ask: ask.ask.clone(),
+            ..to_carry("another", "approval", "D")
+        };
+        assert!(may_carry(&hooks, now, &unoffered).is_err());
+    }
 }
 
 #[test]

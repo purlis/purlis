@@ -1379,7 +1379,7 @@ pub const REFUSALS: &[&str] = &[
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
-/// some.
+/// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {

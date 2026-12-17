@@ -4955,7 +4955,7 @@ pub fn reasons_besides_failures(needs: Option<&[crate::hooks::Need]>, refusals: 
 }
 
 /// The chat that asked for chat `session` as a task, as `chats` records it while it is open.
-fn asker_in(chats: &crate::chats::Chats, session: u32) -> Option<u32> {
+pub(crate) fn asker_in(chats: &crate::chats::Chats, session: u32) -> Option<u32> {
     let from = chats.recorded_chat(session)?.from?;
     (from.mode == purlis_core::reopen::Mode::Task).then_some(from.chat)
 }

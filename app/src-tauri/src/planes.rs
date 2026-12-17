@@ -4428,6 +4428,11 @@ impl crate::hostedasks::AsksHere for AsksOf {
         Some(crate::hostedasks::shown(
             held.hooks.asks(),
             std::time::Instant::now(),
+            &|session| {
+                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
+                    crate::asking::asker_in(&held.chats, chat)
+                })
+            },
         ))
     }
 
@@ -4444,6 +4449,10 @@ impl crate::hostedasks::AsksHere for AsksOf {
                 why: "this client answers no ask".to_owned(),
             };
         };
+        let now = std::time::Instant::now();
+        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
+            return outcome;
+        }
         match held.answer_here(answer.chat, &answer.ask, &answer.answer, by) {
             Ok(false) => AskOutcome::Done {},
             Ok(true) => AskOutcome::KeptForTheRetry {},
