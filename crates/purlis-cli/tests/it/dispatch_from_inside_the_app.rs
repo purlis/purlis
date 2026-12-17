@@ -95,6 +95,24 @@ fn purlis_patient(
     stdin: &str,
     patience_ms: Option<u64>,
 ) -> Output {
+    finished(purlis_command(root, app, chat, args, patience_ms), stdin)
+}
+
+/// What `command` came to, with `stdin` on its pipe.
+fn finished(mut command: std::process::Command, stdin: &str) -> Output {
+    let mut child = command.spawn().expect("the binary runs");
+    stand_in::feed(&mut child, stdin.as_bytes());
+    child.wait_with_output().expect("the binary finishes")
+}
+
+/// The command [`purlis_patient`] runs.
+fn purlis_command(
+    root: &Path,
+    app: Option<&App>,
+    chat: u32,
+    args: &[&str],
+    patience_ms: Option<u64>,
+) -> std::process::Command {
     let mut command = support::purlis();
     match patience_ms {
         Some(ms) => command.env("PURLIS_TEST_APP_PATIENCE_MS", ms.to_string()),
@@ -140,9 +158,7 @@ fn purlis_patient(
             .env(CHAT_ENV, chat.to_string())
             .env(TOKEN_ENV, app.token(chat).expose());
     }
-    let mut child = command.spawn().expect("the binary runs");
-    stand_in::feed(&mut child, stdin.as_bytes());
-    child.wait_with_output().expect("the binary finishes")
+    command
 }
 
 /// `purlis dispatch <args>` with [`BRIEF`] on stdin, from the asking chat.
@@ -3111,7 +3127,7 @@ fn a_dispatch_that_timed_out_is_found_by_its_token_and_is_not_dispatched_twice()
 }
 
 /// #8267: `list`, which may be asked twice, is asked again when the app does not answer in
-/// time, and succeeds. What may not is pinned by the command's own tests.
+/// time, and succeeds. `tell`, which may not, is the test below.
 #[test]
 fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds() {
     purlis_core::unsteered!();
@@ -3147,6 +3163,40 @@ fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds() {
         text(&out.stdout)
     );
     assert_eq!(the_task_asks(&asked).len(), 2, "asked twice");
+}
+
+/// #8267, #9770: a follow-up the app answers too late is asked once. Asked again, the task could
+/// be told the same thing twice.
+#[test]
+fn an_ask_that_may_not_be_asked_twice_is_asked_once_though_the_app_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| {
+        std::thread::sleep(std::time::Duration::from_millis(PATIENCE_MS * 2));
+        sent(Kind::FollowUp, "check the queue")
+    });
+
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "tell", "9", "Also count the retries."],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("the purlis app did not answer"),
+        "{}",
+        text(&out.stderr)
+    );
+    // The stand-in may still be reading the line the command gave up on.
+    let until = Instant::now() + std::time::Duration::from_secs(10);
+    while the_task_asks(&asked).is_empty() && Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(the_task_asks(&asked).len(), 1, "asked once");
 }
 
 /// #8370: a wait the app answers later than the command waits, while it answers other asks at
@@ -3288,6 +3338,39 @@ fn a_follow_up_reaches_its_turn_with_its_text_though_the_app_answers_late() {
 
     assert!(told.contains("> Check your build."), "{told}");
     assert!(told.contains("instruction 496"), "{told}");
+}
+
+/// #7178, #9770: a hook inside the chat's sandbox with no app to reach could not say the turn
+/// had the follow-up, so it prints none and leaves the file for a turn the app answers. The same
+/// hook outside the sandbox prints it, which shows it was there to print.
+#[test]
+fn a_sandboxed_hook_with_no_app_prints_no_follow_up_and_leaves_it_waiting() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    a_follow_up_waits(&root);
+    let turn = |harness: &str| {
+        let args = ["hook", "userpromptsubmit"];
+        let mut command = purlis_command(&root, None, STARTED, &args, None);
+        command
+            .env(SOCKET_ENV, tmp.path().join("no-app").join("hooks.sock"))
+            .env(CHAT_ENV, STARTED.to_string())
+            .env(purlis_core::hookwire::HARNESS_ENV, harness)
+            .env(purlis_core::hookwire::SANDBOXED_ENV, "1")
+            .env_remove(purlis_core::hookwire::WRAPPED_ENV);
+        let out = finished(command, r#"{"session_id":"s-1","prompt":"carry on"}"#);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+
+    // Codex runs its hooks inside the chat's sandbox.
+    let inside = turn("codex");
+    assert!(!inside.contains("Check your build."), "{inside}");
+    assert_eq!(dispatchtalk::waiting(&root, STARTED).len(), 1, "it stays");
+
+    // Claude Code runs them outside it.
+    let outside = turn("claude-code");
+    assert!(outside.contains("Check your build."), "{outside}");
 }
 
 /// An app that never takes it, as one restarting: the next turn is handed it again, never a

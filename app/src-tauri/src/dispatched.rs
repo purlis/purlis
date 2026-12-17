@@ -2109,18 +2109,25 @@ fn pass_on(held: &Held, asker: u32, to: u32, note: Option<&str>) -> Result<Answe
             return Err(ledger.talk.nothing_to_answer(&name, to));
         }
         // **One passed on already is answered as passed on** (#8368): the ask is made again
-        // where the app answered the first too late, and it did reach the person.
-        let passed_on = matches!(
-            ledger.talk.standing(to),
+        // where the app answered the first too late, and it did reach the person. One with
+        // another note is no such retry (#9770): the person has the first, and is sent no
+        // second, so it is refused and never answered as done.
+        let passed_on_with = match ledger.talk.standing(to) {
             Some(dispatchtalk::Standing::ReachedPerson {
                 why: dispatchtalk::Reached::PassedOn,
+                note,
                 ..
-            })
-        );
-        if !passed_on {
-            ledger
+            }) => Some(note.clone()),
+            _ => None,
+        };
+        match passed_on_with {
+            Some(first) if note.is_some() && note != first => {
+                return Err(dispatchtalk::passed_on_already(&name, to));
+            }
+            Some(_) => {}
+            None => ledger
                 .talk
-                .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+                .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?,
         }
     }
     written_trail(held);

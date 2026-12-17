@@ -217,6 +217,14 @@ fn name_of(record: &Record) -> String {
         .unwrap_or_else(|| record.worker.chat.name.clone())
 }
 
+/// What a log line calls the dispatch of `record` (#9770): a handoff is no task.
+fn called(record: &Record) -> &'static str {
+    match record.mode {
+        dispatchrecord::Mode::Task => "task",
+        dispatchrecord::Mode::Handoff => "handoff",
+    }
+}
+
 /// The dispatch `id`, where purlis has a record of it that it draws.
 fn record_of(held: &Held, id: &str) -> Result<Record, String> {
     dispatchrecord::read(held.root(), id)
@@ -549,8 +557,9 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
     let isolation = crate::gitbroker::isolation();
     let merged = dispatchplace::merge(held.root(), &tree, &seen.tip, &isolation)
         .map_err(|not| not.in_window(&tree.repo, &seen.branch))?;
+    let called = called(&record);
     tracing::info!(
-        "purlis: the person merged the branch of task '{}' in {}",
+        "purlis: the person merged the branch of {called} '{}' in {}",
         purlis_core::shown::short(&seen.task),
         tree.repo
     );
@@ -568,7 +577,7 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
     let tidy = Box::new(move || tidy_merged(&tidying, &record, &isolation));
     if let Err(why) = held.start_tidy(tidy) {
         tracing::warn!(
-            "purlis: the folder of merged task '{}' is kept: no thread to look at it on ({why})",
+            "purlis: the folder of merged {called} '{}' is kept: no thread to look at it on ({why})",
             purlis_core::shown::short(&seen.task)
         );
     }
@@ -663,7 +672,8 @@ pub(crate) fn delete_branch(held: &Held, id: &str, tip: &str) -> Result<(), Stri
     dispatchplace::delete_left_branch(held.root(), &tree, tip, &crate::gitbroker::isolation())
         .map_err(|not| not.in_window(&tree.repo, &branch))?;
     tracing::info!(
-        "purlis: the person deleted the merged branch of task '{}' in {}",
+        "purlis: the person deleted the merged branch of {} '{}' in {}",
+        called(&record),
         purlis_core::shown::short(&name_of(&record)),
         tree.repo
     );
@@ -1010,6 +1020,14 @@ mod tests {
             said_of(&record).as_deref(),
             Some("Rotated *** in values.yaml")
         );
+
+        // #9770: what a log line calls it.
+        assert_eq!(called(&record), "task");
+        let moved = Record {
+            mode: dispatchrecord::Mode::Handoff,
+            ..record
+        };
+        assert_eq!(called(&moved), "handoff");
     }
 
     #[test]

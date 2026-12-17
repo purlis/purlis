@@ -1012,13 +1012,17 @@ fn sent_on(
 ) -> Result<Fate, String> {
     use purlis_core::hookwire::{CHAT_ENV, ChatToken, SOCKET_ENV};
     // A busy app is waited for (#5845): from a sandboxed chat, nothing is queued.
-    const WITHIN: std::time::Duration = crate::handoff::A_BUSY_APP_TAKES_AT_MOST;
+    let within = patience(Patience {
+        each: crate::handoff::A_BUSY_APP_TAKES_AT_MOST,
+        total: crate::handoff::A_BUSY_APP_TAKES_AT_MOST,
+    })
+    .each;
     let socket = purlis_core::envvar::var_os(SOCKET_ENV).filter(|s| !s.is_empty());
     let chat = purlis_core::envvar::var(CHAT_ENV).and_then(|chat| chat.parse::<u32>().ok());
     let (Some(socket), Some(chat), Some(token)) = (socket, chat, ChatToken::from_env()) else {
         return match on.as_mut() {
-            Some((asking, chat)) => answered(asking, *chat, what, WITHIN).map(Fate::Answered),
-            None => asked(what, WITHIN).map(Fate::Answered),
+            Some((asking, chat)) => answered(asking, *chat, what, within).map(Fate::Answered),
+            None => asked(what, within).map(Fate::Answered),
         };
     };
     let socket = std::path::PathBuf::from(socket);
@@ -1032,7 +1036,7 @@ fn sent_on(
             let Some((asking, chat)) = on.as_mut() else {
                 return Ok(Fate::Queued);
             };
-            return match ask_app(asking, *chat, What::Deliver { id }, WITHIN) {
+            return match ask_app(asking, *chat, What::Deliver { id }, within) {
                 Ok(Answered::Queued {
                     delivered: false, ..
                 })
@@ -1054,7 +1058,7 @@ fn sent_on(
         Err(unqueued) => unqueued,
     };
     match on.as_mut() {
-        Some((asking, chat)) => match ask_app(asking, *chat, what, WITHIN) {
+        Some((asking, chat)) => match ask_app(asking, *chat, what, within) {
             Ok(answered) => Ok(Fate::Answered(answered)),
             Err(Failed::Refused(why)) => Err(why),
             Err(Failed::NoAnswer(_)) => Err(not_queued(via, &unqueued)),
@@ -1927,10 +1931,11 @@ fn patience(real: Patience) -> Patience {
 }
 
 /// **Tries `attempt` until the app answers it**, each try waiting at most what is left of
-/// `patience` (and at most its `each`), with a pause between tries that doubles: what the last
-/// try came to, with how many there were. Only a silence that may be a busy app is tried again
-/// (no answer in time, a connection closed or not made); an answer, a refusal and an answer
-/// that does not read are not. Where it runs out, a silence in time names the whole wait.
+/// `patience` (and at most its `each`), with a pause between tries that doubles, and is
+/// [jittered](purlis_core::hookwire::jittered): what the last try came to, with how many there
+/// were. Only a silence that may be a busy app is tried again (no answer in time, a connection
+/// closed or not made); an answer, a refusal and an answer that does not read are not. Where it
+/// runs out, a silence in time names the whole wait.
 fn tried<T>(
     patience: Patience,
     mut attempt: impl FnMut(std::time::Duration) -> Result<T, Failed>,
@@ -1961,7 +1966,7 @@ fn tried<T>(
             };
             return (outcome, tries);
         }
-        std::thread::sleep(pause);
+        std::thread::sleep(purlis_core::hookwire::jittered(pause));
         pause = (pause * 2).min(LONGEST_PAUSE);
     }
 }

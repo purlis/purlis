@@ -337,15 +337,24 @@ impl Refused {
                 crate::shown::short(repo)
             ),
             Self::NoRepoThere {
-                workspace, repos, ..
+                workspace,
+                named,
+                repos,
             } => {
                 let ws = crate::shown::short(workspace);
                 if repos.is_empty() {
                     format!("Workspace '{ws}' holds no repo, so no branch was cut there.")
+                } else if let Some(named) = named {
+                    format!(
+                        "Workspace '{ws}' holds no repo called '{}', only {}, so no branch was \
+                         cut there.",
+                        crate::shown::short(named),
+                        crate::taskchanges::listed(repos),
+                    )
                 } else {
                     format!(
-                        "Workspace '{ws}' holds more than one repo, or none by that name ({}), \
-                         so no branch was cut there.",
+                        "Workspace '{ws}' holds more than one repo ({}), so no branch was cut \
+                         there. Choose which repo to cut it from.",
                         crate::taskchanges::listed(repos),
                     )
                 }

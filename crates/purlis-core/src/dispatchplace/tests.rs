@@ -2195,6 +2195,33 @@ fn a_branch_asked_for_in_another_workspace_is_cut_from_that_workspace_s_clone() 
     );
 }
 
+/// #9770: the window says which of the two happened, never both.
+#[test]
+fn the_window_says_whether_a_workspace_holds_several_repos_or_none_by_that_name() {
+    let refused = |named: Option<&str>, repos: &[&str]| {
+        Refused::NoRepoThere {
+            workspace: "beta".to_owned(),
+            named: named.map(str::to_owned),
+            repos: repos.iter().map(|repo| (*repo).to_owned()).collect(),
+        }
+        .in_window()
+    };
+
+    assert_eq!(
+        refused(None, &["db", "web"]),
+        "Workspace 'beta' holds more than one repo ('db' and 'web'), so no branch was cut there. \
+         Choose which repo to cut it from."
+    );
+    assert_eq!(
+        refused(Some("api"), &["web"]),
+        "Workspace 'beta' holds no repo called 'api', only 'web', so no branch was cut there."
+    );
+    assert_eq!(
+        refused(Some("api"), &[]),
+        "Workspace 'beta' holds no repo, so no branch was cut there."
+    );
+}
+
 #[test]
 fn what_a_branch_could_be_cut_from_in_another_workspace_is_said_before_one_is_asked_for() {
     // #9727: what the window draws its tick and its repo select from.
