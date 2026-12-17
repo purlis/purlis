@@ -2291,7 +2291,7 @@ export const commands = {
 	 *  its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
 	 *  `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
 	 *  its own there (#9727).
-	 *
+	 * 
 	 *  `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
 	 *  on a default that has changed since, it starts nothing and says so. You are not asked about
 	 *  it again.
@@ -2302,7 +2302,7 @@ export const commands = {
 	 *  where it would run: whether `persona` works on a branch of its own by default, which repos a
 	 *  branch can be cut from in each workspace, and which pools it can run on. It starts nothing
 	 *  and changes nothing.
-	 *
+	 * 
 	 *  Off the window's thread: it reads the persona's definition and the workspaces' folders.
 	 */
 	askPlaces: (plane: PlaneId, session: number, persona: string) => typedError<AskPlaces, string>(__TAURI_INVOKE("ask_places", { plane, session, persona })),
