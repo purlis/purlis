@@ -76,6 +76,8 @@
 //! forge into a runner's quarantine, how far it has come and its ending (#9362, ids 238 to 240).
 //! 1.114's resume of a send that was cut off: its take, `wrong_offset`, `code_resume` and
 //! `code_drop` by a 128-bit id (#9353, ids 241 to 243).
+//! 1.115's asks a host holds: given by the window, followed, answered once and carried out, and
+//! each outcome an answer may come to (#9756, ids 244 to 255).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

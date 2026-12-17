@@ -1861,8 +1861,10 @@ export const commands = {
 	 *  Answers chat `session`'s ask `ask` with its option `option`, as the operator in this window.
 	 * 
 	 *  The answer goes back on the channel the ask came on, the chat's own permission hook, and
-	 *  the harness carries it out; nothing is typed into the chat. The first answer wins: one that
-	 *  comes too late, twice, or for another chat's ask is refused with a sentence saying why.
+	 *  the harness carries it out; nothing is typed into the chat. It goes through this machine's
+	 *  session host, which holds the ask (#9756), and is waited for off the window's thread. The
+	 *  first answer wins: one that comes too late, twice, or for another chat's ask is refused with
+	 *  a sentence saying why.
 	 */
 	answerAsk: (plane: PlaneId, session: number, ask: string, option: string) => typedError<null, string>(__TAURI_INVOKE("answer_ask", { plane, session, ask, option })),
 	/**

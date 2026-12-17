@@ -6576,6 +6576,8 @@ version = "0.5.2"
 dependencies = [
  "bytes",
  "futures",
+ "getrandom 0.4.4",
+ "hmac 0.13.0",
  "nix 0.32.0",
  "purlis-host",
  "purlis-same-user",
