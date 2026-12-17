@@ -700,6 +700,12 @@ export const commands = {
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
 	putAwayTaskQuiet: __WINDOW_ONLY_RESULT,
 	buildSlots: __WINDOW_ONLY_RESULT,
+	phonesShown: __WINDOW_ONLY_RESULT,
+	removePhone: __WINDOW_ONLY_RESULT,
+	setPhoneRoute: __WINDOW_ONLY_RESULT,
+	pairPhone: __WINDOW_ONLY_RESULT,
+	confirmPhone: __WINDOW_ONLY_RESULT,
+	cancelPhonePairing: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,

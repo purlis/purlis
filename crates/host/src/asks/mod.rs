@@ -178,6 +178,8 @@ pub(crate) type Tell<'a> = &'a mut dyn FnMut(u64, Pushed) -> bool;
 
 /// The asks held, under the host's one lock.
 pub(crate) struct Book {
+    /// Told of each change to what is held: what wakes the links of the paired phones.
+    woken: watch::Sender<()>,
     epoch: String,
     revision: u64,
     held: BTreeMap<Key, Held>,
@@ -195,6 +197,7 @@ pub(crate) struct Book {
 impl Default for Book {
     fn default() -> Self {
         Self {
+            woken: watch::Sender::new(()),
             epoch: ulid::Ulid::generate().to_string(),
             revision: 0,
             held: BTreeMap::new(),
@@ -211,7 +214,87 @@ impl Default for Book {
     }
 }
 
+/// **Who answers an ask**: the scope, and, for a paired phone, which one and what it proved.
+#[derive(Debug, Clone)]
+pub(crate) struct By {
+    pub(crate) scope: Scope,
+    /// The phone's device id, as the keys its link proved name it.
+    pub(crate) phone: Option<String>,
+    /// Whether the phone's signing key signed this very answer, which needs its unlock.
+    pub(crate) unlocked: bool,
+    /// Whether it came sooner after the ask was sent to that phone than a person reads one.
+    pub(crate) too_soon: bool,
+}
+
+impl By {
+    /// A client that a scope alone names.
+    pub(crate) fn scope(scope: Scope) -> Self {
+        Self {
+            scope,
+            phone: None,
+            unlocked: false,
+            too_soon: false,
+        }
+    }
+
+    /// What it is named by in a kept outcome, and to whoever is told who answered: its scope's
+    /// word, and, for a phone, its device id behind it.
+    pub(crate) fn word(&self) -> String {
+        match &self.phone {
+            Some(device) => format!("{}:{device}", self.scope.word()),
+            None => self.scope.word().to_owned(),
+        }
+    }
+}
+
+/// How old an action is that was made when its client had last heard the host at `seen_at`, or
+/// what it comes to where that is a day ago or a time the host has not reached.
+pub(crate) fn age_of(seen_at: u64, now: u64) -> Result<u64, AskOutcome> {
+    let age = now
+        .checked_sub(seen_at)
+        .ok_or_else(|| AskOutcome::Refused {
+            why: "this answer names a time the session host has not reached".to_owned(),
+        })?;
+    if age > OLDEST_ANSWER_SECS {
+        return Err(AskOutcome::TooOld {});
+    }
+    Ok(age)
+}
+
+/// Whether `answer` is a choice of `shown` that lets nothing run.
+fn denies(shown: &AskShown, answer: &str) -> bool {
+    shown
+        .choices
+        .iter()
+        .any(|choice| choice.id == answer && !choice.allows)
+}
+
 impl Book {
+    /// What is told of each change to what is held.
+    pub(crate) fn woken(&self) -> watch::Receiver<()> {
+        self.woken.subscribe()
+    }
+
+    /// Every ask held, as a client of `scope` is shown it, and whether some answer to it is the
+    /// window's alone.
+    pub(crate) fn shown_to(&self, scope: Scope) -> Vec<(HeldAsk, bool)> {
+        self.held
+            .values()
+            .map(|held| {
+                let shown = ask_for_scope(held.ask.clone(), scope);
+                let left_out = shown.shown.choices.len() < held.ask.shown.choices.len();
+                (shown, left_out)
+            })
+            .collect()
+    }
+
+    /// Who answered `project`'s ask `ask`, where somebody did.
+    pub(crate) fn answered_by(&self, project: &str, ask: &str) -> Option<String> {
+        self.answered
+            .get(&(project.to_owned(), ask.to_owned()))
+            .cloned()
+    }
+
     /// **Holds `asks`, every one open in `project`, as `link`'s window shows them**, in place of
     /// those it gave before: each with its digest. Refused, with nothing changed, past what a
     /// host holds. One answered here already is not held again, whatever list it is on: the
@@ -455,7 +538,7 @@ impl Book {
     /// than `now` is no time the host sent, and is refused. `now` never steps back ([`Clock`]).
     pub(crate) fn accept(
         &mut self,
-        scope: Scope,
+        by: &By,
         chat: &str,
         ask: &str,
         answer: &str,
@@ -468,12 +551,8 @@ impl Book {
                 why: why.to_owned(),
             })
         };
-        let Some(age) = now.checked_sub(once.seen_at) else {
-            return refused("this answer names a time the session host has not reached");
-        };
-        if age > OLDEST_ANSWER_SECS {
-            return Err(AskOutcome::TooOld {});
-        }
+        let scope = by.scope;
+        let age = age_of(once.seen_at, now)?;
         let Some(held) = self.held.get_mut(&key) else {
             return Err(match self.answered.get(&key) {
                 Some(by) => AskOutcome::AnsweredElsewhere { by: by.clone() },
@@ -488,7 +567,11 @@ impl Book {
                 by: first.by.clone(),
             });
         }
-        if held.ask.shown.elicits_a_secret && !scope.may(Power::AnswerASecret) {
+        // A phone's deny of one lands: only what lets the call run is the window's (ADR 0136 §6).
+        if held.ask.shown.elicits_a_secret
+            && !scope.may(Power::AnswerASecret)
+            && !(scope == Scope::Phone && denies(&held.ask.shown, answer))
+        {
             return refused("this ask elicits a secret, which is answered in purlis's window only");
         }
         if held.ask.digest != once.digest {
@@ -505,12 +588,31 @@ impl Book {
         if choice.allows && age > OLDEST_ALLOW_SECS {
             return Err(AskOutcome::TooOld {});
         }
+        if choice.allows && by.too_soon {
+            return refused("this ask had only just been shown. Read it, then allow it again");
+        }
+        if choice.allows && scope == Scope::Phone && !by.unlocked {
+            return refused("a phone allows an ask only with its own unlock");
+        }
         held.answering = Some(Answering {
-            by: scope.word().to_owned(),
+            by: by.word(),
             digest: once.digest.clone(),
             left_out: false,
         });
         Ok(())
+    }
+
+    /// Whether the answer `answer` to `project`'s ask `ask` lets its call run: none where the ask
+    /// is not held, or offers no such answer.
+    pub(crate) fn allows(&self, project: &str, ask: &str, answer: &str) -> Option<bool> {
+        self.held
+            .get(&(project.to_owned(), ask.to_owned()))?
+            .ask
+            .shown
+            .choices
+            .iter()
+            .find(|one| one.id == answer)
+            .map(|one| one.allows)
     }
 
     /// Whether an answer to `project`'s ask `ask` is being carried out, so nobody knows yet
@@ -655,6 +757,7 @@ impl Book {
             let pushed = Pushed::AskChanged(for_scope(change.clone(), one.scope));
             one.behind = !tell(one.link, pushed);
         }
+        self.woken.send_replace(());
         let bytes = size_of(&change);
         self.changes.push_back((change, bytes));
         self.change_bytes += bytes;
@@ -706,9 +809,9 @@ fn for_scope(change: AskChange, scope: Scope) -> AskChange {
 fn ask_for_scope(mut ask: HeldAsk, scope: Scope) -> HeldAsk {
     if scope != Scope::LocalUi {
         let secret = ask.shown.elicits_a_secret;
-        ask.shown
-            .choices
-            .retain(|choice| !secret && !choice.in_the_window);
+        ask.shown.choices.retain(|choice| {
+            !choice.in_the_window && (!secret || (scope == Scope::Phone && !choice.allows))
+        });
     }
     ask
 }

@@ -232,13 +232,13 @@ fn a_link_with_no_room_for_a_change_is_sent_a_snapshot_next_and_never_a_gap() {
 fn a_second_answer_is_told_who_answered_first() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     let once = once(&held[0].digest, 100);
-    book.accept(Scope::LocalUi, "7", "A", "allow", &once, 101)
+    book.accept(&By::scope(Scope::LocalUi), "7", "A", "allow", &once, 101)
         .unwrap();
     let elsewhere = AskOutcome::AnsweredElsewhere {
         by: "local-ui".into(),
     };
     let second = |book: &mut Book| {
-        book.accept(Scope::Approval, "7", "A", "deny", &once, 102)
+        book.accept(&By::scope(Scope::Approval), "7", "A", "deny", &once, 102)
             .unwrap_err()
     };
 
@@ -251,7 +251,7 @@ fn a_second_answer_is_told_who_answered_first() {
 fn an_ask_answered_is_not_held_again_off_a_list_written_before() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     book.accept(
-        Scope::LocalUi,
+        &By::scope(Scope::LocalUi),
         "7",
         "A",
         "allow",
@@ -278,14 +278,14 @@ fn an_ask_answered_is_not_held_again_off_a_list_written_before() {
 fn an_answer_that_was_not_carried_out_leaves_the_ask_open() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     let once = once(&held[0].digest, 100);
-    book.accept(Scope::LocalUi, "7", "A", "allow", &once, 101)
+    book.accept(&By::scope(Scope::LocalUi), "7", "A", "allow", &once, 101)
         .unwrap();
 
     book.answered(PROJECT, "A", &AskOutcome::NotKnown {}, 102, &mut |_, _| {
         true
     });
 
-    book.accept(Scope::LocalUi, "7", "A", "deny", &once, 103)
+    book.accept(&By::scope(Scope::LocalUi), "7", "A", "deny", &once, 103)
         .unwrap();
 }
 
@@ -293,7 +293,7 @@ fn an_answer_that_was_not_carried_out_leaves_the_ask_open() {
 fn an_ask_left_out_while_it_is_answered_closes_with_who_answered() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     book.accept(
-        Scope::LocalUi,
+        &By::scope(Scope::LocalUi),
         "7",
         "A",
         "allow",
@@ -330,7 +330,7 @@ fn an_answer_to_what_the_ask_no_longer_shows_is_told_changed_with_the_ask_as_it_
 
     let said = book
         .accept(
-            Scope::Approval,
+            &By::scope(Scope::Approval),
             "7",
             "A",
             "allow",
@@ -365,12 +365,12 @@ fn an_ask_withdrawn_or_of_another_chat_is_gone() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     let once = once(&held[0].digest, 100);
     assert_eq!(
-        book.accept(Scope::LocalUi, "8", "A", "deny", &once, 101),
+        book.accept(&By::scope(Scope::LocalUi), "8", "A", "deny", &once, 101),
         Err(AskOutcome::Gone {})
     );
     book.link_gone(WINDOW, 102, &mut |_, _| true);
     assert_eq!(
-        book.accept(Scope::LocalUi, "7", "A", "deny", &once, 103),
+        book.accept(&By::scope(Scope::LocalUi), "7", "A", "deny", &once, 103),
         Err(AskOutcome::Gone {})
     );
 }
@@ -381,12 +381,12 @@ fn an_allow_older_than_five_minutes_and_any_answer_older_than_a_day_is_too_old()
     let once = once(&held[0].digest, 1_000);
     let late = 1_000 + OLDEST_ALLOW_SECS + 1;
     assert_eq!(
-        book.accept(Scope::LocalUi, "7", "A", "allow", &once, late),
+        book.accept(&By::scope(Scope::LocalUi), "7", "A", "allow", &once, late),
         Err(AskOutcome::TooOld {})
     );
     assert_eq!(
         book.accept(
-            Scope::LocalUi,
+            &By::scope(Scope::LocalUi),
             "7",
             "A",
             "deny",
@@ -395,7 +395,7 @@ fn an_allow_older_than_five_minutes_and_any_answer_older_than_a_day_is_too_old()
         ),
         Err(AskOutcome::TooOld {})
     );
-    book.accept(Scope::LocalUi, "7", "A", "deny", &once, late)
+    book.accept(&By::scope(Scope::LocalUi), "7", "A", "deny", &once, late)
         .unwrap();
 }
 
@@ -415,10 +415,10 @@ fn a_choice_only_the_window_gives_is_neither_offered_to_another_scope_nor_taken_
     assert_eq!(offered, ["allow", "deny"]);
     let once = once(&held[0].digest, 100);
     assert!(matches!(
-        book.accept(Scope::Approval, "7", "A", "always", &once, 101),
+        book.accept(&By::scope(Scope::Approval), "7", "A", "always", &once, 101),
         Err(AskOutcome::Refused { .. })
     ));
-    book.accept(Scope::LocalUi, "7", "A", "always", &once, 101)
+    book.accept(&By::scope(Scope::LocalUi), "7", "A", "always", &once, 101)
         .unwrap();
 }
 
@@ -441,7 +441,7 @@ fn an_ask_that_elicits_a_secret_is_shown_to_another_scope_with_nothing_to_answer
     assert!(book.elicits_a_secret("7", "A"));
     assert!(matches!(
         book.accept(
-            Scope::Approval,
+            &By::scope(Scope::Approval),
             "7",
             "A",
             "deny",
@@ -456,7 +456,7 @@ fn an_ask_that_elicits_a_secret_is_shown_to_another_scope_with_nothing_to_answer
 fn only_the_window_asked_says_how_an_answer_ended() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     book.accept(
-        Scope::LocalUi,
+        &By::scope(Scope::LocalUi),
         "7",
         "A",
         "allow",
@@ -510,7 +510,7 @@ fn an_answer_that_names_a_time_later_than_the_hosts_is_refused() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     let mut answered_at = |seen_at, now| {
         let once = once(&held[0].digest, seen_at);
-        book.accept(Scope::Approval, "7", "A", "allow", &once, now)
+        book.accept(&By::scope(Scope::Approval), "7", "A", "allow", &once, now)
     };
 
     assert!(matches!(
@@ -527,7 +527,14 @@ fn an_answer_exactly_as_old_as_one_may_be_is_taken() {
         let once = once(&held[0].digest, 1_000);
 
         assert_eq!(
-            book.accept(Scope::Approval, "7", "A", answer, &once, 1_000 + oldest),
+            book.accept(
+                &By::scope(Scope::Approval),
+                "7",
+                "A",
+                answer,
+                &once,
+                1_000 + oldest
+            ),
             Ok(()),
             "{answer}"
         );
@@ -550,7 +557,7 @@ fn a_wall_clock_that_steps_back_makes_no_answer_younger() {
     assert_eq!(now, 10_000 + later);
     assert_eq!(
         book.accept(
-            Scope::Approval,
+            &By::scope(Scope::Approval),
             "7",
             "A",
             "allow",
@@ -587,7 +594,7 @@ fn a_clock_starts_no_earlier_than_what_an_earlier_host_kept_within_a_day() {
 fn an_answer_is_carried_with_the_digest_of_the_ask_it_was_taken_on() {
     let (mut book, held) = holding(vec![an_ask("A", "Run ls")]);
     let once = once(&held[0].digest, 100);
-    book.accept(Scope::LocalUi, "7", "A", "allow", &once, 101)
+    book.accept(&By::scope(Scope::LocalUi), "7", "A", "allow", &once, 101)
         .unwrap();
     book.hold(
         WINDOW,
