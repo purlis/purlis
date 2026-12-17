@@ -52,6 +52,7 @@ pub(crate) fn in_memory_through<H: session::Host + Clone>(
     hosting: H,
     speaks: purlis_session_protocol::version::Speaks,
     made: impl Fn(HostLink) -> HostLink + Send + Sync + 'static,
+    pool: Option<&'static str>,
     runtime: &tokio::runtime::Handle,
 ) -> Arc<Connection> {
     let link = Arc::new(
@@ -63,7 +64,8 @@ pub(crate) fn in_memory_through<H: session::Host + Clone>(
                     HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
                 }
             })
-            .expect("the window speaks to the host"),
+            .expect("the window speaks to the host")
+            .reaching(pool),
     );
     let handle = runtime.clone();
     let made = Arc::new(made);
@@ -74,7 +76,7 @@ pub(crate) fn in_memory_through<H: session::Host + Clone>(
             let link =
                 HostLink::over_named(client, tokio::runtime::Handle::current(), || {}, naming)
                     .await?;
-            Ok(made(link))
+            Ok(made(link.reaching(pool)))
         })
     });
     let connection = Arc::new(Connection::default());

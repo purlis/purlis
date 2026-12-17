@@ -178,6 +178,18 @@ fn store(config: &Path, runners: Vec<serde_json::Value>) {
         .unwrap();
 }
 
+/// Keeps a runner of `chat`'s own, of the project at `root`, under `config`.
+pub(crate) fn keeps_a_runner_of(config: &Path, root: &Path, chat: &str) {
+    let plane = purlis_core::scaffold::planefile::id_to_hold_by(root).unwrap();
+    store(
+        config,
+        vec![
+            cluster_row(POOL, 3),
+            fresh_row(FRESH, 4, chat, &plane, Some(root)),
+        ],
+    );
+}
+
 fn found(all: &[Pairing], device: &str) -> Pairing {
     all.iter()
         .find(|pairing| pairing.device == device)
