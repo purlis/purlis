@@ -1682,6 +1682,140 @@ fn a_bundle_cut_against_a_commit_not_offered_is_refused_whether_or_not_it_is_hel
     assert_eq!(refused(true), refused(false));
 }
 
+/// A bundle at `into`, as git's format writes one, that names `base` as its one prerequisite and
+/// `other` at `head`, and holds the pack `pack-objects` makes in `runner` of `listed` with `args`.
+fn a_bundle_made_by_hand(
+    runner: &Path,
+    into: &Path,
+    base: &str,
+    head: &str,
+    args: &[&str],
+    listed: &str,
+) {
+    let mut asked = vec!["pack-objects", "--quiet", "--stdout"];
+    asked.extend(args);
+    let packed = crate::worktree::git::run_with_input(
+        runner,
+        &asked,
+        listed.as_bytes().to_vec(),
+        crate::worktree::git::READ,
+    )
+    .unwrap();
+    assert_eq!(packed.code, Some(0), "{packed:?}");
+    let mut bytes = format!("# v2 git bundle\n-{base}\n{head} refs/heads/other\n\n").into_bytes();
+    bytes.extend(packed.out);
+    std::fs::write(into, bytes).unwrap();
+}
+
+/// What a fetch keeps is held to what was offered: a bundle that leaves out a file its branch
+/// needs is refused, in the same words whether or not this machine holds that file elsewhere.
+#[test]
+fn a_bundle_that_leaves_out_a_file_its_branch_needs_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (_, runner) = sent_and_moved_on(&world);
+        let sent = git(&world.desktop, &["rev-parse", "fix"]);
+        git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+        // The desktop made since.txt so, on a commit it never offered.
+        let text = if held_here {
+            "made here since\n"
+        } else {
+            "made on the runner alone\n"
+        };
+        let other = commit(&runner, "since.txt", text);
+        let tree = git(&runner, &["rev-parse", "other^{tree}"]);
+        let bundle = world.top.join("other.bundle");
+        a_bundle_made_by_hand(
+            &runner,
+            &bundle,
+            &sent,
+            &other,
+            &[],
+            &format!("{other}\n{tree}\n"),
+        );
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("a file left out").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// What a fetch keeps is held to what was offered: a pack thin against a file the pool was not
+/// offered is refused, though this machine holds that file.
+#[test]
+fn a_bundle_thin_against_a_file_not_offered_is_refused() {
+    let world = World::new();
+    let (_, runner) = sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let long: String = (0..400)
+        .map(|n| format!("line {n} of a text no other file of the test shares\n"))
+        .collect();
+    let private = commit(&world.desktop, "private.txt", &long);
+    git(
+        &runner,
+        &["fetch", "-q", &world.desktop.to_string_lossy(), &private],
+    );
+    git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+    let other = commit(
+        &runner,
+        "private.txt",
+        &long.replacen("line 7 ", "line seven ", 1),
+    );
+    let bundle = world.top.join("other.bundle");
+    // Its one delta's base is the desktop's file, which only a commit not offered holds.
+    a_bundle_made_by_hand(
+        &runner,
+        &bundle,
+        &sent,
+        &other,
+        &["--thin", "--shallow", "--revs"],
+        &format!("{other}\n^{sent}\n^{private}\n"),
+    );
+
+    let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+    answer.expect_err("thin against a file not offered");
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// A runner's honest bundle still comes home: one whose branch takes back a file from before
+/// what was sent, which the bundle carries, and one where the runner has nothing new to send.
+#[test]
+fn a_runners_branch_back_to_an_older_file_or_with_nothing_new_still_comes_home() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    git(&runner, &["checkout", "-q", "-b", "older", &sent]);
+    let older = commit(&runner, "fix.txt", "fixed\n");
+    git(&runner, &["branch", "same", &sent]);
+
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert_eq!(told, std::slice::from_ref(&sent));
+    let at = |branch: &str| {
+        git(
+            &world.desktop,
+            &["rev-parse", &format!("refs/remotes/builds/{branch}")],
+        )
+    };
+    assert_eq!(at("older"), older);
+    assert_eq!(at("same"), sent);
+
+    // And where the runner sends no bundle at all.
+    let nothing = fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, _| {
+        Ok((vec![branch_at("same", &sent)], false))
+    })
+    .unwrap();
+    assert!(nothing.contains(&Ref {
+        name: "refs/remotes/builds/same".into(),
+        oid: sent,
+    }));
+}
+
 /// #9793: a pool whose branches can't be kept here is not asked for them.
 #[test]
 fn a_pool_named_as_a_remote_of_the_clone_is_not_asked() {
