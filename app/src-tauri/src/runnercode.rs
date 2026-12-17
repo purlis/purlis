@@ -40,6 +40,8 @@ mod tries;
 
 pub(crate) use forge::Asks as ForgeAsks;
 pub(crate) use toolarge::notices as too_large_to_fetch;
+#[cfg(test)]
+pub(crate) use toolarge::refused_for_tests;
 
 use purlis_core::codelink::kept;
 use purlis_session_protocol::code::SendId;
@@ -461,12 +463,20 @@ fn scratch() -> Result<tempfile::TempDir, String> {
 }
 
 /// **A send of the repository at `rel`, kept at `repo`, landed**: `held`, what the runner then
-/// said it holds, is what the next send leaves out, and, for a workspace's clone, the base the
-/// first fetch back from its pool starts from ([`codelink::note_sent`], #9793).
-fn landed(link: &HostLink, rel: &str, repo: &Path, sent: &Sent, held: Vec<Ref>) {
+/// said it holds, is what the next send leaves out. `carried`, the branches this machine sent,
+/// is, for a workspace's clone, what the first fetch back from its pool leaves out
+/// ([`codelink::note_sent`], #9793).
+fn landed(
+    link: &HostLink,
+    rel: &str,
+    repo: &Path,
+    sent: &Sent,
+    carried: &[CodeRef],
+    held: Vec<Ref>,
+) {
     // The project's own repository is never fetched back, so nothing would retire its note.
     if let Some(pool) = link.pool_reached().filter(|_| !rel.is_empty())
-        && let Err(why) = codelink::note_sent(repo, pool, &held)
+        && let Err(why) = codelink::note_sent(repo, pool, &core_refs(carried.to_vec()))
     {
         tracing::warn!(
             "purlis: what {} was sent to {pool} at is not noted: {why}",
@@ -477,6 +487,41 @@ fn landed(link: &HostLink, rel: &str, repo: &Path, sent: &Sent, held: Vec<Ref>) 
         rel.to_owned(),
         held.into_iter().map(|one| one.oid).collect(),
     );
+}
+
+/// **Pool `pool` was removed or forgotten**: no refused fetch of it is said any more, and the
+/// clones of the projects at `roots` keep no note of what it was sent (#9793).
+pub(crate) fn pool_gone(roots: &[&Path], pool: &str) {
+    toolarge::pool_gone(pool);
+    for root in roots {
+        let Ok(workspaces) = std::fs::read_dir(root.join("workspaces")) else {
+            continue;
+        };
+        for workspace in workspaces.flatten() {
+            let Ok(workspace) = workspace.file_name().into_string() else {
+                continue;
+            };
+            for rel in clones_of(root, &workspace) {
+                let forgot = folder_of(root, &rel).and_then(|repo| {
+                    codelink::forget_sent(&repo, pool).map_err(|why| why.to_string())
+                });
+                if let Err(why) = forgot {
+                    tracing::warn!("purlis: in {}: {why}", shown(&rel));
+                }
+            }
+        }
+    }
+}
+
+/// **A fetch asked every runner of `pool` there is** (#9793): `reached` says whether one of them
+/// is a runner of that name, and a refused fetch from any other is not said any more.
+pub(crate) fn asked_every_runner(
+    root: &Path,
+    workspace: &str,
+    pool: &str,
+    reached: impl Fn(&str) -> bool,
+) {
+    toolarge::asked_every_runner(root, workspace, pool, reached);
 }
 
 /// **Send the repository at `rel` in the project at `root`** to the runner `link` holds
@@ -494,11 +539,13 @@ pub(crate) fn send(
     let mut have = have_of(link, project, rel, sent);
     forge::first(link, project, root, rel, &repo, None, &mut have);
     let mut budget = budget_of(link);
+    let mut carried = Vec::new();
     let mut once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
         let mut not_sent = None;
         let sent = codelink::send(&repo, &leave_out, have, scratch.path(), |sending| {
             let refs = code_refs(sending.refs);
+            carried.clone_from(&refs);
             let (checkout, bundle) = (sending.checkout, sending.bundle);
             // Kept for a later send of the same work: what it names, what it was cut against
             // and what it leaves out.
@@ -568,7 +615,7 @@ pub(crate) fn send(
         );
     }
     crate::panels::sent_leaving(&repo, left_out);
-    landed(link, rel, &repo, sent, held);
+    landed(link, rel, &repo, sent, &carried, held);
     Ok(())
 }
 
@@ -637,6 +684,7 @@ fn send_committed(
     let mut have = have_of(link, project, &rel, sent);
     forge::first(link, project, root, &rel, repo, Some(branch), &mut have);
     let mut budget = budget_of(link);
+    let mut carried = Vec::new();
     let held = whole_if_refused(&have, |have| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
@@ -646,6 +694,7 @@ fn send_committed(
                 let bundle =
                     (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
                 let refs = code_refs(bundled.refs);
+                carried.clone_from(&refs);
                 let mut naming = naming(link, bundle);
                 tried(link, project, &rel, &mut budget, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
@@ -656,7 +705,7 @@ fn send_committed(
     });
     match held {
         Ok(held) => {
-            landed(link, &rel, repo, sent, core_refs(held));
+            landed(link, &rel, repo, sent, &carried, core_refs(held));
             Ok(())
         }
         Err(why) => {
@@ -719,6 +768,7 @@ pub(crate) fn move_workspace_to(
         let leave_out = leave_out_of(root, &rel)?;
         let have = have_of(link, project, &rel, sent);
         let mut budget = budget_of(link);
+        let mut carried = Vec::new();
         let moved = whole_if_refused(&have, |have| {
             let scratch = scratch()?;
             let into = scratch.path().join("work.bundle");
@@ -731,6 +781,7 @@ pub(crate) fn move_workspace_to(
                     let bundle = (bundled == codelink::Bundled::Wrote).then_some(into.as_path());
                     let checkout = format!("{}{}", codelink::HEADS, work.branch);
                     let refs = code_refs(refs);
+                    carried.clone_from(&refs);
                     let mut naming = naming(link, bundle);
                     let held = tried(link, project, &rel, &mut budget, &refs, |left| {
                         let checkout = checkout.clone();
@@ -743,7 +794,7 @@ pub(crate) fn move_workspace_to(
                 })
         });
         match moved {
-            Ok(held) => landed(link, &rel, &repo, sent, core_refs(held)),
+            Ok(held) => landed(link, &rel, &repo, sent, &carried, core_refs(held)),
             Err(why) => {
                 lock(sent).remove(&rel);
                 return Err(not_moved(&rel, &why));
@@ -1133,23 +1184,6 @@ pub(crate) fn ended_runs(
         .collect()
 }
 
-/// The commits the runner says it holds of the repository at `rel`: none where it can't say,
-/// which only makes what comes back larger.
-fn says_it_holds(link: &HostLink, project: &str, rel: &str) -> Vec<String> {
-    match link.heads_held(project, rel) {
-        Ok(held) => held
-            .map(|held| held.heads.into_iter().map(|one| one.oid).collect())
-            .unwrap_or_default(),
-        Err(why) => {
-            tracing::info!(
-                "purlis: the runner did not say what it holds of {}: {why}",
-                shown(rel)
-            );
-            Vec::new()
-        }
-    }
-}
-
 /// [`fetch_workspace`], of the clones `clones`.
 #[allow(clippy::too_many_arguments)]
 fn fetch_clones(
@@ -1192,15 +1226,7 @@ fn fetch_clones(
                     .map_err(|why| why.to_string());
             }
             if left {
-                let says_it_holds = || says_it_holds(link, project, rel);
-                codelink::fetch_back_left(
-                    &repo,
-                    pool,
-                    beside,
-                    scratch.path(),
-                    says_it_holds,
-                    through,
-                )
+                codelink::fetch_back_left(&repo, pool, beside, scratch.path(), through)
             } else if beside {
                 codelink::fetch_back_beside(&repo, pool, scratch.path(), through)
             } else {

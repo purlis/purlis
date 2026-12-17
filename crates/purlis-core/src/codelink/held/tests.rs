@@ -2189,6 +2189,15 @@ fn each_not_all_reading_excludes_the_hidden_refs() {
             &held,
         ],
     );
+    // Nor by the note of what a pool was sent (#9793).
+    git(
+        &repo,
+        &[
+            "update-ref",
+            &format!("refs/purlis/sent-to/builds/{held}"),
+            &held,
+        ],
+    );
     git(&repo, &["reset", "-q", "--hard", "HEAD~"]);
 
     assert!(!reached_here(&repo, &held));

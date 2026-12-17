@@ -1462,45 +1462,30 @@ fn a_pool_a_workspace_left_is_told_only_what_came_back_from_it() {
 
     let told = std::cell::RefCell::new(Vec::new());
     let scratch = world.scratch();
-    fetch_back_left(
-        &world.desktop,
-        "builds",
-        false,
-        &scratch,
-        || panic!("what came back is the base, so the pool is asked nothing"),
-        |have, into| {
-            told.borrow_mut().clone_from(&have);
-            give(&runner, &have, into)
-                .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
-                .map_err(|why| why.to_string())
-        },
-    )
+    fetch_back_left(&world.desktop, "builds", false, &scratch, |have, into| {
+        told.borrow_mut().clone_from(&have);
+        give(&runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())
+    })
     .unwrap();
     assert!(told.borrow().contains(&back), "{told:?}");
     assert!(!told.borrow().contains(&since), "{told:?}");
 }
 
-/// The commits [`fetch_back_left`] tells `runner` the desktop has, and how many bytes came back,
-/// where the pool says it holds `there`.
-fn told_to_a_left_pool(world: &World, runner: &Path, there: &[String]) -> (Vec<String>, u64) {
+/// The commits [`fetch_back_left`] tells `runner` the desktop has, and how many bytes came back.
+fn told_to_a_left_pool(world: &World, runner: &Path) -> (Vec<String>, u64) {
     let told = std::cell::RefCell::new(Vec::new());
     let bytes = std::cell::Cell::new(0);
     let scratch = world.scratch();
-    fetch_back_left(
-        &world.desktop,
-        "builds",
-        false,
-        &scratch,
-        || there.to_vec(),
-        |have, into| {
-            told.borrow_mut().clone_from(&have);
-            let gave = give(runner, &have, into)
-                .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
-                .map_err(|why| why.to_string())?;
-            bytes.set(std::fs::metadata(into).map_or(0, |file| file.len()));
-            Ok(gave)
-        },
-    )
+    fetch_back_left(&world.desktop, "builds", false, &scratch, |have, into| {
+        told.borrow_mut().clone_from(&have);
+        let gave = give(runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())?;
+        bytes.set(std::fs::metadata(into).map_or(0, |file| file.len()));
+        Ok(gave)
+    })
     .unwrap();
     (told.into_inner(), bytes.get())
 }
@@ -1543,7 +1528,7 @@ fn the_first_fetch_from_a_pool_not_run_on_leaves_out_what_was_sent_there() {
         marked("other", "main");
         let since = commit(&world.desktop, "since.txt", "made here since\n");
 
-        let (told, bytes) = told_to_a_left_pool(&world, &runner, &[]);
+        let (told, bytes) = told_to_a_left_pool(&world, &runner);
 
         assert!(!told.contains(&since), "{prefix}");
         assert_eq!(told, [sent], "{prefix}: what was sent there alone");
@@ -1555,51 +1540,127 @@ fn the_first_fetch_from_a_pool_not_run_on_leaves_out_what_was_sent_there() {
     }
 }
 
-/// #9793: where nothing here records what was sent there, the pool's own word of what it holds
-/// is the base, and only a full commit id this repository has.
-#[test]
-fn a_fetch_with_no_record_of_a_send_leaves_out_what_the_pool_says_it_holds_and_is_held_here() {
-    let world = World::new();
-    let (runner, _, made) = a_large_history_sent(&world);
-    let sent = git(&world.desktop, &["rev-parse", "fix"]);
-    let there = [
-        made,
-        "HEAD".to_owned(),
-        "refs/heads/fix".to_owned(),
-        sent[..12].to_owned(),
-        sent.clone(),
-    ];
-
-    let (told, bytes) = told_to_a_left_pool(&world, &runner, &there);
-
-    assert_eq!(told, [sent]);
-    assert!(bytes < 64 * 1024, "{bytes} bytes came back");
+/// The notes of what pools were sent, one `<ref> <commit>` each.
+fn notes(repo: &Path) -> Vec<String> {
+    git(
+        repo,
+        &["for-each-ref", "--format=%(refname) %(objectname)", SENT_TO],
+    )
+    .lines()
+    .map(str::to_owned)
+    .collect()
 }
 
-/// #9793: what a send left on a pool is noted at the commits held here, and kept until every
-/// runner of the pool has answered a fetch.
+fn noted(pool: &str, oid: &str) -> String {
+    format!("{SENT_TO}{pool}/{oid} {oid}")
+}
+
+fn branch_at(branch: &str, oid: &str) -> Ref {
+    Ref {
+        name: format!("{HEADS}{branch}"),
+        oid: oid.to_owned(),
+    }
+}
+
+/// #9793.
+#[test]
+fn a_fetch_from_a_pool_offers_only_what_was_sent_there() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    let since = commit(&world.desktop, "since.txt", "made here since\n");
+
+    let kept = fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, _| {
+        Ok((
+            vec![branch_at("fix", &sent), branch_at("other", &since)],
+            false,
+        ))
+    })
+    .unwrap();
+
+    assert_eq!(
+        kept,
+        [Ref {
+            name: "refs/remotes/builds/fix".into(),
+            oid: sent.clone(),
+        }]
+    );
+    assert_eq!(notes(&world.desktop), [noted("builds", &sent)]);
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+    assert_eq!(told, [sent]);
+}
+
+/// #9793: with nothing recorded of a send, a pool is offered nothing.
+#[test]
+fn a_pool_with_no_record_of_a_send_is_offered_nothing() {
+    let world = World::new();
+    let (runner, _, _) = a_large_history_sent(&world);
+
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert_eq!(told, Vec::<String>::new());
+}
+
+/// #9793: what a pool was sent is kept until every runner of the pool has answered a fetch.
 #[test]
 fn what_a_pool_was_sent_is_kept_until_every_runner_of_it_has_answered_a_fetch() {
     let world = World::new();
-    let (_, mut said, made) = a_large_history_sent(&world);
     let sent = git(&world.desktop, &["rev-parse", "fix"]);
-    said.push(Ref {
-        name: "refs/heads/only-there".into(),
-        oid: made,
-    });
 
-    note_sent(&world.desktop, "builds", &said).unwrap();
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
 
-    let kept = || {
-        git(
-            &world.desktop,
-            &["for-each-ref", "--format=%(refname) %(objectname)", SENT_TO],
-        )
-    };
-    assert_eq!(kept(), format!("{SENT_TO}builds/fix {sent}"));
+    assert_eq!(notes(&world.desktop), [noted("builds", &sent)]);
     let spent = ended_runs(&world.desktop, "builds").unwrap();
     retire_runs(&world.desktop, &spent);
-    assert_eq!(kept(), "");
+    assert_eq!(notes(&world.desktop), Vec::<String>::new());
+}
+
+/// #9793: a later send takes the place of the notes its commits reach, and of no other: work
+/// made on a branch rewritten since still has its base.
+#[test]
+fn a_send_replaces_the_notes_it_reaches_and_keeps_the_rest() {
+    let world = World::new();
+    let first = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &first)]).unwrap();
+
+    let second = commit(&world.desktop, "fix.txt", "fixed again\n");
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &second)]).unwrap();
+    assert_eq!(notes(&world.desktop), [noted("builds", &second)]);
+
+    git(
+        &world.desktop,
+        &["commit", "-q", "--amend", "-m", "rewritten"],
+    );
+    let rewritten = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &rewritten)]).unwrap();
+    let mut both = [noted("builds", &second), noted("builds", &rewritten)];
+    both.sort();
+    assert_eq!(notes(&world.desktop), both);
+}
+
+/// #9793: branches whose names could not stand side by side as refs are both noted, nothing but
+/// a branch is, and a pool forgotten takes its own notes and no other pool's.
+#[test]
+fn every_branch_sent_is_noted_whatever_its_name_and_a_forgotten_pools_notes_go() {
+    let world = World::new();
+    let fix = git(&world.desktop, &["rev-parse", "fix"]);
+    git(&world.desktop, &["checkout", "-q", "-b", "apart", "main"]);
+    let apart = commit(&world.desktop, "apart.txt", "apart\n");
+    let unnamed = Ref {
+        name: "refs/purlis/other".into(),
+        oid: git(&world.desktop, &["rev-parse", "main"]),
+    };
+
+    let sent = [branch_at("a", &fix), branch_at("a/b", &apart), unnamed];
+    note_sent(&world.desktop, "builds", &sent).unwrap();
+    note_sent(&world.desktop, "tests", &[branch_at("a", &fix)]).unwrap();
+
+    let mut both = [noted("builds", &fix), noted("builds", &apart)];
+    both.sort();
+    assert_eq!(notes(&world.desktop)[..2], both);
+    forget_sent(&world.desktop, "builds").unwrap();
+    assert_eq!(notes(&world.desktop), [noted("tests", &fix)]);
 }
 
 #[test]

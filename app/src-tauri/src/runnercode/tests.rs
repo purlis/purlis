@@ -375,6 +375,8 @@ struct World {
     /// runner for each.
     relay: faults::Answering,
     versions: faults::Versions,
+    /// The pool its links name, where they name one.
+    pool: Option<&'static str>,
     /// A take held as the test ends is let go, so the runtime's end does not wait on it.
     _lets_go: OpensAtTheEnd,
     runs: Runs,
@@ -399,7 +401,17 @@ impl World {
             .enable_all()
             .build()
             .unwrap();
-        World::on(Runs::Own(runtime), faults::Versions::default())
+        World::on(Runs::Own(runtime), faults::Versions::default(), None)
+    }
+
+    /// [`World::new`], its links to a runner of `pool`, as the window's own name one.
+    fn of_pool(pool: &'static str) -> World {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        World::on(Runs::Own(runtime), faults::Versions::default(), Some(pool))
     }
 
     /// [`World::new`], on the test's own runtime, whose clock is paused (#9344): a test of
@@ -412,12 +424,14 @@ impl World {
     /// [`World::on_paused_time`], its links speaking `versions`.
     async fn speaking(versions: faults::Versions) -> Arc<World> {
         let handle = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || Arc::new(World::on(Runs::Paused(handle), versions)))
-            .await
-            .expect("the world is made")
+        tokio::task::spawn_blocking(move || {
+            Arc::new(World::on(Runs::Paused(handle), versions, None))
+        })
+        .await
+        .expect("the world is made")
     }
 
-    fn on(runs: Runs, versions: faults::Versions) -> World {
+    fn on(runs: Runs, versions: faults::Versions, pool: Option<&'static str>) -> World {
         let dir = tempfile::tempdir().unwrap();
         let top = std::fs::canonicalize(dir.path()).unwrap();
         let root = top.join("project");
@@ -457,7 +471,7 @@ impl World {
             Runs::Own(runtime) => runtime.handle().clone(),
             Runs::Paused(handle) => handle.clone(),
         };
-        let sessions = World::window_through(&relay, &faults, versions, &root, &handle);
+        let sessions = World::window_through(&relay, &faults, versions, &root, pool, &handle);
         World {
             _dir: dir,
             root,
@@ -469,6 +483,7 @@ impl World {
             faults,
             relay,
             versions,
+            pool,
             runs,
         }
     }
@@ -480,6 +495,7 @@ impl World {
         faults: &Arc<faults::Faults>,
         versions: faults::Versions,
         root: &Path,
+        pool: Option<&'static str>,
         runtime: &tokio::runtime::Handle,
     ) -> HostedSessions {
         let connector = faults.connector();
@@ -487,6 +503,7 @@ impl World {
             relay.clone(),
             purlis_session_protocol::version::Speaks::new([versions.relay]),
             move |link| link.asking_the_connector(Arc::clone(&connector)),
+            pool,
             runtime,
         );
         HostedSessions::on_a_pools_runner(connection, root)
@@ -500,6 +517,7 @@ impl World {
             &self.faults,
             self.versions,
             &self.root,
+            self.pool,
             &self.handle(),
         )
     }
@@ -777,7 +795,7 @@ impl World {
 /// on the first fetch**, from a repository whose whole history is past what a fetch carries.
 #[test]
 fn a_pool_runs_one_commit_comes_home_on_the_first_fetch_from_a_history_past_the_bound() {
-    let world = World::new();
+    let world = World::of_pool("builds");
     let (web, _, made) = world.a_large_clone_worked_in_there();
 
     let failed = world.sessions.fetch_back_left("app", "builds");
@@ -794,14 +812,14 @@ fn a_pool_runs_one_commit_comes_home_on_the_first_fetch_from_a_history_past_the_
 /// Inbox says it once, until the work comes home.
 #[test]
 fn a_fetch_refused_as_too_large_is_not_asked_again_on_the_same_heads_and_is_said_once() {
-    let world = World::new();
+    let world = World::of_pool("builds");
     let (web, there, _) = world.a_large_clone_worked_in_there();
     *world.taken.gives_at_most.lock().unwrap() = Some(1);
 
     for _ in 0..3 {
         let failed = world.sessions.fetch_back_left("app", "builds");
         assert_eq!(failed.len(), 1, "{failed:?}");
-        assert!(failed[0].contains("1 GiB"), "{failed:?}");
+        assert!(failed[0].contains("the runner says"), "{failed:?}");
         assert!(
             failed[0].contains("Largest code sent to a runner"),
             "{failed:?}"

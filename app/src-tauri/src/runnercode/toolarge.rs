@@ -6,7 +6,7 @@
 //! the window kept a runner's CPU busy for two days. What was refused is kept here, in this
 //! window's memory: while the runner says it holds the same commits, and this machine has the
 //! same ones, the refusal is said again without the runner being asked for a bundle. The person
-//! is told once, by the Inbox's Notice ([`notices`]), until that repository comes back.
+//! is told once, by the Inbox's Notice ([`notices`]), while that runner and repository are there.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,17 +33,43 @@ pub(super) struct Asked<'a> {
     pub(super) left: bool,
 }
 
-/// A repository by the project it is in and its folder there, and the runner asked for it.
-type Of = (PathBuf, String, String);
+/// A repository by its project and its folder there, the pool asked for it, and its runner there
+/// by name: never the key its link proved, so a runner made again takes the place of the one
+/// before it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Of {
+    root: PathBuf,
+    rel: String,
+    pool: String,
+    /// None from a host that names no runner.
+    runner: Option<String>,
+}
 
+#[derive(Debug, Clone)]
 struct Refused {
     /// What the runner was told is held here.
     have: Vec<String>,
     /// What the runner said it held once it had refused, where it can say.
     heads: Option<Vec<CodeRef>>,
     at: Instant,
-    pool: String,
     left: bool,
+    /// The runner's own word, where this machine's bound was not what stopped it.
+    the_runner_says: bool,
+    /// Its runner was none of those the last fetch asked: kept, so it is not asked again for
+    /// nothing should it come back, and not said.
+    gone: bool,
+}
+
+impl Refused {
+    /// Whether an ask with `have` now would be refused again: the runner holds `heads`, where it
+    /// can say, and `waited` has passed since it refused.
+    fn stands(&self, have: &[String], heads: Option<&[CodeRef]>, waited: Duration) -> bool {
+        self.have == have
+            && match (self.heads.as_deref(), heads) {
+                (Some(was), Some(now)) => was == now,
+                _ => waited < ASKED_AGAIN_AFTER,
+            }
+    }
 }
 
 static REFUSED: LazyLock<Mutex<BTreeMap<Of, Refused>>> = LazyLock::new(Mutex::default);
@@ -54,11 +80,12 @@ fn refused() -> MutexGuard<'static, BTreeMap<Of, Refused>> {
 
 impl Asked<'_> {
     fn of(&self) -> Of {
-        (
-            self.root.to_path_buf(),
-            self.rel.to_owned(),
-            self.link.kept_for().to_owned(),
-        )
+        Of {
+            root: self.root.to_path_buf(),
+            rel: self.rel.to_owned(),
+            pool: self.pool.to_owned(),
+            runner: self.link.reached_runner().map(str::to_owned),
+        }
     }
 
     fn heads(&self) -> Option<Vec<CodeRef>> {
@@ -69,30 +96,22 @@ impl Asked<'_> {
             .map(|held| held.heads)
     }
 
-    /// Whether the last ask was refused as too large, and nothing has changed since.
-    fn would_be_refused_again(&self, have: &[String]) -> bool {
-        let Some((heads, at)) = refused()
-            .get(&self.of())
-            .filter(|was| was.have == have)
-            .map(|was| (was.heads.clone(), was.at))
-        else {
-            return false;
-        };
-        // Asked under no lock: it crosses the link.
-        match (heads, self.heads()) {
-            (Some(was), Some(now)) => was == now,
-            _ => at.elapsed() < ASKED_AGAIN_AFTER,
-        }
-    }
-
     /// `ask`'s answer, or why it is not made: refused as too large, with nothing changed since.
     pub(super) fn unless_still_too_large<T>(
         &self,
         have: Vec<String>,
         ask: impl FnOnce(Vec<String>) -> Result<T, NotSent>,
     ) -> Result<T, String> {
-        if self.would_be_refused_again(&have) {
-            return Err(limit_said());
+        let was = refused().get(&self.of()).cloned();
+        // The heads are asked for under no lock: that crosses the link.
+        if let Some(was) = was.filter(|was| was.have == have)
+            && was.stands(&have, self.heads().as_deref(), was.at.elapsed())
+        {
+            if let Some(kept) = refused().get_mut(&self.of()) {
+                kept.gone = false;
+                kept.left = self.left;
+            }
+            return Err(limit_said(was.the_runner_says));
         }
         match ask(have.clone()) {
             Ok(came) => {
@@ -104,54 +123,208 @@ impl Asked<'_> {
                     have,
                     heads: self.heads(),
                     at: Instant::now(),
-                    pool: self.pool.to_owned(),
                     left: self.left,
+                    the_runner_says: why.refused,
+                    gone: false,
                 };
                 refused().insert(self.of(), was);
-                Err(limit_said())
+                Err(limit_said(why.refused))
             }
             Err(why) => Err(why.into()),
         }
     }
 }
 
-/// **The limit a fetch back hit, by name**: the one every fetch from a runner is held to, at both
-/// ends, which the pool's own limit on what it is sent does not move.
-fn limit_said() -> String {
+/// Nothing refused by pool `pool` is kept: it was removed or forgotten.
+pub(super) fn pool_gone(pool: &str) {
+    refused().retain(|of, _| of.pool != pool);
+}
+
+/// A fetch asked the runners of `pool` that `reached` names for `workspace`'s repositories: what
+/// any other refused is not said.
+pub(super) fn asked_every_runner(
+    root: &Path,
+    workspace: &str,
+    pool: &str,
+    reached: impl Fn(&str) -> bool,
+) {
+    let under = format!("workspaces/{workspace}/");
+    let of_it = |of: &Of| of.root == root && of.pool == pool && of.rel.starts_with(&under);
+    let runners: Vec<String> = refused()
+        .keys()
+        .filter(|of| of_it(of))
+        .filter_map(|of| of.runner.clone())
+        .collect();
+    // Asked under no lock: each looks at a link.
+    let gone: Vec<String> = runners.into_iter().filter(|one| !reached(one)).collect();
+    for (of, was) in refused().iter_mut() {
+        if of_it(of) && of.runner.as_ref().is_some_and(|one| gone.contains(one)) {
+            was.gone = true;
+        }
+    }
+}
+
+/// **The limit a fetch back hit, by name**: the runner's own word where it refused, else the
+/// bound this machine reads a fetch to. The pool's limit on what it is sent moves neither.
+fn limit_said(the_runner_says: bool) -> String {
+    let hit = if the_runner_says {
+        "the runner says what it would send is too large for one fetch".to_owned()
+    } else {
+        format!(
+            "what the runner sent is larger than {} GiB, the most one fetch from a runner carries",
+            MOST_BUNDLE_BYTES >> 30
+        )
+    };
     format!(
-        "what the runner would send is larger than {} GiB, the most one fetch from a runner \
-         carries. The pool's limit \"{}\" is for what it is sent, and does not change this one",
-        MOST_BUNDLE_BYTES >> 30,
+        "{hit}. The pool's limit \"{}\" is for what it is sent, and does not change this one",
         purlis_core::poollimits::LimitId::CodeSize.limit().plain,
     )
 }
 
 /// **What the Inbox says of each repository of the project at `root` whose work did not come
-/// back for its size**: what happened, the limit, and what brings it home.
+/// back for its size**: what happened, the limit, what saves the work, and what clears it. A
+/// repository no longer here has nothing to come back to, so what was refused of it goes.
 pub(crate) fn notices(root: &Path) -> Vec<String> {
-    let mut said: Vec<String> = refused()
+    let mut kept = refused();
+    kept.retain(|of, _| {
+        of.root != root || super::folder_of(root, &of.rel).is_ok_and(|at| at.is_dir())
+    });
+    let mut said: Vec<String> = kept
         .iter()
-        .filter(|((of, _, _), _)| of == root)
-        .map(|((_, rel, _), was)| {
-            let named = purlis_core::dispatchgrant::inert(super::shown(rel));
-            let pool = purlis_core::dispatchgrant::inert(&was.pool);
-            let or_run_there = if was.left {
-                format!(
-                    ", or run its workspace on pool {pool}, so a fetch leaves out everything \
-                     this machine already has"
-                )
+        .filter(|(of, was)| of.root == root && !was.gone)
+        .map(|(of, was)| {
+            let named = purlis_core::dispatchgrant::inert(super::shown(&of.rel));
+            let pool = purlis_core::dispatchgrant::inert(&of.pool);
+            let clears = if was.left {
+                "a new chat started there sends your code again, and the next fetch leaves that \
+                 out"
             } else {
-                String::new()
+                "check out the pushed branch here, and the next fetch leaves out what it holds"
             };
             format!(
-                "the commits made on pool {pool} in {named} are still there: {}. Have the chat \
-                 there push its branch to your forge{or_run_there}. purlis fetches again once \
-                 something changes there or here.",
-                limit_said()
+                "what pool {pool} holds of {named} did not come back: {}. To save work made \
+                 there, have a chat on the pool push its branch to your forge. This goes once a \
+                 fetch from the pool works: {clears}. It also goes once that runner is gone.",
+                limit_said(was.the_runner_says)
             )
         })
         .collect();
     // Two runners of a pool may each hold the same repository: it is said once.
     said.dedup();
     said
+}
+
+/// Keeps a refusal of the repository at `rel` by `runner` of `pool`, as a fetch does.
+#[cfg(test)]
+pub(crate) fn refused_for_tests(root: &Path, rel: &str, pool: &str, runner: &str) {
+    let of = Of {
+        root: root.to_path_buf(),
+        rel: rel.to_owned(),
+        pool: pool.to_owned(),
+        runner: Some(runner.to_owned()),
+    };
+    let was = Refused {
+        have: Vec::new(),
+        heads: None,
+        at: Instant::now(),
+        left: true,
+        the_runner_says: true,
+        gone: false,
+    };
+    refused().insert(of, was);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REL: &str = "workspaces/app/web";
+
+    /// A project with the clone `web` of `app`, and what is said of it.
+    fn a_project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(REL).join(".git")).unwrap();
+        (dir, root)
+    }
+
+    fn heads(oid: &str) -> Vec<CodeRef> {
+        vec![CodeRef {
+            name: "refs/heads/fix".to_owned(),
+            oid: oid.to_owned(),
+        }]
+    }
+
+    #[test]
+    fn a_refusal_stands_only_while_both_ends_hold_the_same() {
+        let was = Refused {
+            have: vec!["here".to_owned()],
+            heads: Some(heads("there")),
+            at: Instant::now(),
+            left: true,
+            the_runner_says: true,
+            gone: false,
+        };
+        let day = Duration::from_secs(24 * 60 * 60);
+        let same = ["here".to_owned()];
+
+        assert!(was.stands(&same, Some(&heads("there")), day));
+        assert!(!was.stands(&same, Some(&heads("moved")), Duration::ZERO));
+        assert!(!was.stands(&["sent".to_owned()], Some(&heads("there")), Duration::ZERO));
+    }
+
+    #[test]
+    fn a_runner_that_cannot_say_what_it_holds_is_asked_again_after_an_hour() {
+        let was = Refused {
+            have: Vec::new(),
+            heads: None,
+            at: Instant::now(),
+            left: true,
+            the_runner_says: true,
+            gone: false,
+        };
+        let minute = Duration::from_secs(60);
+
+        assert!(was.stands(&[], None, 59 * minute));
+        assert!(!was.stands(&[], None, 60 * minute));
+        assert!(was.stands(&[], Some(&heads("there")), 59 * minute));
+    }
+
+    #[test]
+    fn two_runners_of_a_pool_are_said_once_until_neither_is_asked() {
+        let (_dir, root) = a_project();
+        refused_for_tests(&root, REL, "two-runners", "one");
+        refused_for_tests(&root, REL, "two-runners", "two");
+        assert_eq!(notices(&root).len(), 1);
+
+        asked_every_runner(&root, "app", "two-runners", |runner| runner == "two");
+        assert_eq!(notices(&root).len(), 1, "one of them is still there");
+        asked_every_runner(&root, "other", "two-runners", |_| false);
+        assert_eq!(notices(&root).len(), 1, "another workspace's fetch");
+
+        asked_every_runner(&root, "app", "two-runners", |_| false);
+        assert_eq!(notices(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_pool_removed_or_a_repository_no_longer_here_is_not_said() {
+        let (_dir, root) = a_project();
+        refused_for_tests(&root, REL, "removed-pool", "one");
+        pool_gone("another-pool");
+        assert_eq!(notices(&root).len(), 1);
+        pool_gone("removed-pool");
+        assert_eq!(notices(&root), Vec::<String>::new());
+
+        refused_for_tests(&root, REL, "kept-pool", "one");
+        std::fs::remove_dir_all(root.join(REL)).unwrap();
+        assert_eq!(notices(&root), Vec::<String>::new());
+        assert!(!refused().keys().any(|of| of.root == root), "nor kept");
+    }
+
+    #[test]
+    fn only_this_machines_own_bound_is_said_by_its_size() {
+        assert!(limit_said(false).contains("1 GiB"));
+        assert!(!limit_said(true).contains("GiB"));
+        assert!(limit_said(true).contains("the runner says"));
+    }
 }

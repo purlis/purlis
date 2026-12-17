@@ -38,35 +38,83 @@ pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
 /// [`AT_RUNNER`] once the chat that ran there has ended: the branch may be moved once more.
 pub const RAN_AT_RUNNER: &str = "refs/purlis/ran-at-runner/";
 
-/// **What this desktop last sent of a branch to a pool** (#9793), by the commit the runner said
-/// it then held: the base a fetch back from there leaves out, where nothing came back from it yet.
-/// It moves no branch, and no reading of what is safe to delete counts it.
+/// **What this desktop sent to a pool** (#9793), each commit under its own name: the base a fetch
+/// back from there leaves out, where nothing came back from it yet. It moves no branch, and no
+/// reading of what is safe to delete counts it.
 pub const SENT_TO: &str = "refs/purlis/sent-to/";
 
-/// Notes what pool `pool`'s runner said it holds after a send of the repository at `repo`
-/// ([`SENT_TO`]): each branch at a commit `repo` holds, and nothing else it said.
-pub fn note_sent(repo: &Path, pool: &str, held: &[Ref]) -> Result<(), Refused> {
+/// The most commits one send notes. A send names the branch it is for, and seldom more.
+const MOST_NOTED: usize = 64;
+
+/// **Notes the branches a send to pool `pool` carried**, `refs`, as this desktop named them, once
+/// it landed ([`SENT_TO`]): a fetch from a pool offers only what was sent there. A note an
+/// earlier send left is dropped only where a new one reaches its commit, so no base goes while
+/// work made on it may still be there.
+pub fn note_sent(repo: &Path, pool: &str, refs: &[Ref]) -> Result<(), Refused> {
     if !super::pool_ok(pool) {
         return Err(not_allowed(format!("{pool} is no name a pool can have")));
     }
-    for head in held {
-        let Some(branch) = head.name.strip_prefix(HEADS) else {
-            continue;
-        };
-        if carried(&head.name).is_err() || !super::a_held_commit(repo, &head.oid) {
-            continue;
-        }
-        let ran = run(
+    let under = format!("{SENT_TO}{pool}/");
+    let mut oids: Vec<&str> = refs
+        .iter()
+        .filter(|one| one.name.starts_with(HEADS) && an_oid(&one.oid))
+        .map(|one| one.oid.as_str())
+        .collect();
+    oids.sort_unstable();
+    oids.dedup();
+    oids.truncate(MOST_NOTED);
+    if oids.is_empty() {
+        return Ok(());
+    }
+    // Named by commit, so no two names can conflict, as branches `a` and `a/b` would.
+    let updates: String = oids
+        .iter()
+        .map(|oid| format!("update {under}{oid} {oid}\n"))
+        .collect();
+    let ran = super::git::run_with_input(
+        repo,
+        &["update-ref", "--stdin"],
+        updates.into_bytes(),
+        super::git::READ,
+    )
+    .map_err(super::git_missing)?;
+    if ran.code != Some(0) {
+        return Err(Refused::Git(format!(
+            "git could not note what the pool was sent: {}",
+            String::from_utf8_lossy(&ran.err).trim()
+        )));
+    }
+    for oid in oids {
+        let own = format!("{under}{oid}");
+        let merged = run(
             repo,
             &[
-                "update-ref",
-                &format!("{SENT_TO}{pool}/{branch}"),
-                &head.oid,
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("--merged={oid}"),
+                &under,
             ],
         )?;
-        if !ran.ok() {
-            return Err(git_failed("note what the pool was sent", &ran));
-        }
+        let reached: Vec<String> = merged
+            .out
+            .lines()
+            .filter(|name| *name != own)
+            .map(str::to_owned)
+            .collect();
+        retire_runs(repo, &reached);
+    }
+    Ok(())
+}
+
+/// **Pool `pool` is forgotten**: the clone at `repo` keeps no note of what it was sent, so a pool
+/// added again under its name is offered nothing.
+pub fn forget_sent(repo: &Path, pool: &str) -> Result<(), Refused> {
+    if super::pool_ok(pool) {
+        let noted = super::refs_under(repo, &[&format!("{SENT_TO}{pool}/")])?;
+        retire_runs(
+            repo,
+            &noted.into_iter().map(|one| one.name).collect::<Vec<_>>(),
+        );
     }
     Ok(())
 }

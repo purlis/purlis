@@ -255,7 +255,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`refs/purlis/turns/<chat>/<n>/start` and `…/end` — each turn of a chat, in a clone's git](#refspurlisturnschatnstart-and-end--each-turn-of-a-chat-in-a-clones-git)
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
   - [`refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner](#refspurlisat-runnerpoolbranch--a-branch-that-runs-on-a-runner)
-  - [`refs/purlis/sent-to/<pool>/<branch>` — what a pool was last sent of a branch](#refspurlissent-topoolbranch--what-a-pool-was-last-sent-of-a-branch)
+  - [`refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent](#refspurlissent-topoolcommit--what-a-pool-was-sent)
   - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
@@ -3542,21 +3542,23 @@ may move the branch once more, and removes it either way.
 - **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
   branch is started on a pool again.
 
-### `refs/purlis/sent-to/<pool>/<branch>` — what a pool was last sent of a branch
+### `refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent
 
-Each branch a pool's runner said it holds once a send of the clone's code landed there (#9793), at
-the commit it said, where the clone has that commit. It is the base of the first fetch back from a
-pool the workspace does not run on: without it the runner would send its whole history.
+Each branch tip this desktop sent to a pool in a send that landed (#9793), named by its commit.
+It is the base of the first fetch back from a pool the workspace does not run on: without it the
+runner would send its whole history. A fetch from a pool offers only what was sent there.
 
 - **Tier:** Clone state, rebuildable — in the desktop's clone's own git, never pushed by anything
-  purlis runs.
-- **Written by** the app as a send of a workspace's clone lands (`codelink::note_sent`).
+  purlis runs. Lost, the next fetch only carries more.
+- **Written by** the app as a send of a workspace's clone lands (`codelink::note_sent`), from what
+  this desktop sent and nothing the runner answers.
 - **Read by** the app's fetch from a pool the workspace does not run on
-  (`codelink::fetch_back_left`), which tells the pool these commits, what came back from it and
-  the marks of branches that run or ran there, and nothing made here since. It moves no branch,
-  and a reading of what would be lost leaves it out, as it does `refs/purlis/removed/`.
-- **Removed** by the next fetch that every runner of the pool answers, since
-  `refs/remotes/<pool>/` holds the base from then on.
+  (`codelink::fetch_back_left`), with what came back from it and the marks of branches that run or
+  ran there. It moves no branch, and a reading of what would be lost leaves it out, as it does
+  `refs/purlis/removed/`.
+- **Removed** by a later send whose commit reaches it; by the next fetch that every runner of the
+  pool answers, since `refs/remotes/<pool>/` holds the base from then on; and as the pool is
+  removed or forgotten, in each project open then (`codelink::forget_sent`).
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 
@@ -3574,8 +3576,8 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
   it. A chat's own git writing or deleting anything under `refs/purlis/` is refused.
 - **Read by** no loss reading: `unique_commits` reads `--branches --remotes`, and every
   `--not --all` reading leaves the namespace out with `--exclude=refs/purlis/removed/*` (and
-  `--exclude=refs/purlis/sent-to/*`) before its
-  `--all`, so a commit only this ref holds still counts as lost with its folder.
+  `--exclude=refs/purlis/sent-to/*`) before its `--all`, so a commit only this ref holds still
+  counts as lost with its folder.
 - **Removed** by its own age at 30 days (R1.2), read from the ULID.
 
 ### `workspaces/<ws>/themes/` — the workspace's theme folders

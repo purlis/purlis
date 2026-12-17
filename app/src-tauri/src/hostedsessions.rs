@@ -3165,6 +3165,13 @@ impl HostLink {
         self
     }
 
+    /// This link, to a runner of `pool`.
+    #[cfg(test)]
+    pub(crate) fn reaching(mut self, pool: Option<&str>) -> HostLink {
+        self.pool = pool.map(str::to_owned);
+        self
+    }
+
     /// The pool this link reaches a runner of, where it reaches one.
     pub(crate) fn pool_reached(&self) -> Option<&str> {
         self.pool.as_deref()

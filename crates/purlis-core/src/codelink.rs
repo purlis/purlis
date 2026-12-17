@@ -50,8 +50,8 @@ mod folder;
 pub use folder::{branch_folder_of, stand};
 pub use moving::{
     AT_RUNNER, MOVED, RAN_AT_RUNNER, SENT_TO, Work, bring_home, bundle_work, ended_runs,
-    forget_run, give_work, note_sent, receive_over, retire_runs, run_ended, sent, sent_to_run,
-    take_over, take_work_back, take_work_fresh, work_of,
+    forget_run, forget_sent, give_work, note_sent, receive_over, retire_runs, run_ended, sent,
+    sent_to_run, take_over, take_work_back, take_work_fresh, work_of,
 };
 #[cfg(unix)]
 pub use seed::{Seeded, git_too_old, seed, seed_home};
@@ -1865,15 +1865,14 @@ pub fn fetch_back_beside(
 /// [`fetch_back`] from a pool the clone's workspace no longer runs on (#4590): the pool is told
 /// only what it already has, and nothing of what happened here since: what came back from it, and
 /// what this desktop sent it ([`SENT_TO`], [`AT_RUNNER`], [`RAN_AT_RUNNER`]), so the first fetch
-/// carries what was made there and not the whole history (#9793). Where none of that is held
-/// here, `says_it_holds` is asked: the commits the pool itself names, of which it is told only
-/// those this repository has ([`a_held_commit`]).
+/// carries what was made there and not the whole history (#9793). With none of that here, it is
+/// offered nothing. A fetch from a pool offers only what was sent there, so a branch whose commit
+/// neither came nor is reached from the offer is not kept.
 pub fn fetch_back_left(
     repo: &Path,
     pool: &str,
     beside: bool,
     scratch: &Path,
-    says_it_holds: impl FnOnce() -> Vec<String>,
     through: impl FnOnce(Vec<String>, &Path) -> Result<(Vec<Ref>, bool), String>,
 ) -> Result<Vec<Ref>, Refused> {
     if !a_repository(repo) {
@@ -1886,16 +1885,41 @@ pub fn fetch_back_left(
         format!("{SENT_TO}{pool}/"),
     ];
     let its_own: Vec<&str> = its_own.iter().map(String::as_str).collect();
-    let held = |oids: Vec<String>| -> Vec<String> {
-        oids.into_iter()
-            .filter(|oid| a_held_commit(repo, oid))
-            .collect()
+    let have = oids_under(repo, &its_own)?;
+    let offered = have.clone();
+    let through = |have: Vec<String>, into: &Path| {
+        let (mut heads, wrote) = through(have, into)?;
+        let carries = if wrote {
+            heads_of(repo, into).map_err(|why| why.to_string())?
+        } else {
+            Vec::new()
+        };
+        heads.retain(|head| {
+            let kept = carries.contains(head)
+                || offered.contains(&head.oid)
+                || !a_held_commit(repo, &head.oid)
+                || reached_from(repo, &head.oid, &offered);
+            if !kept {
+                tracing::warn!(
+                    "purlis: a branch of pool {pool} was not kept, as its commit did not come"
+                );
+            }
+            kept
+        });
+        Ok((heads, wrote))
     };
-    let mut have = held(oids_under(repo, &its_own)?);
-    if have.is_empty() {
-        have = held(says_it_holds());
-    }
     fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
+}
+
+/// Whether commit `oid` is one of `from`, or one they reach.
+fn reached_from(repo: &Path, oid: &str, from: &[String]) -> bool {
+    if from.is_empty() {
+        return false;
+    }
+    let mut args = vec!["rev-list", "--max-count=1", oid, "--not"];
+    args.extend(from.iter().map(String::as_str));
+    args.push("--");
+    run(repo, &args).is_ok_and(|ran| ran.ok() && ran.out.trim().is_empty())
 }
 
 fn fetch_back_as(
