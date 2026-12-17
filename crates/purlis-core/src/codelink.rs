@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use crate::worktree::git;
 
+pub mod choice;
 pub mod held;
 pub mod kept;
 mod moving;
@@ -43,6 +44,7 @@ pub mod quarantine;
 #[cfg(unix)]
 pub mod seed;
 pub mod store;
+pub mod wants;
 
 mod folder;
 pub use folder::{branch_folder_of, stand};
@@ -866,10 +868,7 @@ pub fn bundle(
         into.into(),
     ];
     args.extend(refs.iter().map(|name| (*name).to_owned()));
-    let known: Vec<&String> = have
-        .iter()
-        .filter(|oid| an_oid(oid) && holds_commit(repo, oid))
-        .collect();
+    let known: Vec<&String> = have.iter().filter(|oid| a_held_commit(repo, oid)).collect();
     if !known.is_empty() {
         args.push("--not".into());
         args.extend(known.into_iter().cloned());
@@ -956,6 +955,12 @@ pub fn bundle_branch(
         bundled: bundled?,
         left_out,
     })
+}
+
+/// **Whether a head the runner named is a commit `repo` holds** (#9364): a full commit id, and
+/// one of `repo`'s. Anything else the runner answers, such as `HEAD` or a ref name, is no head.
+pub fn a_held_commit(repo: &Path, oid: &str) -> bool {
+    an_oid(oid) && holds_commit(repo, oid)
 }
 
 /// Whether `repo` holds commit `oid`.

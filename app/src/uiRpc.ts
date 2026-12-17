@@ -2246,6 +2246,8 @@ export const commands = {
 	poolHeldRunners: __WINDOW_ONLY_RESULT,
 	sendLeavesOut: __WINDOW_ONLY_RESULT,
 	setSendLeavesOut: __WINDOW_ONLY_RESULT,
+	sendFromForge: __WINDOW_ONLY_RESULT,
+	setSendFromForge: __WINDOW_ONLY_RESULT,
 	/**  Look for a newer charter now. The answer arrives as [`CHECKED`] or [`FAILED`]. */
 	checkForUpdate: () => __TAURI_INVOKE<void>("check_for_update"),
 	installUpdate: __WINDOW_ONLY,
@@ -12231,10 +12233,14 @@ export type PoolCodeSettingRow = {
 	help: string,
 	/**  The value in force, as its choices say it. */
 	value: string,
-	/**  purlis's default, as its choices say it. */
+	/**  The value in force, in the words it is picked by. */
+	value_said: string,
+	/**  purlis's default, in the words it is picked by. */
 	default_said: string,
 	/**  Every value it takes, in order. */
 	choices: string[],
+	/**  The words each of `choices` is picked by, in the same order. */
+	choices_said: string[],
 	/**
 	 *  Where its value comes from: the window words it, and Reset has something to forget only
 	 *  where the person set it or it could not be read.

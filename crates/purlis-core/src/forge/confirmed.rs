@@ -690,6 +690,21 @@ pub fn candidate_of(
     })
 }
 
+/// **The one of `repos` that `remote_url` names**, by host, port and path, where one does. It
+/// only picks: nothing of the URL is taken from it.
+pub(crate) fn named_by<'a>(
+    repos: &'a [ConfirmedRepo],
+    remote_url: &str,
+) -> Option<&'a ConfirmedRepo> {
+    let named = host_port_of(remote_url);
+    let path = namespace_of(remote_url)?;
+    repos.iter().find(|repo| {
+        !named.is_empty()
+            && address_of(&named) == address_of(&repo.host)
+            && normalised_path(repo.kind, &path).as_deref() == Some(repo.path.as_str())
+    })
+}
+
 /// The host of `url` as a web address names it: with its port for `http` and `https`, where it
 /// is part of the host a forge signs in on; without it for `ssh` and scp-style, where it is not.
 fn host_port_of(url: &str) -> String {

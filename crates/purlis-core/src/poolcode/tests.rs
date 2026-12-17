@@ -805,6 +805,7 @@ fn the_in_force_view_on_defaults_is_every_default() {
         defaults().values,
         [
             a_setting(&KEYS[0], "3", "the default"),
+            a_setting(&KEYS[1], "link", "the default"),
             a_limit(LimitId::CodeSize, 1024, "the default"),
             a_limit(LimitId::CodeSendTime, 10, "the default"),
         ]
@@ -1026,18 +1027,17 @@ fn names(keys: &[Key]) -> Vec<&'static str> {
     keys.iter().map(|key| key.name).collect()
 }
 
-/// R-096 (#9361): `codeSource`, `forgeFloor` and `forgeMargin` are read, and none has a control
-/// yet: the Code group, `purlis pool code` and its set know `codeTries` alone, and `codeSource`'s
-/// control comes with the behaviour it changes (G3b). `forgeFloor` and `forgeMargin` never get one.
+/// R-096, R-114 (#9361, #9364): `forgeFloor` and `forgeMargin` are read and have no control;
+/// `codeSource` has one, and its two values are picked by their words.
 #[test]
-fn the_forge_keys_are_read_and_none_has_a_control() {
+fn code_source_has_a_control_and_the_forge_bounds_have_none() {
     assert_eq!(
         names(READ),
         ["codeTries", "codeSource", "forgeFloor", "forgeMargin"]
     );
-    assert_eq!(names(KEYS), ["codeTries"]);
+    assert_eq!(names(KEYS), ["codeTries", "codeSource"]);
     let config = tempfile::tempdir().unwrap();
-    for key in ["codeSource", "forgeFloor", "forgeMargin"] {
+    for key in ["forgeFloor", "forgeMargin"] {
         let refused = super::set(config.path(), "build-box", key, "8").unwrap_err();
         assert!(
             refused.contains("has no code setting named") && refused.contains(key),
@@ -1046,6 +1046,12 @@ fn the_forge_keys_are_read_and_none_has_a_control() {
         assert!(reset_key(config.path(), "build-box", key).is_err(), "{key}");
     }
     assert!(!crate::machine::dir(config.path()).join(FILE).exists());
+    assert_eq!(
+        worded("codeSource", "auto"),
+        "From the forge when it's faster"
+    );
+    assert_eq!(worded("codeSource", "link"), "Always over the link");
+    assert_eq!(worded("codeTries", "3"), "3");
 }
 
 /// R-096 (#9361): `codeSource` is read with default `link` and safe value `link`: a pool with no
@@ -1142,7 +1148,7 @@ fn an_unreadable_forge_margin_makes_code_source_act_as_link() {
 }
 
 /// R-095 (#9361): `forgeFloor` is a whole number of MiB from 0 to 65,536 (the most Largest code
-/// sent to a runner can be), default 8; `forgeMargin` a number from 1 to 100, default 1.5. Each is
+/// sent to a runner can be), default 64; `forgeMargin` a number from 1 to 100, default 1.5. Each is
 /// read as the person wrote it, and a value either does not take costs only that key.
 #[test]
 fn forge_floor_and_margin_are_read_with_their_defaults() {
@@ -1150,7 +1156,7 @@ fn forge_floor_and_margin_are_read_with_their_defaults() {
     assert_eq!(
         read(config.path()).forge_bounds("build-box"),
         Some(ForgeBounds {
-            floor_mib: 8,
+            floor_mib: 64,
             margin: 1.5
         })
     );
@@ -1199,16 +1205,18 @@ fn forge_floor_and_margin_are_read_with_their_defaults() {
     }
 }
 
-/// R-095 (#9361): the records of `forgeFloor` and `forgeMargin` say they are provisional, from
-/// the link's rates B2 measured, until a forge fetch is measured beside them.
+/// R-013, R-095 (#9341): the records of `forgeFloor` and `forgeMargin` name the forge fetch's run
+/// they stand on, beside the link's rates B2 measured.
 #[test]
-fn the_forge_bounds_records_are_provisional_from_the_links_measured_rates() {
+fn the_forge_bounds_records_name_the_measured_fetch_and_the_links_rates() {
     for name in ["forgeFloor", "forgeMargin"] {
         let key = READ.iter().find(|key| key.name == name).unwrap();
         let record = key.measured;
-        assert!(record.chosen_because.contains("provisional"), "{name}");
+        assert!(record.on.contains("49773484891"), "{name}: {}", record.on);
         assert!(
-            record.found.contains("0.22") && record.found.contains("0.46"),
+            record.found.contains("0.04")
+                && record.found.contains("0.22")
+                && record.found.contains("0.46"),
             "{name}: {}",
             record.found
         );

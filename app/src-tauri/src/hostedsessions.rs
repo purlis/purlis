@@ -3108,6 +3108,41 @@ impl HostLink {
         self.sent_to()
     }
 
+    /// **What a send over this link needs to choose where history comes from** (#9364): `None`
+    /// on a link to no pool, or one that keeps no pools.
+    pub(crate) fn forge_asks(&self) -> Option<crate::runnercode::ForgeAsks> {
+        use purlis_core::poollimits::LimitId::CodeSize;
+        Some(crate::runnercode::ForgeAsks {
+            pool: self.pool.clone()?,
+            config: self.pools_in.clone()?,
+            runner: self.reached_runner().map(str::to_owned),
+            leaves_this_machine: matches!(self.bound().pool, "remote-docker" | "cluster"),
+            most_bytes: self.limits().in_force(CodeSize).saturating_mul(1024 * 1024),
+            within: self.code_send_time(),
+        })
+    }
+
+    /// **Has the runner's host fetch from a forge** (1.113, #9362), `fetch` a
+    /// [`Command::FetchForge`]: the wants the clone holds after it, waited for at most `within`
+    /// and the pool's wait for an answer.
+    pub(crate) fn fetch_forge(
+        &self,
+        fetch: Command,
+        within: Duration,
+    ) -> Result<Vec<session::ForgeWant>, session::Refusal> {
+        let unsaid = |why: &str| session::Refusal {
+            code: String::new(),
+            why: why.to_owned(),
+            data: None,
+        };
+        match self.call_timed(fetch, within.saturating_add(self.answer_within())) {
+            Some(Ok(Answer::ForgeFetched { held })) => Ok(held),
+            Some(Ok(_)) => Err(unsaid("the runner did not say what it fetched")),
+            Some(Err(refused)) => Err(refused),
+            None => Err(unsaid("the runner did not answer in time")),
+        }
+    }
+
     /// Has the host let go of what it holds of the send `id`: whether it needs no telling
     /// again.
     pub(crate) fn code_drop(&self, id: purlis_session_protocol::code::SendId) -> bool {
