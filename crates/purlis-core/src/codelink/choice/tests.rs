@@ -135,3 +135,29 @@ fn the_forge_is_used_only_where_it_carries_less_than_the_link() {
     }];
     assert_eq!(weighed(&[], &wants, most), Err(OverLink::ForgeBringsMore));
 }
+
+/// #9364: a runner's head that is no full commit id, such as `HEAD` or a ref name, is never
+/// taken for a commit the runner holds, though the desktop's clone resolves it.
+#[test]
+fn a_runners_head_that_is_no_commit_id_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path().canonicalize().unwrap();
+    git(&at, &["init", "-q", "-b", "main", "."]);
+    commit(&at, "history", 1, 3 * MIB as usize);
+    let tip = commit(&at, "change", 2, 1024);
+    let wants = [ForgeWant {
+        role: ForgeRole::Default,
+        oid: tip.clone(),
+    }];
+    let bounds = ForgeBounds {
+        floor_mib: 1,
+        margin: 1.5,
+    };
+    for named in ["HEAD", "main", "refs/heads/main", &tip[..12]] {
+        assert_eq!(
+            weigh(&at, "main", &[named.to_owned()], &wants, bounds, 100 * MIB).unwrap(),
+            Ok(Vec::new()),
+            "{named}"
+        );
+    }
+}

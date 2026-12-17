@@ -292,7 +292,12 @@ pub(super) fn first(
             Ok(Some(held)) => {
                 asked.runner_fetches = held.abilities.contains(&Ability::FetchForge);
                 have.clear();
-                have.extend(held.heads.into_iter().map(|one| one.oid));
+                have.extend(
+                    held.heads
+                        .into_iter()
+                        .map(|one| one.oid)
+                        .filter(|oid| codelink::a_held_commit(repo, oid)),
+                );
             }
             _ => asked.runner_fetches = false,
         }

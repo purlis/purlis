@@ -870,7 +870,7 @@ pub fn bundle(
     args.extend(refs.iter().map(|name| (*name).to_owned()));
     let known: Vec<&String> = have
         .iter()
-        .filter(|oid| an_oid(oid) && holds_commit(repo, oid))
+        .filter(|oid| a_held_commit(repo, oid))
         .collect();
     if !known.is_empty() {
         args.push("--not".into());
@@ -958,6 +958,12 @@ pub fn bundle_branch(
         bundled: bundled?,
         left_out,
     })
+}
+
+/// **Whether a head the runner named is a commit `repo` holds** (#9364): a full commit id, and
+/// one of `repo`'s. Anything else the runner answers, such as `HEAD` or a ref name, is no head.
+pub fn a_held_commit(repo: &Path, oid: &str) -> bool {
+    an_oid(oid) && holds_commit(repo, oid)
 }
 
 /// Whether `repo` holds commit `oid`.

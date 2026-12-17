@@ -12,7 +12,7 @@ use std::path::Path;
 
 use purlis_session_protocol::session::ForgeWant;
 
-use super::{HEADS, Refused, carried, git_failed, git_missing, holds_commit};
+use super::{HEADS, Refused, a_held_commit, carried, git_failed, git_missing};
 use crate::poolcode::{CodeSource, ForgeBounds};
 use crate::worktree::git;
 
@@ -110,7 +110,7 @@ pub fn weigh(
     let held: Vec<&str> = have
         .iter()
         .map(String::as_str)
-        .filter(|oid| holds_commit(repo, oid))
+        .filter(|oid| a_held_commit(repo, oid))
         .collect();
     let link = disk_usage(repo, &[&mine], &held)?;
     if link <= bounds.floor_mib.saturating_mul(MIB) {
