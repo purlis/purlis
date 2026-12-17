@@ -142,6 +142,10 @@ impl Clients {
 
     /// `client` says the person is at it at `now`: the window has the keyboard, a phone shows
     /// the inbox. Said again, it renews a device's word, and never shortens it.
+    ///
+    /// The caller says a device's word only while the phone's app is open in front and the phone
+    /// is unlocked. A phone in a pocket or locked says nothing, so its word lapses after
+    /// [`DEVICE_ATTENDS_FOR_SECS`] (90 s).
     pub fn attends(&mut self, client: &Client, now: u64) {
         if !self.hears(client) {
             return;

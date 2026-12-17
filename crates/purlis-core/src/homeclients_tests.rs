@@ -16,7 +16,7 @@ fn tablet() -> Client {
 
 /// A home with the phone and the tablet registered, as their keys are pinned.
 fn home() -> Clients {
-    let mut clients = home();
+    let mut clients = Clients::new();
     clients.register("phone").expect("room for the phone");
     clients.register("tablet").expect("room for the tablet");
     clients
