@@ -1614,6 +1614,74 @@ fn a_pools_branch_at_an_earlier_commit_than_was_sent_is_kept() {
     );
 }
 
+/// A desktop that sent `fix` to the pool `builds` and has made a commit on it since, which the
+/// pool was never offered, and the runner it sent to: the desktop's commit since, and the runner.
+fn sent_and_moved_on(world: &World) -> (String, PathBuf) {
+    let runner = world.runner_repo();
+    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    let since = commit(&world.desktop, "since.txt", "made here since\n");
+    (since, runner)
+}
+
+/// The runner's branch `other` at a commit made on `base`, as `runner` holds it.
+fn other_made_on(runner: &Path, base: &str) -> String {
+    git(runner, &["checkout", "-q", "-b", "other", base]);
+    commit(runner, "other.txt", "made on the runner\n")
+}
+
+/// What [`fetch_back_left`] from `builds` answers when the runner gives the bundle at `bundle`
+/// and names `heads`.
+fn left_fetch_given(world: &World, bundle: &Path, heads: Vec<Ref>) -> Result<Vec<Ref>, Refused> {
+    fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, into| {
+        std::fs::copy(bundle, into).map_err(|why| why.to_string())?;
+        Ok((heads, true))
+    })
+}
+
+/// A fetch from a pool keeps to what was offered: a bundle cut against a commit the pool was not
+/// offered is refused in the same words whether or not this machine holds that commit.
+#[test]
+fn a_bundle_cut_against_a_commit_not_offered_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (since, runner) = sent_and_moved_on(&world);
+        let base = if held_here {
+            // The runner came by the desktop's commit some other way.
+            git(
+                &runner,
+                &["fetch", "-q", &world.desktop.to_string_lossy(), &since],
+            );
+            since
+        } else {
+            git(&runner, &["checkout", "-q", "fix"]);
+            commit(&runner, "elsewhere.txt", "made on the runner alone\n")
+        };
+        let other = other_made_on(&runner, &base);
+        let bundle = world.top.join("other.bundle");
+        git(
+            &runner,
+            &[
+                "bundle",
+                "create",
+                "-q",
+                &bundle.to_string_lossy(),
+                "refs/heads/other",
+                "--not",
+                &base,
+            ],
+        );
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("cut against a commit not offered").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
 /// #9793: a pool whose branches can't be kept here is not asked for them.
 #[test]
 fn a_pool_named_as_a_remote_of_the_clone_is_not_asked() {
