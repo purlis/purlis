@@ -1,3 +1,6 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
 use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command as Process;
