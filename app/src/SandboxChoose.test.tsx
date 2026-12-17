@@ -14,7 +14,7 @@ import { inTheWindow } from "./personaHostsAllow";
 
 /**
  * **The person names what a sandbox block did not** (#1884): the Notice of a socket or a
- * service the sandbox did not name offers the choice beside Start without the sandbox, lists
+ * service the sandbox did not name offers the choice beside Restart without the sandbox…, lists
  * what the app found and nothing a chat wrote, and sends the choice down the window's own
  * route. And a block a chat only read back is a quiet line that asks nothing.
  */
