@@ -546,12 +546,23 @@ describe("Restart chat on a chat's tab", () => {
 describe("a chat's sandbox, switched from its list (#7612)", () => {
   const LEVEL: LevelWhy = { session: 4, why: null, unsandboxed: false, switch_held: null };
   const WITHOUT = "Restart without the sandbox…";
+  /** Chat 4's Restart ▸, opened from its list: its restart, and the one that switches its
+   *  sandbox, which is there once the window has asked how its chats run. */
+  const restarts = async () => {
+    const opens = within(await chatMenu()).getByRole("menuitem", { name: "Restart" });
+    expect(opens).toHaveAttribute("aria-haspopup", "menu");
+    await userEvent.click(opens);
+    const restart = await screen.findByRole("menuitem", {
+      name: /^Restart (chat|when this turn ends)$/,
+    });
+    return restart.closest<HTMLElement>('[role="menu"]') as HTMLElement;
+  };
 
   it("restarts the chat without the sandbox only once the question is answered", async () => {
     const { asked } = await aChat({ levels: [LEVEL] });
     await act(() => moved(RUNNING));
 
-    await userEvent.click(within(await chatMenu()).getByRole("menuitem", { name: WITHOUT }));
+    await userEvent.click(within(await restarts()).getByRole("menuitem", { name: WITHOUT }));
     const asks = await screen.findByRole("alertdialog", { name: /without the sandbox\?$/ });
     expect(asked("restart_chat_without_sandbox")).toEqual([]);
 
@@ -579,7 +590,7 @@ describe("a chat's sandbox, switched from its list (#7612)", () => {
     // Which chats are hibernated is the last thing the window asks of its chats' states.
     await waitFor(() => expect(asked("hibernated_chats")).not.toEqual([]));
     await settled();
-    const row = within(await chatMenu()).getByRole("menuitem", { name: WITHOUT });
+    const row = within(await restarts()).getByRole("menuitem", { name: WITHOUT });
     expect(row).toHaveAttribute("aria-disabled", "true");
     expect(row).toHaveAccessibleDescription(why);
   });
@@ -587,7 +598,7 @@ describe("a chat's sandbox, switched from its list (#7612)", () => {
   it("restarts a chat without the sandbox in it again, from the same place, after one question", async () => {
     const { asked } = await aChat({ levels: [{ ...LEVEL, unsandboxed: true }] });
     await act(() => moved(WAITING));
-    const menu = await chatMenu();
+    const menu = await restarts();
     expect(within(menu).queryByRole("menuitem", { name: WITHOUT })).toBeNull();
 
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Restart in the sandbox" }));

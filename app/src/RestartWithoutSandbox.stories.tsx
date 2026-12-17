@@ -95,11 +95,17 @@ const listed = (sandbox: [string, Offer]): Catalogued =>
   ]);
 const WITHOUT = "Restart chat steward 4 without the sandbox…";
 
-/** The chat's …, opened by the keyboard, with its row named `named` found in it. */
+/** The chat's … and its Restart ▸, opened by the keyboard, with the row `named` found in it. */
 const opened = (named: string) => async () => {
   screen.getByRole("button", { name: "More for steward 4" }).focus();
   await userEvent.keyboard("{Enter}");
   await untilFocusWithin(() => screen.queryByRole("menu"), "The menu takes the keyboard");
+  const restarts = () => screen.queryByRole("menuitem", { name: "Restart" });
+  await userEvent.keyboard("{ArrowDown}");
+  await untilFocused(restarts, "The arrow reaches Restart");
+  await userEvent.keyboard("{ArrowRight}");
+  const first = () => screen.queryByRole("menuitem", { name: "Restart chat" });
+  await untilFocused(first, "Restart opens on its first row");
   await untilVisible(() => screen.queryByRole("menuitem", { name: named }), "its row is shown");
 };
 
