@@ -202,25 +202,26 @@ fn a_client_with_its_fill_of_answers_kept_leaves_the_others_room() {
 fn a_file_grown_past_its_least_is_not_written_whole_for_each_answer() {
     let folder = a_folder();
     let answers = Answers::kept_in(folder.path(), 10);
-    for client in 0..4 {
-        many(&answers, &client.to_string(), MOST_OF_A_CLIENT - 1, 10);
+    let words = answers.words(&["deny"]);
+    let before = REWRITTEN_PAST + 1;
+    {
+        // As after a whole write of a store that full. One guard, let go of before the store is
+        // asked anything: each of its calls takes the same lock.
+        let mut kept = answers.kept();
+        kept.whole = REWRITTEN_PAST;
+        kept.bytes = before;
     }
-    answers.write_whole(&mut answers.kept()).unwrap();
-    let whole = answers.kept().whole;
-    assert!(whole > REWRITTEN_PAST / 2, "{whole}");
-    // As full as a file that is written whole only past its least would be written again.
-    answers.kept().whole = whole.max(REWRITTEN_PAST);
-    answers.kept().bytes = REWRITTEN_PAST + 1;
-    let (before, words) = (answers.kept().bytes, answers.words(&["deny"]));
 
     for action in ["A", "B", "C"] {
         answers.begin(named(action, &words), 11).unwrap();
     }
 
-    assert!(
-        answers.kept().bytes > before,
-        "each was added to the end of it"
+    let kept = answers.kept();
+    assert_eq!(
+        kept.whole, REWRITTEN_PAST,
+        "a whole write sets this to what it wrote, and none was made"
     );
+    assert!(kept.bytes > before, "each was added to the end of it");
 }
 
 #[test]
