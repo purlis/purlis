@@ -283,6 +283,7 @@ pub mod rootupdate;
 pub mod roster;
 pub mod rulespelling;
 pub mod runnercursors;
+pub mod runnerhome;
 #[cfg(unix)]
 pub mod runnerhost;
 #[cfg(unix)]

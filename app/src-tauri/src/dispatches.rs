@@ -166,7 +166,28 @@ pub(crate) fn branch_of(held: &Held, session: u32) -> Option<purlis_core::handba
     Some(purlis_core::handback::Branch {
         name: tree.branch?,
         repo: tree.repo,
+        home: None,
     })
+}
+
+/// **Where the last commit of task `session` is, as it reports** (#9796), for one on a pool's
+/// runner with a branch of its own: `None` for any other. Reads this machine's clone with local
+/// git, so never under the lock its report is decided under.
+pub(crate) fn home_of(held: &Held, session: u32) -> Option<purlis_core::handback::Home> {
+    use purlis_core::runnerhome::At;
+    let pool = held.chats().pool_of(session)?;
+    let workspace = held.chats().workspace_of(session)??;
+    let branch = branch_of(held, session)?;
+    let at = match held.chats().fetched_since_its_commit(session) {
+        None => At::NotKnown,
+        Some(false) => At::NotFetched,
+        Some(true) => {
+            let repo =
+                purlis_core::repofolder::folder(held.root(), &workspace, &branch.repo).ok()?;
+            purlis_core::runnerhome::fetched(&repo, &pool, &branch.name)
+        }
+    };
+    Some(purlis_core::handback::Home { pool, at })
 }
 
 /// **How each task ended, by its dispatch record, for one reading of the rows** (#1484).

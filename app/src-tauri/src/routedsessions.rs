@@ -410,9 +410,12 @@ struct Shared {
     fetched: Mutex<Option<Instant>>,
     /// Held while the runners' branches are fetched, so no two fetches run into one clone.
     fetching: Mutex<()>,
-    /// The pools a fetch for a chat's end waits to run for: an end while one waits adds none,
-    /// since the one that waits fetches what that chat did too.
-    ending: Mutex<BTreeSet<String>>,
+    /// The pools a fetch waits to run for, and what each is to bring: whatever asks while one
+    /// waits is added to it and starts none ([`Fetches::soon`]).
+    ending: Mutex<BTreeMap<String, Wanted>>,
+    /// When the last fetch that finished with no failure began, of each workspace from each pool
+    /// (#9796).
+    fetched_clean: Mutex<BTreeMap<(String, String), Instant>>,
     /// The project these chats are of.
     root: std::sync::OnceLock<PathBuf>,
 }
@@ -600,6 +603,18 @@ impl RoutedSessions {
             workspace,
             false,
         )
+    }
+
+    /// What a fetch off the thread that asks for it runs with.
+    fn fetches(&self) -> Fetches {
+        Fetches {
+            root: self.root.clone(),
+            to_a_pool: Arc::clone(&self.to_a_pool),
+            draining_of: Arc::clone(&self.draining_of),
+            on_pools: Arc::clone(&self.on_pools),
+            fetch_from: Arc::clone(&self.fetch_from),
+            chats_kept: self.chats_kept.clone(),
+        }
     }
 
     /// What every pool owes back, fetched as the window's focus fetches it (#8549): under the
@@ -1417,6 +1432,85 @@ fn to_fetch(fetch_from: &OnPools, chats_kept: &ChatsKept) -> BTreeMap<String, BT
     all
 }
 
+/// What a fetch reaches the pools with, for one that runs off the thread that asks.
+#[derive(Clone)]
+struct Fetches {
+    root: PathBuf,
+    to_a_pool: ToAPool,
+    draining_of: DrainingOf,
+    on_pools: OnPools,
+    fetch_from: OnPools,
+    chats_kept: ChatsKept,
+}
+
+/// What the one fetch that waits for a pool is to bring back.
+#[derive(Default)]
+struct Wanted {
+    /// All that comes back from it ([`to_fetch`]), for a chat's end.
+    everything: bool,
+    /// Each workspace a chat still running asked for (#9796).
+    workspaces: BTreeSet<String>,
+}
+
+impl Fetches {
+    /// **Fetches from `pool` off the thread that asks**, since a fetch crosses the link:
+    /// `workspace`'s branches, or with none, all that comes back from it. **One fetch runs, and one
+    /// waits for each pool at most, whatever asks and however fast**: what asks while one waits is
+    /// added to that one.
+    fn soon(&self, shared: &Arc<Shared>, pool: &str, workspace: Option<&str>) {
+        {
+            let mut ending = lock(&shared.ending);
+            let waits = ending.contains_key(pool);
+            let wanted = ending.entry(pool.to_owned()).or_default();
+            match workspace {
+                Some(workspace) => {
+                    wanted.workspaces.insert(workspace.to_owned());
+                }
+                None => wanted.everything = true,
+            }
+            if waits {
+                return;
+            }
+        }
+        let spawned = std::thread::Builder::new()
+            .name("purlis-runner-end-fetch".into())
+            .spawn({
+                let (fetches, shared, pool) = (self.clone(), Arc::clone(shared), pool.to_owned());
+                move || fetches.run(&shared, &pool)
+            });
+        if let Err(why) = spawned {
+            lock(&shared.ending).remove(pool);
+            tracing::warn!("purlis: the runner's branches were not fetched: {why}");
+        }
+    }
+
+    /// The fetch that waited for `pool`, once none runs.
+    fn run(&self, shared: &Arc<Shared>, pool: &str) {
+        let _one_at_a_time = lock(&shared.fetching);
+        // Taken before it fetches: this fetch may miss what is committed from here on.
+        let wanted = lock(&shared.ending).remove(pool).unwrap_or_default();
+        let mut workspaces = wanted.workspaces;
+        if wanted.everything {
+            workspaces.extend(
+                to_fetch(&self.fetch_from, &self.chats_kept)
+                    .remove(pool)
+                    .unwrap_or_default(),
+            );
+        }
+        for why in fetch_back_owed(
+            shared,
+            &self.to_a_pool,
+            &self.draining_of,
+            &self.on_pools,
+            &self.chats_kept,
+            pool,
+            &workspaces,
+        ) {
+            tracing::warn!("purlis: in {}: {why}", self.root.display());
+        }
+    }
+}
+
 /// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
 /// failure, and a failed one still owed for the next.
 fn fetch_back_owed(
@@ -1437,7 +1531,11 @@ fn fetch_back_owed(
         // A chat that leaves its record meanwhile owes what the fetch may have read too soon to
         // bring, so this fetch settles nothing and the next one does (#5393).
         let leaves = chats_kept.leaves();
+        let began = Instant::now();
         let why = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
+        if why.is_empty() {
+            lock(&shared.fetched_clean).insert((pool.to_owned(), workspace.clone()), began);
+        }
         if why.is_empty() && chats_kept.leaves() == leaves {
             chats_kept.fetched(pool, workspace);
         }
@@ -1978,11 +2076,7 @@ impl SessionHost for RoutedSessions {
     fn when_one_ends(&self, tell: Ends) {
         let told: Ends = {
             let shared = Arc::downgrade(&self.shared);
-            let to_a_pool = Arc::clone(&self.to_a_pool);
-            let root = self.root.clone();
-            let on_pools = Arc::clone(&self.on_pools);
-            let fetch_from = Arc::clone(&self.fetch_from);
-            let draining_of = Arc::clone(&self.draining_of);
+            let fetches = self.fetches();
             let chats_kept = self.chats_kept.clone();
             Arc::new(move |id, exit| {
                 // Its runner went after its program ended: there is nothing to fetch, and a
@@ -2014,48 +2108,8 @@ impl SessionHost for RoutedSessions {
                 if its_runner_went {
                     return;
                 }
-                // One fetch waits for each pool at most: chats that end together fetch once.
-                if !lock(&shared.ending).insert(pool.clone()) {
-                    return;
-                }
-                let (to_a_pool, draining_of, on_pools, fetch_from, root) = (
-                    Arc::clone(&to_a_pool),
-                    Arc::clone(&draining_of),
-                    Arc::clone(&on_pools),
-                    Arc::clone(&fetch_from),
-                    root.clone(),
-                );
-                let chats_kept = chats_kept.clone();
-                // Off the thread that tells: a fetch crosses the link.
-                let spawned = std::thread::Builder::new()
-                    .name("purlis-runner-end-fetch".into())
-                    .spawn({
-                        let shared = Arc::clone(&shared);
-                        let pool = pool.clone();
-                        move || {
-                            let _one_at_a_time = lock(&shared.fetching);
-                            lock(&shared.ending).remove(&pool);
-                            // This chat's pool alone, and what comes back from it.
-                            let workspaces = to_fetch(&fetch_from, &chats_kept)
-                                .remove(&pool)
-                                .unwrap_or_default();
-                            for why in fetch_back_owed(
-                                &shared,
-                                &to_a_pool,
-                                &draining_of,
-                                &on_pools,
-                                &chats_kept,
-                                &pool,
-                                &workspaces,
-                            ) {
-                                tracing::warn!("purlis: in {}: {why}", root.display());
-                            }
-                        }
-                    });
-                if let Err(why) = spawned {
-                    lock(&shared.ending).remove(&pool);
-                    tracing::warn!("purlis: the runner's branches were not fetched: {why}");
-                }
+                // This chat's pool alone, and what comes back from it.
+                fetches.soon(&shared, &pool, None);
             })
         };
         *lock(&self.shared.ends) = Some(Arc::clone(&told));
@@ -2368,6 +2422,26 @@ impl SessionHost for RoutedSessions {
                 Some((pool, _)) => pool.to_owned(),
                 None => pool.clone(),
             })
+    }
+
+    fn bring_home_soon(&self, id: u32, workspace: &str) {
+        let Some(pool) = lock(&self.shared.chats).get(&id).cloned() else {
+            return;
+        };
+        // A chat's own fresh runner gives back everything once, as its program ends (#4569).
+        if pool.contains("/fresh-") {
+            return;
+        }
+        self.fetches().soon(&self.shared, &pool, Some(workspace));
+    }
+
+    fn fetched_since(&self, id: u32, workspace: &str, since: Instant) -> bool {
+        let Some(pool) = lock(&self.shared.chats).get(&id).cloned() else {
+            return false;
+        };
+        lock(&self.shared.fetched_clean)
+            .get(&(pool, workspace.to_owned()))
+            .is_some_and(|began| *began > since)
     }
 
     /// Each pool's own host answers this, to the router: the router itself drains with nothing.

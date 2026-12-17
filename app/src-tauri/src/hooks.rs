@@ -369,6 +369,9 @@ pub struct Hooks {
     /// Told what each chat last said as the board the host kept had it, as the window takes
     /// that board (#4709): a slot filled after the fact, as `output` is. **In memory only.**
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
+    /// Told of each commit a runner's host made for a chat of its own (#9796), as its line comes:
+    /// a slot filled after the fact, as `output` is. **In memory only.**
+    committed: Arc<Mutex<Option<Commits>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -446,7 +449,13 @@ pub struct Relayed {
     routes: Mutex<Option<Routes>>,
     /// Told what each chat last said, as the board it takes had it (#4709, [`Hooks::when_said_taken`]).
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
+    /// Told of each commit this host made for a chat ([`Hooks::when_committed`]).
+    committed: Arc<Mutex<Option<Commits>>>,
 }
+
+/// Told of a commit a runner's host made for a chat (#9796). **Called on the link's own thread**,
+/// ahead of every line that comes after it, so it waits on nothing a link may be waited on for.
+pub type Commits = Arc<dyn Fn(purlis_core::hookwire::CommitMade) + Send + Sync + 'static>;
 
 /// Told chat `chat`'s last turn-end messages, oldest first, as the host's board kept them
 /// (#4709): masked already, and masked again by whoever keeps them.
@@ -554,6 +563,18 @@ impl Relayed {
                 heard.chat().unwrap_or_default()
             );
             heard.refuse(&reply, NOT_ITS_HOST);
+            return;
+        }
+        // Ahead of the lines heard in order, so a report that follows it knows of it (#9796).
+        if let purlis_core::hookwire::relay::Heard::Committed(made) = heard {
+            let committed = self
+                .committed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(committed) = committed {
+                committed(made);
+            }
             return;
         }
         if let Some(waiting) = self
@@ -675,6 +696,7 @@ impl Relayed {
             pool: Some(pool.to_owned()),
             routes: Mutex::new(Some(routes)),
             said_taken: Arc::clone(&self.said_taken),
+            committed: Arc::clone(&self.committed),
         })
     }
 
@@ -2477,6 +2499,7 @@ impl Hooks {
             output: Arc::new(Mutex::new(None)),
             doing_heard: Arc::new(Mutex::new(None)),
             said_taken: Arc::new(Mutex::new(None)),
+            committed: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2546,6 +2569,7 @@ impl Hooks {
             pool: None,
             routes: Mutex::new(None),
             said_taken: Arc::clone(&hooks.said_taken),
+            committed: Arc::clone(&hooks.committed),
         }));
         hooks
     }
@@ -3031,6 +3055,7 @@ impl Hooks {
             output,
             doing_heard,
             said_taken: Arc::new(Mutex::new(None)),
+            committed: Arc::new(Mutex::new(None)),
             doings,
             skill_runs,
             blocked,
@@ -3699,6 +3724,14 @@ impl Hooks {
             .said_taken
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(taken);
+    }
+
+    /// Who is told of each commit a runner's host made for a chat (#9796).
+    pub fn when_committed(&self, commits: Commits) {
+        *self
+            .committed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(commits);
     }
 
     /// Who is told what a chat's turn put out (#1981), once the board has judged the line its

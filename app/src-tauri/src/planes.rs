@@ -5454,6 +5454,33 @@ impl Planes {
                 }
             })
         });
+        // A commit a runner made for a chat comes home with the chat still open (#9796). Weak
+        // for the handoff's reason. Noted at once, and asked for on a thread of its own: this is
+        // the link's thread, which an open chat's lock may be waiting on.
+        held.hooks.when_committed({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |made| {
+                let Some(now) = held.upgrade() else {
+                    return;
+                };
+                let chat = made.chat;
+                if !now.chats().committed_there(chat) {
+                    return;
+                }
+                let held = held.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("purlis-commit-home".into())
+                    .spawn(move || {
+                        if let Some(held) = held.upgrade() {
+                            held.chats().bring_home_soon(chat);
+                        }
+                    });
+                if let Err(why) = spawned {
+                    now.chats().asks_home_no_more(chat);
+                    tracing::warn!("purlis: a runner's commit waits for the next fetch: {why}");
+                }
+            })
+        });
         // What a chat's turn ended saying (#1981, #4550): kept in memory, for every chat. Weak
         // for the handoff's reason.
         held.hooks.when_output({

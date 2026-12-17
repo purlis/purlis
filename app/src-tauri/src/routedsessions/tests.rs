@@ -1353,6 +1353,74 @@ fn runner_chats_that_end_together_fetch_their_branches_once_at_a_time() {
     assert_eq!(world.builds.most_fetching_at_once(), 1);
 }
 
+/// A runner task's commits come home while its chat is open (#9796), and what asks during a
+/// fetch shares the one that follows it.
+#[test]
+fn commits_of_a_chat_still_running_are_fetched_once_at_a_time_and_once_more() {
+    let world = a_world();
+    let number = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    let settled = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !lock(&world.sessions.shared.ending).is_empty() {
+            assert!(std::time::Instant::now() < deadline, "never fetched");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The one that left the list holds this until it is done.
+        let _one_at_a_time = lock(&world.sessions.shared.fetching);
+    };
+
+    // Asked for while a fetch runs: one more follows it, however many ask.
+    let committed = std::time::Instant::now();
+    let a_fetch_runs = lock(&world.sessions.shared.fetching);
+    for _ in 0..500 {
+        world.sessions.bring_home_soon(number, "app");
+    }
+    // Its program's end, in the same moment, waits with them.
+    world
+        .sessions
+        .fetches()
+        .soon(&world.sessions.shared, "builds", None);
+    assert_eq!(lock(&world.sessions.shared.ending).len(), 1);
+    assert!(world.builds.fetched().is_empty(), "nothing waited on it");
+    assert!(!world.sessions.fetched_since(number, "app", committed));
+    drop(a_fetch_runs);
+    settled();
+    let app = ("app".to_owned(), "builds".to_owned());
+    assert_eq!(world.builds.fetched(), vec![app.clone()]);
+    assert!(world.sessions.fetched_since(number, "app", committed));
+    let later = std::time::Instant::now();
+    assert!(
+        !world.sessions.fetched_since(number, "app", later),
+        "a fetch begun before a commit did not bring it"
+    );
+
+    // One that fails brought nothing anyone may count on.
+    world.builds.fetch_fails_with(Some("the link went"));
+    world.sessions.bring_home_soon(number, "app");
+    settled();
+    assert!(!world.sessions.fetched_since(number, "app", later));
+    world.builds.fetch_fails_with(None);
+
+    // A commit made after it is fetched for too, with the program still running.
+    world.sessions.bring_home_soon(number, "app");
+    settled();
+    assert_eq!(world.builds.fetched(), vec![app.clone(), app.clone(), app]);
+    assert!(world.sessions.fetched_since(number, "app", later));
+    assert_eq!(world.builds.most_fetching_at_once(), 1);
+}
+
+#[test]
+fn a_chat_on_this_machine_has_nothing_to_bring_home() {
+    let world = a_world();
+    world.sessions.bring_home_soon(41, "app");
+    assert!(lock(&world.sessions.shared.ending).is_empty());
+    assert!(world.builds.fetched().is_empty());
+}
+
 #[test]
 fn a_chat_on_a_pool_is_named_by_its_pool_and_one_here_by_none() {
     let world = a_world();

@@ -590,6 +590,21 @@ pub trait SessionHost: Send + Sync {
         Vec::new()
     }
 
+    /// **Asks for what chat `id` of `workspace` committed on its pool's runner to come back, with
+    /// its program still running** (#9796), and returns at once. One fetch runs for a pool and
+    /// workspace at a time, and whatever asks meanwhile shares one more. Nothing, for a chat on
+    /// this machine, or on a fresh runner of its own, whose work comes back whole as it ends.
+    fn bring_home_soon(&self, id: u32, workspace: &str) {
+        let _ = (id, workspace);
+    }
+
+    /// Whether a fetch of `workspace` from the pool chat `id` runs on began after `since` and
+    /// finished with no failure (#9796).
+    fn fetched_since(&self, id: u32, workspace: &str, since: std::time::Instant) -> bool {
+        let _ = (id, workspace, since);
+        false
+    }
+
     /// [`Self::fetch_back`] from a pool `workspace` no longer runs on (#4590): it is told nothing
     /// of what this machine has but what came back from it.
     fn fetch_back_left(&self, workspace: &str, pool: &str) -> Vec<String> {
@@ -1524,6 +1539,10 @@ pub(crate) mod pretend {
         /// Each fetch back it was asked for, by workspace and pool, and how many ran at once
         /// at most (#2046).
         fetched: Mutex<Vec<(String, String)>>,
+        /// Each chat whose commits it was asked to bring home while it runs (#9796).
+        home_asked: Mutex<Vec<(u32, String)>>,
+        /// Whether it says a fetch has finished since a chat's commit (#9796).
+        has_fetched: AtomicBool,
         /// Why a fetch back fails, while a test says one does: a fresh runner's whole fetch too.
         fetch_fails: Mutex<Option<String>>,
         /// What it says is not home, while a test says so ([`Pretend::not_home_says`]).
@@ -1629,6 +1648,16 @@ pub(crate) mod pretend {
 
         pub fn fetched(&self) -> Vec<(String, String)> {
             lock(&self.seen.fetched).clone()
+        }
+
+        /// Says from now on that a fetch has finished since every chat's commit (#9796).
+        pub fn has_fetched(&self) {
+            self.seen.has_fetched.store(true, Ordering::SeqCst);
+        }
+
+        /// Each chat, and its workspace, whose commits it was asked to bring home (#9796).
+        pub fn home_asked(&self) -> Vec<(u32, String)> {
+            lock(&self.seen.home_asked).clone()
         }
 
         /// Each fetch back fails with `why` from now on, or none where it is `None`.
@@ -2232,6 +2261,12 @@ pub(crate) mod pretend {
         }
         fn let_go_of_its_link(&self) {
             *lock(&self.seen.links_let_go) += 1;
+        }
+        fn bring_home_soon(&self, id: u32, workspace: &str) {
+            lock(&self.seen.home_asked).push((id, workspace.to_owned()));
+        }
+        fn fetched_since(&self, _id: u32, _workspace: &str, _since: std::time::Instant) -> bool {
+            self.seen.has_fetched.load(Ordering::SeqCst)
         }
         fn fetch_back(&self, workspace: &str, pool: &str) -> Vec<String> {
             let now = self.seen.fetching.fetch_add(1, Ordering::SeqCst) + 1;

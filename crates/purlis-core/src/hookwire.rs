@@ -3153,6 +3153,15 @@ pub struct CommitRefused {
 /// (FD-30).
 pub type Refused = Box<dyn Fn(CommitRefused) -> std::io::Result<()> + Send + Sync + 'static>;
 
+/// **A runner's host made a commit for a chat it composed in a branch folder** (#9796): a prompt
+/// to fetch, with the chat still open, and no more. It names no commit, branch or folder, since
+/// the window takes none of them from a runner: what came is what its own fetch brought.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitMade {
+    /// The app's number for the chat it was made for.
+    pub chat: u32,
+}
+
 /// A tool hook ran: what the host's event log records of it (FD-9, #649).
 ///
 /// **Neither a report nor an ask, and it moves no chat.** Every tool hook `charter hook`

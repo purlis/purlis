@@ -988,6 +988,12 @@ pub struct Chats {
     /// ([`Chats::start_ready_instead_of`]), its ids and where it stood in a lineage, and for
     /// Resume on its ended band ([`Chats::resume_ended`]), the whole of it.
     let_go: Mutex<HashMap<u32, Chat>>,
+    /// When each open chat's runner last said it made a commit for it (#9796), which only a fetch
+    /// begun since can have brought. In memory alone: a window started since knows of none.
+    made_there: Mutex<HashMap<u32, std::time::Instant>>,
+    /// The chats a thread is about to ask a fetch for ([`Chats::bring_home_soon`]): one at a time
+    /// for each, however fast its runner says it committed.
+    asking_home: Mutex<std::collections::BTreeSet<u32>>,
     /// Told when a chat that was announced turned out not to start.
     #[allow(clippy::type_complexity)]
     never_started: Mutex<Option<Box<dyn Fn(u32) + Send + Sync>>>,
@@ -2004,6 +2010,8 @@ impl Chats {
             pools_in: None,
             profiles_on_pools: None,
             let_go: Mutex::new(HashMap::new()),
+            made_there: Mutex::default(),
+            asking_home: Mutex::default(),
             never_started: Mutex::new(None),
             shipped: crate::Shipped::default(),
             open: Default::default(),
@@ -4232,6 +4240,37 @@ impl Chats {
     /// The pool chat `session` runs on, where it runs on a pool's runner (#2046).
     pub fn pool_of(&self, session: u32) -> Option<String> {
         self.sessions.pool_of(session)
+    }
+
+    /// Notes that chat `session`'s runner said it made a commit for it just now (#9796): whether
+    /// [`Self::bring_home_soon`] is to be called for it, as it is not where a call is on its way.
+    /// Waits on no lock a link may be waited on under.
+    pub fn committed_there(&self, session: u32) -> bool {
+        lock(&self.made_there).insert(session, std::time::Instant::now());
+        lock(&self.asking_home).insert(session)
+    }
+
+    /// No call of [`Self::bring_home_soon`] is on its way for chat `session`.
+    pub fn asks_home_no_more(&self, session: u32) {
+        lock(&self.asking_home).remove(&session);
+    }
+
+    /// Where what chat `session` last committed on its runner is: `None` where this window heard
+    /// of no commit, and else whether a fetch begun since has finished.
+    pub fn fetched_since_its_commit(&self, session: u32) -> Option<bool> {
+        let made = lock(&self.made_there).get(&session).copied()?;
+        let workspace = self.workspace_of(session)??;
+        Some(self.sessions.fetched_since(session, &workspace, made))
+    }
+
+    /// **Asks for what chat `session` committed on a pool's runner, with the chat still open**
+    /// (#9796), and waits for no fetch. Nothing, for a chat of this machine or of no workspace.
+    pub fn bring_home_soon(&self, session: u32) {
+        // First, so a commit said from here on asks again.
+        self.asks_home_no_more(session);
+        if let Some(Some(workspace)) = self.workspace_of(session) {
+            self.sessions.bring_home_soon(session, &workspace);
+        }
     }
 
     /// Whether Move here brings back a clone the runner chat `session` runs on made (#3811).
@@ -7299,6 +7338,7 @@ impl Chats {
         lock(&self.starting_at).remove(&session);
         lock(&self.untaken).remove(&session);
         lock(&self.ended).remove(&session);
+        lock(&self.made_there).remove(&session);
         let gone = lock(&self.open).remove(&session);
         if let Some(id) = gone.as_ref().and_then(|one| one.chat.identity.id.as_ref()) {
             lock(&self.one_jobs).remove(id);

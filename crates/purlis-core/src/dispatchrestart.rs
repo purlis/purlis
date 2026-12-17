@@ -740,6 +740,7 @@ fn branch_of(dispatch: &dispatchrecord::Record) -> Option<handback::Branch> {
     Some(handback::Branch {
         name: tree.branch.clone()?,
         repo: tree.repo.clone(),
+        home: None,
     })
 }
 
