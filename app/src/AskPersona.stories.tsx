@@ -166,7 +166,7 @@ export const SeveralReposNoneChosen: Story = {
     await expect(await radio(page, "A branch of its own there")).toBeChecked();
     await userEvent.tab();
     await untilFocused(() => page.getByLabelText("Repo"), "Tab reaches the unset select");
-    await expect(page.getByText("Choose a repo.")).toBeVisible();
+    await waitFor(() => expect(page.getByText("Choose a repo.")).toBeVisible());
     await expect(page.getByRole("button", { name: "Ask devops" })).toBeDisabled();
   },
 };
@@ -207,7 +207,7 @@ export const AnotherWorkspaceOnAPool: Story = {
   play: async ({ canvasElement, args }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await radio(page, "Another workspace"));
-    await expect(page.getByText("Choose a workspace.")).toBeVisible();
+    await waitFor(() => expect(page.getByText("Choose a workspace.")).toBeVisible());
     page.getByLabelText("Workspace").focus();
     await pickHere(page, "docs");
     await expect(page.getByLabelText("Runs on")).toHaveTextContent(
@@ -218,7 +218,7 @@ export const AnotherWorkspaceOnAPool: Story = {
     await userEvent.tab();
     await expect(page.getByRole("checkbox", { name: "A branch of its own there" })).toHaveFocus();
     await userEvent.keyboard(" ");
-    await expect(page.getByText("Choose a repo.")).toBeVisible();
+    await waitFor(() => expect(page.getByText("Choose a repo.")).toBeVisible());
     await userEvent.tab();
     await pickHere(page, "runner-image");
     await userEvent.click(page.getByRole("button", { name: "Ask devops on pool ci" }));
