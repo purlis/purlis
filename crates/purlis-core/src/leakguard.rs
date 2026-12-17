@@ -1767,9 +1767,10 @@ struct Doubts {
 /// prints an environment printed (`eval "$(ssh-agent -s)"`, `fnm env`, `brew shellenv`):
 /// assignments and exports, which move the shell nowhere (#9061). The program is named bare or
 /// from where it is installed, with flags alone. Only the first commands of a line: nothing
-/// before them can have put another program behind the name. Any other `eval`, quoted apart or
-/// not, leaves the answer no.
-fn only_prints_an_environment(raw: &str) -> bool {
+/// before them can have put another program behind the name. `evals` is how many commands of
+/// `raw` are an `eval` as the shell reads them: one more than the printers there, or any other
+/// `eval` in the text, quoted apart or not, leaves the answer no.
+fn only_prints_an_environment(raw: &str, evals: usize) -> bool {
     static PRINTER: OnceLock<Regex> = OnceLock::new();
     let printer = PRINTER.get_or_init(|| {
         let run = r"\$\([ \t]*(?:(?:/usr/bin/)?ssh-agent(?:[ \t]+-[ks])*|fnm[ \t]+env(?:[ \t]+--?[\w=-]+)*|(?:(?:/opt/homebrew|/usr/local|/home/linuxbrew/\.linuxbrew)/bin/)?brew[ \t]+shellenv(?:[ \t]+[a-z]+)?)[ \t]*\)";
@@ -1779,6 +1780,7 @@ fn only_prints_an_environment(raw: &str) -> bool {
         .expect("the environment printer pattern compiles")
     });
     let mut rest = raw;
+    let mut printers = 0;
     loop {
         rest = rest.trim_start_matches([' ', '\t', '\n', ';', '&']);
         // The command ends there: a word after it is more for `eval` to run.
@@ -1791,6 +1793,10 @@ fn only_prints_an_environment(raw: &str) -> bool {
             break;
         };
         rest = &rest[found.end()..];
+        printers += 1;
+    }
+    if printers != evals {
+        return false;
     }
     let mut rest = rest.to_owned();
     rest.retain(|c| !matches!(c, '\'' | '"' | '\\'));
@@ -1898,7 +1904,16 @@ impl Doubts {
                     .any(|w| matches!(w[0].as_str(), "for" | "select") && names_place(&w[1]))
                 || (base == "eval"
                     && args().next().is_some()
-                    && !(outermost && *prints.get_or_init(|| only_prints_an_environment(raw))))
+                    && !(outermost
+                        && *prints.get_or_init(|| {
+                            let evals = segments
+                                .iter()
+                                .filter(|seg| {
+                                    base_lower(&shellwrap::split_env_chdir(seg).prog) == "eval"
+                                })
+                                .count();
+                            only_prints_an_environment(raw, evals)
+                        })))
                 || (base == "trap"
                     && args().any(|w| {
                         w.split(|c: char| c.is_whitespace() || ";&|(){}".contains(c))
@@ -4358,7 +4373,9 @@ fn git_handed(args: &[String], fed: bool) -> Vec<String> {
         globals.extend(
             rest.iter()
                 .filter(|w| w.starts_with("--"))
-                .filter_map(|w| w.split_once('=').map(|(_, value)| value.to_owned())),
+                .filter_map(|w| w.split_once('='))
+                .filter(|(option, _)| !LEAVES_OUT.contains(option))
+                .map(|(_, value)| value.to_owned()),
         );
         return globals;
     }
