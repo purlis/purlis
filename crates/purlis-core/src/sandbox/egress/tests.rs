@@ -2702,3 +2702,66 @@ fn a_pin_on_a_forge_covers_every_name_the_route_serves_for_it_and_its_door_is_ne
         );
     }
 }
+
+#[test]
+fn the_address_list_is_required_before_any_connect() {
+    let (_listener, port) = an_echo_server();
+    let reach = Reach::open(vec![exactly(port), format!("192.0.2.1:{port}")]);
+    assert!(matches!(
+        super::connect(LOOPBACK, port, &reach, None),
+        super::Connected::To(_)
+    ));
+    assert!(matches!(
+        super::connect("192.0.2.1", port, &reach, None),
+        super::Connected::OnlyLocal
+    ));
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_is_told_once_until_it_is_read_again() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for port in 1..20 {
+        refusals.heard_local("169.254.169.254", port);
+    }
+    let before = heard.local().len();
+    let refused = || {
+        let one = refusals.clone();
+        one.heard_unread(|| one.tell_local(super::UNREAD_HOST, 0));
+    };
+    let unread = format!("{}:0", super::UNREAD_HOST);
+    for _ in 0..3 {
+        refused();
+    }
+    assert_eq!(heard.local()[before..], [unread.clone()]);
+    refusals.addresses_read();
+    for _ in 0..3 {
+        refused();
+    }
+    assert_eq!(heard.local()[before..], [unread.clone(), unread]);
+    assert!(heard.refused().is_empty(), "never kept as a host to allow");
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_counts_as_told_only_once_its_telling_is_handed_over() {
+    let refusals = Heard::default().serving(Reach::open(Vec::new())).refusals;
+    refusals.heard_unread(|| {
+        assert!(refusals.unread_told.try_lock().is_err(), "held until then");
+    });
+    assert!(*refusals.unread_told.lock().expect("a lock"));
+    // With nobody to tell there is nothing to hand over, and nothing counts as told.
+    let nobody = Refusals::default();
+    nobody.heard_unread(|| panic!("handed to nobody"));
+    assert!(!*nobody.unread_told.lock().expect("a lock"));
+}
+
+/// What a proxy on a runner told of it is told here each time, since it told it once itself.
+#[test]
+fn an_unread_address_list_a_runner_s_proxy_tells_again_is_told_again() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for _ in 0..2 {
+        refusals.heard_local(super::UNREAD_HOST, 0);
+    }
+    assert_eq!(heard.local().len(), 2);
+}

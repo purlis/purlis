@@ -2483,15 +2483,18 @@ fn each_preset_has_the_name_settings_shows_it_by() {
 #[test]
 fn settings_counts_the_hosts_a_chat_is_granted_besides_its_presets() {
     let host = |written: &str| hosts::Host::parse(written).expect("a host");
-    let counted = counted_hosts(&hosts::off_this_machine(
-        hosts::in_force(
-            &[host("api.example.com"), host("10.0.0.5")],
-            &[host("api.example.com"), host("tools.example.org")],
-            &[],
-            &hosts::Locks::default(),
-        ),
-        &["10.0.0.5".parse().expect("an address")],
-    ));
+    let counted = counted_hosts(
+        &hosts::off_this_machine(
+            hosts::in_force(
+                &[host("api.example.com"), host("10.0.0.5")],
+                &[host("api.example.com"), host("tools.example.org")],
+                &[],
+                &hosts::Locks::default(),
+            ),
+            Some(&["10.0.0.5".parse().expect("an address")]),
+        )
+        .given,
+    );
     // This machine's own address reaches nothing, and a host yours repeats is the project's.
     assert_eq!(
         counted,
@@ -2702,6 +2705,7 @@ fn compiled(denied: Denied, os: Os) -> Compiled {
         homes: Homes::default(),
         widened: Widened::default(),
         own_temp_only: false,
+        hosts_not_given: Vec::new(),
     }
 }
 
@@ -9520,7 +9524,7 @@ fn a_chat_at_every_level_starts_with_its_harness_own_check() {
             };
             let decided = decide(harness, &root, &on, &|_| true, None, None);
             let mut applied = match decided {
-                Ok(Some(Decided::Sandboxed(applied))) => Some(applied),
+                Ok(Some(Decided::Sandboxed(applied))) => Some(*applied),
                 Ok(Some(Decided::Unsandboxed(_))) if level == "off" => None,
                 other => panic!("{harness:?} at {level}: {other:?}"),
             };

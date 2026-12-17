@@ -29,6 +29,7 @@
 
 use std::path::{Path, PathBuf};
 
+use purlis_linux_sandbox::refusal::{ADDRESSES_NOT_READ, OWN_ADDRESS};
 pub use purlis_linux_sandbox::refusal::{Refusal, Tell};
 
 use super::denial::{Denial, Witness};
@@ -55,6 +56,19 @@ pub fn block_of_in(
         Some(had) if had.starts_with('/') => had,
         _ => refusal.target.as_str(),
     };
+    // This machine's own address, or one that could not be judged: neither is an internet address.
+    let connect = |kind| Block {
+        operation: Operation::Connect,
+        kind,
+        ours: false,
+    };
+    if named == ADDRESSES_NOT_READ {
+        return Some((connect(Kind::UnreadAddresses), None));
+    }
+    if let Some(address) = named.strip_prefix(OWN_ADDRESS) {
+        let address = address.parse::<std::net::SocketAddr>().ok()?;
+        return Some((connect(Kind::OwnAddress), Some(address.to_string())));
+    }
     let denial = Denial {
         witness: Witness::Kernel,
         process: refusal.process.as_deref(),
@@ -97,7 +111,11 @@ pub fn tells(block: &Block) -> bool {
         (Operation::Write | Operation::Read | Operation::File, _)
             | (
                 Operation::Connect,
-                Kind::LocalSocket | Kind::LocalService | Kind::Address
+                Kind::LocalSocket
+                    | Kind::LocalService
+                    | Kind::Address
+                    | Kind::OwnAddress
+                    | Kind::UnreadAddresses
             )
             | (Operation::Listen, Kind::LocalService | Kind::System)
     )

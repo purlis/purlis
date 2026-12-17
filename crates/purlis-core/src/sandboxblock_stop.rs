@@ -77,13 +77,14 @@ fn block(target: Option<Target>, tool: Option<&str>, reported: Reported) -> Stop
 pub fn target_of(kind: Kind, named: Option<&str>, root: &Path) -> Option<Target> {
     let named = named.map(str::trim).filter(|named| !named.is_empty());
     match kind {
-        Kind::Host | Kind::Address => {
+        Kind::Host | Kind::Address | Kind::OwnAddress => {
             let named = named?;
             super::named_host(named)
                 .and_then(|host| Target::host(&host).ok())
                 .or_else(|| Target::host(named).ok())
         }
         Kind::LocalService | Kind::RunnerService => Target::service(named?).ok(),
+        Kind::UnreadAddresses => None,
         // A socket by its file's name: a path is a folder's, and this is no folder.
         Kind::LocalSocket => Target::service(Path::new(named?).file_name()?.to_str()?).ok(),
         // The system service by its name, and where the refusal named none, the kind of service

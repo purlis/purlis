@@ -10,9 +10,10 @@
 //!
 //! What is read is what purlis writes, and nothing else: `allow` and `deny` rules on files and
 //! on outbound connections, with `subpath`, `literal`, `regex`, `vnode-type`, `require-all`,
-//! `require-any` and `require-not` filters, `remote ip` and `remote unix-socket`, and the one
-//! socket a chat may serve on, `network-bind` with `local unix-socket` (#2019; a listen's
-//! `network-inbound` has no counterpart here, where a socket is held at its bind). The last
+//! `require-any` and `require-not` filters, `remote ip`, `remote unix-socket` and
+//! `socket-domain AF_INET6`, and the one socket a chat may serve on, `network-bind` with
+//! `local unix-socket` (#2019; a listen's `network-inbound` has no counterpart here, where a
+//! socket is held at its bind). The last
 //! rule that matches an operation decides it, as in Seatbelt; none matching refuses it. A rule
 //! on something Linux has no counterpart of (a Mach service, an Apple event) is set aside. Any
 //! other construct refuses the whole profile, so a rule purlis starts writing is never ignored
@@ -126,8 +127,9 @@ impl Kind {
 /// Where a connection goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remote<'a> {
-    /// An internet address and port.
-    Ip { ip: IpAddr, port: u16 },
+    /// An internet address and port, and whether it is one of this machine's
+    /// ([`on_this_machine`]).
+    Ip { ip: IpAddr, port: u16, here: bool },
     /// A unix socket by its path, or `None` for one with no path (an abstract or unnamed one).
     Unix(Option<&'a Path>),
 }
@@ -173,6 +175,8 @@ enum Filter {
         exact: Option<IpAddr>,
         port: Option<u16>,
     },
+    /// `socket-domain AF_INET6`: an IPv6 connection.
+    Ipv6,
     /// `remote unix-socket`, with its `path-literal` where it names one.
     Unix(Option<PathBuf>),
     /// `remote unix-socket (path-regex …)`: the sockets whose path the pattern matches, as the
@@ -306,7 +310,8 @@ impl Profile {
             if !rule.ops.iter().any(|it| names(it, name)) {
                 continue;
             }
-            if rule.filters.is_empty() || rule.filters.iter().any(|it| it.matches(op)) {
+            if rule.filters.is_empty() || rule.filters.iter().any(|it| it.matches(op, !rule.allow))
+            {
                 allowed = rule.allow;
             }
         }
@@ -434,11 +439,14 @@ fn names(rule: &str, op: &str) -> bool {
 }
 
 impl Filter {
-    fn matches(&self, op: &Op<'_>) -> bool {
+    /// Whether this matches `op`, in a rule that `denies` or one that allows. A denied
+    /// `localhost` is this machine, and an allowed one its loopback interface, where a port
+    /// given to a chat is given.
+    fn matches(&self, op: &Op<'_>, denies: bool) -> bool {
         match (self, op) {
-            (Self::All(all), _) => all.iter().all(|it| it.matches(op)),
-            (Self::Any(any), _) => any.iter().any(|it| it.matches(op)),
-            (Self::Not(it), _) => !it.matches(op),
+            (Self::All(all), _) => all.iter().all(|it| it.matches(op, denies)),
+            (Self::Any(any), _) => any.iter().any(|it| it.matches(op, denies)),
+            (Self::Not(it), _) => !it.matches(op, !denies),
             (Self::Subpath(root), Op::File { path, .. }) => path.starts_with(root),
             (Self::Literal(it), Op::File { path, .. }) => path == it,
             (Self::Regex(regex), Op::File { path, .. }) => regex.is_match(&path.to_string_lossy()),
@@ -449,14 +457,15 @@ impl Filter {
                     exact,
                     port,
                 },
-                Op::Connect(Remote::Ip { ip, port: to }),
+                Op::Connect(Remote::Ip { ip, port: to, here }),
             ) => {
                 let at = match exact {
                     Some(exact) => same_address(*exact, *ip),
-                    None => !local_only || loopback(*ip),
+                    None => !local_only || loopback(*ip) || (denies && *here),
                 };
                 at && port.is_none_or(|port| port == *to)
             }
+            (Self::Ipv6, Op::Connect(Remote::Ip { ip, .. })) => ip.is_ipv6(),
             (Self::LocalUnix(path), Op::BindUnix(to)) => path.as_path() == *to,
             (Self::Unix(path), Op::Connect(Remote::Unix(to))) => match path {
                 None => true,
@@ -492,21 +501,25 @@ impl Filter {
 
 /// Whether `ip` is `exact`, an IPv4 address also by its IPv4-mapped IPv6 form.
 fn same_address(exact: IpAddr, ip: IpAddr) -> bool {
-    let plain = |ip: IpAddr| match ip {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
-        IpAddr::V4(_) => ip,
-    };
-    plain(exact) == plain(ip)
+    exact.to_canonical() == ip.to_canonical()
 }
 
-/// Whether `ip` is this machine's own loopback, as Seatbelt's `localhost` means it.
-fn loopback(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_loopback(),
-        IpAddr::V6(v6) => {
-            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+/// Whether `ip` reaches this machine's loopback interface, as Seatbelt's `localhost` means it:
+/// a loopback address or the unspecified one.
+pub(crate) fn loopback(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    ip.is_loopback() || ip.is_unspecified()
+}
+
+/// **Whether `ip` is an address of this machine**, for [`Remote::Ip`]: its loopback, or one of
+/// `own`, its interfaces' addresses. The list is required: without one (`None`, or empty, since a
+/// machine always has an address) only a given port of the loopback is reached.
+pub fn on_this_machine(ip: IpAddr, own: Option<&[IpAddr]>) -> bool {
+    loopback(ip)
+        || match own {
+            Some(own) if !own.is_empty() => own.iter().any(|one| same_address(*one, ip)),
+            _ => true,
         }
-    }
 }
 
 /// The text a regular expression anchored with `^` matches before its first special character.
@@ -568,6 +581,10 @@ fn filter(expr: &Expr) -> Result<Filter, Unread> {
         "file-mode" => Filter::Any(Vec::new()),
         "remote" => remote(rest)?,
         "local" => local(rest)?,
+        "socket-domain" => match rest {
+            [Expr::Symbol(family)] if family == "AF_INET6" => Filter::Ipv6,
+            _ => return Err(Unread(format!("the socket domain {rest:?}"))),
+        },
         other => return Err(Unread(format!("the filter `{other}`"))),
     })
 }
