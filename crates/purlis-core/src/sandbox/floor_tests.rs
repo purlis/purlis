@@ -2245,52 +2245,119 @@ fn a_link_on_the_way_to_a_held_path_cannot_be_moved_away_at_the_floor() {
     assert!(home.join("real/through").exists());
 }
 
-/// Applied for real: at the floor a chat reaches this Mac only on its proxy's port, on the
-/// loopback interface, whichever form the address takes.
-#[cfg(target_os = "macos")]
-#[test]
-fn the_floor_denies_loopback_in_every_address_form() {
-    let listener = std::net::TcpListener::bind("[::]:0").expect("a service");
-    let port = listener.local_addr().expect("its address").port();
-    let mapped = "::ffff:127.0.0.1";
-    let dials = |profile: &str, ip: &str| {
-        crate::forklock::output(std::process::Command::new("/usr/bin/sandbox-exec").args([
-            "-p",
-            profile,
-            "/usr/bin/nc",
-            "-z",
-            "-w",
-            "5",
-            ip,
-            &port.to_string(),
-        ]))
-        .expect("sandbox-exec runs")
-        .status
-        .success()
-    };
-    let floor = |ports: &[u16]| {
-        seatbelt::floor_profile(&[], &[], &seatbelt::Own::default(), ports, None)
-            .expect("a profile")
-    };
-    let (held, given) = (floor(&[]), floor(&[port]));
-    for ip in ["127.0.0.1", "::1", "0.0.0.0", mapped] {
-        assert!(dials("(version 1)(allow default)", ip), "{ip} answers");
-        assert!(!dials(&held, ip), "{ip}");
-    }
-    for ip in ["127.0.0.1", "::1"] {
-        assert!(dials(&given, ip), "{ip} on the proxy's port");
-    }
-    assert!(!dials(&given, mapped));
+/// The floor's profile with `proxy_ports` served and what `widened` gives.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn floor_with(proxy_ports: &[u16], widened: &crate::sandbox::Widened) -> String {
+    let mut own = seatbelt::Own::default();
+    seatbelt::widen(&mut own, widened).expect("widened");
+    seatbelt::floor_profile(&[], &[], &own, proxy_ports, None).expect("a profile")
 }
 
-/// The rule is macOS's alone: on Linux the supervisor tells each address apart itself.
+/// What `nc` says of a connection to `ip` on `port` under `profile`: whether it was made, and
+/// its words where it was not.
+#[cfg(target_os = "macos")]
+fn dialled(profile: &str, ip: &str, port: u16) -> (bool, String) {
+    let ran = crate::forklock::output(std::process::Command::new("/usr/bin/sandbox-exec").args([
+        "-p",
+        profile,
+        "/usr/bin/nc",
+        "-v",
+        "-z",
+        "-G",
+        "5",
+        ip,
+        &port.to_string(),
+    ]))
+    .expect("sandbox-exec runs");
+    (
+        ran.status.success(),
+        String::from_utf8_lossy(&ran.stderr).into_owned(),
+    )
+}
+
+/// Applied for real: at the floor a chat reaches this Mac only on a port it was given, as its
+/// proxy's, as one a person allowed, or with the project's `ports` off.
+#[cfg(target_os = "macos")]
 #[test]
-fn the_floor_holds_ipv6_whole_on_macos_alone() {
-    let profile = seatbelt::floor_profile(&[], &[], &seatbelt::Own::default(), &[4040], None)
-        .expect("a profile");
-    let held = profile.find(seatbelt::FLOOR_IPV6);
-    assert_eq!(held.is_some(), cfg!(target_os = "macos"));
-    assert!(held < profile.find("(allow network-outbound (remote ip \"localhost:4040\"))"));
+fn the_floor_reaches_this_machine_only_on_a_given_port() {
+    use crate::sandbox::Widened;
+    let listener = std::net::TcpListener::bind("[::]:0").expect("a service");
+    let port = listener.local_addr().expect("its address").port();
+    let also = "::ffff:127.0.0.1";
+    let held = floor_with(&[], &Widened::default());
+    for ip in ["127.0.0.1", "::1", "0.0.0.0", also] {
+        let (made, said) = dialled("(version 1)(allow default)", ip, port);
+        assert!(made, "{ip} answers: {said}");
+        assert!(!dialled(&held, ip, port).0, "{ip}");
+    }
+    let allowed = Widened {
+        ports: vec![port],
+        ..Widened::default()
+    };
+    let ports_off = Widened {
+        every_local: Some(Vec::new()),
+        ..Widened::default()
+    };
+    for (how, given) in [
+        ("the proxy's port", floor_with(&[port], &Widened::default())),
+        ("a port allowed", floor_with(&[], &allowed)),
+        ("ports off", floor_with(&[], &ports_off)),
+    ] {
+        for ip in ["127.0.0.1", "::1"] {
+            let (made, said) = dialled(&given, ip, port);
+            assert!(made, "{ip} with {how}: {said}");
+        }
+        assert!(!dialled(&given, also, port).0, "{how}");
+    }
+}
+
+/// At the floor on macOS another machine's IPv6 address is refused by the sandbox, whatever ports
+/// the chat is given. The address is the documentation range's, which no machine has.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_floor_holds_direct_ipv6_whatever_ports_are_given() {
+    use crate::sandbox::Widened;
+    const REFUSED: &str = "Operation not permitted";
+    let allowed = Widened {
+        ports: vec![443],
+        ..Widened::default()
+    };
+    let ports_off = Widened {
+        every_local: Some(Vec::new()),
+        ..Widened::default()
+    };
+    for (how, profile) in [
+        ("no port", floor_with(&[], &Widened::default())),
+        ("the proxy's port", floor_with(&[443], &Widened::default())),
+        ("a port allowed", floor_with(&[], &allowed)),
+        ("ports off", floor_with(&[], &ports_off)),
+    ] {
+        let (made, said) = dialled(&profile, "2001:db8::1", 443);
+        assert!(!made && said.contains(REFUSED), "{how}: {said}");
+    }
+}
+
+/// On Linux the supervisor judges each address itself, so the floor connects to another machine
+/// over IPv6 as over IPv4.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_floor_on_linux_connects_to_another_machine_over_ipv6() {
+    use purlis_linux_sandbox::profile::{Op, Profile, Remote};
+    let profile = floor_with(&[4040], &crate::sandbox::Widened::default());
+    let read = Profile::parse(&profile).expect("read whole");
+    for (ip, port, here, reached) in [
+        ("2001:db8::1", 443, false, true),
+        ("192.0.2.1", 443, false, true),
+        ("::1", 4040, true, true),
+        ("::1", 4041, true, false),
+    ] {
+        let ip = ip.parse().expect("an address");
+        assert_eq!(
+            read.allows(&Op::Connect(Remote::Ip { ip, port, here })),
+            reached,
+            "{ip} {port}"
+        );
+    }
 }
 
 /// Claude Code pins every folder above a held path, so the floor makes the home's folders above

@@ -217,6 +217,8 @@ pub struct Refusals {
     /// Told each host and port refused by the local-address check (#1664), once each and at
     /// most [`REFUSALS_KEPT`]: never one a person could allow, so never kept in [`Self::refused`].
     local: Option<(Told, Kept)>,
+    /// Whether [`UNREAD_HOST`] was told, shared by its clones.
+    unread_told: Arc<std::sync::atomic::AtomicBool>,
     /// Each host and port refused past the kept ones, as a digest, at most
     /// [`MORE_COUNTED_AT_MOST`], shared by its clones (#1353).
     more: Arc<Mutex<std::collections::HashSet<u64>>>,
@@ -224,6 +226,11 @@ pub struct Refusals {
     /// by its clones: what lets a Notice already up say "and N more".
     more_told: Option<(MoreTold, Arc<std::sync::atomic::AtomicUsize>)>,
 }
+
+/// **What stands for the host where a proxy refused because this machine's own addresses could not
+/// be read** ([`Refused::ThisMachineUnknown`]), told once beside the local addresses on port 0.
+/// No host has a space in its name, so no request names it.
+pub const UNREAD_HOST: &str = "this machine's addresses could not be read";
 
 /// Told how many hosts and ports past the kept ones a [`Refusals`] has counted, each time that
 /// grows (#1353).
@@ -259,6 +266,7 @@ impl Refusals {
             told: Some(told),
             untold: Arc::default(),
             local: None,
+            unread_told: Arc::default(),
             more: Arc::default(),
             more_told: None,
         }
@@ -317,8 +325,15 @@ impl Refusals {
     }
 
     /// Whether `host` on `port`, refused by the local-address check, is to be told: not told
-    /// already, and fewer than [`REFUSALS_KEPT`] were.
+    /// already, and fewer than [`REFUSALS_KEPT`] were. [`UNREAD_HOST`] is told once, however many
+    /// were.
     fn keep_local(&self, host: &str, port: u16) -> bool {
+        if host == UNREAD_HOST {
+            return self.local.is_some()
+                && !self
+                    .unread_told
+                    .swap(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.local
             .as_ref()
             .is_some_and(|(_, seen)| once(seen, host, port))
@@ -1486,13 +1501,21 @@ impl Allowed {
     /// before the client is answered, so the answer waits on no listener, and whoever reads the
     /// record after the answer finds the refusal in it.
     ///
-    /// One refused because this machine's addresses could not be read is counted, and logged,
-    /// and raises no Block: allowing its host would not carry it.
+    /// One refused because this machine's addresses could not be read is counted and logged, and
+    /// raises one Block that names no host, since allowing it would not carry it
+    /// ([`UNREAD_HOST`]).
     fn refused(self: &Arc<Self>, host: &str, port: u16, decision: &Decision) {
         if matches!(decision, Decision::Refused(Refused::ThisMachineUnknown)) {
             tracing::warn!("purlis: a chat's proxy refused a connection: {UNREAD}");
             let target = host_and_port(host, port);
-            self.tell(|tally| tally.heard(&target, decision.word(), Instant::now()));
+            let (allowed, by) = (Arc::clone(self), decision.word());
+            let new = self.refusals.keep_local(UNREAD_HOST, 0);
+            self.later(Box::new(move || {
+                allowed.tell(|tally| tally.heard(&target, by, Instant::now()));
+                if new {
+                    allowed.refusals.tell_local(UNREAD_HOST, 0);
+                }
+            }));
             return;
         }
         let local = matches!(decision, Decision::Refused(Refused::LocalAddress));

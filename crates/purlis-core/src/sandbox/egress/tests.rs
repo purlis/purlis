@@ -2704,7 +2704,7 @@ fn a_pin_on_a_forge_covers_every_name_the_route_serves_for_it_and_its_door_is_ne
 }
 
 #[test]
-fn where_this_machine_s_addresses_cannot_be_read_only_a_listed_loopback_port_is_connected_to() {
+fn the_address_list_is_required_before_any_connect() {
     let (_listener, port) = an_echo_server();
     let reach = Reach::open(vec![exactly(port), format!("192.0.2.1:{port}")]);
     assert!(matches!(
@@ -2715,4 +2715,22 @@ fn where_this_machine_s_addresses_cannot_be_read_only_a_listed_loopback_port_is_
         super::connect("192.0.2.1", port, &reach, None),
         super::Connected::OnlyLocal
     ));
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_is_told_once_however_many_were_refused() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for port in 1..20 {
+        refusals.heard_local("169.254.169.254", port);
+    }
+    let before = heard.local().len();
+    for _ in 0..3 {
+        refusals.clone().heard_local(super::UNREAD_HOST, 0);
+    }
+    assert_eq!(
+        heard.local()[before..],
+        [format!("{}:0", super::UNREAD_HOST)]
+    );
+    assert!(heard.refused().is_empty(), "never kept as a host to allow");
 }

@@ -4135,6 +4135,11 @@ pub(crate) fn serve_recorded(
     for (k, v) in crate::sandbox::tools::home_of_its_own(beside.tmp()) {
         exec::set_var(&mut base, &k, v);
     }
+    // What makes Java and .NET connect over IPv4 at the floor on macOS, as its chat has it: set
+    // here, after the chat's own options were left out, so a run's are purlis's alone.
+    if crate::sandbox::ipv4::wanted(confines.level) {
+        base = crate::sandbox::ipv4::arm(base);
+    }
     // Its git held to the repository judged above (#3868).
     for (k, v) in held_to {
         exec::set_var(&mut base, &k, v);

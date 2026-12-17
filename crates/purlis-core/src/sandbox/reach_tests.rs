@@ -400,7 +400,7 @@ fn a_host_policy_pins_never_allowed_is_pinned_though_a_layer_lists_it() {
 }
 
 #[test]
-fn where_this_machine_s_addresses_cannot_be_read_only_a_listed_loopback_port_is_carried() {
+fn the_address_list_is_required_before_any_host_is_carried() {
     let unknown = Decision::Refused(Refused::ThisMachineUnknown);
     let listed = Reach::of(vec![
         ("127.0.0.1:5432".to_owned(), By::Chat),

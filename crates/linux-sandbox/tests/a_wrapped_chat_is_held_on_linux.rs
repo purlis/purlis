@@ -556,9 +556,9 @@ fn own_address() -> std::net::IpAddr {
 }
 
 /// At the floor a chat reaches this machine only on a port it was given, on the loopback
-/// interface, whichever form the address takes.
+/// interface, and other machines directly.
 #[test]
-fn the_floor_denies_this_machine_in_every_address_form() {
+fn the_floor_reaches_this_machine_only_on_a_given_port() {
     let p = project();
     let listener = TcpListener::bind("0.0.0.0:0").expect("a service");
     let port = listener.local_addr().expect("its address").port();
@@ -583,16 +583,34 @@ fn the_floor_denies_this_machine_in_every_address_form() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     };
-    let mapped = format!("::ffff:{own}");
-    for ip in ["127.0.0.1", "0.0.0.0", "::ffff:127.0.0.1", &own, &mapped] {
+    let also = format!("::ffff:{own}");
+    for ip in ["127.0.0.1", "0.0.0.0", "::ffff:127.0.0.1", &own, &also] {
         assert!(
             TcpStream::connect((ip, port)).is_ok(),
-            "{ip} reaches the service from outside the wrap"
+            "the service answers on {ip}"
         );
         assert_eq!(dial(floor, ip), "EACCES", "{ip}");
     }
     assert_eq!(dial(&given, "127.0.0.1"), "ok");
     assert_eq!(dial(&given, &own), "EACCES");
+    // An address that is not this machine's is the kernel's to answer, so the wrap read this
+    // machine's addresses. The kernel itself refuses a TCP connection to a multicast address, at
+    // once and with no packet sent, whatever network this runs on.
+    for profile in [floor, &given] {
+        assert_eq!(dial(profile, "224.0.0.1"), "ENETUNREACH");
+    }
+}
+
+/// A connection refused on another address of this machine is told as this machine's, never as
+/// an internet address.
+#[test]
+fn a_refused_connection_to_this_machine_s_own_address_is_told_as_this_machine_s() {
+    let p = project();
+    let own = own_address();
+    let (said, told) = run_told(&p, &["tcp", &own.to_string(), "9"]);
+    assert_eq!(said, "EACCES");
+    let line = format!("network-outbound (this machine) {own}:9");
+    assert!(told.lines().any(|one| one == line), "told: {told:?}");
 }
 
 /// A socket listens only where it was bound: one the chat never bound is refused rather than

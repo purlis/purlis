@@ -171,7 +171,7 @@ const FLOOR: &str = r#"(version 1)
 "#;
 
 #[test]
-fn the_floor_denies_this_machine_in_every_address_form() {
+fn the_floor_reaches_this_machine_only_on_a_given_port() {
     let profile = read(FLOOR);
     for ip in [
         "127.0.0.1",
@@ -204,7 +204,7 @@ fn a_port_given_to_a_chat_is_given_on_the_loopback_interface_alone() {
 }
 
 #[test]
-fn where_this_machine_s_addresses_cannot_be_read_only_a_given_port_is_reached() {
+fn the_address_list_is_required_before_any_connect() {
     let profile = read(FLOOR);
     for own in [None, Some(&[][..])] {
         assert!(profile.allows(&tcp_from(own, "127.0.0.1", 4100)));

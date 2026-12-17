@@ -416,7 +416,7 @@ mod routes {
     }
 
     #[test]
-    fn where_this_machine_s_addresses_cannot_be_read_only_its_loopback_is_decided() {
+    fn the_address_list_is_required_before_any_tunnel() {
         let reach = reach().and([("127.0.0.1:5432".to_owned(), By::Chat)]);
         let to = |value: &str| route(value, &Client::default(), &reach, None);
         assert!(matches!(

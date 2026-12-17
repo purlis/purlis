@@ -11,8 +11,9 @@
 //! What is read is what purlis writes, and nothing else: `allow` and `deny` rules on files and
 //! on outbound connections, with `subpath`, `literal`, `regex`, `vnode-type`, `require-all`,
 //! `require-any` and `require-not` filters, `remote ip`, `remote unix-socket` and
-//! `socket-domain AF_INET6`, and the one socket a chat may serve on, `network-bind` with `local unix-socket` (#2019; a listen's
-//! `network-inbound` has no counterpart here, where a socket is held at its bind). The last
+//! `socket-domain AF_INET6`, and the one socket a chat may serve on, `network-bind` with
+//! `local unix-socket` (#2019; a listen's `network-inbound` has no counterpart here, where a
+//! socket is held at its bind). The last
 //! rule that matches an operation decides it, as in Seatbelt; none matching refuses it. A rule
 //! on something Linux has no counterpart of (a Mach service, an Apple event) is set aside. Any
 //! other construct refuses the whole profile, so a rule purlis starts writing is never ignored
@@ -126,7 +127,8 @@ impl Kind {
 /// Where a connection goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Remote<'a> {
-    /// An internet address and port, and whether it is this machine's ([`on_this_machine`]).
+    /// An internet address and port, and whether it is one of this machine's
+    /// ([`on_this_machine`]).
     Ip { ip: IpAddr, port: u16, here: bool },
     /// A unix socket by its path, or `None` for one with no path (an abstract or unnamed one).
     Unix(Option<&'a Path>),
@@ -173,7 +175,7 @@ enum Filter {
         exact: Option<IpAddr>,
         port: Option<u16>,
     },
-    /// `socket-domain AF_INET6`: an IPv6 connection, which the floor's profile names on macOS.
+    /// `socket-domain AF_INET6`: an IPv6 connection.
     Ipv6,
     /// `remote unix-socket`, with its `path-literal` where it names one.
     Unix(Option<PathBuf>),
@@ -437,9 +439,9 @@ fn names(rule: &str, op: &str) -> bool {
 }
 
 impl Filter {
-    /// Whether this matches `op`, in a rule that `denies` or one that allows. `localhost` is
-    /// every address of this machine where it denies and the loopback interface where it allows,
-    /// so a port given to a chat is given there alone.
+    /// Whether this matches `op`, in a rule that `denies` or one that allows. A denied
+    /// `localhost` is this machine, and an allowed one its loopback interface, where a port
+    /// given to a chat is given.
     fn matches(&self, op: &Op<'_>, denies: bool) -> bool {
         match (self, op) {
             (Self::All(all), _) => all.iter().all(|it| it.matches(op, denies)),
@@ -503,16 +505,15 @@ fn same_address(exact: IpAddr, ip: IpAddr) -> bool {
 }
 
 /// Whether `ip` reaches this machine's loopback interface, as Seatbelt's `localhost` means it:
-/// a loopback address, or the unspecified one, which the kernel connects to loopback.
+/// a loopback address or the unspecified one.
 fn loopback(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
     ip.is_loopback() || ip.is_unspecified()
 }
 
 /// **Whether `ip` is an address of this machine**, for [`Remote::Ip`]: its loopback, or one of
-/// `own`, its interfaces' addresses, in either form of an IPv4 one. Where they could not be read
-/// (`None`, or an empty list, since a machine always has one), every address is taken as this
-/// machine's.
+/// `own`, its interfaces' addresses. The list is required: without one (`None`, or empty, since a
+/// machine always has an address) only a given port of the loopback is reached.
 pub fn on_this_machine(ip: IpAddr, own: Option<&[IpAddr]>) -> bool {
     loopback(ip)
         || match own {

@@ -735,18 +735,32 @@ pub fn in_force(
     out
 }
 
+/// The hosts a chat is given, and those it is not for want of this machine's address list
+/// ([`off_this_machine`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OffThisMachine {
+    pub given: Vec<Granted>,
+    /// Each host given as an address, as it is listed, where the list could not be read.
+    pub not_given: Vec<String>,
+}
+
 /// `granted` less each host that is one of `own`, this machine's interface addresses: a LAN or
-/// VPN address of this machine reaches its own services, which no host may (#1341). Where they
-/// could not be read (`None`), every host given as an address is left out: any could be one.
-pub fn off_this_machine(granted: Vec<Granted>, own: Option<&[IpAddr]>) -> Vec<Granted> {
-    granted
-        .into_iter()
-        .filter(|one| {
-            one.host
-                .address()
-                .is_none_or(|ip| own.is_some_and(|own| !own.contains(&ip)))
-        })
-        .collect()
+/// VPN address of this machine reaches its own services, which no host may (#1341). A host given
+/// as an address needs that list to be judged, so without it (`None`) it is not given, and named.
+pub fn off_this_machine(granted: Vec<Granted>, own: Option<&[IpAddr]>) -> OffThisMachine {
+    let mut out = OffThisMachine::default();
+    for one in granted {
+        match (one.host.address(), own) {
+            (None, _) => out.given.push(one),
+            (Some(ip), Some(own)) => {
+                if !own.contains(&ip) {
+                    out.given.push(one);
+                }
+            }
+            (Some(_), None) => out.not_given.push(one.host.to_string()),
+        }
+    }
+    out
 }
 
 /// What a file's `[sandbox] hosts` holds.

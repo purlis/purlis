@@ -6155,6 +6155,8 @@ impl Chats {
             .map(|(said, version)| (said.to_owned(), version));
         let older_version = older.as_ref().map(|(_, version)| *version);
         late.extend(older.map(|(said, _)| said));
+        // The hosts given as an address that this start left out, and why.
+        late.extend(sandbox.and_then(purlis_core::sandbox::Applied::said_of_hosts_not_given));
         // What the project expects and this machine has not allowed (ADR 0093): said in the
         // chat's pane from its start, never first by a tool that failed.
         late.extend(sandbox.and_then(|applied| {
@@ -11255,15 +11257,19 @@ fn refused_by_the_proxy(
             // Block names none, and its Notice offers what a local socket's does.
             // A name of this Mac is that port too (qw384b), from a fixed list, never looked up.
             let target = purlis_core::sandbox::egress::host_and_port(host, port);
+            let host = host.to_owned();
             let _ = std::thread::Builder::new()
                 .name("purlis-refused".into())
                 .spawn(move || {
                     let local = purlis_core::sandbox::localport::named_port(&target);
+                    let unread = host == purlis_core::sandbox::egress::UNREAD_HOST;
                     let block = purlis_core::hookwire::SandboxBlocked {
                         chat,
                         sandbox_blocked: Block {
                             operation: Operation::Connect,
-                            kind: if local.is_some() {
+                            kind: if unread {
+                                Kind::UnreadAddresses
+                            } else if local.is_some() {
                                 Kind::LocalService
                             } else {
                                 Kind::LocalSocket

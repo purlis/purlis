@@ -1147,6 +1147,43 @@ fn an_address_dialled_past_the_proxy_is_a_quiet_line_that_names_it_and_offers_no
     assert_eq!(said.target, None);
 }
 
+/// A connection to another of this machine's addresses, and one purlis could not judge, each say
+/// what to do, offer no Allow and are no quiet line.
+#[test]
+fn a_connection_to_this_machine_s_own_address_or_an_unchecked_one_says_what_to_do() {
+    use purlis_core::sandboxblock::{Block, Kind, Operation};
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path().canonicalize().expect("real");
+    let plane: PlaneId =
+        serde_json::from_value(serde_json::json!(root.display().to_string())).expect("an id");
+    for (kind, target, way) in [
+        (Kind::OwnAddress, Some("192.168.1.7:5432"), "127.0.0.1"),
+        (Kind::UnreadAddresses, None, "network connection"),
+    ] {
+        let said = blocked(
+            &plane,
+            &purlis_core::hookwire::SandboxBlocked {
+                chat: 3,
+                sandbox_blocked: Block {
+                    operation: Operation::Connect,
+                    kind,
+                    ours: false,
+                },
+                harness: Some("codex".to_owned()),
+                target: target.map(str::to_owned),
+                read_back: false,
+                suggested: None,
+                purlis_command: None,
+            }
+            .into(),
+        );
+        assert_eq!(said.offer, BlockOffer::Unsandboxed);
+        assert_eq!(said.target.as_deref(), target);
+        assert!(said.route.expect("what to do").contains(way));
+        assert!(said.quiet.is_none());
+    }
+}
+
 #[test]
 fn a_block_s_notice_offers_allow_only_for_a_host_or_a_folder_and_the_way_out_otherwise() {
     use purlis_core::sandboxblock::{Block, Kind, Operation};

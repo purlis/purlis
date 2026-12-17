@@ -1175,12 +1175,11 @@ pub const FLOOR_HELD: &str = "(deny network-outbound (remote unix-socket))
 (deny network-outbound (remote ip \"localhost:*\"))
 ";
 
-/// What the floor holds of IPv6 on macOS: every direct connection, so loopback is denied in every
-/// address form. An IPv6 host is reached through the chat's proxy; `::1` is given back with each
-/// port that is. On Linux the supervisor reads each address itself, so this is not written there.
+/// What the floor holds of IPv6 on macOS: every direct connection. An IPv6 host is reached through
+/// the chat's proxy, and each port the chat is given is given back after it. On Linux the
+/// supervisor judges each address itself, so this is not written there.
 ///
-/// Written with `socket-domain`, never `remote ip6`: in one profile with `remote ip "localhost:*"`
-/// Seatbelt then no longer applies that rule to IPv4 (measured on macOS 26.2).
+/// Written with `socket-domain` (measured).
 pub const FLOOR_IPV6: &str =
     "(deny network-outbound (require-all (socket-domain AF_INET6) (remote ip \"*:*\")))
 ";
