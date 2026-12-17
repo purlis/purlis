@@ -2153,30 +2153,36 @@ pub fn on_a_runner(repo: &Path, pool: &str) -> Vec<OnARunner> {
     kept.into_iter()
         .filter_map(|one| {
             let branch = one.name.strip_prefix(&prefix)?.to_owned();
-            let here = format!("{HEADS}{branch}");
-            let base = if holds_ref(repo, &here) {
-                here
-            } else {
-                "HEAD".to_owned()
-            };
-            let counted = run(
-                repo,
-                &[
-                    "rev-list",
-                    "--count",
-                    &format!("{base}..{}", one.name),
-                    "--",
-                ],
-            )
-            .ok()?;
-            let ahead = counted.line().parse().unwrap_or_default();
-            Some(OnARunner {
-                branch,
-                oid: one.oid,
-                ahead,
-            })
+            on_a_runner_as(repo, branch, one)
         })
         .collect()
+}
+
+/// `branch` of a runner, as `kept` holds it in `repo`, with what it has that the desktop's branch
+/// of that name, or what the desktop has checked out where it has none, does not.
+fn on_a_runner_as(repo: &Path, branch: String, kept: Ref) -> Option<OnARunner> {
+    let here = format!("{HEADS}{branch}");
+    let base = if holds_ref(repo, &here) {
+        here
+    } else {
+        "HEAD".to_owned()
+    };
+    let counted = run(
+        repo,
+        &[
+            "rev-list",
+            "--count",
+            &format!("{base}..{}", kept.name),
+            "--",
+        ],
+    )
+    .ok()?;
+    let ahead = counted.line().parse().unwrap_or_default();
+    Some(OnARunner {
+        branch,
+        oid: kept.oid,
+        ahead,
+    })
 }
 
 /// **[`on_a_runner`], for a pool `repo`'s workspace no longer runs on** (#4590): what came back
