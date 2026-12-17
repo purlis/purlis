@@ -337,11 +337,7 @@ pub(super) fn first(
             .ok_or(OverLink::NothingProven)?;
         let confirmed =
             confirmed::repos_of_clone(&asks.config, repo).map_err(|_| OverLink::NoConfirmedRepo)?;
-        let linked = Linked {
-            link,
-            project,
-            rel,
-        };
+        let linked = Linked { link, project, rel };
         history(
             &asks,
             &Clone_ {

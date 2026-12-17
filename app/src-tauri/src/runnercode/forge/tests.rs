@@ -330,8 +330,14 @@ fn the_second_ask_gets_only_what_the_first_left() {
     let default = grow("default", half);
     let upstream = grow("upstream", b"up".to_vec());
     grow("mine", b"mine".to_vec());
-    git(&repo, &["update-ref", "refs/remotes/origin/main", &upstream]);
-    git(&repo, &["update-ref", "refs/remotes/origin/trunk", &default]);
+    git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/main", &upstream],
+    );
+    git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/trunk", &default],
+    );
     let outside = Fake {
         serves_not: Some(ForgeRole::Upstream),
         ..forge(

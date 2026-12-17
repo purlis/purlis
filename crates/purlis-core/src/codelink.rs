@@ -868,10 +868,7 @@ pub fn bundle(
         into.into(),
     ];
     args.extend(refs.iter().map(|name| (*name).to_owned()));
-    let known: Vec<&String> = have
-        .iter()
-        .filter(|oid| a_held_commit(repo, oid))
-        .collect();
+    let known: Vec<&String> = have.iter().filter(|oid| a_held_commit(repo, oid)).collect();
     if !known.is_empty() {
         args.push("--not".into());
         args.extend(known.into_iter().cloned());
