@@ -703,11 +703,16 @@ mod tests {
             row.detail.contains("'kept': an old token is still in")
                 && row
                     .detail
-                    .contains("(service purlis/@identity/0123456789abcdef)"),
+                    .contains("(service purlis/@identity/0123456789abcdef, account OP_KEPT_TOKEN)"),
             "{}",
             row.detail
         );
-        assert!(row.hint.ends_with("press Remove it again."), "{}", row.hint);
+        assert!(
+            row.hint
+                .ends_with("Open the tab of vault 'kept' in the app and press Remove it again."),
+            "{}",
+            row.hint
+        );
         assert_eq!(tabs_to_open(&plane.ctx), ["kept", "lost"]);
     }
 
