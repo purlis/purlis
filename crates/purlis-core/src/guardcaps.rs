@@ -1494,16 +1494,18 @@ fn where_the_braces_close(after: &[String]) -> Option<usize> {
 /// is where the lexer cuts and zsh does not: the default runs on past it. Braces that never
 /// close count as open.
 ///
-/// **It fails closed** (O10 round 5). It reads exactly only what it models as zsh does:
-/// single, double and ANSI quotes; a backslash before any character but a newline; `${…}`,
-/// `$(…)` and backquotes; a bare `{…}` inside an expansion's braces, where a double-quoted
-/// expansion reads a `'` as text; a split head's flags made of plain characters; a `#` inside
-/// a word, which is text; and a comment that starts after an unescaped blank, or at the line's
-/// start, outside any expansion or substitution. Anywhere it meets something else it does not
-/// guess: it answers that the braces span a cut, so a line that also names a writer is held.
-/// That is a line continuation anywhere, arithmetic (`((`, `$((`, `$[`), a here-document, any
-/// other `#` at a word's start, flags holding a quote, an escape, an expansion or a stray
-/// brace, and a split head inside backquotes. A line with no split head answers `false` at once.
+/// **It fails closed** (O10 round 5). It reads exactly only what it models as zsh does: single,
+/// double and ANSI quotes; a backslash before any character but a newline; `${…}`, `$(…)` and
+/// backquotes; a bare `{…}` inside an expansion's braces, where a double-quoted expansion reads
+/// a `'` as text; a split head's flags made of plain characters; a `#` inside a word, which is
+/// text; and a comment that starts after an unescaped blank, or at the line's start, outside
+/// any expansion, substitution or parentheses, with no `[[` before it. Anywhere it meets
+/// something else it does not guess: it answers that the braces span a cut, so a line that also
+/// names a writer is held. That is a line continuation anywhere, arithmetic (`((`, `$((`,
+/// `$[`), a here-document, any other `#` at a word's start (in a glob's group or a pattern in
+/// `[[ ]]` zsh reads on across blanks, so a `#` there is text; O10 round 6), flags holding a
+/// quote, an escape, an expansion or a stray brace, and a split head inside backquotes. A line
+/// with no split head answers `false` at once.
 fn braces_span_a_cut(text: &str) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum Frame {
@@ -1597,11 +1599,25 @@ fn braces_span_a_cut(text: &str) -> bool {
     };
     let mut stack: Vec<Frame> = Vec::new();
     let mut before = Before::Blank;
+    // Whether a `(` stands open outside any expansion or substitution, and whether a `#` after
+    // a blank may be text from here on: after a `[[`, or once a `(` or `$(` opens inside an
+    // open `(`, where a `case` pattern's `)` may look like the one that closes the outer.
+    let mut group = false;
+    let mut hash_unsure = false;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
         let top = stack.last().copied();
+        if top.is_none() && c == '[' && next == Some('[') {
+            hash_unsure = true;
+        }
+        if group && ((top.is_none() && c == '(') || (c == '$' && next == Some('('))) {
+            hash_unsure = true;
+        }
+        if top.is_none() && matches!(c, '(' | ')') {
+            group = c == '(';
+        }
         let word_start = before;
         let mut now = Before::Other;
         // Arithmetic, where zsh reads no comment and no quote as this pass does.
@@ -1709,15 +1725,19 @@ fn braces_span_a_cut(text: &str) -> bool {
                         return true;
                     }
                     // A comment, which zsh and the lexer both skip.
-                    '#' if top.is_none() && word_start == Before::Blank => {
+                    '#' if top.is_none()
+                        && word_start == Before::Blank
+                        && !group
+                        && !hash_unsure =>
+                    {
                         while i < chars.len() && chars[i] != '\n' {
                             i += 1;
                         }
                         before = Before::Other;
                         continue;
                     }
-                    // Any other `#` at a word's start: a comment, a glob's (`x(#i)`) or text,
-                    // which this pass does not tell apart.
+                    // Any other `#` at a word's start: a comment, a glob's (`x(#i)`, `x( #|y)`)
+                    // or text, which this pass does not tell apart.
                     '#' if word_start != Before::Other => return true,
                     ' ' | '\t' | '\n' => now = Before::Blank,
                     ';' | '&' | '|' | '(' | ')' => now = Before::Operator,
@@ -3589,6 +3609,51 @@ mod braces_open_at_a_cut_tests {
             ("echo `date` ${(z)f-a} ; b", false),
             ("${(s<)>)f-a} ${(j{,})g} ${(s[;])h} ; b", false),
             ("(( x )) ; $[ y ] ; echo a \\\n b", false),
+        ] {
+            if braces_span_a_cut(text) != spans {
+                wrong.push(format!("{text:?} should answer {spans}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O10 round 6: a `#` after a blank is a comment only outside every `(` and `[[`. In a
+    /// glob's group, or a pattern in `[[ ]]`, zsh reads on across blanks, so it is text there
+    /// and the rest of the line runs. A `)` that may be a `case` pattern's closes no group.
+    #[test]
+    fn a_hash_after_a_blank_in_a_group_or_a_test_holds_the_braces_open() {
+        let mut wrong = Vec::new();
+        for (text, spans) in [
+            (": /( #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(tmp| #) ; ${(z)f-a \\} ; b}", true),
+            (": /(tmp|\n#) ; ${(z)f-a \\} ; b}", true),
+            (": /(b(a) #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(\\) #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(')' #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(${x:-)} #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (
+                ": /( $(case x in a) :;; esac) #|tmp) ; ${(z)f-a \\} ; b}",
+                true,
+            ),
+            (
+                ": /( \"$(case x in a) :;; esac)\" #|tmp) ; ${(z)f-a \\} ; b}",
+                true,
+            ),
+            (
+                ": /( <(case x in a) :;; esac) #|tmp) ; ${(z)f-a \\} ; b}",
+                true,
+            ),
+            ("[[ a == ( #|a) ]] ; ${(z)f-a \\} ; b}", true),
+            ("[[ a == ( #|a) ]] && ${(z)f-a \\} ; b}", true),
+            ("[[ a == a ]] # c\n${(z)f-a} ; b", true),
+            ("(a # c\n) ; ${(z)f-a} ; b", true),
+            ("(a) # it's\n${(z)f-a} ; b", false),
+            ("f() { a; } # it's\n${(z)f-a} ; b", false),
+            ("case x in a) b # it's\n;; esac; ${(z)f-a} ; b", false),
+            ("[ a = a ] # it's\n${(z)f-a} ; b", false),
+            ("echo \\( '(' \"[[\" # it's\n${(z)f-a} ; b", false),
+            ("echo $(a) # it's\n${(z)f-a} ; b", false),
+            (": /(a|tmp) ; [[ a == a ]] ; ${(z)f-a} ; b", false),
         ] {
             if braces_span_a_cut(text) != spans {
                 wrong.push(format!("{text:?} should answer {spans}"));

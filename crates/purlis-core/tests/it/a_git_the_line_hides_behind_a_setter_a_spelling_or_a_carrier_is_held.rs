@@ -634,6 +634,34 @@ fn a_default_cut_behind_text_the_reading_does_not_model_is_held_as_written_plain
     p.refused_as_written_plainly(&rows);
 }
 
+/// The same default, behind a `#` after a blank inside a glob's group or a pattern in `[[ ]]`:
+/// zsh reads on across the blank there, so the `#` is text and the rest of the line runs (O10
+/// round 6).
+const A_DEFAULT_CUT_BEHIND_A_HASH_IN_A_GROUP: &[&str] = &[
+    ": /( #|tmp) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    ": /( #|tmp) ; ${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}}",
+    ": /(tmp| #) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "[[ a == ( #|a) ]] ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "[[ a == ( #|a) ]] && ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "[[ a == ( #|a) ]] ; ${(z)f-env -u \\} -u ; -u cat ${(j::)x} git {sub}}",
+    ": /( #|tmp) ; ${(z)f-env -u x -u ; -u echo git {sub}}",
+    ": /( $(case x in a) :;; esac) #|tmp) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+];
+
+#[test]
+fn a_default_cut_behind_a_hash_in_a_group_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_BEHIND_A_HASH_IN_A_GROUP {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -678,6 +706,8 @@ fn a_line_that_hides_no_git_is_let_through() {
         "echo \\$'x' $'it\\'s'; ${(z)cmd} --version; git status",
         "${(z)cmd} readme#1; git status",
         "echo ${#x} a#b; ${(z)cmd} --version; git status",
+        // A comment after a group has closed (O10 round 6).
+        "(echo a) # it's\n${(z)cmd} --version; git status",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);
