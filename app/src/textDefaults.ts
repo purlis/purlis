@@ -19,6 +19,9 @@ export type TextSizes = Record<Which, number>;
  */
 export const DEFAULT_TEXT: TextSizes = { window: 14, terminal: 13 };
 
+/** **The window's text on a phone** (#9763): 17 px, the size iOS sets body text in. */
+export const PHONE_TEXT = 17;
+
 /** Draws the window's text at `px`: the root's font size, which every `rem` is measured by. */
 export function drawWindowText(px: number, root: HTMLElement = document.documentElement): void {
   root.style.fontSize = `${px}px`;

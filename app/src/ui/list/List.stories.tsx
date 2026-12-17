@@ -281,6 +281,43 @@ export const RowsThatAct: Story = {
   },
 };
 
+/** Chats as a phone lists them: a finger's rows, one with a line under its words. */
+function FingersRows() {
+  const [said, setSaid] = useState("Nothing opened");
+  return (
+    <div style={{ inlineSize: "20rem" }}>
+      <List aria-label="Chats" size="touch" onAction={(key) => setSaid(`Opened ${String(key)}`)}>
+        <ListRow id="4" textValue="Order page">
+          <RowLabel>Order page</RowLabel>
+          <RowTrail>2m</RowTrail>
+          <RowBelow clamp={2}>Run npm install in the shop folder</RowBelow>
+        </ListRow>
+        <ListRow id="7" textValue="Opening hours">
+          <RowLabel>Opening hours</RowLabel>
+        </ListRow>
+      </List>
+      <p role="status">{said}</p>
+    </div>
+  );
+}
+
+/** **A finger's rows** (#9763): each at least 44 px tall, in every density. */
+export const ForAFinger: Story = {
+  render: () => <FingersRows />,
+  play: async ({ canvas, userEvent }) => {
+    const rows = canvas.getAllByRole("row");
+    for (const row of rows)
+      await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await userEvent.tab();
+    await untilFocused(() => rows[0], "A finger's rows: Tab lands on the first row");
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => rows[1], "A finger's rows: Down moves to the next row");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent("Opened 7"));
+  },
+};
+
 /** Skills as the Skill studio's Library lists them: a name and its tags, then a line under. */
 function LinesUnder() {
   return (

@@ -310,6 +310,16 @@ export const QuietLink: Story = {
   play: pressedByTheKeyboard,
 };
 export const Small: Story = { args: { size: "sm", label: "Copy" }, play: pressedByTheKeyboard };
+/** A finger's size (#9763): at least 44 px each way, in every density. */
+export const Touch: Story = {
+  args: { size: "touch", label: "Deny" },
+  play: async (context) => {
+    const box = context.canvas.getByRole("button", { name: "Deny" }).getBoundingClientRect();
+    await expect(box.height).toBeGreaterThanOrEqual(44);
+    await expect(box.width).toBeGreaterThanOrEqual(44);
+    await pressedByTheKeyboard?.(context);
+  },
+};
 export const Large: Story = { args: { size: "lg", label: "Filter" }, play: pressedByTheKeyboard };
 
 /** Disabled: never reached by Tab, so never pressed from the keyboard. */

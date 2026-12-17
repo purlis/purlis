@@ -11,7 +11,7 @@ import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { expect, userEvent, waitFor } from "storybook/test";
 import { cellInTest } from "../.storybook/matrix";
 import { clockNow, clockPinned, pinClock } from "./rowClock";
-import { DEFAULT_TEXT, drawWindowText } from "./textDefaults";
+import { DEFAULT_TEXT, PHONE_TEXT, drawWindowText } from "./textDefaults";
 
 /** The global the screenshot gate puts its picture-taker on (`.storybook/screenshots.setup.ts`),
  *  only where pictures are taken. */
@@ -643,25 +643,33 @@ export function advance(ms: number): void {
   pinClock(clockNow() + ms);
 }
 
+/** A decorator that draws the root's text at `px` for its story, and puts back what it was. */
+const atText =
+  (px: number): Decorator =>
+  (Story) =>
+    createElement(ForItsStory, {
+      hold: () => {
+        const root = document.documentElement;
+        const was = parseFloat(root.style.fontSize);
+        drawWindowText(px, root);
+        return () => {
+          if (Number.isNaN(was)) root.style.removeProperty("font-size");
+          else drawWindowText(was, root);
+        };
+      },
+      children: createElement(Story),
+    });
+
 /**
  * **The story at 200% text** (R-464's stand-in, G-6): a decorator that draws the root's text at
  * 28 px, twice the window's 14 px (`textDefaults.ts`), for its story, and puts back what it was
  * after. The window's sizes are rem on that root (`theme/geometry.css`), so text and controls
  * double together. Check it with `expectReadableAtTwiceTheText`.
  */
-export const atTwiceTheText: Decorator = (Story) =>
-  createElement(ForItsStory, {
-    hold: () => {
-      const root = document.documentElement;
-      const was = parseFloat(root.style.fontSize);
-      drawWindowText(DEFAULT_TEXT.window * 2, root);
-      return () => {
-        if (Number.isNaN(was)) root.style.removeProperty("font-size");
-        else drawWindowText(was, root);
-      };
-    },
-    children: createElement(Story),
-  });
+export const atTwiceTheText: Decorator = atText(DEFAULT_TEXT.window * 2);
+
+/** **The story at a phone's text** (#9763): the root at 17 px, what a phone draws body text in. */
+export const atAPhonesText: Decorator = atText(PHONE_TEXT);
 
 const scrollsSideways = (element: Element): boolean => {
   const { overflowX } = getComputedStyle(element);
