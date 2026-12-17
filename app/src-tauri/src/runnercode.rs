@@ -35,9 +35,11 @@ use crate::hostedsessions::{HostLink, NotSent, ThisTry};
 
 mod forge;
 mod resume;
+mod toolarge;
 mod tries;
 
 pub(crate) use forge::Asks as ForgeAsks;
+pub(crate) use toolarge::notices as too_large_to_fetch;
 
 use purlis_core::codelink::kept;
 use purlis_session_protocol::code::SendId;
@@ -458,6 +460,25 @@ fn scratch() -> Result<tempfile::TempDir, String> {
         .map_err(|why| format!("there is no room on this machine to bundle the code: {why}"))
 }
 
+/// **A send of the repository at `rel`, kept at `repo`, landed**: `held`, what the runner then
+/// said it holds, is what the next send leaves out, and, for a workspace's clone, the base the
+/// first fetch back from its pool starts from ([`codelink::note_sent`], #9793).
+fn landed(link: &HostLink, rel: &str, repo: &Path, sent: &Sent, held: Vec<Ref>) {
+    // The project's own repository is never fetched back, so nothing would retire its note.
+    if let Some(pool) = link.pool_reached().filter(|_| !rel.is_empty())
+        && let Err(why) = codelink::note_sent(repo, pool, &held)
+    {
+        tracing::warn!(
+            "purlis: what {} was sent to {pool} at is not noted: {why}",
+            shown(rel)
+        );
+    }
+    lock(sent).insert(
+        rel.to_owned(),
+        held.into_iter().map(|one| one.oid).collect(),
+    );
+}
+
 /// **Send the repository at `rel` in the project at `root`** to the runner `link` holds
 /// `project` on: the project's own for an empty `rel`, else `workspaces/<workspace>/<repo>`.
 pub(crate) fn send(
@@ -547,10 +568,7 @@ pub(crate) fn send(
         );
     }
     crate::panels::sent_leaving(&repo, left_out);
-    lock(sent).insert(
-        rel.to_owned(),
-        held.into_iter().map(|one| one.oid).collect(),
-    );
+    landed(link, rel, &repo, sent, held);
     Ok(())
 }
 
@@ -638,7 +656,7 @@ fn send_committed(
     });
     match held {
         Ok(held) => {
-            lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
+            landed(link, &rel, repo, sent, core_refs(held));
             Ok(())
         }
         Err(why) => {
@@ -725,9 +743,7 @@ pub(crate) fn move_workspace_to(
                 })
         });
         match moved {
-            Ok(held) => {
-                lock(sent).insert(rel, held.into_iter().map(|one| one.oid).collect());
-            }
+            Ok(held) => landed(link, &rel, &repo, sent, core_refs(held)),
             Err(why) => {
                 lock(sent).remove(&rel);
                 return Err(not_moved(&rel, &why));
@@ -1117,6 +1133,23 @@ pub(crate) fn ended_runs(
         .collect()
 }
 
+/// The commits the runner says it holds of the repository at `rel`: none where it can't say,
+/// which only makes what comes back larger.
+fn says_it_holds(link: &HostLink, project: &str, rel: &str) -> Vec<String> {
+    match link.heads_held(project, rel) {
+        Ok(held) => held
+            .map(|held| held.heads.into_iter().map(|one| one.oid).collect())
+            .unwrap_or_default(),
+        Err(why) => {
+            tracing::info!(
+                "purlis: the runner did not say what it holds of {}: {why}",
+                shown(rel)
+            );
+            Vec::new()
+        }
+    }
+}
+
 /// [`fetch_workspace`], of the clones `clones`.
 #[allow(clippy::too_many_arguments)]
 fn fetch_clones(
@@ -1132,22 +1165,42 @@ fn fetch_clones(
     let mut failed = Vec::new();
     for rel in clones {
         let fetched = scratch().and_then(|scratch| {
+            let asked = toolarge::Asked {
+                link,
+                project,
+                root,
+                rel,
+                pool,
+                left,
+            };
             let through = |have, into: &Path| {
-                link.fetch_code(project, rel, have, into)
+                asked
+                    .unless_still_too_large(have, |have| link.fetch_code(project, rel, have, into))
                     .map(|(heads, wrote)| (core_refs(heads), wrote))
             };
             let repo = folder_of(root, rel)?;
             // A runner of 1.78 gives its chats' turns too (#5427), kept beside its branches.
             if !left && !beside && link.knows_turns() {
                 let through = |have, into: &Path| {
-                    link.fetch_code_with_turns(project, rel, have, into)
+                    asked
+                        .unless_still_too_large(have, |have| {
+                            link.fetch_code_with_turns(project, rel, have, into)
+                        })
                         .map(|(heads, wrote)| (core_refs(heads), wrote))
                 };
                 return codelink::fetch_back_with_turns(&repo, pool, scratch.path(), through)
                     .map_err(|why| why.to_string());
             }
             if left {
-                codelink::fetch_back_left(&repo, pool, beside, scratch.path(), through)
+                let says_it_holds = || says_it_holds(link, project, rel);
+                codelink::fetch_back_left(
+                    &repo,
+                    pool,
+                    beside,
+                    scratch.path(),
+                    says_it_holds,
+                    through,
+                )
             } else if beside {
                 codelink::fetch_back_beside(&repo, pool, scratch.path(), through)
             } else {

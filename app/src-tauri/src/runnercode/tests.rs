@@ -64,6 +64,10 @@ struct Taken {
     claimed: Arc<std::sync::Mutex<Option<CodeRefs>>>,
     /// How many times the runner was asked which heads it holds.
     heads_asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many bundles the runner was asked for, to fetch back (#9793).
+    gives: Arc<std::sync::atomic::AtomicUsize>,
+    /// The most bytes the runner gives in one bundle, where a test sets it.
+    gives_at_most: Arc<std::sync::Mutex<Option<u64>>>,
     /// How long each take of a bundle took the runner's git (#3070).
     took: Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
     /// Told each time a take begins, its bundle wholly read (#9344).
@@ -142,6 +146,26 @@ impl Counting {
             self.taken.bundles.lock().unwrap().push(bytes);
         }
     }
+
+    /// `gave`, refused as a host refuses a bundle past its bound, where a test set one.
+    fn given(
+        &self,
+        into: &Path,
+        gave: Result<(CodeRefs, bool), Refusal>,
+    ) -> Result<(CodeRefs, bool), Refusal> {
+        self.taken
+            .gives
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let bytes = std::fs::metadata(into).map_or(0, |file| file.len());
+        match *self.taken.gives_at_most.lock().unwrap() {
+            Some(most) if gave.is_ok() && bytes > most => Err(Refusal {
+                code: purlis_host::protocol::session::TOO_LARGE.into(),
+                why: format!("the bundle is larger than {most} bytes"),
+                data: None,
+            }),
+            _ => gave,
+        }
+    }
 }
 
 type CodeRefs = Vec<purlis_host::protocol::session::CodeRef>;
@@ -175,7 +199,7 @@ impl purlis_host::Code for Counting {
         have: &[String],
         into: &Path,
     ) -> Result<(CodeRefs, bool), Refusal> {
-        self.moves.give(project, repo, have, into)
+        self.given(into, self.moves.give(project, repo, have, into))
     }
 
     fn take_work(
@@ -225,7 +249,7 @@ impl purlis_host::Code for Counting {
         have: &[String],
         into: &Path,
     ) -> Result<(CodeRefs, bool), Refusal> {
-        self.moves.give_with_turns(project, repo, have, into)
+        self.given(into, self.moves.give_with_turns(project, repo, have, into))
     }
 
     fn clones_of(&self, project: &Path, workspace: &str) -> Result<Vec<String>, Refusal> {
@@ -719,6 +743,93 @@ fn a_workspaces_clones_reach_the_runner_before_a_chat_starts_there_and_its_commi
         "fn log_in() {}\n",
         "the work tree here is untouched"
     );
+}
+
+impl World {
+    /// The clone `web` of `app` holds 256 KiB that does not compress and is sent to the runner,
+    /// whose chat then commits there: the clone here, the one there, and that commit.
+    fn a_large_clone_worked_in_there(&self) -> (PathBuf, PathBuf, String) {
+        let web = self.root.join("workspaces/app/web");
+        let mut seed: u64 = 9793;
+        let noise: Vec<u8> = (0..256 * 1024)
+            .map(|_| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (seed >> 56) as u8
+            })
+            .collect();
+        std::fs::write(web.join("noise.bin"), noise).unwrap();
+        git(&web, &["add", "noise.bin"]);
+        git(&web, &["commit", "-q", "-m", "noise"]);
+        self.sends_its_clones();
+        let there = self.kept().join("workspaces/app/web");
+        let made = committed(&there, "login.rs", "fn log_in() {}\n");
+        *self.taken.gives_at_most.lock().unwrap() = Some(64 * 1024);
+        (web, there, made)
+    }
+
+    /// How many times the runner was asked to bundle its code for a fetch.
+    fn gives(&self) -> usize {
+        self.taken.gives.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// #9793: **a chat dispatched to a pool its workspace does not run on brings its one commit home
+/// on the first fetch**, from a repository whose whole history is past what a fetch carries.
+#[test]
+fn a_pool_runs_one_commit_comes_home_on_the_first_fetch_from_a_history_past_the_bound() {
+    let world = World::new();
+    let (web, _, made) = world.a_large_clone_worked_in_there();
+
+    let failed = world.sessions.fetch_back_left("app", "builds");
+
+    assert_eq!(failed, Vec::<String>::new());
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        made
+    );
+    assert_eq!(world.gives(), 1);
+}
+
+/// #9793: **a fetch refused as too large is not asked again while nothing changes**, and the
+/// Inbox says it once, until the work comes home.
+#[test]
+fn a_fetch_refused_as_too_large_is_not_asked_again_on_the_same_heads_and_is_said_once() {
+    let world = World::new();
+    let (web, there, _) = world.a_large_clone_worked_in_there();
+    *world.taken.gives_at_most.lock().unwrap() = Some(1);
+
+    for _ in 0..3 {
+        let failed = world.sessions.fetch_back_left("app", "builds");
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("1 GiB"), "{failed:?}");
+        assert!(
+            failed[0].contains("Largest code sent to a runner"),
+            "{failed:?}"
+        );
+    }
+    assert_eq!(world.gives(), 1, "the runner bundled once");
+    let said = super::too_large_to_fetch(&world.root);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("pool builds"), "{said:?}");
+    assert!(said[0].contains("push its branch"), "{said:?}");
+
+    // A commit made there since is a change, so it is asked for again.
+    let made = committed(&there, "login.rs", "fn log_in() { done() }\n");
+    assert_eq!(world.sessions.fetch_back_left("app", "builds").len(), 1);
+    assert_eq!(world.gives(), 2);
+
+    *world.taken.gives_at_most.lock().unwrap() = None;
+    let last = committed(&there, "login.rs", "fn log_in() { done(); }\n");
+    assert_eq!(
+        world.sessions.fetch_back_left("app", "builds"),
+        Vec::<String>::new()
+    );
+    assert_ne!(made, last);
+    assert_eq!(
+        git(&web, &["rev-parse", "refs/remotes/builds/fix-login"]),
+        last
+    );
+    assert_eq!(super::too_large_to_fetch(&world.root), Vec::<String>::new());
 }
 
 /// #5427: **a runner chat's turns come back with its code**, over the link, as its runner's host

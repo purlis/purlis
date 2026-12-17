@@ -38,6 +38,39 @@ pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
 /// [`AT_RUNNER`] once the chat that ran there has ended: the branch may be moved once more.
 pub const RAN_AT_RUNNER: &str = "refs/purlis/ran-at-runner/";
 
+/// **What this desktop last sent of a branch to a pool** (#9793), by the commit the runner said
+/// it then held: the base a fetch back from there leaves out, where nothing came back from it yet.
+/// It moves no branch, and no reading of what is safe to delete counts it.
+pub const SENT_TO: &str = "refs/purlis/sent-to/";
+
+/// Notes what pool `pool`'s runner said it holds after a send of the repository at `repo`
+/// ([`SENT_TO`]): each branch at a commit `repo` holds, and nothing else it said.
+pub fn note_sent(repo: &Path, pool: &str, held: &[Ref]) -> Result<(), Refused> {
+    if !super::pool_ok(pool) {
+        return Err(not_allowed(format!("{pool} is no name a pool can have")));
+    }
+    for head in held {
+        let Some(branch) = head.name.strip_prefix(HEADS) else {
+            continue;
+        };
+        if carried(&head.name).is_err() || !super::a_held_commit(repo, &head.oid) {
+            continue;
+        }
+        let ran = run(
+            repo,
+            &[
+                "update-ref",
+                &format!("{SENT_TO}{pool}/{branch}"),
+                &head.oid,
+            ],
+        )?;
+        if !ran.ok() {
+            return Err(git_failed("note what the pool was sent", &ran));
+        }
+    }
+    Ok(())
+}
+
 /// Marks `branch` of the clone at `repo` as sent to run on pool `pool`'s runner
 /// ([`AT_RUNNER`]).
 pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused> {
@@ -106,15 +139,21 @@ pub fn run_ended(root: &Path, cwd: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
-/// **The moves still owed to ended runs on pool `pool`** in the clone at `repo`, listed before
-/// any of its runners is asked for code: a chat that ends while they answer keeps its own.
+/// **What one fetch every runner of pool `pool` answers spends** in the clone at `repo`: the
+/// moves still owed to ended runs, and what it was sent ([`SENT_TO`]), which what came back
+/// stands for from then on. Listed before any of its runners is asked for code: a chat that ends,
+/// or a send that lands, while they answer keeps its own.
 pub fn ended_runs(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
-    Ok(
-        super::refs_under(repo, &[&format!("{RAN_AT_RUNNER}{pool}/")])?
-            .into_iter()
-            .map(|mark| mark.name)
-            .collect(),
-    )
+    Ok(super::refs_under(
+        repo,
+        &[
+            &format!("{RAN_AT_RUNNER}{pool}/"),
+            &format!("{SENT_TO}{pool}/"),
+        ],
+    )?
+    .into_iter()
+    .map(|mark| mark.name)
+    .collect())
 }
 
 /// **What [`ended_runs`] listed is spent**, once every runner of the pool has answered and

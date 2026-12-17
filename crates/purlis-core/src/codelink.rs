@@ -49,9 +49,9 @@ pub mod wants;
 mod folder;
 pub use folder::{branch_folder_of, stand};
 pub use moving::{
-    AT_RUNNER, MOVED, RAN_AT_RUNNER, Work, bring_home, bundle_work, ended_runs, forget_run,
-    give_work, receive_over, retire_runs, run_ended, sent, sent_to_run, take_over, take_work_back,
-    take_work_fresh, work_of,
+    AT_RUNNER, MOVED, RAN_AT_RUNNER, SENT_TO, Work, bring_home, bundle_work, ended_runs,
+    forget_run, give_work, note_sent, receive_over, retire_runs, run_ended, sent, sent_to_run,
+    take_over, take_work_back, take_work_fresh, work_of,
 };
 #[cfg(unix)]
 pub use seed::{Seeded, git_too_old, seed, seed_home};
@@ -1863,23 +1863,39 @@ pub fn fetch_back_beside(
 }
 
 /// [`fetch_back`] from a pool the clone's workspace no longer runs on (#4590): the pool is told
-/// only what came back from it, and nothing of what happened here since.
+/// only what it already has, and nothing of what happened here since: what came back from it, and
+/// what this desktop sent it ([`SENT_TO`], [`AT_RUNNER`], [`RAN_AT_RUNNER`]), so the first fetch
+/// carries what was made there and not the whole history (#9793). Where none of that is held
+/// here, `says_it_holds` is asked: the commits the pool itself names, of which it is told only
+/// those this repository has ([`a_held_commit`]).
 pub fn fetch_back_left(
     repo: &Path,
     pool: &str,
     beside: bool,
     scratch: &Path,
+    says_it_holds: impl FnOnce() -> Vec<String>,
     through: impl FnOnce(Vec<String>, &Path) -> Result<(Vec<Ref>, bool), String>,
 ) -> Result<Vec<Ref>, Refused> {
-    let its_own = format!("refs/remotes/{pool}/");
-    fetch_back_as(
-        repo,
-        pool,
-        Taking::beside(beside),
-        &its_own,
-        scratch,
-        through,
-    )
+    if !a_repository(repo) {
+        return Ok(Vec::new());
+    }
+    let its_own = [
+        format!("refs/remotes/{pool}/"),
+        format!("{AT_RUNNER}{pool}/"),
+        format!("{RAN_AT_RUNNER}{pool}/"),
+        format!("{SENT_TO}{pool}/"),
+    ];
+    let its_own: Vec<&str> = its_own.iter().map(String::as_str).collect();
+    let held = |oids: Vec<String>| -> Vec<String> {
+        oids.into_iter()
+            .filter(|oid| a_held_commit(repo, oid))
+            .collect()
+    };
+    let mut have = held(oids_under(repo, &its_own)?);
+    if have.is_empty() {
+        have = held(says_it_holds());
+    }
+    fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
 }
 
 fn fetch_back_as(
@@ -1893,10 +1909,27 @@ fn fetch_back_as(
     if !a_repository(repo) {
         return Ok(Vec::new());
     }
-    let mut have: Vec<String> = refs_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?
+    let have = oids_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?;
+    fetch_back_having(repo, pool, taking, have, scratch, through)
+}
+
+/// What the refs of `repo` under `prefixes` are at.
+fn oids_under(repo: &Path, prefixes: &[&str]) -> Result<Vec<String>, Refused> {
+    Ok(refs_under(repo, prefixes)?
         .into_iter()
         .map(|one| one.oid)
-        .collect();
+        .collect())
+}
+
+/// A fetch back that tells the runner `repo` has `have`.
+fn fetch_back_having(
+    repo: &Path,
+    pool: &str,
+    taking: Taking,
+    mut have: Vec<String>,
+    scratch: &Path,
+    through: impl FnOnce(Vec<String>, &Path) -> Result<(Vec<Ref>, bool), String>,
+) -> Result<Vec<Ref>, Refused> {
     have.sort();
     have.dedup();
     let into = scratch.join("fetch.bundle");
