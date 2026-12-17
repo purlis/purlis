@@ -10,7 +10,7 @@ anything.
 | `bridge/` | The Rust that Swift calls: pure functions over `crates/client-protocol`. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
 | `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask, and a P-256 key in the Secure Enclave or the Keychain |
 | `UITests/` | Real presses and swipes on the page |
-| `build.sh` | Makes `build/`: the page, the Rust library and the Swift that UniFFI generates |
+| `build.sh` | Makes `dist/`: the page, the Rust library and the Swift that UniFFI generates |
 | `run-trial.sh` | Builds the app, runs it on a simulator of its own and writes what it measured |
 
 ## Run it
@@ -22,7 +22,7 @@ It needs Xcode with an iOS simulator (Xcode > Settings > Components), the Rust t
 sh ios/run-trial.sh
 ```
 
-It writes `ios/build/results/results.txt`, with pictures beside it.
+It writes `ios/dist/results/results.txt`, with pictures beside it.
 
 ## The C interface
 

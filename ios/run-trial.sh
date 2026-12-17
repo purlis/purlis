@@ -7,15 +7,15 @@
 #   sh ios/run-trial.sh
 #
 # It builds the app, makes a simulator of its own, starts the app six times to time it, has a UI
-# test press and swipe the page, and writes what it found to ios/build/results/results.txt. It
+# test press and swipe the page, and writes what it found to ios/dist/results/results.txt. It
 # deletes its simulator and Xcode's output at the end. It installs nothing.
 set -eu
 
 cd "$(dirname "$0")"
 bundle=dev.purlis.phone.trial
 runs=6
-out="$PWD/build/results"
-derived="$PWD/build/xcode"
+out="$PWD/dist/results"
+derived="$PWD/dist/xcode"
 results="$out/results.txt"
 udid=""
 

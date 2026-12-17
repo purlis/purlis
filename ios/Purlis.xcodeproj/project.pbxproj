@@ -22,8 +22,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		A20000000000000000000001 /* purlis_phone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = purlis_phone.swift; path = build/swift/purlis_phone.swift; sourceTree = "<group>"; };
-		A20000000000000000000002 /* web */ = {isa = PBXFileReference; lastKnownFileType = folder; name = web; path = build/web; sourceTree = "<group>"; };
+		A20000000000000000000001 /* purlis_phone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = purlis_phone.swift; path = dist/swift/purlis_phone.swift; sourceTree = "<group>"; };
+		A20000000000000000000002 /* web */ = {isa = PBXFileReference; lastKnownFileType = folder; name = web; path = dist/web; sourceTree = "<group>"; };
 		A20000000000000000000003 /* Purlis.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Purlis.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000004 /* PurlisUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PurlisUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -267,12 +267,12 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/rust";
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/dist/rust";
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "-lpurlis_phone";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.purlis.phone.trial;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/build/swift";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/dist/swift";
 			};
 			name = Debug;
 		};
@@ -287,12 +287,12 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
-				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build/rust";
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/dist/rust";
 				MARKETING_VERSION = 0.1.0;
 				OTHER_LDFLAGS = "-lpurlis_phone";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.purlis.phone.trial;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/build/swift";
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/dist/swift";
 			};
 			name = Release;
 		};

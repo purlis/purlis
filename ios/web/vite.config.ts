@@ -48,5 +48,5 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
   css: { postcss: { plugins: [keyedOnClasses()] } },
-  build: { outDir: at("../build/web"), emptyOutDir: true, target: "safari17" },
+  build: { outDir: at("../dist/web"), emptyOutDir: true, target: "safari17" },
 });
