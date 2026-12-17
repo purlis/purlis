@@ -7,17 +7,20 @@
 //! neither is this computer's own name.
 //!
 //! The system's responder answers the network, not purlis: this starts its command and ends it.
-//! Where there is none, a phone still has the address it pinned.
+//! **It tells the chosen network and no other**, so it is used only where its command keeps to one
+//! interface: macOS's `dns-sd` does, and Avahi's publishing commands do not, so on Linux nothing is
+//! advertised. A phone still has the address it pinned.
+//!
+//! **It ends with this host, however the host ends** ([`tied`]), so none is left behind or started
+//! beside another.
 
 use std::net::Ipv4Addr;
-use std::process::{Child, Command, Stdio};
-
-/// The type of service a phone looks for.
-pub(crate) const SERVICE: &str = "_purlis._tcp";
 
 /// What is advertised, and where it leads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Advert {
+    /// The interface of the network it is told on, and no other.
+    pub(crate) interface: String,
     pub(crate) service: String,
     /// The host's name, without `.local`.
     pub(crate) host: String,
@@ -39,45 +42,31 @@ pub(crate) trait Advertise: Send + Sync {
 pub(crate) struct TheSystem;
 
 impl Advertise for TheSystem {
+    #[cfg(target_os = "macos")]
     fn begin(&self, advert: &Advert) -> Option<Box<dyn Advertised>> {
-        let mut running = Running(Vec::new());
-        for (program, args) in commands(advert) {
-            // One that does not start ends the others, as what runs is dropped.
-            running.0.push(
-                Command::new(program)
-                    .args(args)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .ok()?,
-            );
-        }
-        Some(Box::new(running))
+        let (program, args) = command(advert);
+        Some(Box::new(tied(program, &args).ok()?))
+    }
+
+    /// No command of the system's keeps to one interface.
+    #[cfg(not(target_os = "macos"))]
+    fn begin(&self, _advert: &Advert) -> Option<Box<dyn Advertised>> {
+        None
     }
 }
 
-struct Running(Vec<Child>);
-
-impl Advertised for Running {}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        for one in &mut self.0 {
-            let _ = one.kill();
-            let _ = one.wait();
-        }
-    }
-}
-
-type Asked = (&'static str, Vec<String>);
-
-/// `dns-sd -P`: a service at a host of its own name, at one address.
+/// The type of service a phone looks for.
 #[cfg(target_os = "macos")]
-fn commands(advert: &Advert) -> Vec<Asked> {
-    vec![(
+const SERVICE: &str = "_purlis._tcp";
+
+/// `dns-sd -P`, on one interface: a service at a host of its own name, at one address.
+#[cfg(target_os = "macos")]
+fn command(advert: &Advert) -> (&'static str, Vec<String>) {
+    (
         "/usr/bin/dns-sd",
         vec![
+            "-i".into(),
+            advert.interface.clone(),
             "-P".into(),
             advert.service.clone(),
             SERVICE.into(),
@@ -86,27 +75,87 @@ fn commands(advert: &Advert) -> Vec<Asked> {
             format!("{}.local", advert.host),
             advert.address.to_string(),
         ],
-    )]
+    )
 }
 
-/// Avahi's: the host's address, then the service at that host.
-#[cfg(not(target_os = "macos"))]
-fn commands(advert: &Advert) -> Vec<Asked> {
-    let host = format!("{}.local", advert.host);
-    vec![
-        (
-            "/usr/bin/avahi-publish-address",
-            vec!["-R".into(), host.clone(), advert.address.to_string()],
-        ),
-        (
-            "/usr/bin/avahi-publish-service",
-            vec![
-                "-H".into(),
-                host,
-                advert.service.clone(),
-                SERVICE.into(),
-                advert.port.to_string(),
-            ],
-        ),
-    ]
+/// Runs what it is given until its standard input closes, then ends it.
+#[cfg(any(target_os = "macos", test))]
+const UNTIL_CLOSED: &str =
+    r#""$@" </dev/null & runs=$!; read -r _; kill "$runs" 2>/dev/null; wait "$runs""#;
+
+/// **A program that ends with this process**: it runs until this is dropped or this process ends
+/// in any way, as the system then closes the pipe its shell waits on.
+#[cfg(any(target_os = "macos", test))]
+fn tied(program: &str, args: &[String]) -> std::io::Result<Tied> {
+    use std::process::{Command, Stdio};
+    Command::new("/bin/sh")
+        .args(["-c", UNTIL_CLOSED, "sh", program])
+        .args(args)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(Tied)
+}
+
+#[cfg(any(target_os = "macos", test))]
+struct Tied(std::process::Child);
+
+#[cfg(any(target_os = "macos", test))]
+impl Advertised for Tied {}
+
+#[cfg(any(target_os = "macos", test))]
+impl Drop for Tied {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_home_is_advertised_on_the_chosen_networks_interface_alone() {
+        let (_, args) = command(&Advert {
+            interface: "en0".into(),
+            service: "purlis-a".into(),
+            host: "purlis-b".into(),
+            address: [192, 0, 2, 7].into(),
+            port: 47_810,
+        });
+        assert_eq!(
+            args.join(" "),
+            "-i en0 -P purlis-a _purlis._tcp local 47810 purlis-b.local 192.0.2.7"
+        );
+    }
+
+    /// As the system closes the pipe for a host that was killed.
+    #[test]
+    fn an_advertiser_ends_as_the_pipe_to_its_host_closes() {
+        let folder = tempfile::tempdir().unwrap();
+        let written = folder.path().join("runs");
+        let script = format!("echo $$ > '{}'; exec sleep 600", written.display());
+        let mut tied = tied("/bin/sh", &["-c".into(), script]).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let runs = loop {
+            let said = std::fs::read_to_string(&written).unwrap_or_default();
+            if let Ok(pid) = said.trim().parse::<i32>() {
+                break nix::unistd::Pid::from_raw(pid);
+            }
+            assert!(Instant::now() < until, "it did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(nix::sys::signal::kill(runs, None).is_ok());
+
+        drop(tied.0.stdin.take());
+
+        assert!(tied.0.wait().is_ok());
+        assert!(nix::sys::signal::kill(runs, None).is_err());
+    }
 }

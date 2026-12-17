@@ -19,6 +19,7 @@ use super::networks::{Kind, Own, Router};
 use super::*;
 use crate::asks::answers::hex;
 use crate::phones::PhoneRecord;
+use crate::phones::tests::Log;
 use crate::standin::StandIns;
 
 const HOME: &str = "01J9HME0000000000000000000";
@@ -164,6 +165,7 @@ struct Home {
     hosting: Hosting,
     here: Arc<Here>,
     folder: tempfile::TempDir,
+    log: Log,
     port: u16,
     keeping: tokio::task::JoinHandle<()>,
 }
@@ -186,8 +188,9 @@ fn a_free_port() -> u16 {
         .port()
 }
 
-fn hosting_at(folder: &Path, here: &Arc<Here>) -> Hosting {
+fn hosting_at(folder: &Path, here: &Arc<Here>, log: &Log) -> Hosting {
     Hosting::running_with_its_switch_in(folder, crate::ComposesNothing, StandIns::default())
+        .recording_with(log.clone())
         .keeping_phones_in(folder, HOME)
         .routing_phones_with(
             Arc::new(Arc::clone(here)),
@@ -211,13 +214,15 @@ impl Home {
     }
 
     fn at(folder: tempfile::TempDir, here: Arc<Here>, port: u16) -> Self {
-        let hosting = hosting_at(folder.path(), &here);
+        let log = Log::default();
+        let hosting = hosting_at(folder.path(), &here, &log);
         let route = Arc::clone(hosting.route().unwrap());
         let keeping = tokio::spawn(keep(hosting.clone(), route));
         Self {
             hosting,
             here,
             folder,
+            log,
             port,
             keeping,
         }
@@ -407,6 +412,140 @@ async fn a_link_key_without_its_device_keys_signature_is_refused() {
     let mut link = home.dialled(&keys.link, &home.pinned()).await.unwrap();
     link.say(&keys.proof(&[9; 32])).await.unwrap();
     assert!(link.admitted(Liveness::default()).await.is_err());
+}
+
+/// The phone's handshake is complete and the home waits for its proof as it is removed.
+#[tokio::test]
+async fn a_handshake_begun_before_removal_is_refused_after_it() {
+    let home = Home::new();
+    let (keys, another) = (Keys::new(10), Keys::new(20));
+    home.pair(&keys, PHONE);
+    // The route listens on for this one.
+    home.pair(&another, "01JB2Z3V5K7M9P1R3T5W7Y9A2B");
+    home.turn_on();
+    home.listening().await;
+    let mut link = home.dialled(&keys.link, &home.pinned()).await.unwrap();
+    let proof = keys.proof(link.hash());
+
+    assert!(home.hosting.phones().unwrap().remove(PHONE).unwrap());
+    link.say(&proof).await.unwrap();
+
+    let refused = tokio::time::timeout(PATIENCE, link.admitted(Liveness::default()))
+        .await
+        .unwrap();
+    assert!(
+        matches!(&refused, Err(LinkRefused::ByThePeer(why)) if why == NO_LONGER_PAIRED),
+        "{:?}",
+        refused.err()
+    );
+    assert!(home.linked(&another).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_runners_pinned_key_is_refused_on_the_route() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    let runner = Keys::new(20);
+    *held(&home.here.runner) = Some(runner.link.public());
+    home.turn_on();
+    home.listening().await;
+
+    let refused = home.linked(&runner).await;
+
+    assert!(refused.is_err());
+}
+
+/// Each address of the chosen network, and no other: not every address, nor another network's.
+#[tokio::test]
+async fn the_route_listens_only_on_the_chosen_networks_addresses() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let now = home.route().now().unwrap();
+    assert_eq!(now.listening, [format!("127.0.0.1:{}", home.port)]);
+    // Another program may listen on the port at another address, which a route that listened on
+    // every address would hold.
+    assert!(std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, home.port)).is_ok());
+}
+
+/// A phone's link is answered by the client protocol alone: none of its frames is a command of
+/// the session protocol, whatever it says in them.
+#[tokio::test]
+async fn a_phone_link_never_reaches_the_session_protocol() {
+    use futures::{SinkExt as _, StreamExt as _};
+    use tokio_util::codec::{Framed, LengthDelimitedCodec};
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    for command in [
+        serde_json::json!({"id": 1, "command": "list"}),
+        serde_json::json!({"id": 1, "command": {"remove_phone": {"device": PHONE}}}),
+        serde_json::json!({"call": {"id": 1, "command": "stop_all"}}),
+    ] {
+        let io = home.linked(&keys).await.unwrap();
+        let speaks = Speaks::new([Version {
+            major: purlis_client_protocol::VERSION.0,
+            minor: purlis_client_protocol::VERSION.1,
+        }]);
+        let (_, io) = version::offer_to(io, &speaks, purlis_client_protocol::MAGIC)
+            .await
+            .unwrap();
+        let mut io = Framed::new(io, LengthDelimitedCodec::new());
+        io.send(bytes::Bytes::from(serde_json::to_vec(&command).unwrap()))
+            .await
+            .unwrap();
+        let answered = tokio::time::timeout(PATIENCE, io.next())
+            .await
+            .expect("the link was not ended");
+        assert!(answered.is_none_or(|frame| frame.is_err()), "{command}");
+    }
+    assert!(home.hosting.phones().unwrap().any());
+}
+
+#[tokio::test]
+async fn an_oversized_upgrade_or_hello_is_refused() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let mut upgrade = home.connected().await.unwrap();
+    let long = format!(
+        "GET {} HTTP/1.1\r\nX-Long: {}",
+        websocket::PATH,
+        "x".repeat(websocket::MOST_UPGRADE_BYTES)
+    );
+    upgrade
+        .write_all(&long.as_bytes()[..websocket::MOST_UPGRADE_BYTES])
+        .await
+        .unwrap();
+    let mut said = vec![0u8; 64];
+    let read = tokio::time::timeout(PATIENCE, upgrade.read(&mut said))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(said[..read].starts_with(b"HTTP/1.1 400 "));
+
+    // A hello that says it is longer than any is, with none of it sent.
+    let stream = home.connected().await.unwrap();
+    let mut inside = websocket::asked(stream, "home", Purpose::Phone)
+        .await
+        .unwrap();
+    inside.write_all(link::MAGIC).await.unwrap();
+    inside.write_all(&[0xff, 0xff]).await.unwrap();
+    inside.flush().await.unwrap();
+    let mut rest = Vec::new();
+    let begun = std::time::Instant::now();
+    let _ = tokio::time::timeout(PATIENCE, inside.read_to_end(&mut rest))
+        .await
+        .unwrap();
+    // At once, and not as one too slow.
+    assert!(begun.elapsed() < PROVES_WITHIN);
 }
 
 #[tokio::test]
@@ -638,6 +777,7 @@ async fn the_home_advertises_only_while_it_listens_and_never_its_own_name() {
         assert!(random.bytes().all(|one| one.is_ascii_alphanumeric()));
     }
     assert_ne!(advert.service, advert.host);
+    assert_eq!(advert.interface, "lo0");
 
     home.turn_off();
     home.until(|now| now.listening.is_empty()).await;
@@ -835,6 +975,58 @@ async fn a_used_code_is_refused_at_its_upgrade() {
         .await;
 
     assert!(second.is_err());
+}
+
+#[tokio::test]
+async fn a_pairing_with_the_wrong_number_is_in_the_event_log_without_it() {
+    let home = Home::new();
+    home.turn_on();
+    let keys = Keys::new(10);
+    let scanned = home.code().await;
+    let mut link = home
+        .pairs(&keys, &home.pinned(), scanned.code)
+        .await
+        .unwrap();
+    let said = introduction(&keys, link.hash());
+    link.say(&serde_json::to_vec(&said).unwrap()).await.unwrap();
+    assert_eq!(says(&mut link).await, HomeSays::Waiting {});
+
+    assert!(
+        home.hosting
+            .confirm_phone("no number".into())
+            .await
+            .is_err()
+    );
+
+    tokio::time::timeout(PATIENCE, async {
+        while home.log.said().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(home.log.said(), ["not paired wrong_number of 0"]);
+}
+
+/// Only a handshake that does not know the code is one: not a phone that goes away, or is slow.
+#[tokio::test]
+async fn a_dialer_that_goes_away_or_is_slow_is_not_counted_as_one_without_the_code() {
+    let home = Home::new();
+    home.turn_on();
+    home.code().await;
+
+    let gone = home.connected().await.unwrap();
+    let gone = websocket::asked(gone, "home", Purpose::Pairing)
+        .await
+        .unwrap();
+    drop(gone);
+    let slow = home.connected().await.unwrap();
+    let _slow = websocket::asked(slow, "home", Purpose::Pairing)
+        .await
+        .unwrap();
+    tokio::time::sleep(PROVES_WITHIN + Duration::from_millis(500)).await;
+
+    assert_eq!(home.route().pairing().now().unwrap().tried, 0);
 }
 
 #[tokio::test]

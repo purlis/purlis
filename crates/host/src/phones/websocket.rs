@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **The WebSocket a phone's link travels in, held to the least it needs** (#9759, ADR 0136 §3):
-//! one path, one subprotocol for each of the link's two purposes, no extension, and whole binary
-//! messages no larger than a sealed frame. Anything else ends the connection, and no message of
-//! one is read for what it says: the link inside proves who is there.
+//! one path, one subprotocol for each of the link's two purposes, and whole binary messages no
+//! larger than a sealed frame. An extension a client offers is not agreed to, a ping is answered,
+//! and anything else ends the connection. No message is read for what it says: the link inside
+//! proves who is there.
+//!
+//! **What is inside is one stream of bytes.** A frame of the link may be split over messages, or
+//! share one with the next, so each end joins what the messages carry and reads the link's frames
+//! out of that.
 //!
 //! The frame headers are `tungstenite`'s and the request is read by `httparse`, both without the
 //! rest of an HTTP server, which the host may not link
@@ -25,7 +30,7 @@ use purlis_session_protocol::hostlink::phone::Purpose;
 use sha1::{Digest as _, Sha1};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, ReadBuf};
 use tungstenite::protocol::frame::FrameHeader;
-use tungstenite::protocol::frame::coding::{Data, OpCode};
+use tungstenite::protocol::frame::coding::{Control, Data, OpCode};
 
 /// The one path the route answers.
 pub const PATH: &str = "/purlis";
@@ -35,6 +40,9 @@ pub const MOST_UPGRADE_BYTES: usize = 4096;
 
 /// The most bytes one message carries: a sealed frame and its length.
 pub const MOST_MESSAGE_BYTES: usize = 65_535 + 2;
+
+/// The most bytes a ping carries, as RFC 6455 has it.
+const MOST_PING_BYTES: usize = 125;
 
 /// The most headers a request may have.
 const MOST_HEADERS: usize = 32;
@@ -164,19 +172,18 @@ fn read_request(said: &[u8]) -> Option<(Purpose, String)> {
             .iter()
             .any(|header| header.name.eq_ignore_ascii_case(name))
     };
-    // A browser's page, a body, and an extension.
-    if [
-        "origin",
-        "content-length",
-        "transfer-encoding",
-        "sec-websocket-extensions",
-    ]
-    .into_iter()
-    .any(sent)
+    // It has no body. An extension it offers is passed over, as the answer names none.
+    if ["content-length", "transfer-encoding"]
+        .into_iter()
+        .any(sent)
     {
         return None;
     }
-    one("host")?;
+    let host = one("host")?;
+    // A browser names the page that asks. A phone's system may name the home it asks.
+    if sent("origin") && !one("origin").is_some_and(|origin| is_of(origin, host)) {
+        return None;
+    }
     let upgrades = one("upgrade")?.eq_ignore_ascii_case("websocket")
         && one("connection")?
             .split(',')
@@ -186,6 +193,23 @@ fn read_request(said: &[u8]) -> Option<(Purpose, String)> {
     let key = one("sec-websocket-key")?;
     let sixteen = STANDARD.decode(key).is_ok_and(|key| key.len() == 16);
     (upgrades && sixteen).then(|| (purpose, accept(key)))
+}
+
+/// Whether `origin` is the home at `host` itself, by an address or a name of its own network: no
+/// page of another site's is served there.
+fn is_of(origin: &str, host: &str) -> bool {
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    let its_own = name.parse::<std::net::Ipv4Addr>().is_ok()
+        || name
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .ends_with(".local");
+    its_own
+        && ["http://", "ws://"].iter().any(|scheme| {
+            origin
+                .strip_prefix(scheme)
+                .is_some_and(|at| at.eq_ignore_ascii_case(host))
+        })
 }
 
 fn accept(key: &str) -> String {
@@ -245,6 +269,8 @@ pub struct Stream<S> {
     written: BytesMut,
     /// Whole messages on their way out.
     going: BytesMut,
+    /// What the last ping carried, until it is answered: one answer does for those before it.
+    pinged: Option<BytesMut>,
     closed: bool,
 }
 
@@ -258,6 +284,7 @@ impl<S> Stream<S> {
             inside: BytesMut::new(),
             written: BytesMut::new(),
             going: BytesMut::new(),
+            pinged: None,
             closed: false,
         }
     }
@@ -276,27 +303,34 @@ impl<S> Stream<S> {
         if header.mask.is_some() != (self.role == Role::Home) {
             return ends("a message masked as the other end's");
         }
-        match header.opcode {
-            OpCode::Data(Data::Binary) if header.is_final => {}
-            OpCode::Control(tungstenite::protocol::frame::coding::Control::Close) => {
+        let (control, most) = match header.opcode {
+            OpCode::Data(Data::Binary) if header.is_final => (None, MOST_MESSAGE_BYTES),
+            OpCode::Control(Control::Close) => {
                 self.closed = true;
                 return Ok(false);
             }
+            OpCode::Control(control @ (Control::Ping | Control::Pong)) if header.is_final => {
+                (Some(control), MOST_PING_BYTES)
+            }
             _ => return ends("not a whole binary message"),
-        }
+        };
         let length = usize::try_from(length).unwrap_or(usize::MAX);
-        if length > MOST_MESSAGE_BYTES {
-            return ends("a message larger than a frame of the link");
+        if length > most {
+            return ends("a message larger than one of its kind may be");
         }
         if self.raw.len() - begins < length {
             return Ok(false);
         }
         self.raw.advance(begins);
-        self.inside = self.raw.split_to(length);
+        let mut inside = self.raw.split_to(length);
         if let Some(mask) = header.mask {
-            for (byte, mask) in self.inside.iter_mut().zip(mask.iter().cycle()) {
-                *byte ^= mask;
-            }
+            masked(&mut inside, mask);
+        }
+        match control {
+            None => self.inside = inside,
+            Some(Control::Ping) => self.pinged = Some(inside),
+            // An answer to nothing this end asked.
+            Some(_) => {}
         }
         Ok(true)
     }
@@ -306,15 +340,18 @@ impl<S> Stream<S> {
         if self.written.is_empty() {
             return Ok(());
         }
-        let mut payload = self.written.split();
+        let payload = self.written.split();
+        self.sends(OpCode::Data(Data::Binary), payload)
+    }
+
+    /// Puts one whole message behind those on their way out.
+    fn sends(&mut self, opcode: OpCode, mut payload: BytesMut) -> io::Result<()> {
         let mask = match self.role {
             Role::Home => None,
             Role::Phone => {
                 let mut mask = [0u8; 4];
                 getrandom::fill(&mut mask).map_err(io::Error::other)?;
-                for (byte, mask) in payload.iter_mut().zip(mask.iter().cycle()) {
-                    *byte ^= mask;
-                }
+                masked(&mut payload, mask);
                 Some(mask)
             }
         };
@@ -323,7 +360,7 @@ impl<S> Stream<S> {
             rsv1: false,
             rsv2: false,
             rsv3: false,
-            opcode: OpCode::Data(Data::Binary),
+            opcode,
             mask,
         };
         let mut said = Vec::with_capacity(14 + payload.len());
@@ -336,20 +373,33 @@ impl<S> Stream<S> {
     }
 }
 
-impl<S: AsyncWrite + Unpin> Stream<S> {
-    fn poll_gone(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while !self.going.is_empty() {
-            let sent = ready!(Pin::new(&mut self.io).poll_write(cx, &self.going))?;
-            if sent == 0 {
-                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
-            }
-            self.going.advance(sent);
-        }
-        Poll::Ready(Ok(()))
+/// Masks `bytes` with `mask`, or takes it off them.
+fn masked(bytes: &mut [u8], mask: [u8; 4]) {
+    for (byte, mask) in bytes.iter_mut().zip(mask.iter().cycle()) {
+        *byte ^= mask;
     }
 }
 
-impl<S: AsyncRead + Unpin> AsyncRead for Stream<S> {
+impl<S: AsyncWrite + Unpin> Stream<S> {
+    /// Sends every message on its way out, and the answer to a ping behind them.
+    fn poll_gone(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        loop {
+            while !self.going.is_empty() {
+                let sent = ready!(Pin::new(&mut self.io).poll_write(cx, &self.going))?;
+                if sent == 0 {
+                    return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+                }
+                self.going.advance(sent);
+            }
+            let Some(pinged) = self.pinged.take() else {
+                return Poll::Ready(Ok(()));
+            };
+            self.sends(OpCode::Control(Control::Pong), pinged)?;
+        }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<S> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -367,6 +417,13 @@ impl<S: AsyncRead + Unpin> AsyncRead for Stream<S> {
             }
             if this.taken()? || this.closed {
                 continue;
+            }
+            // Answered as it is read, since this end may have nothing to write for a while. What
+            // does not go out now goes at the next read or write.
+            if this.pinged.is_some()
+                && let Poll::Ready(sent) = this.poll_gone(cx)
+            {
+                sent?;
             }
             let mut read = [0u8; 8 * 1024];
             let mut more = ReadBuf::new(&mut read);

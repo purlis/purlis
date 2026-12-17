@@ -4,6 +4,10 @@
 //! **How many connections that have proved no key the route holds at once** (#9759, ADR 0136 §5):
 //! a few in all, fewer from one address, and none for a while from one whose handshakes keep
 //! failing. Past a limit a connection is closed unread.
+//!
+//! **No few addresses keep the others out.** Once half the places are taken, an address has one
+//! at a time, and the last few places are for the addresses a paired phone linked from, so it
+//! comes back however many others ask.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -19,6 +23,15 @@ pub(super) const MOST: usize = 16;
 /// The most at once from one address.
 pub(super) const MOST_FROM_ONE: usize = 4;
 
+/// How many of them are for the addresses a paired phone linked from lately.
+pub(super) const FOR_PHONES: usize = 4;
+
+/// How many are taken, of those any address may have, when each address has one at a time.
+const CROWDED_AT: usize = (MOST - FOR_PHONES) / 2;
+
+/// How long an address is a phone's after its last link.
+const A_PHONES_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// How many handshakes in a row may fail from one address before it waits.
 pub(super) const MOST_FAILED: u32 = 8;
 
@@ -32,17 +45,30 @@ struct From {
     at_once: Arc<Semaphore>,
     failed: u32,
     last: Instant,
+    /// When a paired phone last linked from it.
+    phone: Option<Instant>,
+}
+
+impl From {
+    fn is_a_phones(&self, now: Instant) -> bool {
+        self.phone
+            .is_some_and(|linked| now.duration_since(linked) < A_PHONES_FOR)
+    }
 }
 
 pub(super) struct Throttle {
+    /// The places any address may have.
     all: Arc<Semaphore>,
+    /// Those kept for a phone's.
+    phones: Arc<Semaphore>,
     from: Mutex<HashMap<IpAddr, From>>,
 }
 
 impl Default for Throttle {
     fn default() -> Self {
         Self {
-            all: Arc::new(Semaphore::new(MOST)),
+            all: Arc::new(Semaphore::new(MOST - FOR_PHONES)),
+            phones: Arc::new(Semaphore::new(FOR_PHONES)),
             from: Mutex::default(),
         }
     }
@@ -63,6 +89,7 @@ impl Throttle {
             from.retain(|_, one| {
                 one.at_once.available_permits() < MOST_FROM_ONE
                     || (one.failed > 0 && now.duration_since(one.last) < WAITS)
+                    || one.is_a_phones(now)
             });
             if from.len() >= MOST_ADDRESSES {
                 return None;
@@ -72,6 +99,7 @@ impl Throttle {
             at_once: Arc::new(Semaphore::new(MOST_FROM_ONE)),
             failed: 0,
             last: now,
+            phone: None,
         });
         if now.duration_since(one.last) >= WAITS {
             one.failed = 0;
@@ -79,26 +107,43 @@ impl Throttle {
         if one.failed >= MOST_FAILED {
             return None;
         }
+        let a_phones = one.is_a_phones(now);
+        let held = MOST_FROM_ONE - one.at_once.available_permits();
+        let crowded = self.all.available_permits() <= MOST - FOR_PHONES - CROWDED_AT;
+        let place = |of: &Arc<Semaphore>| Arc::clone(of).try_acquire_owned().ok();
+        let shared = (!crowded || held == 0).then(|| place(&self.all)).flatten();
+        let all = shared.or_else(|| a_phones.then(|| place(&self.phones)).flatten())?;
         Some(Permit {
-            _one: Arc::clone(&one.at_once).try_acquire_owned().ok()?,
-            _all: Arc::clone(&self.all).try_acquire_owned().ok()?,
+            _one: place(&one.at_once)?,
+            _all: all,
         })
     }
 
     /// A handshake from `peer` failed.
     pub(super) fn failed(&self, peer: IpAddr) {
-        let mut from = self.from.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(one) = from.get_mut(&peer) {
+        self.of(peer, |one| {
             one.failed = one.failed.saturating_add(1);
             one.last = Instant::now();
-        }
+        });
     }
 
     /// One from `peer` proved a key.
     pub(super) fn proved(&self, peer: IpAddr) {
+        self.of(peer, |one| one.failed = 0);
+    }
+
+    /// A paired phone linked from `peer`.
+    pub(super) fn linked(&self, peer: IpAddr) {
+        self.of(peer, |one| {
+            one.failed = 0;
+            one.phone = Some(Instant::now());
+        });
+    }
+
+    fn of(&self, peer: IpAddr, then: impl FnOnce(&mut From)) {
         let mut from = self.from.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(one) = from.get_mut(&peer) {
-            one.failed = 0;
+            then(one);
         }
     }
 }
@@ -119,16 +164,41 @@ mod tests {
         let held: Vec<_> = (0..MOST_FROM_ONE).map(|_| throttle.begins(ONE)).collect();
         assert!(held.iter().all(Option::is_some));
         assert!(throttle.begins(ONE).is_none());
-        // Another address has its own share, until every address together has the most.
+        // Others have theirs, one each once half the places are taken, until every one is.
         let others: Vec<_> = (2..)
-            .flat_map(|last| std::iter::repeat_n(another(last), MOST_FROM_ONE))
-            .take(MOST - MOST_FROM_ONE)
-            .map(|peer| throttle.begins(peer))
+            .map_while(|last| throttle.begins(another(last)))
             .collect();
-        assert!(others.iter().all(Option::is_some));
+        assert_eq!(held.len() + others.len(), MOST - FOR_PHONES);
         assert!(throttle.begins(another(200)).is_none());
         drop(held);
         assert!(throttle.begins(another(200)).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_few_addresses_never_hold_every_place() {
+        let throttle = Throttle::default();
+        let few: Vec<_> = (1..=3)
+            .flat_map(|last| std::iter::repeat_n(another(last), MOST_FROM_ONE))
+            .filter_map(|peer| throttle.begins(peer))
+            .collect();
+
+        assert!(few.len() < MOST - FOR_PHONES, "{}", few.len());
+        assert!(throttle.begins(another(9)).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_address_a_phone_linked_from_has_a_place_when_all_others_are_taken() {
+        let throttle = Throttle::default();
+        drop(throttle.begins(ONE));
+        throttle.linked(ONE);
+        let _others: Vec<_> = (2..)
+            .map_while(|last| throttle.begins(another(last)))
+            .collect();
+        assert!(throttle.begins(another(200)).is_none());
+
+        assert!(throttle.begins(ONE).is_some());
+        tokio::time::advance(A_PHONES_FOR).await;
+        assert!(throttle.begins(ONE).is_none());
     }
 
     #[tokio::test(start_paused = true)]

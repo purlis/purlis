@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use purlis_client_protocol::pairing::Scanned;
 use purlis_session_protocol::hostlink::phone::{self as link, PairingCode, Purpose};
-use purlis_session_protocol::hostlink::{Identity, Liveness, PublicKey};
+use purlis_session_protocol::hostlink::{Identity, LinkRefused, Liveness, PublicKey};
 use purlis_session_protocol::phones::{RouteNow, RouteTrouble};
 use purlis_session_protocol::version::HANDSHAKE_TIMEOUT;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,7 @@ use super::pairing::{Pairing, Spent, arriving};
 use super::websocket;
 use super::{NO_LONGER_PAIRED, Phones, Proved};
 use crate::Hosting;
+use crate::recording::PhoneEvent;
 
 /// The route's setting, in this machine's purlis folder.
 pub const ROUTE: &str = "route.json";
@@ -440,9 +441,9 @@ impl Route {
     /// Whether a connection from `peer` to `at` came by the network at `place`. Not where this
     /// machine's addresses cannot be read.
     fn comes_by(&self, place: &Place, at: IpAddr, peer: IpAddr) -> bool {
-        self.networks.own().is_ok_and(|own| {
-            networks::comes_by(place, at, peer, &own, networks::answers_from)
-        })
+        self.networks
+            .own()
+            .is_ok_and(|own| networks::comes_by(place, at, peer, &own, networks::answers_from))
     }
 }
 
@@ -474,10 +475,15 @@ impl Drop for Listening {
 pub(crate) async fn keep(hosting: Hosting, route: Arc<Route>) {
     let mut listening: Option<Listening> = None;
     loop {
-        let looked = Arc::clone(&route);
-        let wanted = tokio::task::spawn_blocking(move || looked.wanted())
-            .await
-            .unwrap_or(Err(RouteTrouble::CannotListen));
+        let (looked, recording) = (Arc::clone(&route), hosting.clone());
+        let wanted = tokio::task::spawn_blocking(move || {
+            for (why, tried) in looked.pairing.unrecorded() {
+                recording.recorded(&PhoneEvent::NotPaired { why, tried });
+            }
+            looked.wanted()
+        })
+        .await
+        .unwrap_or(Err(RouteTrouble::CannotListen));
         let (wanted, mut trouble) = match wanted {
             Ok(wanted) => (wanted, None),
             Err(trouble) => (None, Some(trouble)),
@@ -566,6 +572,7 @@ async fn listen(
         .collect();
     let advert = match (&wanted.service, &wanted.host, wanted.at.first()) {
         (Some(service), Some(host), Some(SocketAddr::V4(at))) => Some(Advert {
+            interface: wanted.place.interface.clone(),
             service: service.clone(),
             host: host.clone(),
             address: *at.ip(),
@@ -650,17 +657,6 @@ enum Arrived {
 type Link =
     link::Handshaken<purlis_session_protocol::version::Negotiated<websocket::Stream<TcpStream>>>;
 
-/// Counts a pairing handshake that did not complete, however it ended.
-struct Tries<'a>(Option<&'a Pairing>);
-
-impl Drop for Tries<'_> {
-    fn drop(&mut self) {
-        if let Some(pairing) = self.0 {
-            pairing.failed();
-        }
-    }
-}
-
 /// Takes one connection as far as a key in a phone record and that phone's signature, or as far
 /// as the live pairing code.
 async fn prove(
@@ -692,11 +688,15 @@ async fn prove(
     .await
     .map_err(|_| NotProved::Refused)?;
     if let Some(code) = code {
-        let mut tries = Tries(Some(&route.pairing));
         let link = link::answer(inside, ours, Some(&code))
             .await
-            .map_err(refused)?;
-        tries.0 = None;
+            .map_err(|why| {
+                // One that went away, or that ran out of time, may well have known the code.
+                if matches!(why, LinkRefused::HandshakeFailed(_)) {
+                    route.pairing.failed();
+                }
+                NotProved::Refused
+            })?;
         // Spent by completing, before anything it says is read.
         let Some(spent) = route.pairing.spends(&code) else {
             link.refuse(CODE_USED).await;
@@ -738,7 +738,7 @@ async fn let_in(hosting: &Hosting, route: &Route, peer: IpAddr, arrived: Arrived
         link.refuse(NO_LONGER_PAIRED).await;
         return;
     };
-    route.throttle.proved(peer);
+    route.throttle.linked(peer);
     // It is a phone's now, and counts no more among those that have proved nothing.
     drop(permit);
     let Ok(io) = link.admit(Liveness::default()).await else {
@@ -752,7 +752,11 @@ impl Hosting {
     /// once, as the binary builds the person's own host, after [`Hosting::keeping_phones_in`]:
     /// a runner's host is given none.
     pub fn routing_phones(self, here: impl OnThisMachine + 'static) -> Hosting {
-        self.routing_phones_with(Arc::new(here), Arc::new(ThisMachine::default()), Arc::new(TheSystem))
+        self.routing_phones_with(
+            Arc::new(here),
+            Arc::new(ThisMachine::default()),
+            Arc::new(TheSystem),
+        )
     }
 
     pub(crate) fn routing_phones_with(
