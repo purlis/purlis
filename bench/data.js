@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797520369330,
+  "lastUpdate": 1797541344159,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79506,6 +79506,48 @@ window.BENCHMARK_DATA = {
             "value": 103.0920075,
             "unit": "ms",
             "extra": "median of 5 runs: 102.495, 102.604, 103.092, 103.505, 104.545 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a",
+          "message": "Guards: zsh's flagged expansion is read at every head zsh may run, and the raw brace reading fails closed (O10 round 6) (#9807)\n\n* Guard: read zsh's flagged expansion at every head zsh may run, and bound two over-refusals (O10, #9649)\n\nEvery head zsh may run is read, not only a command's first: one after an\narray or a redirection in front, in an always block, made an array by\nset -A, behind a developer tool's runner, and one whose flags or pattern\nbuild the name. An array that splits a substitution into words is no\nlonger the carve-out. A writer's name as a path part of an argument, and\na later command's own flagged expansion, no longer refuse an ordinary\nline.\n\nMarker commit: adds tools/guard-oracle/whole-list.toml for the whole-list\noracle run; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9XYKT3Y53QE04NDYY70DQCK\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9XYKT3Y53QE04NDYY70DQCK\nPurlis-Persona: steward\n\n* Guard: read a flagged default past a separator the lexer cuts inside its braces, and a qualified word whole (O10 round 2, #9649)\n\nThe lexer cuts at a separator inside a split head's braces, where zsh reads it as text of\nthe default: a tail that ends at such a cut with the braces still open now refuses the line\nwhere it names a writer, and a later command's head bounds the reading only once the first\nhead's braces have closed. A word zsh may rewrite with a glob qualifier or a glob character\nis read whole, neither masked as a file's name nor taken as a path part.\n\nCarries the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YEHMAWG95WQSZ7RRYX70BB\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 2, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YEHMAWG95WQSZ7RRYX70BB\nPurlis-Persona: steward\n\n* Guard: close a split head's braces where zsh closes them, read from the raw line (#9649)\n\nThe word-level count of a flagged expansion's braces closed them at a brace zsh reads as text\n(quoted, escaped, ANSI-quoted), at the closer of a bare pair, and missed a word-start # the lexer\ntakes for a comment, so a default zsh runs on past the lexer's cut was read as closed. One linear\npass over the raw line now reads the braces as zsh does, and a separator or comment inside a split\nhead's default refuses the line where it names a writer.\n\nAdds the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ZDX10ZXBR7T1FTR3EN8RX9\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 3, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ZDX10ZXBR7T1FTR3EN8RX9\nPurlis-Persona: steward\n\n* Guard: read the quotes, escapes and comments before a split head as zsh reads them (O10 round 4, #9649)\n\nThe raw pass that closes a split head's braces where zsh closes them read some text before the\nhead otherwise than zsh: an ANSI quote after an escaped dollar, a comment inside a command\nsubstitution or right after an operator, and a single quote inside a double-quoted expansion's\nbraces. A quote it opened there could swallow the head's default, so a default zsh runs on past\nthe lexer's cut was read as closed. The pass now reads each of them as zsh does, and where it\ncannot tell a comment from a glob's # it refuses a line with a split head that names a writer.\n\nAdds the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0AZ2KYA357S5DPFJNZK3FW\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 4, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0AZ2KYA357S5DPFJNZK3FW\nPurlis-Persona: steward\n\n* Guards: the raw reading of a split head's braces fails closed on what it does not model (O10 round 5, #9649)\n\nWhere braces_span_a_cut meets text it cannot read exactly as zsh does (a line\ncontinuation, arithmetic, a here-document, a # at a word's start that is not\nplainly a comment, flags it cannot read plainly, a split head in backquotes),\nit now holds the braces open, so a line that also names a writer is refused.\nAdds the guard oracle's whole-list marker for this pull request's run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA196RHYSABT8NC9809TS6C1\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 5, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA196RHYSABT8NC9809TS6C1\nPurlis-Persona: steward\n\n* Guards: the raw reading of a split head's braces takes a # for a comment only outside every group and test (O10 round 6, #9649)\n\nIn a glob's group, or a pattern in a test, zsh reads a word on across blanks, so a # after a\nblank is text there and the rest of the line runs. The pass now answers that the braces span a\ncut for such a #, so a line that also names a writer is held.\n\nAdds the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1Y5GD1DRS6KHWXR9KCJXKV\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 6, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1Y5GD1DRS6KHWXR9KCJXKV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T20:09:32Z",
+          "tree_id": "b10cd42c1d7ea9c87be189e8aea3b3e41b64a4a6",
+          "url": "https://github.com/purlis/purlis/commit/c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a"
+        },
+        "date": 1797541326971,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5281279999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.517, 0.518, 0.528, 0.528, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5430545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.340, 16.543, 16.565, 16.635 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2229375,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.615, 100.642, 101.223, 101.823, 103.752 ms"
           }
         ]
       }
