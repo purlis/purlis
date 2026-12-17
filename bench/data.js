@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797464739991,
+  "lastUpdate": 1797465754822,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79086,6 +79086,48 @@ window.BENCHMARK_DATA = {
             "value": 99.4806135,
             "unit": "ms",
             "extra": "median of 5 runs: 99.037, 99.297, 99.481, 102.697, 103.374 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cc0d51e72af6b962920461d7fab82d4468af91d2",
+          "message": "Resume train: a dropped send waits, resumes from what the runner holds, and the desktop keeps its bundle (#9353, #9347, #9355, #9356) (#9723)\n\n* Resume train (#9353, #9347, #9355, #9356)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA05725ZPESCK88G7BW9XGPF\nPurlis-Persona: steward\n\n* Resume train: CI fixes (#9723)\n\n- clippy: send_code_within and send_work take ThisTry { named, left }.\n- The step contract lists link_wait and code_resend.\n- A failed try asks the runner's connector once: the tries ask, and the older\n  ask in send_code_within is gone.\n- The fault tests expect what #9347 and #9355 changed: a send over a cut link\n  waits for link_back instead of ending, and the runner says it resumes.\n- Tests of a send made while the link is down send over the link already held:\n  a hold made then is refused at once, so they passed or failed by timing.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA05725ZPESCK88G7BW9XGPF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-16T23:15:50Z",
+          "tree_id": "10ea00acc10fb1a667a646a44658fc2ac40a7172",
+          "url": "https://github.com/purlis/purlis/commit/cc0d51e72af6b962920461d7fab82d4468af91d2"
+        },
+        "date": 1797465738380,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.396854,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.376, 0.378, 0.397, 0.398, 0.407 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.408969,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.227, 16.354, 16.409, 16.510, 16.575 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5316215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.316, 101.487, 101.532, 101.801, 101.965 ms"
           }
         ]
       }
