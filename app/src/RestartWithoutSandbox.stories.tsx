@@ -69,7 +69,8 @@ export const Refused: Story = {
     restart.focus();
     await userEvent.keyboard("{Enter}");
     await expect(await on.findByRole("alert")).toHaveTextContent("Policy forbids");
-    await waitFor(() => expect(restart).toBeEnabled());
+    await waitFor(() => expect(restart).not.toHaveAttribute("aria-disabled"));
+    await untilFocused(() => restart, "The keyboard is still on the answer that was refused");
     await expect(on.getByLabelText("Why (optional)")).toHaveValue("the simulator");
   },
 };

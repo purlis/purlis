@@ -90,6 +90,30 @@ describe("Restart without the sandbox?", () => {
     expect(again.sent[0]).toMatchObject({ reason: null });
   });
 
+  it("keeps the keyboard on the answer while the core works, and asks once", async () => {
+    let refuse: (why: string) => void = () => {};
+    const { sent } = asked(
+      () =>
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    await waitFor(() => expect(cancel()).toHaveFocus());
+    restart().focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(restart()).toHaveAttribute("aria-disabled", "true"));
+    expect(restart()).not.toHaveAttribute("disabled");
+    expect(restart()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(sent).toHaveLength(1);
+
+    refuse("Policy forbids starting a chat without the sandbox.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Policy forbids");
+    await waitFor(() => expect(restart()).not.toHaveAttribute("aria-disabled"));
+    expect(restart()).toHaveFocus();
+  });
+
   it("keeps the question open with the core's reason where the chat did not restart", async () => {
     const { onRestarted, onCancel } = asked(() => {
       throw "Policy forbids starting a chat without the sandbox.";
