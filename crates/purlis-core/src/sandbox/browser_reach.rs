@@ -1145,10 +1145,22 @@ fn serve(mut client: TcpStream, served: &Served, entry: &Entry) {
             return;
         }
     };
+    // Never the route the person's phones come in on (ADR 0136 §7).
+    let addresses: Vec<SocketAddr> = addresses
+        .into_iter()
+        .filter(|addr| !crate::phoneroute::refuses(*addr))
+        .collect();
+    if addresses.is_empty() {
+        let why = Refusal::NeverAHost("purlis keeps it for the person's phones".to_owned());
+        answer(
+            &mut client,
+            "403 Forbidden",
+            &refusal_said(host, port, &why),
+        );
+        return;
+    }
     let Some(mut upstream) = addresses
         .iter()
-        // Never the route the person's phones come in on (ADR 0136 §7).
-        .filter(|addr| !crate::phoneroute::refuses(**addr))
         .find_map(|addr| TcpStream::connect_timeout(addr, PATIENCE).ok())
     else {
         answer(

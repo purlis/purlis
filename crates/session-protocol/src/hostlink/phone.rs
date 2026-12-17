@@ -239,7 +239,16 @@ pub async fn answer<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     ours: &Identity,
     code: Option<&PairingCode>,
 ) -> Result<Handshaken<version::Negotiated<S>>, LinkRefused> {
-    let purpose = purpose_of(code);
+    answer_for(purpose_of(code), io, ours, code).await
+}
+
+/// [`answer`], its prologue binding `purpose`.
+async fn answer_for<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    purpose: Purpose,
+    io: S,
+    ours: &Identity,
+    code: Option<&PairingCode>,
+) -> Result<Handshaken<version::Negotiated<S>>, LinkRefused> {
     let (agreed, offered, io) = version::answer_opening_with(io, &Speaks::new([VERSION]), MAGIC)
         .await
         .map_err(LinkRefused::from_hello)?;
@@ -250,7 +259,7 @@ pub async fn answer<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .ok_or_else(|| failed("this host's link key has no private half"))?;
     let bound = prologue(purpose, &offered, agreed, &ours.device);
     let shared = code.map(PairingCode::key);
-    let mut builder = snow::Builder::new(params(purpose))
+    let mut builder = snow::Builder::new(params(purpose_of(code)))
         .local_private_key(private)
         .map_err(failed)?
         .prologue(&bound)
@@ -277,7 +286,17 @@ pub async fn dial<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     home: &Pinned,
     code: Option<&PairingCode>,
 ) -> Result<Handshaken<version::Negotiated<S>>, LinkRefused> {
-    let purpose = purpose_of(code);
+    dial_for(purpose_of(code), io, ours, home, code).await
+}
+
+/// [`dial`], its prologue binding `purpose`.
+async fn dial_for<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    purpose: Purpose,
+    io: S,
+    ours: &super::LinkKey,
+    home: &Pinned,
+    code: Option<&PairingCode>,
+) -> Result<Handshaken<version::Negotiated<S>>, LinkRefused> {
     let (agreed, offered, io) = version::offer_opening_with(io, &Speaks::new([VERSION]), MAGIC)
         .await
         .map_err(LinkRefused::from_hello)?;
@@ -287,7 +306,7 @@ pub async fn dial<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .ok_or_else(|| failed("this phone's link key has no private half"))?;
     let bound = prologue(purpose, &offered, agreed, &home.device);
     let shared = code.map(PairingCode::key);
-    let mut builder = snow::Builder::new(params(purpose))
+    let mut builder = snow::Builder::new(params(purpose_of(code)))
         .local_private_key(private)
         .map_err(failed)?
         .remote_public_key(home.key.as_bytes())

@@ -115,16 +115,26 @@ async fn a_dialer_with_another_code_is_refused_at_its_first_message() {
     assert!(matches!(at_phone.err(), Some(LinkRefused::WentAway)));
 }
 
+/// The two ends run one pattern with one secret, so what each says it is for is all that differs.
 #[tokio::test]
 async fn a_pairing_handshake_cannot_complete_as_a_phone_link_or_the_reverse() {
     let (ours, home) = a_home();
     let phone = LinkKey::generate().unwrap();
     let code = PairingCode::generate().unwrap();
 
-    for (answers_with, dials_with) in [(Some(&code), None), (None, Some(&code))] {
-        let (at_home, at_phone) = both(&ours, &home, &phone, answers_with, dials_with).await;
-        assert!(at_home.is_err());
-        assert!(at_phone.is_err());
+    for code in [None, Some(&code)] {
+        for answers in [Purpose::Phone, Purpose::Pairing] {
+            for dials in [Purpose::Phone, Purpose::Pairing] {
+                let (near, far) = duplex(64 * 1024);
+                let (at_home, at_phone) = tokio::join!(
+                    answer_for(answers, near, &ours, code),
+                    dial_for(dials, far, &phone, &home, code)
+                );
+                let completes = answers == dials;
+                assert_eq!(at_home.is_ok(), completes, "{answers:?}, {dials:?}");
+                assert_eq!(at_phone.is_ok(), completes, "{answers:?}, {dials:?}");
+            }
+        }
     }
 }
 
@@ -140,23 +150,62 @@ async fn a_phone_that_expects_another_homes_id_does_not_link() {
     assert!(at_phone.is_err());
 }
 
+/// The number each end of a pairing with `code` makes, the home's first, where every key of both
+/// ends is the same each time: the code is all that may differ.
+fn numbers_with(ours: &Identity, phone: &LinkKey, code: &PairingCode) -> [String; 2] {
+    let shared = code.key();
+    let bound = prologue(Purpose::Pairing, &[VERSION], VERSION, HOME);
+    let homes = ours.key.public();
+    let mut home = snow::Builder::new(params(Purpose::Pairing))
+        .local_private_key(ours.key.private().unwrap())
+        .and_then(|one| one.prologue(&bound))
+        .and_then(|one| one.psk(0, &shared))
+        .map(|one| one.fixed_ephemeral_key_for_testing_only(&[7; 32]))
+        .and_then(|one| one.build_responder())
+        .unwrap();
+    let mut dialer = snow::Builder::new(params(Purpose::Pairing))
+        .local_private_key(phone.private().unwrap())
+        .and_then(|one| one.remote_public_key(homes.as_bytes()))
+        .and_then(|one| one.prologue(&bound))
+        .and_then(|one| one.psk(0, &shared))
+        .map(|one| one.fixed_ephemeral_key_for_testing_only(&[9; 32]))
+        .and_then(|one| one.build_initiator())
+        .unwrap();
+    let (mut message, mut inside) = ([0u8; 256], [0u8; 256]);
+    for phones_turn in [true, false, true] {
+        let (from, to) = if phones_turn {
+            (&mut dialer, &mut home)
+        } else {
+            (&mut home, &mut dialer)
+        };
+        let length = from.write_message(&[], &mut message).unwrap();
+        to.read_message(&message[..length], &mut inside).unwrap();
+    }
+    [home, dialer].map(|end| number(end.get_handshake_hash()))
+}
+
 #[tokio::test]
 async fn both_ends_derive_the_same_number_and_it_depends_on_the_pairing_code() {
     let (ours, home) = a_home();
     let phone = LinkKey::generate().unwrap();
-    let mut numbers = std::collections::HashSet::new();
-    for _ in 0..4 {
-        let code = PairingCode::generate().unwrap();
-        let (at_home, at_phone) = both(&ours, &home, &phone, Some(&code), Some(&code)).await;
-        let (at_home, at_phone) = (at_home.unwrap(), at_phone.unwrap());
-        let made = number(at_home.hash());
-        assert_eq!(made, number(at_phone.hash()));
-        assert!(same_number(&made, &number(at_phone.hash())));
-        assert_eq!(made.len(), 6);
-        assert!(made.bytes().all(|one| one.is_ascii_digit()), "{made}");
-        numbers.insert(made);
+    let code = PairingCode::generate().unwrap();
+    let (at_home, at_phone) = both(&ours, &home, &phone, Some(&code), Some(&code)).await;
+    let (at_home, at_phone) = (at_home.unwrap(), at_phone.unwrap());
+    let made = number(at_home.hash());
+    assert!(same_number(&made, &number(at_phone.hash())));
+    assert_eq!(made.len(), 6);
+    assert!(made.bytes().all(|one| one.is_ascii_digit()), "{made}");
+
+    // With every key the same, one code makes one number, and others make others. Three codes,
+    // since two may make one number in a million.
+    let of = |byte| numbers_with(&ours, &phone, &PairingCode::from_bytes([byte; CODE_BYTES]));
+    let [one, two, three] = [of(1), of(2), of(3)];
+    assert_eq!(of(1), one);
+    for [homes, phones] in [&one, &two, &three] {
+        assert_eq!(homes, phones);
     }
-    assert!(numbers.len() > 1);
+    assert!(one != two || two != three);
+
     assert!(!same_number("12345", "123456"));
     assert!(!same_number("", "123456"));
 }

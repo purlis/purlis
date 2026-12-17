@@ -894,6 +894,62 @@ async fn remote_link_may_drive_a_chat_and_take_the_windows_relayed_start_but_nev
     check_the_row(Scope::RemoteLink).await;
 }
 
+/// Which scopes may have each of `commands` worked, as a host of theirs hears it. A phone speaks
+/// no session command at all, so its row is read.
+async fn only(may: &[Scope], commands: &[Command]) {
+    for command in commands {
+        assert!(!Scope::Phone.may(command.power()), "{}", command.word());
+    }
+    for scope in Scope::ALL.into_iter().filter(|one| *one != Scope::Phone) {
+        for command in commands {
+            let board = Board::new(false);
+            let client = linked(scope, board.clone()).await;
+            let said = client.call(command.clone()).await;
+            let word = command.word();
+            if may.contains(&scope) {
+                assert!(said.is_ok(), "{scope} {word}: {said:?}");
+                assert_eq!(board.heard(), [word], "{scope}");
+            } else {
+                let refused = said.err().and_then(|why| why.refusal().cloned());
+                assert_eq!(
+                    refused.map(|refusal| refusal.code).as_deref(),
+                    Some(session::NOT_ALLOWED),
+                    "{scope} {word}"
+                );
+                assert!(board.heard().is_empty(), "{scope} {word}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn making_a_pairing_code_is_refused_to_every_scope_but_local_ui() {
+    only(
+        &[Scope::LocalUi],
+        &[Command::PairPhone, Command::CancelPairing],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn typing_the_number_is_refused_to_every_scope_but_local_ui() {
+    let typed = Command::ConfirmPhone {
+        number: "123456".into(),
+    };
+    only(&[Scope::LocalUi], &[typed]).await;
+}
+
+/// A chat has no scope of this protocol: it reaches its host on its hook socket alone (ADR 0068
+/// §5). So its word admits nobody, and of those admitted the window and a terminal remove a phone.
+#[tokio::test]
+async fn removing_a_phone_is_refused_to_the_chat_scope() {
+    assert_eq!(Scope::from_word("chat"), None);
+    let removed = Command::RemovePhone {
+        device: "01J9PHNE000000000000000000".into(),
+    };
+    only(&[Scope::LocalUi, Scope::Terminal], &[removed]).await;
+}
+
 #[tokio::test]
 async fn only_the_window_or_its_hosts_relay_names_what_the_person_allowed_of_a_persona() {
     // A scope that may start nothing is refused that first.
