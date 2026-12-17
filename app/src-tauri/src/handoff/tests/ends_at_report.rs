@@ -1460,6 +1460,28 @@ fn reopen_starts_a_pools_task_on_that_pool_on_its_conversation() {
     assert_eq!(named.resume.as_deref(), Some(conversation.as_str()));
 }
 
+/// **A task reopened on its pool runs in the runner's sandbox where Your level is no sandbox**
+/// (#9794, #9798): Your level is about this machine, and the runner is never sent it.
+#[test]
+fn reopen_on_a_pool_never_takes_your_level_to_the_runner() {
+    let (plane, host, _planes, held, dispatch, _) = a_finished_task_of_a_pool();
+    crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
+
+    let reopened = crate::finished::reopen(&held, &dispatch, A_SIZE).expect("reopened");
+
+    let (number, named, _) = host.named().pop().expect("started on the runner");
+    assert_eq!(number, reopened);
+    assert!(!named.without_sandbox, "in the runner's sandbox");
+    let chat = held.chats().recorded_chat(reopened).expect("open");
+    assert!(!chat.unsandboxed, "and its record says so");
+    assert!(
+        held.chats()
+            .start_notes(reopened)
+            .contains(&purlis_core::sandbox::IN_THE_RUNNERS_SANDBOX.to_owned()),
+        "and its tab"
+    );
+}
+
 /// **Where its conversation can't be had there, nothing starts anywhere** (#9798), and the row
 /// is still there to press again.
 #[test]

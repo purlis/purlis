@@ -923,6 +923,8 @@ pub(crate) fn reopening(
             ..Default::default()
         },
         runs_on.as_ref(),
+        // A chat of its own from here, so no runner was made for it.
+        None,
     )?;
     // **The harness the record's conversation is in must be the one this profile runs now.**
     // A profile pointed at another harness since would be handed an id it cannot resume.
