@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
+use purlis_client_protocol::pairing::{HomeSays, Introduction};
 use purlis_client_protocol::signed;
 use purlis_session_protocol::hostlink::{LinkKey, LinkRefused, Pinned};
 use purlis_session_protocol::version::{self, Speaks, Version};
@@ -34,6 +35,8 @@ struct Here {
     /// A port a chat may reach already.
     given: Mutex<Option<u16>>,
     adverts: Arc<Mutex<Vec<Advert>>>,
+    /// A key a runner of this machine is pinned by.
+    runner: Mutex<Option<PublicKey>>,
 }
 
 impl OnThisMachine for Arc<Here> {
@@ -54,6 +57,14 @@ impl OnThisMachine for Arc<Here> {
 
     fn lets_go(&self, port: u16) {
         held(&self.taken).retain(|one| *one != port);
+    }
+
+    fn is_a_runners(&self, key: &PublicKey) -> bool {
+        held(&self.runner).as_ref() == Some(key)
+    }
+
+    fn unhidden(&self, line: &str) -> String {
+        line.replace('\u{202e}', "")
     }
 }
 
@@ -181,6 +192,7 @@ impl Home {
             taken: Mutex::default(),
             given: Mutex::default(),
             adverts: Arc::default(),
+            runner: Mutex::default(),
         });
         Self::at(a_folder(), here, a_free_port())
     }
@@ -605,4 +617,211 @@ async fn a_runner_refuses_to_turn_the_route_on() {
 
     assert_eq!(refused.code, purlis_session_protocol::session::NOT_ALLOWED);
     assert!(!folder.path().join(ROUTE).exists());
+}
+
+/// What a phone says of itself over a handshake whose hash is `hash`.
+fn introduction(keys: &Keys, hash: &[u8]) -> Introduction {
+    let signed = |key: &SigningKey, bytes: Vec<u8>| {
+        let signature: Signature = key.sign(&bytes);
+        hex(signature.to_der().as_bytes())
+    };
+    let record = keys.record(PHONE);
+    Introduction {
+        device_key: record.device_key,
+        device_signature: signed(&keys.device, signed::pairing_device_bytes(hash)),
+        signing_key: record.signing_key,
+        signing_signature: signed(&keys.signing, signed::pairing_signing_bytes(hash)),
+        name: "Sam's\u{202e} iPhone\n".into(),
+        app: "1.0".into(),
+    }
+}
+
+impl Home {
+    /// A code the person had made, as the phone's camera reads it.
+    async fn code(&self) -> Scanned {
+        Scanned::read(&self.route().pairs_one().await.unwrap()).unwrap()
+    }
+
+    /// A phone's pairing handshake with `code`, to the home `home` names.
+    async fn pairs(
+        &self,
+        keys: &Keys,
+        home: &Pinned,
+        code: [u8; 16],
+    ) -> Result<link::Handshaken<version::Negotiated<websocket::Stream<TcpStream>>>, LinkRefused>
+    {
+        let stream = self.connected().await?;
+        let inside = websocket::asked(stream, "home", Purpose::Pairing).await?;
+        link::dial(
+            inside,
+            &keys.link,
+            home,
+            Some(&PairingCode::from_bytes(code)),
+        )
+        .await
+    }
+}
+
+async fn says<S>(link: &mut link::Handshaken<S>) -> HomeSays
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let words = tokio::time::timeout(PATIENCE, link.heard())
+        .await
+        .expect("the home said nothing")
+        .unwrap();
+    serde_json::from_slice(&words).unwrap()
+}
+
+#[tokio::test]
+async fn a_phone_scans_the_code_is_confirmed_by_its_number_and_links() {
+    let home = Home::new();
+    home.turn_on();
+    let keys = Keys::new(10);
+    let scanned = home.code().await;
+    assert_eq!(scanned.key, *home.here.key.public().as_bytes());
+    assert_eq!(scanned.port, home.port);
+
+    let mut link = home
+        .pairs(&keys, &home.pinned(), scanned.code)
+        .await
+        .unwrap();
+    let said = introduction(&keys, link.hash());
+    link.say(&serde_json::to_vec(&said).unwrap()).await.unwrap();
+    assert_eq!(says(&mut link).await, HomeSays::Waiting {});
+    let waits = home.route().pairing().now().unwrap();
+    assert_eq!(waits.waiting.as_deref(), Some("Sam's iPhone"));
+    // Nothing is paired by the scan alone.
+    assert!(!home.hosting.phones().unwrap().any());
+
+    let number = link::number(link.hash());
+    home.hosting.confirm_phone(number).await.unwrap();
+
+    let HomeSays::Paired { device, .. } = says(&mut link).await else {
+        panic!("the phone was not told it is paired");
+    };
+    assert_ne!(device, PHONE, "the home mints the device id");
+    drop(link);
+    home.listening().await;
+    let io = home.linked(&keys).await.unwrap();
+    assert!(speaks_the_client_protocol(io).await);
+}
+
+#[tokio::test]
+async fn a_used_code_is_refused_at_its_upgrade() {
+    let home = Home::new();
+    home.turn_on();
+    let scanned = home.code().await;
+    let _first = home
+        .pairs(&Keys::new(10), &home.pinned(), scanned.code)
+        .await
+        .unwrap();
+    // The home has spent it by the time it says so.
+    tokio::time::timeout(PATIENCE, async {
+        while !home.route().pairing().now().unwrap().used {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let second = home
+        .pairs(&Keys::new(20), &home.pinned(), scanned.code)
+        .await;
+
+    assert!(second.is_err());
+}
+
+#[tokio::test]
+async fn a_dialer_without_the_code_cannot_spend_it() {
+    let home = Home::new();
+    home.turn_on();
+    let scanned = home.code().await;
+
+    let wrong = home.pairs(&Keys::new(20), &home.pinned(), [7; 16]).await;
+    assert!(wrong.is_err());
+    tokio::time::timeout(PATIENCE, async {
+        while home.route().pairing().now().unwrap().tried == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    assert!(
+        home.pairs(&Keys::new(10), &home.pinned(), scanned.code)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_pairing_to_a_home_whose_key_is_not_in_the_code_fails_at_its_first_message() {
+    let home = Home::new();
+    home.turn_on();
+    let scanned = home.code().await;
+    let another = Pinned {
+        device: HOME.into(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+
+    let dialled = home.pairs(&Keys::new(10), &another, scanned.code).await;
+
+    assert!(dialled.is_err());
+    assert!(!home.route().pairing().now().unwrap().used);
+}
+
+#[tokio::test]
+async fn a_key_already_paired_or_a_runners_or_the_homes_own_is_refused() {
+    let home = Home::new();
+    let paired = Keys::new(10);
+    home.pair(&paired, PHONE);
+    home.turn_on();
+    let runners = Keys::new(20);
+    *held(&home.here.runner) = Some(runners.link.public());
+    let mut own = Keys::new(30);
+    own.link = home.here.key.clone();
+
+    for keys in [&paired, &runners, &own] {
+        let scanned = home.code().await;
+        let mut link = home
+            .pairs(keys, &home.pinned(), scanned.code)
+            .await
+            .unwrap();
+        let said = introduction(keys, link.hash());
+        link.say(&serde_json::to_vec(&said).unwrap()).await.unwrap();
+
+        assert!(matches!(says(&mut link).await, HomeSays::NotPaired { .. }));
+    }
+    assert_eq!(
+        home.hosting.phones().unwrap().now().unwrap().phones.len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn no_code_is_made_while_the_route_is_off_or_listens_on_nothing() {
+    let home = Home::new();
+    assert!(home.route().pairs_one().await.is_err());
+    home.turn_on();
+    *held(&home.here.router) = "04:d9:f5:99:99:99".into();
+
+    assert!(home.route().pairs_one().await.is_err());
+
+    assert!(!home.route().pairing().is_on());
+}
+
+#[tokio::test]
+async fn turning_the_route_off_cancels_the_pairing() {
+    let home = Home::new();
+    home.turn_on();
+    home.code().await;
+
+    home.turn_off();
+
+    assert_eq!(
+        home.route().pairing().now().unwrap().ended,
+        Some(purlis_session_protocol::phones::PairingEnded::Cancelled)
+    );
+    home.until(|now| now.listening.is_empty()).await;
 }

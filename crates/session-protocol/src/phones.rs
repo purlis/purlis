@@ -21,6 +21,10 @@ pub struct PhonesNow {
     /// The route they come in on (#9759). None from a host that has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<RouteNow>,
+    /// The pairing that goes on, or how the last one ended (#9760). None where no code was made
+    /// since the host began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<PairingNow>,
 }
 
 /// One paired phone.
@@ -99,4 +103,97 @@ pub enum RouteTrouble {
     /// One a later version gives.
     #[serde(other)]
     Other,
+}
+
+/// **The pairing that goes on, or how the last one ended** (#9760, ADR 0136 §4). It says neither
+/// the code nor the number: the person reads the number off their phone and types it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingNow {
+    /// How many whole seconds the code lives on, or the phone that used it still waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds_left: Option<u64>,
+    /// Whether a phone used the code. It works for no other then.
+    pub used: bool,
+    /// The name of the phone that waits for its number to be typed, in its own words, on one line
+    /// with nothing hidden in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<String>,
+    /// How many connections failed to prove they held the code.
+    #[serde(default)]
+    pub tried: u32,
+    /// How it ended, once it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<PairingEnded>,
+}
+
+/// How a pairing ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", from = "PairingEndedRead")]
+pub enum PairingEnded {
+    /// The phone is paired, as this device.
+    Paired { device: String },
+    /// No phone used the code while it lived.
+    CodeExpired,
+    /// A phone used it, and its number was not typed in time.
+    NotConfirmed,
+    /// Another number than the phone's was typed.
+    WrongNumber,
+    /// The person cancelled, or asked for a new code.
+    Cancelled,
+    /// The phone went away before it was paired.
+    PhoneLeft,
+    /// The phone did not prove its keys, or one is in use already; or its record could not be
+    /// kept.
+    Refused,
+    /// One a later version gives.
+    Other,
+}
+
+/// [`PairingEnded`] as it is read: a word or a shape this version does not know is
+/// [`PairingEnded::Other`].
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PairingEndedRead {
+    Paired { paired: PairedAs },
+    Word(String),
+    Else(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+struct PairedAs {
+    device: String,
+}
+
+impl From<PairingEndedRead> for PairingEnded {
+    fn from(read: PairingEndedRead) -> Self {
+        match read {
+            PairingEndedRead::Paired { paired } => Self::Paired {
+                device: paired.device,
+            },
+            PairingEndedRead::Word(word) => match word.as_str() {
+                "code_expired" => Self::CodeExpired,
+                "not_confirmed" => Self::NotConfirmed,
+                "wrong_number" => Self::WrongNumber,
+                "cancelled" => Self::Cancelled,
+                "phone_left" => Self::PhoneLeft,
+                "refused" => Self::Refused,
+                _ => Self::Other,
+            },
+            PairingEndedRead::Else(_) => Self::Other,
+        }
+    }
+}
+
+/// **A pairing code just made** (#9760): what `pair_phone` answers.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingText {
+    /// The text of its QR code, for the window to draw and keep nowhere.
+    pub text: String,
+}
+
+/// Says that it is a pairing code's text, never which.
+impl std::fmt::Debug for PairingText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PairingText(..)")
+    }
 }

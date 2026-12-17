@@ -16,6 +16,7 @@
 //! reading and writing. It holds public keys, names and times. A file that cannot be read whole
 //! admits nobody and is never written over.
 
+pub(crate) mod pairing;
 pub mod route;
 pub(crate) mod serving;
 pub(crate) mod view;
@@ -67,6 +68,17 @@ pub(crate) struct PhoneRecord {
     pub(crate) paired_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_seen: Option<u64>,
+}
+
+impl PhoneRecord {
+    fn keys(&self) -> [&str; 3] {
+        [&self.link_key, &self.device_key, &self.signing_key]
+    }
+
+    /// Whether any key of `other` is one of this phone's.
+    fn shares_a_key_with(&self, other: &Self) -> bool {
+        self.keys().iter().any(|key| other.keys().contains(key))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -205,26 +217,18 @@ impl Phones {
         Ok(PhonesNow {
             phones,
             route: None,
+            pairing: None,
         })
     }
 
     /// **Keeps the record of a phone just paired**, durably, or says why not with nothing kept:
     /// one whose device id or any key is in a record already, or one past [`MOST_PHONES`].
-    #[cfg_attr(not(test), expect(dead_code, reason = "pairing, #9760, adds phones"))]
     pub(crate) fn add(&self, record: PhoneRecord) -> Result<(), String> {
         let mut state = self.state();
         let mut records = state.records.clone()?;
-        let keys = |one: &PhoneRecord| {
-            [
-                one.link_key.clone(),
-                one.device_key.clone(),
-                one.signing_key.clone(),
-            ]
-        };
-        let new = keys(&record);
         if records
             .iter()
-            .any(|one| one.device == record.device || keys(one).iter().any(|key| new.contains(key)))
+            .any(|one| one.device == record.device || one.shares_a_key_with(&record))
         {
             return Err("this phone is paired already".to_owned());
         }
@@ -306,6 +310,13 @@ impl Phones {
             .records
             .as_ref()
             .is_ok_and(|all| all.iter().any(|one| one.link_key == key))
+    }
+
+    /// Whether a paired phone has a key of `record`'s; also where the records cannot be read.
+    pub(crate) fn holds_a_key_of(&self, record: &PhoneRecord) -> bool {
+        self.state().records.as_ref().map_or(true, |all| {
+            all.iter().any(|one| one.shares_a_key_with(record))
+        })
     }
 
     /// Whether any phone is paired.

@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use purlis_session_protocol::hostlink::phone::{self as link, Purpose};
-use purlis_session_protocol::hostlink::{Identity, Liveness};
+use purlis_client_protocol::pairing::Scanned;
+use purlis_session_protocol::hostlink::phone::{self as link, PairingCode, Purpose};
+use purlis_session_protocol::hostlink::{Identity, Liveness, PublicKey};
 use purlis_session_protocol::phones::{RouteNow, RouteTrouble};
 use purlis_session_protocol::version::HANDSHAKE_TIMEOUT;
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,8 @@ use tokio::sync::{Notify, watch};
 use self::advertise::{Advert, Advertise, Advertised, TheSystem};
 use self::networks::{Known, Network, Networks, ThisMachine};
 use self::throttle::{Permit, Throttle};
-use super::websocket::{self, NotUpgraded};
+use super::pairing::{Pairing, Spent, arriving};
+use super::websocket;
 use super::{NO_LONGER_PAIRED, Phones, Proved};
 use crate::Hosting;
 
@@ -62,6 +64,12 @@ const PROVES_WITHIN: Duration = if cfg!(test) {
 } else {
     HANDSHAKE_TIMEOUT
 };
+
+/// How long a pairing code waits for the route to listen.
+const LISTENS_WITHIN: Duration = Duration::from_secs(15);
+
+/// What a phone is told that lost the race for a code.
+const CODE_USED: &str = "This code has already been used";
 
 /// How often the route looks whether this machine moved to another network.
 const LOOKED_EVERY: Duration = Duration::from_secs(5);
@@ -128,13 +136,22 @@ pub trait OnThisMachine: Send + Sync {
 
     /// Lets go of `port`, which the route listens on no more.
     fn lets_go(&self, port: u16);
+
+    /// Whether `key` is one a runner of this machine's is pinned by; also where that cannot be
+    /// read. No phone is paired with such a key.
+    fn is_a_runners(&self, key: &PublicKey) -> bool;
+
+    /// `line` without the characters a reader would not see in it.
+    fn unhidden(&self, line: &str) -> String;
 }
 
 /// What the route listens on now, or why it does not.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Standing {
     listening: Vec<SocketAddr>,
     trouble: Option<RouteTrouble>,
+    /// This machine's link key, while it listens.
+    key: Option<PublicKey>,
 }
 
 /// **The route of this host.**
@@ -146,7 +163,8 @@ pub(crate) struct Route {
     advertise: Arc<dyn Advertise>,
     /// The setting, or why it cannot be read.
     setting: Mutex<Result<Setting, String>>,
-    standing: Mutex<Standing>,
+    standing: watch::Sender<Standing>,
+    pairing: Pairing,
     /// Told as anything the route listens by may have changed.
     moved: Notify,
     throttle: Throttle,
@@ -185,7 +203,8 @@ impl Route {
             networks,
             advertise,
             setting: Mutex::new(setting),
-            standing: Mutex::default(),
+            standing: watch::Sender::default(),
+            pairing: Pairing::default(),
             moved: Notify::new(),
             throttle: Throttle::default(),
         }
@@ -195,7 +214,7 @@ impl Route {
     pub(crate) fn now(&self) -> Result<RouteNow, String> {
         let setting = held(&self.setting).clone()?;
         let networks = self.networks.now().unwrap_or_default();
-        let standing = held(&self.standing).clone();
+        let standing = self.standing.borrow().clone();
         Ok(RouteNow {
             on: setting.on,
             port: setting.port,
@@ -252,6 +271,7 @@ impl Route {
         *setting = Ok(new);
         drop(setting);
         if !on {
+            self.pairing.cancelled();
             self.phones.end_every_link();
         }
         self.moved.notify_one();
@@ -271,13 +291,76 @@ impl Route {
         self.moved.notify_one();
     }
 
+    pub(crate) fn pairing(&self) -> &Pairing {
+        &self.pairing
+    }
+
+    pub(crate) fn phones(&self) -> &Arc<Phones> {
+        &self.phones
+    }
+
+    /// The names it is advertised under: its service's and its host's.
+    pub(crate) fn names(&self) -> (Option<String>, Option<String>) {
+        held(&self.setting)
+            .as_ref()
+            .map_or((None, None), |one| (one.service.clone(), one.host.clone()))
+    }
+
+    /// Whether `key` is this machine's own link key, or a runner's of it.
+    pub(crate) fn is_anothers(&self, key: &PublicKey) -> bool {
+        self.standing.borrow().key.as_ref() == Some(key) || self.here.is_a_runners(key)
+    }
+
+    /// `line` without what a reader would not see in it.
+    pub(crate) fn unhidden(&self, line: &str) -> String {
+        self.here.unhidden(line)
+    }
+
+    /// **Makes a pairing code** (#9760), and the text of its QR code once the route listens for
+    /// the phone that scans it; or says why it listens on nothing, with no code left live.
+    pub(crate) async fn pairs_one(&self) -> Result<String, String> {
+        let on = held(&self.setting).as_ref().is_ok_and(|one| one.on);
+        if !on {
+            return Err("turn on Let phones connect first".into());
+        }
+        let code = self.pairing.begins()?;
+        self.look_again();
+        let mut standing = self.standing.subscribe();
+        let stands = tokio::time::timeout(
+            LISTENS_WITHIN,
+            standing.wait_for(|now| !now.listening.is_empty() || now.trouble.is_some()),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map(|now| now.clone());
+        let Some((at, key)) = stands.and_then(|now| Some((*now.listening.first()?, now.key?)))
+        else {
+            self.pairing.cancelled();
+            self.look_again();
+            return Err(
+                "this computer is not listening for phones now, so no code was made. Settings \
+                 says why under Let phones connect"
+                    .into(),
+            );
+        };
+        Ok(Scanned {
+            code: *code.bytes(),
+            home: self.phones.home().to_owned(),
+            key: *key.as_bytes(),
+            address: at.ip(),
+            port: at.port(),
+        }
+        .text())
+    }
+
     /// **What it should listen on now**: nothing while it is off, while no phone could come in by
     /// it, or away from the network the person chose.
     fn wanted(&self) -> Result<Option<Wanted>, RouteTrouble> {
         let Ok(setting) = held(&self.setting).clone() else {
             return Err(RouteTrouble::CannotListen);
         };
-        if !setting.on || !self.phones.any() {
+        if !setting.on || !(self.phones.any() || self.pairing.is_on()) {
             return Ok(None);
         }
         let networks = self
@@ -327,6 +410,7 @@ struct Listening {
     /// Closed with the listener: a connection that has proved no key by then ends.
     _open: watch::Sender<()>,
     _advertised: Option<Box<dyn Advertised>>,
+    key: PublicKey,
 }
 
 impl Drop for Listening {
@@ -373,13 +457,13 @@ pub(crate) async fn keep(hosting: Hosting, route: Arc<Route>) {
                 .map(|one| one.wanted.at.clone())
                 .unwrap_or_default(),
             trouble,
+            key: listening.as_ref().map(|one| one.key),
         };
-        let changed = {
-            let mut held = held(&route.standing);
-            let changed = held.listening != standing.listening || held.trouble != standing.trouble;
+        let changed = route.standing.send_if_modified(|held| {
+            let changed = *held != standing;
             *held = standing;
             changed
-        };
+        });
         if changed {
             hosting.phones_changed();
         }
@@ -404,6 +488,7 @@ async fn listen(
         .and_then(Result::ok)
         .map(Arc::new)
         .ok_or(RouteTrouble::NoKey)?;
+    let key = ours.key.public();
     if !route.here.takes(port) {
         return Err(RouteTrouble::PortAChatMayReach);
     }
@@ -449,6 +534,7 @@ async fn listen(
         accepting,
         _open: open,
         _advertised: advertised,
+        key,
     })
 }
 
@@ -487,7 +573,12 @@ async fn accept(
                     return;
                 }
             };
-            let_in(&hosting, &route, peer, proved, permit).await;
+            let pairs = matches!(proved, Arrived::ToPair { .. });
+            tokio::select! {
+                // A phone's own link is ended by its phones; a pairing ends with the listener.
+                _ = closes.changed(), if pairs => {}
+                () = let_in(&hosting, &route, peer, proved, permit) => {}
+            }
         });
     }
 }
@@ -500,16 +591,30 @@ enum NotProved {
     Refused,
 }
 
-/// A connection that completed the handshake with a paired phone's link key, and said what that
-/// phone's device key should have signed.
-struct Arrived {
-    link: link::Handshaken<
-        purlis_session_protocol::version::Negotiated<websocket::Stream<TcpStream>>,
-    >,
-    signature: Vec<u8>,
+/// A connection that completed a handshake.
+enum Arrived {
+    /// With a paired phone's link key; and what that phone's device key should have signed.
+    Phone { link: Link, signature: Vec<u8> },
+    /// With the live pairing code, which it spent.
+    ToPair { link: Link, spent: Spent },
 }
 
-/// Takes one connection as far as a key in a phone record and that phone's signature.
+type Link =
+    link::Handshaken<purlis_session_protocol::version::Negotiated<websocket::Stream<TcpStream>>>;
+
+/// Counts a pairing handshake that did not complete, however it ended.
+struct Tries<'a>(Option<&'a Pairing>);
+
+impl Drop for Tries<'_> {
+    fn drop(&mut self) {
+        if let Some(pairing) = self.0 {
+            pairing.failed();
+        }
+    }
+}
+
+/// Takes one connection as far as a key in a phone record and that phone's signature, or as far
+/// as the live pairing code.
 async fn prove(
     route: &Arc<Route>,
     ours: &Identity,
@@ -525,13 +630,28 @@ async fn prove(
     }
     let _ = stream.set_nodelay(true);
     let refused = |_| NotProved::Refused;
-    let (_, inside) = websocket::upgraded(stream, |purpose| match purpose {
-        Purpose::Phone => Ok(()),
-        // No code is made by this version, so nothing pairs.
-        Purpose::Pairing => Err(NotUpgraded::NoCode),
+    let mut code: Option<PairingCode> = None;
+    let (_, inside) = websocket::upgraded(stream, |purpose| {
+        if purpose == Purpose::Pairing {
+            code = Some(route.pairing.may_dial()?);
+        }
+        Ok(())
     })
     .await
     .map_err(|_| NotProved::Refused)?;
+    if let Some(code) = code {
+        let mut tries = Tries(Some(&route.pairing));
+        let link = link::answer(inside, ours, Some(&code))
+            .await
+            .map_err(refused)?;
+        tries.0 = None;
+        // Spent by completing, before anything it says is read.
+        let Some(spent) = route.pairing.spends(&code) else {
+            link.refuse(CODE_USED).await;
+            return Err(NotProved::Refused);
+        };
+        return Ok(Arrived::ToPair { link, spent });
+    }
     let mut link = link::answer(inside, ours, None).await.map_err(refused)?;
     // Before a frame of it is read. Its phone is admitted under the lock removal takes, below.
     if !route.phones.knows(&link.key()) {
@@ -539,13 +659,20 @@ async fn prove(
         return Err(NotProved::Refused);
     }
     let signature = link.heard().await.map_err(refused)?;
-    Ok(Arrived { link, signature })
+    Ok(Arrived::Phone { link, signature })
 }
 
-/// **Lets `arrived` in where its phone's device key signed its handshake**, and serves it until
-/// either side ends it.
+/// **Lets a phone in where its device key signed its handshake**, and serves it until either side
+/// ends it; or pairs one that holds the code.
 async fn let_in(hosting: &Hosting, route: &Route, peer: IpAddr, arrived: Arrived, permit: Permit) {
-    let Arrived { link, signature } = arrived;
+    let (link, signature) = match arrived {
+        Arrived::Phone { link, signature } => (link, signature),
+        Arrived::ToPair { link, spent } => {
+            route.throttle.proved(peer);
+            drop(permit);
+            return arriving::serve(hosting, route, link, spent).await;
+        }
+    };
     let linked = route.phones.admit(
         &Proved {
             link_key: link.key().as_bytes(),

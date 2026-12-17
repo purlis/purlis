@@ -112,6 +112,10 @@ impl purlis_host::Record for EventLog {
     fn phone(&self, event: &purlis_host::PhoneEvent<'_>) -> Result<(), String> {
         use purlis_host::PhoneEvent;
         let (kind, body) = match event {
+            PhoneEvent::Paired { device } => (
+                "phone.paired",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
             PhoneEvent::Linked { device } => (
                 "phone.linked",
                 serde_json::json!({"by": "person", "device": device}),

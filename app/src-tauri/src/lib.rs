@@ -228,7 +228,6 @@ mod panics;
 mod pasteread;
 mod pausing;
 mod personas;
-#[cfg(unix)]
 mod phones;
 mod piecefiles;
 mod pin;

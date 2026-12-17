@@ -557,6 +557,12 @@ fn every_command() -> Vec<Command> {
             network: None,
             port: None,
         },
+        // Pairing one (1.116, #9760): the window's alone.
+        Command::PairPhone,
+        Command::ConfirmPhone {
+            number: "123456".into(),
+        },
+        Command::CancelPairing,
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -694,6 +700,9 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "phones",
             "remove_phone",
             "set_route",
+            "pair_phone",
+            "confirm_phone",
+            "cancel_pairing",
             "answer_grade",
             "grade_step",
             "inspect",

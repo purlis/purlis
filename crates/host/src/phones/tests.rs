@@ -120,6 +120,7 @@ impl Record for Log {
 
     fn phone(&self, event: &PhoneEvent<'_>) -> Result<(), String> {
         self.0.lock().unwrap().push(match event {
+            PhoneEvent::Paired { device } => format!("paired {device}"),
             PhoneEvent::Removed { device } => format!("removed {device}"),
             PhoneEvent::Linked { device } => format!("linked {device}"),
             PhoneEvent::Did {

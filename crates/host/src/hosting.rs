@@ -5401,6 +5401,9 @@ impl session::Host for Hosting {
             Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device).await,
             Command::SetRoute { on, network, port } => self.set_route(on, network, port).await,
+            Command::PairPhone => self.pair_phone().await,
+            Command::ConfirmPhone { number } => self.confirm_phone(number).await,
+            Command::CancelPairing => self.cancel_pairing(),
             // It names nothing it was given on, so it is no answer to an ask as it was shown.
             Command::Answer { chat, .. } => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),

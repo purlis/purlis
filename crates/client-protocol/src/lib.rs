@@ -21,6 +21,7 @@
 //! **Some actions carry a signature** by a key the phone uses only after its own unlock
 //! ([`signed`]). The home checks it, so the unlock is the home's rule and not the app's promise.
 
+pub mod pairing;
 pub mod signed;
 
 use serde::{Deserialize, Serialize};

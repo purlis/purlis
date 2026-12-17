@@ -121,6 +121,8 @@ pub trait Record: Send + Sync + 'static {
 pub enum PhoneEvent<'a> {
     /// It was taken out of the paired phones.
     Removed { device: &'a str },
+    /// It was paired: the person typed the number it showed.
+    Paired { device: &'a str },
     /// It linked, and may read what it is shown.
     Linked { device: &'a str },
     /// It asked for `act`, which came to `outcome`: told once for each action, as it is first

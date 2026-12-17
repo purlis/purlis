@@ -329,8 +329,14 @@ impl Recorder {
     }
 }
 
-/// The kinds of event a paired phone has (#9758): it linked, was removed, or did something.
-pub(super) const PHONE_KINDS: [&str; 3] = ["phone.linked", "phone.removed", "phone.acted"];
+/// The kinds of event a paired phone has (#9758): it was paired (#9760), linked, was removed, or
+/// did something.
+pub(super) const PHONE_KINDS: [&str; 4] = [
+    "phone.paired",
+    "phone.linked",
+    "phone.removed",
+    "phone.acted",
+];
 
 /// What a trust or audited entry may be written as: one of the log's `trust.` kinds (a sandbox
 /// decision, a person's grant or revoke, an applied change), never any other.

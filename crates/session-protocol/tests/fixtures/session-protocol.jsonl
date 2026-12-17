@@ -364,3 +364,19 @@
 {"reply":{"re":259,"ok":{"phones":{"phones":[],"route":{"on":true,"port":47810,"network":{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},"networks":[{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},{"id":"utun4 100.64.0.0/10","kind":"private","interface":"utun4","range":"100.64.0.0/10"}],"listening":["192.168.8.23:47810"]}}}}}
 {"call":{"id":260,"command":"set_route","on":false}}
 {"reply":{"re":260,"ok":"done"}}
+{"call":{"id":261,"command":"pair_phone"}}
+{"reply":{"re":261,"ok":{"pairing_code":{"text":"PURLIS-PAIR-1:AAAAAAAAAAAAAAAAAAAAAA;01J9HME0000000000000000000;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA;192.168.8.23;47810"}}}}
+{"call":{"id":262,"command":"phones"}}
+{"reply":{"re":262,"ok":{"phones":{"phones":[],"pairing":{"seconds_left":97,"used":true,"waiting":"Sam's iPhone","tried":1}}}}}
+{"call":{"id":263,"command":"confirm_phone","number":"123456"}}
+{"reply":{"re":263,"ok":"done"}}
+{"call":{"id":264,"command":"phones"}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":{"paired":{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"code_expired"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"not_confirmed"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"wrong_number"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"cancelled"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"phone_left"}}}}}
+{"reply":{"re":264,"ok":{"phones":{"phones":[],"pairing":{"used":false,"tried":0,"ended":"refused"}}}}}
+{"call":{"id":265,"command":"cancel_pairing"}}
+{"reply":{"re":265,"ok":"done"}}

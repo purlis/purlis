@@ -16,6 +16,8 @@ publish = false
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+# The text of a pairing QR code (#9760): the version purlis-session-protocol already links.
+base64 = "0.23"
 # An action's signature by the phone's own key (ADR 0136 §6): the crate and version
 # purlis-browser-engine already links.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

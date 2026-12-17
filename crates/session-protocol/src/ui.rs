@@ -207,6 +207,14 @@ pub const WINDOW_ONLY: &[&str] = &[
     // of its own session host, which refuses a remote link the same question. A link's window
     // asks its own machine's host.
     "build_slots",
+    // The phones paired with this machine, the route they come in on and pairing one (#9759,
+    // #9760): the person's at this machine alone. Its session host takes them from no other link.
+    "phones_shown",
+    "remove_phone",
+    "set_phone_route",
+    "pair_phone",
+    "confirm_phone",
+    "cancel_phone_pairing",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.

@@ -13,6 +13,7 @@ use std::sync::{Arc, PoisonError};
 use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk};
 use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::phones::PairingText;
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
 use super::{AtWork, Hosting, a_ulid, no_longer_paired, stopping_by};
@@ -57,7 +58,10 @@ impl Hosting {
         let route = self.route().cloned();
         let read = tokio::task::spawn_blocking(move || {
             let mut now = phones.now()?;
-            now.route = route.map(|route| route.now()).transpose()?;
+            if let Some(route) = route {
+                now.route = Some(route.now()?);
+                now.pairing = route.pairing().now();
+            }
             Ok(now)
         })
         .await
@@ -103,6 +107,55 @@ impl Hosting {
                 why,
                 data: None,
             })?;
+        self.phones_changed();
+        Ok(Answer::Done)
+    }
+
+    /// What the window's pairing is refused with, and `why`.
+    fn pairs_not_now(why: String) -> Refusal {
+        Refusal {
+            code: session::NOT_STARTED.into(),
+            why,
+            data: None,
+        }
+    }
+
+    /// **Makes a pairing code** (#9760), which ends the one before it.
+    pub(crate) async fn pair_phone(&self) -> Result<Answer, Refusal> {
+        let text = self
+            .its_route()?
+            .pairs_one()
+            .await
+            .map_err(Self::pairs_not_now)?;
+        self.phones_changed();
+        Ok(Answer::PairingCode(PairingText { text }))
+    }
+
+    /// **Pairs the phone that waits, where it shows `number`** (#9760): its record first, then it
+    /// is told.
+    pub(crate) async fn confirm_phone(&self, number: String) -> Result<Answer, Refusal> {
+        let route = Arc::clone(self.its_route()?);
+        let hosting = self.clone();
+        let paired = tokio::task::spawn_blocking(move || {
+            let paired = route.pairing().confirmed(&number, route.phones());
+            if let Ok(device) = &paired {
+                hosting.recorded(&PhoneEvent::Paired { device });
+            }
+            // A phone more, or no code any more: what it listens for may have changed.
+            route.look_again();
+            hosting.phones_changed();
+            paired
+        })
+        .await
+        .unwrap_or_else(|why| Err(why.to_string()));
+        paired.map(|_| Answer::Done).map_err(Self::pairs_not_now)
+    }
+
+    /// **Ends the live code, or the pairing that waits** (#9760).
+    pub(crate) fn cancel_pairing(&self) -> Result<Answer, Refusal> {
+        let route = self.its_route()?;
+        route.pairing().cancelled();
+        route.look_again();
         self.phones_changed();
         Ok(Answer::Done)
     }
