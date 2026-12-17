@@ -1847,6 +1847,50 @@ pub async fn set_send_leaves_out(
     .await
 }
 
+/// **Whether a pool's runners may take a workspace's history from the forge** (#9364):
+/// `false` where its `workspace.json` says `settings.code.from_forge: false`. Refused, with why,
+/// where that cannot be read.
+#[tauri::command]
+#[specta::specta]
+pub async fn send_from_forge(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    workspace: String,
+) -> Result<bool, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "send_from_forge",
+        "reading where the workspace's history may come from",
+        move || {
+            use purlis_core::settings::workspace::{FromForge, code_from_forge};
+            match code_from_forge(&root, &workspace) {
+                FromForge::NotRead(why) => Err(why),
+                said => Ok(said.allows()),
+            }
+        },
+    )
+    .await
+}
+
+/// **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
+/// person's choice in its settings, which only ever asks for less. Answers what it holds after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_send_from_forge(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    workspace: String,
+    allow: bool,
+) -> Result<bool, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "set_send_from_forge",
+        "setting where the workspace's history may come from",
+        move || purlis_core::settings::workspace::set_code_from_forge(&root, &workspace, allow),
+    )
+    .await
+}
+
 /// **Sets a workspace to follow its project** (#4536): the person's choice in its settings.
 #[tauri::command]
 #[specta::specta]

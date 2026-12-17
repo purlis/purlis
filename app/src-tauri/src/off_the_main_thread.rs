@@ -576,6 +576,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "set_pool_warms_on_open",
             "set_project_chats_run_on",
             "set_remote_pool_owned",
+            "set_send_from_forge",
             "set_send_leaves_out",
             "set_skill_studio_on",
             "set_task_screens",

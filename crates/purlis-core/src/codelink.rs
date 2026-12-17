@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use crate::worktree::git;
 
+pub mod choice;
 pub mod held;
 pub mod kept;
 mod moving;
@@ -43,6 +44,7 @@ pub mod quarantine;
 #[cfg(unix)]
 pub mod seed;
 pub mod store;
+pub mod wants;
 
 mod folder;
 pub use folder::{branch_folder_of, stand};

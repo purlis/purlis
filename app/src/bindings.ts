@@ -5252,6 +5252,17 @@ export const commands = {
 	 *  its settings, one file or folder in a clone per entry. Answers what it holds after.
 	 */
 	setSendLeavesOut: (plane: PlaneId, workspace: string, entries: string[]) => typedError<string[], string>(__TAURI_INVOKE("set_send_leaves_out", { plane, workspace, entries })),
+	/**
+	 *  **Whether a pool's runners may take a workspace's history from the forge** (#9364):
+	 *  `false` where its `workspace.json` says `settings.code.from_forge: false`. Refused, with why,
+	 *  where that cannot be read.
+	 */
+	sendFromForge: (plane: PlaneId, workspace: string) => typedError<boolean, string>(__TAURI_INVOKE("send_from_forge", { plane, workspace })),
+	/**
+	 *  **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
+	 *  person's choice in its settings, which only ever asks for less. Answers what it holds after.
+	 */
+	setSendFromForge: (plane: PlaneId, workspace: string, allow: boolean) => typedError<boolean, string>(__TAURI_INVOKE("set_send_from_forge", { plane, workspace, allow })),
 	/**  Look for a newer charter now. The answer arrives as [`CHECKED`] or [`FAILED`]. */
 	checkForUpdate: () => __TAURI_INVOKE<void>("check_for_update"),
 	/**
@@ -15814,10 +15825,14 @@ export type PoolCodeSettingRow = {
 	help: string,
 	/**  The value in force, as its choices say it. */
 	value: string,
-	/**  purlis's default, as its choices say it. */
+	/**  The value in force, in the words it is picked by. */
+	value_said: string,
+	/**  purlis's default, in the words it is picked by. */
 	default_said: string,
 	/**  Every value it takes, in order. */
 	choices: string[],
+	/**  The words each of `choices` is picked by, in the same order. */
+	choices_said: string[],
 	/**
 	 *  Where its value comes from: the window words it, and Reset has something to forget only
 	 *  where the person set it or it could not be read.

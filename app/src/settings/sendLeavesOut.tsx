@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type PlaneId } from "../bindings";
-import { Field } from "./components";
+import { Choice, Field } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
 
 /** The entries a list field's text names: one per line, blank lines dropped. */
@@ -31,7 +31,7 @@ export function sendLeavesOutGroup(
     label: "Sent to runners",
     help: "What a pool's runner gets of this workspace's clones. A send leaves out whatever a save to the forge refuses to push, and Changes names it.",
     kept: "Kept in the project's settings file, which your team sees.",
-    settings: [leaveOutSetting(plane, workspace)],
+    settings: [leaveOutSetting(plane, workspace), fromForgeSetting(plane, workspace)],
   };
 }
 
@@ -80,6 +80,54 @@ function leaveOutSetting(plane: PlaneId, workspace: string): LiveSetting {
         error,
         control: (ids) => (
           <Field kind="list" ids={ids} value={text ?? ""} onChange={setText} onCommit={commit} />
+        ),
+      };
+    },
+  };
+}
+
+function fromForgeSetting(plane: PlaneId, workspace: string): LiveSetting {
+  return {
+    id: "workspace.sends.from-forge",
+    label: "History from the forge",
+    help: "A pool set to take history from the forge has its runners download this workspace's commits from there. Turn this off to send them over the link only.",
+    useControl: function useFromForge() {
+      const [allow, setAllow] = useState<boolean>();
+      const [error, setError] = useState<string[]>();
+      useEffect(() => {
+        let gone = false;
+        void commands
+          .sendFromForge(plane, workspace)
+          .then((said) => {
+            if (gone) return;
+            if (said.status === "ok") setAllow(said.data);
+            else setError([said.error]);
+          })
+          .catch((err: unknown) => !gone && setError([String(err)]));
+        return () => {
+          gone = true;
+        };
+      }, []);
+      const change = useCallback((to: boolean) => {
+        setError(undefined);
+        void commands
+          .setSendFromForge(plane, workspace, to)
+          .then((said) => {
+            if (said.status === "ok") setAllow(said.data);
+            else setError([said.error]);
+          })
+          .catch((err: unknown) => setError([String(err)]));
+      }, []);
+      return {
+        error,
+        control: (ids) => (
+          <Choice
+            ids={ids}
+            kind="switch"
+            checked={allow ?? false}
+            disabled={allow === undefined}
+            onCheckedChange={change}
+          />
         ),
       };
     },

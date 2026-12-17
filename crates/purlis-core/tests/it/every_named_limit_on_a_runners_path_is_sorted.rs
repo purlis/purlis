@@ -164,6 +164,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "bounds what a window's address can make a runner's host name and make: the most parts of a repository's path",
     ),
     (
+        "crates/purlis-core/src/codelink/choice.rs",
+        "MIB",
+        Internal,
+        "what a format or tool holds: the bytes of a MiB, to read a floor given in MiB (#9364)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/wants.rs",
+        "PROOF_WITHIN",
+        Internal,
+        "how purlis waits or looks: how long git may take to read one want's history whole in the desktop's own clone (#9363)",
+    ),
+    (
         "crates/purlis-core/src/codelink/held.rs",
         "MOST_REPOS",
         Security,
