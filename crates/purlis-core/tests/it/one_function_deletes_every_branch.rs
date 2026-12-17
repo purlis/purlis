@@ -669,7 +669,8 @@ fn a_commit_only_a_hidden_ref_holds_counts_as_unreachable() {
 #[test]
 fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_reflog() {
     purlis_core::unsteered!();
-    // R-168: the reflog-only list reads `--not --exclude=refs/purlis/removed/* --all`.
+    // R-168: the reflog-only list reads `--not --exclude=refs/purlis/removed/* --all`, and leaves
+    // out what a pool was sent (#9793) the same way.
     let f = support::plane_with_clone("api");
     let code = purlis_core::piececmd::add(
         &f.plane,
@@ -696,6 +697,10 @@ fn a_commit_only_a_hidden_ref_holds_is_still_listed_as_only_in_the_folder_s_refl
             &format!("refs/purlis/removed/{}", id()),
             &dropped,
         ],
+    );
+    git(
+        &f.clone,
+        &["update-ref", "refs/purlis/sent-to/builds/lane", &dropped],
     );
 
     let risk = standing::at_risk(&f.plane, &f.ws, &f.repo, "lane")

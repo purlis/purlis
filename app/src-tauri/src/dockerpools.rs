@@ -673,6 +673,7 @@ pub async fn remove_docker_pool(
             }
             removed.map(|left| {
                 let logins = crate::chatbrowsers::forget_pool_logins_in(&held, &name).err();
+                its_code_notes_go(&held, &name);
                 PoolRemoval::Removed {
                     left: said_together([left, logins]),
                 }
@@ -787,6 +788,13 @@ fn gone_from_here(
     )
 }
 
+/// What was sent to pool `name` is noted in no project open here any more (#9793).
+#[cfg(unix)]
+fn its_code_notes_go(held: &[std::sync::Arc<crate::planes::Held>], name: &str) {
+    let roots: Vec<&std::path::Path> = held.iter().map(|project| project.root()).collect();
+    crate::runnercode::pool_gone(&roots, name);
+}
+
 /// [`gone_from_here`], given the window's `browsers` and the `connection` to its host.
 #[cfg(unix)]
 fn let_go_here(
@@ -798,6 +806,7 @@ fn let_go_here(
     left: &[purlis_core::pools::LeftThere],
 ) -> Option<String> {
     let logins_kept = crate::chatbrowsers::forget_pool_logins_in(held, name).err();
+    its_code_notes_go(held, name);
     // Its browsers first, while their links stand: each is stopped on its machine where that
     // answers, and one it did not answer for is listed as left there (#7187 item 6).
     let browsers_left = match browsers {

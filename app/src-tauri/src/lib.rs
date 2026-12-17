@@ -1447,8 +1447,17 @@ async fn resume_session(
         // A session the person resumes is a chat they start: it waits while a prerequisite is
         // open (ADR 0130 §5).
         prerequisites::hold_a_start(&held, &purlis_core::sandbox::Made::Resume)?;
-        let resumed =
-            purlis_core::sessionresume::ready(held.root(), &path, &name, instead_of.is_some())?;
+        let was = instead_of.and_then(|session| held.chats().id_it_had(session));
+        let resumed = purlis_core::sessionresume::ready_by(
+            held.root(),
+            &path,
+            &name,
+            instead_of.is_some(),
+            &|start| {
+                held.chats()
+                    .ready_where_composed(start, None, was.as_deref())
+            },
+        )?;
         // A new chat, as having resumed the chat the record is of (ADR 0066, #871).
         let chat = resumed.chat(&name);
         let size = Size { columns, rows };
@@ -2604,7 +2613,7 @@ fn start_chat_in(
     // there.
     let ready = held
         .chats()
-        .ready_where_composed(&start, runs_on.as_ref())
+        .ready_where_composed(&start, runs_on.as_ref(), None)
         .map_err(|why| crate::asking::start_refused(held, why))?;
     let chat = Chat {
         program: ready.program.clone(),

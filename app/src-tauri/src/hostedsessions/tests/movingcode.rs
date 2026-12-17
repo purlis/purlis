@@ -35,7 +35,7 @@ fn a_take_and_a_give_the_host_refuses_before_it_opens_a_stream_are_said_at_once(
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
     let took = took.unwrap_err().to_string();
     assert!(took.contains("keeps no projects"), "{took}");
-    let gave = gave.unwrap_err();
+    let gave = gave.unwrap_err().to_string();
     assert!(gave.contains("keeps no projects"), "{gave}");
 }
 
@@ -96,7 +96,9 @@ fn a_bundle_from_the_host_past_the_windows_bound_is_refused_there() {
         .unwrap_err();
 
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
-    assert!(refused.contains("larger than 8 bytes"), "{refused}");
+    assert!(refused.why.contains("larger than 8 bytes"), "{refused}");
+    // By its code, so nothing reads the words to know it (#9793).
+    assert_eq!(refused.code, session::TOO_LARGE);
 }
 
 #[test]
@@ -704,11 +706,11 @@ fn a_fetch_whose_stream_never_opens_ends_stalled_long_before_its_time() {
 
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
     assert!(
-        stalled.contains("fetch from the runner stalled"),
+        stalled.why.contains("fetch from the runner stalled"),
         "{stalled}"
     );
-    assert!(stalled.contains("did not open"), "{stalled}");
-    assert!(!stalled.contains("send"), "{stalled}");
+    assert!(stalled.why.contains("did not open"), "{stalled}");
+    assert!(!stalled.why.contains("send"), "{stalled}");
 }
 
 /// What a runner gives: 4 KiB of a bundle it is still writing, then nothing for two seconds, its
@@ -780,10 +782,10 @@ fn a_fetch_that_stalls_after_its_first_byte_ends_stalled_long_before_its_time() 
         started.elapsed()
     );
     assert!(
-        stalled.contains("fetch from the runner stalled"),
+        stalled.why.contains("fetch from the runner stalled"),
         "{stalled}"
     );
-    assert!(stalled.contains("after 4 KiB"), "{stalled}");
+    assert!(stalled.why.contains("after 4 KiB"), "{stalled}");
 }
 
 /// A code stream that takes every byte written on it, and whose shut finishes only after
@@ -964,7 +966,10 @@ fn a_cancel_during_a_fetch_ends_it_at_once() {
     let ended = Instant::now();
     presses.join().unwrap();
 
-    assert_eq!(cancelled.unwrap_err(), String::from(Cancelled::Midway));
+    assert_eq!(
+        cancelled.unwrap_err().to_string(),
+        String::from(Cancelled::Midway)
+    );
     let pressed = pressed.lock().unwrap().expect("Cancel was pressed");
     // The runner bundles for 3 s: the fetch ended long before it would have.
     assert!(

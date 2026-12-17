@@ -4183,6 +4183,7 @@ fn ready_under(
         agents_md: Vec::new(),
         sign_in: None,
         first_message: None,
+        for_a_runner: false,
     }
 }
 
@@ -7373,6 +7374,7 @@ pub(crate) fn a_shell_ready() -> purlis_core::start::Ready {
         agents_md: Vec::new(),
         sign_in: None,
         first_message: None,
+        for_a_runner: false,
     }
 }
 
@@ -8674,6 +8676,7 @@ fn the_sidebar_is_told_the_harness_a_chat_was_started_as_not_one_read_off_its_pr
         agents_md: Vec::new(),
         sign_in: None,
         first_message: None,
+        for_a_runner: false,
     };
 
     let session = chats
@@ -8806,6 +8809,7 @@ fn a_chat_whose_profile_names_a_key_in_a_vault_its_persona_may_not_read_starts_n
             )],
         }),
         first_message: None,
+        for_a_runner: false,
     };
 
     let refused = chats
@@ -8882,6 +8886,7 @@ fn the_board_is_told_the_harness_the_profile_declared_before_the_program_starts(
         agents_md: Vec::new(),
         sign_in: None,
         first_message: None,
+        for_a_runner: false,
     };
 
     let session = chats.start_ready(&chat, &ready, SIZE).unwrap();
@@ -9469,9 +9474,8 @@ fn a_runner_chat_starts_once_its_profile_is_ready_on_the_pool_and_nothing_starts
 }
 
 /// #2692: a harness chat a runner composes by its names is judged by the runner host's record of
-/// how it applied the sandbox, as the start answered it: one recorded off has its persona's
-/// browser logins, as an unsandboxed local chat does; one recorded in the runner's sandbox, or
-/// with no record, is held by the runner's sandbox, which this window keeps no compile of.
+/// how it applied the sandbox, as the start answered it: one recorded in the runner's sandbox, or
+/// with no record, is held by that sandbox, which this window keeps no compile of.
 #[test]
 fn a_composed_runner_chat_is_judged_by_the_runner_host_s_record_of_its_run() {
     use purlis_session_protocol::session::RunSandbox;
@@ -9483,78 +9487,100 @@ fn a_composed_runner_chat_is_judged_by_the_runner_host_s_record_of_its_run() {
         Box::new(host.clone()),
         project.path().to_path_buf(),
     );
-    let start_recorded_as = |ran: Option<RunSandbox>| {
-        host.records_composed_runs_as(ran);
-        chats
+    for ran in [Some(RunSandbox::By("seatbelt".to_owned())), None] {
+        host.records_composed_runs_as(ran.clone());
+        let session = chats
             .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
-            .expect("it starts on the runner")
-    };
-    let off = start_recorded_as(Some(RunSandbox::Off));
-    let sandboxed = start_recorded_as(Some(RunSandbox::By("seatbelt".to_owned())));
-    let unread = start_recorded_as(None);
+            .expect("it starts on the runner");
 
-    let unconfined = |session| {
-        chats
-            .login_asker(project.path(), session)
-            .map(|(_, free)| free)
-    };
-    assert_eq!(unconfined(off), Some(true), "the runner recorded it off");
-    assert!(chats.started_unsandboxed(off));
-    assert!(!chats.sandboxed_by_its_host(off));
-
-    assert_eq!(
-        unconfined(sandboxed),
-        Some(false),
-        "in the runner's sandbox"
-    );
-    assert!(chats.sandboxed_by_its_host(sandboxed));
-    assert!(!chats.started_unsandboxed(sandboxed));
-
-    assert_eq!(unconfined(unread), Some(false), "no record: sandboxed");
-    assert!(chats.sandboxed_by_its_host(unread));
-
-    // No compile of the runner's sandbox is held here, so no path that lets a sandboxed chat
-    // reach more takes any of them as sandboxed.
-    for session in [off, sandboxed, unread] {
-        assert!(!chats.runs_sandboxed(session), "chat {session}");
+        assert_eq!(
+            chats
+                .login_asker(project.path(), session)
+                .map(|(_, free)| free),
+            Some(false),
+            "{ran:?}"
+        );
+        assert!(chats.sandboxed_by_its_host(session), "{ran:?}");
+        assert!(!chats.started_unsandboxed(session), "{ran:?}");
+        // No compile of the runner's sandbox is held here, so no path that lets a sandboxed chat
+        // reach more takes it as sandboxed.
+        assert!(!chats.runs_sandboxed(session), "{ran:?}");
     }
 }
 
-/// #2692: a runner's word that a run is off is taken only where this window's own reading of
-/// the chat's start is off too. For a start this window compiled a sandbox for, it is no record:
-/// the chat is held by the runner's sandbox, and nothing that lets a chat with no sandbox reach
-/// more takes it as one.
+/// #9794: what a runner says of its run is held to what was asked. Whatever this window's own
+/// reading of the start was, a start it says is off is ended and did not start.
 #[test]
-fn a_runners_off_for_a_start_this_window_compiled_a_sandbox_for_is_no_record() {
+fn a_start_its_runner_says_is_off_is_ended_and_refused() {
+    use purlis_session_protocol::session::RunSandbox;
+    let plane = a_sandboxed_plane();
+    let compiled = purlis_core::start::Ready {
+        sandbox: Some(a_claude_sandbox(plane.path())),
+        ..a_harness_ready(None)
+    };
+    let your_level_off = purlis_core::start::Ready {
+        unsandboxed: Some(lifted_by(purlis_core::sandbox::By::YourLevel(
+            purlis_core::sandbox::Via::Window,
+        ))),
+        for_a_runner: true,
+        ..a_harness_ready(None)
+    };
+    for ready in [compiled, your_level_off] {
+        let host = Pretend::default();
+        host.on_pool("builds");
+        host.records_composed_runs_as(Some(RunSandbox::Off));
+        let chats = Chats::on_host(
+            Box::new(|_| {}),
+            Box::new(host.clone()),
+            plane.path().to_path_buf(),
+        );
+
+        let refused = chats
+            .start_ready(&on_the_profile_work(), &ready, SIZE)
+            .expect_err("it did not start as it was asked for");
+
+        assert_eq!(refused, super::NOT_IN_ITS_RUNNERS_SANDBOX);
+        assert_eq!(host.named().len(), 1);
+        assert_eq!(host.running(), Vec::<u32>::new(), "its run was ended");
+        assert!(chats.open_now().is_empty());
+        assert!(chats.record().chats.is_empty(), "and nothing is recorded");
+    }
+}
+
+/// #9794: and so at a reattach. Off, for a chat that started in its runner's sandbox, is no
+/// record, so it gains nothing a chat with no sandbox may do.
+#[test]
+fn a_runner_chat_reattached_is_never_unsandboxed_by_its_runners_word_alone() {
     use purlis_session_protocol::session::RunSandbox;
     let plane = a_sandboxed_plane();
     let host = Pretend::default();
-    host.on_a_runner();
-    let chats = Chats::on_host(
-        Box::new(|_| {}),
-        Box::new(host.clone()),
-        plane.path().to_path_buf(),
-    );
-    host.records_composed_runs_as(Some(RunSandbox::Off));
-    let session = chats
-        .start_ready(
-            &on_the_profile_work(),
-            &purlis_core::start::Ready {
-                sandbox: Some(a_claude_sandbox(plane.path())),
-                ..a_harness_ready(None)
-            },
-            SIZE,
-        )
-        .expect("it starts on the runner");
+    host.on_pool("builds");
+    host.leaves_running_in(3, None, Some(RunSandbox::Off));
 
-    assert!(!chats.started_unsandboxed(session));
-    assert!(chats.sandboxed_by_its_host(session));
-    assert_eq!(
-        chats
-            .login_asker(plane.path(), session)
-            .map(|(_, free)| free),
-        Some(false)
-    );
+    let (chats, unconfined) = reattached_runs_unconfined(plane.path(), host);
+
+    assert!(!unconfined);
+    assert!(!chats.started_unsandboxed(3));
+    assert!(!chats.record().chats[0].no_sandbox);
+}
+
+/// #9794: a start readied for a runner is started only there.
+#[test]
+fn a_start_readied_for_a_runner_is_not_started_on_this_machine() {
+    let host = Pretend::default();
+    let chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
+    let ready = purlis_core::start::Ready {
+        for_a_runner: true,
+        ..a_harness_ready(None)
+    };
+
+    let refused = chats
+        .start_ready(&on_the_profile_work(), &ready, SIZE)
+        .expect_err("its workspace's chats run here by now");
+
+    assert_eq!(refused, super::READIED_FOR_A_RUNNER);
+    assert!(host.openings().is_empty(), "nothing was started");
+    assert!(host.named().is_empty());
 }
 
 /// #2692: each path reads the record of how a run started in the direction that fails closed
@@ -14162,6 +14188,178 @@ fn a_chat_put_back_that_started_in_the_sandbox_stays_in_it_whatever_the_level_is
     ));
 }
 
+/// **A chat started on a pool runs in its runner's sandbox where Your level is no sandbox**
+/// (#9794), and its Notice says so: never that it runs without one.
+#[test]
+fn a_chat_on_a_pool_says_it_runs_in_the_runners_sandbox_where_your_level_is_no_sandbox() {
+    let plane = a_plane_at_level_off();
+    let host = Pretend::default();
+    host.on_pool("builds");
+    let chats = restartable_chats_of(plane.path(), host.clone());
+
+    let session = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("it starts");
+
+    assert!(!host.named()[0].1.without_sandbox);
+    let said = chats.start_notes(session).join("\n");
+    assert!(
+        said.contains("runs in its runner's sandbox") && said.contains("Your level"),
+        "{said}"
+    );
+    assert!(!said.contains("without the sandbox"), "{said}");
+    assert!(!chats.record().chats[0].unsandboxed, "nor does its record");
+}
+
+/// A project with the sandbox on where Your level is no sandbox.
+fn a_plane_at_level_off() -> tempfile::TempDir {
+    use purlis_core::sandbox::personal;
+    let plane = a_sandboxed_plane();
+    std::fs::write(
+        plane.path().join(purlis_core::profiles::LOCAL_FILE),
+        "[sandbox]\nlevel = \"off\"\n",
+    )
+    .expect("the local file");
+    personal::set_by_you(plane.path(), None, Some(personal::Choice::Off)).expect("your level");
+    plane
+}
+
+/// #9794: moved here, the same chat runs as Your level says, and is marked as running without
+/// the sandbox.
+#[test]
+fn a_pools_chat_moved_here_is_marked_as_your_level_has_it() {
+    let plane = a_plane_at_level_off();
+    let host = Pretend::default();
+    host.on_pool("builds");
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    // No chat runs here without the sandbox unless its event is written.
+    chats.when_the_sandbox_is_decided(Box::new(|_| Ok(())));
+    let there = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("it starts on the pool");
+    assert!(!chats.record().chats[0].unsandboxed);
+
+    host.on_this_machine();
+    let here = chats.start_again_held(there, SIZE).expect("it moves here");
+    chats.took_over(there, here).expect("it takes its place");
+
+    let said = chats.start_notes(here).join("\n");
+    assert!(!said.contains("runner's sandbox"), "{said}");
+    let record = chats.record();
+    let moved = record.chats.iter().find(|one| one.number == Some(here));
+    assert!(moved.expect("on record").unsandboxed);
+}
+
+/// #9794: put back at a launch, started again or still running there, a pool's chat stays in its
+/// runner's sandbox whatever Your level is here.
+#[test]
+fn a_pools_chat_put_back_stays_in_its_runners_sandbox_at_level_off() {
+    use purlis_session_protocol::session::RunSandbox;
+    let plane = a_plane_at_level_off();
+    let again = Pretend::default();
+    again.on_pool("builds");
+    let still_running = Pretend::default();
+    still_running.on_pool("builds");
+    still_running.leaves_running_in(3, None, Some(RunSandbox::By("seatbelt".to_owned())));
+
+    for host in [&again, &still_running] {
+        let chats = restartable_chats_of(plane.path(), host.clone());
+        let record = left_running_in(plane.path(), a_resumable_chat_in(plane.path()));
+        chats.put_back(&record, SIZE);
+        assert!(!chats.record().chats[0].unsandboxed);
+        assert!(!chats.started_unsandboxed(3));
+    }
+    assert!(!again.named()[0].1.without_sandbox);
+    assert_eq!(still_running.reattached(), [3]);
+}
+
+/// #9794, #4569: a chat on a runner of its own is readied for it, though its workspace's chats
+/// run here by now; any other chat there is readied for this machine.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_chat_on_a_runner_of_its_own_is_readied_for_it_wherever_its_workspace_runs() {
+    let plane = a_sandboxed_plane();
+    let config = tempfile::tempdir().expect("this machine's config");
+    crate::forgeroute::pairings::tests::keeps_a_runner_of(config.path(), plane.path(), "chat-x");
+    let mut chats = restartable_chats_of(plane.path(), Pretend::default());
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+    let start = a_start_in(plane.path(), None);
+
+    assert_eq!(
+        chats.starts_on_a_pool(&start, None, Some("chat-x")),
+        Ok(true)
+    );
+    assert_eq!(
+        chats.starts_on_a_pool(&start, None, Some("chat-y")),
+        Ok(false)
+    );
+    assert_eq!(chats.starts_on_a_pool(&start, None, None), Ok(false));
+}
+
+/// #9794: a hand-made lift is refused before the start's profile is read at all, so one that is
+/// signed out raises no sign-in Ask for a start that can't be. The profile here is declared
+/// nowhere, and what would be said of that is not what is said.
+#[test]
+fn a_lift_on_a_pool_is_refused_before_its_profile_is_read() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.on_pool("builds");
+    let chats = restartable_chats_of(plane.path(), host);
+    let lifted = a_start_in(plane.path(), Some(purlis_core::sandbox::OptOut::default()));
+
+    let refused = chats.ready_where_composed(&lifted, None, None).map(|_| ());
+    assert_eq!(
+        refused,
+        Err(crate::hostedsessions::SANDBOXED_ON_A_RUNNER.to_owned())
+    );
+
+    let its_profile = chats
+        .ready_where_composed(&a_start_in(plane.path(), None), None, None)
+        .map(|_| ())
+        .expect_err("its profile is read where nothing is lifted");
+    assert_ne!(
+        Err(its_profile),
+        refused,
+        "the profile's own refusal comes after"
+    );
+}
+
+/// A start on a profile declared nowhere.
+fn a_start_in(
+    plane: &std::path::Path,
+    without_sandbox: Option<purlis_core::sandbox::OptOut>,
+) -> purlis_core::start::Start {
+    purlis_core::start::Start {
+        profile: Some("declared-nowhere".to_owned()),
+        name: "ide.7".to_owned(),
+        cwd: Some(plane.to_path_buf()),
+        without_sandbox,
+        ..Default::default()
+    }
+}
+
+/// **A chat on a pool is never started without the sandbox, and is refused before anything is
+/// asked of its runner** (#9794): the person's own lift names what they pressed, and the chat
+/// that was running runs on.
+#[test]
+fn a_chat_on_a_pool_restarted_without_the_sandbox_is_refused_before_its_runner_is_asked() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.on_pool("builds");
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    let session = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("it starts");
+
+    let refused = chats
+        .restart_without_sandbox(session, SIZE)
+        .expect_err("a runner starts its chats in their sandbox");
+
+    assert_eq!(refused, crate::hostedsessions::SANDBOXED_ON_A_RUNNER);
+    assert_eq!(host.named().len(), 1, "its runner was asked for nothing");
+    assert_eq!(chats.record().chats.len(), 1, "and the chat runs on");
+}
+
 /// **Only the person lifts the sandbox of a chat its runner runs** (#2446): this machine having
 /// no sandbox is no lift of the runner's, at a start or a put-back.
 #[test]
@@ -14172,11 +14370,14 @@ fn a_runner_chat_is_without_the_sandbox_only_by_the_persons_lift() {
         false,
         Some(&lifted_by(By::Person))
     ));
-    assert!(super::runner_runs_it_without_sandbox(
-        false,
-        false,
-        Some(&lifted_by(By::YourLevel(Via::Window)))
-    ));
+    assert!(
+        !super::runner_runs_it_without_sandbox(
+            false,
+            false,
+            Some(&lifted_by(By::YourLevel(Via::Window)))
+        ),
+        "your level is about this machine (#9794)"
+    );
     assert!(!super::runner_runs_it_without_sandbox(false, false, None));
     let none_here = lifted_by(By::NoBackend(Os::Windows));
     assert!(!super::runner_runs_it_without_sandbox(

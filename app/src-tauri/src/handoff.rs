@@ -2171,8 +2171,6 @@ fn start_on(
     (declared, launch): LaunchRead<'_>,
     size: Size,
 ) -> Result<Arrived, String> {
-    use purlis_core::start;
-
     // Its own name is a number no chat in this plane has had, dealt now so the chat can be
     // started under it: with no task name its tab says `<persona> <N>`, the ordinary default,
     // and four handoffs from one chat are four different tabs (charter-app#258).
@@ -2181,7 +2179,9 @@ fn start_on(
         .unwrap_or_else(|| held.chats().sessions().deal());
     let name = number.to_string();
     let start = start_of(name.clone())?;
-    let ready = start::ready_read(&start, held.root(), declared, launch)
+    let ready = held
+        .chats()
+        .ready_read_where_composed(&start, opening.runs_on.as_ref(), (declared, launch))
         .map_err(|why| crate::asking::start_refused(held, why))
         .and_then(|ready| {
             told_first(

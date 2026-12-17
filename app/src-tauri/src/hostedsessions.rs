@@ -3169,6 +3169,18 @@ impl HostLink {
         self
     }
 
+    /// This link, to a runner of `pool`.
+    #[cfg(test)]
+    pub(crate) fn reaching(mut self, pool: Option<&str>) -> HostLink {
+        self.pool = pool.map(str::to_owned);
+        self
+    }
+
+    /// The pool this link reaches a runner of, where it reaches one.
+    pub(crate) fn pool_reached(&self) -> Option<&str> {
+        self.pool.as_deref()
+    }
+
     /// What this link's transfers are told apart by ([`crate::runnercode::transferred_with`]).
     fn sent_to(&self) -> &str {
         crate::runnercode::transferred_with(
@@ -3716,9 +3728,9 @@ impl HostLink {
         repo: &str,
         have: Vec<String>,
         into: &Path,
-    ) -> Result<(Vec<session::CodeRef>, bool), String> {
+    ) -> Result<(Vec<session::CodeRef>, bool), NotSent> {
         if self.version() < MOVES_CODE {
-            return Err(moves_no_code());
+            return Err(moves_no_code().into());
         }
         let (project, repo) = (project.to_owned(), repo.to_owned());
         self.read_from_a_stream(
@@ -3751,9 +3763,11 @@ impl HostLink {
         repo: &str,
         have: Vec<String>,
         into: &Path,
-    ) -> Result<(Vec<session::CodeRef>, bool), String> {
+    ) -> Result<(Vec<session::CodeRef>, bool), NotSent> {
         if !self.knows_turns() {
-            return Err("the runner is too old to record its chats' turns".to_owned());
+            return Err("the runner is too old to record its chats' turns"
+                .to_owned()
+                .into());
         }
         let (project, repo) = (project.to_owned(), repo.to_owned());
         self.read_from_a_stream(
@@ -3811,6 +3825,7 @@ impl HostLink {
             },
         )
         .map(|(heads, read)| (heads, read > 0))
+        .map_err(String::from)
     }
 
     /// **Has the host write a moving chat's conversation into `into`** (1.44, #2048). Answers
@@ -3841,6 +3856,7 @@ impl HostLink {
             },
         )
         .map(|(file, _)| file)
+        .map_err(String::from)
     }
 
     /// **The clones the host holds in `workspace`** of `project` (1.51, #3811), by their folder
@@ -4141,13 +4157,14 @@ impl HostLink {
     /// One transfer the host writes: `ask` names it, and the bytes the host writes on the code
     /// stream it opens for it go into `into`, at most the link's bound. Answers the host's
     /// answer and how many bytes came. Given up as stalled where its stream is not open within
-    /// `stalls_after`, or nothing comes for as long after its first byte (#8497).
+    /// `stalls_after`, or nothing comes for as long after its first byte (#8497). One larger
+    /// than either end's bound is refused under [`session::TOO_LARGE`] (#9793).
     fn read_from_a_stream<T: Send + 'static>(
         &self,
         into: &Path,
         stalls_after: Duration,
         ask: impl FnOnce(Arc<Client>, u64) -> Transferred<T>,
-    ) -> Result<(T, u64), String> {
+    ) -> Result<(T, u64), NotSent> {
         let transfer = self.next_transfer();
         crate::runnercode::said_starting(transfer, self.bound(), self.sent_to());
         let stream = self.stream_for(transfer);
@@ -4180,21 +4197,29 @@ impl HostLink {
                     stalls_after,
                 )
                 .await
-                .map_err(|why| why.to_string())?;
+                .map_err(|why| NotSent {
+                    code: match why {
+                        purlis_session_protocol::code::Unread::TooLarge { .. } => {
+                            session::TOO_LARGE.to_owned()
+                        }
+                        _ => String::new(),
+                    },
+                    ..NotSent::from(why.to_string())
+                })?;
                 tokio::io::AsyncWriteExt::flush(&mut file)
                     .await
                     .map_err(|why| format!("the bundle could not be kept: {why}"))?;
-                Ok::<u64, String>(read)
+                Ok::<u64, NotSent>(read)
             };
             tokio::pin!(asked, reading);
             tokio::select! {
                 answered = &mut asked => {
-                    let answer = answered.map_err(code_refused)?;
+                    let answer = answered.map_err(code_not_sent)?;
                     Ok((answer, reading.await?))
                 }
                 read = &mut reading => {
                     let read = read?;
-                    let answer = asked.await.map_err(code_refused)?;
+                    let answer = asked.await.map_err(code_not_sent)?;
                     Ok((answer, read))
                 }
             }
