@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797522991463,
+  "lastUpdate": 1797542031096,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37720,6 +37720,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 134, 139, 130, 129, 127, 123, 120, 122, 125, 144 ms; worst 144 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a",
+          "message": "Guards: zsh's flagged expansion is read at every head zsh may run, and the raw brace reading fails closed (O10 round 6) (#9807)\n\n* Guard: read zsh's flagged expansion at every head zsh may run, and bound two over-refusals (O10, #9649)\n\nEvery head zsh may run is read, not only a command's first: one after an\narray or a redirection in front, in an always block, made an array by\nset -A, behind a developer tool's runner, and one whose flags or pattern\nbuild the name. An array that splits a substitution into words is no\nlonger the carve-out. A writer's name as a path part of an argument, and\na later command's own flagged expansion, no longer refuse an ordinary\nline.\n\nMarker commit: adds tools/guard-oracle/whole-list.toml for the whole-list\noracle run; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9XYKT3Y53QE04NDYY70DQCK\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9XYKT3Y53QE04NDYY70DQCK\nPurlis-Persona: steward\n\n* Guard: read a flagged default past a separator the lexer cuts inside its braces, and a qualified word whole (O10 round 2, #9649)\n\nThe lexer cuts at a separator inside a split head's braces, where zsh reads it as text of\nthe default: a tail that ends at such a cut with the braces still open now refuses the line\nwhere it names a writer, and a later command's head bounds the reading only once the first\nhead's braces have closed. A word zsh may rewrite with a glob qualifier or a glob character\nis read whole, neither masked as a file's name nor taken as a path part.\n\nCarries the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YEHMAWG95WQSZ7RRYX70BB\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 2, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YEHMAWG95WQSZ7RRYX70BB\nPurlis-Persona: steward\n\n* Guard: close a split head's braces where zsh closes them, read from the raw line (#9649)\n\nThe word-level count of a flagged expansion's braces closed them at a brace zsh reads as text\n(quoted, escaped, ANSI-quoted), at the closer of a bare pair, and missed a word-start # the lexer\ntakes for a comment, so a default zsh runs on past the lexer's cut was read as closed. One linear\npass over the raw line now reads the braces as zsh does, and a separator or comment inside a split\nhead's default refuses the line where it names a writer.\n\nAdds the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ZDX10ZXBR7T1FTR3EN8RX9\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 3, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9ZDX10ZXBR7T1FTR3EN8RX9\nPurlis-Persona: steward\n\n* Guard: read the quotes, escapes and comments before a split head as zsh reads them (O10 round 4, #9649)\n\nThe raw pass that closes a split head's braces where zsh closes them read some text before the\nhead otherwise than zsh: an ANSI quote after an escaped dollar, a comment inside a command\nsubstitution or right after an operator, and a single quote inside a double-quoted expansion's\nbraces. A quote it opened there could swallow the head's default, so a default zsh runs on past\nthe lexer's cut was read as closed. The pass now reads each of them as zsh does, and where it\ncannot tell a comment from a glob's # it refuses a line with a split head that names a writer.\n\nAdds the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0AZ2KYA357S5DPFJNZK3FW\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 4, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0AZ2KYA357S5DPFJNZK3FW\nPurlis-Persona: steward\n\n* Guards: the raw reading of a split head's braces fails closed on what it does not model (O10 round 5, #9649)\n\nWhere braces_span_a_cut meets text it cannot read exactly as zsh does (a line\ncontinuation, arithmetic, a here-document, a # at a word's start that is not\nplainly a comment, flags it cannot read plainly, a split head in backquotes),\nit now holds the braces open, so a line that also names a writer is refused.\nAdds the guard oracle's whole-list marker for this pull request's run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA196RHYSABT8NC9809TS6C1\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 5, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA196RHYSABT8NC9809TS6C1\nPurlis-Persona: steward\n\n* Guards: the raw reading of a split head's braces takes a # for a comment only outside every group and test (O10 round 6, #9649)\n\nIn a glob's group, or a pattern in a test, zsh reads a word on across blanks, so a # after a\nblank is text there and the rest of the line runs. The pass now answers that the braces span a\ncut for such a #, so a line that also names a writer is held.\n\nAdds the guard oracle's whole-list marker; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1Y5GD1DRS6KHWXR9KCJXKV\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (O10 round 6, #9649)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1Y5GD1DRS6KHWXR9KCJXKV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T20:09:32Z",
+          "tree_id": "b10cd42c1d7ea9c87be189e8aea3b3e41b64a4a6",
+          "url": "https://github.com/purlis/purlis/commit/c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a"
+        },
+        "date": 1797542012891,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 42, 37, 41, 40, 41, 37, 56, 51 ms; worst 56 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 44, 57, 43, 45, 45, 42, 42, 42 ms; worst 57 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 52, 55, 52, 52, 52, 47, 52, 49, 52 ms; worst 55 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 64, 47, 49, 50, 47, 49, 50, 49 ms; worst 64 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 37, 46, 42, 41, 36, 43, 52, 49, 47 ms; worst 52 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 300, 309, 306, 332, 308, 310, 302, 326, 320 ms; worst 332 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 43, 42, 34, 33, 34, 36, 41, 45 ms; worst 45 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 131.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 147, 131, 131, 132, 116, 125, 137, 128, 142, 136 ms; worst 147 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 42, 40, 38, 38, 41, 41, 38, 46 ms; worst 46 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 40, 37, 39, 38, 39, 39, 39, 39 ms; worst 41 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 38, 43, 39, 44, 41, 43, 41, 42 ms; worst 44 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 37, 42, 41, 43, 41, 39, 42, 43, 41 ms; worst 43 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 36, 48, 46, 49, 39, 49, 38, 46, 37 ms; worst 49 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 262, 268, 262, 277, 261, 258, 259, 265, 263 ms; worst 277 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 49, 50, 50, 46, 74, 50, 63, 47, 73 ms; worst 74 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 131.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 137, 117, 137, 133, 130, 132, 124, 124, 153 ms; worst 153 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
