@@ -360,17 +360,27 @@ fn said(answered: AskAnswered) -> Result<(), String> {
 /// Where an answer by a client of the scope `by` came from, as the person is told it: a scope
 /// says what a client may do, and only the window's says which client it is.
 fn named(by: &str) -> &'static str {
-    match Scope::from_word(by) {
+    match scope_of(by) {
         Some(Scope::LocalUi) => "a purlis window",
+        Some(Scope::Phone) => "a paired phone",
         _ => "another client",
+    }
+}
+
+/// The scope `by` names: its word, which for a phone has the phone's device id behind it.
+fn scope_of(by: &str) -> Option<Scope> {
+    match by.split_once(':') {
+        Some((word, _)) => Scope::from_word(word).filter(|scope| *scope == Scope::Phone),
+        None => Scope::from_word(by),
     }
 }
 
 /// Who answers, for an answer the host took from a client of the scope `by`.
 pub(crate) fn answerer(by: &str) -> Option<Answerer> {
-    Answerer::admitted(match Scope::from_word(by)? {
+    Answerer::admitted(match scope_of(by)? {
         Scope::LocalUi => Admitted::LocalUi,
         Scope::Approval => Admitted::Approval,
+        Scope::Phone => Admitted::Phone,
         _ => return None,
     })
 }
@@ -411,13 +421,18 @@ pub(crate) fn may_carry(
         .chain(hooks.lapsed(now).into_iter().map(|lapsed| lapsed.raised))
         .find(|raised| raised.id.to_string() == answer.ask)
         .ok_or(AskOutcome::Gone {})?;
-    let given_here_alone = raised.ask.elicits_secret
-        || raised
-            .ask
-            .options
-            .iter()
-            .find(|option| option.id == answer.answer)
-            .is_none_or(|option| in_the_window(option, shown_whole(&raised)));
+    let from_a_phone = scope_of(&answer.by) == Some(Scope::Phone);
+    let given_here_alone = raised
+        .ask
+        .options
+        .iter()
+        .find(|option| option.id == answer.answer)
+        .is_none_or(|option| {
+            // Of an ask that elicits a secret, a phone gives a deny alone (ADR 0136 §6).
+            let secret =
+                raised.ask.elicits_secret && !(from_a_phone && option.kind != ChoiceKind::Allow);
+            secret || in_the_window(option, shown_whole(&raised))
+        });
     if given_here_alone {
         return Err(AskOutcome::Refused {
             why: "this answer is given in purlis's window only".to_owned(),
