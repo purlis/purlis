@@ -4,6 +4,7 @@ use std::process::Command as Process;
 
 use purlis_core::forge::Kind;
 use purlis_core::forge::pin::NoPin;
+use purlis_session_protocol::session::ForgeRole;
 
 use super::*;
 
@@ -119,7 +120,10 @@ struct Fake {
     seen: Seen,
     serves: bool,
     refuses: Option<&'static str>,
+    /// A role whose tip the forge does not serve, where it serves.
+    serves_not: Option<ForgeRole>,
     asked: RefCell<Vec<Vec<ForgeWant>>>,
+    bounds: RefCell<Vec<Bound>>,
 }
 
 fn forge(seen: Seen, serves: bool) -> Fake {
@@ -127,7 +131,9 @@ fn forge(seen: Seen, serves: bool) -> Fake {
         seen,
         serves,
         refuses: None,
+        serves_not: None,
         asked: RefCell::default(),
+        bounds: RefCell::default(),
     }
 }
 
@@ -142,8 +148,15 @@ impl Outside for Fake {
         self.seen.clone()
     }
 
-    fn fetch(&self, _: &str, wants: &[ForgeWant], _: &[String]) -> Result<Vec<ForgeWant>, Refusal> {
+    fn fetch(
+        &self,
+        _: &str,
+        wants: &[ForgeWant],
+        _: &[String],
+        bound: Bound,
+    ) -> Result<Vec<ForgeWant>, Refusal> {
         self.asked.borrow_mut().push(wants.to_vec());
+        self.bounds.borrow_mut().push(bound);
         if let Some(code) = self.refuses {
             return Err(Refusal {
                 code: code.to_owned(),
@@ -152,7 +165,11 @@ impl Outside for Fake {
             });
         }
         Ok(if self.serves {
-            wants.to_vec()
+            wants
+                .iter()
+                .filter(|want| self.serves_not != Some(want.role))
+                .cloned()
+                .collect()
         } else {
             Vec::new()
         })
@@ -287,4 +304,59 @@ fn a_dropped_link_still_leaves_its_line() {
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
+}
+
+/// #9364: a fetch's second ask, of where the branch and an unserved tip last met, gets only what
+/// the first left of the pool's code size and send time, so the two stay within them together.
+#[test]
+fn the_second_ask_gets_only_what_the_first_left() {
+    let world = world("shared", "shared.example");
+    let repo = world.dir.path().join("repo");
+    // Past the two MiB base: the forge's default branch by half a MiB, its upstream by a little,
+    // and the branch by a commit of its own.
+    let base = world.tip.clone();
+    let grow = |file: &str, bytes: Vec<u8>| {
+        git(&repo, &["reset", "-q", "--hard", &base]);
+        std::fs::write(repo.join(file), bytes).unwrap();
+        git(&repo, &["add", file]);
+        git(&repo, &["commit", "-q", "-m", file]);
+        git(&repo, &["rev-parse", "HEAD"])
+    };
+    let mut half = vec![0u8; 512 * 1024];
+    getrandom::fill(&mut half).unwrap();
+    let default = grow("default", half);
+    let upstream = grow("upstream", b"up".to_vec());
+    grow("mine", b"mine".to_vec());
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &upstream]);
+    git(&repo, &["update-ref", "refs/remotes/origin/trunk", &default]);
+    let outside = Fake {
+        serves_not: Some(ForgeRole::Upstream),
+        ..forge(
+            Seen::Public {
+                default_branch: Some("trunk".to_owned()),
+            },
+            true,
+        )
+    };
+
+    world.history(&[], &outside).unwrap();
+
+    let asked = outside.asked.borrow();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[1][0].oid, base);
+    let bounds = outside.bounds.borrow();
+    assert_eq!(
+        bounds[0],
+        Bound {
+            most_bytes: world.asks.most_bytes,
+            within: world.asks.within,
+        }
+    );
+    // The first brought the base's two MiB and the default branch's half MiB past it.
+    let brought = 2 * 1024 * 1024 + 512 * 1024;
+    assert!(
+        bounds[1].most_bytes <= world.asks.most_bytes - brought,
+        "{bounds:?}"
+    );
+    assert!(bounds[1].within < world.asks.within, "{bounds:?}");
 }

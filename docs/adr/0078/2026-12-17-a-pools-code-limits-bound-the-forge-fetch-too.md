@@ -12,9 +12,12 @@ fetch too.
 
 1. **`codeSize`** is the most the host takes from the forge. A download past it ends and is
    removed, the clone goes over the link, and no larger limit is offered for the fetch: the link's
-   send offers one only where it is over too.
+   send offers one only where it is over too. A fetch that asks a second time, for where the
+   branch met a tip the forge did not serve, is given only what the first left of it, so the two
+   together stay within it.
 2. **`codeSendTime`** is the fetch's own clock. The send over the link starts its clock after the
-   fetch, so a fetch that fails takes nothing from it.
+   fetch, so a fetch that fails takes nothing from it. A second ask, as in item 1, has only what
+   the first left of it.
 3. **A failure costs only that start.** Whatever goes wrong with a fetch, the clone goes over the
    link, and the forge stays off for that pool and host for fifteen minutes.
 4. **Every fetch leaves a line** in the desktop's log: pool, runner, repository, commits asked and

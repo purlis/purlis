@@ -50,6 +50,14 @@ pub(crate) struct Asks {
     pub(crate) within: Duration,
 }
 
+/// **What one fetch may bring and take**: a share of the pool's Largest code sent to a runner
+/// and Longest code send, which the fetches of one send divide between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Bound {
+    pub(super) most_bytes: u64,
+    pub(super) within: Duration,
+}
+
 /// The world past the desktop, as the choice asks it.
 pub(super) trait Outside {
     fn seen(&self, repo: &ConfirmedRepo) -> Seen;
@@ -58,6 +66,7 @@ pub(super) trait Outside {
         address: &str,
         wants: &[ForgeWant],
         bases: &[String],
+        bound: Bound,
     ) -> Result<Vec<ForgeWant>, Refusal>;
 }
 
@@ -65,7 +74,6 @@ struct Linked<'a> {
     link: &'a HostLink,
     project: &'a str,
     rel: &'a str,
-    asks: &'a Asks,
 }
 
 impl Outside for Linked<'_> {
@@ -78,6 +86,7 @@ impl Outside for Linked<'_> {
         address: &str,
         wants: &[ForgeWant],
         bases: &[String],
+        bound: Bound,
     ) -> Result<Vec<ForgeWant>, Refusal> {
         let mut id = [0u8; 8];
         getrandom::fill(&mut id).map_err(|_| Refusal {
@@ -92,12 +101,12 @@ impl Outside for Linked<'_> {
                 address: address.to_owned(),
                 wants: wants.to_vec(),
                 bases: bases.to_vec(),
-                most_bytes: self.asks.most_bytes,
-                within_secs: self.asks.within.as_secs(),
+                most_bytes: bound.most_bytes,
+                within_secs: bound.within.as_secs(),
                 send_id: u64::from_le_bytes(id),
                 waits: false,
             },
-            self.asks.within,
+            bound.within,
         )
     }
 }
@@ -219,9 +228,9 @@ pub(super) fn history(
     )
     .map_err(|_| OverLink::NothingProven)??;
 
-    let ask = |wants: &[ForgeWant]| {
+    let ask = |wants: &[ForgeWant], bound: Bound| {
         let ended = outside
-            .fetch(address.url(), wants, &bases)
+            .fetch(address.url(), wants, &bases, bound)
             .and_then(|held| {
                 wants::answered(wants, held).map_err(|why| Refusal {
                     code: String::new(),
@@ -243,11 +252,28 @@ pub(super) fn history(
             OverLink::FetchFailed
         })
     };
-    let mut held = ask(&tips)?;
+    let started = Instant::now();
+    let mut held = ask(
+        &tips,
+        Bound {
+            most_bytes: asks.most_bytes,
+            within: asks.within,
+        },
+    )?;
     let meets = wants::base_wants(clone.repo, clone.branch, &tips, &held)
         .map_err(|_| OverLink::NothingProven)?;
+    // The second ask gets what the first left of the bytes and the time, so the two together
+    // stay within the pool's code size and send time; with too little left, it is not made.
     if !meets.is_empty() {
-        held.extend(ask(&meets)?);
+        let taken: Vec<&str> = held.iter().map(|want| want.oid.as_str()).collect();
+        let left = Bound {
+            most_bytes: choice::brought(clone.repo, &taken, &bases)
+                .map_or(0, |brought| asks.most_bytes.saturating_sub(brought)),
+            within: asks.within.saturating_sub(started.elapsed()),
+        };
+        if left.most_bytes > 0 && left.within >= Duration::from_secs(1) {
+            held.extend(ask(&meets, left)?);
+        }
     }
     if held.is_empty() {
         unreached().insert(reached, off);
@@ -315,7 +341,6 @@ pub(super) fn first(
             link,
             project,
             rel,
-            asks: &asks,
         };
         history(
             &asks,

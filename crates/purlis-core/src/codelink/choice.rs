@@ -139,6 +139,16 @@ pub fn weigh(
     Ok(Ok(bases))
 }
 
+/// **What a fetch from the forge brought** (#9364), sized as [`weigh`] sizes it: the bytes of
+/// what the wants the runner holds, `held`, reach past `bases`.
+pub fn brought(repo: &Path, held: &[&str], bases: &[String]) -> Result<u64, Refused> {
+    if held.is_empty() {
+        return Ok(0);
+    }
+    let bases: Vec<&str> = bases.iter().map(String::as_str).collect();
+    disk_usage(repo, held, &bases)
+}
+
 /// The bytes on disk of what `include` reach and `exclude` do not.
 fn disk_usage(repo: &Path, include: &[&str], exclude: &[&str]) -> Result<u64, Refused> {
     let mut args = vec!["rev-list", "--objects", "--disk-usage"];
