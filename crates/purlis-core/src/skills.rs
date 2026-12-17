@@ -221,6 +221,7 @@ pub const SHIPPED: &[&str] = &[
     "purlis-browser",
     "purlis-change",
     "purlis-curation-action",
+    "purlis-explain-repo",
     "purlis-handoff",
     "purlis-permissions",
     "purlis-persona",

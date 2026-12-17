@@ -48,6 +48,7 @@ fn offered(id: &str, label: &str, allows: bool) -> Offered {
         allows,
         preselected: None,
         scope: None,
+        confirm: None,
     }
 }
 

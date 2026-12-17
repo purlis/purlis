@@ -2246,6 +2246,19 @@ impl SessionHost for RoutedSessions {
         self.here.hear_through(relayed);
     }
 
+    /// This machine's host holds the asks of every chat, those on a runner included (#9756).
+    fn keeps_asks_of(&self, here: Arc<dyn crate::hostedasks::AsksHere>) {
+        self.here.keeps_asks_of(here);
+    }
+
+    fn asks_moved(&self) {
+        self.here.asks_moved();
+    }
+
+    fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
+        self.here.answer_an_ask(session, ask, option)
+    }
+
     fn hold_here(&self) {
         self.here.hold_here();
     }

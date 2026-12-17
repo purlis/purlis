@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { useAskedVault } from "./vaultBoxAsk";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -5300,6 +5301,14 @@ export const PlaneView = memo(function PlaneView({
     },
     [plane, present],
   );
+  /** The Doctor's **Open <vault>** (#1528): the vault's tab comes to the front, and takes the
+   *  keyboard to the box of the token it lacks (`vaultBoxAsk.ts`). */
+  const askedVault = useAskedVault(plane);
+  useEffect(() => {
+    if (askedVault === undefined) return;
+    showView({ from: null, view: "vault", key: askedVault }, askedVault);
+  }, [askedVault, showView]);
+
   /** A write on the person's own workspace files (#5376), while it asks; a new file opens in
    *  its file tab once made. */
   const workspaceWrites = useWorkspaceWrites(plane, (does, path) => {
@@ -10198,6 +10207,22 @@ export const PlaneView = memo(function PlaneView({
     [personas, sidebar],
   );
   const curations = useCurations(plane, subjects, curationsChanges);
+  /** The First task tab's acts, with its pointer to a tour of the repo (#616): here because
+   *  whether one is offered is the curations' answer. */
+  const firstTaskShown = useMemo<FirstTaskDoes>(
+    () => ({
+      ...firstTaskDoes,
+      explains: (workspace, repo) => {
+        const subject = `workspace:${workspace}`;
+        const action = curations?.subjects
+          .find((one) => one.subject === subject)
+          ?.actions.find((one) => one.repo === repo);
+        if (action === undefined || curations?.cannot != null) return undefined;
+        return () => void curate(subject, action.id, action.label);
+      },
+    }),
+    [curate, curations, firstTaskDoes],
+  );
 
   // The catalogue's screen-reader row says what pressing it does now: it is built again when
   // the mode is turned on or off, not only when something else draws this view again.
@@ -13071,7 +13096,7 @@ export const PlaneView = memo(function PlaneView({
                                       if (place !== undefined) enterSettings(place);
                                     },
                                   }}
-                                  firstTask={firstTaskDoes}
+                                  firstTask={firstTaskShown}
                                   onNewChatOn={newChatOn}
                                   split={{
                                     of: (view) => splitOf(tabs, view),

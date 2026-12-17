@@ -155,6 +155,7 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+pub mod homeclients;
 #[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;

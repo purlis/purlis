@@ -597,19 +597,24 @@ fn a_permission_prompt_is_told_to_the_window_and_the_window_s_answer_goes_back_o
     assert_eq!(labels, ["Allow", "Deny"]);
 
     assert_eq!(
-        hooks.answer(4, &shown.ask, "allow"),
+        hooks.answer(4, &shown.ask, "allow", crate::asking::the_window()),
         Err("no such ask is waiting".to_owned()),
         "another chat's answer never lands on it"
     );
     hooks
-        .answer(3, &shown.ask, "allow")
+        .answer(3, &shown.ask, "allow", crate::asking::the_window())
         .expect("the window's answer applies");
 
     assert_eq!(
         hook.join().expect("the hook").expect("a reply"),
         Some("allow".to_owned())
     );
-    assert!(hooks.answer(3, &shown.ask, "allow").is_err(), "once");
+    assert!(
+        hooks
+            .answer(3, &shown.ask, "allow", crate::asking::the_window())
+            .is_err(),
+        "once"
+    );
 }
 
 /// R-229, Q261: **a harness's permission prompt is written raised, and answered with who
@@ -668,7 +673,7 @@ fn a_harness_prompt_is_written_raised_and_answered_with_the_answer_the_registry_
         .find(|option| !option.allows)
         .expect("a Deny");
     hooks
-        .answer(3, &shown.ask, &deny.id)
+        .answer(3, &shown.ask, &deny.id, crate::asking::the_window())
         .expect("the window's answer applies");
     hook.join().expect("the hook").expect("a reply");
 

@@ -5526,6 +5526,7 @@ fn a_value_sent_to_a_runner_is_recorded_on_the_desktop_by_its_keys_and_never_its
             vault: "team",
             pool: "builds",
             runner: "01JB0RUNNER0000000000000000",
+            standing: false,
         },
     );
 

@@ -1975,6 +1975,9 @@ async fn push_on(
             Pushed::LinkDown { .. } | Pushed::LinkBack {} | Pushed::NotHeld { .. } => {}
             // No host pushes these to a link between hosts (`Power::RunGrade`, `Power::AskGrade`).
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } | Pushed::GradeStep { .. } => {}
+            // Nor these: asks are held by the window's own host, and one that says otherwise is
+            // never believed, so no runner has the window answer an ask (1.115).
+            Pushed::Asks(_) | Pushed::AskChanged(_) | Pushed::CarryAnswer(_) => {}
             pushed => client.tell(pushed).await,
         }
     }
@@ -2196,6 +2199,19 @@ impl session::Host for Relay {
                 why: format!(
                     "`{}` is between a terminal and the window on one host, and is relayed to no \
                      other",
+                    command.word()
+                ),
+                data: None,
+            });
+        }
+        // A runner chat's asks are held here, where the window gave them (1.115, #9756): the
+        // runner's host holds none, and is told of none.
+        if matches!(command.power(), Power::HoldAsks | Power::FollowAsks) {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: format!(
+                    "`{}` is for the host on the window's own machine, which holds a runner \
+                     chat's asks too, and is relayed to no other",
                     command.word()
                 ),
                 data: None,

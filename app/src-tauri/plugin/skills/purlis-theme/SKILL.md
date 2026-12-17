@@ -1,6 +1,6 @@
 ---
 name: purlis-theme
-description: When a person wants the purlis window to look a certain way, make, change, check or share a purlis theme from a brand colour, image, Figma frame or another theme. Use when asked about a theme or its colours. Not for a repo's styles (purlis-repo-work) or a site's pages (purlis-browser).
+description: When a person wants the purlis window to look a certain way, make, change, check or share a purlis theme from a colour, image, Figma frame or theme. Use when asked about a theme or its colours. Not for a repo's styles (purlis-repo-work) or a site's pages (purlis-browser).
 ---
 
 # Making a theme

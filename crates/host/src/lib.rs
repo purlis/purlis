@@ -49,6 +49,8 @@
 //! and exits as a success, so the manager does not start it again.
 
 #[cfg(unix)]
+mod asks;
+#[cfg(unix)]
 mod browsers;
 #[cfg(unix)]
 mod code;
