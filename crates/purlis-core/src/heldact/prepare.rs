@@ -183,6 +183,15 @@ fn notes_of(text: &str) -> Result<String, Refused> {
 pub(super) const MOST_ROW: usize = 2_000;
 const MOST_ENTRY: usize = 300;
 
+/// **A name the forge or a chat gave, quoted in a sentence the chat is told** (#9752): as a row
+/// shows it ([`shown_text`]), with any `"` or `\` in it written out, so the name can never
+/// read as words of the sentence.
+pub(super) fn quoted(text: &str) -> String {
+    // Before the row's own writing out, whose `\u{…}` must stay as it is.
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{}\"", shown_text(&escaped, MOST_ENTRY))
+}
+
 /// **Text a chat may have written, as a row shows it**: a character that draws nothing, or breaks
 /// the line, is written out (`\u{202e}`), so what is shown can never read as other text, and an
 /// entry longer than `most` characters is cut and says so.
@@ -465,12 +474,10 @@ fn ci_push(
     match world.trees.missing(&base, tip) {
         Ok(0) => {}
         Ok(_) => {
-            return Err(Refused::Behind(match &against {
-                Against::BranchTip => {
-                    format!("{} on the forge", shown_text(branch.as_str(), MOST_ENTRY))
-                }
-                Against::DefaultBranch(default) => shown_text(default.as_str(), MOST_ENTRY),
-            }));
+            return Err(match &against {
+                Against::BranchTip => Refused::BehindItsBranch(branch.as_str().to_owned()),
+                Against::DefaultBranch(default) => Refused::Behind(default.as_str().to_owned()),
+            });
         }
         Err(why) => return Err(Refused::CiDiff(why)),
     }
@@ -641,7 +648,17 @@ fn fork(world: &World<'_>, source: &Repo) -> Result<Prepared, Refused> {
 
 #[cfg(test)]
 mod tests {
-    use super::unseen;
+    use super::{quoted, unseen};
+
+    /// #9752: a base name the forge gives is quoted, and a quote, a backslash or a character
+    /// that draws nothing in it is written out, so it never reads as the sentence's own words.
+    #[test]
+    fn a_name_quoted_in_a_sentence_writes_out_what_could_end_or_hide_the_quote() {
+        assert_eq!(quoted("main"), "\"main\"");
+        assert_eq!(quoted("a\"b"), "\"a\\\"b\"");
+        assert_eq!(quoted("a\\b"), "\"a\\\\b\"");
+        assert_eq!(quoted("rel\u{202e}x"), "\"rel\\u{202e}x\"");
+    }
 
     #[test]
     fn characters_that_draw_nothing_are_unseen() {
