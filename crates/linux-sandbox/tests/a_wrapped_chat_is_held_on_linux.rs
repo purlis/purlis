@@ -546,6 +546,55 @@ fn only_the_proxy_and_the_hook_socket_are_reached() {
     assert_eq!(p.run(&["abstract", "purlis-probe"]), "EACCES");
 }
 
+/// This machine's address on the network it reaches others by. Nothing is sent to find it.
+fn own_address() -> std::net::IpAddr {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").expect("a socket");
+    socket
+        .connect("192.0.2.1:9")
+        .expect("a route to other machines");
+    socket.local_addr().expect("its address").ip()
+}
+
+/// At the floor a chat reaches this machine only on a port it was given, on the loopback
+/// interface, whichever form the address takes.
+#[test]
+fn the_floor_denies_this_machine_in_every_address_form() {
+    let p = project();
+    let listener = TcpListener::bind("0.0.0.0:0").expect("a service");
+    let port = listener.local_addr().expect("its address").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            echo(stream);
+        }
+    });
+    let own = own_address().to_string();
+    let floor = "(version 1)\n(allow default)\n\
+                 (deny network-outbound (remote ip \"localhost:*\"))\n";
+    let given = format!("{floor}(allow network-outbound (remote ip \"localhost:{port}\"))\n");
+    let dial = |profile: &str, ip: &str| {
+        let out = wrap(purlis_linux_sandbox::line(
+            profile,
+            PROBE.to_owned(),
+            vec!["tcp".to_owned(), ip.to_owned(), port.to_string()],
+        ))
+        .current_dir(&p.cwd)
+        .output()
+        .expect("the wrap ran");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let mapped = format!("::ffff:{own}");
+    for ip in ["127.0.0.1", "0.0.0.0", "::ffff:127.0.0.1", &own, &mapped] {
+        assert!(
+            TcpStream::connect((ip, port)).is_ok(),
+            "{ip} reaches the service from outside the wrap"
+        );
+        assert_eq!(dial(floor, ip), "EACCES", "{ip}");
+    }
+    assert_eq!(dial(&given, "127.0.0.1"), "ok");
+    assert_eq!(dial(&given, &own), "EACCES");
+}
+
 /// A socket listens only where it was bound: one the chat never bound is refused rather than
 /// bound by the kernel to a port it picks on every interface.
 #[test]

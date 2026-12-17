@@ -2702,3 +2702,17 @@ fn a_pin_on_a_forge_covers_every_name_the_route_serves_for_it_and_its_door_is_ne
         );
     }
 }
+
+#[test]
+fn where_this_machine_s_addresses_cannot_be_read_only_a_listed_loopback_port_is_connected_to() {
+    let (_listener, port) = an_echo_server();
+    let reach = Reach::open(vec![exactly(port), format!("192.0.2.1:{port}")]);
+    assert!(matches!(
+        super::connect(LOOPBACK, port, &reach, None),
+        super::Connected::To(_)
+    ));
+    assert!(matches!(
+        super::connect("192.0.2.1", port, &reach, None),
+        super::Connected::OnlyLocal
+    ));
+}

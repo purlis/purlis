@@ -2490,7 +2490,7 @@ fn settings_counts_the_hosts_a_chat_is_granted_besides_its_presets() {
             &[],
             &hosts::Locks::default(),
         ),
-        &["10.0.0.5".parse().expect("an address")],
+        Some(&["10.0.0.5".parse().expect("an address")]),
     ));
     // This machine's own address reaches nothing, and a host yours repeats is the project's.
     assert_eq!(

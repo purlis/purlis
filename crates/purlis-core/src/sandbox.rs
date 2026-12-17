@@ -3859,7 +3859,7 @@ fn granted_hosts(
     }
     hosts::off_this_machine(
         hosts::in_force(&project, &personal, persona, locks),
-        &hosts::own_addresses(),
+        hosts::own_addresses_read().as_deref(),
     )
 }
 

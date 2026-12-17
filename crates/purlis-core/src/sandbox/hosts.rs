@@ -462,11 +462,6 @@ pub(super) fn refused_as_itself(ip: IpAddr, own: &[IpAddr]) -> bool {
     }
 }
 
-/// This machine's own interface addresses, as the system lists them now; none where it cannot.
-pub fn own_addresses() -> Vec<IpAddr> {
-    own_addresses_read().unwrap_or_default()
-}
-
 /// This machine's own interface addresses, as the system lists them now, or `None` where the
 /// list cannot be read: what a caller that must refuse without it asks.
 pub fn own_addresses_read() -> Option<Vec<IpAddr>> {
@@ -474,24 +469,24 @@ pub fn own_addresses_read() -> Option<Vec<IpAddr>> {
 }
 
 /// **This machine's own networks** (#2445), as its interfaces are on them now: each interface
-/// address with its prefix; or `None` where the list cannot be read.
+/// address with its prefix; or `None` where the list cannot be read, or comes back empty, since
+/// a machine always has its loopback's.
 pub fn own_networks_read() -> Option<Vec<Network>> {
     #[cfg(unix)]
     {
         let found = nix::ifaddrs::getifaddrs().ok()?;
-        Some(
-            found
-                .filter_map(|one| {
-                    let ip = |at: &nix::sys::socket::SockaddrStorage| {
-                        at.as_sockaddr_in()
-                            .map(|v4| IpAddr::V4(v4.ip()))
-                            .or_else(|| at.as_sockaddr_in6().map(|v6| IpAddr::V6(v6.ip())))
-                    };
-                    let address = ip(one.address.as_ref()?)?;
-                    Some(network_of(address, one.netmask.as_ref().and_then(ip)))
-                })
-                .collect(),
-        )
+        let networks: Vec<Network> = found
+            .filter_map(|one| {
+                let ip = |at: &nix::sys::socket::SockaddrStorage| {
+                    at.as_sockaddr_in()
+                        .map(|v4| IpAddr::V4(v4.ip()))
+                        .or_else(|| at.as_sockaddr_in6().map(|v6| IpAddr::V6(v6.ip())))
+                };
+                let address = ip(one.address.as_ref()?)?;
+                Some(network_of(address, one.netmask.as_ref().and_then(ip)))
+            })
+            .collect();
+        (!networks.is_empty()).then_some(networks)
     }
     #[cfg(not(unix))]
     None
@@ -741,11 +736,16 @@ pub fn in_force(
 }
 
 /// `granted` less each host that is one of `own`, this machine's interface addresses: a LAN or
-/// VPN address of this machine reaches its own services, which no host may (#1341).
-pub fn off_this_machine(granted: Vec<Granted>, own: &[IpAddr]) -> Vec<Granted> {
+/// VPN address of this machine reaches its own services, which no host may (#1341). Where they
+/// could not be read (`None`), every host given as an address is left out: any could be one.
+pub fn off_this_machine(granted: Vec<Granted>, own: Option<&[IpAddr]>) -> Vec<Granted> {
     granted
         .into_iter()
-        .filter(|one| one.host.address().is_none_or(|ip| !own.contains(&ip)))
+        .filter(|one| {
+            one.host
+                .address()
+                .is_none_or(|ip| own.is_some_and(|own| !own.contains(&ip)))
+        })
         .collect()
 }
 

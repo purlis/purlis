@@ -2245,6 +2245,54 @@ fn a_link_on_the_way_to_a_held_path_cannot_be_moved_away_at_the_floor() {
     assert!(home.join("real/through").exists());
 }
 
+/// Applied for real: at the floor a chat reaches this Mac only on its proxy's port, on the
+/// loopback interface, whichever form the address takes.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_floor_denies_loopback_in_every_address_form() {
+    let listener = std::net::TcpListener::bind("[::]:0").expect("a service");
+    let port = listener.local_addr().expect("its address").port();
+    let mapped = "::ffff:127.0.0.1";
+    let dials = |profile: &str, ip: &str| {
+        crate::forklock::output(std::process::Command::new("/usr/bin/sandbox-exec").args([
+            "-p",
+            profile,
+            "/usr/bin/nc",
+            "-z",
+            "-w",
+            "5",
+            ip,
+            &port.to_string(),
+        ]))
+        .expect("sandbox-exec runs")
+        .status
+        .success()
+    };
+    let floor = |ports: &[u16]| {
+        seatbelt::floor_profile(&[], &[], &seatbelt::Own::default(), ports, None)
+            .expect("a profile")
+    };
+    let (held, given) = (floor(&[]), floor(&[port]));
+    for ip in ["127.0.0.1", "::1", "0.0.0.0", mapped] {
+        assert!(dials("(version 1)(allow default)", ip), "{ip} answers");
+        assert!(!dials(&held, ip), "{ip}");
+    }
+    for ip in ["127.0.0.1", "::1"] {
+        assert!(dials(&given, ip), "{ip} on the proxy's port");
+    }
+    assert!(!dials(&given, mapped));
+}
+
+/// The rule is macOS's alone: on Linux the supervisor tells each address apart itself.
+#[test]
+fn the_floor_holds_ipv6_whole_on_macos_alone() {
+    let profile = seatbelt::floor_profile(&[], &[], &seatbelt::Own::default(), &[4040], None)
+        .expect("a profile");
+    let held = profile.find(seatbelt::FLOOR_IPV6);
+    assert_eq!(held.is_some(), cfg!(target_os = "macos"));
+    assert!(held < profile.find("(allow network-outbound (remote ip \"localhost:4040\"))"));
+}
+
 /// Claude Code pins every folder above a held path, so the floor makes the home's folders above
 /// each name a person may lift before the chat starts: a tool's first run, and a lift, write
 /// below them, only where none is there, and never through a link.

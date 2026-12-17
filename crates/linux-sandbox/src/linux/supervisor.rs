@@ -45,7 +45,7 @@ use super::notify;
 use super::terminal::OwnTerminals;
 use super::walk::{self, Chat, Found, World, named, named_in};
 use crate::loopback::{self, Picked, PoolPort};
-use crate::profile::{FileOp, Kind, Op, Profile, Remote};
+use crate::profile::{FileOp, Kind, Op, Profile, Remote, on_this_machine};
 use crate::refusal::{SOCKET_NOT_TAKEN, Teller};
 
 /// What a call is answered with.
@@ -899,6 +899,7 @@ impl Supervisor {
                 let allowed = self.profile.allows(&Op::Connect(Remote::Ip {
                     ip: remote.ip(),
                     port: remote.port(),
+                    here: on_this_machine(remote.ip(), own_addresses().as_deref()),
                 }));
                 // A port picked for the chat's test servers (#3396): reached while the socket
                 // made for it is the one listening there, read again once connected; otherwise
@@ -1324,6 +1325,21 @@ fn outside_process_stat_only(chat: &Chat<'_>, path: &Path) -> bool {
         }
         _ => false,
     }
+}
+
+/// This machine's interface addresses, as the system lists them now; `None` where it cannot.
+fn own_addresses() -> Option<Vec<IpAddr>> {
+    let found = nix::ifaddrs::getifaddrs().ok()?;
+    Some(
+        found
+            .filter_map(|one| {
+                let at = one.address?;
+                at.as_sockaddr_in()
+                    .map(|v4| IpAddr::V4(v4.ip()))
+                    .or_else(|| at.as_sockaddr_in6().map(|v6| IpAddr::V6(v6.ip())))
+            })
+            .collect(),
+    )
 }
 
 /// Whether `ip` is this machine's own loopback address, as a grant of a service here names it.
