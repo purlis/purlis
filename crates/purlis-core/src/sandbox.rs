@@ -2811,6 +2811,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::PEERS_FILE),
                 Access::ReadWrite,
             );
+            // The phones paired with this machine (ADR 0136 §7, #9758): they say who is a phone,
+            // so chats neither read nor write them.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::machine::PHONES_FILE),
+                Access::ReadWrite,
+            );
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,

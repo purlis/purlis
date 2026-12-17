@@ -452,6 +452,9 @@ pub fn dirs_spelled(config_root: &Path) -> Vec<PathBuf> {
 /// (`crate::runnerlink`, ADR 0078 §8).
 pub const PEERS_FILE: &str = "peers.json";
 
+/// The phones paired with this machine, inside [`dir`] (`purlis_host::phones`, ADR 0136 §8).
+pub const PHONES_FILE: &str = "phones.json";
+
 /// The runners this desktop pinned, inside [`dir`] (`crate::runners`, ADR 0078 §8), and the
 /// lock its one read-modify-write takes.
 pub const RUNNERS_FILE: &str = "runners.json";

@@ -71,6 +71,7 @@ use crate::auth::Scope;
 use crate::code::{BundleSha256, SendId};
 use crate::grants::Power;
 use crate::link::{Acceptor, Link, LinkError, Opener};
+use crate::phones::PhonesNow;
 use crate::ui;
 use crate::version::{Speaks, Version};
 use crate::view::{Limits, Views};
@@ -780,9 +781,24 @@ use crate::view::{Limits, Views};
 /// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as a host before 1.115
 /// refuses every one; such a host refuses the new commands `unknown_command`, and a window
 /// ([`HOLDS_ASKS`]) then answers its chats' asks itself, as before.
+///
+/// 1.116 has a host say which phones are paired with it, and take one out (M82, ADR 0136). The
+/// window and a terminal list them ([`Command::Phones`]) and remove one
+/// ([`Command::RemovePhone`]), which ends its links at once, and a link that subscribed is told
+/// that something of them changed ([`Pushed::PhonesChanged`]) and asks again. A phone itself
+/// speaks none of this: it is the `phone` scope, which no link of this protocol is admitted as.
+/// A host before 1.116 refuses the commands `unknown_command`, which a window reads as a host
+/// that pairs no phone ([`PAIRS_PHONES`]), and no client is sent the push but one of 1.116 or
+/// later. None of it is relayed, since a runner has no phones.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 115,
+    minor: 116,
+};
+
+/// The version whose host first pairs phones (M82, ADR 0136).
+pub const PAIRS_PHONES: Version = Version {
+    major: 1,
+    minor: 116,
 };
 
 /// The version that first holds its projects' asks and takes their answers (#9756).
@@ -1434,6 +1450,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<AskCursor>,
     },
+    /// **The phones paired with this host** (1.116, #9758): answered [`Answer::Phones`]. The
+    /// window's and a terminal's ([`crate::grants::Power::Phones`]).
+    Phones,
+    /// **Take the phone `device` out of those paired** (1.116, #9758, ADR 0136 §8): its record is
+    /// deleted durably, then each of its links ends, and nothing it asked for and that has not
+    /// been done yet is done. Answered [`Answer::Done`], also where no such phone is paired any
+    /// more, and refused [`NOT_RECORDED`] where the record could not be deleted, with the phone
+    /// still paired.
+    RemovePhone { device: String },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -3372,6 +3397,8 @@ pub enum Answer {
     AsksHeld(AsksNowHeld),
     /// What an answer to an ask came to: [`Command::Answer`] with `once` (1.115).
     AskAnswered(Box<AskAnswered>),
+    /// The phones paired with this host: [`Command::Phones`] (1.116).
+    Phones(Box<PhonesNow>),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -4104,6 +4131,10 @@ pub enum Pushed {
     /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
     /// on none a runner's host says.
     CarryAnswer(AnswerToCarry),
+    /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
+    /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
+    /// subscribed, whose scope reads them and which speaks 1.116.
+    PhonesChanged {},
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4247,6 +4278,8 @@ wire_words!(Command {
     HoldAsks => "hold_asks",
     AnswerCarried => "answer_carried",
     FollowAsks => "follow_asks",
+    Phones => "phones",
+    RemovePhone => "remove_phone",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4343,6 +4376,7 @@ impl Command {
             Command::Answer { .. } => Power::Answer,
             Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
+            Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
             Command::Start(_) | Command::StartProgram(_) => Power::Start,
@@ -4450,6 +4484,7 @@ impl Pushed {
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
             Pushed::CarryAnswer(_) => Some(Power::HoldAsks),
+            Pushed::PhonesChanged {} => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
@@ -4500,6 +4535,7 @@ wire_words!(Answer {
     BuildSlots => "build_slots",
     AsksHeld => "asks_held",
     AskAnswered => "ask_answered",
+    Phones => "phones",
     Done => "done",
 });
 
@@ -4535,6 +4571,7 @@ wire_words!(Pushed {
     Asks => "asks",
     AskChanged => "ask_changed",
     CarryAnswer => "carry_answer",
+    PhonesChanged => "phones_changed",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -4967,6 +5004,9 @@ impl Lane {
             | Command::BuildSlots
             // Never behind the answer it ends the wait of (1.115).
             | Command::AnswerCarried { .. }
+            // A read, and a removal, which waits for nothing (1.116).
+            | Command::Phones
+            | Command::RemovePhone { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -5601,6 +5641,22 @@ impl Client {
     ) -> Result<(), CallError> {
         self.done(Command::AnswerCarried { question, outcome })
             .await
+    }
+
+    /// **The phones paired with the host** (1.116, #9758).
+    pub async fn phones(&self) -> Result<PhonesNow, CallError> {
+        match self.call(Command::Phones).await? {
+            Answer::Phones(now) => Ok(*now),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Takes the phone `device` out of those paired** (1.116, #9758).
+    pub async fn remove_phone(&self, device: &str) -> Result<(), CallError> {
+        self.done(Command::RemovePhone {
+            device: device.into(),
+        })
+        .await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
@@ -6711,7 +6767,8 @@ impl Subscribed {
                 // The asks have a cursor of their own, which their client keeps (1.115).
                 | Pushed::Asks(_)
                 | Pushed::AskChanged(_)
-                | Pushed::CarryAnswer(_) => {}
+                | Pushed::CarryAnswer(_)
+                | Pushed::PhonesChanged {} => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

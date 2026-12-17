@@ -106,6 +106,43 @@ impl purlis_host::Record for EventLog {
         .map_err(|why| why.to_string())
     }
 
+    /// **What a paired phone did** (#9758, ADR 0136 §6): the phone's device id, as its keys proved
+    /// it, and, for an action, its id, its kind, the id of what it names and the class of what it
+    /// came to. Never a reply's or a message's words. The person is this machine's own.
+    fn phone(&self, event: &purlis_host::PhoneEvent<'_>) -> Result<(), String> {
+        use purlis_host::PhoneEvent;
+        let (kind, body) = match event {
+            PhoneEvent::Linked { device } => (
+                "phone.linked",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::Removed { device } => (
+                "phone.removed",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::Did {
+                device,
+                act,
+                outcome,
+            } => (
+                "phone.acted",
+                serde_json::json!({
+                    "by": "person",
+                    "device": device,
+                    "action": act.action,
+                    "act": act.doing.kind(),
+                    "on": act.doing.names(),
+                    "came_to": outcome.class(),
+                }),
+            ),
+        };
+        self.write(Entry::Phone {
+            kind: kind.to_owned(),
+            body,
+        })
+        .map_err(|why| why.to_string())
+    }
+
     fn ended(&self, ended: &purlis_host::Ended<'_>) {
         let Some(log) = self.recorder() else { return };
         let (root, number) = (ended.project_path, ended.number);

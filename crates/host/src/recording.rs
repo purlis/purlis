@@ -99,6 +99,13 @@ pub trait Record: Send + Sync + 'static {
         Err(NO_SKILL_AUDIT.into())
     }
 
+    /// **Writes what a paired phone did in the event log** (#9758), durably, or says why not. Called
+    /// off the host's runtime.
+    fn phone(&self, event: &PhoneEvent<'_>) -> Result<(), String> {
+        let _ = event;
+        Err(NO_LOG.into())
+    }
+
     /// **A reader of this machine's event log from `after`** (1.41, #3393): each of its lines
     /// after that `seq`, then each as it is written, as the session protocol pushes them. Called
     /// off the host's runtime.
@@ -106,6 +113,23 @@ pub trait Record: Send + Sync + 'static {
         let _ = after;
         Err(NO_LOG.into())
     }
+}
+
+/// **What a paired phone did, or had done to it** (#9758, ADR 0136 §6): each names the phone by the
+/// device id its keys proved. The person is the home's owner, whose phone it is.
+#[derive(Debug, Clone, Copy)]
+pub enum PhoneEvent<'a> {
+    /// It was taken out of the paired phones.
+    Removed { device: &'a str },
+    /// It linked, and may read what it is shown.
+    Linked { device: &'a str },
+    /// It asked for `act`, which came to `outcome`: told once for each action, as it is first
+    /// decided.
+    Did {
+        device: &'a str,
+        act: &'a purlis_client_protocol::Act,
+        outcome: &'a purlis_session_protocol::asks::AskOutcome,
+    },
 }
 
 /// What a host whose binary keeps no event log says when it is asked for its log.

@@ -20,6 +20,10 @@ tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net",
 
 [target."cfg(unix)".dependencies]
 purlis-session-protocol = { path = "../session-protocol" }
+# What a paired phone is served, and the check of its signatures (#9758, ADR 0135 and 0136).
+purlis-client-protocol.workspace = true
+# The frames of a phone's link, each with its length: the codec the session protocol frames with.
+tokio-util = { version = "0.7", features = ["codec"] }
 # The programs it hosts: each in a terminal of its own, with nothing of git, HTTP or the keyring
 # (#1995), its views followed without a thread (#1998).
 purlis-terminal.workspace = true
@@ -54,6 +58,8 @@ tracing = "0.1"
 test-support = []
 
 [dev-dependencies]
+# A stand-in phone's own keys, which sign as a phone does (#9758).
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 purlis-host = { path = ".", features = ["test-support"] }
 # In-memory links for the tests of what the host does with its programs (`link::serve_any`).
 purlis-session-protocol = { path = "../session-protocol", features = ["any-stream"] }

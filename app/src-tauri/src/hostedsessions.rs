@@ -5187,6 +5187,8 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
+            // The paired phones: the window asks for them where it shows them (#9758).
+            Told::Pushed(Pushed::PhonesChanged {}) => {}
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }

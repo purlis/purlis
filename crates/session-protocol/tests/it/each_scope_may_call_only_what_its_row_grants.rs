@@ -546,6 +546,11 @@ fn every_command() -> Vec<Command> {
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
         Command::FollowAsks { since: None },
+        // The phones paired with a host (1.116, #9758): the window's and a terminal's.
+        Command::Phones,
+        Command::RemovePhone {
+            device: "01J9PHNE000000000000000000".into(),
+        },
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -680,6 +685,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "hold_asks",
             "answer_carried",
             "follow_asks",
+            "phones",
+            "remove_phone",
             "answer_grade",
             "grade_step",
             "inspect",
@@ -704,6 +711,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "stop_all",
             "kill_switch",
             "audit_skill_change",
+            "phones",
+            "remove_phone",
             "ask_grade",
         ],
         // The window's own commands, relayed by its host over the link between hosts (ruled
@@ -801,7 +810,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "kill_switch",
             "follow_asks",
         ],
-        Scope::Editor => &[],
+        // A phone speaks the client protocol alone (ADR 0136 §2).
+        Scope::Editor | Scope::Phone => &[],
     }
 }
 

@@ -353,3 +353,8 @@
 {"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500020,"set":{"project":"01J9PRJCT00000000000000000","digest":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08","ask":"01JB2Z3V5K7M9P1R3T5W7Y9A1C","chat":3,"chain":["fix login"],"says":"Run npm install","choices":[{"id":"allow","label":"Allow once","allows":true,"in_the_window":false},{"id":"deny","label":"Deny","allows":false,"in_the_window":false}],"risk":"high","since":1797500000,"expires":1797500600,"elicits_a_secret":false}}}}
 {"pushed":{"ask_changed":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":2,"now":1797500080,"nothing":{}}}}
 {"reply":{"re":255,"ok":"done"}}
+{"call":{"id":256,"command":"phones"}}
+{"reply":{"re":256,"ok":{"phones":{"phones":[{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","name":"Sam's iPhone","paired_at":1797500000,"last_seen":1797500090,"linked":true},{"device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B","name":"Old phone","paired_at":1797400000,"linked":false}]}}}}
+{"call":{"id":257,"command":"remove_phone","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B"}}
+{"pushed":{"phones_changed":{}}}
+{"reply":{"re":257,"ok":"done"}}
