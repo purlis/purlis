@@ -555,9 +555,14 @@ fn closes(chars: &[char]) -> Closes {
     let mut command_position = true;
     // The character a backslash in a command context last escaped.
     let mut escaped_at = usize::MAX;
-    // Whether a backslash escaped a character of the word the command context is in, before
-    // where the pass stands (#9631).
-    let mut escaped_in_word = false;
+    // Whether the word the command context is in is not wholly bare before where the pass
+    // stands: a backslash escaped a character of it (#9631), or a quote opened in it (#9778).
+    // The segments keep a substitution in such a word as a word, so it is read apart.
+    let mut not_bare = false;
+    // `not_bare` of the word each open `$(` stands in, which goes on past its `)`.
+    let mut outer_words: Vec<bool> = Vec::new();
+    // Where the last substitution closed: the character after it goes on with its word.
+    let mut sub_closed_at = usize::MAX;
     out.gone = vec![false; chars.len()];
     let mut k = 0;
     while k < chars.len() {
@@ -633,6 +638,7 @@ fn closes(chars: &[char]) -> Closes {
                     }
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
+                        outer_words.push(not_bare);
                         out.all.push((nj + 1, Opened::Dollar));
                         k = jump(&mut out.gone, chars, k, nj);
                     }
@@ -660,6 +666,7 @@ fn closes(chars: &[char]) -> Closes {
                 }
                 '$' if next == Some('(') => {
                     stack.push(Ctx::Sub(nj + 1));
+                    outer_words.push(not_bare);
                     command_position = true;
                     out.all.push((nj + 1, Opened::Dollar));
                     out.in_quotes.insert(nj + 1);
@@ -694,6 +701,7 @@ fn closes(chars: &[char]) -> Closes {
                     }
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
+                        outer_words.push(not_bare);
                         command_position = true;
                         out.all.push((nj + 1, Opened::Dollar));
                         if quoted {
@@ -715,12 +723,14 @@ fn closes(chars: &[char]) -> Closes {
             // A command context: the top level, a substitution's body, a group or a `case`.
             _ => {
                 // The character before, past the line continuations taken out, starts a word
-                // only where no backslash escapes it (`\ #` is no comment, #9265).
+                // only where no backslash escapes it (`\ #` is no comment, #9265), and where it
+                // is no substitution's `)`, which the word goes on past (#9778).
                 let before = (0..k).rev().find(|&j| !out.gone[j]);
-                let word_start =
-                    before.is_none_or(|j| j != escaped_at && " \t\n;&|()".contains(chars[j]));
+                let word_start = before.is_none_or(|j| {
+                    j != escaped_at && j != sub_closed_at && " \t\n;&|()".contains(chars[j])
+                });
                 if word_start {
-                    escaped_in_word = false;
+                    not_bare = false;
                 }
                 let part = match stack.last() {
                     Some(Ctx::Case(part)) => Some(*part),
@@ -809,29 +819,32 @@ fn closes(chars: &[char]) -> Closes {
                         command_position = false;
                         k += 1;
                         escaped_at = k;
-                        escaped_in_word = true;
+                        not_bare = true;
                     }
                     '\'' => {
                         command_position = false;
+                        not_bare = true;
                         stack.push(Ctx::Single);
                     }
                     '"' => {
                         command_position = false;
+                        not_bare = true;
                         stack.push(Ctx::Double);
                     }
                     '`' => {
                         command_position = false;
                         stack.push(Ctx::Tick(k + 1));
                         out.all.push((k + 1, Opened::Tick { quoted: false }));
-                        if escaped_in_word || glued_to_a_quote(chars, k, escaped_at) {
+                        if not_bare || glued_to_a_quote(chars, k, escaped_at) {
                             out.in_quotes.insert(k + 1);
                         }
                     }
                     '$' if next == Some('(') => {
                         stack.push(Ctx::Sub(nj + 1));
+                        outer_words.push(not_bare);
                         command_position = true;
                         out.all.push((nj + 1, Opened::Dollar));
-                        if escaped_in_word || glued_to_a_quote(chars, k, escaped_at) {
+                        if not_bare || glued_to_a_quote(chars, k, escaped_at) {
                             out.in_quotes.insert(nj + 1);
                         }
                         k = jump(&mut out.gone, chars, k, nj);
@@ -843,6 +856,7 @@ fn closes(chars: &[char]) -> Closes {
                     }
                     '$' if next == Some('\'') => {
                         command_position = false;
+                        not_bare = true;
                         stack.push(Ctx::AnsiC);
                         k = jump(&mut out.gone, chars, k, nj);
                     }
@@ -884,6 +898,8 @@ fn closes(chars: &[char]) -> Closes {
                             _ => {
                                 if let Some(Ctx::Sub(from)) = stack.pop() {
                                     out.closes.insert(from, k);
+                                    not_bare = outer_words.pop().unwrap_or(false);
+                                    sub_closed_at = k;
                                     // The word goes on past a substitution's close: `$(date) case`
                                     // is no `case` (#9265).
                                     command_position = false;
@@ -1188,6 +1204,41 @@ mod tests {
         assert_eq!(bodies("echo x\\\\\\$(a)"), Vec::<String>::new());
         // A word after the escaped one's blank is a word of its own, which the segments read.
         assert_eq!(bodies("echo \\x $(a)"), Vec::<String>::new());
+    }
+
+    /// #9778: the segments keep a substitution in its word wherever the word is not wholly
+    /// bare, so a quote that closed earlier in the word, with bare text after it, has it read
+    /// apart as an escape does. A word after the quoted one's blank is a word of its own.
+    #[test]
+    fn a_substitution_in_a_word_a_quote_stands_earlier_in_is_read_apart() {
+        for text in [
+            "echo \"x\"y$(a)",
+            "echo 'x'y$(a)",
+            "echo $'x'y$(a)",
+            "echo $\"x\"y$(a)",
+            "echo \"x\\\"y\"z$(a)",
+            "echo \"x\"${y}$(a)",
+            "echo ~\"x\"y$(a)",
+            "echo \"x\"y`a`",
+            "echo \"\"y$(a)",
+            "echo \"$(true)\"y$(a)",
+            "echo \"${y}\"z$(a)",
+            "ls \"$HOME\"/$(a)",
+            "ls '/x y'/$(a)",
+            "tool --name=\"x\"-$(a)",
+            "echo b > \"x\"y$(a)",
+            "cat <<< \"x\"y$(a)",
+            "echo \"x\"y$\\\n(a)",
+        ] {
+            assert!(
+                every_reading(text).contains(&"a".to_owned()),
+                "{text:?}: {:?}",
+                every_reading(text)
+            );
+        }
+        assert_eq!(bodies("echo \"x\" $(a)"), Vec::<String>::new());
+        assert_eq!(bodies("echo 'x'; $(a)"), Vec::<String>::new());
+        assert_eq!(bodies("echo 'x'|$(a)"), Vec::<String>::new());
     }
 
     /// Every body read apart, at every depth, as a walk reading each body as a line reads them.
