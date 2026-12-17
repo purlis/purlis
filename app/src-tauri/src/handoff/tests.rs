@@ -12989,6 +12989,10 @@ mod held_ci_pushes;
 /// (`forgewiring::context_in`, #8959).
 mod held_acts_context;
 
+/// A merge the forge route holds is in the window's Asks through the project's own `Held`, and
+/// the chat's 403 names it as the window lists it (#9752).
+mod held_merges_reach_asks;
+
 /// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
 mod merge_tidies_after;
 
