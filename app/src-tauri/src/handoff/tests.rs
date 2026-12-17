@@ -5609,6 +5609,46 @@ fn a_report_from_a_pools_runner_says_where_its_commit_is_and_asks_for_it() {
     }
 }
 
+/// **A runner's line that it made a commit asks for a fetch of that chat's workspace** (#9796),
+/// through all the app wires between the two.
+#[test]
+fn a_runners_commit_line_asks_for_a_fetch_of_its_chats_workspace() {
+    use purlis_core::hookwire::{CommitMade, relay::Heard};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let planes = planes_on(&host).hearing_hooks_through_the_host();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let chat = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let builds = held
+        .hooks()
+        .relayed_from_the_host()
+        .expect("the host owns the hook channel")
+        .for_a_pool(
+            "builds",
+            Arc::new(move |one| (one == chat).then(|| "builds".to_owned())),
+        );
+
+    builds.take(
+        1,
+        1,
+        Heard::Committed(CommitMade { chat }),
+        Arc::new(|_| {}),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while host.home_asked().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no fetch was asked for"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(host.home_asked(), vec![(chat, "alpha".to_owned())]);
+    assert_eq!(held.chats().fetched_since_its_commit(chat), Some(false));
+}
+
 #[test]
 fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_branch() {
     let plane = a_plane_with_personas();

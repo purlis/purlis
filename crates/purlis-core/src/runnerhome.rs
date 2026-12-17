@@ -42,9 +42,11 @@ pub fn fetched(repo: &Path, pool: &str, branch: &str) -> At {
     }
 }
 
-/// Whether git answers yes to `args` in `repo`: no answer is a no.
+/// Whether git answers yes to `args` in `repo`: no answer is a no, one that took too long
+/// included, since a report waits on it.
 fn says(repo: &Path, args: &[&str]) -> bool {
-    crate::worktree::git::run_untimed(repo, args).is_ok_and(|ran| ran.ok())
+    use crate::worktree::git;
+    git::run(repo, args, git::READ).is_ok_and(|ran| ran.ok())
 }
 
 #[cfg(test)]

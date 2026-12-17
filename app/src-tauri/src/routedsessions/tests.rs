@@ -1357,7 +1357,8 @@ fn runner_chats_that_end_together_fetch_their_branches_once_at_a_time() {
 /// fetch shares the one that follows it.
 #[test]
 fn commits_of_a_chat_still_running_are_fetched_once_at_a_time_and_once_more() {
-    let world = a_world();
+    let mut world = a_world();
+    world.sessions.commits_every = Duration::ZERO;
     let number = world
         .sessions
         .open_named(None, &named_in("app"), Default::default(), &|_| {})
@@ -1411,6 +1412,92 @@ fn commits_of_a_chat_still_running_are_fetched_once_at_a_time_and_once_more() {
     assert_eq!(world.builds.fetched(), vec![app.clone(), app.clone(), app]);
     assert!(world.sessions.fetched_since(number, "app", later));
     assert_eq!(world.builds.most_fetching_at_once(), 1);
+}
+
+/// **Commits are fetched for at most once in each gap, and the last is never lost** (#9796): what
+/// is committed inside the gap is fetched once it is over, all of it together.
+#[test]
+fn commits_made_close_together_are_fetched_for_once_the_gap_is_over() {
+    let mut world = a_world();
+    world.sessions.commits_every = Duration::from_millis(400);
+    let number = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    let fetches = |many: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while world.builds.fetched().len() < many {
+            assert!(Instant::now() < deadline, "fetch {many} never came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _one_at_a_time = lock(&world.sessions.shared.fetching);
+    };
+    let began = Instant::now();
+    world.sessions.bring_home_soon(number, "app");
+    fetches(1);
+
+    for _ in 0..20 {
+        world.sessions.bring_home_soon(number, "app");
+    }
+    let last = Instant::now();
+    world.sessions.bring_home_soon(number, "app");
+    fetches(2);
+
+    assert!(began.elapsed() >= Duration::from_millis(400), "too soon");
+    assert!(world.sessions.fetched_since(number, "app", last));
+    assert_eq!(world.builds.fetched().len(), 2, "one for all of them");
+}
+
+/// A chat's end does not wait for the gap its commits wait for.
+#[test]
+fn a_chats_end_is_fetched_for_at_once_inside_the_gap() {
+    let mut world = a_world();
+    world.sessions.commits_every = Duration::from_secs(3600);
+    let number = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    lock(&world.sessions.shared.began).insert("builds".to_owned(), Instant::now());
+    world.sessions.bring_home_soon(number, "app");
+    assert!(world.builds.fetched().is_empty());
+
+    world
+        .sessions
+        .fetches()
+        .soon(&world.sessions.shared, "builds", None);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while world.builds.fetched().is_empty() {
+        assert!(Instant::now() < deadline, "it waited for the gap");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// **A fetch is clean with the chat that asked for it still open on a draining runner** (#9796):
+/// its commits are here, though more may come, so what its pool owes is not settled (#5393).
+#[test]
+fn a_fetch_from_a_draining_runner_is_clean_while_its_chat_runs_and_settles_nothing() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    old.program_still_runs(Some("its chat still runs"));
+    lock(&window.shared.chats).insert(7, "builds".to_owned());
+    let committed = Instant::now();
+
+    let said = fetches_what_is_owed(&window);
+
+    assert!(!said.is_empty(), "more may come, which is said");
+    assert!(window.fetched_since(7, "app", committed));
+    let back = fetch_back_pool(
+        &window.shared,
+        &window.to_a_pool,
+        &window.draining_of,
+        "builds",
+        "app",
+        false,
+    );
+    assert!(back.failed.is_empty() && !back.settles(), "{back:?}");
 }
 
 #[test]

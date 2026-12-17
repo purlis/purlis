@@ -35,7 +35,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
@@ -84,6 +84,10 @@ pub type LinkedTo = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 /// The least time between two fetches of the runners' branches the window's focus asks for.
 const FETCH_BACK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
+/// The least time between two fetches from a pool that its chats' commits ask for (#9796): a
+/// commit made sooner waits for the rest of it, and is fetched then.
+const COMMITS_FETCHED_AT_MOST_EVERY: Duration = Duration::from_secs(10);
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -106,6 +110,8 @@ pub struct RoutedSessions {
     every_start_on: Option<String>,
     /// The workspace each of those starts is kept under ([`Self::every_start_in`]).
     every_start_in: Option<String>,
+    /// [`COMMITS_FETCHED_AT_MOST_EVERY`], or what a test waits instead.
+    commits_every: Duration,
 }
 
 /// What this machine's host and each pool's said of who is open, while some have not
@@ -413,6 +419,10 @@ struct Shared {
     /// The pools a fetch waits to run for, and what each is to bring: whatever asks while one
     /// waits is added to it and starts none ([`Fetches::soon`]).
     ending: Mutex<BTreeMap<String, Wanted>>,
+    /// Told as a fetch that waits for its gap is to run at once.
+    ends_its_gap: Condvar,
+    /// When the last fetch [`Fetches::run`] made from each pool began.
+    began: Mutex<BTreeMap<String, Instant>>,
     /// When the last fetch that finished with no failure began, of each workspace from each pool
     /// (#9796).
     fetched_clean: Mutex<BTreeMap<(String, String), Instant>>,
@@ -448,6 +458,7 @@ impl RoutedSessions {
             },
             every_start_on: None,
             every_start_in: None,
+            commits_every: COMMITS_FETCHED_AT_MOST_EVERY,
         }
     }
 
@@ -603,6 +614,7 @@ impl RoutedSessions {
             workspace,
             false,
         )
+        .said()
     }
 
     /// What a fetch off the thread that asks for it runs with.
@@ -614,6 +626,7 @@ impl RoutedSessions {
             on_pools: Arc::clone(&self.on_pools),
             fetch_from: Arc::clone(&self.fetch_from),
             chats_kept: self.chats_kept.clone(),
+            commits_every: self.commits_every,
         }
     }
 
@@ -1481,6 +1494,7 @@ struct Fetches {
     on_pools: OnPools,
     fetch_from: OnPools,
     chats_kept: ChatsKept,
+    commits_every: Duration,
 }
 
 /// What the one fetch that waits for a pool is to bring back.
@@ -1496,7 +1510,8 @@ impl Fetches {
     /// **Fetches from `pool` off the thread that asks**, since a fetch crosses the link:
     /// `workspace`'s branches, or with none, all that comes back from it. **One fetch runs, and one
     /// waits for each pool at most, whatever asks and however fast**: what asks while one waits is
-    /// added to that one.
+    /// added to that one. One that only commits asked for waits for the gap since the last
+    /// ([`COMMITS_FETCHED_AT_MOST_EVERY`]), and a chat's end ends that wait.
     fn soon(&self, shared: &Arc<Shared>, pool: &str, workspace: Option<&str>) {
         {
             let mut ending = lock(&shared.ending);
@@ -1506,7 +1521,10 @@ impl Fetches {
                 Some(workspace) => {
                     wanted.workspaces.insert(workspace.to_owned());
                 }
-                None => wanted.everything = true,
+                None => {
+                    wanted.everything = true;
+                    shared.ends_its_gap.notify_all();
+                }
             }
             if waits {
                 return;
@@ -1526,9 +1544,11 @@ impl Fetches {
 
     /// The fetch that waited for `pool`, once none runs.
     fn run(&self, shared: &Arc<Shared>, pool: &str) {
+        self.waits_its_gap(shared, pool);
         let _one_at_a_time = lock(&shared.fetching);
         // Taken before it fetches: this fetch may miss what is committed from here on.
         let wanted = lock(&shared.ending).remove(pool).unwrap_or_default();
+        lock(&shared.began).insert(pool.to_owned(), Instant::now());
         let mut workspaces = wanted.workspaces;
         if wanted.everything {
             workspaces.extend(
@@ -1551,8 +1571,31 @@ impl Fetches {
     }
 }
 
+impl Fetches {
+    /// Waits until the gap since `pool`'s last fetch is over, or a chat's end asks too. What
+    /// commits ask for meanwhile is added to what waits, so none is missed.
+    fn waits_its_gap(&self, shared: &Shared, pool: &str) {
+        let mut ending = lock(&shared.ending);
+        while ending.get(pool).is_some_and(|wanted| !wanted.everything) {
+            let left = lock(&shared.began)
+                .get(pool)
+                .map_or(Duration::ZERO, |began| {
+                    self.commits_every.saturating_sub(began.elapsed())
+                });
+            if left.is_zero() {
+                return;
+            }
+            ending = shared
+                .ends_its_gap
+                .wait_timeout(ending, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
 /// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
-/// failure, and a failed one still owed for the next.
+/// failure and nothing more can come, and one that has still owed for the next.
 fn fetch_back_owed(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
@@ -1572,14 +1615,15 @@ fn fetch_back_owed(
         // bring, so this fetch settles nothing and the next one does (#5393).
         let leaves = chats_kept.leaves();
         let began = Instant::now();
-        let why = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
-        if why.is_empty() {
+        let back = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
+        // What was committed before it began is here, whatever may yet be committed (#9796).
+        if back.failed.is_empty() {
             lock(&shared.fetched_clean).insert((pool.to_owned(), workspace.clone()), began);
         }
-        if why.is_empty() && chats_kept.leaves() == leaves {
+        if back.settles() && chats_kept.leaves() == leaves {
             chats_kept.fetched(pool, workspace);
         }
-        failed.extend(why);
+        failed.extend(back.said());
     }
     if let Some(held_before) = held_before {
         let_go_of_what_the_fetch_made(shared, chats_kept, pool, &held_before);
@@ -1713,11 +1757,32 @@ fn fetch_back_all(
     failed
 }
 
+/// How one fetch of a workspace from a pool went ([`fetch_back_pool`]).
+#[derive(Debug, Default)]
+struct Back {
+    /// What did not come back, and why.
+    failed: Vec<String>,
+    /// Why more may yet come from a draining runner, which is no failure of this fetch.
+    may_yet_come: Vec<String>,
+}
+
+impl Back {
+    /// Whether nothing more can come, so what was owed is spent.
+    fn settles(&self) -> bool {
+        self.failed.is_empty() && self.may_yet_come.is_empty()
+    }
+
+    fn said(mut self) -> Vec<String> {
+        self.failed.append(&mut self.may_yet_come);
+        self.failed
+    }
+}
+
 /// The branches of `workspace` back from each runner of `pool`, each draining one's beside its
-/// runner's now (#4248). `left` is a pool it no longer runs on (#4590). What comes to no failure
-/// has asked every runner of the pool that runs, since a draining runner goes on that (#5393). A
-/// runner's word that it holds no such repository is nothing to fetch, and no failure. A draining
-/// runner still running a program of the project may yet commit, so that is one (#5393).
+/// runner's now (#4248). `left` is a pool it no longer runs on (#4590). What settles has asked
+/// every runner of the pool that runs, since a draining runner goes on that (#5393). A runner's
+/// word that it holds no such repository is nothing to fetch, and no failure. A draining runner
+/// still running a program of the project may yet commit, so that does not settle (#5393).
 fn fetch_back_pool(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
@@ -1725,7 +1790,7 @@ fn fetch_back_pool(
     pool: &str,
     workspace: &str,
     left: bool,
-) -> Vec<String> {
+) -> Back {
     let mut failed = Vec::new();
     let host = match pool_of(shared, to_a_pool, pool) {
         Ok(host) => Some(host),
@@ -1810,12 +1875,11 @@ fn fetch_back_pool(
         crate::runnercode::ended_runs(root, workspace, pool)
     });
     // Before the fetch: what ended after this may have committed since.
-    failed.extend(
-        draining
-            .iter()
-            .chain(&still_asked)
-            .filter_map(|host| host.programs_have_ended().err()),
-    );
+    let may_yet_come = draining
+        .iter()
+        .chain(&still_asked)
+        .filter_map(|host| host.programs_have_ended().err())
+        .collect();
     // The pool's runner last: where both have a branch, its commit is the one kept.
     let asked: Vec<Arc<dyn SessionHost>> = draining.into_iter().chain(host).collect();
     for host in &asked {
@@ -1838,12 +1902,16 @@ fn fetch_back_pool(
         });
     }
     // Every runner answered and each branch has had its look: what was owed is spent (#9608).
-    if failed.is_empty() {
+    let back = Back {
+        failed,
+        may_yet_come,
+    };
+    if back.settles() {
         for (repo, ended) in owed {
             purlis_core::codelink::retire_runs(&repo, &ended);
         }
     }
-    failed
+    back
 }
 
 /// What a start on a pool answers, by the number its chat was started as.
