@@ -74,7 +74,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # purlis-core's: HMAC-SHA-1, the versions purlis-core links, so the tree gains no crate.
 hmac = "0.13"
 sha1 = "0.11"
-minisign = "0.10"
+minisign = "0.11"
 stand-in.workspace = true
 # Counts the lib tests' threads (#5540), so a test sees a dropped stand-in browser's threads end.
 num_threads = "0.1.8"
