@@ -18,7 +18,7 @@ import { emit } from "@tauri-apps/api/event";
 import { theFrameNow } from "./frame.testkit";
 import App from "./App";
 import { chatList } from "./menus.testkit";
-import type { Moved, OlderSandbox } from "./bindings";
+import type { LevelWhy, Moved, OlderSandbox } from "./bindings";
 import { RESTART_WAITS_FOR_THE_TURN } from "./ChatNotices";
 import { ChatsHere, fixedChats, nothingKnown, type State } from "./chatState";
 import { forgetDismissals } from "./dismissals";
@@ -31,6 +31,7 @@ import { onTheWire } from "./chatEvents.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { findTree, rowsOf } from "./ui/tree/tree.testkit";
 import { hoverTipOf } from "./ui/tooltip/tooltip.testkit";
+import { HELD_SAID, WAKE_FIRST } from "./sandboxSwitch";
 
 /** The core says the chat moved, and the window draws it: the chat stores tell their readers
  *  once a frame (`heldStore.ts`), and this test reads the result on the next line. */
@@ -140,6 +141,10 @@ type Core = {
   tasks?: (typeof CHAT)[];
   /** The chats the core owes a restart when the view is drawn (`owed_restarts`). */
   owed?: number[];
+  /** Why each chat runs at its level, and what holds its sandbox (#7612). */
+  levels?: LevelWhy[];
+  /** The chats hibernated as the view is drawn. */
+  hibernated?: number[];
 };
 
 function core(now: Core) {
@@ -172,6 +177,9 @@ function core(now: Core) {
       if (cmd === "running_sessions") return [];
       if (cmd === "owed_restarts") return now.owed ?? [];
       if (cmd === "chats_on_older_sandbox") return now.older;
+      if (cmd === "chats_level_why") return now.levels ?? [];
+      if (cmd === "hibernated_chats") return now.hibernated ?? [];
+      if (cmd === "restart_chat_without_sandbox") return { ...CHAT, session: 11, resumed: "c1" };
       if (cmd === "restart_chat") {
         if (now.refused !== undefined) throw new Error(now.refused);
         if (now.notYet !== undefined) return { chat: null, notices: [], not_yet: now.notYet };
@@ -530,6 +538,63 @@ describe("Restart chat on a chat's tab", () => {
     );
     await waitFor(() => expect(asked("ask_chat_restart")).toHaveLength(2));
     await waitFor(() => expect(asked("restart_chat")).toHaveLength(2));
+  });
+});
+
+describe("a chat's sandbox, switched from its list (#7612)", () => {
+  const LEVEL: LevelWhy = { session: 4, why: null, unsandboxed: false, switch_held: null };
+  const WITHOUT = "Restart without the sandbox…";
+
+  it("restarts the chat without the sandbox only once the question is answered", async () => {
+    const { asked } = await aChat({ levels: [LEVEL] });
+    await act(() => moved(RUNNING));
+
+    await userEvent.click(within(await chatMenu()).getByRole("menuitem", { name: WITHOUT }));
+    const asks = await screen.findByRole("alertdialog", { name: /without the sandbox\?$/ });
+    expect(asked("restart_chat_without_sandbox")).toEqual([]);
+
+    await userEvent.click(
+      within(asks).getByRole("button", { name: "Restart without the sandbox" }),
+    );
+
+    await waitFor(() =>
+      expect(asked("restart_chat_without_sandbox")).toEqual([
+        { plane: PLANE, session: 4, reason: null, columns: 80, rows: 24 },
+      ]),
+    );
+    expect(await screen.findByText("session 11")).toBeInTheDocument();
+    expect(screen.queryByText("session 4")).toBeNull();
+    expect(asked("restart_chat")).toEqual([]);
+  });
+
+  it("says why it is off: policy, the chat's pool, or a chat to wake first", async () => {
+    for (const [now, why] of [
+      [{ levels: [{ ...LEVEL, switch_held: "policy" }] }, HELD_SAID.policy],
+      [{ levels: [{ ...LEVEL, switch_held: "pool" }] }, HELD_SAID.pool],
+      [{ levels: [LEVEL], hibernated: [4] }, WAKE_FIRST],
+    ] as [Partial<Core>, string][]) {
+      await aChat(now);
+      const row = within(await chatMenu()).getByRole("menuitem", { name: WITHOUT });
+      expect(row).toHaveAttribute("aria-disabled", "true");
+      expect(row).toHaveAccessibleDescription(why);
+      cleanup();
+      clearMocks();
+    }
+  });
+
+  it("restarts a chat without the sandbox in it again, from the same place, after one question", async () => {
+    const { asked } = await aChat({ levels: [{ ...LEVEL, unsandboxed: true }] });
+    await act(() => moved(WAITING));
+    const menu = await chatMenu();
+    expect(within(menu).queryByRole("menuitem", { name: WITHOUT })).toBeNull();
+
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Restart in the sandbox" }));
+    const asks = await screen.findByRole("alertdialog", { name: /in the sandbox\?$/ });
+    expect(asked("restart_chat")).toEqual([]);
+    await userEvent.click(within(asks).getByRole("button", { name: "Restart in the sandbox" }));
+
+    await waitFor(() => expect(asked("restart_chat")).toEqual(RESTARTED));
+    expect(asked("restart_chat_without_sandbox")).toEqual([]);
   });
 });
 

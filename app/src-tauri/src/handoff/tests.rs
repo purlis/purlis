@@ -3864,7 +3864,7 @@ fn a_chat_being_stopped_is_not_started_again_under_a_new_number() {
     assert_eq!(held.stopping().now(), vec![child]);
 
     assert_eq!(
-        held.restart_chat_without_sandbox(child, STARTING),
+        held.restart_chat_without_sandbox(child, None, STARTING),
         Err(crate::stopping::NOT_STARTED_AGAIN.to_owned())
     );
     assert_eq!(
@@ -16301,7 +16301,7 @@ fn a_help_chat_restarted_is_held_from_clusters_as_at_its_first_start() {
     // Start without the sandbox is refused for it, and it keeps running as it was.
     let refused = held
         .chats()
-        .restart_without_sandbox(session, STARTING)
+        .restart_without_sandbox(session, None, STARTING)
         .expect_err("a help chat never runs without the sandbox");
     assert_eq!(refused, purlis_core::poolsetup::help::ONLY_SANDBOXED);
     assert!(held.chats().confines_of(session).is_some());

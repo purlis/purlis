@@ -109,7 +109,7 @@ function drawn(
       more={0}
       onDismiss={onDismiss}
       onAllowed={vi.fn()}
-      onRestarted={vi.fn()}
+      onWithoutSandbox={vi.fn()}
     />,
   );
   return {
@@ -128,7 +128,7 @@ describe("a socket the sandbox did not name", () => {
       .map((one) => one.textContent);
     expect(buttons).toEqual([
       "Choose the socket…",
-      "Start without the sandbox for this chat",
+      "Restart without the sandbox…",
       "Dismiss",
     ]);
     expect(notice()).toHaveTextContent("so you can choose it");
@@ -316,7 +316,7 @@ describe("the choice is the window's alone", () => {
     drawn({ ...UNNAMED, choose: null });
     expect(screen.queryByRole("button", { name: "Choose the socket…" })).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Start without the sandbox for this chat" }),
+      screen.getByRole("button", { name: "Restart without the sandbox…" }),
     ).toBeInTheDocument();
   });
 
@@ -324,7 +324,7 @@ describe("the choice is the window's alone", () => {
     drawn({ ...UNNAMED, offer: "policy" });
     expect(screen.getByRole("button", { name: "Choose the socket…" })).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Start without the sandbox for this chat" }),
+      screen.queryByRole("button", { name: "Restart without the sandbox…" }),
     ).toBeNull();
   });
 });
@@ -412,7 +412,7 @@ describe("a block the chat only read back", () => {
     const { sent } = drawn({ ...QUIET, choose: null });
     await userEvent.click(screen.getByRole("button", { name: "Show what you can do" }));
     expect(
-      await screen.findByRole("button", { name: "Start without the sandbox for this chat" }),
+      await screen.findByRole("button", { name: "Restart without the sandbox…" }),
     ).toBeInTheDocument();
     expect(sent("take_up_sandbox_block")).toEqual([]);
   });
