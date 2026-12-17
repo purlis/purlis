@@ -6,8 +6,8 @@
 #
 #   sh ios/run-trial.sh
 #
-# It builds the app, makes a simulator of its own, starts the app six times to time it, has a UI
-# test press and swipe the page, and writes what it found to ios/dist/results/results.txt. It
+# It builds the app, makes a simulator of its own, starts the app six times to time it, has UI
+# tests press, swipe and read the page, and writes what it found to ios/dist/results/results.txt. It
 # deletes its simulator and Xcode's output at the end. It installs nothing. Where it stops, its
 # last line says why.
 set -eu
@@ -117,16 +117,14 @@ say ""
 say "What the last run measured"
 if [ -f "$out/measured-$runs.json" ]; then say "$(cat "$out/measured-$runs.json")"; fi
 
-echo "4 of 4: pressing and swiping the page"
+echo "4 of 4: pressing, swiping and reading the page"
 say ""
-if xcodebuild test-without-building -project Purlis.xcodeproj -scheme Purlis \
+code=0
+xcodebuild test-without-building -project Purlis.xcodeproj -scheme Purlis \
   -configuration Release -destination "id=$udid" -derivedDataPath "$derived" \
-  -resultBundlePath "$out/touch.xcresult" >"$out/touch.log" 2>&1; then
-  say "Touch test: passed"
-else
-  say "Touch test: FAILED"
-  say "$(grep -E 'error:|failed' "$out/touch.log" | head -12)"
-fi
+  -resultBundlePath "$out/touch.xcresult" >"$out/touch.log" 2>&1 || code=$?
+say "Tests on the page (xcodebuild ended with $code)"
+say "$(grep -E "^Test Case .*(passed|failed)|error: " "$out/touch.log" | sed 's/^/  /')"
 xcrun xcresulttool export attachments --path "$out/touch.xcresult" \
   --output-path "$out/pictures" >/dev/null 2>&1 || true
 

@@ -133,6 +133,7 @@ export function Inbox({
             </ListRow>
           )}
         </List>
+        <p className="phone-facts">That is every chat.</p>
       </div>
     </main>
   );
