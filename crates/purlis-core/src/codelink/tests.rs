@@ -1816,6 +1816,36 @@ fn a_runners_branch_back_to_an_older_file_or_with_nothing_new_still_comes_home()
     }));
 }
 
+/// What a fetch keeps is held to what was offered on a pool the workspace runs on too: a branch
+/// the runner names at a commit it neither carried nor was offered is refused before anything is
+/// kept, in the same words whether or not this machine holds that commit.
+#[test]
+fn a_branch_at_a_commit_neither_carried_nor_offered_is_refused_on_every_fetch_of_a_pool_run_on() {
+    let world = World::new();
+    // A commit this machine holds that no branch reaches: the branch it was made on is gone.
+    git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
+    let held = commit(&world.desktop, "gone.txt", "gone\n");
+    git(&world.desktop, &["checkout", "-q", "fix"]);
+    git(&world.desktop, &["branch", "-q", "-D", "gone"]);
+    let said = |oid: &str| -> [String; 3] {
+        let heads = || Ok((vec![branch_at("other", oid)], false));
+        let scratch = world.scratch();
+        [
+            fetch_back(&world.desktop, "builds", &scratch, |_, _| heads()),
+            fetch_back_beside(&world.desktop, "builds", &scratch, |_, _| heads()),
+            fetch_back_with_turns(&world.desktop, "builds", &scratch, |_, _| heads()),
+        ]
+        .map(|answer| {
+            answer
+                .expect_err("a commit neither carried nor offered")
+                .to_string()
+        })
+    };
+
+    assert_eq!(said(&held), said(&"1".repeat(40)));
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
 /// #9793: a pool whose branches can't be kept here is not asked for them.
 #[test]
 fn a_pool_named_as_a_remote_of_the_clone_is_not_asked() {
