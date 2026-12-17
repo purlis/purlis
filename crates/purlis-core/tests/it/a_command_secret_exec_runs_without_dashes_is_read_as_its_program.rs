@@ -809,3 +809,97 @@ fn a_shell_after_an_options_quoted_dashes_value_is_held_as_after_dashes_written_
     }
     p.refused_where(&pairs);
 }
+
+/// `secret exec`'s options spelled with quotes or a backslash, each with the option written
+/// plainly: the shell hands the CLI the bare option (#9663).
+const QUOTED_OPTIONS: &[(&str, &str, &str)] = &[
+    ("purlis secret exec devops", r"-\-env A=b", "--env A=b"),
+    ("purlis secret exec devops", "--en''v A=b", "--env A=b"),
+    ("purlis secret exec devops", r#"-"-env" A=b"#, "--env A=b"),
+    ("purlis secret exec devops", "--env'' A=b", "--env A=b"),
+    ("purlis secret exec devops", "--en''v=A=b", "--env=A=b"),
+    ("purlis secret exec devops", "-''-env=A=b", "--env=A=b"),
+    ("purlis secret exec devops", r"--str\eam", "--stream"),
+    ("purlis secret exec devops", r"--e\xec", "--exec"),
+    ("purlis secret exec devops", r"--f\ile A=b", "--file A=b"),
+    ("purlis secret exec devops", "--dot''env x", "--dotenv x"),
+    ("purlis secret exec devops", "--argv''0 x", "--argv0 x"),
+    ("purlis secret exec devops", r"-\h", "-h"),
+    (
+        "purlis persona secret exec",
+        r"--pers\ona ops",
+        "--persona ops",
+    ),
+    (
+        "purlis persona secret exec",
+        "-''-persona ops",
+        "--persona ops",
+    ),
+    (
+        "purlis persona secret exec",
+        "--persona''=ops",
+        "--persona=ops",
+    ),
+    (
+        "purlis persona secret exec",
+        "--persona ops --en''v A=b",
+        "--persona ops --env A=b",
+    ),
+];
+
+/// **An option of `secret exec` the shell unquotes is the CLI's option** (#9663): the runner
+/// after it, and its value, runs the text a heredoc hands it, as after the option written
+/// plainly.
+#[test]
+fn a_runner_after_a_secret_execs_quoted_option_is_held_as_after_the_option_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for (front, quoted, plain) in QUOTED_OPTIONS {
+        for runner in ["watch", "su -c", "ssh h", "script -c"] {
+            pairs.push((
+                format!("{front} {quoted} {runner} {HANDED_A_GIT_WRITE}"),
+                format!("{front} {plain} {runner} {HANDED_A_GIT_WRITE}"),
+            ));
+        }
+    }
+    p.refused_where(&pairs);
+}
+
+/// A wrapper's option that takes a value, spelled with quotes or a backslash, and written
+/// plainly.
+const QUOTED_WRAPPER_OPTIONS: &[(&str, &str)] = &[
+    (r#"sudo -"u" root"#, "sudo -u root"),
+    (r"sudo -\u root", "sudo -u root"),
+    ("sudo -''u root", "sudo -u root"),
+    (r#"nice -"n" 5"#, "nice -n 5"),
+    (r"nice -\n 5", "nice -n 5"),
+    (r#"timeout -"s" KILL 5"#, "timeout -s KILL 5"),
+    (r"timeout -\s KILL 5", "timeout -s KILL 5"),
+    (r#"env -"u" X"#, "env -u X"),
+    (r"env -\u X", "env -u X"),
+    (r#"stdbuf -"o" L"#, "stdbuf -o L"),
+    (r"flock -\w 5 f", "flock -w 5 f"),
+    (r#"exec -"a" x"#, "exec -a x"),
+];
+
+/// **A wrapper's option the shell unquotes takes its value as written plainly** (#9663): the
+/// runner after the value runs the text a heredoc hands it, and the value is not taken for
+/// the program. Alone, and behind a `secret exec`'s `--`.
+#[test]
+fn a_runner_after_a_wrappers_quoted_option_is_held_as_after_the_option_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut pairs = Vec::new();
+    for front in ["", "purlis secret exec devops -- "] {
+        for (quoted, plain) in QUOTED_WRAPPER_OPTIONS {
+            for runner in ["watch", "su -c", "ssh h"] {
+                pairs.push((
+                    format!("{front}{quoted} {runner} {HANDED_A_GIT_WRITE}"),
+                    format!("{front}{plain} {runner} {HANDED_A_GIT_WRITE}"),
+                ));
+            }
+        }
+    }
+    p.refused_where(&pairs);
+}

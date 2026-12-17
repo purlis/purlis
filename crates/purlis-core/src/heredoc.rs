@@ -3893,20 +3893,48 @@ fn spell(source: &str) -> SpelledWord {
 const COMPARED_WHOLE: [&str; 4] = ["--", "secret", "exec", "persona"];
 
 /// `word`, split from a line on blanks alone, as the shell hands it on where it unquotes to one
-/// of [`COMPARED_WHOLE`]: `'--'`, `"--"`, `\--`, `$'--'` and `ex''ec` reach the CLI as `--` and
-/// `exec`, so a reading that compares them as written would take another word for the command
-/// it runs (#9663). The word is read as the lexer reads a string a shell is handed
-/// ([`shellseg::shell_split`]), and any other word is left as it is written: one that is not
-/// one word to the shell, holds a part the shell builds (`$D`, `$( … )`, which stay in the
-/// lexer's text), or leaves a quotation open. Linear in the word.
+/// of [`COMPARED_WHOLE`] or to an option: `'--'`, `"--"`, `\--`, `$'--'` and `ex''ec` reach the
+/// CLI as `--` and `exec`, and `--en''v`, `-\-env=A=b` and `-"u"` reach the CLI or a wrapper as
+/// `--env`, `--env=A=b` and `-u`. A reading that compares them as written would take another
+/// word for the command it runs, or an option's value for the program (#9663). The word is read
+/// as the lexer reads a string a shell is handed ([`shellseg::shell_split`]), and any other word
+/// is left as it is written: one that is not one word to the shell, holds a part the shell
+/// builds (`$D`, `$( … )`, which stay in the lexer's text), leaves a quotation open, or is
+/// handed on holding a blank, a control character, a quote, a backslash, a `$`, a backtick or
+/// a `(`. So a word read bare is read the same again: what it is handed on as holds nothing
+/// this would take off. Linear in the word.
 pub(crate) fn as_the_shell_hands_it(word: &str) -> std::borrow::Cow<'_, str> {
-    if !word.contains(['\'', '"', '\\']) {
+    if !word.contains(['\'', '"', '\\']) || builds_a_part(word) {
         return word.into();
     }
     match shellseg::shell_split(word).as_deref() {
-        Ok([one]) if COMPARED_WHOLE.contains(&one.as_str()) => one.clone().into(),
+        Ok([one])
+            if COMPARED_WHOLE.contains(&one.as_str())
+                || (one.starts_with('-')
+                    && !one.chars().any(|c| {
+                        c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '(')
+                    })) =>
+        {
+            one.clone().into()
+        }
         _ => word.into(),
     }
+}
+
+/// Whether `word` holds a `(`, a backtick, or a `$` that opens no quotation (`$'…'`, `$"…"`):
+/// a part the shell builds, or hands on in the word. Such a word is never read bare by
+/// [`as_the_shell_hands_it`]. `handed::Word` keeps the same answer a character at a time.
+fn builds_a_part(word: &str) -> bool {
+    let mut after_dollar = false;
+    for c in word.chars() {
+        if matches!(c, '(' | '`') || (after_dollar && !matches!(c, '\'' | '"')) {
+            return true;
+        }
+        after_dollar = c == '$' && !after_dollar;
+    }
+    false
 }
 
 /// A segment's program, where the shell builds it.

@@ -548,9 +548,10 @@ impl Program {
         named
     }
 
-    /// The word being read, as the shell hands it on, where that is a word a `secret exec`'s
-    /// reading compares whole ([`as_the_shell_hands_it`], #9663): it is handed [`placed`] as
-    /// that word, never as a stand-in, which may be another word's (`$'--` and `$'--'`).
+    /// The word being read, as the shell hands it on, where [`as_the_shell_hands_it`] reads it
+    /// bare: a word a `secret exec`'s reading compares whole, or an option (#9663). It is
+    /// handed [`placed`] as that word, never as a stand-in, which may be another word's (`$'--`
+    /// and `$'--'`).
     ///
     /// Only a word that may unquote to one is read. A substitution opens where a prefix is
     /// asked about, which a word holds from then on, so each word is read so at one prefix of
@@ -560,10 +561,10 @@ impl Program {
             return None;
         }
         let read: String = word.iter().collect();
-        let bare = as_the_shell_hands_it(&read);
-        COMPARED_WHOLE
-            .contains(&bare.as_ref())
-            .then(|| bare.into_owned())
+        match as_the_shell_hands_it(&read) {
+            std::borrow::Cow::Owned(bare) => Some(bare),
+            std::borrow::Cow::Borrowed(_) => None,
+        }
     }
 
     /// The word being read, as [`placed`] is handed it.
@@ -923,7 +924,7 @@ mod tests {
     }
 
     /// Words the walk to a program reads, and the headers the executor scan cuts.
-    const PIECES: [&str; 159] = [
+    const PIECES: [&str; 167] = [
         "env",
         "sudo",
         "timeout",
@@ -1092,6 +1093,15 @@ mod tests {
         "'persona'",
         "$'--'",
         "$\"--\"",
+        // Quoted spellings of options, which the shell hands on bare (#9663).
+        "--en''v",
+        r"-\-env=A=b",
+        "-\"u\"",
+        r"-\n",
+        "-''s",
+        "'-x'",
+        "-$'-'",
+        r"-\S",
     ];
 
     /// Every prefix of `text`, from its start, answered both ways.
@@ -1207,22 +1217,55 @@ mod tests {
         }
     }
 
-    /// **The words a `secret exec`'s reading compares whole are read as the shell hands them
-    /// on** (#9663): each spelling here is asked of `sh`, `bash` and `zsh` where it is theirs,
-    /// which print the word they hand `printf`, and [`as_the_shell_hands_it`] answers what they
-    /// print. The
-    /// readings are pinned to the shell, not only to each other.
+    /// **An option spelled with quotes or a backslash is read as the bare option the shell
+    /// hands on** (#9663): `secret exec`'s own options, and a wrapper's option that takes a
+    /// value, so the program named is the one after the option's value, read whole and at
+    /// every prefix alike.
+    #[test]
+    fn an_option_the_shell_unquotes_names_the_program_after_its_value() {
+        for (text, program) in [
+            ("purlis secret exec v --en''v A=b ssh h", "ssh"),
+            ("purlis secret exec v -\\-env A=b su -c", "su"),
+            ("purlis secret exec v -\"-env\" A=b ssh h", "ssh"),
+            ("purlis secret exec v --en''v=A=b ssh h", "ssh"),
+            ("purlis secret exec v --str\\eam ssh h", "ssh"),
+            ("purlis secret exec v --e\\xec su -c", "su"),
+            ("purlis secret exec v --dot''env x ssh h", "ssh"),
+            ("purlis secret exec v -\\h ssh h", "ssh"),
+            ("purlis persona secret exec --pers\\ona ops ssh h", "ssh"),
+            ("purlis persona secret exec --persona''=ops su -c", "su"),
+            ("sudo -\"u\" root ssh h", "ssh"),
+            ("sudo -''u root su -c", "su"),
+            ("nice -\\n 5 ssh h", "ssh"),
+            ("timeout -\"s\" KILL 5 ssh h", "ssh"),
+            ("env -\\u X ssh h", "ssh"),
+            ("stdbuf -\"o\" L ssh h", "ssh"),
+        ] {
+            let words: Vec<String> = text.split(' ').map(str::to_owned).collect();
+            assert_eq!(
+                opener_program(Some(&words)).as_deref(),
+                Some(program),
+                "{text:?}"
+            );
+            assert_eq!(mismatch_anywhere(&format!("{text} ")), None);
+        }
+    }
+
+    /// **The words a `secret exec`'s reading compares whole, and options, are read as the shell
+    /// hands them on** (#9663): each spelling here is asked of `sh`, `bash` and `zsh` where it
+    /// is theirs, which print the word they hand `printf`, and [`as_the_shell_hands_it`]
+    /// answers what they print. The readings are pinned to the shell, not only to each other.
     ///
     /// The shells run with an empty environment and nothing on `PATH` but logging stand-ins for
-    /// the tools a guard keeps (`git`, `gh`, `glab`, `ssh`, `purlis`), and the test fails if
-    /// any of them ran: only the builtin `printf` may.
+    /// the tools a guard keeps (`git`, `gh`, `glab`, `ssh`, `purlis`, `hub`, `jj`), and the
+    /// test fails if any of them ran: only the builtin `printf` may.
     #[cfg(unix)]
     #[test]
     fn a_word_read_whole_is_read_as_the_shell_hands_it_on() {
         use std::os::unix::fs::PermissionsExt;
         let stand_ins = tempfile::tempdir().expect("a temporary directory");
         let log = stand_ins.path().join("ran.log");
-        for tool in ["git", "gh", "glab", "ssh", "purlis"] {
+        for tool in ["git", "gh", "glab", "ssh", "purlis", "hub", "jj"] {
             let path = stand_ins.path().join(tool);
             std::fs::write(
                 &path,
@@ -1245,9 +1288,8 @@ mod tests {
             Some(String::from_utf8(out.stdout).expect("utf-8"))
         };
         // Quotes and backslashes, which every POSIX shell takes off; the ANSI-C `$'…'`, which
-        // bash and zsh decode and dash (Linux's `/bin/sh`) hands on with its `$`; and bash's
-        // translated `$"…"`, which zsh hands on with its `$` too. The lexer every guard reads
-        // through takes each as bash does: the shells a chat's commands run in are bash and zsh.
+        // bash and zsh decode and dash (Linux's `/bin/sh`) hands on with its `$`. A spelling is
+        // asked of the shells that have it.
         let posix = ["/bin/sh", "/bin/bash", "/bin/zsh"];
         let spellings: [(&[&str], &[&str]); 3] = [
             (
@@ -1266,11 +1308,45 @@ mod tests {
                     r"e\xec",
                     "'persona'",
                     "per\"so\"na",
+                    // Options: `secret exec`'s own, and a wrapper's that takes a value.
+                    r"-\-env",
+                    "--en''v",
+                    "-\"-env\"",
+                    "--env''",
+                    "--en''v=A=b",
+                    "-''-env=A=b",
+                    r"--str\eam",
+                    r"--e\xec",
+                    r"--f\ile",
+                    "--dot''env",
+                    "--argv''0",
+                    r"-\h",
+                    r"--pers\ona",
+                    "--persona''=ops",
+                    "'--env'",
+                    "'-n'",
+                    "-\"u\"",
+                    r"-\u",
+                    "-''u",
+                    "-\"n\"",
+                    "-\"s\"",
+                    "-\"o\"",
+                    r"-\w",
+                    "-\"a\"",
+                    "'-'\"-\"x",
                 ],
                 &posix,
             ),
             (
-                &["$'--'", r"$'\x2d-'", "$'secret'", "e$'x'ec"],
+                &[
+                    "$'--'",
+                    r"$'\x2d-'",
+                    "$'secret'",
+                    "e$'x'ec",
+                    "$'--env'",
+                    "-$'-'env",
+                    "'-'$'-'x",
+                ],
                 &["/bin/bash", "/bin/zsh"],
             ),
             (&["$\"--\""], &["/bin/bash"]),
@@ -1280,7 +1356,8 @@ mod tests {
             for word in words {
                 let read = as_the_shell_hands_it(word);
                 assert!(
-                    COMPARED_WHOLE.contains(&read.as_ref()),
+                    read != *word
+                        && (COMPARED_WHOLE.contains(&read.as_ref()) || read.starts_with('-')),
                     "{word:?} read as {read:?}"
                 );
                 for shell in shells {
@@ -1297,15 +1374,32 @@ mod tests {
             "a stand-in ran: {:?}",
             std::fs::read_to_string(&log)
         );
-        // A word that is no compared word, or one the shell builds, is left as it is written.
+        // A word that is no compared word and no option, one the shell builds, one it hands on
+        // holding a blank, or one that leaves a quotation open, is left as it is written.
         for word in [
-            "'-n'", "'--x'", "'--env'", "\"$D\"", "'--", "--'", "'--'$D", "\"-$D-\"", "'-'$'-'x",
+            "'x'",
+            "'A=b'",
+            "\"$D\"",
+            "'--",
+            "--'",
+            "'--'$D",
+            "\"-$D-\"",
+            "-'-'$(a)",
+            "-\"`a`\"",
+            r"$'-x\ty'",
+            r"-$'\n'",
+            // Handed on holding a quote, a backslash or a part the shell would build, which a
+            // second reading would take off: read bare, the word would not read the same again.
+            r"-\\s",
+            "-\"'\"x",
+            r"$'-\x28'",
+            r"$'-\x24x'",
         ] {
             assert_eq!(as_the_shell_hands_it(word), word);
         }
     }
 
-    const FRONTS: [&str; 54] = [
+    const FRONTS: [&str; 58] = [
         "",
         "env ",
         "watch ",
@@ -1367,6 +1461,11 @@ mod tests {
         // that the seeds kept in `proptest-regressions` still name the fronts they did.
         "purlis 'secret' exec v ",
         "purlis persona secret ex\\ec ",
+        // Options spelled with quotes, which the shell hands on bare (#9663).
+        "purlis secret exec v --en''v A=b ",
+        "sudo -\"u\" root ",
+        "nice -\\n 5 ",
+        "env -''S\"a\" ",
     ];
 
     proptest! {
