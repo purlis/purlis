@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797496200165,
+  "lastUpdate": 1797506109111,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79254,6 +79254,48 @@ window.BENCHMARK_DATA = {
             "value": 101.74585400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.769, 101.718, 101.746, 102.051, 102.662 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e11587527d95ae3d5ad1abf6d36faa588344a96b",
+          "message": "Guards: a substitution in a word that is not wholly bare is held as written plainly, and the floor reads a continued $( (#9778) (#9789)\n\n* Guards: a substitution in a word that is not wholly bare is read apart, and the floor reads a $ a line continuation parts from its ( (#9778)\n\nThe release floor opens a substitution whose ( a line continuation parts from its $, <\nor >, and its close-finders close a nested one where the shell does. The substitution walk\nreads a substitution apart wherever its word is not wholly bare: a quote opened earlier in\nthe word, as an escape already did, and past an earlier substitution's close in that word.\n\nPart of #9778.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0J0A48NKYJ72AGRRX15DMF\nPurlis-Persona: steward\n\n* Guard oracle: draw the whole public list for this pull request's run (#9778)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0J0A48NKYJ72AGRRX15DMF\nPurlis-Persona: steward\n\n* Guard oracle: the whole-list marker goes again (#9778)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0J0A48NKYJ72AGRRX15DMF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T10:24:00Z",
+          "tree_id": "6404059037e9deb98d691603d65f1633a129603a",
+          "url": "https://github.com/purlis/purlis/commit/e11587527d95ae3d5ad1abf6d36faa588344a96b"
+        },
+        "date": 1797506093018,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3772455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.369, 0.371, 0.377, 0.382, 0.394 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.455343999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.368, 16.424, 16.455, 16.468, 16.526 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2222385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.034, 101.061, 101.222, 101.478, 102.048 ms"
           }
         ]
       }
