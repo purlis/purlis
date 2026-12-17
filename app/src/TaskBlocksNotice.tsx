@@ -216,8 +216,8 @@ export function TaskBlocksNotice({
             inputRef={whyBox}
             autoFocus
             className="inbox-reason"
-            label="Why keep it blocked? (optional)"
-            help={`Each of these ${count} tasks is told.`}
+            // All in the label, which reads on the Notice's wash where a field's quiet help does not.
+            label="Why keep it blocked? (optional, each task is told)"
             value={why}
             maxLength={REASON_TYPED_MOST}
             spellCheck

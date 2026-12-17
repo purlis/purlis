@@ -12073,6 +12073,98 @@ fn why_a_chat_runs_at_its_level_says_a_restart_applies_a_level_changed_since_it_
     assert_eq!(chats.level_whys_on(&windows), Vec::new());
 }
 
+/// Chat `session`, the only one `host` was asked to start, is open in its sandbox still, and may
+/// be restarted: what a refused restart without the sandbox leaves.
+fn left_as_it_was(chats: &Chats, host: &Pretend, session: u32) {
+    assert_eq!(host.asked().len(), 1, "nothing was started");
+    let open: Vec<u32> = chats.open_now().iter().map(|one| one.session).collect();
+    assert_eq!(open, [session], "it is open still");
+    assert!(!chats.started_unsandboxed(session));
+    assert!(
+        lock(&chats.restarting).is_empty(),
+        "the claim is given back"
+    );
+}
+
+/// #7612: a restart without the sandbox promises the same conversation, so a chat with none is
+/// refused as any restart of it is, and its row is off for the same reason.
+#[test]
+fn a_chat_with_no_conversation_is_not_restarted_without_the_sandbox() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    chats.when_the_sandbox_is_decided(Box::new(|_| Ok(())));
+    let session = chats
+        .start(&a_chat_in_with(plane.path(), None), SIZE)
+        .expect("starts");
+    // The stand-in never reports a conversation, and none was recorded for it.
+    lock(&chats.open)
+        .get_mut(&session)
+        .expect("open")
+        .chat
+        .resume = None;
+
+    let held = || chats.level_whys_on(&a_machine())[0].switch_held;
+    assert_eq!(held(), Some(SwitchHeld::NoConversation));
+    let refused = chats
+        .restart_without_sandbox(session, None, SIZE)
+        .expect_err("it has nothing to resume");
+    assert_eq!(refused, no_conversation(session));
+    left_as_it_was(&chats, &host, session);
+
+    chats.follow_conversation(session, ID, None);
+    assert_eq!(held(), None, "its harness named its conversation");
+    let _ = chats.close(session);
+}
+
+/// #7612: the reason is kept on this machine, so one that holds a secret is refused before
+/// anything starts, and the refusal does not say it again.
+#[test]
+fn a_reason_that_holds_a_secret_restarts_nothing() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    let session = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("starts");
+    // Built here from its parts, so no line of this file holds one.
+    let token = format!("{}{}", "ghp_", "0123456789abcdefghijABCDEFGHIJ012345");
+
+    let refused = chats
+        .restart_without_sandbox(session, Some(format!("it needs {token}")), SIZE)
+        .expect_err("the reason holds a secret");
+
+    assert!(refused.contains("holds a secret"), "{refused}");
+    assert!(!refused.contains(&token));
+    left_as_it_was(&chats, &host, session);
+    let _ = chats.close(session);
+}
+
+/// #7612: hibernation ends a person's choice to run a chat without the sandbox, as a restart
+/// does, and the woken chat's tab says so.
+#[test]
+fn a_chat_that_ran_without_the_sandbox_wakes_in_it_and_its_tab_says_so() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    chats.when_the_sandbox_is_decided(Box::new(|_| Ok(())));
+    let session = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("starts");
+    let without = chats
+        .restart_without_sandbox(session, None, SIZE)
+        .expect("restarts without the sandbox");
+    chats.close(session).expect("the old run ends");
+
+    let woken = chats
+        .wake(without, SIZE, &Own::default())
+        .expect("it wakes");
+
+    assert!(!chats.started_unsandboxed(woken));
+    assert!(chats.confines_of(woken).is_some());
+    assert_eq!(chats.start_notes(woken), [SANDBOXED_AGAIN]);
+    let _ = chats.close(woken);
+}
+
 /// #7612: the window offers the restart the other way from what the core says of each chat. A
 /// chat in the sandbox may be restarted without it, unless policy or its runner holds it there; a
 /// chat without it may be restarted in it, unless the person's own level would start it without.
@@ -12102,8 +12194,16 @@ fn a_chats_level_says_which_way_its_sandbox_may_be_switched_and_what_holds_it() 
         std::path::Path::new("/etc/purlis/policy.json"),
     ));
     let by_policy = now(&chats, session);
+    let refused = chats.restart_without_sandbox(session, None, SIZE);
     set_for_this_test(Locks::none());
     assert_eq!(by_policy, (false, Some(SwitchHeld::Policy)));
+    // The start is the gate, whatever the row says: refused, and the chat runs on as it was.
+    let refused = refused.expect_err("policy keeps it in the sandbox");
+    assert!(
+        refused.contains("Policy forbids starting a chat without the sandbox"),
+        "{refused}"
+    );
+    left_as_it_was(&chats, &host, session);
 
     let without = chats
         .restart_without_sandbox(session, None, SIZE)
@@ -12148,6 +12248,12 @@ fn a_chat_on_a_pool_is_held_in_its_sandbox_by_the_pool() {
             switch_held: Some(SwitchHeld::Pool),
         }]
     );
+    // The start is the gate, whatever the row says: refused, and the chat runs on as it was.
+    let refused = chats
+        .restart_without_sandbox(session, None, SIZE)
+        .expect_err("its runner sandboxes every chat");
+    assert_eq!(refused, sandboxed_on_its_pool(session));
+    left_as_it_was(&chats, &host, session);
     let _ = chats.close(session);
 }
 

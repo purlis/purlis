@@ -113,8 +113,9 @@ function world(over: Partial<Now> = {}): { now: Now; offers: Catalogued; tabs: N
     ask: { personas: PERSONAS, locked: null },
     askable: () => true,
     restartable: () => true,
-    // One chat runs in the sandbox and one without it: each is offered the other way (#7612).
-    sandboxSwitch: (session) => ({ to: session === 7 ? "without" : "in" }),
+    // Task 11 runs without the sandbox and every other chat in it: each is offered the other way
+    // (#7612).
+    sandboxSwitch: (session) => ({ to: session === 11 ? "in" : "without" }),
     linkable: () => true,
     workItems: { 7: "PRJ-1" },
     listed: [
@@ -401,8 +402,9 @@ describe("every menu", () => {
         "task.discard",
       ].sort(),
     );
-    // Restart keeps the conversation, in the sandbox or without it; a branch's folder goes and its branch stays; a repo
-    // taken out of a workspace is deleted nowhere; a close ends nothing (#4756).
+    // Restart keeps the conversation, in the sandbox or without it; a branch's folder goes and its
+    // branch stays; a repo taken out of a workspace is deleted nowhere; a close ends nothing
+    // (#4756).
     for (const stem of [
       "chat.restart",
       "chat.unsandbox",
@@ -515,7 +517,8 @@ describe("a chat's list (#4753)", () => {
         "Open ▸ [Focus workspace beta, Links in this pane…, Activity, Network, Chat log]",
         "Ignore until it asks again",
       ],
-      ["Restart", "Restart without the sandbox…"],
+      // Its restarts are one row too (#7612): the list stays ten rows at most.
+      ["Restart ▸ [Restart chat, Restart without the sandbox…]"],
       // The ways to stop it end something too: in the last group, above the row that ends it.
       ["Stop ▸ [Stop, Stop and everything below it, Stop all tasks]", "Start fresh", "End…"],
     ]);
@@ -605,11 +608,38 @@ describe("a chat's list (#4753)", () => {
 
   it("says Restart waits for the turn while its chat is mid-turn, and names no chat doing it", () => {
     const restart = rowsOf(menuOf({ on: "chat", session: 7 }, offers)).find(
-      (row) => row.said === SAID.restart,
+      (row) => row.said === SAID.restartChat,
     );
 
     expect(restart?.midTurn).toBe("Restart when this turn ends");
     expect(restart?.danger).toBe(false);
+  });
+
+  it("draws a restart that is alone as a plain row, where Restart ▸ would stand (#7612)", () => {
+    const run = (over: Partial<Now>) => {
+      const groups = menuOf({ on: "chat", session: 7 }, world(over).offers).groups;
+      return groups
+        .flatMap((group) => group.entries)
+        .filter((entry) => entry.said.startsWith("Restart"))
+        .map((entry) => [entry.kind, entry.said]);
+    };
+
+    expect(run({ sandboxSwitch: () => undefined })).toEqual([["row", "Restart"]]);
+    expect(run({})).toEqual([["sub", "Restart"]]);
+  });
+
+  it("keeps the reason of a restart that is off inside Restart ▸ (#7612)", () => {
+    const held = world({ sandboxSwitch: () => ({ to: "without", held: "Policy keeps it." }) });
+    const restarts = menuOf({ on: "chat", session: 7 }, held.offers)
+      .groups.flatMap((group) => group.entries)
+      .find((entry) => entry.kind === "sub" && entry.key === "restart");
+    if (restarts?.kind !== "sub") throw new Error("no Restart ▸");
+
+    expect(rowsOf(restarts).map((row) => [row.said, row.offer.available])).toEqual([
+      ["Restart chat", true],
+      ["Restart without the sandbox…", false],
+    ]);
+    expect(rowsOf(restarts)[1].offer.reason).toBe("Policy keeps it.");
   });
 
   it("draws Hibernate as the first way to stop a chat, under Stop, in no danger colour (#7877)", () => {
@@ -638,10 +668,10 @@ describe("a chat's list (#4753)", () => {
 
     expect(top.some((entry) => entry.kind === "sub" && entry.key === "stop")).toBe(false);
     const run = menu.groups.find((group) =>
-      group.entries.some((entry) => entry.kind === "row" && entry.said === SAID.restart),
+      group.entries.some((entry) => entry.kind === "sub" && entry.key === "restart"),
     );
     const said = run?.entries.map((entry) => (entry.kind === "row" ? entry.said : entry.key));
-    expect(said?.indexOf(SAID.hibernate)).toBeGreaterThan(said?.indexOf(SAID.restart) ?? -1);
+    expect(said).toEqual(["restart", SAID.hibernate]);
   });
 
   it("greys Start fresh with its reason until the instructions change, then colours it", () => {
@@ -786,7 +816,7 @@ describe("the other tabs' menus", () => {
         "Brief",
         "Open ▸ [Focus workspace beta, Go to console-developer 16, Activity, Network, Chat log]",
       ],
-      ["Restart"],
+      ["Restart ▸ [Restart chat, Restart in the sandbox]"],
       ["Start fresh", "Stop and get its report", "Close now"],
     ]);
   });

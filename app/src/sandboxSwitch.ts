@@ -16,11 +16,12 @@ export type SandboxSwitch = {
 
 /** What holds a chat where it is, in the window's words: why, then the way on. */
 export const HELD_SAID: Record<SwitchHeld, string> = {
-  policy:
-    "This project's policy keeps every chat sandboxed. See who set it in Settings › Project › Policy.",
+  policy: "Policy keeps every chat sandboxed here. See who set it in Settings › Project › Policy.",
   pool: "A chat on a pool always runs sandboxed.",
   your_level:
     "Your level here is no sandbox, so a restart starts it without one. Change it in Settings › Project › Sandbox › Your level.",
+  no_conversation:
+    "This chat has no conversation to resume. If it has only just started, send it a message first.",
 };
 
 /** A chat that is hibernated has no program to restart. */

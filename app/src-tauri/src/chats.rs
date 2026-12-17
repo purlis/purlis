@@ -1304,14 +1304,15 @@ pub struct LevelWhy {
 
 /// **What holds a chat in its sandbox, or out of it** (#7612): why a restart would not switch it.
 /// A policy that forbids a chat without the sandbox; the pool whose runner it runs on, where every
-/// chat is sandboxed; or the person's own level, which is no sandbox, so a restart starts it
-/// without one again.
+/// chat is sandboxed; the person's own level, which is no sandbox, so a restart starts it
+/// without one again; or no conversation to start again on, where every restart is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SwitchHeld {
     Policy,
     Pool,
     YourLevel,
+    NoConversation,
 }
 
 /// One chat still running under an older sandbox ([`OlderSandbox`]).
@@ -1743,10 +1744,20 @@ fn no_conversation(session: u32) -> String {
     )
 }
 
-/// What a chat that ran without the sandbox is told on its tab when a restart puts it back in
-/// one (#1428): a person's opt-out is for one start, never inherited (ADR 0067 §7).
-pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox until this restart. It runs \
-                                   in the sandbox now, because that choice lasts for one start.";
+/// Why a chat on a pool is not started again without the sandbox (#7612): its runner sandboxes
+/// every chat. Its host refuses the start too.
+fn sandboxed_on_its_pool(session: u32) -> String {
+    format!(
+        "purlis did not restart chat {session} without the sandbox: a chat on a pool always runs \
+         sandboxed."
+    )
+}
+
+/// What a chat that ran without the sandbox is told on its tab when a restart (#1428) or a wake
+/// puts it back in one: a person's opt-out is for one start, never inherited (ADR 0067 §7).
+pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox before it started again. It \
+                                   runs in the sandbox now, because that choice lasts for one \
+                                   start.";
 
 /// What a chat put back after an app restart is told when it is started again on its
 /// conversation to be handed a forge route (#7962): its program's route went with the app that
@@ -4408,12 +4419,7 @@ impl Chats {
             };
             let started =
                 self.start_recorded_told(&again, size, Why::Relaunch, first.as_deref(), None)?;
-            if again.unsandboxed && self.confines_of(started).is_some() {
-                lock(&self.late_notes)
-                    .entry(started)
-                    .or_default()
-                    .push(SANDBOXED_AGAIN.to_owned());
-            }
+            self.says_sandboxed_again(&again, started);
             Ok((started, woke))
         });
         #[cfg(feature = "forge-wiring")]
@@ -4494,7 +4500,10 @@ impl Chats {
             // the own work the person was asked about, each piece by name. None for a chat
             // whose hibernation ended nothing of its own, and then nothing is typed.
             let first = self.told_woken(session, ended);
-            self.start_recorded_told(&again, size, Why::Wake, first.as_deref(), None)
+            let started =
+                self.start_recorded_told(&again, size, Why::Wake, first.as_deref(), None)?;
+            self.says_sandboxed_again(&again, started);
+            Ok(started)
         });
         match started {
             Ok(started) => {
@@ -4506,6 +4515,14 @@ impl Chats {
                 self.unclaim(session);
                 Err(why)
             }
+        }
+    }
+
+    /// Says [`SANDBOXED_AGAIN`] on the tab of `started`, where its last run, `again`, ran without
+    /// the sandbox and this one runs in it.
+    fn says_sandboxed_again(&self, again: &Chat, started: u32) {
+        if again.unsandboxed && self.confines_of(started).is_some() {
+            self.note_on_its_tab(started, SANDBOXED_AGAIN.to_owned());
         }
     }
 
@@ -4543,18 +4560,35 @@ impl Chats {
     /// the one dialog every place a chat is shown opens (#7612). It is the picker's opt-out (ADR
     /// 0067 §7), for this one chat and this one run: audited as `trust.sandbox.off` by the start,
     /// with the `reason` the person typed where they typed one, and never recorded, so a later
-    /// start of the chat is sandboxed again. Its conversation is resumed where it has one. It
-    /// restarts now, mid-turn or not: the person was told so and pressed for it.
+    /// start of the chat is sandboxed again. It restarts now, mid-turn or not: the person was told
+    /// so and pressed for it.
+    ///
+    /// **Refused, with the chat left running as it was**: a chat with no conversation to resume,
+    /// as [`Self::restart`] refuses it; one on a pool, whose runner sandboxes every chat; and a
+    /// reason that holds a secret, by the rule a dispatch's messages are kept by, since the
+    /// record keeps it as typed.
     pub fn restart_without_sandbox(
         &self,
         session: u32,
         reason: Option<String>,
         size: Size,
     ) -> Result<u32, String> {
-        self.claim(session)?;
         let opt_out = purlis_core::sandbox::OptOut { reason };
+        if opt_out.holds_a_secret() {
+            return Err(format!(
+                "purlis did not restart chat {session}: what you typed as the reason looks like it \
+                 holds a secret, and the reason is kept on this machine. Take it out and try again."
+            ));
+        }
+        self.claim(session)?;
         let first = self.told_with_its_wake_line(session, &[]);
         let started = self.again_on_its_conversation(session).and_then(|again| {
+            if again.resume.is_none() {
+                return Err(no_conversation(session));
+            }
+            if self.pool_of(session).is_some() {
+                return Err(sandboxed_on_its_pool(session));
+            }
             self.start_recorded_told(&again, size, Why::Relaunch, first.as_deref(), Some(opt_out))
         });
         match started {
@@ -5146,7 +5180,8 @@ impl Chats {
                 Some(SwitchHeld::Pool)
             } else {
                 no_opt_out.then_some(SwitchHeld::Policy)
-            };
+            }
+            .or_else(|| chat.resume.is_none().then_some(SwitchHeld::NoConversation));
             whys.push(LevelWhy {
                 session,
                 why: level.map(|level| next.said(level)),

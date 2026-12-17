@@ -27,6 +27,9 @@ describe("which way a chat's sandbox may be switched", () => {
       to: "in",
       held: HELD_SAID.your_level,
     });
+    expect(switchOf({ ...IN, switch_held: "no_conversation" }, false)?.held).toMatch(
+      /send it a message first/,
+    );
     expect(HELD_SAID.policy).toMatch(/Settings › /);
     expect(HELD_SAID.your_level).toMatch(/Settings › /);
   });

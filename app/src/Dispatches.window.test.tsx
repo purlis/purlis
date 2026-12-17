@@ -1285,6 +1285,7 @@ describe("a dispatch's …, while its chat is open (#7612)", () => {
     await opened();
 
     await userEvent.click(more(screen.getByTestId("dispatch-01K6C")) as HTMLElement);
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Restart" }));
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Restart without the sandbox…" }),
     );
