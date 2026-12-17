@@ -234,6 +234,10 @@ describe("Pair a phone", () => {
       { timeout: 3_000 },
     );
     expect(within(dialog).queryByRole("img")).toBeNull();
+    // The window kept nothing of it to draw again.
+    now = { ...now, pairing: { ...LIVE, waiting: "Sam's iPhone" } };
+    await new Promise((passed) => setTimeout(passed, 1_200));
+    expect(within(dialog).queryByRole("img")).toBeNull();
     await userEvent.type(number, "123 456");
     await userEvent.click(within(dialog).getByRole("button", { name: /Pair phone/ }));
 

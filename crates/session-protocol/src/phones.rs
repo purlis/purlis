@@ -191,6 +191,13 @@ pub struct PairingText {
     pub text: String,
 }
 
+/// Wiped as it is dropped.
+impl Drop for PairingText {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.text);
+    }
+}
+
 /// Says that it is a pairing code's text, never which.
 impl std::fmt::Debug for PairingText {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

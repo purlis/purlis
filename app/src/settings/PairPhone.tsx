@@ -16,8 +16,8 @@ const DIGITS = 6;
 
 type Step =
   | { at: "asking" }
-  /** The code is drawn until a phone has used it. */
-  | { at: "code"; text: string; now: PhonePairingShown | null }
+  /** The code is drawn until a phone has used it, and kept no longer: null then. */
+  | { at: "code"; text: string | null; now: PhonePairingShown | null }
   | { at: "paired"; name: string }
   | { at: "ended"; why: string };
 
@@ -66,8 +66,9 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
     void made.then((code) => {
       if (left) return;
       if (code.status === "error") return end(code.error);
-      const text = code.data;
-      setStep({ at: "code", text, now: null });
+      setStep({ at: "code", text: code.data, now: null });
+      // The step alone holds the code now, and only while it is drawn.
+      code.data = "";
       stop = everyWhileShown(READ_EVERY, () => {
         void commands
           .phonesShown()
@@ -83,7 +84,10 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
               setStep({ at: "paired", name: name.current });
             } else if (now.ended !== null) end(ENDED[now.ended]);
             // A later answer never undoes the end this try came to.
-            else setStep((was) => (was.at === "code" ? { at: "code", text, now } : was));
+            else
+              setStep((was) =>
+                was.at === "code" ? { at: "code", text: now.used ? null : was.text, now } : was,
+              );
           });
       });
     });
@@ -119,7 +123,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
   };
 
   const waiting = step.at === "code" ? (step.now?.waiting ?? null) : null;
-  const used = step.at === "code" && step.now?.used === true;
+  const used = step.at === "code" && step.text === null;
   return (
     <Dialog
       onClose={onClose}
@@ -145,7 +149,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
         </p>
       )}
 
-      {step.at === "code" && !used && (
+      {step.at === "code" && step.text !== null && (
         <>
           <p>Scan this code with the purlis app on your phone.</p>
           <QrCode text={step.text} label="Pairing code to scan with your phone" />

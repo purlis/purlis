@@ -1825,7 +1825,7 @@ impl Connection {
     /// Makes a pairing code, and answers its QR code's text.
     pub(crate) fn pair_phone(&self) -> Result<String, String> {
         match self.wait(LINK_WITHIN)?.call(Command::PairPhone)? {
-            Answer::PairingCode(code) => Ok(code.text),
+            Answer::PairingCode(mut code) => Ok(std::mem::take(&mut code.text)),
             other => Err(format!(
                 "the session host answered a pairing code with `{}`",
                 other.word()
