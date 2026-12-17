@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AskPlace, AskPlaces, PoolInPicker, RunsOnPick } from "./bindings";
+import type { AskPlace, AskPlaces, AskRunsOn, PoolInPicker } from "./bindings";
 
 /** Which of the three places "Where it works" is on. */
 export type Where = "here" | "branch" | "workspace";
@@ -23,6 +23,10 @@ export type AskPicks = {
 export const asksRepo = (place: AskPlace | undefined): boolean =>
   place !== undefined && place.branch.refused === null && place.branch.repos.length > 1;
 
+/** `picked` where `place` still offers it: the places are read again after a refusal. */
+export const repoOffered = (place: AskPlace | undefined, picked: string): string =>
+  place?.branch.repos.includes(picked) === true ? picked : "";
+
 /** The other workspace picked, as the core said it. */
 export const placePicked = (places: AskPlaces, workspace: string): AskPlace | undefined =>
   places.workspaces.find((one) => one.workspace === workspace);
@@ -35,14 +39,20 @@ export const placePicked = (places: AskPlaces, workspace: string): AskPlace | un
  * **A word is always sent** (#9733): left out, the persona's own default would decide, and a
  * person who picked this chat's folder would get a branch nobody merges. Until each choice that
  * opened is made there is no word, and `missing` says which one is.
+ *
+ * **A branch's word names its repo**, the only one too, as the dialog's own help does: where
+ * another clone has taken its place since, the core refuses it rather than cut from that one.
  */
 export function placeOf(
   places: AskPlaces,
   picks: AskPicks,
 ): { word: string } | { missing: string } {
   const NO_REPO = { missing: "Choose a repo." };
-  const branchOf = (place: AskPlace, repo: string) =>
-    !asksRepo(place) ? "worktree" : repo === "" ? undefined : `worktree:${repo}`;
+  const branchOf = (place: AskPlace, picked: string) => {
+    if (asksRepo(place)) return picked === "" ? undefined : `worktree:${picked}`;
+    const only = place.branch.stands_in ?? place.branch.repos[0];
+    return only === undefined ? "worktree" : `worktree:${only}`;
+  };
   if (picks.where === "here") return { word: "here" };
   if (picks.where === "branch") {
     const word = branchOf(places.here, picks.repo);
@@ -80,14 +90,24 @@ export function runsAt(place: AskPlace, picked: string): { value: string; pool?:
   return picked === THIS_MACHINE && offersThisMachine(place) ? { value: THIS_MACHINE } : asSet;
 }
 
-/** What `ask_persona_chat` is sent for a value of the select: none is as the workspace has it. */
-export function runsOnOf(value: string): RunsOnPick | null {
-  return value === AS_SET ? null : { pool: poolIn(value) ?? null };
+/** What `ask_persona_chat` is sent for a value of the select: the pick, none being as the
+ *  workspace has it, and what the dialog said that comes to, which the core holds it to. */
+export function runsOnOf(place: AskPlace, value: string): AskRunsOn {
+  return {
+    picked: value === AS_SET ? null : { pool: poolIn(value) ?? null },
+    shown: place.pool,
+  };
 }
 
 /** The options of Runs on at `place`. The first always says what the default comes to. */
 export function runsOnOptions(place: AskPlace, pools: readonly PoolInPicker[]) {
-  const asSet = place.pool === null ? "this machine" : `pool ${place.pool}`;
+  // Refused with no pool named, the setting could not be read: what it is is not known.
+  const asSet =
+    place.pool !== null
+      ? `pool ${place.pool}`
+      : place.pool_refused !== null
+        ? "not known"
+        : "this machine";
   return [
     {
       value: AS_SET,

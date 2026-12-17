@@ -4823,6 +4823,18 @@ pub struct PersonAsk {
     /// Where it runs, as the person picked it (#9727): none is as the workspace it works in
     /// has it.
     pub runs_on: Option<purlis_core::machine::StartChoice>,
+    /// The pool the dialog said that workspace's default comes to, none for this machine. An
+    /// ask left on a default that has changed since starts nothing.
+    pub default_shown: Option<String>,
+}
+
+/// Where a person's ask runs (#9727): their pick, and the default the dialog showed them.
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+pub(crate) struct AskRunsOn {
+    /// What they picked, or `null` for the default of where it works.
+    picked: Option<crate::RunsOnPick>,
+    /// The pool the dialog said that default comes to, or `null` for this machine.
+    shown: Option<String>,
 }
 
 /// **The person dispatches to a persona from a chat's tab** (#1438): a persona chat starts
@@ -4879,6 +4891,7 @@ pub fn ask_persona(
         start: None,
     };
     crate::askplaces::can_run_there(held, &wanted)?;
+    crate::askplaces::default_as_shown(held, &wanted, asked.default_shown.as_deref())?;
     match dispatch_it(held, plane, &wanted, size)? {
         Dispatched::Started { it, .. } => Ok(*it),
         // The decision never asks the person for a grant of their own dispatch.
@@ -5061,8 +5074,9 @@ pub async fn ask_persona_offer(
 /// `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
 /// its own there (#9727).
 ///
-/// `runs_on` is where it runs, as you picked it, and `null` is as that workspace has it. You
-/// are not asked about it again.
+/// `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
+/// on a default that has changed since, it starts nothing and says so. You are not asked about
+/// it again.
 // On a blocking thread, as `start_chat` is: a chat on a profile resolves its launch.
 #[tauri::command]
 #[specta::specta]
@@ -5075,7 +5089,7 @@ pub async fn ask_persona_chat(
     name: String,
     ask: String,
     place: Option<String>,
-    runs_on: Option<crate::RunsOnPick>,
+    runs_on: AskRunsOn,
     columns: u16,
     rows: u16,
 ) -> Result<u32, String> {
@@ -5086,7 +5100,8 @@ pub async fn ask_persona_chat(
         name,
         ask,
         place,
-        runs_on: runs_on.map(crate::RunsOnPick::choice).transpose()?,
+        runs_on: runs_on.picked.map(crate::RunsOnPick::choice).transpose()?,
+        default_shown: runs_on.shown,
     };
     let arrived = tauri::async_runtime::spawn_blocking(move || {
         asked_from_a_tab(&held, &plane, &asked, Size { columns, rows })

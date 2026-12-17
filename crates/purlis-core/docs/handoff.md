@@ -499,6 +499,9 @@ persona's default, unless the dispatch says one word about where:
 workspace holds several, and **Runs on** where this machine keeps a pool. Runs on starts as the
 workspace you picked has it, and says what that comes to. A pool you pick there starts with no
 further question about where it runs; everything else the task does is asked about as ever.
+Left on the default, a task runs only where the dialog said it would: where the setting has
+changed since, nothing starts, and the dialog says so and shows the new one. A branch's word
+always names its repo, so a clone that has taken another's place is refused, not used.
 What the core would refuse is off before you press, with its sentence:
 
 | Where it works | On this machine | On a pool |

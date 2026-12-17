@@ -205,6 +205,46 @@ pub(crate) fn can_run_there(held: &Held, wanted: &Wanted) -> Result<(), String> 
     }
 }
 
+/// **Whether a task left on its place's default runs where the dialog said** (#9727). The dialog
+/// reads the default as it opens, and the person may change a workspace's setting while it is
+/// up: the task would then run on a pool its button never named. `shown` is the pool the dialog
+/// said, none for this machine. A pick of the person's own follows no default, and a place that
+/// is refused itself is left for the dispatch to say.
+pub(crate) fn default_as_shown(
+    held: &Held,
+    wanted: &Wanted,
+    shown: Option<&str>,
+) -> Result<(), String> {
+    if wanted.runs_on.is_some() {
+        return Ok(());
+    }
+    let Ok(would) = crate::handoff::would_start(held, wanted) else {
+        return Ok(());
+    };
+    let config = held.chats().pools_in();
+    let (now, _) = runs_by_default(
+        config.as_deref(),
+        held.root(),
+        would.workspace.as_deref(),
+        &[],
+    );
+    if now.as_deref() == shown {
+        return Ok(());
+    }
+    let place = |pool: Option<&str>| {
+        pool.map_or_else(
+            || "this machine".to_owned(),
+            |pool| format!("pool {}", purlis_core::shown::short(pool)),
+        )
+    };
+    Err(format!(
+        "Where this task would run has changed while you were writing: it is {} now, and it was \
+         {}. Nothing was started. Check where it runs, then ask again.",
+        place(now.as_deref()),
+        place(shown),
+    ))
+}
+
 /// What **Ask <persona>…** from chat `session`'s tab is told of where the task could work and
 /// where it would run: whether `persona` works on a branch of its own by default, which repos a
 /// branch can be cut from in each workspace, and which pools it can run on. It starts nothing

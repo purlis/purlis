@@ -101,8 +101,8 @@ type Core = {
   refusals?: VaultRefused[];
   /** What the steward chat asked of other personas, held for the person. */
   dispatches?: DispatchPending[];
-  /** Where the task could work, as the core says it (`ask_places`). */
-  places?: AskPlaces;
+  /** Where the task could work, as the core says it (`ask_places`), or says each time. */
+  places?: AskPlaces | (() => AskPlaces | Promise<AskPlaces>);
   /** The core's sentence for the tasks already working at each place, by its word. */
   shared?: Record<string, string>;
 };
@@ -211,7 +211,8 @@ function core(now: Core) {
             ...(now.refusals ?? []).map((one) => askOfVault(one)),
           ],
         };
-      if (cmd === "ask_places") return now.places ?? IN_A_REPO;
+      if (cmd === "ask_places")
+        return typeof now.places === "function" ? now.places() : (now.places ?? IN_A_REPO);
       if (cmd === "task_folder_shared")
         return now.shared?.[(args as { place: string }).place] ?? null;
       if (cmd === "ask_persona_chat") {
@@ -302,7 +303,7 @@ describe("Ask a persona from a chat's tab", () => {
           ask: "Is prod healthy?",
           // Nothing was picked: this chat's folder, by its word (#9733).
           place: "here",
-          runsOn: null,
+          runsOn: { picked: null, shown: null },
           columns: 80,
           rows: 24,
         },
@@ -361,8 +362,9 @@ describe("Ask a persona from a chat's tab", () => {
           persona: "devops",
           name: "check prod",
           ask: "Is prod healthy?",
-          place: "worktree",
-          runsOn: null,
+          // The repo it stands in is named, so another in its place is refused.
+          place: "worktree:api",
+          runsOn: { picked: null, shown: null },
           columns: 80,
           rows: 24,
         },
@@ -555,7 +557,7 @@ describe("Ask a persona from a chat's tab", () => {
 
     await waitFor(() =>
       expect(asked("ask_persona_chat").map(({ place, runsOn }) => ({ place, runsOn }))).toEqual([
-        { place: "workspace:beta", runsOn: { pool: "gpu" } },
+        { place: "workspace:beta", runsOn: { picked: { pool: "gpu" }, shown: "ci" } },
       ]),
     );
   });
@@ -576,7 +578,9 @@ describe("Ask a persona from a chat's tab", () => {
     await userEvent.click(await within(dialog).findByRole("button", { name: "Ask devops" }));
 
     await waitFor(() =>
-      expect(asked("ask_persona_chat").map((args) => args.runsOn)).toEqual([{ pool: null }]),
+      expect(asked("ask_persona_chat").map((args) => args.runsOn)).toEqual([
+        { picked: { pool: null }, shown: "ci" },
+      ]),
     );
   });
 
@@ -590,6 +594,84 @@ describe("Ask a persona from a chat's tab", () => {
     await waitFor(() => expect(dialog).toHaveTextContent(gone));
     expect(dialog).toHaveTextContent("Choose where it runs.");
     expect(within(dialog).getByRole("button", { name: "Ask devops on pool old" })).toBeDisabled();
+  });
+
+  it("shows no place as picked until the core has said which one the persona's is", async () => {
+    await aStewardChat({ places: () => new Promise<AskPlaces>(() => {}) });
+    const { dialog, send } = await askedDevops();
+
+    const radios = within(dialog).getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+    for (const radio of radios) {
+      expect(radio).toBeDisabled();
+      expect(radio).not.toBeChecked();
+    }
+    expect(send).toBeDisabled();
+  });
+
+  it("names the one repo of another workspace, so a clone in its place is refused", async () => {
+    const { asked } = await aStewardChat();
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Another workspace" }));
+    await pickIn(within(dialog).getByLabelText("Workspace"), "beta");
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: "A branch of its own there" }),
+    );
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.place)).toEqual([
+        "workspace:beta:worktree:api",
+      ]),
+    );
+  });
+
+  it("holds the core to the default it showed, and shows the new one once refused", async () => {
+    const changed =
+      "Where this task would run has changed while you were writing: it is pool ci now, and it was this machine. Nothing was started. Check where it runs, then ask again.";
+    let pool: string | null = null;
+    const { asked } = await aStewardChat({
+      refused: changed,
+      places: () => ({ ...IN_A_REPO, here: { ...HERE, pool }, pools: POOLS }),
+    });
+    const { dialog, send } = await askedDevops();
+    await waitFor(() => expect(send).toBeEnabled());
+
+    pool = "ci";
+    await userEvent.click(send);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(changed);
+    expect(asked("ask_persona_chat").map((args) => args.runsOn)).toEqual([
+      { picked: null, shown: null },
+    ]);
+    expect(
+      await within(dialog).findByRole("button", { name: "Ask devops on pool ci" }),
+    ).toBeEnabled();
+  });
+
+  it("says a default it can't read is not known, never this machine", async () => {
+    const unread = "purlis could not read this machine's settings.";
+    await aStewardChat({
+      places: { ...IN_A_REPO, here: { ...HERE, pool_refused: unread }, pools: POOLS },
+    });
+    const { dialog, send } = await askedDevops();
+
+    const runsOn = await within(dialog).findByLabelText("Runs on");
+    expect(runsOn).toHaveTextContent("Workspace default (not known)");
+    expect(dialog).toHaveTextContent(unread);
+    expect(send).toBeDisabled();
+  });
+
+  it("says whose files are meant for a chat on a pool, under its folder and its branch", async () => {
+    await aStewardChat({ places: { ...IN_A_REPO, asker_on: "ci", pools: POOLS } });
+    const { dialog } = await askedDevops();
+
+    const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
+    await waitFor(() =>
+      expect(places).toHaveTextContent("the folder meant is the one on this machine"),
+    );
+    expect(places).toHaveTextContent("the repo meant is the one on this machine");
   });
 
   it("draws no Runs on where this machine keeps no pool", async () => {
@@ -650,7 +732,7 @@ describe("Ask a persona from a chat's tab", () => {
           name: "use vault prod",
           ask: "Run the check that needs vault prod.",
           place: "here",
-          runsOn: null,
+          runsOn: { picked: null, shown: null },
           columns: 80,
           rows: 24,
         },

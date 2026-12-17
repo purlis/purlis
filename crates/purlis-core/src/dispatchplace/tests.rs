@@ -2218,7 +2218,7 @@ fn the_window_says_whether_a_workspace_holds_several_repos_or_none_by_that_name(
     );
     assert_eq!(
         refused(Some("api"), &[]),
-        "Workspace 'beta' holds no repo, so no branch was cut there."
+        "Workspace 'beta' holds no repo, so no branch can be cut there."
     );
 }
 

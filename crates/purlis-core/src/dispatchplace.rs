@@ -343,7 +343,8 @@ impl Refused {
             } => {
                 let ws = crate::shown::short(workspace);
                 if repos.is_empty() {
-                    format!("Workspace '{ws}' holds no repo, so no branch was cut there.")
+                    // Read before anything is asked too, under the dialog's tick.
+                    format!("Workspace '{ws}' holds no repo, so no branch can be cut there.")
                 } else if let Some(named) = named {
                     format!(
                         "Workspace '{ws}' holds no repo called '{}', only {}, so no branch was \

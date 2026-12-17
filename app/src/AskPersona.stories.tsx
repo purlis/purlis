@@ -100,6 +100,13 @@ type Story = StoryObj<typeof AskPersona>;
 
 const radio = (page: ReturnType<typeof within>, name: string) => page.findByRole("radio", { name });
 
+/** A radio once the core has said what can be picked: until then the group is off. */
+const radioOn = async (page: ReturnType<typeof within>, name: string) => {
+  const found = await radio(page, name);
+  await waitFor(() => expect(found).toBeEnabled());
+  return found;
+};
+
 /** A persona that isolates opens on the branch. The keyboard goes from the question to the
  *  picked place and up to this chat's folder, which is what is sent. */
 export const AnIsolatingPersona: Story = {
@@ -118,7 +125,7 @@ export const AnIsolatingPersona: Story = {
       "check the runner image",
       "Why does the nightly image build fail?",
       "here",
-      null,
+      { picked: null, shown: null },
     );
     // Back on the persona's own default, which is what the picture shows.
     await userEvent.click(branch);
@@ -132,10 +139,9 @@ export const AnIsolatingPersonaInNoRepo: Story = {
   args: { readPlaces: says(IN_NO_REPO) },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const branch = await radio(page, "A branch of its own there");
-    await waitFor(() => expect(branch).toBeDisabled());
-    const here = await radio(page, "This chat's folder");
+    const here = await radioOn(page, "This chat's folder");
     await expect(here).toBeChecked();
+    await expect(await radio(page, "A branch of its own there")).toBeDisabled();
     await untilFocused(() => page.getByLabelText("What to ask"), "It starts on the question");
     await userEvent.tab();
     await expect(here).toHaveFocus();
@@ -160,8 +166,9 @@ export const SeveralReposNoneChosen: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await untilFocused(() => page.getByLabelText("What to ask"), "It starts on the question");
+    const here = await radioOn(page, "This chat's folder");
     await userEvent.tab();
-    await expect(await radio(page, "This chat's folder")).toHaveFocus();
+    await expect(here).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
     await expect(await radio(page, "A branch of its own there")).toBeChecked();
     await userEvent.tab();
@@ -176,7 +183,7 @@ export const SeveralReposOneChosen: Story = {
   args: { readPlaces: says(SEVERAL) },
   play: async ({ canvasElement, args }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await radio(page, "A branch of its own there"));
+    await userEvent.click(await radioOn(page, "A branch of its own there"));
     page.getByLabelText("Repo").focus();
     await pickHere(page, "purlis-plane");
     await userEvent.click(page.getByRole("button", { name: "Ask devops" }));
@@ -184,7 +191,7 @@ export const SeveralReposOneChosen: Story = {
       "check the runner image",
       "Why does the nightly image build fail?",
       "worktree:purlis-plane",
-      null,
+      { picked: null, shown: null },
     );
   },
 };
@@ -206,7 +213,7 @@ export const AnotherWorkspaceOnAPool: Story = {
   args: { readPlaces: says({ ...SEVERAL, pools: POOLS }) },
   play: async ({ canvasElement, args }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await radio(page, "Another workspace"));
+    await userEvent.click(await radioOn(page, "Another workspace"));
     await waitFor(() => expect(page.getByText("Choose a workspace.")).toBeVisible());
     page.getByLabelText("Workspace").focus();
     await pickHere(page, "docs");
@@ -226,7 +233,7 @@ export const AnotherWorkspaceOnAPool: Story = {
       "check the runner image",
       "Why does the nightly image build fail?",
       "workspace:runners:worktree:runner-image",
-      null,
+      { picked: null, shown: "ci" },
     );
   },
 };
@@ -237,7 +244,7 @@ export const OffOnAPool: Story = {
   args: { readPlaces: says(AT_THE_ROOT) },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const elsewhere = await radio(page, "Another workspace");
+    const elsewhere = await radioOn(page, "Another workspace");
     await userEvent.click(elsewhere);
     page.getByLabelText("Workspace").focus();
     await pickHere(page, "docs");

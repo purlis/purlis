@@ -2292,10 +2292,11 @@ export const commands = {
 	 *  `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
 	 *  its own there (#9727).
 	 *
-	 *  `runs_on` is where it runs, as you picked it, and `null` is as that workspace has it. You
-	 *  are not asked about it again.
+	 *  `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
+	 *  on a default that has changed since, it starts nothing and says so. You are not asked about
+	 *  it again.
 	 */
-	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, runsOn: RunsOnPick | null, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, runsOn, columns, rows })),
+	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, runsOn: AskRunsOn, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, runsOn, columns, rows })),
 	/**
 	 *  What **Ask <persona>…** from chat `session`'s tab is told of where the task could work and
 	 *  where it would run: whether `persona` works on a branch of its own by default, which repos a
@@ -7526,6 +7527,14 @@ export type AskPlaces = {
 	pools: PoolInPicker[],
 	/**  The pool the asking chat itself runs on: its files there are not the files here. */
 	asker_on: string | null,
+};
+
+/**  Where a person's ask runs (#9727): their pick, and the default the dialog showed them. */
+export type AskRunsOn = {
+	/**  What they picked, or `null` for the default of where it works. */
+	picked: RunsOnPick | null,
+	/**  The pool the dialog said that default comes to, or `null` for this machine. */
+	shown: string | null,
 };
 
 /**  Which source an ask waits on. */

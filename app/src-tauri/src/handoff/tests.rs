@@ -7503,6 +7503,7 @@ fn ask_from_the_tab(
             ask: "Is prod healthy? Say what you checked.\n".to_owned(),
             place: None,
             runs_on: None,
+            default_shown: None,
         },
         &purlis_core::sandbox::policy::Locks::none(),
         STARTING,
@@ -7534,6 +7535,7 @@ fn the_person_s_ask_names_where_the_new_chat_works_and_a_refusal_is_in_the_windo
                 ask: "Is prod healthy?".to_owned(),
                 place: Some(place.to_owned()),
                 runs_on: None,
+                default_shown: None,
             },
             &purlis_core::sandbox::policy::Locks::none(),
             STARTING,
@@ -7608,6 +7610,7 @@ fn an_isolating_persona_asked_into_this_chat_s_folder_is_cut_no_branch() {
             ask: "Is prod healthy?".to_owned(),
             place: Some("here".to_owned()),
             runs_on: None,
+            default_shown: None,
         },
         &purlis_core::sandbox::policy::Locks::none(),
         STARTING,
@@ -7726,6 +7729,7 @@ fn a_pool_the_person_picks_is_checked_before_anything_starts_and_asked_of_nobody
                 ask: "Is prod healthy?".to_owned(),
                 place: Some("here".to_owned()),
                 runs_on: Some(purlis_core::machine::StartChoice::Pool(pool.to_owned())),
+                default_shown: None,
             },
             &purlis_core::sandbox::policy::Locks::none(),
             STARTING,
@@ -7743,8 +7747,90 @@ fn a_pool_the_person_picks_is_checked_before_anything_starts_and_asked_of_nobody
     );
     assert_eq!(held.chats().record().chats.len(), before);
 
-    // Their own pick is never held for them to approve, whatever its start then comes to.
-    ask_on(steward, "builds").ok();
+    assert!(held.runner_dispatches().every().is_empty());
+}
+
+/// #9727: the person's pick of where a task runs is what its start is given, for a pool and for
+/// this machine where the workspace names a pool, and neither is held for them to approve. A
+/// default they left as it was runs only where the dialog said it would.
+#[test]
+#[cfg(unix)]
+fn the_person_s_ask_runs_where_they_picked_and_a_default_only_where_the_dialog_said() {
+    use purlis_core::machine::StartChoice;
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let root = held.root().to_path_buf();
+    let steward = a_chat_as(
+        &held,
+        &plane.root,
+        Some("steward"),
+        &root.join("workspaces/alpha"),
+    );
+    let alpha_runs_on = |pool: Option<&str>| {
+        purlis_core::machine::update(config.path(), |store| {
+            store.remember(&root, 1);
+            store.set_chats_run_on(&root, "alpha", pool).expect("set");
+        })
+        .expect("kept");
+    };
+    let ask = |runs_on: Option<StartChoice>, default_shown: Option<&str>| {
+        ask_persona(
+            &held,
+            &id,
+            &PersonAsk {
+                chat: steward,
+                persona: "devops".to_owned(),
+                name: "check prod".to_owned(),
+                ask: "Is prod healthy?".to_owned(),
+                place: Some("here".to_owned()),
+                runs_on,
+                default_shown: default_shown.map(str::to_owned),
+            },
+            &purlis_core::sandbox::policy::Locks::none(),
+            STARTING,
+        )
+    };
+    let started_on = |arrived: Result<Arrived, String>| {
+        held.chats()
+            .recorded_chat(arrived.expect("it starts").session)
+            .expect("recorded")
+            .runs_on
+    };
+
+    let builds = || Some(StartChoice::Pool("builds".to_owned()));
+    assert_eq!(started_on(ask(builds(), None)), builds());
+
+    // The workspace is set to the pool while the dialog still says this machine.
+    alpha_runs_on(Some("builds"));
+    let before = held.chats().record().chats.len();
+    let changed = ask(None, None).expect_err("its button named no pool");
+    assert!(
+        changed.contains("it is pool builds now, and it was this machine"),
+        "{changed}"
+    );
+    assert_eq!(held.chats().record().chats.len(), before);
+
+    // Picked, this machine is this machine, whatever the workspace says.
+    assert_eq!(
+        started_on(ask(Some(StartChoice::ThisMachine), Some("builds"))),
+        Some(StartChoice::ThisMachine)
+    );
+    // Left on the default the dialog showed, it follows the workspace.
+    assert_eq!(started_on(ask(None, Some("builds"))), None);
+
+    // And the other way: the button named a pool, and the workspace runs here again.
+    alpha_runs_on(None);
+    let back = ask(None, Some("builds")).expect_err("its button named a pool");
+    assert!(
+        back.contains("it is this machine now, and it was pool builds"),
+        "{back}"
+    );
     assert!(held.runner_dispatches().every().is_empty());
 }
 
@@ -8109,6 +8195,7 @@ fn the_person_s_ask_is_held_to_the_same_checks_and_limits_and_refused_in_the_per
             ask: " \n".to_owned(),
             place: None,
             runs_on: None,
+            default_shown: None,
         },
         &purlis_core::sandbox::policy::Locks::none(),
         STARTING,
@@ -8297,6 +8384,7 @@ fn where_policy_locks_all_dispatch_the_ask_offers_nothing_says_who_and_starts_no
             ask: "Is prod healthy?".to_owned(),
             place: None,
             runs_on: None,
+            default_shown: None,
         },
         &locks,
         STARTING,
@@ -9972,6 +10060,7 @@ fn a_pair_policy_locks_is_off_the_tabs_of_chats_running_as_its_first_and_starts_
                 ask: "Is prod healthy?".to_owned(),
                 place: None,
                 runs_on: None,
+                default_shown: None,
             },
             &locks,
             STARTING,

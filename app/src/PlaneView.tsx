@@ -73,6 +73,7 @@ import {
   type PoolLimitOffer,
   type OpenRun,
   type Refused,
+  type AskRunsOn,
   type RunsOnPick,
   type Sidebar as SidebarModel,
   type StartOptions,
@@ -9120,7 +9121,7 @@ export const PlaneView = memo(function PlaneView({
    * started, so its tab arrives behind the one being read. A refusal stays in the dialog.
    */
   const sendAsk = useCallback(
-    async (name: string, ask: string, place: string, runsOn: RunsOnPick | null) => {
+    async (name: string, ask: string, place: string, runsOn: AskRunsOn) => {
       const asked = askingPersona;
       if (asked === undefined || asked.busy) return;
       setAskingPersona({ ...asked, trouble: undefined, busy: true });
