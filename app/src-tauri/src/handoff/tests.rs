@@ -7485,6 +7485,44 @@ fn planes_on(host: &Pretend) -> Planes {
     }))
 }
 
+/// Keeps a runner of `pool`'s own image, so a chat can be started on it: a pool with none starts
+/// nothing.
+#[cfg(unix)]
+fn a_runner_kept_for(config: &Path, pool: &str) {
+    use purlis_core::dockerpool::{ContainerId, Made, Runner, User};
+    use purlis_core::runners;
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+    let pinned = |device: &str| Pinned {
+        device: device.to_owned(),
+        key: LinkKey::generate().expect("a key").public(),
+    };
+    let image = runners::pools(config)
+        .expect("read")
+        .iter()
+        .find(|kept| kept.name() == pool)
+        .expect("the pool is kept")
+        .image()
+        .clone();
+    runners::keep_for_its_pool(
+        config,
+        pool,
+        &Made {
+            container: ContainerId::new(&"a".repeat(64)).expect("an id"),
+            runner: Runner::new(
+                pool,
+                image,
+                User::new(10001, 10001).expect("a user"),
+                "/home/purlis",
+            )
+            .expect("a runner"),
+        },
+        &pinned("01JB0RUNNER0000000000000000"),
+        &pinned(&purlis_core::machine::device_id(config).expect("this desktop's id")),
+        &runners::lock(config),
+    )
+    .expect("its runner is kept");
+}
+
 /// The person asks `persona` from chat `asking`'s tab, with dispatch locked by nobody.
 fn ask_from_the_tab(
     held: &Held,
@@ -7763,6 +7801,7 @@ fn the_person_s_ask_runs_where_they_picked_and_a_default_only_where_the_dialog_s
     let plane = a_plane_with_personas();
     let host = Pretend::default();
     let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    a_runner_kept_for(config.path(), "builds");
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     let root = held.root().to_path_buf();

@@ -3909,6 +3909,14 @@ export type AskPlaces = {
 	asker_on: string | null,
 };
 
+/**  Where a person's ask runs (#9727): their pick, and the default the dialog showed them. */
+export type AskRunsOn = {
+	/**  What they picked, or `null` for the default of where it works. */
+	picked: RunsOnPick | null,
+	/**  The pool the dialog said that default comes to, or `null` for this machine. */
+	shown: string | null,
+};
+
 /**  Which source an ask waits on. */
 export type AskSource = 
 /**  A permission prompt a chat or a task holds on its hook (HP-6). */
