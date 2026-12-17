@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797519234901,
+  "lastUpdate": 1797520369330,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79464,6 +79464,48 @@ window.BENCHMARK_DATA = {
             "value": 102.431129,
             "unit": "ms",
             "extra": "median of 5 runs: 101.224, 101.854, 102.431, 102.485, 102.685 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6d896a3764b206a5ee5946a1e5661e2c2049c215",
+          "message": "Guard: the leak guard reads one more form (#8627, #9061) (#9792)\n\n* Tests: the leak guard reads one more form, and two follow-ups (#8627, #9061), with the oracle marker\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: the leak guard reads one more form (#8627), and two #9061 follow-ups\n\nA read refused for a place the guard lost says so, and eval of what a\nknown environment printer prints leaves the place known. Module docs\nbrought up to date. ADR 0125 amended in its own file.\n\nCloses #8627\nRefs #9061\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: the new reading runs last and leaves heredoc prose alone (#8627)\n\nA line another reading already refuses keeps its reason. One recorded\nanswer moves on purpose (oracle row 142), noted in the corpora's README.\n\nCloses #8627\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: keep the read wording where a line spells the path, and move the recorded answers on purpose (#8627, #9061)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: ask once per text what its evals run, so a long line stays linear (#9061)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: more rows for the form the leak guard reads, with the oracle marker (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: the last pass reads the form in more spellings, and loosens nothing (#8627, #9061)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: follow a variable that holds the folder, bound the join, and move the recorded wording (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: from inside the state folder, an empty or unexpanded word names nothing (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: drop a row an older check already refuses (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: move four recorded answers on purpose (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: second review round's rows, with the oracle marker (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: second review round (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: move three recorded answers on purpose, and a row that asked through a pipe (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: third review round's rows, with the oracle marker (#8627)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n* Guard: the whole-list marker for the third review round (#8627)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n* Guard: third review round (#8627)\n\nThe eval exemption counts the commands that are an eval as the shell reads them, and a git option that leaves a folder out is read alike in both spellings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T14:19:55Z",
+          "tree_id": "0866a1e376b21244aa311e06f0cac73b5fc807b7",
+          "url": "https://github.com/purlis/purlis/commit/6d896a3764b206a5ee5946a1e5661e2c2049c215"
+        },
+        "date": 1797520356049,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5692255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.535, 0.554, 0.569, 0.575, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.454936500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.307, 16.356, 16.455, 16.612, 16.658 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 103.0920075,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.495, 102.604, 103.092, 103.505, 104.545 ms"
           }
         ]
       }
