@@ -344,11 +344,14 @@ describe("Ask a persona from a chat's tab", () => {
     await userEvent.type(within(dialog).getByLabelText("What to ask"), "Is prod healthy?");
 
     const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
-    expect(
-      within(places)
-        .getAllByRole("radio")
-        .map((radio) => String((radio as HTMLInputElement).checked)),
-    ).toEqual(["true", "false", "false"]);
+    // Once the core has said the places: until then none is picked.
+    await waitFor(() =>
+      expect(
+        within(places)
+          .getAllByRole("radio")
+          .map((radio) => String((radio as HTMLInputElement).checked)),
+      ).toEqual(["true", "false", "false"]),
+    );
     expect(dialog).not.toHaveTextContent(/worktree/i);
 
     await userEvent.click(within(places).getByRole("radio", { name: "A branch of its own there" }));
@@ -412,9 +415,10 @@ describe("Ask a persona from a chat's tab", () => {
     const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
     const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
 
-    const branch = within(places).getByRole("radio", { name: "A branch of its own there" });
-    await waitFor(() => expect(branch).toBeDisabled());
-    expect(within(places).getByRole("radio", { name: "This chat's folder" })).toBeChecked();
+    await waitFor(() =>
+      expect(within(places).getByRole("radio", { name: "This chat's folder" })).toBeChecked(),
+    );
+    expect(within(places).getByRole("radio", { name: "A branch of its own there" })).toBeDisabled();
     expect(places).toHaveAccessibleDescription(
       "devops works on a branch of its own by default. None can be cut here, so this chat's folder is chosen.",
     );
