@@ -1,0 +1,83 @@
+/* Copyright 2026 Purlis */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The trial's phone layout: places and sizes only, on the window's own tokens. The root's
+   font size is what every size in the window's stylesheet scales by: 14px there, 17px here,
+   the size iOS sets body text in. */
+:root {
+  font-size: 17px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font-family: var(--font-ui, system-ui);
+}
+
+.phone {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  overflow: hidden;
+}
+
+.phone-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(env(safe-area-inset-top) + var(--space-3)) var(--space-5) var(--space-3);
+}
+
+.phone h1 {
+  margin: 0;
+  font-size: var(--font-size-xl);
+}
+
+.phone h2 {
+  margin: var(--space-5) 0 var(--space-3);
+  font-size: var(--font-size-base);
+}
+
+.phone-grow {
+  flex: 1;
+}
+
+.phone-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-5));
+}
+
+.phone-asks,
+.phone-native {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phone-says {
+  margin: var(--space-3) 0;
+  overflow-wrap: anywhere;
+}
+
+.phone-facts {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.phone-answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  margin-block-start: var(--space-4);
+}
+
+/* Apple's least size for a target: 44 points each way. */
+.phone-target {
+  min-block-size: 44px;
+}
