@@ -1913,21 +1913,8 @@ pub fn fetch_back_left(
         if !needs.is_empty() && !all_reached_from(repo, &needs, &offered) {
             return Err(CUT_AGAINST_MORE.to_owned());
         }
-        let carries = if wrote {
-            heads_of(repo, into).map_err(|why| why.to_string())?
-        } else {
-            Vec::new()
-        };
-        if let Some(head) = heads
-            .iter()
-            .find(|head| !carries.contains(head) && !reached_from(repo, &head.oid, &offered))
-        {
-            return Err(format!(
-                "the runner named `{}` at a commit it did not send and was not sent, so nothing \
-                 was fetched",
-                head.name
-            ));
-        }
+        let carries = carried_by(repo, into, wrote)?;
+        none_unoffered(repo, &heads, &carries, &offered)?;
         if !carries.is_empty()
             && !carries_all_it_needs(repo, into, &needs, &carries, scratch)
                 .map_err(|why| why.to_string())?
@@ -1937,6 +1924,44 @@ pub fn fetch_back_left(
         Ok((heads, wrote))
     };
     fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
+}
+
+/// The refs the bundle at `into` carries, where the runner `wrote` one.
+fn carried_by(repo: &Path, into: &Path, wrote: bool) -> Result<Vec<Ref>, String> {
+    if wrote {
+        heads_of(repo, into).map_err(|why| why.to_string())
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+/// **No head the runner named is at a commit it neither carried nor was offered**: of `heads`,
+/// each the bundle did not carry, `carries`, must be one of `offered` or reached from them, or
+/// the whole fetch is refused before anything of it is kept, in the same words whether or not
+/// this machine holds that commit.
+fn none_unoffered(
+    repo: &Path,
+    heads: &[Ref],
+    carries: &[Ref],
+    offered: &[String],
+) -> Result<(), String> {
+    let left: Vec<&Ref> = heads.iter().filter(|head| !carries.contains(head)).collect();
+    let oids: Vec<String> = left.iter().map(|head| head.oid.clone()).collect();
+    // One git for every head where all are offered, which is every honest fetch.
+    if oids.is_empty() || all_reached_from(repo, &oids, offered) {
+        return Ok(());
+    }
+    match left
+        .into_iter()
+        .find(|head| !reached_from(repo, &head.oid, offered))
+    {
+        Some(head) => Err(format!(
+            "the runner named `{}` at a commit it did not send and was not sent, so nothing was \
+             fetched",
+            head.name
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Why a fetch from a pool is refused whose bundle was cut against a commit the offer does not
@@ -2059,6 +2084,14 @@ fn fetch_back_as(
     }
     kept_under(repo, pool)?;
     let have = oids_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?;
+    // What a fetch keeps is held to what was offered here too: a branch the runner did not carry
+    // is kept only where what it was told reaches it.
+    let offered = have.clone();
+    let through = |have: Vec<String>, into: &Path| {
+        let (heads, wrote) = through(have, into)?;
+        none_unoffered(repo, &heads, &carried_by(repo, into, wrote)?, &offered)?;
+        Ok((heads, wrote))
+    };
     fetch_back_having(repo, pool, taking, have, scratch, through)
 }
 
