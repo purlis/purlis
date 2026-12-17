@@ -2567,7 +2567,7 @@ fn restartable_chats_on(
             .map_err(|not| not.to_string())?;
             Ok(match decided {
                 Some(Decided::Sandboxed(applied)) => {
-                    (Some((applied, chat.program.clone())), None, None)
+                    (Some((*applied, chat.program.clone())), None, None)
                 }
                 Some(Decided::Unsandboxed(lifted)) => (None, Some(lifted), None),
                 Some(Decided::Floorless(why)) => (None, None, Some(why)),

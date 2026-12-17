@@ -5158,8 +5158,8 @@ impl Applied {
         }
         Some(format!(
             "purlis could not read this machine's own network addresses, so this chat was not \
-             given the hosts listed as an address: {}. Check this machine's network connection, \
-             then start the chat again.",
+             given the hosts listed as an address: {}. purlis reads them again as a chat starts, \
+             so start this chat again to give it those hosts.",
             self.hosts_not_given.join(", ")
         ))
     }
@@ -8789,7 +8789,7 @@ impl Change {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decided {
     /// The sandbox, compiled for its harness: the full sandbox or the floor ([`Applied::level`]).
-    Sandboxed(Applied),
+    Sandboxed(Box<Applied>),
     /// No sandbox, and why ([`Lifted`]): audited as `trust.sandbox.off`.
     Unsandboxed(Lifted),
     /// No sandbox in a project that has not turned it on, because the floor cannot be applied
@@ -9095,7 +9095,7 @@ pub fn decide_granted(
         // is refused with why, as in a project at the full sandbox, where the person may opt out.
         if at == Some(Level::Full) {
             return for_start_at(harness, root, machine, has, persona, chat, at)
-                .map(|applied| applied.map(Decided::Sandboxed));
+                .map(|applied| applied.map(|applied| Decided::Sandboxed(Box::new(applied))));
         }
         if !machine.os.has_backend() {
             return Ok(Some(Decided::Floorless(
@@ -9106,7 +9106,7 @@ pub fn decide_granted(
         }
         return Ok(Some(
             match for_start_at(harness, root, machine, has, persona, chat, at) {
-                Ok(Some(applied)) => Decided::Sandboxed(applied),
+                Ok(Some(applied)) => Decided::Sandboxed(Box::new(applied)),
                 // The floor is always compiled where no policy is in force, so this is not met;
                 // said all the same rather than started with nothing said.
                 Ok(None) => Decided::Floorless(
@@ -9149,7 +9149,7 @@ pub fn decide_granted(
         return Err(NotStarted::PlaneMissing);
     }
     for_start_at(harness, root, machine, has, persona, chat, yours_at(yours))
-        .map(|applied| applied.map(Decided::Sandboxed))
+        .map(|applied| applied.map(|applied| Decided::Sandboxed(Box::new(applied))))
 }
 
 /// The level `person`'s own setting starts the chat at, where it chose one: `on` the full

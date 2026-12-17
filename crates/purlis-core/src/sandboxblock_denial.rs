@@ -112,8 +112,29 @@ impl<'a> Denial<'a> {
     /// `place`: the operation by the sandbox's word, the kind by the target. A target that is
     /// not a file's (a device class, a kernel setting, this machine's own port) is never read
     /// as a path. purlis's own denial names nothing to grant.
+    ///
+    /// The kernel refuses a connection a program made itself, past the proxy: one to another
+    /// address of this machine, or to any over IPv6, is never sorted as a host to allow.
     pub fn block(&self, place: &Place<'_>) -> (Block, Option<String>) {
-        self.block_in(place, &std::env::temp_dir())
+        self.block_from(place, crate::sandbox::hosts::own_addresses_read)
+    }
+
+    /// [`Self::block`], with `own` listing this machine's addresses.
+    fn block_from(
+        &self,
+        place: &Place<'_>,
+        own: impl FnOnce() -> Option<Vec<std::net::IpAddr>>,
+    ) -> (Block, Option<String>) {
+        let (block, target) = self.block_in(place, &std::env::temp_dir());
+        if self.witness == Witness::Kernel
+            && super::is_the_proxys(&block)
+            && let Some(kind) = super::unallowable(self.target, own)
+        {
+            let block = Block { kind, ..block };
+            let target = target.and_then(|_| target_of(&block, self.target, place));
+            return (block, target);
+        }
+        (block, target)
     }
 
     /// [`Self::block`], with `temp` the chat's temporary folder ([`super::kind_of_in`]).

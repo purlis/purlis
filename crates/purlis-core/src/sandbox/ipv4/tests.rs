@@ -46,6 +46,25 @@ fn what_a_person_set_is_kept_and_wins() {
 }
 
 #[test]
+fn only_an_option_that_sets_the_property_counts_as_the_person_s_own() {
+    for theirs in [
+        "-Dnote=java.net.preferIPv4Stack",
+        "-Djava.net.preferIPv4StackX=true",
+        "-Dx=-Djava.net.preferIPv4Stack=false",
+    ] {
+        assert_eq!(
+            read(&armed(&[(JAVA, theirs)]), JAVA),
+            Some(format!("{JAVA_OPTION} {theirs}")),
+        );
+    }
+    let theirs = "-Xmx1g -Djava.net.preferIPv4Stack=false";
+    assert_eq!(
+        read(&armed(&[(JAVA, theirs)]), JAVA).as_deref(),
+        Some(theirs)
+    );
+}
+
+#[test]
 fn only_the_floor_on_macos_sets_them() {
     assert_eq!(wanted(Level::Floor), cfg!(target_os = "macos"));
     assert!(!wanted(Level::Full));

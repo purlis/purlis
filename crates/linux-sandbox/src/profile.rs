@@ -506,7 +506,7 @@ fn same_address(exact: IpAddr, ip: IpAddr) -> bool {
 
 /// Whether `ip` reaches this machine's loopback interface, as Seatbelt's `localhost` means it:
 /// a loopback address or the unspecified one.
-fn loopback(ip: IpAddr) -> bool {
+pub(crate) fn loopback(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
     ip.is_loopback() || ip.is_unspecified()
 }

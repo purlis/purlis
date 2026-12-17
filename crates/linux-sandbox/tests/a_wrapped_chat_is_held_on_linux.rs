@@ -593,9 +593,10 @@ fn the_floor_reaches_this_machine_only_on_a_given_port() {
     }
     assert_eq!(dial(&given, "127.0.0.1"), "ok");
     assert_eq!(dial(&given, &own), "EACCES");
-    // An address that is not this machine's is the kernel's to answer, so the wrap read this
-    // machine's addresses. The kernel itself refuses a TCP connection to a multicast address, at
-    // once and with no packet sent, whatever network this runs on.
+    // An address that is not this machine's is the kernel's to answer only where the wrap read
+    // this machine's addresses; unread, it answers `EACCES` itself (the tests of `own`). The
+    // kernel refuses a TCP connection to a multicast address, at once and with no packet sent,
+    // whatever network this runs on.
     for profile in [floor, &given] {
         assert_eq!(dial(profile, "224.0.0.1"), "ENETUNREACH");
     }

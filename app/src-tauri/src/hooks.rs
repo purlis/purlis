@@ -977,9 +977,9 @@ const OWN_ADDRESS_ROUTE: &str = "A chat reaches a service on this machine at 127
 /// What to do where this machine's own addresses could not be read: no Allow would help.
 const UNREAD_ADDRESSES_ROUTE: &str = "Until purlis can read this machine's network addresses, \
                                       this chat reaches only the ports of this machine you \
-                                      allowed, and allowing a host does not change that. Check \
-                                      this machine's network connection, then have the chat try \
-                                      again.";
+                                      allowed, and allowing a host does not change that. purlis \
+                                      reads them again at each connection, so have the chat try \
+                                      again. If it is blocked again, restart this machine.";
 
 /// What the quiet line of a connection dialled past the proxy says of it (#2423): nothing
 /// waits on it, since nothing the person allows lets it through.

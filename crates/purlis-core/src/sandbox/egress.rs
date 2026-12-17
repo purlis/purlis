@@ -217,8 +217,9 @@ pub struct Refusals {
     /// Told each host and port refused by the local-address check (#1664), once each and at
     /// most [`REFUSALS_KEPT`]: never one a person could allow, so never kept in [`Self::refused`].
     local: Option<(Told, Kept)>,
-    /// Whether [`UNREAD_HOST`] was told, shared by its clones.
-    unread_told: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether [`UNREAD_HOST`] was told since this machine's addresses were last read, shared by
+    /// its clones ([`Self::heard_unread`]).
+    unread_told: Arc<Mutex<bool>>,
     /// Each host and port refused past the kept ones, as a digest, at most
     /// [`MORE_COUNTED_AT_MOST`], shared by its clones (#1353).
     more: Arc<Mutex<std::collections::HashSet<u64>>>,
@@ -228,7 +229,8 @@ pub struct Refusals {
 }
 
 /// **What stands for the host where a proxy refused because this machine's own addresses could not
-/// be read** ([`Refused::ThisMachineUnknown`]), told once beside the local addresses on port 0.
+/// be read** ([`Refused::ThisMachineUnknown`]), told beside the local addresses on port 0, once
+/// until they are read again.
 /// No host has a space in its name, so no request names it.
 pub const UNREAD_HOST: &str = "this machine's addresses could not be read";
 
@@ -317,7 +319,8 @@ impl Refusals {
     }
 
     /// Tells `host` on `port` as refused by the local-address check, unless it was told already
-    /// or [`REFUSALS_KEPT`] were.
+    /// or [`REFUSALS_KEPT`] were. [`UNREAD_HOST`] is told each time: the proxy that names it, on
+    /// a runner, tells it once for each time the addresses went unread.
     pub fn heard_local(&self, host: &str, port: u16) {
         if self.keep_local(host, port) {
             self.tell_local(host, port);
@@ -325,18 +328,36 @@ impl Refusals {
     }
 
     /// Whether `host` on `port`, refused by the local-address check, is to be told: not told
-    /// already, and fewer than [`REFUSALS_KEPT`] were. [`UNREAD_HOST`] is told once, however many
-    /// were.
+    /// already, and fewer than [`REFUSALS_KEPT`] were; [`UNREAD_HOST`] always is.
     fn keep_local(&self, host: &str, port: u16) -> bool {
-        if host == UNREAD_HOST {
-            return self.local.is_some()
-                && !self
-                    .unread_told
-                    .swap(true, std::sync::atomic::Ordering::SeqCst);
-        }
         self.local
             .as_ref()
-            .is_some_and(|(_, seen)| once(seen, host, port))
+            .is_some_and(|(_, seen)| host == UNREAD_HOST || once(seen, host, port))
+    }
+
+    /// This machine's addresses could not be read: has `hand` hand over the telling of it
+    /// ([`Self::tell_local`] of [`UNREAD_HOST`]), once until they are read again
+    /// ([`Self::addresses_read`]). It counts as told only once handed over.
+    fn heard_unread(&self, hand: impl FnOnce()) {
+        if self.local.is_none() {
+            return;
+        }
+        let mut told = self
+            .unread_told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !*told {
+            hand();
+            *told = true;
+        }
+    }
+
+    /// This machine's addresses were read: the next time they cannot be is told again.
+    fn addresses_read(&self) {
+        *self
+            .unread_told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
     }
 
     /// Tells `host` on `port` as refused by the local-address check.
@@ -1503,19 +1524,21 @@ impl Allowed {
     ///
     /// One refused because this machine's addresses could not be read is counted and logged, and
     /// raises one Block that names no host, since allowing it would not carry it
-    /// ([`UNREAD_HOST`]).
+    /// ([`UNREAD_HOST`]); another only where they were read in between.
     fn refused(self: &Arc<Self>, host: &str, port: u16, decision: &Decision) {
         if matches!(decision, Decision::Refused(Refused::ThisMachineUnknown)) {
             tracing::warn!("purlis: a chat's proxy refused a connection: {UNREAD}");
             let target = host_and_port(host, port);
             let (allowed, by) = (Arc::clone(self), decision.word());
-            let new = self.refusals.keep_local(UNREAD_HOST, 0);
             self.later(Box::new(move || {
                 allowed.tell(|tally| tally.heard(&target, by, Instant::now()));
-                if new {
-                    allowed.refusals.tell_local(UNREAD_HOST, 0);
-                }
             }));
+            self.refusals.heard_unread(|| {
+                let allowed = Arc::clone(self);
+                self.later(Box::new(move || {
+                    allowed.refusals.tell_local(UNREAD_HOST, 0);
+                }));
+            });
             return;
         }
         let local = matches!(decision, Decision::Refused(Refused::LocalAddress));
@@ -1535,6 +1558,16 @@ impl Allowed {
                 (true, false) => allowed.refusals.tell(&host, port),
             }
         }));
+    }
+
+    /// This machine's networks as the system lists them now ([`super::hosts::own_networks_read`]),
+    /// noting where they were read ([`Refusals::addresses_read`]).
+    fn own_networks(&self) -> Option<Vec<super::hosts::Network>> {
+        let read = super::hosts::own_networks_read();
+        if read.is_some() {
+            self.refusals.addresses_read();
+        }
+        read
     }
 
     /// Runs `job` on the teller's thread, or here where there is none.
@@ -1668,7 +1701,7 @@ fn serve(mut client: TcpStream, allowed: &Arc<Allowed>) {
         return;
     }
     // This machine's networks, read once for the decision and the connect.
-    let read = super::hosts::own_networks_read();
+    let read = allowed.own_networks();
     let own: Option<Vec<std::net::IpAddr>> = read
         .as_ref()
         .map(|read| read.iter().map(|one| one.address).collect());
@@ -2001,7 +2034,7 @@ fn serve_socks(mut client: TcpStream, allowed: &Arc<Allowed>) {
         Ok(target) => target,
         Err(code) => return socks_reply(&mut client, code),
     };
-    let read = super::hosts::own_networks_read();
+    let read = allowed.own_networks();
     let own: Option<Vec<std::net::IpAddr>> = read
         .as_ref()
         .map(|read| read.iter().map(|one| one.address).collect());

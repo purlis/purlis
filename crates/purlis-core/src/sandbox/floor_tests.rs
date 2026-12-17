@@ -41,7 +41,7 @@ fn decided(harness: Harness, root: &Path, machine: &Machine) -> Option<Decided> 
 
 fn floor_of(decided: Option<Decided>) -> Applied {
     match decided {
-        Some(Decided::Sandboxed(applied)) => applied,
+        Some(Decided::Sandboxed(applied)) => *applied,
         other => panic!("not the floor: {other:?}"),
     }
 }

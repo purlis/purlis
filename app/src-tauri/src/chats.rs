@@ -2884,7 +2884,7 @@ impl Chats {
             grants,
         )?;
         let (applied, lifted, floorless) = match decided {
-            Some(purlis_core::sandbox::Decided::Sandboxed(applied)) => (Some(applied), None, None),
+            Some(purlis_core::sandbox::Decided::Sandboxed(applied)) => (Some(*applied), None, None),
             Some(purlis_core::sandbox::Decided::Unsandboxed(lifted)) => (None, Some(lifted), None),
             // Where the floor cannot be applied the chat starts as before, and says why (#2071,
             // Q2).

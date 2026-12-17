@@ -20,8 +20,8 @@ pub const MARKER: &str = "PURLIS_PREFER_IPV4";
 /// The variable every Java program reads options from.
 pub const JAVA: &str = "JAVA_TOOL_OPTIONS";
 
-/// The Java property, and the option that sets it.
-const JAVA_PROPERTY: &str = "java.net.preferIPv4Stack";
+/// The Java option that sets the property, whatever it sets it to, and the one purlis adds.
+const JAVA_SETS: &str = "-Djava.net.preferIPv4Stack=";
 pub const JAVA_OPTION: &str = "-Djava.net.preferIPv4Stack=true";
 
 /// The variable .NET reads whether IPv6 is off from: `1` is off.
@@ -33,8 +33,8 @@ pub fn wanted(level: Level) -> bool {
 }
 
 /// `env`, a whole environment, with these set. The last of a name is the one read. Java's options
-/// go before the ones already there, so a person's win, and nothing is added where theirs name
-/// the property; .NET's variable is set only where there is none.
+/// go before the ones already there, so a person's win, and nothing is added where one of
+/// theirs sets the property; .NET's variable is set only where there is none.
 pub fn arm(mut env: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
     let set = |env: &[(OsString, OsString)], name: &str| {
         env.iter()
@@ -43,7 +43,11 @@ pub fn arm(mut env: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
             .map(|(_, value)| value.clone())
     };
     let java = set(&env, JAVA).unwrap_or_default();
-    if !java.to_string_lossy().contains(JAVA_PROPERTY) {
+    let theirs_sets_it = java
+        .to_string_lossy()
+        .split_whitespace()
+        .any(|option| option.starts_with(JAVA_SETS));
+    if !theirs_sets_it {
         let mut options = OsString::from(JAVA_OPTION);
         if !java.is_empty() {
             options.push(" ");

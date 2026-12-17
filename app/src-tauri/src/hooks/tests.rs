@@ -1158,7 +1158,7 @@ fn a_connection_to_this_machine_s_own_address_or_an_unchecked_one_says_what_to_d
         serde_json::from_value(serde_json::json!(root.display().to_string())).expect("an id");
     for (kind, target, way) in [
         (Kind::OwnAddress, Some("192.168.1.7:5432"), "127.0.0.1"),
-        (Kind::UnreadAddresses, None, "network connection"),
+        (Kind::UnreadAddresses, None, "have the chat try again"),
     ] {
         let said = blocked(
             &plane,

@@ -861,7 +861,7 @@ fn started_in(manifest: &str, project: Option<&str>) -> (Vec<String>, serde_json
     };
     let applied =
         match crate::sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None) {
-            Ok(Some(crate::sandbox::Decided::Sandboxed(applied))) if !off => Some(applied),
+            Ok(Some(crate::sandbox::Decided::Sandboxed(applied))) if !off => Some(*applied),
             _ => None,
         };
     let StateHooks::ThisSessionOnly { args, .. } = adapter().arm(

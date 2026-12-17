@@ -9524,7 +9524,7 @@ fn a_chat_at_every_level_starts_with_its_harness_own_check() {
             };
             let decided = decide(harness, &root, &on, &|_| true, None, None);
             let mut applied = match decided {
-                Ok(Some(Decided::Sandboxed(applied))) => Some(applied),
+                Ok(Some(Decided::Sandboxed(applied))) => Some(*applied),
                 Ok(Some(Decided::Unsandboxed(_))) if level == "off" => None,
                 other => panic!("{harness:?} at {level}: {other:?}"),
             };
