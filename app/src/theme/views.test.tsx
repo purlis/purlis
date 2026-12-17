@@ -446,6 +446,7 @@ const VAULT: VaultContents = {
   identity_unset_elsewhere: [],
   identity: [],
   identity_in_app_env: [],
+  left_behind: [],
 };
 
 /** A vault that cannot be read, read through an identity still in purlis's environment. */

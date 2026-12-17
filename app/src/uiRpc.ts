@@ -564,6 +564,7 @@ export const commands = {
 	answerBrowserLogin: __WINDOW_ONLY_RESULT,
 	answerSecretFill: __WINDOW_ONLY_RESULT,
 	answerPoolTool: __WINDOW_ONLY_RESULT,
+	alwaysAllowPoolTool: __WINDOW_ONLY_RESULT,
 	answerSecretAsk: __WINDOW_ONLY_RESULT,
 	answerRunGrant: __WINDOW_ONLY_RESULT,
 	linkSecretAsk: __WINDOW_ONLY_RESULT,
@@ -2447,6 +2448,7 @@ export const commands = {
 	vaultSecretUnmarkNoSeed: __WINDOW_ONLY_RESULT,
 	vaultIdentityMove: __WINDOW_ONLY_RESULT,
 	vaultIdentityPut: __WINDOW_ONLY_RESULT,
+	vaultIdentityRemoveLeft: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Make a persona: `charter persona create <name> [--role …] [--delegate-when …] [--extends …]`,
 	 *  where `parent` is `--extends` (a word TypeScript keeps for itself).
@@ -5354,6 +5356,11 @@ export type ChatNetwork = {
 	 *  where nothing says so.
 	 */
 	local_ports?: string | null,
+	/**
+	 *  **The runs of its tools on a pool sent under your standing Allow** (#3409), with no Ask,
+	 *  newest first. Kept while the app runs.
+	 */
+	standing_sends?: StandingSend[] | null,
 };
 
 /**  What the window is told of one chat, each time either fact changes. */
@@ -5990,6 +5997,10 @@ export type CurationAction = {
 	cwd: string,
 	/**  The prompt, as it would be typed. Shown, never sent from here. */
 	prompt: string,
+	/**  Words drawn under its row, where the label alone would not say what a press does. */
+	says: string | null,
+	/**  The one repo it is about, for an action offered a row per repo. */
+	repo: string | null,
 };
 
 /**  Every subject the window asked about, and whether any action can be opened right now. */
@@ -6881,6 +6892,11 @@ export type DoctorRow = {
 	 *  calls [`plane_doctor_fix`]. `None` for a row charter cannot fix, and for the app's own.
 	 */
 	fix: DoctorFix | null,
+	/**
+	 *  The vaults whose tab has something to do about a token, on the `vault tokens` row
+	 *  alone (#1528): the dialog draws an **Open** button for each.
+	 */
+	vaults?: string[] | null,
 };
 
 /**  A row's verdict, as the window draws it. */
@@ -8493,7 +8509,13 @@ export type GrantWhat =
  *  kept on this machine across a restart and bound to the pool's definition and image. Given
  *  from its own Ask (`answer_pool_login`), never from a block's Allow.
  */
-"pool-login";
+"pool-login" | 
+/**
+ *  A persona's declared tool sent its vault values on a pool's runner with no Ask (#3409):
+ *  this project's, on this machine. Given from the tool's own Ask
+ *  (`always_allow_pool_tool`), never from a block's Allow.
+ */
+"pool-tool";
 
 /**  The folders chats may be granted, and those just dropped from the list. */
 export type GrantableFolders = {
@@ -10589,6 +10611,11 @@ export type Offered = {
 	 *  writes: #6177).
 	 */
 	scope?: RuleScope | null,
+	/**
+	 *  **What this answer asks once more before it acts**, with what it covers (#3409): Always
+	 *  allow of a pool's tool. Absent on an answer that acts on its press.
+	 */
+	confirm?: string | null,
 };
 
 /**  One skill a source offers. */
@@ -18413,6 +18440,14 @@ export type StallTook = {
 	ms: number,
 };
 
+/**  One run sent under the person's standing Allow (#3409). */
+export type StandingSend = {
+	tool: string,
+	pool: string,
+	/**  When, in seconds since 1970. */
+	at: number,
+};
+
 /**  Everything the picker draws, read from the plane when it is opened. */
 export type StartOptions = {
 	profiles: ProfileRow[],
@@ -19894,12 +19929,11 @@ export type VaultContents = {
 	 */
 	identity_in_app_env: string[],
 	/**
-	 *  How many tokens a store replaced could not be removed from the keyring (#1528): only on
-	 *  the answer to a token stored ([`put_identity`], [`move_identity`]), and only when some
-	 *  were left. The new token is in place; nothing refers to these any more, and the tab says
-	 *  so rather than leaving it to the log.
+	 *  The keyring items a store replaced and could not remove (#1528), from purlis's record of
+	 *  them, so the tab says so each time it opens until they are removed. Read with no keyring
+	 *  question.
 	 */
-	left?: number | null,
+	left_behind: VaultLeftItem[],
 	/**
 	 *  The one note that purlis moved this vault's items under its access rule (ruling V90d,
 	 *  #1180), in the window's words ([`moved_note`]): carried by the first answer that reads
@@ -19926,6 +19960,16 @@ export type VaultIdentity = {
 	 *  `variable` is then the core's word for that, and no variable's name to show.
 	 */
 	kept: boolean,
+};
+
+/**
+ *  One keyring item a store replaced and could not remove: where it is, and the store's
+ *  reason. Never a value.
+ */
+export type VaultLeftItem = {
+	service: string,
+	account: string,
+	why: string,
 };
 
 /**  The entry a linked entry reads, as its row names it. */

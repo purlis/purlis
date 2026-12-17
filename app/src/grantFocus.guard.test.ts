@@ -159,6 +159,14 @@ describe("a grant never takes the keyboard as it is drawn (#2980)", () => {
     expect(sites.flatMap(({ file, text }) => grantsFocused(file, text))).toEqual([]);
   });
 
+  it("holds where Always allow of a pool's tool is confirmed (#3409)", () => {
+    const drawn = sources().filter(({ file }) =>
+      ["BrowserAskNotice.tsx", "AskDecision.tsx"].includes(file),
+    );
+    expect(drawn).toHaveLength(2);
+    for (const { text } of drawn) expect(text).not.toMatch(/\bautoFocus\b/);
+  });
+
   it("opens every alert dialog on Cancel, but for the answers a ruling names", () => {
     const opened = sources().flatMap(({ file, text }) => alertsNotOnCancel(file, text));
     expect(opened.map((at) => at.replace(/:\d+$/, "")).sort()).toEqual(Object.keys(RULED).sort());

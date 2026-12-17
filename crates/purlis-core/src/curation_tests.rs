@@ -838,6 +838,8 @@ fn each_builtin_prompt_reads_whole_in_every_harness_it_can_be_typed_into() {
     // Rendered for a subject with a long name, on every kind it is offered on.
     let dir = plane(&[LONG_SUBJECT_NAME], &[LONG_SUBJECT_NAME], None);
     let root = dir.path();
+    // "Explain this repo" is offered only where the workspace holds a clone.
+    a_clone(root, LONG_SUBJECT_NAME, "api");
     let long_root = root.join(LONG_SUBJECT_NAME);
     std::fs::create_dir_all(&long_root).unwrap();
     std::fs::write(long_root.join("charter.toml"), "").unwrap();
@@ -1342,4 +1344,64 @@ fn every_built_in_curation_prompt_names_a_skill_by_the_name_it_has_now_5724() {
             builtin.skill
         );
     }
+}
+
+/// A clone of `repo` in workspace `ws`: a folder with a `.git` of its own.
+fn a_clone(root: &Path, ws: &str, repo: &str) {
+    std::fs::create_dir_all(root.join("workspaces").join(ws).join(repo).join(".git")).unwrap();
+}
+
+#[test]
+fn a_tour_is_offered_on_a_workspace_with_a_clone_last_and_never_without_one() {
+    let dir = plane(&["ops"], &["alpha", "bare"], None);
+    a_clone(dir.path(), "alpha", "web");
+    declare(
+        dir.path(),
+        "ops",
+        "pl",
+        "---\nlabel: P\non: workspace\n---\n\nRead {subject.name}.\n",
+    );
+    let on = |ws: &str| {
+        resolve(
+            dir.path(),
+            &Subject::parse(&format!("workspace:{ws}")).unwrap(),
+        )
+        .unwrap()
+    };
+
+    assert!(on("bare").actions.iter().all(|a| a.repo.is_none()));
+    let offered = on("alpha").actions;
+    let tour = offered.last().unwrap();
+    assert_eq!(tour.id, "charter/explain-repo");
+    assert_eq!(tour.label, "Explain this repo");
+    assert_eq!(tour.repo.as_deref(), Some("web"));
+    assert_eq!(tour.says.as_deref(), Some(EXPLAIN_SAYS));
+    assert_eq!(
+        tour.prompt,
+        "Use the purlis-explain-repo skill to explain the repo web in the workspace alpha."
+    );
+    assert_eq!(offered[offered.len() - 2].id, "ops/pl");
+}
+
+#[test]
+fn several_clones_get_a_tour_row_each() {
+    let dir = plane(&[], &["alpha"], None);
+    a_clone(dir.path(), "alpha", "api");
+    a_clone(dir.path(), "alpha", "web");
+
+    let offered = resolve(dir.path(), &Subject::parse("workspace:alpha").unwrap()).unwrap();
+
+    let tours: Vec<(&str, &str)> = offered
+        .actions
+        .iter()
+        .filter(|a| a.repo.is_some())
+        .map(|a| (a.id.as_str(), a.label.as_str()))
+        .collect();
+    assert_eq!(
+        tours,
+        [
+            ("charter/explain-repo:api", "Explain api"),
+            ("charter/explain-repo:web", "Explain web"),
+        ]
+    );
 }

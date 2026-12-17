@@ -987,6 +987,10 @@ pub struct Offered {
     /// writes: #6177).
     #[specta(optional)]
     pub scope: Option<RuleScope>,
+    /// **What this answer asks once more before it acts**, with what it covers (#3409): Always
+    /// allow of a pool's tool. Absent on an answer that acts on its press.
+    #[specta(optional)]
+    pub confirm: Option<String>,
 }
 
 /// **Who a rule is for** (ADR 0121 decision 7, #6010), narrowest first.
@@ -1090,6 +1094,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
                 scope: None,
                 id: option.id,
                 label: option.label,
+                confirm: None,
             })
             .collect(),
         source: AskSource::Permission,
@@ -1508,6 +1513,7 @@ fn allows(
         preselected: None,
         // A sandbox's grant is on Settings' Granted list, where Rules I made undoes it.
         scope: if sandbox { level_scope(*level) } else { None },
+        confirm: None,
     })
 }
 
@@ -1518,6 +1524,7 @@ fn refuses(id: &str, label: &str) -> Offered {
         allows: false,
         preselected: None,
         scope: None,
+        confirm: None,
     }
 }
 
@@ -1677,6 +1684,11 @@ pub(crate) fn said_inertly(says: &str) -> String {
     purlis_core::harness::model::Summary::of(&purlis_core::dispatchgrant::inert(says))
         .as_str()
         .to_owned()
+}
+
+/// [`said_inertly`] with nothing cut, for what the person reads before they grant it.
+fn said_in_full(says: &str) -> String {
+    purlis_core::dispatchrecord::masked(&purlis_core::dispatchgrant::inert(says)).replace('\n', " ")
 }
 
 /// The key of a block ask, unique in its project: the chat, the block's operation and kind, and
@@ -2174,6 +2186,7 @@ pub fn workspace_removal(
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, KEEP_IT_SAID),
         ],
@@ -2240,6 +2253,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(DONT_MERGE, "Don't merge"),
         ],
@@ -2387,6 +2401,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             }],
             AskSource::TrustClone,
         ),
@@ -2400,6 +2415,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
                     allows: true,
                     preselected: None,
                     scope: None,
+                    confirm: None,
                 },
                 Offered {
                     id: KEEP_BLOCKED.to_owned(),
@@ -2407,6 +2423,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
                     allows: false,
                     preselected: None,
                     scope: None,
+                    confirm: None,
                 },
             ],
             AskSource::LetChatPush,
@@ -2484,6 +2501,7 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             // It leads to a trust, so it waits for its row to settle as Trust all does.
             Offered {
@@ -2492,6 +2510,7 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
         ],
         source: AskSource::TrustClones,
@@ -2625,6 +2644,7 @@ pub fn browser_posture(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     // The declared reach's answer for this chat alone is marked, in place.
     let marked = |reach: Browser, said: &str| match (persona, declared) {
@@ -2720,6 +2740,7 @@ pub fn browser_needs_you(waiting: &crate::browserneedsyou::Waiting) -> Shown {
                 allows: false,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
         )
     } else {
@@ -2734,6 +2755,7 @@ pub fn browser_needs_you(waiting: &crate::browserneedsyou::Waiting) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
         )
     };
@@ -2786,6 +2808,7 @@ pub fn secret_fill(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     let mut options = Vec::new();
     if locks.scope_removed(Level::Once).is_none() {
@@ -2886,6 +2909,7 @@ pub fn browser_login(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     let mut options = Vec::new();
     if locks.scope_removed(Level::Once).is_none() {
@@ -3048,6 +3072,7 @@ pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, "Keep off"),
         ],
@@ -3082,11 +3107,12 @@ fn pool_tool_key(session: u32, run: u32) -> String {
     format!("pool-tool:{session}:{run}")
 }
 
-/// **The pool tool adapter** (#2047, spec #2041 story 21; the person's ruling of 2026-10-26:
-/// every run asks): a runner chat ran one of its persona's declared tools, which needs its vault
+/// **The pool tool adapter** (#2047, spec #2041 story 21; #3409): a runner chat ran one of its
+/// persona's declared tools, which needs its vault
 /// values on the pool's runner, and the command waits for the answer. It names the tool, the
 /// vault, the pool and the engine the pool runs on. Allow this run sends the tool its values for
-/// that run alone; Keep off refuses that run. Every word is purlis's, and the line says the runner
+/// that run alone; Always allow, under Other scopes, sends them for every run while nothing it
+/// covers changes; Keep off refuses that run. Every word is purlis's, and the line says the runner
 /// keeps none.
 pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
     let pool = &waits.bound.pool;
@@ -3102,6 +3128,16 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
         ""
     };
     // A cluster's words come last, so a long context cuts nothing of what Allow does.
+    let since = waits
+        .changed
+        .as_ref()
+        .map_or_else(String::new, |(at, changed)| {
+            format!(
+                "You always allowed this on {}. Since then {} changed, so purlis asks again. ",
+                purlis_core::poollogins::day_said(*at),
+                purlis_core::poollogins::things_said(changed)
+            )
+        });
     let says = if waits.bound.on_a_cluster() {
         format!(
             "{away}Wants to run {tool} on pool {pool} with {persona}'s values from vault {vault}. \
@@ -3118,7 +3154,7 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
     Shown {
         session: waits.session,
         ask: pool_tool_key(waits.session, waits.run),
-        says: said_inertly(&says),
+        says: format!("{since}{}", said_inertly(&says)),
         options: vec![
             Offered {
                 id: POOL_TOOL_ALLOW.to_owned(),
@@ -3126,6 +3162,25 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
+            },
+            Offered {
+                id: POOL_TOOL_ALWAYS.to_owned(),
+                label: format!("Always allow {tool} on pool {pool} for {persona}"),
+                allows: true,
+                preselected: None,
+                scope: None,
+                confirm: Some(format!(
+                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}. It \
+                     covers every run of it in this project on this machine, on this runner, with no Ask. purlis asks \
+                     again when the pool, its runner or engine, your This is my own mark, or the \
+                     tool's declaration or vault changes. Remove it in Settings › Project › \
+                     Sandbox › Network › Allowed",
+                    tool = said_inertly(tool),
+                    pool = said_inertly(pool),
+                    persona = said_inertly(persona),
+                    line = said_in_full(&waits.line),
+                )),
             },
             refuses(KEEP, "Keep off"),
         ],
@@ -3157,6 +3212,9 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
 
 /// The id of Allow on a pool tool Ask (#2047).
 pub const POOL_TOOL_ALLOW: &str = "allow";
+
+/// The id of a pool tool Ask's Always allow (#3409).
+pub const POOL_TOOL_ALWAYS: &str = "always";
 
 /// The key of chat `session`'s refusal of `vault`, unique in its project (#5160).
 fn vault_key(session: u32, vault: &str) -> String {
@@ -3212,6 +3270,7 @@ pub fn vault_refused(one: &crate::vaultroute::VaultRefused) -> Shown {
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     });
     Shown {
         session: one.session,
@@ -3372,6 +3431,7 @@ pub fn secret_ask(open: &purlis_core::secrets::ask::Open, may_remember: bool) ->
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, "Not now"),
         ],
@@ -3532,6 +3592,7 @@ pub fn run_grant(
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             })
             .into_iter()
             .chain([refuses(KEEP, KEEP_SAID)])
@@ -3543,6 +3604,7 @@ pub fn run_grant(
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, "Not now"),
         ],
@@ -3665,6 +3727,7 @@ fn program_options(
             RUN_ALLOW_ALWAYS => Some(RuleScope::Project),
             _ => None,
         },
+        confirm: None,
     })
     .chain(std::iter::once(refuses(KEEP, "Don't allow")))
     .collect()
@@ -3739,6 +3802,7 @@ pub fn browser_site_answers(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     let (sites, says) = match sites_named(all) {
         Some(named) => {
@@ -3913,6 +3977,7 @@ pub fn proposed_change(
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         });
     }
     if opens {
@@ -3995,6 +4060,7 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             };
             let mut options: Vec<Offered> = one
                 .offers
@@ -4081,6 +4147,7 @@ pub fn runner_write(one: &crate::runnerwrites::HeldWrite) -> Shown {
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         });
     } else {
         options.push(refuses(OPEN, "Open"));
@@ -4131,6 +4198,7 @@ pub fn sign_in(wait: &purlis_core::profilestore::sign_in::Wait) -> Shown {
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         }]
     } else {
         plans
@@ -4141,6 +4209,7 @@ pub fn sign_in(wait: &purlis_core::profilestore::sign_in::Wait) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             })
             .collect()
     };
@@ -4199,6 +4268,7 @@ pub fn pool_sign_in(wait: &purlis_core::profilestore::onrunner::PoolWait) -> Sho
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         }]
     } else {
         plans
@@ -4209,6 +4279,7 @@ pub fn pool_sign_in(wait: &purlis_core::profilestore::onrunner::PoolWait) -> Sho
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             })
             .collect()
     };
@@ -4302,6 +4373,7 @@ pub fn sandbox_only(wait: &purlis_core::profilestore::sandbox_only::Wait) -> Sho
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(DISMISS, "Dismiss"),
         ],

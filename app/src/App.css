@@ -8171,6 +8171,17 @@ nav.piece-files-head {
 }
 
 /* The set-up of a 1Password vault's sign-in (#1527): its lines sit apart from the rows. */
+/* A vault read through several variables: a row each (#1528). */
+.vault-variables {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.vault-variable {
+  margin: 0 0 var(--space-4);
+}
+
 .vault-identity-change,
 .vault-signin-given,
 .vault-signin-passed {
