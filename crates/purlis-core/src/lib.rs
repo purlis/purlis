@@ -157,6 +157,7 @@ pub mod hibernateafter;
 pub mod hibernatedscreens;
 #[cfg(unix)]
 pub mod hookchannel;
+pub mod homeclients;
 pub mod hookreg;
 pub mod hookstate;
 pub mod hookwire;
