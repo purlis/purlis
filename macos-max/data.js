@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797521413911,
+  "lastUpdate": 1797522991463,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37600,6 +37600,126 @@ window.BENCHMARK_DATA = {
             "value": 128.5,
             "unit": "ms",
             "extra": "median of 10 switches: 143, 144, 134, 128, 124, 129, 137, 126, 126, 127 ms; worst 144 ms; commit 2d51316c830ad9798dae1941ab6874d8c50be157, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6d896a3764b206a5ee5946a1e5661e2c2049c215",
+          "message": "Guard: the leak guard reads one more form (#8627, #9061) (#9792)\n\n* Tests: the leak guard reads one more form, and two follow-ups (#8627, #9061), with the oracle marker\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: the leak guard reads one more form (#8627), and two #9061 follow-ups\n\nA read refused for a place the guard lost says so, and eval of what a\nknown environment printer prints leaves the place known. Module docs\nbrought up to date. ADR 0125 amended in its own file.\n\nCloses #8627\nRefs #9061\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: the new reading runs last and leaves heredoc prose alone (#8627)\n\nA line another reading already refuses keeps its reason. One recorded\nanswer moves on purpose (oracle row 142), noted in the corpora's README.\n\nCloses #8627\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: keep the read wording where a line spells the path, and move the recorded answers on purpose (#8627, #9061)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: ask once per text what its evals run, so a long line stays linear (#9061)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: more rows for the form the leak guard reads, with the oracle marker (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: the last pass reads the form in more spellings, and loosens nothing (#8627, #9061)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: follow a variable that holds the folder, bound the join, and move the recorded wording (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: from inside the state folder, an empty or unexpanded word names nothing (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: drop a row an older check already refuses (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: move four recorded answers on purpose (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: second review round's rows, with the oracle marker (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: second review round (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: move three recorded answers on purpose, and a row that asked through a pipe (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9Z0VM584V0WXAZEVBNG98MD\nPurlis-Persona: steward\n\n* Tests: third review round's rows, with the oracle marker (#8627)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n* Guard: the whole-list marker for the third review round (#8627)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n* Guard: third review round (#8627)\n\nThe eval exemption counts the commands that are an eval as the shell reads them, and a git option that leaves a folder out is read alike in both spellings.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n* Guard: remove the whole-list marker after its green run (#8627)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1XGSM4P7TGJQQ2KE91ASCW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T14:19:55Z",
+          "tree_id": "0866a1e376b21244aa311e06f0cac73b5fc807b7",
+          "url": "https://github.com/purlis/purlis/commit/6d896a3764b206a5ee5946a1e5661e2c2049c215"
+        },
+        "date": 1797522972163,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 40, 38, 39, 42, 44, 41, 41, 39 ms; worst 46 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 42, 43, 43, 44, 43, 42, 44, 46 ms; worst 53 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 52, 50, 50, 50, 53, 50, 52, 51, 52 ms; worst 55 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 55, 49, 51, 47, 51, 46, 51, 47, 51 ms; worst 55 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 37, 42, 43, 50, 37, 42, 40, 41, 42 ms; worst 50 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 313, 318, 311, 310, 310, 312, 325, 313, 310, 325 ms; worst 325 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 52, 46, 39, 55, 44, 60, 51, 39, 46 ms; worst 60 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 144, 130, 125, 119, 121, 125, 128, 131, 155, 131 ms; worst 155 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 41, 41, 41, 42, 39, 43, 38, 39 ms; worst 47 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 38, 35, 39, 41, 39, 37, 37, 38, 38 ms; worst 41 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 41, 43, 41, 44, 42, 44, 41, 43 ms; worst 44 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 33, 38, 41, 41, 44, 43, 43, 39, 43 ms; worst 44 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 39, 44, 53, 44, 43, 43, 41, 49, 42 ms; worst 53 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 277, 261, 264, 264, 281, 256, 261, 259, 269, 262 ms; worst 281 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 48, 49, 39, 53, 48, 45, 40, 46, 41 ms; worst 53 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 139, 130, 129, 127, 123, 120, 122, 125, 144 ms; worst 144 ms; commit 6d896a3764b206a5ee5946a1e5661e2c2049c215, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
