@@ -52,6 +52,16 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // Whether a `#` begins a comment is read off one pass of the text, and each such line
+            // is judged on both readings (#9791).
+            "a hash that goes on with a word past a close on every line",
+            Box::new(|b| fill("echo $(a)#b 'c' $(d)#e; x=(f)#g; ls\n", b)),
+        ),
+        (
+            "a hash after a blank in patterns left open",
+            Box::new(|b| fill("echo a(b|c #d; ls\n", b)),
+        ),
+        (
             // Each word after a `secret exec` is asked once whether the shell may fill it in as
             // the `--`, however many `secret exec`s stand before it in one command (#9636).
             "many secret execs in one command and a word that may be their separator",
