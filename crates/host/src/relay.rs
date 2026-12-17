@@ -2221,7 +2221,7 @@ impl session::Host for Relay {
             });
         }
         // The phones are this machine's own (1.116, ADR 0136 §5): a runner has none.
-        if matches!(command.power(), Power::Phones) {
+        if matches!(command.power(), Power::Phones | Power::LetPhonesIn) {
             return Err(Refusal {
                 code: session::NOT_ALLOWED.into(),
                 why: format!(

@@ -16,14 +16,17 @@
 //! reading and writing. It holds public keys, names and times. A file that cannot be read whole
 //! admits nobody and is never written over.
 
+pub mod route;
 pub(crate) mod serving;
 pub(crate) mod view;
+pub mod websocket;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use purlis_client_protocol::signed::{self, PhoneKey};
+use purlis_session_protocol::hostlink::PublicKey;
 use purlis_session_protocol::phones::{PairedPhone, PhonesNow};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -74,13 +77,13 @@ struct Written {
 
 /// **What a link's handshake proved, and what its phone then signed** (ADR 0136 §3).
 #[derive(Debug, Clone, Copy)]
-pub struct Proved<'a> {
+pub(crate) struct Proved<'a> {
     /// The X25519 public key the other end proved it holds.
-    pub link_key: &'a [u8],
+    pub(crate) link_key: &'a [u8],
     /// The handshake's hash.
-    pub hash: &'a [u8],
+    pub(crate) hash: &'a [u8],
     /// The device key's signature over that hash ([`signed::link_bytes`]), in DER.
-    pub signature: &'a [u8],
+    pub(crate) signature: &'a [u8],
 }
 
 /// One link a phone holds.
@@ -96,6 +99,8 @@ struct State {
     records: Result<Vec<PhoneRecord>, String>,
     links: Vec<Link>,
     linked: u64,
+    /// Set as the route lets nobody in: no link is admitted until it does again.
+    closed: bool,
 }
 
 /// **The phones of this host**, and the one lock admission, each action and removal take. It is
@@ -166,6 +171,7 @@ impl Phones {
                 records,
                 links: Vec::new(),
                 linked: 0,
+                closed: false,
             }),
             view: Mutex::default(),
         }
@@ -196,7 +202,10 @@ impl Phones {
                 linked: links.contains_key(one.device.as_str()),
             })
             .collect();
-        Ok(PhonesNow { phones })
+        Ok(PhonesNow {
+            phones,
+            route: None,
+        })
     }
 
     /// **Keeps the record of a phone just paired**, durably, or says why not with nothing kept:
@@ -254,6 +263,9 @@ impl Phones {
     pub(crate) fn admit(self: &Arc<Self>, proved: &Proved<'_>, now: u64) -> Option<Linked> {
         let link_key = hex(proved.link_key);
         let mut state = self.state();
+        if state.closed {
+            return None;
+        }
         let record = state
             .records
             .as_mut()
@@ -285,6 +297,43 @@ impl Phones {
             number,
             ended,
         })
+    }
+
+    /// Whether a phone record holds the link key `key`.
+    pub(crate) fn knows(&self, key: &PublicKey) -> bool {
+        let key = hex(key.as_bytes());
+        self.state()
+            .records
+            .as_ref()
+            .is_ok_and(|all| all.iter().any(|one| one.link_key == key))
+    }
+
+    /// Whether any phone is paired.
+    pub(crate) fn any(&self) -> bool {
+        self.state()
+            .records
+            .as_ref()
+            .is_ok_and(|all| !all.is_empty())
+    }
+
+    /// This machine's purlis folder, where its phones are kept.
+    pub(crate) fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
+    /// The route listens: paired phones are let in.
+    pub(crate) fn lets_in(&self) {
+        self.state().closed = false;
+    }
+
+    /// **The route listens no more**: every phone's link ends, and none is admitted until it
+    /// listens again, so a handshake begun before this ends with nothing.
+    pub(crate) fn end_every_link(&self) {
+        let mut state = self.state();
+        state.closed = true;
+        for link in &state.links {
+            link.ends.send_replace(true);
+        }
     }
 
     /// Writes when each phone was last linked: called off the runtime as a link begins and ends.

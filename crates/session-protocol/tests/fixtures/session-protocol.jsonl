@@ -358,3 +358,9 @@
 {"call":{"id":257,"command":"remove_phone","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2B"}}
 {"pushed":{"phones_changed":{}}}
 {"reply":{"re":257,"ok":"done"}}
+{"call":{"id":258,"command":"set_route","on":true,"network":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","port":47810}}
+{"reply":{"re":258,"ok":"done"}}
+{"call":{"id":259,"command":"phones"}}
+{"reply":{"re":259,"ok":{"phones":{"phones":[],"route":{"on":true,"port":47810,"network":{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},"networks":[{"id":"en0 192.168.8.0/24 04:d9:f5:00:1a:2b","kind":"local","interface":"en0","range":"192.168.8.0/24"},{"id":"utun4 100.64.0.0/10","kind":"private","interface":"utun4","range":"100.64.0.0/10"}],"listening":["192.168.8.23:47810"]}}}}}
+{"call":{"id":260,"command":"set_route","on":false}}
+{"reply":{"re":260,"ok":"done"}}

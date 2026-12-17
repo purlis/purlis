@@ -18,8 +18,9 @@ use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusa
 use super::{AtWork, Hosting, a_ulid, no_longer_paired, stopping_by};
 use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
+use crate::phones::route::Route;
 use crate::phones::view::View;
-use crate::phones::{Phones, Proved, from_hex};
+use crate::phones::{Phones, from_hex};
 use crate::recording::{PhoneEvent, Stopped};
 
 /// What a host that pairs no phone says.
@@ -37,27 +38,6 @@ impl Hosting {
         self
     }
 
-    /// **Serves a phone over `io`**, the sealed link whose handshake proved `proved`, where a
-    /// phone record holds its keys, until either side ends it or the phone is removed. Whether
-    /// it was let in: a link with no record's keys, or no device key's signature, is served
-    /// nothing, and neither is any on a host that pairs no phone.
-    pub async fn serve_a_phone<S>(
-        &self,
-        proved: &Proved<'_>,
-        io: S,
-    ) -> Result<bool, purlis_session_protocol::version::Refused>
-    where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin,
-    {
-        let now = self.phones_clock();
-        let Some(linked) = self.phones().and_then(|phones| phones.admit(proved, now)) else {
-            return Ok(false);
-        };
-        crate::phones::serving::serve(self.clone(), linked, io)
-            .await
-            .map(|()| true)
-    }
-
     pub(crate) fn phones(&self) -> Option<&Arc<Phones>> {
         self.inner.phones.get()
     }
@@ -70,13 +50,61 @@ impl Hosting {
         })
     }
 
-    pub(super) fn phones_now(&self) -> Result<Answer, Refusal> {
-        let now = self.its_phones()?.now().map_err(|why| Refusal {
+    /// The phones, and the route they come in on. Off the runtime: it looks at this machine's
+    /// networks.
+    pub(super) async fn phones_now(&self) -> Result<Answer, Refusal> {
+        let phones = Arc::clone(self.its_phones()?);
+        let route = self.route().cloned();
+        let read = tokio::task::spawn_blocking(move || {
+            let mut now = phones.now()?;
+            now.route = route.map(|route| route.now()).transpose()?;
+            Ok(now)
+        })
+        .await
+        .unwrap_or_else(|why| Err(why.to_string()));
+        let now = read.map_err(|why: String| Refusal {
             code: session::NOT_RECORDED.into(),
             why: format!("the paired phones could not be read: {why}"),
             data: None,
         })?;
         Ok(Answer::Phones(Box::new(now)))
+    }
+
+    /// The route of this host's phones, where its binary gave it one.
+    pub(crate) fn route(&self) -> Option<&Arc<Route>> {
+        self.inner.route.get()
+    }
+
+    pub(crate) fn set_the_route(&self, route: Arc<Route>) {
+        let _ = self.inner.route.set(route);
+    }
+
+    fn its_route(&self) -> Result<&Arc<Route>, Refusal> {
+        self.route().ok_or_else(|| Refusal {
+            code: session::NOT_ALLOWED.into(),
+            why: PAIRS_NONE.into(),
+            data: None,
+        })
+    }
+
+    /// **Turns the route on or off** as the person asks (#9759).
+    pub(crate) async fn set_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<Answer, Refusal> {
+        let route = Arc::clone(self.its_route()?);
+        tokio::task::spawn_blocking(move || route.set(on, network.as_deref(), port))
+            .await
+            .unwrap_or_else(|why| Err(why.to_string()))
+            .map_err(|why| Refusal {
+                code: session::NOT_RECORDED.into(),
+                why,
+                data: None,
+            })?;
+        self.phones_changed();
+        Ok(Answer::Done)
     }
 
     /// **Takes the phone `device` out of those paired**: its record first, then its links, and
@@ -100,6 +128,9 @@ impl Hosting {
             if phones.remove(&device)? {
                 hosting.recorded(&PhoneEvent::Removed { device: &device });
                 hosting.phones_changed();
+                if let Some(route) = hosting.route() {
+                    route.look_again();
+                }
             }
             Ok(())
         })

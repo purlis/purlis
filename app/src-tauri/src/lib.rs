@@ -228,6 +228,8 @@ mod panics;
 mod pasteread;
 mod pausing;
 mod personas;
+#[cfg(unix)]
+mod phones;
 mod piecefiles;
 mod pin;
 mod pinproposals;
@@ -4428,13 +4430,18 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
     }
 }
 
-/// `hosting`, keeping the phones paired with this machine (#9758, ADR 0136 §8): the person's own
-/// host's alone, never a runner's, which `purlis serve` builds. Where this machine has no id to
-/// name itself by, it pairs none.
+/// `hosting`, keeping the phones paired with this machine and the route they come in on (#9758,
+/// #9759, ADR 0136): the person's own host's alone, never a runner's, which `purlis serve` builds.
+/// Where this machine has no id to name itself by, it pairs none.
 #[cfg(unix)]
 fn keeping_phones(hosting: purlis_host::Hosting, config: &std::path::Path) -> purlis_host::Hosting {
     match purlis_core::machine::device_id(config) {
-        Ok(home) => hosting.keeping_phones_in(&purlis_core::machine::dir(config), &home),
+        Ok(home) => hosting
+            .keeping_phones_in(&purlis_core::machine::dir(config), &home)
+            // Listens on nothing until the person turns it on (#9759).
+            .routing_phones(phones::Here {
+                config: config.to_path_buf(),
+            }),
         Err(why) => {
             tracing::warn!("purlis: no phone is let in, as this machine has no id: {why}");
             hosting

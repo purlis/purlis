@@ -678,6 +678,8 @@ struct Inner {
     /// The phones paired with this machine (#9758): the binary's, or nothing, for a host that
     /// pairs none, such as a runner's.
     phones: OnceLock<Arc<crate::phones::Phones>>,
+    /// The route they come in on (#9759), with the phones.
+    route: OnceLock<Arc<crate::phones::route::Route>>,
     /// What reads a stop written elsewhere (#2190): the binary's, or nothing.
     elsewhere: OnceLock<Box<dyn StopsElsewhere>>,
     /// The stop written elsewhere the last look found: the host acts on each stop as it is
@@ -1380,6 +1382,7 @@ impl Hosting {
                 answers,
                 asks_clock: Mutex::new(asks_clock),
                 phones: OnceLock::new(),
+                route: OnceLock::new(),
                 elsewhere: OnceLock::new(),
                 relays: OnceLock::new(),
                 claimed: Arc::default(),
@@ -5395,8 +5398,9 @@ impl session::Host for Hosting {
                 Ok(Answer::Done)
             }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
-            Command::Phones => self.phones_now(),
+            Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device).await,
+            Command::SetRoute { on, network, port } => self.set_route(on, network, port).await,
             // It names nothing it was given on, so it is no answer to an ask as it was shown.
             Command::Answer { chat, .. } => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),

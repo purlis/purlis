@@ -551,6 +551,12 @@ fn every_command() -> Vec<Command> {
         Command::RemovePhone {
             device: "01J9PHNE000000000000000000".into(),
         },
+        // The route phones come in on (1.116, #9759): the window's alone.
+        Command::SetRoute {
+            on: true,
+            network: None,
+            port: None,
+        },
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -687,6 +693,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "follow_asks",
             "phones",
             "remove_phone",
+            "set_route",
             "answer_grade",
             "grade_step",
             "inspect",

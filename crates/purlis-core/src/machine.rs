@@ -455,6 +455,10 @@ pub const PEERS_FILE: &str = "peers.json";
 /// The phones paired with this machine, inside [`dir`] (`purlis_host::phones`, ADR 0136 §8).
 pub const PHONES_FILE: &str = "phones.json";
 
+/// The setting of the route phones come in on, inside [`dir`] (`purlis_host::phones::route`, ADR
+/// 0136 §8).
+pub const ROUTE_FILE: &str = "route.json";
+
 /// The runners this desktop pinned, inside [`dir`] (`crate::runners`, ADR 0078 §8), and the
 /// lock its one read-modify-write takes.
 pub const RUNNERS_FILE: &str = "runners.json";

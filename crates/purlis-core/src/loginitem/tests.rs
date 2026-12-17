@@ -52,6 +52,10 @@ fn phone_records_that_cannot_be_read_keep_no_host_running() {
     let folder = crate::machine::dir(config.path());
     // The file the sandbox denies is the one the host keeps.
     assert_eq!(crate::machine::PHONES_FILE, purlis_host::phones::PHONES);
+    assert_eq!(
+        crate::machine::ROUTE_FILE,
+        purlis_host::phones::route::ROUTE
+    );
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join(crate::machine::PHONES_FILE), "not a record").unwrap();
     assert_eq!(reasons_here(config.path()), Vec::new());

@@ -1147,6 +1147,8 @@ fn serve(mut client: TcpStream, served: &Served, entry: &Entry) {
     };
     let Some(mut upstream) = addresses
         .iter()
+        // Never the route the person's phones come in on (ADR 0136 §7).
+        .filter(|addr| !crate::phoneroute::refuses(**addr))
         .find_map(|addr| TcpStream::connect_timeout(addr, PATIENCE).ok())
     else {
         answer(
@@ -1264,7 +1266,7 @@ pub(crate) fn refusal_said(host: &str, port: u16, why: &Refusal) -> String {
 
 /// Whether `ip` is this machine: one of `own`, a loopback or unspecified address, `0.0.0.0/8`,
 /// or an IPv6 form carrying one of them.
-fn this_machine(ip: IpAddr, own: &[IpAddr]) -> bool {
+pub(crate) fn this_machine(ip: IpAddr, own: &[IpAddr]) -> bool {
     if own.contains(&ip) {
         return true;
     }

@@ -2702,3 +2702,36 @@ fn a_pin_on_a_forge_covers_every_name_the_route_serves_for_it_and_its_door_is_ne
         );
     }
 }
+
+/// The route the person's phones come in on is reached by no chat (#9759, ADR 0136 §7): not by an
+/// address listed exactly, nor by a name that resolves to it, nor inside an IPv6 address, and
+/// whatever an allowed range or a service of this machine says (`carries`).
+#[cfg(unix)]
+#[test]
+fn a_chat_cannot_reach_the_route_phones_come_in_on_whatever_it_was_allowed() {
+    let route = purlis_host::phones::route::DEFAULT_PORT;
+    for (listed, answers) in [
+        (format!("127.0.0.1:{route}"), "127.0.0.1"),
+        (format!("[::1]:{route}"), "::1"),
+        (format!("localhost:{route}"), "127.0.0.1"),
+        (format!("localhost:{route}"), "::ffff:127.0.0.1"),
+    ] {
+        let host = listed
+            .rsplit_once(':')
+            .map(|(host, _)| host.trim_matches(['[', ']']).to_owned())
+            .unwrap();
+        let reach = Reach::of(vec![(listed.clone(), By::You)]);
+        let at = SocketAddr::new(answers.parse().unwrap(), route);
+        let reached = super::held_addresses(&host, route, &reach, &[], &|_| true, &|_, _| vec![at]);
+        assert!(
+            matches!(reached, Err(super::Connected::OnlyLocal)),
+            "{listed} as {answers}"
+        );
+    }
+    // The same entry on another port of this machine is carried: it is the route that is held.
+    let reach = Reach::of(vec![("127.0.0.1:5432".to_owned(), By::You)]);
+    let at = SocketAddr::new("127.0.0.1".parse().unwrap(), 5432);
+    let reached =
+        super::held_addresses("127.0.0.1", 5432, &reach, &[], &|_| true, &|_, _| vec![at]);
+    assert!(matches!(reached, Ok(found) if found == [at]));
+}

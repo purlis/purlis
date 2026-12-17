@@ -789,7 +789,9 @@ use crate::view::{Limits, Views};
 /// speaks none of this: it is the `phone` scope, which no link of this protocol is admitted as.
 /// A host before 1.116 refuses the commands `unknown_command`, which a window reads as a host
 /// that pairs no phone ([`PAIRS_PHONES`]), and no client is sent the push but one of 1.116 or
-/// later. None of it is relayed, since a runner has no phones.
+/// later. The window alone turns the route phones come in on on and off ([`Command::SetRoute`],
+/// #9759), and reads how it stands with the phones ([`PhonesNow::route`]). None of it is relayed,
+/// since a runner has no phones.
 pub const VERSION: Version = Version {
     major: 1,
     minor: 116,
@@ -1459,6 +1461,18 @@ pub enum Command {
     /// more, and refused [`NOT_RECORDED`] where the record could not be deleted, with the phone
     /// still paired.
     RemovePhone { device: String },
+    /// **Turn the route phones come in on on or off** (1.116, #9759, ADR 0136 §5), on the network
+    /// `network` ([`crate::phones::NetworkShown::id`]) and the port `port` where they are given,
+    /// and on those it has where they are not. Off, nothing listens and every phone's link ends.
+    /// Answered [`Answer::Done`] once it is written down; how it then stands is said with the
+    /// phones ([`Command::Phones`]). The window's alone ([`crate::grants::Power::LetPhonesIn`]).
+    SetRoute {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+    },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -4280,6 +4294,7 @@ wire_words!(Command {
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
+    SetRoute => "set_route",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4376,6 +4391,7 @@ impl Command {
             Command::Answer { .. } => Power::Answer,
             Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
+            Command::SetRoute { .. } => Power::LetPhonesIn,
             Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
@@ -5004,9 +5020,10 @@ impl Lane {
             | Command::BuildSlots
             // Never behind the answer it ends the wait of (1.115).
             | Command::AnswerCarried { .. }
-            // A read, and a removal, which waits for nothing (1.116).
+            // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
+            | Command::SetRoute { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -5657,6 +5674,16 @@ impl Client {
             device: device.into(),
         })
         .await
+    }
+
+    /// **Turns the phones' route on or off** (1.116, #9759).
+    pub async fn set_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<(), CallError> {
+        self.done(Command::SetRoute { on, network, port }).await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {

@@ -1,0 +1,608 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! The route as a phone meets it (#9759, ADR 0136): what listens and when, and what a connection
+//! proves before it is let in. The listener is a real one, on this machine's loopback, which only
+//! the test's own [`Here`] allows.
+
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use p256::ecdsa::signature::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+use purlis_client_protocol::signed;
+use purlis_session_protocol::hostlink::{LinkKey, LinkRefused, Pinned};
+use purlis_session_protocol::version::{self, Speaks, Version};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+use super::*;
+use crate::asks::answers::hex;
+use crate::phones::PhoneRecord;
+use crate::standin::StandIns;
+
+const HOME: &str = "01J9HME0000000000000000000";
+const PHONE: &str = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A machine whose one network is its loopback, where a test may listen.
+struct Here {
+    key: LinkKey,
+    router: Mutex<String>,
+    /// Whether the test's own connections are taken as this machine's.
+    local: AtomicBool,
+    taken: Mutex<Vec<u16>>,
+    /// A port a chat may reach already.
+    given: Mutex<Option<u16>>,
+    adverts: Arc<Mutex<Vec<Advert>>>,
+}
+
+impl OnThisMachine for Arc<Here> {
+    fn identity(&self) -> Result<Identity, String> {
+        Ok(Identity {
+            device: HOME.into(),
+            key: self.key.clone(),
+        })
+    }
+
+    fn takes(&self, port: u16) -> bool {
+        if *held(&self.given) == Some(port) {
+            return false;
+        }
+        held(&self.taken).push(port);
+        true
+    }
+
+    fn lets_go(&self, port: u16) {
+        held(&self.taken).retain(|one| *one != port);
+    }
+}
+
+impl Networks for Arc<Here> {
+    fn now(&self) -> Result<Vec<Network>, String> {
+        Ok(vec![Network {
+            known: Known {
+                interface: "lo0".into(),
+                range: "127.0.0.0/8".into(),
+                router: Some(held(&self.router).clone()),
+            },
+            addresses: vec![Ipv4Addr::LOCALHOST],
+        }])
+    }
+
+    fn own(&self) -> Result<Vec<IpAddr>, String> {
+        Ok(if self.local.load(Ordering::SeqCst) {
+            vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn may_listen_on(&self, _address: Ipv4Addr) -> bool {
+        true
+    }
+}
+
+struct Told(Arc<Mutex<Vec<Advert>>>, Advert);
+
+impl Advertised for Told {}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        held(&self.0).retain(|one| *one != self.1);
+    }
+}
+
+impl Advertise for Arc<Here> {
+    fn begin(&self, advert: &Advert) -> Option<Box<dyn Advertised>> {
+        held(&self.adverts).push(advert.clone());
+        Some(Box::new(Told(Arc::clone(&self.adverts), advert.clone())))
+    }
+}
+
+/// A phone's three keys.
+struct Keys {
+    link: LinkKey,
+    device: SigningKey,
+    signing: SigningKey,
+}
+
+impl Keys {
+    fn new(seed: u8) -> Self {
+        let key = |add| SigningKey::from_slice(&[seed + add; 32]).unwrap();
+        Self {
+            link: LinkKey::generate().unwrap(),
+            device: key(1),
+            signing: key(2),
+        }
+    }
+
+    fn record(&self, device: &str) -> PhoneRecord {
+        let public = |key: &SigningKey| hex(key.verifying_key().to_sec1_point(true).as_bytes());
+        PhoneRecord {
+            device: device.into(),
+            name: "Sam's iPhone".into(),
+            link_key: hex(self.link.public().as_bytes()),
+            device_key: public(&self.device),
+            signing_key: public(&self.signing),
+            paired_at: 5,
+            last_seen: None,
+        }
+    }
+
+    fn proof(&self, hash: &[u8]) -> Vec<u8> {
+        let signature: Signature = self.device.sign(&signed::link_bytes(hash));
+        signature.to_der().as_bytes().to_vec()
+    }
+}
+
+/// A host with a route, kept as a serving host keeps it.
+struct Home {
+    hosting: Hosting,
+    here: Arc<Here>,
+    folder: tempfile::TempDir,
+    port: u16,
+    keeping: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        self.keeping.abort();
+    }
+}
+
+fn a_folder() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+fn a_free_port() -> u16 {
+    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+fn hosting_at(folder: &Path, here: &Arc<Here>) -> Hosting {
+    Hosting::running_with_its_switch_in(folder, crate::ComposesNothing, StandIns::default())
+        .keeping_phones_in(folder, HOME)
+        .routing_phones_with(
+            Arc::new(Arc::clone(here)),
+            Arc::new(Arc::clone(here)),
+            Arc::new(Arc::clone(here)),
+        )
+}
+
+impl Home {
+    fn new() -> Self {
+        let here = Arc::new(Here {
+            key: LinkKey::generate().unwrap(),
+            router: Mutex::new("04:d9:f5:00:1a:2b".into()),
+            local: AtomicBool::new(false),
+            taken: Mutex::default(),
+            given: Mutex::default(),
+            adverts: Arc::default(),
+        });
+        Self::at(a_folder(), here, a_free_port())
+    }
+
+    fn at(folder: tempfile::TempDir, here: Arc<Here>, port: u16) -> Self {
+        let hosting = hosting_at(folder.path(), &here);
+        let route = Arc::clone(hosting.route().unwrap());
+        let keeping = tokio::spawn(keep(hosting.clone(), route));
+        Self {
+            hosting,
+            here,
+            folder,
+            port,
+            keeping,
+        }
+    }
+
+    fn route(&self) -> &Arc<Route> {
+        self.hosting.route().unwrap()
+    }
+
+    fn pair(&self, keys: &Keys, device: &str) {
+        self.hosting
+            .phones()
+            .unwrap()
+            .add(keys.record(device))
+            .unwrap();
+        self.route().look_again();
+    }
+
+    fn turn_on(&self) {
+        let id = self.here.now().unwrap()[0].known.id();
+        self.route().set(true, Some(&id), Some(self.port)).unwrap();
+    }
+
+    fn turn_off(&self) {
+        self.route().set(false, None, None).unwrap();
+    }
+
+    /// Waits until the route says `what` of itself.
+    async fn until(&self, what: impl Fn(&RouteNow) -> bool) -> RouteNow {
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let now = self.route().now().unwrap();
+                if what(&now) {
+                    return now;
+                }
+                self.route().look_again();
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the route never came to it")
+    }
+
+    async fn listening(&self) {
+        self.until(|now| !now.listening.is_empty()).await;
+    }
+
+    fn pinned(&self) -> Pinned {
+        Pinned {
+            device: HOME.into(),
+            key: self.here.key.public(),
+        }
+    }
+
+    async fn connected(&self) -> std::io::Result<TcpStream> {
+        TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).await
+    }
+
+    /// A phone's dial, as far as its handshake, with `link` as its link key.
+    async fn dialled(
+        &self,
+        link: &LinkKey,
+        home: &Pinned,
+    ) -> Result<link::Handshaken<version::Negotiated<websocket::Stream<TcpStream>>>, LinkRefused>
+    {
+        let stream = self.connected().await?;
+        let inside = websocket::asked(stream, "home", Purpose::Phone).await?;
+        link::dial(inside, link, home, None).await
+    }
+
+    /// A phone let in, or why it was not.
+    async fn linked(&self, keys: &Keys) -> Result<tokio::io::DuplexStream, LinkRefused> {
+        let mut link = self.dialled(&keys.link, &self.pinned()).await?;
+        let proof = keys.proof(link.hash());
+        link.say(&proof).await?;
+        link.admitted(Liveness::default()).await
+    }
+}
+
+/// Whether the client protocol is answered on `io`.
+async fn speaks_the_client_protocol(io: tokio::io::DuplexStream) -> bool {
+    let speaks = Speaks::new([Version {
+        major: purlis_client_protocol::VERSION.0,
+        minor: purlis_client_protocol::VERSION.1,
+    }]);
+    version::offer_to(io, &speaks, purlis_client_protocol::MAGIC)
+        .await
+        .is_ok()
+}
+
+async fn ends(mut io: tokio::io::DuplexStream) {
+    let mut rest = Vec::new();
+    tokio::time::timeout(PATIENCE, io.read_to_end(&mut rest))
+        .await
+        .expect("the link did not end")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_home_with_the_route_off_listens_on_no_network_address() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert!(home.connected().await.is_err());
+    let now = home.route().now().unwrap();
+    assert!(!now.on);
+    assert!(now.listening.is_empty());
+    assert!(held(&home.here.adverts).is_empty());
+}
+
+#[tokio::test]
+async fn a_route_turned_on_with_no_phone_and_no_code_listens_on_nothing() {
+    let home = Home::new();
+    home.turn_on();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    assert!(home.connected().await.is_err());
+    let now = home.route().now().unwrap();
+    assert!(now.on);
+    assert!(now.listening.is_empty());
+}
+
+#[tokio::test]
+async fn a_paired_phone_is_let_in_and_speaks_the_client_protocol() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let io = home.linked(&keys).await.unwrap();
+
+    assert!(speaks_the_client_protocol(io).await);
+}
+
+#[tokio::test]
+async fn a_phone_link_that_opens_with_the_session_protocols_magic_is_ended() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let mut io = home.linked(&keys).await.unwrap();
+    io.write_all(version::MAGIC).await.unwrap();
+    io.write_all(&[0, 2, b'{', b'}']).await.unwrap();
+
+    ends(io).await;
+}
+
+#[tokio::test]
+async fn an_unpaired_phone_key_is_refused_before_any_frame() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let another = Keys::new(20);
+    // It says nothing after its handshake, and is refused all the same.
+    let link = home.dialled(&another.link, &home.pinned()).await.unwrap();
+    let refused = tokio::time::timeout(PATIENCE, link.admitted(Liveness::default()))
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(&refused, Err(LinkRefused::ByThePeer(why)) if why == NO_LONGER_PAIRED),
+        "{:?}",
+        refused.err()
+    );
+}
+
+#[tokio::test]
+async fn a_link_key_without_its_device_keys_signature_is_refused() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    for wrong in [Vec::new(), Keys::new(20).proof(b"another hash")] {
+        let mut link = home.dialled(&keys.link, &home.pinned()).await.unwrap();
+        link.say(&wrong).await.unwrap();
+        assert!(link.admitted(Liveness::default()).await.is_err());
+    }
+    // The right key's signature, over another handshake.
+    let mut link = home.dialled(&keys.link, &home.pinned()).await.unwrap();
+    link.say(&keys.proof(&[9; 32])).await.unwrap();
+    assert!(link.admitted(Liveness::default()).await.is_err());
+}
+
+#[tokio::test]
+async fn a_changed_home_link_key_refuses_every_phone() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let old = Pinned {
+        device: HOME.into(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+
+    assert!(home.dialled(&keys.link, &old).await.is_err());
+}
+
+#[tokio::test]
+async fn a_route_connection_from_an_address_of_this_machine_is_refused() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    home.here.local.store(true, Ordering::SeqCst);
+
+    let mut stream = home.connected().await.unwrap();
+    let mut said = Vec::new();
+    // Closed unread, with nothing said.
+    let _ = tokio::time::timeout(PATIENCE, stream.read_to_end(&mut said))
+        .await
+        .unwrap();
+    assert!(said.is_empty());
+    assert!(home.linked(&keys).await.is_err());
+}
+
+#[tokio::test]
+async fn a_pairing_connection_while_no_code_is_live_is_refused_at_its_upgrade() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let stream = home.connected().await.unwrap();
+    let refused = websocket::asked(stream, "home", Purpose::Pairing).await;
+
+    assert_eq!(refused.err().unwrap().to_string(), "403");
+}
+
+#[tokio::test]
+async fn turning_the_route_off_ends_every_phone_link_and_removes_no_phone() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    let io = home.linked(&keys).await.unwrap();
+
+    home.turn_off();
+
+    ends(io).await;
+    home.until(|now| now.listening.is_empty()).await;
+    assert!(home.connected().await.is_err());
+    assert_eq!(
+        home.hosting.phones().unwrap().now().unwrap().phones.len(),
+        1
+    );
+    // And back on, its phone comes back.
+    home.turn_on();
+    home.listening().await;
+    assert!(home.linked(&keys).await.is_ok());
+}
+
+#[tokio::test]
+async fn removing_the_last_phone_closes_the_listener() {
+    let home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    let io = home.linked(&keys).await.unwrap();
+
+    assert!(home.hosting.phones().unwrap().remove(PHONE).unwrap());
+    home.hosting.phones_changed();
+
+    ends(io).await;
+    home.until(|now| now.listening.is_empty()).await;
+    assert!(home.connected().await.is_err());
+}
+
+#[tokio::test]
+async fn a_home_restarted_with_the_route_on_listens_again_and_admits_its_phones() {
+    let mut home = Home::new();
+    let keys = Keys::new(10);
+    home.pair(&keys, PHONE);
+    home.turn_on();
+    home.listening().await;
+    home.keeping.abort();
+    let _ = (&mut home.keeping).await;
+
+    let folder = std::mem::replace(&mut home.folder, a_folder());
+    let again = Home::at(folder, Arc::clone(&home.here), home.port);
+    again.listening().await;
+
+    assert!(again.linked(&keys).await.is_ok());
+}
+
+#[tokio::test]
+async fn moving_to_another_network_stops_the_listener_until_the_person_says() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    *held(&home.here.router) = "04:d9:f5:00:1a:2c".into();
+
+    let now = home.until(|now| now.listening.is_empty()).await;
+    assert_eq!(now.trouble, Some(RouteTrouble::AnotherNetwork));
+    assert!(home.connected().await.is_err());
+    home.turn_on();
+    home.listening().await;
+}
+
+#[tokio::test]
+async fn the_home_advertises_only_while_it_listens_and_never_its_own_name() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    assert!(held(&home.here.adverts).is_empty());
+    home.turn_on();
+    home.listening().await;
+
+    let advert = held(&home.here.adverts)[0].clone();
+    for name in [&advert.service, &advert.host] {
+        let random = name.strip_prefix("purlis-").unwrap();
+        assert_eq!(random.len(), 10, "{name}");
+        assert!(random.bytes().all(|one| one.is_ascii_alphanumeric()));
+    }
+    assert_ne!(advert.service, advert.host);
+
+    home.turn_off();
+    home.until(|now| now.listening.is_empty()).await;
+    assert!(held(&home.here.adverts).is_empty());
+}
+
+#[tokio::test]
+async fn a_port_another_program_has_or_a_chat_may_reach_is_said_and_not_listened_on() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    let taken = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, home.port)).unwrap();
+    home.turn_on();
+    let now = home.until(|now| now.trouble.is_some()).await;
+    assert_eq!(now.trouble, Some(RouteTrouble::PortTaken));
+    assert!(held(&home.here.taken).is_empty());
+
+    drop(taken);
+    *held(&home.here.given) = Some(home.port);
+    let now = home
+        .until(|now| now.trouble != Some(RouteTrouble::PortTaken))
+        .await;
+    assert_eq!(now.trouble, Some(RouteTrouble::PortAChatMayReach));
+    assert!(now.listening.is_empty());
+}
+
+#[tokio::test]
+async fn a_route_is_not_turned_on_without_a_network_this_computer_is_on() {
+    let home = Home::new();
+    for network in [None, Some("en0 192.168.1.0/24 04:d9:f5:00:1a:2b")] {
+        assert!(
+            home.route().set(true, network, None).is_err(),
+            "{network:?}"
+        );
+    }
+    assert!(!home.route().now().unwrap().on);
+    assert!(home.route().set(false, None, Some(80)).is_err());
+}
+
+#[tokio::test]
+async fn a_setting_that_cannot_be_read_listens_on_nothing_and_is_not_written_over() {
+    let folder = a_folder();
+    let path = folder.path().join(ROUTE);
+    std::fs::write(&path, "not a setting").unwrap();
+    let before = Home::new();
+    let home = Home::at(folder, Arc::clone(&before.here), before.port);
+
+    assert!(home.route().now().is_err());
+    assert!(home.route().set(false, None, None).is_err());
+    assert!(port_kept_in(home.folder.path()).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "not a setting");
+}
+
+#[tokio::test]
+async fn a_handshake_past_its_time_limit_is_ended() {
+    let home = Home::new();
+    home.pair(&Keys::new(10), PHONE);
+    home.turn_on();
+    home.listening().await;
+
+    let mut stream = home.connected().await.unwrap();
+    let mut said = Vec::new();
+    // It says nothing, and is closed.
+    tokio::time::timeout(PROVES_WITHIN * 3, stream.read_to_end(&mut said))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(said.is_empty());
+}
+
+/// A runner's host is built with no phones and no route (ADR 0134 §1), so there is nothing a link
+/// to it could turn on.
+#[tokio::test]
+async fn a_runner_refuses_to_turn_the_route_on() {
+    let folder = a_folder();
+    let runner = Hosting::running_with_its_switch_in(
+        folder.path(),
+        crate::ComposesNothing,
+        StandIns::default(),
+    );
+
+    let refused = runner.set_route(true, None, None).await.unwrap_err();
+
+    assert_eq!(refused.code, purlis_session_protocol::session::NOT_ALLOWED);
+    assert!(!folder.path().join(ROUTE).exists());
+}

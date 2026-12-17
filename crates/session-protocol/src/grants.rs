@@ -65,6 +65,7 @@
 //! | `hold_asks`, `answer_carried`, and the pushed `carry_answer`: a project's asks given to the host, and an accepted answer carried out (1.115) | yes | | | | | |
 //! | `follow_asks`, and the pushed `asks` and `ask_changed`: the asks a host holds (1.115) | yes | | | yes | | |
 //! | `phones`, `remove_phone`, and the pushed `phones_changed`: the phones paired with this host (1.116) | yes | yes | | | | |
+//! | `set_route`: the route phones come in on, turned on and off (1.116) | yes | | | | | |
 //! | `ask_grade`, a grade of a skill asked for from a terminal, and the pushed `grade_step` of it (1.63) | | yes | | | | |
 //! | `answer_grade`, `grade_step`, and the pushed `grade_asked` and `stop_grade`: running a grade a terminal asked for (1.63) | yes | | | | | |
 //! | `audit_skill_change`, a skill change at a terminal on an org's project, which the host writes in the event log (1.82) | | yes | | | | |
@@ -193,6 +194,9 @@
 //! - **Phones are the person's, at their own computer** (1.116, #9758, ADR 0136 §7 and §8). The
 //!   window and a terminal list them and take one out, which only removes power. Neither is
 //!   relayed: a runner has no phones. No agent's scope hears of them.
+//! - **Only the window lets phones in** (1.116, #9759, ADR 0136 §5 and §7): turning the route on
+//!   opens this machine to a network, so no terminal, agent or runner may, and it is relayed to
+//!   none.
 //! - **`phone` is granted nothing here** (1.116, ADR 0136 §2), and so has no column: a paired
 //!   phone speaks the client protocol alone, whose own table says what it may do, and no link of
 //!   this protocol is ever admitted as it.
@@ -324,6 +328,8 @@ pub enum Power {
     FollowAsks,
     /// `phones` and `remove_phone` (1.116, #9758), and hearing the pushed `phones_changed`.
     Phones,
+    /// `set_route` (1.116, #9759): turning the route phones come in on on or off.
+    LetPhonesIn,
     /// `stop`.
     Stop,
     /// `start_program` (and 1.0's `start`): a hosted program of any kind.
