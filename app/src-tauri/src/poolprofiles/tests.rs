@@ -1458,7 +1458,7 @@ fn the_code_group_shows_each_code_setting_with_its_choices_and_its_origin() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     };
     let tries = || {
-        let rows = code_settings_shown(&purlis_core::poolcode::read(config.path()), "builds");
+        let rows = code_settings_shown(&purlis_core::poolcode::read(config.path()), "builds", true);
         assert_eq!(rows.len(), 1, "{rows:?}");
         rows.into_iter().next().unwrap()
     };
@@ -1498,6 +1498,29 @@ fn the_code_group_shows_each_code_setting_with_its_choices_and_its_origin() {
     assert_eq!(
         (unreadable.value.as_str(), unreadable.origin),
         ("3", PoolCodeOrigin::FileUnreadable)
+    );
+}
+
+/// R-116 (#9364): where history comes from is shown only where the pool's link leaves this
+/// machine, picked by its words.
+#[test]
+fn where_history_comes_from_is_shown_only_where_the_link_leaves_this_machine() {
+    let config = tempfile::tempdir().unwrap();
+    let codes = purlis_core::poolcode::read(config.path());
+    let keys = |local| {
+        code_settings_shown(&codes, "builds", local)
+            .into_iter()
+            .map(|row| (row.key, row.value_said))
+            .collect::<Vec<_>>()
+    };
+    let tries = ("codeTries".to_owned(), "3".to_owned());
+    assert_eq!(keys(true), std::slice::from_ref(&tries));
+    assert_eq!(
+        keys(false),
+        [
+            tries,
+            ("codeSource".to_owned(), "Always over the link".to_owned())
+        ]
     );
 }
 

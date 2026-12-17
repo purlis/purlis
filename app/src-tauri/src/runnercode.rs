@@ -33,8 +33,11 @@ use purlis_session_protocol::session::CodeRef;
 
 use crate::hostedsessions::{HostLink, NotSent, ThisTry};
 
+mod forge;
 mod resume;
 mod tries;
+
+pub(crate) use forge::Asks as ForgeAsks;
 
 use purlis_core::codelink::kept;
 use purlis_session_protocol::code::SendId;
@@ -467,7 +470,8 @@ pub(crate) fn send(
     let repo = folder_of(root, rel)?;
     let leave_out = leave_out_of(root, rel)?;
     drops_pending(link);
-    let have = have_of(link, project, rel, sent);
+    let mut have = have_of(link, project, rel, sent);
+    forge::first(link, project, root, rel, &repo, None, &mut have);
     let mut budget = budget_of(link);
     let mut once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
@@ -596,7 +600,7 @@ pub(crate) fn send_ahead(
         let Some(branch) = codelink::current_branch(&repo) else {
             continue;
         };
-        send_committed(link, project, &repo, rel, &branch, sent)?;
+        send_committed(link, project, root, &repo, rel, &branch, sent)?;
     }
     Ok(())
 }
@@ -606,12 +610,14 @@ pub(crate) fn send_ahead(
 fn send_committed(
     link: &HostLink,
     project: &str,
+    root: &Path,
     repo: &Path,
     rel: String,
     branch: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    let have = have_of(link, project, &rel, sent);
+    let mut have = have_of(link, project, &rel, sent);
+    forge::first(link, project, root, &rel, repo, Some(branch), &mut have);
     let mut budget = budget_of(link);
     let held = whole_if_refused(&have, |have| {
         let scratch = scratch()?;
@@ -658,7 +664,7 @@ pub(crate) fn send_branch(
         .find(|rel| rel.rsplit('/').next() == Some(clone))
         .ok_or_else(|| format!("workspace {workspace} holds no repository {clone} to send"))?;
     let repo = folder_of(root, &rel)?;
-    send_committed(link, project, &repo, rel, branch, sent)
+    send_committed(link, project, root, &repo, rel, branch, sent)
 }
 
 /// What a send of the repository at `rel` that did not land says, `why`, a start's or one ahead

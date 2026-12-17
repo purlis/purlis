@@ -820,6 +820,8 @@ macro_rules! app_commands {
                 dockerpools::pool_held_runners,
                 dockerpools::send_leaves_out,
                 dockerpools::set_send_leaves_out,
+                dockerpools::send_from_forge,
+                dockerpools::set_send_from_forge,
                 updates::check_for_update,
                 updates::install_update,
                 updates::restart_to_update,
