@@ -1467,6 +1467,8 @@ pub const WINDOW_ONLY_CREDENTIALS: &[&str] = &[
     "vault_secret_rename",
     "vault_identity_put",
     "vault_identity_move",
+    // A replaced token's keyring item, removed again (#1528).
+    "vault_identity_remove_left",
     "finish_moving_vaults",
     // A plain-file vault's values moved into the keychain (#2071).
     "move_vault_to_keychain",

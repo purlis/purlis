@@ -570,8 +570,9 @@ once the new one is in place.
 keeps the box. Most reasons are not the token's: a provider's program that is missing or has
 moved (storing the token again pins the one found now), no network or a rate limit (read
 again), and a refused sign-in, which is the one case the tab says to replace the token for.
-A vault read through several variables has no box, since a box stores one token: start
-purlis from a shell that exports them and move them from the tab.
+A vault read through several variables has a row and a box for each, and each box stores that
+variable's token alone. An old token that could not be removed from the keyring is named in the
+tab, with **Remove it again**, until it is gone.
 
 **A chat starts from an allowlisted environment, not the app's whole one.** Whatever the app
 inherited — from a terminal it was started in, `launchctl setenv`, a login item — reaches a chat

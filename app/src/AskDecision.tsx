@@ -231,5 +231,6 @@ export function AskDecision({
 /** What a way that grants nothing asks of the settle guard: nothing. */
 const always = () => true;
 
-/** The most characters the reason box takes; the chat is told at most 200 of them. */
-export const REASON_TYPED_MOST = 400;
+/** The most characters a reason box takes: what the chat is told (`askoutcome::MOST_REASON`),
+ *  so no sentence is cut without the person seeing it (#2088). */
+export const REASON_TYPED_MOST = 200;

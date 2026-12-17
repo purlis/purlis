@@ -1,0 +1,166 @@
+[
+  {
+    "query": "Give me a tour of this repo.",
+    "should_trigger": true
+  },
+  {
+    "query": "Explain this repo to me.",
+    "should_trigger": true
+  },
+  {
+    "query": "Explain the repo purlis in the workspace smart-ide.",
+    "should_trigger": true
+  },
+  {
+    "query": "I'm new to this codebase, walk me through it.",
+    "should_trigger": true
+  },
+  {
+    "query": "What is this project and how is it laid out?",
+    "should_trigger": true
+  },
+  {
+    "query": "Show me around the api repo.",
+    "should_trigger": true
+  },
+  {
+    "query": "How is this repo organised?",
+    "should_trigger": true
+  },
+  {
+    "query": "Onboard me onto the billing service.",
+    "should_trigger": true
+  },
+  {
+    "query": "What does this repository do?",
+    "should_trigger": true
+  },
+  {
+    "query": "Where do I start reading in this repo?",
+    "should_trigger": true
+  },
+  {
+    "query": "Give me an overview of the web clone.",
+    "should_trigger": true
+  },
+  {
+    "query": "Help me get my bearings in this codebase.",
+    "should_trigger": true
+  },
+  {
+    "query": "I just cloned it. What am I looking at?",
+    "should_trigger": true
+  },
+  {
+    "query": "Summarise the structure of this repo for a newcomer.",
+    "should_trigger": true
+  },
+  {
+    "query": "How do people build and test this project? I've never seen it.",
+    "should_trigger": true
+  },
+  {
+    "query": "Walk me through the main folders.",
+    "should_trigger": true
+  },
+  {
+    "query": "Explain the architecture of this repo at a high level.",
+    "should_trigger": true
+  },
+  {
+    "query": "What are the important parts of this codebase?",
+    "should_trigger": true
+  },
+  {
+    "query": "Can you introduce me to the infra repo?",
+    "should_trigger": true
+  },
+  {
+    "query": "A short tour of the project, please, before we touch anything.",
+    "should_trigger": true
+  },
+  {
+    "query": "Fix the failing test in this repo.",
+    "should_trigger": false
+  },
+  {
+    "query": "Add a --json flag to the status command.",
+    "should_trigger": false
+  },
+  {
+    "query": "Build the project and tell me why it fails.",
+    "should_trigger": false
+  },
+  {
+    "query": "Commit these changes on a new branch.",
+    "should_trigger": false
+  },
+  {
+    "query": "Refactor the parser in this repo.",
+    "should_trigger": false
+  },
+  {
+    "query": "Run the linter and fix what it finds.",
+    "should_trigger": false
+  },
+  {
+    "query": "Update the dependencies of the web app.",
+    "should_trigger": false
+  },
+  {
+    "query": "Rename the config loader and update its callers.",
+    "should_trigger": false
+  },
+  {
+    "query": "Open a branch folder for issue 42.",
+    "should_trigger": false
+  },
+  {
+    "query": "Explain what a monad is.",
+    "should_trigger": false
+  },
+  {
+    "query": "What did we decide about retries?",
+    "should_trigger": false
+  },
+  {
+    "query": "Tidy this workspace's memory.",
+    "should_trigger": false
+  },
+  {
+    "query": "Log in to the staging dashboard.",
+    "should_trigger": false
+  },
+  {
+    "query": "Create a theme from our brand colour.",
+    "should_trigger": false
+  },
+  {
+    "query": "Is purlis up to date?",
+    "should_trigger": false
+  },
+  {
+    "query": "Hand this off to a new chat.",
+    "should_trigger": false
+  },
+  {
+    "query": "Delete the reporting workspace.",
+    "should_trigger": false
+  },
+  {
+    "query": "Write a session record, we're done.",
+    "should_trigger": false
+  },
+  {
+    "query": "What's the weather like?",
+    "should_trigger": false
+  },
+  {
+    "query": "Store this API token.",
+    "should_trigger": false
+  },
+  {
+    "query": "Translate this paragraph into French.",
+    "should_trigger": false
+  }
+]
