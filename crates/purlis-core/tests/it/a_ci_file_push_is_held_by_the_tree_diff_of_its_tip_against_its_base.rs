@@ -1271,12 +1271,8 @@ fn a_push_of_a_branch_behind_main_asks_nobody_and_says_why_and_the_ways_that_wor
     assert_eq!(
         said,
         "purlis holds pushes that change CI files. Nobody was asked, so the push will not \
-         happen: the branch is behind main. purlis makes the push as one commit on main, which \
-         would undo what main gained since, and a branch behind main counts as changing the CI \
-         files main changed since it was cut. Bring main in with `purlis worktree update \
-         --merge` and push again; or, for a branch no branch folder of this chat holds, cut a \
-         fresh branch folder off the default branch (`purlis worktree add <repo> <piece>`), \
-         bring the change in, and push it with `purlis worktree push`."
+         happen: the branch is behind \"main\", so a push would undo what it gained since. Merge \
+         it in from a branch folder (`purlis worktree update --merge`), then push."
     );
     assert!(held.every().is_empty(), "no ask waits");
     assert!(forge.log().is_empty(), "nothing was pushed");

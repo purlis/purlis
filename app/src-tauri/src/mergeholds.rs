@@ -65,8 +65,8 @@ use purlis_core::forge::proxy::MergeWaits;
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
-    self, Base, ByForge, HeadSha, Holds, Invalid, LandedRead, MergeKey, OnHost, Raised, Refreshed,
-    Repo, Request, Reread, Seen, TheLock, Watched,
+    self, Base, ByForge, HeadSha, Holds, Invalid, LandAs, LandedRead, MergeKey, OnHost, Raised,
+    Refreshed, Repo, Request, Reread, Seen, TheLock, Watched,
 };
 use purlis_core::mergequeued::{self, Queued};
 
@@ -806,13 +806,24 @@ pub fn handed(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
 /// **What the forge route's 403 says of a merge it handed over** as `answered` (#9728): ADR 0128
 /// D8.1's one sentence, then the ask named as its row in Asks draws it, which the app's answer
 /// ends with (#9752: never a second sentence that the person is asked); or why nobody was asked,
-/// such as a request that conflicts with its base.
+/// such as a request that conflicts with its base. The one sentence keeps the hook's rule (#9782):
+/// not another way, and, for a pinned request, a moved head is asked again pinned to it.
 pub(crate) fn route_said(request: &Request, answered: &Answer) -> String {
     use purlis_core::heldact::said;
     let requested = purlis_core::heldact::Requested::Merge(request.clone());
     match answered {
         Answer::MergeHeld { said: answer } => {
             let asked = said::asked(&requested);
+            let not = match request.act {
+                LandAs::Merge => "don't merge it another way",
+                LandAs::Enqueue => "don't merge or queue it another way",
+            };
+            let pinned = if request.pin.is_some() {
+                ", and if a push moves its head, ask again pinned to it"
+            } else {
+                ""
+            };
+            let asked = format!("{}; {not}{pinned}.", asked.trim_end_matches('.'));
             match answer.find(said::MERGE_NAMED) {
                 Some(at) => format!("{asked} {}", &answer[at..]),
                 None => asked,

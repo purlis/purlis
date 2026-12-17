@@ -474,12 +474,10 @@ fn ci_push(
     match world.trees.missing(&base, tip) {
         Ok(0) => {}
         Ok(_) => {
-            return Err(Refused::Behind(match &against {
-                Against::BranchTip => {
-                    format!("{} on the forge", shown_text(branch.as_str(), MOST_ENTRY))
-                }
-                Against::DefaultBranch(default) => shown_text(default.as_str(), MOST_ENTRY),
-            }));
+            return Err(match &against {
+                Against::BranchTip => Refused::BehindItsBranch(branch.as_str().to_owned()),
+                Against::DefaultBranch(default) => Refused::Behind(default.as_str().to_owned()),
+            });
         }
         Err(why) => return Err(Refused::CiDiff(why)),
     }

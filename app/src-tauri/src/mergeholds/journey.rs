@@ -297,11 +297,13 @@ fn a_held_enqueue_is_named_in_its_403_listed_in_asks_and_queued_by_the_persons_p
         "the row names the request, its repo and its head"
     );
     // #9752: one sentence that the person is asked, then the naming; never "in Asks" twice.
+    // #9782: that sentence keeps the hook's rule for a pinned request.
     assert_eq!(
         said,
         format!(
             "purlis holds merge-queue entries. It has asked the person; putting it in the merge \
-             queue happens when they approve it in Asks. The ask in Asks reads: \"{}\"",
+             queue happens when they approve it in Asks; don't merge or queue it another way, and \
+             if a push moves its head, ask again pinned to it. The ask in Asks reads: \"{}\"",
             row.says
         ),
         "the 403 names the ask as its row draws it"

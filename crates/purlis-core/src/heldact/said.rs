@@ -179,16 +179,19 @@ pub fn refused(why: &Refused) -> String {
              shown: {why}"
         ),
         Refused::CannotCheck(why) => super::cannot_check_said(why),
-        // Nobody is asked, and the chat is told why and the ways that work (#9746): a branch a
-        // chat did not cut from a folder of its own (a workflow's) has no folder to update.
+        // Nobody is asked, and the chat is told why and the way that works (#9746), in one sentence
+        // that fits whole in a withdrawn ask's line (#9782). Its base is quoted, and said once.
         Refused::Behind(base) => format!(
-            "{}. purlis makes the push as one commit on {base}, which would undo what {base} \
-             gained since, and a branch behind {base} counts as changing the CI files {base} \
-             changed since it was cut. Bring {base} in with `purlis worktree update --merge` and \
-             push again; or, for a branch no branch folder of this chat holds, cut a fresh \
-             branch folder off the default branch (`purlis worktree add <repo> <piece>`), bring \
-             the change in, and push it with `purlis worktree push`.",
-            super::behind_why(base)
+            "{}, so a push would undo what it gained since. Merge it in from a branch folder \
+             (`purlis worktree update --merge`), then push.",
+            super::behind_why(&super::prepare::quoted(base))
+        ),
+        // Its CI files are still compared with the default branch's tip, never this branch's
+        // (#9782), and what brings this branch's commits in is a merge of it, not of the base.
+        Refused::BehindItsBranch(branch) => format!(
+            "{} on the forge (CI files are compared with the default branch's tip): run \
+             `purlis worktree update --merge --base origin/<branch>`, then push.",
+            super::behind_why(&super::prepare::quoted(branch))
         ),
         Refused::ForkNotAllowed(repo) => format!(
             "The host does not let the person fork {}. Ask an owner to allow forks.",
