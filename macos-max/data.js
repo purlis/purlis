@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797542031096,
+  "lastUpdate": 1797543578371,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37840,6 +37840,126 @@ window.BENCHMARK_DATA = {
             "value": 131.5,
             "unit": "ms",
             "extra": "median of 10 switches: 131, 137, 117, 137, 133, 130, 132, 124, 124, 153 ms; worst 153 ms; commit c0518a7f8a4d87d98d9d7cf8dbfcaf3b71fa2d4a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7f0b28eaf73e5027e329ebd545e8d61ac3212c61",
+          "message": "A runner's commits come home from a big repository, and Your level stays on this machine (#9793, #9794) (#9800)\n\n* A pool's commits come home from a big repository (#9793)\n\nA fetch from a pool the workspace does not run on now has a base from the first: what this\ndesktop sent there, or the runner's own heads that are held here. A fetch refused as too large\nis not asked again until something changes, and the Inbox says once which limit it hit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* A chat starts on a pool where Your level is no sandbox (#9794)\n\nYour level is about chats on this machine, so a chat a pool's runner composes starts in the\nrunner's sandbox whatever it is here, and its tab says so. A lift made by hand for one chat is\nstill refused on a runner, now before anything else of the start is asked.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* A fetch from a pool offers only what was sent there (#9793)\n\nReview fixes. Each send notes the branch tips this machine sent, named by their commit, and a fetch\nfrom a pool the workspace does not run on offers those and what came back, and nothing else. The\nNotice of a refused fetch says whose limit it was and what clears it, and goes with its runner, its\npool or its repository.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* A start readied for a runner is started only there (#9794)\n\nReview fixes. What a runner says of its run is held to what was asked of it. A chat on a runner of\nits own, a Resume and the chats the window opens with a prompt are readied where they run, as the\nwindow's other starts are.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n* Review and CI fixes: a fetch from a pool offers only what was sent there (#9793, #9794)\n\nA branch a pool's runner names that neither came nor was sent there\nrefuses the fetch, and a pool whose branches can't be kept here is not\nasked. A left pool's too-large notice says a new chat clears it only\nwhere that helps.\n\nTests: the dispatch to a pool wrote a second [sandbox] table and its pool\nhad no runner, so both refusals were right; it now has one sandbox level,\nan event log and a pool with a runner, and reads what Approve answered.\nThe chat moved here has an event log, the rewritten branch is committed\nwith the tests' own identity, MOST_NOTED has its group, and the two-runner\nnotice test can fail.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1YYFZV94QPTD8FAKQ13EYP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T20:28:57Z",
+          "tree_id": "10e747c0ab3f2accd0461c2d8860aefde1d1a18c",
+          "url": "https://github.com/purlis/purlis/commit/7f0b28eaf73e5027e329ebd545e8d61ac3212c61"
+        },
+        "date": 1797543556549,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 40, 40, 40, 41, 41, 44, 41 ms; worst 46 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 43, 44, 44, 42, 43, 44, 45, 45 ms; worst 54 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 68, 52, 50, 51, 53, 51, 51, 51, 52 ms; worst 68 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 48, 54, 46, 46, 51, 47, 51, 47, 51 ms; worst 57 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 48, 43, 43, 37, 42, 45, 40, 41 ms; worst 48 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 304, 305, 330, 328, 309, 310, 314, 305, 335 ms; worst 335 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 41, 51, 54, 44, 52, 43, 46, 52, 44 ms; worst 54 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 130, 126, 138, 128, 124, 143, 122, 127, 141 ms; worst 143 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 39, 41, 41, 38, 41, 39, 40 ms; worst 46 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 38, 40, 36, 40, 38, 39, 39, 38, 41 ms; worst 42 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 38, 41, 43, 41, 44, 42, 43, 41, 42 ms; worst 44 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 41, 37, 41, 40, 43, 41, 44, 39, 43 ms; worst 44 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 46, 40, 46, 42, 45, 46, 53, 42 ms; worst 53 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 264, 258, 277, 283, 256, 265, 269, 262, 250 ms; worst 283 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 46, 50, 47, 42, 50, 47, 48, 48, 44 ms; worst 50 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 124, 154, 128, 129, 128, 130, 128, 127, 129 ms; worst 154 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
