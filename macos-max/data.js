@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797513092693,
+  "lastUpdate": 1797515964324,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37240,6 +37240,126 @@ window.BENCHMARK_DATA = {
             "value": 127.5,
             "unit": "ms",
             "extra": "median of 10 switches: 117, 117, 152, 153, 129, 126, 125, 125, 135, 142 ms; worst 153 ms; commit cb8dce45a10873dd2161b9332be22786d97284c1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "74512b73ef5ffd28ad165c4941aea96a12f4b9cc",
+          "message": "Phone inbox phase 1: the host keeps the asks and the rules for its clients (#9756, #9757) (#9786)\n\n* Home: away is worked out from every client, and quiet is each client's own (#9757)\n\npurlis-core gains homeclients: the rules the home holds about its clients.\nA client says when the person comes to it and leaves it. The window's word\nholds until it moves. A device's word lapses unless renewed. A connection\nthat ends keeps its client's quiet, and a removed device takes everything.\nSeen and snoozed stay the project's shared records on the home's machine.\nNothing is wired yet: that waits for the host holding asks (#9756) and the\nclient protocol (ADR 0135). No store and no wire change.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0MWPC75G3R2QWH1WVHAHW1\nPurlis-Persona: steward\n\n* Home clients: lapse time, one clock, registered devices and a bound (#9757)\n\n- leaves reads a lapsed device's end before clearing its word, so the\n  person counts away from the lapse and not from the late word.\n- A renewal never shortens a word, and away_since never answers a time\n  after the now it is asked at; the caller passes one monotonic clock.\n- Only the window and devices the caller registered are heard; removed\n  forgets a device's registration too, so a late word changes nothing.\n- At most MOST_DEVICES devices are registered; when the person last left\n  is kept once for the home, so an entry lives only while its client\n  says something (a word or Quiet).\n- Docs: a window that ends unsaid is ended by the caller; after a host\n  restart nothing is known until the first word; a device is named by\n  the id its key was pinned under, never one read from a message.\n- Tests for each, and for seen and snoozed reading the same through\n  any handle on the home's data home.\n- lib.rs: homeclients in alphabetical order.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA19QSXBPTKNAG810M8K2DK2\nPurlis-Persona: steward\n\n* Home clients tests: the registered home starts from an empty one (#9757)\n\nThe helper called itself, so the tests did not compile. The doc of a\ndevice's word now says when the caller says it: only while the phone's\napp is open in front and unlocked, so a pocketed or locked phone's word\nlapses.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1E2XDH69KP8FJEQAW19AVF\nPurlis-Persona: steward\n\n* Session host holds asks and takes their answers (#9756)\n\nSession protocol 1.115. The window gives its own host each project's open\npermission asks, for a chat here and for one on a runner alike. A client\nfollows them from a cursor and answers one once, by an id it made; a later\nanswer is told who was first. The window answers through the host too, and\ncarries each accepted answer out on the chat's hook. The host keeps the\nanswers' ids and outcomes 7 days (Machine, device-bound).\n\nPermission asks only, and only while a window holds the project.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1G1FR8XNKXJ6133XDDBBHA\nPurlis-Persona: steward\n\n* Asks held by the host: one clock, kept outcomes, and asks given again (#9756)\n\n- The time an answer names is checked against the host's time, which never steps back.\n- The window carries an answer out only on the ask whose digest it names, and reads from its own ask what another client is offered.\n- The window gives the next host its open asks where a host ends or its link is lost.\n- An outcome that did nothing is kept, so a retry is told the same.\n- The window answers on the hook itself where the host does not say in 5 seconds.\n- What a window says of an answer is cut and written out inertly.\n- One follow for each link, ids kept within a share for each client, and the store written whole only once it has doubled.\n- An outcome of a later version is read by its class, and an unknown field of an answer's once is refused.\n- An ask says who asks, and an answer from another client is called that.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1JWN33CF8180ZZ4J0G1EPV\nPurlis-Persona: steward\n\n* Asks held by the host: the four checks its first CI run failed (#9756, #9757)\n\n- The protocol version's doc says 1.115 once: a wrapped line of it began as a second entry.\n- The test of an answer that cannot be written puts a file where the store's folder was. A folder only missing is made again, so the write went through.\n- An answer the host took is carried out through the background door, not a raw spawn_blocking.\n- The window writes out inertly what it says of an answer, as it does every word of the asks it gives, and the host only cuts it. The host no longer depends on purlis-unicode, so the kind run's path filter stays as it is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1QFSAY8764FNZFX6MRYBRX\nPurlis-Persona: steward\n\n* Asks: the grown-answers-file test no longer locks itself out (#9756)\n\nIt held the store's lock through a statement that asked the store for a\ndigest, which takes the same lock, so it hung until its time limit. The\nguard is now let go of first. The sizes are set by hand, so the fill of\n20,000 answers is gone, and the test now asserts directly that no whole\nwrite was made.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1WS6FV3CANTSYRYQ80YFZ3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T12:57:53Z",
+          "tree_id": "5894bed32ffb2d64647fcbcb923e8352586147b4",
+          "url": "https://github.com/purlis/purlis/commit/74512b73ef5ffd28ad165c4941aea96a12f4b9cc"
+        },
+        "date": 1797515952676,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 43, 37, 40, 41, 42, 38, 43, 45 ms; worst 49 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 44, 46, 46, 44, 42, 43, 41, 43, 45 ms; worst 56 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 51, 45, 52, 47, 51, 46, 57, 46, 53 ms; worst 57 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 49, 51, 49, 49, 50, 50, 47, 52, 50 ms; worst 52 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 48, 43, 39, 35, 46, 41, 41, 49 ms; worst 49 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 314,
+            "unit": "ms",
+            "extra": "median of 10 switches: 337, 330, 310, 309, 305, 308, 330, 313, 315, 334 ms; worst 337 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 41, 47, 43, 42, 41, 38, 53, 37 ms; worst 53 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 136,
+            "unit": "ms",
+            "extra": "median of 10 switches: 125, 155, 152, 131, 146, 109, 159, 126, 129, 141 ms; worst 159 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 40, 56, 38, 37, 39, 39, 39, 41 ms; worst 56 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 37.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 37, 36, 42, 37, 39, 40, 37, 38 ms; worst 42 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 42, 41, 40, 48, 41, 43, 40, 43 ms; worst 48 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 41, 39, 43, 42, 40, 41, 44, 41 ms; worst 44 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 38, 46, 42, 42, 47, 44, 41, 45, 53 ms; worst 53 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 271, 264, 265, 256, 262, 259, 284, 255, 284, 257 ms; worst 284 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 41, 39, 49, 39, 48, 71, 47, 41, 47 ms; worst 71 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 122, 129, 129, 119, 128, 127, 127, 137, 147, 131 ms; worst 147 ms; commit 74512b73ef5ffd28ad165c4941aea96a12f4b9cc, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
