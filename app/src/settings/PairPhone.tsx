@@ -64,11 +64,12 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
     };
     const made = before.current.then(() => commands.pairPhone().catch(refused));
     void made.then((code) => {
-      if (left) return;
       if (code.status === "error") return end(code.error);
-      setStep({ at: "code", text: code.data, now: null });
-      // The step alone holds the code now, and only while it is drawn.
+      const text = code.data;
+      // The step alone holds the code from here, and only while it is drawn.
       code.data = "";
+      if (left) return;
+      setStep({ at: "code", text, now: null });
       stop = everyWhileShown(READ_EVERY, () => {
         void commands
           .phonesShown()
