@@ -185,6 +185,7 @@ mod behaviour;
 mod detailedlog;
 mod freshkept;
 #[cfg(unix)]
+mod hostedasks;
 mod hostedconfinement;
 #[cfg(unix)]
 mod hostedsessions;

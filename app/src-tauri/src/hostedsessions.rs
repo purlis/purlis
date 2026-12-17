@@ -2363,6 +2363,9 @@ struct Shared {
     /// Who says which chats are mid-turn in a workspace of a project the host saves, by the
     /// project's id: its plane's board (#2002).
     turns: Mutex<HashMap<String, Turns>>,
+    /// Who carries out the answers the host took to a project's asks, by the project's id
+    /// (#9756): the window that gave the host the asks.
+    asks_here: Mutex<HashMap<String, Arc<dyn crate::hostedasks::AsksHere>>>,
     /// Whether the host says the link to the runner is down (#9347).
     runner_down: std::sync::atomic::AtomicBool,
     /// Whether it last said it resumes a send (1.114).
@@ -5148,6 +5151,27 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                     let _ = client.call(Command::AnswerGrade { question, answer }).await;
                 });
             }
+            // An answer the host took to an ask this window gave it (#9756): carried out off the
+            // runtime, since it reads the plane.
+            Told::Pushed(Pushed::CarryAnswer(answer)) => {
+                let here = lock(&shared.asks_here).get(&answer.project).cloned();
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = answer.question;
+                    let outcome = match here {
+                        Some(here) => tokio::task::spawn_blocking(move || here.carry(&answer))
+                            .await
+                            .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::AnswerCarried { question, outcome })
+                        .await;
+                });
+            }
+            // A client's that follows them, which this window is not: it draws its own.
+            Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }
@@ -5371,6 +5395,10 @@ pub struct HostedSessions {
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
     skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
+    /// The project's permission asks, as this machine's host holds them (#9756).
+    asks: Arc<crate::hostedasks::AsksInTheHost>,
+    /// What wakes the thread that gives the host them, once it runs.
+    asks_moved: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 /// The chats the window was told are reconnecting, until each is reconnected, and who is told
@@ -5433,6 +5461,8 @@ impl HostedSessions {
             sent: Arc::default(),
             sending: Mutex::default(),
             skill_runs: Arc::default(),
+            asks: Arc::default(),
+            asks_moved: Mutex::default(),
         }
     }
 
@@ -6765,6 +6795,45 @@ fn ask_to_save(
     true
 }
 
+/// This machine's host, as a project's asks are given to it and answered through it (#9756): the
+/// project's link, with the project held on it.
+struct AsksHost {
+    link: Arc<HostLink>,
+    project: String,
+}
+
+impl AsksHost {
+    /// The host `holding`'s project is held on, which hands the answers it takes to `asks`' own
+    /// window from now on.
+    fn reached(holding: &Holding, asks: &crate::hostedasks::AsksInTheHost) -> Option<AsksHost> {
+        let (link, project) = held_on(holding, false)
+            .inspect_err(|why| {
+                tracing::warn!("purlis: the session host holds none of this project's asks: {why}");
+            })
+            .ok()?;
+        lock(&link.shared.asks_here).insert(project.clone(), asks.here()?);
+        Some(AsksHost { link, project })
+    }
+}
+
+impl crate::hostedasks::Host for AsksHost {
+    fn project(&self) -> &str {
+        &self.project
+    }
+
+    fn holds_asks(&self) -> bool {
+        self.link.version() >= purlis_session_protocol::session::HOLDS_ASKS
+    }
+
+    fn call(
+        &self,
+        command: Command,
+        within: Duration,
+    ) -> Result<Answer, purlis_session_protocol::session::Refusal> {
+        self.link.call_refused_within(command, within)
+    }
+}
+
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.
 fn forget(link: &HostLink, project: &str) {
     lock(&link.shared.savings).remove(project);
@@ -7828,6 +7897,48 @@ impl SessionHost for HostedSessions {
 
     fn hear_through(&self, relayed: Arc<Relayed>) {
         *lock(&self.relayed) = Some(relayed);
+    }
+
+    fn keeps_asks_of(&self, here: Arc<dyn crate::hostedasks::AsksHere>) {
+        self.asks.kept_by(here);
+    }
+
+    /// Given from a thread of its own, so nobody who says so waits on the host; a burst of moves
+    /// is one list.
+    fn asks_moved(&self) {
+        let mut moved = lock(&self.asks_moved);
+        if let Some(moved) = &*moved
+            && moved.send(()).is_ok()
+        {
+            return;
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let _ = tell.send(());
+        let (asks, holding) = (Arc::clone(&self.asks), self.holding());
+        let started = std::thread::Builder::new()
+            .name("asks-to-the-host".into())
+            .spawn(move || {
+                while told.recv().is_ok() {
+                    while told.try_recv().is_ok() {}
+                    let _ = asks.give(|| AsksHost::reached(&holding, &asks));
+                }
+            });
+        match started {
+            Ok(_) => *moved = Some(tell),
+            Err(why) => tracing::warn!(
+                "purlis: this project's asks were not given to the session host: {why}"
+            ),
+        }
+    }
+
+    fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
+        let holding = self.holding();
+        self.asks.answer(
+            || AsksHost::reached(&holding, &self.asks),
+            session,
+            ask,
+            option,
+        )
     }
 
     /// Told to each link the project is held on in a runner's own checkout from its next hold

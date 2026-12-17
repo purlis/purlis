@@ -1679,7 +1679,12 @@ fn a_permission_ask_the_host_hears_is_held_in_the_window_and_answered_there() {
         .clone();
     heard
         .hooks
-        .answer(id, &ask.id.to_string(), &allow.id)
+        .answer(
+            id,
+            &ask.id.to_string(),
+            &allow.id,
+            crate::asking::the_window(),
+        )
         .expect("answered in the window");
 
     assert_eq!(

@@ -3075,7 +3075,7 @@ impl Hooks {
         move || crate::asking::tell(&plane, &asks, &told)
     }
 
-    /// Answers chat `session`'s ask `ask` with `option`, as the operator in the window, on the
+    /// Answers chat `session`'s ask `ask` with `option`, from `by`, on the
     /// hook that waits on it; then tells the window the asks as they now are, answered or not.
     ///
     /// **An ask whose hook timed out is answered all the same** (#6007): the answer waits for
@@ -3086,13 +3086,13 @@ impl Hooks {
         session: u32,
         ask: &str,
         option: &str,
+        by: purlis_core::harness::asks::Answerer,
     ) -> Result<Option<purlis_core::harness::hooked::lapsed::Late>, String> {
         use purlis_core::eventlog::stops::{AskAnswered, Stop};
         use purlis_core::harness::asks::Refused;
         let id: purlis_core::harness::asks::AskId = ask.parse()?;
         let chat = session.to_string();
         let now = std::time::Instant::now();
-        let by = crate::asking::the_window();
         // R-229: the ask's group, read from the ask before it is answered and held no more.
         let group = self.group_of(&id, now);
         let answered = match self.asks.answer(&chat, &id, option, by, now) {

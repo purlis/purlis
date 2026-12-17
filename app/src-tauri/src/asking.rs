@@ -1302,18 +1302,24 @@ pub fn snoozed_apart(
 /// Answers chat `session`'s ask `ask` with its option `option`, as the operator in this window.
 ///
 /// The answer goes back on the channel the ask came on, the chat's own permission hook, and
-/// the harness carries it out; nothing is typed into the chat. The first answer wins: one that
-/// comes too late, twice, or for another chat's ask is refused with a sentence saying why.
+/// the harness carries it out; nothing is typed into the chat. It goes through this machine's
+/// session host, which holds the ask (#9756), and is waited for off the window's thread. The
+/// first answer wins: one that comes too late, twice, or for another chat's ask is refused with
+/// a sentence saying why.
 #[tauri::command]
 #[specta::specta]
-pub fn answer_ask(
+pub async fn answer_ask(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     session: u32,
     ask: String,
     option: String,
 ) -> Result<(), String> {
-    planes.held(&plane)?.answer_ask(session, &ask, &option)
+    let held = planes.held(&plane)?;
+    crate::answer("answer_ask", "answering an ask", move || {
+        held.answer_ask(session, &ask, &option)
+    })
+    .await
 }
 
 /// The window, as an answerer: a Tauri command is invoked only by the app's own window, which
@@ -1667,7 +1673,7 @@ pub fn sandbox_host(
 /// every character that draws as nothing (one that turns the text around, or hides what
 /// follows) written out as its escape, so a folder's or a chat's name cannot make the line read
 /// as something else, in the Inbox or on a pane.
-fn said_inertly(says: &str) -> String {
+pub(crate) fn said_inertly(says: &str) -> String {
     purlis_core::harness::model::Summary::of(&purlis_core::dispatchgrant::inert(says))
         .as_str()
         .to_owned()
