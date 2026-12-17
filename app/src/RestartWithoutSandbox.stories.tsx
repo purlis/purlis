@@ -14,7 +14,7 @@ import type { Catalogued, Offer } from "./actions";
 import { ChatMenuButton } from "./Menus";
 import { RestartWithoutSandbox } from "./RestartWithoutSandbox";
 import { HELD_SAID } from "./sandboxSwitch";
-import { untilFocused, untilFocusWithin, untilVisible } from "./stories.testkit";
+import { untilFocused, untilFocusWithin, untilSettled, untilVisible } from "./stories.testkit";
 
 /** What the faked core was asked to restart, since the story began. */
 const asked = fn();
@@ -100,6 +100,9 @@ const opened = (named: string) => async () => {
   screen.getByRole("button", { name: "More for steward 4" }).focus();
   await userEvent.keyboard("{Enter}");
   await untilFocusWithin(() => screen.queryByRole("menu"), "The menu takes the keyboard");
+  // Settled before Restart opens: its submenu is placed beside the row where the row then is, and
+  // a row still sliding in leaves it a part of a pixel off, so its words a pixel higher or lower.
+  await untilSettled(screen.getByRole("menu"));
   const restarts = () => screen.queryByRole("menuitem", { name: "Restart" });
   await userEvent.keyboard("{ArrowDown}");
   await untilFocused(restarts, "The arrow reaches Restart");
@@ -107,6 +110,7 @@ const opened = (named: string) => async () => {
   const first = () => screen.queryByRole("menuitem", { name: "Restart chat" });
   await untilFocused(first, "Restart opens on its first row");
   await untilVisible(() => screen.queryByRole("menuitem", { name: named }), "its row is shown");
+  await untilSettled(screen.getByRole("menuitem", { name: named }));
 };
 
 /** A chat in the sandbox. */
