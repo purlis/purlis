@@ -14,7 +14,7 @@ import type { Catalogued, Offer } from "./actions";
 import { ChatMenuButton } from "./Menus";
 import { RestartWithoutSandbox } from "./RestartWithoutSandbox";
 import { HELD_SAID } from "./sandboxSwitch";
-import { untilFocused, untilFocusWithin } from "./stories.testkit";
+import { untilFocused, untilFocusWithin, untilVisible } from "./stories.testkit";
 
 /** What the faked core was asked to restart, since the story began. */
 const asked = fn();
@@ -100,7 +100,7 @@ const opened = (named: string) => async () => {
   screen.getByRole("button", { name: "More for steward 4" }).focus();
   await userEvent.keyboard("{Enter}");
   await untilFocusWithin(() => screen.queryByRole("menu"), "The menu takes the keyboard");
-  await expect(await screen.findByRole("menuitem", { name: named })).toBeVisible();
+  await untilVisible(() => screen.queryByRole("menuitem", { name: named }), "its row is shown");
 };
 
 /** A chat in the sandbox. */

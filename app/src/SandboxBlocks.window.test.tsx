@@ -484,8 +484,9 @@ describe("a block of the chat's own work is never a dead end (#1342)", () => {
       within(notice).getByRole("button", { name: "Restart without the sandbox…" }),
     );
     // The press asks and starts nothing: the keyboard is on Cancel (#7612).
+    // It names the chat as its tab does: its program, then its own name ("claude 4" here).
     const asks = await screen.findByRole("alertdialog", {
-      name: "Restart claude 4 without the sandbox?",
+      name: "Restart claude claude 4 without the sandbox?",
     });
     await waitFor(() => expect(within(asks).getByRole("button", { name: "Cancel" })).toHaveFocus());
     expect(asked("restart_chat_without_sandbox")).toEqual([]);

@@ -178,6 +178,8 @@ function core(now: Core) {
       if (cmd === "owed_restarts") return now.owed ?? [];
       if (cmd === "chats_on_older_sandbox") return now.older;
       if (cmd === "chats_level_why") return now.levels ?? [];
+      // Answered, as the core always does: the window asks which chats are hibernated after it.
+      if (cmd === "chats_noticed") return [];
       if (cmd === "hibernated_chats") return now.hibernated ?? [];
       if (cmd === "restart_chat_without_sandbox") return { ...CHAT, session: 11, resumed: "c1" };
       if (cmd === "restart_chat") {
@@ -567,19 +569,19 @@ describe("a chat's sandbox, switched from its list (#7612)", () => {
     expect(asked("restart_chat")).toEqual([]);
   });
 
-  it("says why it is off: policy, the chat's pool, or a chat to wake first", async () => {
-    for (const [now, why] of [
-      [{ levels: [{ ...LEVEL, switch_held: "policy" }] }, HELD_SAID.policy],
-      [{ levels: [{ ...LEVEL, switch_held: "pool" }] }, HELD_SAID.pool],
-      [{ levels: [LEVEL], hibernated: [4] }, WAKE_FIRST],
-    ] as [Partial<Core>, string][]) {
-      await aChat(now);
-      const row = within(await chatMenu()).getByRole("menuitem", { name: WITHOUT });
-      expect(row).toHaveAttribute("aria-disabled", "true");
-      expect(row).toHaveAccessibleDescription(why);
-      cleanup();
-      clearMocks();
-    }
+  const HELD: [string, Partial<Core>, string][] = [
+    ["policy", { levels: [{ ...LEVEL, switch_held: "policy" }] }, HELD_SAID.policy],
+    ["the chat's pool", { levels: [{ ...LEVEL, switch_held: "pool" }] }, HELD_SAID.pool],
+    ["a chat to wake first", { levels: [LEVEL], hibernated: [4] }, WAKE_FIRST],
+  ];
+  it.each(HELD)("says why it is off: %s", async (_, now, why) => {
+    const { asked } = await aChat(now);
+    // Which chats are hibernated is the last thing the window asks of its chats' states.
+    await waitFor(() => expect(asked("hibernated_chats")).not.toEqual([]));
+    await settled();
+    const row = within(await chatMenu()).getByRole("menuitem", { name: WITHOUT });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveAccessibleDescription(why);
   });
 
   it("restarts a chat without the sandbox in it again, from the same place, after one question", async () => {

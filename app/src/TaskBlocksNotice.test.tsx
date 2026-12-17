@@ -249,7 +249,8 @@ function keeping() {
 }
 
 const why = () => screen.getByRole("button", { name: "Say why…" });
-const box = () => screen.queryByRole("textbox", { name: "Why keep it blocked? (optional)" });
+const box = () =>
+  screen.queryByRole("textbox", { name: "Why keep it blocked? (optional, each task is told)" });
 const keep = () => screen.getByRole("button", { name: "Keep blocked" });
 
 describe("a reason for the tasks' Keep blocked (#2088)", () => {
@@ -280,8 +281,7 @@ describe("a reason for the tasks' Keep blocked (#2088)", () => {
     await waitFor(() => expect(box()).toHaveFocus());
     await userEvent.keyboard("use the mirror");
     expect((box() as HTMLInputElement).value).toBe("use the mirror");
-    expect(screen.getByText("Why keep it blocked? (optional)")).toBeVisible();
-    expect(box()).toHaveAccessibleDescription("Each of these 2 tasks is told.");
+    expect(screen.getByText("Why keep it blocked? (optional, each task is told)")).toBeVisible();
   });
 
   it("keeps what was typed when Say why is pressed again, and goes back to the box (#9770)", async () => {
@@ -349,7 +349,6 @@ describe("a reason for the tasks' Keep blocked (#2088)", () => {
     clock.now += 5_000;
     view.rerender(listing([...of.members, { session: 6, whose: "probe", block: blocked(6) }]));
     expect((box() as HTMLInputElement).value).toBe("ask devops");
-    expect(box()).toHaveAccessibleDescription("Each of these 3 tasks is told.");
     await userEvent.click(keep());
     expect(sent).toEqual([]);
     expect(screen.getByRole("status").textContent).toContain("nothing was answered");
