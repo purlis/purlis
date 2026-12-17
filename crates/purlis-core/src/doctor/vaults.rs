@@ -227,8 +227,8 @@ fn program_row(ctx: &Ctx, program: &str, vaults: &[Vault]) -> Row {
     }
 }
 
-/// The row's name.
-pub(super) const TOKENS: &str = "vault tokens";
+/// The row's name, which the app's Doctor finds the row by.
+pub const TOKENS: &str = "vault tokens";
 
 /// The `vault tokens` row for the project `d` answers for, or `None`. None for the preflight
 /// a chat's start runs, as for any doctor run inside a chat ([`token_row`]).
@@ -236,7 +236,12 @@ pub(super) fn identity_tokens(d: &Doctor) -> Option<Row> {
     if !d.has_plane || d.preflight {
         return None;
     }
-    token_row(&Ctx::new(&d.root, Env::from_process()))
+    token_row(&tokens_ctx(d))
+}
+
+/// What the `vault tokens` row and its tabs to open are both read through.
+fn tokens_ctx(d: &Doctor) -> Ctx {
+    Ctx::new(&d.root, Env::from_process())
 }
 
 /// [`identity_tokens`] for the project `ctx` names: `None` where no vault declares an identity,
@@ -256,7 +261,8 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
     let mut names: Vec<String> = registry::vaults(&doc).keys().cloned().collect();
     names.sort();
     let mut said: Vec<String> = Vec::new();
-    let (mut nowhere, mut here_only, mut left_behind) = (false, false, false);
+    let (mut nowhere, mut here_only) = (false, false);
+    let mut left_behind: Vec<String> = Vec::new();
     let mut kept_nowhere: Vec<String> = Vec::new();
     for name in names {
         let Ok(vault) = registry::vault_in(&doc, &name) else {
@@ -264,13 +270,16 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
         };
         // What a store replaced and could not remove (#1528): a token nothing reads.
         for left in identity::left_behind(ctx, &vault.name) {
-            left_behind = true;
+            let quoted = format!("'{}'", crate::personas::one_line(&vault.name));
             said.push(format!(
-                "'{}': an old token is still in {} (service {})",
-                crate::personas::one_line(&vault.name),
+                "{quoted}: an old token is still in {} (service {}, account {})",
                 crate::secrets::keyring::STORE_NAME,
-                crate::personas::one_line(&left.service)
+                crate::personas::one_line(&left.service),
+                crate::personas::one_line(&left.account)
             ));
+            if !left_behind.contains(&quoted) {
+                left_behind.push(quoted);
+            }
         }
         for bound in identity::held(ctx, &vault) {
             // A token declared as kept in the keyring is read through no variable (#1527).
@@ -309,12 +318,19 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
         return None;
     }
     let detail = said.join("; ");
-    let remove = "Open that vault's tab in the app and press Remove it again.";
+    // It names the vault, so the window's Go to finds its tab (`placedControls.ts`).
+    let remove = format!(
+        "Open the tab of {} in the app and press Remove it again.",
+        match left_behind.as_slice() {
+            [one] => format!("vault {one}"),
+            several => format!("each of these vaults: {}", several.join(", ")),
+        }
+    );
     if !nowhere && !here_only {
-        return Some(if left_behind {
-            Row::warn(TOKENS, detail, remove)
-        } else {
+        return Some(if left_behind.is_empty() {
             Row::ok(TOKENS, detail)
+        } else {
+            Row::warn(TOKENS, detail, remove)
         });
     }
     // True with a window and without one: the tab where the app is used, the export where it
@@ -366,21 +382,23 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
             crate::secrets::setup::COMMITTED_ONLY
         ));
     }
-    if left_behind {
+    if !left_behind.is_empty() {
         hint.push(' ');
-        hint.push_str(remove);
+        hint.push_str(&remove);
     }
     Some(Row::warn(TOKENS, detail, hint))
 }
 
-/// The vaults whose tab has something to do about a token, by name, in the row's order (#1528):
-/// a variable found nowhere, or an item left behind. What the app's Doctor offers to open. Reads
-/// no keyring.
-pub fn token_tabs(root: &std::path::Path) -> Vec<String> {
-    tabs_to_open(&Ctx::new(root, Env::from_process()))
+impl Doctor {
+    /// The vaults whose tab has something to do about a token, by name, in the row's order
+    /// (#1528): a variable found nowhere, or an item left behind. What the app's Doctor offers to
+    /// open, read as [`TOKENS`]'s row is. Reads no keyring.
+    pub fn token_tabs(&self) -> Vec<String> {
+        tabs_to_open(&tokens_ctx(self))
+    }
 }
 
-/// [`token_tabs`], for the project `ctx` answers for.
+/// [`Doctor::token_tabs`], for the project `ctx` answers for.
 fn tabs_to_open(ctx: &Ctx) -> Vec<String> {
     use crate::secrets::identity::{self, Held};
     let Ok(doc) = registry::load_registry(ctx) else {
