@@ -972,6 +972,13 @@ fn holds_commit(repo: &Path, oid: &str) -> bool {
 /// header, as git's bundle format writes it (a `-` line each, before the blank line that ends
 /// it), never from what git says of it. Only full commit names are read.
 fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
+    let mut needs = prerequisite_lines(path)?;
+    needs.retain(|oid| an_oid(oid));
+    Ok(needs)
+}
+
+/// What each prerequisite line of the bundle at `path` names, whether a full commit name or not.
+fn prerequisite_lines(path: &Path) -> Result<Vec<String>, Refused> {
     use std::io::BufRead;
     let unread = |why: std::io::Error| Refused::Git(format!("the bundle could not be read: {why}"));
     let mut lines =
@@ -983,10 +990,7 @@ fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
         }
         if let Some(rest) = line.strip_prefix(b"-") {
             let oid = rest.split(|byte| *byte == b' ').next().unwrap_or_default();
-            let oid = String::from_utf8_lossy(oid).into_owned();
-            if an_oid(&oid) {
-                needs.push(oid);
-            }
+            needs.push(String::from_utf8_lossy(oid).into_owned());
         }
     }
     Ok(needs)
@@ -1876,6 +1880,9 @@ pub fn fetch_back_beside(
 /// offered nothing. A fetch from a pool offers only what was sent there, and a branch whose commit
 /// neither came nor is reached from the offer refuses the whole fetch: a runner leaves out of its
 /// bundle only what the offer reaches.
+///
+/// **What a fetch keeps is held to what was offered.** A bundle cut against a commit the offer
+/// does not reach is refused, in the same words whether or not this machine holds that commit.
 pub fn fetch_back_left(
     repo: &Path,
     pool: &str,
@@ -1898,6 +1905,12 @@ pub fn fetch_back_left(
     let offered = have.clone();
     let through = |have: Vec<String>, into: &Path| {
         let (heads, wrote) = through(have, into)?;
+        if wrote {
+            let needs = prerequisite_lines(into).map_err(|why| why.to_string())?;
+            if !needs.is_empty() && !all_reached_from(repo, &needs, &offered) {
+                return Err(CUT_AGAINST_MORE.to_owned());
+            }
+        }
         let carries = if wrote {
             heads_of(repo, into).map_err(|why| why.to_string())?
         } else {
@@ -1918,12 +1931,25 @@ pub fn fetch_back_left(
     fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
 }
 
+/// Why a fetch from a pool is refused whose bundle was cut against a commit the offer does not
+/// reach: the same words whether or not this machine holds it.
+const CUT_AGAINST_MORE: &str =
+    "the runner's bundle was cut against a commit it was not offered, so nothing was fetched";
+
 /// Whether `oid`, a full commit name, is one of `from`, or one they reach.
 fn reached_from(repo: &Path, oid: &str, from: &[String]) -> bool {
-    if from.is_empty() || !an_oid(oid) {
+    all_reached_from(repo, std::slice::from_ref(&oid.to_owned()), from)
+}
+
+/// Whether each of `oids`, full commit names, is one of `from`, or one they reach: false where
+/// `repo` does not hold one, as where it does and `from` does not reach it.
+fn all_reached_from(repo: &Path, oids: &[String], from: &[String]) -> bool {
+    if from.is_empty() || oids.is_empty() || !oids.iter().all(|oid| an_oid(oid)) {
         return false;
     }
-    let mut args = vec!["rev-list", "--max-count=1", oid, "--not"];
+    let mut args = vec!["rev-list", "--max-count=1"];
+    args.extend(oids.iter().map(String::as_str));
+    args.push("--not");
     args.extend(from.iter().map(String::as_str));
     args.push("--");
     run(repo, &args).is_ok_and(|ran| ran.ok() && ran.out.trim().is_empty())
