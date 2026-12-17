@@ -14527,7 +14527,7 @@ fn a_chat_on_a_pool_restarted_without_the_sandbox_is_refused_before_its_runner_i
         .expect("it starts");
 
     let refused = chats
-        .restart_without_sandbox(session, SIZE)
+        .restart_without_sandbox(session, None, SIZE)
         .expect_err("a runner starts its chats in their sandbox");
 
     assert_eq!(refused, crate::hostedsessions::SANDBOXED_ON_A_RUNNER);
