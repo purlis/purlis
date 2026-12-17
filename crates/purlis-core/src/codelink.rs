@@ -1905,11 +1905,13 @@ pub fn fetch_back_left(
     let offered = have.clone();
     let through = |have: Vec<String>, into: &Path| {
         let (heads, wrote) = through(have, into)?;
-        if wrote {
-            let needs = prerequisite_lines(into).map_err(|why| why.to_string())?;
-            if !needs.is_empty() && !all_reached_from(repo, &needs, &offered) {
-                return Err(CUT_AGAINST_MORE.to_owned());
-            }
+        let needs = if wrote {
+            prerequisite_lines(into).map_err(|why| why.to_string())?
+        } else {
+            Vec::new()
+        };
+        if !needs.is_empty() && !all_reached_from(repo, &needs, &offered) {
+            return Err(CUT_AGAINST_MORE.to_owned());
         }
         let carries = if wrote {
             heads_of(repo, into).map_err(|why| why.to_string())?
@@ -1926,6 +1928,12 @@ pub fn fetch_back_left(
                 head.name
             ));
         }
+        if !carries.is_empty()
+            && !carries_all_it_needs(repo, into, &needs, &carries, scratch)
+                .map_err(|why| why.to_string())?
+        {
+            return Err(CARRIES_TOO_LITTLE.to_owned());
+        }
         Ok((heads, wrote))
     };
     fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
@@ -1935,6 +1943,89 @@ pub fn fetch_back_left(
 /// reach: the same words whether or not this machine holds it.
 const CUT_AGAINST_MORE: &str =
     "the runner's bundle was cut against a commit it was not offered, so nothing was fetched";
+
+/// Why a fetch from a pool is refused whose bundle does not itself carry all that its branches
+/// need beyond its prerequisites: the same words whatever this machine holds.
+const CARRIES_TOO_LITTLE: &str = "the runner's bundle does not carry all that its branches need \
+     beyond what it was offered, so nothing was fetched";
+
+/// **Whether the bundle at `bundle` carries all that its refs `carries` need beyond `bases`**,
+/// its prerequisites, each of which the offer reaches. The bundle is fetched into a repository
+/// made in `scratch` that holds those commits and their files alone, fetched from `repo` with
+/// no history (`--depth=1`), so git finds no object and no delta's base in anything else this
+/// machine holds; the repository goes after. git's exit status alone: nothing of the pack is
+/// read here.
+fn carries_all_it_needs(
+    repo: &Path,
+    bundle: &Path,
+    bases: &[String],
+    carries: &[Ref],
+    scratch: &Path,
+) -> Result<bool, Refused> {
+    let apart = scratch.join("offered");
+    let _ = std::fs::remove_dir_all(&apart);
+    let made = run(scratch, &["init", "--quiet", &text_of(&apart)?])?;
+    if !made.ok() {
+        return Err(git_failed("make a repository to check the bundle in", &made));
+    }
+    let answer = taken_apart(repo, &apart, bundle, bases, carries);
+    let _ = std::fs::remove_dir_all(&apart);
+    answer
+}
+
+/// [`carries_all_it_needs`], in the repository made at `apart`.
+fn taken_apart(
+    repo: &Path,
+    apart: &Path,
+    bundle: &Path,
+    bases: &[String],
+    carries: &[Ref],
+) -> Result<bool, Refused> {
+    let fetch = |rest: Vec<String>| -> Result<git::Run, Refused> {
+        let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
+        args.extend(rest);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        git::run_network(apart, None, &args).map_err(git_missing)
+    };
+    let fetching = [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+    ]
+    .map(str::to_owned);
+    if !bases.is_empty() {
+        // Each base by its commit, which the clone serves only so asked.
+        let mut rest = vec![
+            "-c".to_owned(),
+            "uploadpack.allowAnySHA1InWant=true".to_owned(),
+        ];
+        rest.extend(fetching.clone());
+        rest.extend(["--depth=1".to_owned(), text_of(repo)?]);
+        rest.extend(bases.iter().cloned());
+        let ran = fetch(rest)?;
+        if !ran.ok() {
+            return Err(git_failed("hold what the pool was offered apart", &ran));
+        }
+    }
+    let mut rest = fetching.to_vec();
+    rest.push(text_of(bundle)?);
+    rest.extend(
+        carries
+            .iter()
+            .enumerate()
+            .map(|(n, one)| format!("+{}:refs/purlis/offered/{n}", one.name)),
+    );
+    Ok(fetch(rest)?.ok())
+}
+
+/// `path` as git is given it, or a refusal where it is not text.
+fn text_of(path: &Path) -> Result<String, Refused> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Refused::Git(format!("{} is not a path git can be given", path.display())))
+}
 
 /// Whether `oid`, a full commit name, is one of `from`, or one they reach.
 fn reached_from(repo: &Path, oid: &str, from: &[String]) -> bool {
