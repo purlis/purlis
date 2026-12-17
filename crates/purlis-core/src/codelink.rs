@@ -49,9 +49,10 @@ pub mod wants;
 mod folder;
 pub use folder::{branch_folder_of, stand};
 pub use moving::{
-    AT_RUNNER, MOVED, RAN_AT_RUNNER, SENT_TO, Work, bring_home, bundle_work, ended_runs,
-    forget_run, forget_sent, give_work, note_sent, receive_over, retire_runs, run_ended, sent,
-    sent_to_run, take_over, take_work_back, take_work_fresh, work_of,
+    AT_RUNNER, LEFT, LeftBehind, MOVED, RAN_AT_RUNNER, SENT_TO, Work, bring_home, bundle_work,
+    ended_runs, forget_pool, forget_run, forget_sent, give_work, left_by_pools_forgotten,
+    note_sent, receive_over, retire_runs, run_ended, sent, sent_to_run, take_over, take_work_back,
+    take_work_fresh, work_of,
 };
 #[cfg(unix)]
 pub use seed::{Seeded, git_too_old, seed, seed_home};
@@ -1945,7 +1946,10 @@ fn none_unoffered(
     carries: &[Ref],
     offered: &[String],
 ) -> Result<(), String> {
-    let left: Vec<&Ref> = heads.iter().filter(|head| !carries.contains(head)).collect();
+    let left: Vec<&Ref> = heads
+        .iter()
+        .filter(|head| !carries.contains(head))
+        .collect();
     let oids: Vec<String> = left.iter().map(|head| head.oid.clone()).collect();
     // One git for every head where all are offered, which is every honest fetch.
     if oids.is_empty() || all_reached_from(repo, &oids, offered) {
@@ -1991,7 +1995,10 @@ fn carries_all_it_needs(
     let _ = std::fs::remove_dir_all(&apart);
     let made = run(scratch, &["init", "--quiet", &text_of(&apart)?])?;
     if !made.ok() {
-        return Err(git_failed("make a repository to check the bundle in", &made));
+        return Err(git_failed(
+            "make a repository to check the bundle in",
+            &made,
+        ));
     }
     let answer = taken_apart(repo, &apart, bundle, bases, carries);
     let _ = std::fs::remove_dir_all(&apart);

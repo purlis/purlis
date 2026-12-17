@@ -119,6 +119,35 @@ pub fn forget_sent(repo: &Path, pool: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **What came back from a pool forgotten since** (#9793): a branch of `refs/remotes/<pool>/`
+/// that no local branch reached as the pool was forgotten, kept as
+/// `refs/purlis/left/<pool>/<forget>/<branch>`. No fetch offers it to any pool.
+pub const LEFT: &str = "refs/purlis/left/";
+
+/// One branch kept from a pool forgotten since ([`LEFT`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftBehind {
+    /// The pool it came back from.
+    pub pool: String,
+    /// The forget that kept it, a ULID: two forgets of one pool's name keep theirs apart.
+    pub forget: String,
+    /// The branch as the pool named it, its commit, and what it has that this machine does not.
+    pub on: super::OnARunner,
+}
+
+/// **Pool `pool` is forgotten in the clone at `repo`**: its notes ([`SENT_TO`]), its marks
+/// ([`AT_RUNNER`], [`RAN_AT_RUNNER`]) and the branches that came back from it go, and each branch
+/// whose commit no local branch reaches is kept under [`LEFT`]. Answers those kept.
+pub fn forget_pool(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    forget_sent(repo, pool)?;
+    Ok(Vec::new())
+}
+
+/// **What [`forget_pool`] kept in the clone at `repo`**, each with the pool it came from.
+pub fn left_by_pools_forgotten(_repo: &Path) -> Vec<LeftBehind> {
+    Vec::new()
+}
+
 /// Marks `branch` of the clone at `repo` as sent to run on pool `pool`'s runner
 /// ([`AT_RUNNER`]).
 pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused> {

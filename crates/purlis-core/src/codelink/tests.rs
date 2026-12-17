@@ -1634,10 +1634,16 @@ fn other_made_on(runner: &Path, base: &str) -> String {
 /// What [`fetch_back_left`] from `builds` answers when the runner gives the bundle at `bundle`
 /// and names `heads`.
 fn left_fetch_given(world: &World, bundle: &Path, heads: Vec<Ref>) -> Result<Vec<Ref>, Refused> {
-    fetch_back_left(&world.desktop, "builds", false, &world.scratch(), |_, into| {
-        std::fs::copy(bundle, into).map_err(|why| why.to_string())?;
-        Ok((heads, true))
-    })
+    fetch_back_left(
+        &world.desktop,
+        "builds",
+        false,
+        &world.scratch(),
+        |_, into| {
+            std::fs::copy(bundle, into).map_err(|why| why.to_string())?;
+            Ok((heads, true))
+        },
+    )
 }
 
 /// A fetch from a pool keeps to what was offered: a bundle cut against a commit the pool was not
@@ -1676,7 +1682,9 @@ fn a_bundle_cut_against_a_commit_not_offered_is_refused_whether_or_not_it_is_hel
         let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
 
         assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
-        answer.expect_err("cut against a commit not offered").to_string()
+        answer
+            .expect_err("cut against a commit not offered")
+            .to_string()
     };
 
     assert_eq!(refused(true), refused(false));
@@ -1844,6 +1852,103 @@ fn a_branch_at_a_commit_neither_carried_nor_offered_is_refused_on_every_fetch_of
 
     assert_eq!(said(&held), said(&"1".repeat(40)));
     assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// The names of `repo`'s refs under `prefix`.
+fn ref_names(repo: &Path, prefix: &str) -> Vec<String> {
+    git(repo, &["for-each-ref", "--format=%(refname)", prefix])
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A pool forgotten takes its notes, its marks and the branches that came back from it. A branch
+/// whose commits no local branch has is kept apart, listed as forgotten, and a pool added again
+/// under the name is offered none of it.
+#[test]
+fn a_forgotten_pools_branches_are_kept_apart_where_nothing_here_has_them_and_never_offered() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    note_sent(&world.desktop, "tests", &[branch_at("fix", &sent)]).unwrap();
+    sent_to_run(&world.desktop, "builds", "fix").unwrap();
+    let made = commit(&runner, "fix.txt", "done on the runner\n");
+    // A branch of the runner's that this machine's own `fix` reaches.
+    git(&runner, &["branch", "reached", &sent]);
+    fetch_back(&world.desktop, "builds", &world.scratch(), |have, into| {
+        give(&runner, &have, into)
+            .map(|(heads, bundled)| (heads, bundled == Bundled::Wrote))
+            .map_err(|why| why.to_string())
+    })
+    .unwrap();
+    assert_eq!(on_a_runner(&world.desktop, "builds").len(), 2);
+
+    let kept = forget_pool(&world.desktop, "builds").unwrap();
+
+    assert_eq!(kept, ["fix"]);
+    for gone in [
+        "refs/remotes/builds/".to_owned(),
+        format!("{AT_RUNNER}builds/"),
+        format!("{RAN_AT_RUNNER}builds/"),
+        format!("{SENT_TO}builds/"),
+    ] {
+        assert_eq!(
+            ref_names(&world.desktop, &gone),
+            Vec::<String>::new(),
+            "{gone}"
+        );
+    }
+    assert_eq!(notes(&world.desktop), [noted("tests", &sent)]);
+    let left = ref_names(&world.desktop, &format!("{LEFT}builds/"));
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].ends_with("/fix"), "{left:?}");
+    assert_eq!(git(&world.desktop, &["rev-parse", &left[0]]), made);
+    let listed = left_by_pools_forgotten(&world.desktop);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].pool, "builds");
+    assert_eq!(
+        listed[0].on,
+        OnARunner {
+            branch: "fix".into(),
+            oid: made,
+            ahead: 1,
+        }
+    );
+
+    // A pool added again under the name is offered none of it.
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+    assert_eq!(told, Vec::<String>::new());
+}
+
+/// A pool forgotten where the clone has a remote of its name leaves the remote's branches alone,
+/// and its own notes still go.
+#[test]
+fn a_forgotten_pool_named_as_a_remote_leaves_the_remotes_branches_alone() {
+    let world = World::new();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
+    git(
+        &world.desktop,
+        &["remote", "add", "builds", "https://example.invalid/app.git"],
+    );
+    git(
+        &world.desktop,
+        &["update-ref", "refs/remotes/builds/main", "main"],
+    );
+
+    assert_eq!(
+        forget_pool(&world.desktop, "builds").unwrap(),
+        Vec::<String>::new()
+    );
+
+    assert_eq!(
+        ref_names(&world.desktop, "refs/remotes/builds/"),
+        ["refs/remotes/builds/main"]
+    );
+    assert_eq!(notes(&world.desktop), Vec::<String>::new());
+    assert_eq!(ref_names(&world.desktop, LEFT), Vec::<String>::new());
 }
 
 /// #9793: a pool whose branches can't be kept here is not asked for them.
