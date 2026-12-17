@@ -44,10 +44,10 @@ const SESSION: u32 = 7;
 const REPO: &str = "acme/app";
 
 /// The fake, asked in-process as the native transport would ask github.com.
-struct OverTheFake(Arc<FakeForge>);
+pub(crate) struct OverTheFake(pub(crate) Arc<FakeForge>);
 
 impl OverTheFake {
-    fn ask(&self, method: &str, url: &str, body: Option<&Value>) -> (u16, String) {
+    pub(crate) fn ask(&self, method: &str, url: &str, body: Option<&Value>) -> (u16, String) {
         let answer = self
             .0
             .send(UpstreamRequest {
@@ -77,7 +77,7 @@ impl Transport for OverTheFake {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) {
+pub(crate) fn git(dir: &Path, args: &[&str]) {
     let mut git = std::process::Command::new("git");
     git.current_dir(dir)
         .args(args)
@@ -296,16 +296,15 @@ fn a_held_enqueue_is_named_in_its_403_listed_in_asks_and_queued_by_the_persons_p
         ),
         "the row names the request, its repo and its head"
     );
-    assert!(
-        said.starts_with(
+    // #9752: one sentence that the person is asked, then the naming; never "in Asks" twice.
+    assert_eq!(
+        said,
+        format!(
             "purlis holds merge-queue entries. It has asked the person; putting it in the merge \
-             queue happens when they approve it in Asks."
+             queue happens when they approve it in Asks. The ask in Asks reads: \"{}\"",
+            row.says
         ),
-        "{said}"
-    );
-    assert!(
-        said.contains(&format!("The ask in Asks reads: \"{}\"", row.says)),
-        "the 403 names the ask as its row draws it: {said}"
+        "the 403 names the ask as its row draws it"
     );
     assert!(
         journey.queued().is_empty(),
@@ -341,9 +340,9 @@ fn a_held_enqueue_of_a_request_that_conflicts_with_its_base_asks_nobody_and_says
         said,
         format!(
             "purlis did not hold this merge-queue entry: request {number} of acme/app conflicts \
-             with its base main, so the forge would refuse to put it in the merge queue, and \
-             nobody was asked. Merge main into its branch first (`purlis worktree update \
-             --merge`), push, then ask again at the new head."
+             with its base \"main\", so the forge would refuse to put it in the merge queue, \
+             and nobody was asked. Merge \"main\" into its branch first (`purlis worktree \
+             update --merge`), push, then ask again at the new head."
         )
     );
     assert!(journey.queued().is_empty());
@@ -370,11 +369,68 @@ fn a_press_of_a_held_enqueue_the_forge_refuses_says_why_and_the_ask_still_waits(
         .pressed(number, &head)
         .expect_err("the forge refuses to queue a closed request");
 
-    assert!(!said.is_empty());
+    // #9752: the forge's own words reach the person.
+    assert!(said.contains("Pull request is closed"), "{said}");
     assert!(journey.queued().is_empty(), "nothing was queued");
     assert_eq!(
         journey.holds.every().len(),
         1,
         "the ask still waits: {said}"
+    );
+}
+
+/// #9752: a request that starts to conflict with its base after the person was asked is refused
+/// at the press in the forge's own words, nothing is queued, and the ask still waits.
+#[test]
+fn a_press_of_a_held_enqueue_whose_base_conflicts_since_it_was_asked_says_the_forges_words() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    journey.main_conflicts();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "dirty");
+
+    let said = journey
+        .pressed(number, &head)
+        .expect_err("the forge refuses to queue a request that conflicts with its base");
+
+    assert!(said.contains("Pull request is not mergeable"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    assert_eq!(
+        journey.holds.every().len(),
+        1,
+        "the ask still waits: {said}"
+    );
+}
+
+/// #9752: where the chat's ask already waits in Asks and the request then starts to conflict, a
+/// try again raises nothing, and the chat is told the ask that waits would be refused too: never
+/// that nobody was asked, while its ask still sits in Asks.
+#[test]
+fn a_held_enqueue_asked_again_once_it_conflicts_says_the_ask_already_waiting_would_be_refused() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    journey.main_conflicts();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "dirty");
+
+    let (answer, said) = journey.enqueue(number, &head);
+
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    assert_eq!(journey.holds.every().len(), 1, "no second ask: {said}");
+    assert_eq!(
+        said,
+        format!(
+            "purlis did not hold this merge-queue entry: request {number} of acme/app conflicts \
+             with its base \"main\", so the forge would refuse to put it in the merge queue, \
+             and nobody was asked again: the ask already waiting in Asks for it would be refused \
+             too. Merge \"main\" into its branch first (`purlis worktree update --merge`), push, \
+             then ask again at the new head."
+        )
     );
 }

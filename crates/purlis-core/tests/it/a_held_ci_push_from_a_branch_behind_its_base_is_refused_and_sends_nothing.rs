@@ -18,8 +18,10 @@ use crate::support::held_acts::{Fake, Rec, Second, base, press, repo, world};
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 const PIPELINE: &str = ".gitlab-ci.yml";
-const BEHIND: &str =
-    "the branch is behind main: run `purlis worktree update --merge` and push again";
+/// What the chat is told of a push behind main (#9746): that it is, why nobody is asked, and the
+/// way through.
+const BEHIND: &str = "the branch is behind main. purlis makes the push as one commit on main, \
+                      which would undo what main gained since";
 
 fn write(root: &Path, file: &str, text: &str) {
     let at = root.join(file);

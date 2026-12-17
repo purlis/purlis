@@ -9,7 +9,7 @@
 //! in the chat is not.
 
 use super::{NOBODY_HERE, Refused, Requested, Shown, Why};
-use crate::mergehold::{LandAs, MergeKey, Request};
+use crate::mergehold::{Base, LandAs, MergeKey, Request};
 
 /// The noun an act is told with, and the verb of its press.
 fn words(requested: &Requested) -> (&'static str, &'static str, &'static str) {
@@ -62,17 +62,22 @@ pub fn merge_row(act: LandAs, key: &MergeKey) -> String {
     }
 }
 
+/// How [`merge_naming`] opens: what the forge route's 403 keeps of the app's answer (#9752).
+pub const MERGE_NAMED: &str = "The ask in Asks reads: ";
+
 /// **The merge ask, named** (#9728), so the chat can say which one it waits on and the person can
 /// find it: a merge ask has no number of its own, so it is named by its row's words, the request's
 /// number and head among them.
 pub fn merge_naming(act: LandAs, key: &MergeKey) -> String {
-    format!("The ask in Asks reads: \"{}\"", merge_row(act, key))
+    format!("{MERGE_NAMED}\"{}\"", merge_row(act, key))
 }
 
 /// **The sentence for a request the forge says conflicts with its base** (#9728): the forge
 /// refuses to merge or queue it, so nobody is asked, and the chat is told to bring the base in
-/// first.
-pub fn conflicts(request: &Request, base: &str) -> String {
+/// first. The base is the one the forge named, checked ([`Base`]) and quoted (#9752).
+/// **`waiting`: the chat's ask for the request already waits in Asks** (#9752), so nobody was
+/// asked again, and the chat is told that ask would be refused too, never that nobody was asked.
+pub fn conflicts(request: &Request, base: &Base, waiting: bool) -> String {
     let doing = match request.act {
         LandAs::Merge => "merge it",
         LandAs::Enqueue => "put it in the merge queue",
@@ -82,10 +87,16 @@ pub fn conflicts(request: &Request, base: &str) -> String {
         .as_ref()
         .map(|repo| format!(" of {}", repo.as_str()))
         .unwrap_or_default();
+    let base = super::prepare::quoted(base.as_str());
+    let asked = if waiting {
+        "nobody was asked again: the ask already waiting in Asks for it would be refused too"
+    } else {
+        "nobody was asked"
+    };
     format!(
         "request {}{repo} conflicts with its base {base}, so the forge would refuse to {doing}, \
-         and nobody was asked. Merge {base} into its branch first (`purlis worktree update \
-         --merge`), push, then ask again at the new head.",
+         and {asked}. Merge {base} into its branch first (`purlis worktree update --merge`), \
+         push, then ask again at the new head.",
         request.number
     )
 }
@@ -168,7 +179,17 @@ pub fn refused(why: &Refused) -> String {
              shown: {why}"
         ),
         Refused::CannotCheck(why) => super::cannot_check_said(why),
-        Refused::Behind(base) => format!("Not offered: {}.", super::behind(base)),
+        // Nobody is asked, and the chat is told why and the ways that work (#9746): a branch a
+        // chat did not cut from a folder of its own (a workflow's) has no folder to update.
+        Refused::Behind(base) => format!(
+            "{}. purlis makes the push as one commit on {base}, which would undo what {base} \
+             gained since, and a branch behind {base} counts as changing the CI files {base} \
+             changed since it was cut. Bring {base} in with `purlis worktree update --merge` and \
+             push again; or, for a branch no branch folder of this chat holds, cut a fresh \
+             branch folder off the default branch (`purlis worktree add <repo> <piece>`), bring \
+             the change in, and push it with `purlis worktree push`.",
+            super::behind_why(base)
+        ),
         Refused::ForkNotAllowed(repo) => format!(
             "The host does not let the person fork {}. Ask an owner to allow forks.",
             repo.as_str()

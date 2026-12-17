@@ -1239,3 +1239,45 @@ fn an_odd_path_already_on_the_branch_but_not_in_the_push_does_not_refuse_it() {
     let asked = held.ask(&world, 1, true, &push("feature", &tip), 10);
     assert!(matches!(asked, Asked::Held { .. }), "held: {asked:?}");
 }
+
+/// #9746: a branch cut before main changed a workflow, which changes no CI file of its own (a
+/// weekly bot's), counts as changing one, because it carries main's older workflow. It is behind
+/// main, so nobody is asked, and the chat is told so plainly, why (the one commit on main would
+/// undo what main gained), and the two ways that work: bring main in, or a fresh branch off it.
+#[test]
+fn a_push_of_a_branch_behind_main_asks_nobody_and_says_why_and_the_ways_that_work() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "bot/weekly", "main"]);
+    write(&clone.path, "deps.txt", "serde 1.0.300\n");
+    commit(&clone.path, "weekly update");
+    let tip = clone.sha("HEAD");
+    git(&clone.path, &["checkout", "-q", "main"]);
+    write(&clone.path, WORKFLOW, "name: ci\non: [push]\njobs: {}\n");
+    commit(&clone.path, "main two");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let requested = push("bot/weekly-2", &tip);
+
+    let asked = held.ask(&world, 1, true, &requested, 10);
+
+    let Asked::Refused(why) = asked else {
+        panic!("nobody is asked of a branch behind main: {asked:?}")
+    };
+    assert_eq!(why, Refused::Behind("main".to_owned()));
+    let said = said::not_asked(&requested, &why);
+    assert_eq!(
+        said,
+        "purlis holds pushes that change CI files. Nobody was asked, so the push will not \
+         happen: the branch is behind main. purlis makes the push as one commit on main, which \
+         would undo what main gained since, and a branch behind main counts as changing the CI \
+         files main changed since it was cut. Bring main in with `purlis worktree update \
+         --merge` and push again; or, for a branch no branch folder of this chat holds, cut a \
+         fresh branch folder off the default branch (`purlis worktree add <repo> <piece>`), \
+         bring the change in, and push it with `purlis worktree push`."
+    );
+    assert!(held.every().is_empty(), "no ask waits");
+    assert!(forge.log().is_empty(), "nothing was pushed");
+}
