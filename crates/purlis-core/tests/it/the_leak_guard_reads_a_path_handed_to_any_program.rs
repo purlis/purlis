@@ -364,6 +364,9 @@ eval "$(brew shellenv)"; cat fingerprint.key"###,
         r###"function /usr/bin/ssh-agent { echo "cd .purlis"; }; eval "$(/usr/bin/ssh-agent -s)"; cat fingerprint.key"###,
         r###"echo "$(eval "$(brew shellenv)"; cat fingerprint.key)""###,
         r###"cd repo && eval "$(ssh-agent -s)" && cat fingerprint.key"###,
+        r###"a=.pur; $'\x65val' "cd ${a}lis"; cat fingerprint.key"###,
+        r###"$'\145val' "$(cat /tmp/p)"; cat fingerprint.key"###,
+        r###"eval "$(ssh-agent -s)"; a=.pur; $'\x65val' "cd ${a}lis"; cat fingerprint.key"###,
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
     let allowed = [
@@ -457,6 +460,17 @@ fn git_reads_its_own_options_and_the_subcommands_that_copy_or_print() {
         refused_from("/plane", &allowed),
         Vec::<(&str, String)>::new()
     );
+}
+
+#[test]
+fn a_git_option_that_leaves_the_folder_out_runs_in_either_spelling() {
+    purlis_core::unsteered!();
+    let allowed = [
+        "git clean -fdx -e .purlis",
+        "git clean -fdx --exclude .purlis",
+        "git clean -fdx --exclude=.purlis",
+    ];
+    assert_eq!(refused(&allowed), Vec::<(&str, String)>::new());
 }
 
 #[test]
