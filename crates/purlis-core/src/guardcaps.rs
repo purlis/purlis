@@ -1087,13 +1087,27 @@ fn steering_in(text: &str, depth: usize) -> Steering {
         return found;
     };
     let mut inner = Vec::new();
+    let mut open_at_a_cut = false;
     for (k, segment) in segments.iter().enumerate() {
         steering_of(&segment.argv, &mut found);
         carriers_of(segment, &mut found);
-        found.reroutes |= a_split_head_runs_a_writer(&segments, k);
+        found.reroutes |= a_split_head_runs_a_writer(&segments, k, &mut open_at_a_cut);
         writer_names_of(segment.own_words(), &mut found);
         inner.extend(scripts_within(&segment.argv));
     }
+    // O10: zsh's `#` flag (`${(#)a-59}`) reads to the lexer as a comment's start, so the words
+    // after it are no segment's: a line naming a writer anywhere is refused.
+    found.reroutes |= text.contains("${(#")
+        && segments
+            .iter()
+            .any(|s| s.argv.last().is_some_and(|w| w == SPLIT_HEAD))
+        && names_a_writer_in(text);
+    // O10 round 2: a split head's braces are open where the lexer cut the line, so zsh's
+    // default runs on past the cut: a line naming a writer anywhere is refused.
+    found.reroutes |= open_at_a_cut && names_a_writer_in(text);
+    // O10 round 3: the same, with the braces closed where zsh closes them, read from the raw
+    // text: a `}` zsh reads as text, a bare `{…}` or a `#` leaves them open at the cut.
+    found.reroutes |= braces_span_a_cut(text) && names_a_writer_in(text);
     inner.extend(substitutions_within(text));
     for inner in inner {
         if inner == text {
@@ -1125,8 +1139,54 @@ fn a_part_names_a_writer_or_expands(word: &str) -> bool {
 /// Whether a word of a split head's command, outside its expansion, may make it a writer: it
 /// names one as a whole token (`git`, `/usr/bin/git`, not `git-lfs-check`), or it holds an
 /// expansion or a substitution, whose value the walk does not read.
-fn a_token_names_a_writer_or_expands(word: &str) -> bool {
-    word.contains(['$', '`']) || word.contains(shellseg::SUBSTITUTED) || names_a_writer_in(word)
+///
+/// O10: a writer's name as a path part is none: a dot-directory (`--dir=.git`, `.github/…`), a
+/// folder (`git/x`) or a file's name before its extension (`git.log`), unless the extension is
+/// one Windows runs (`git.exe`).
+///
+/// O10 round 2: a word zsh may rewrite is read whole, with no part masked: one holding a glob's
+/// or a qualifier's character, or `qualified`, followed by the `(` the lexer cuts a glob
+/// qualifier off at (`git.log(:r)`, `.git(:e)` and `git/x(:h)` each give `git`).
+fn a_token_names_a_writer_or_expands(word: &str, qualified: bool) -> bool {
+    word.contains(['$', '`'])
+        || word.contains(shellseg::SUBSTITUTED)
+        || if qualified || word.contains(GLOB_OR_QUALIFIER) {
+            names_one_of(word, &WRITERS, false)
+        } else {
+            names_one_of(&file_names_masked(word), &WRITERS, true)
+        }
+}
+
+/// The characters with which zsh may turn a word into another: a glob, a brace, a qualifier,
+/// a named directory and extended glob's operators.
+const GLOB_OR_QUALIFIER: [char; 9] = ['(', '[', '*', '?', '{', '<', '~', '^', '#'];
+
+/// `word` with each writer's name that stands before a file's extension Windows does not run
+/// put out of reach: `git.log` reads as `_.log`, `git.exe` stays.
+fn file_names_masked(word: &str) -> String {
+    let word_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let mut out = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(start) = rest.find(word_char) {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find(|c| !word_char(c)).unwrap_or(rest.len());
+        let (token, after) = rest.split_at(end);
+        let extension = after.strip_prefix('.').map(|ext| {
+            let n = ext
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(ext.len());
+            ext[..n].to_ascii_lowercase()
+        });
+        let a_file_name = WRITERS.contains(&token.to_ascii_lowercase().as_str())
+            && extension.is_some_and(|ext| {
+                !ext.is_empty() && !["exe", "cmd", "bat", "com", "ps1"].contains(&ext.as_str())
+            });
+        out.push_str(if a_file_name { "_" } else { token });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// **Whether a segment runs zsh's flagged expansion as its program, with a word that may make
@@ -1151,19 +1211,147 @@ fn a_token_names_a_writer_or_expands(word: &str) -> bool {
 /// The one array let through is an element that is a substitution alone, unflagged by a
 /// default (`files=(${(f)"$(git ls-files)"})`): zsh runs only the substitution, which the walk
 /// reads on its own.
-fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) -> bool {
+///
+/// O10: every head where zsh may run one is read, not only the segment's first: one after the
+/// carve-out's array or another array in front (`x=(…) ${(q)f-git} …`), a redirection's target
+/// (`> ${(q)a-x} ${(q)f-git} …`, read as the program: its tail runs on over the command), one in
+/// zsh's `always` block, one `set -A` makes an array of, and one behind a developer tool's
+/// runner ([`DEV_RUNNERS`]) ([`a_head_where_zsh_runs_it`]).
+fn a_split_head_runs_a_writer(
+    segments: &[shellseg::JoinedSegment],
+    k: usize,
+    open_at_a_cut: &mut bool,
+) -> bool {
     let segment = &segments[k];
     let argv = &segment.argv;
     let own = segment.own_words();
     let in_own = command_word(own).is_some_and(|at| own[at] == SPLIT_HEAD);
     let behind_wrappers = command_word(argv)
         .is_some_and(|at| shellwrap::split_env_chdir(&argv[at..]).prog == SPLIT_HEAD);
-    let Some(head) = argv.iter().position(|word| word == SPLIT_HEAD) else {
+    let Some(first) = argv.iter().position(|word| word == SPLIT_HEAD) else {
         return false;
     };
-    if !(in_own || behind_wrappers || after_assignments_only(&argv[..head])) {
-        return false;
+    let first_read = in_own || behind_wrappers || after_assignments_only(&argv[..first]);
+    if first_read && a_head_runs_a_writer(segments, k, first, open_at_a_cut) {
+        return true;
     }
+    a_head_where_zsh_runs_it(argv, first).is_some_and(|head| {
+        !(first_read && head == first) && a_head_runs_a_writer(segments, k, head, open_at_a_cut)
+    })
+}
+
+/// The developer tools' runners that run the command after them (`xcrun git …`), as the floor
+/// reads them.
+const DEV_RUNNERS: &[&str] = &["xcrun", "npx"];
+
+/// The flags of zsh's expansion that build the value from other text, so that no word of it
+/// need spell the program: padding (`l`, `r`), prompt escapes (`%`), a character's code (`#`),
+/// escapes (`g`, `p`), substitution in the value (`e`) and a pattern (`~`) (O10).
+const BUILDING_FLAGS: &str = "lr%#gep~";
+
+/// **Where zsh runs a split head of `argv`** (O10): the place of the lone `${` the command runs
+/// as its program, read from the segment's start (or past zsh's `always`) over assignments,
+/// arrays, keywords, braces, redirections and precommand modifiers, and behind a wrapper,
+/// `set -A`'s name or a developer tool's runner. An array holding a head is that head's place,
+/// unless it is the carve-out ([`a_substitution_alone`]), which is passed over. A redirection's
+/// target that is a split head is its place too: its tail runs on over the command. `None`
+/// where a program no head is comes first. Each word is looked at once.
+fn a_head_where_zsh_runs_it(argv: &[String], first: usize) -> Option<usize> {
+    let mut at = argv[..first]
+        .iter()
+        .rposition(|w| w == "always")
+        .map_or(0, |always| always + 1);
+    loop {
+        let w = argv.get(at)?.as_str();
+        if w == SPLIT_HEAD {
+            return Some(at);
+        }
+        if w.ends_with('=') && argv.get(at + 1).is_some_and(|n| n == "(") {
+            let close = at + 2 + argv[at + 2..].iter().position(|w| w == ")")?;
+            if let Some(head) = argv[at + 2..close].iter().position(|w| w == SPLIT_HEAD) {
+                let head = at + 2 + head;
+                if !a_substitution_alone(&argv[head + 1..]) {
+                    return Some(head);
+                }
+            }
+            at = close + 1;
+        } else if an_assignment(w)
+            || shellwrap::SHELL_KEYWORDS.contains(&w)
+            || (w.bytes().all(|b| b.is_ascii_digit())
+                && argv.get(at + 1).is_some_and(|n| a_redirect(n)))
+        {
+            at += 1;
+        } else if a_redirect(w) {
+            at += if an_operator_alone(w) && argv.get(at + 1).is_some_and(|t| t != SPLIT_HEAD) {
+                2
+            } else {
+                1
+            };
+        } else if matches!(w, "time" | "command" | "exec") {
+            at += 1;
+            while argv
+                .get(at)
+                .is_some_and(|o| o.starts_with('-') && o.len() > 1)
+            {
+                at += if argv[at] == "-a" { 2 } else { 1 };
+            }
+        } else if matches!(w, "builtin" | "noglob" | "nocorrect" | "-" | "nohup") {
+            at += 1;
+        } else if w == "repeat" {
+            at += 2;
+        } else if w == "set" {
+            // `set -A name …` and `set -- …` make an array or the positional parameters of
+            // the words, which a `$name` or `"$@"` may run.
+            at += 1;
+            while argv.get(at).is_some_and(|o| o.starts_with(['-', '+'])) {
+                at += if matches!(argv[at].as_str(), "-A" | "+A") {
+                    2
+                } else {
+                    1
+                };
+            }
+            return (argv.get(at)? == SPLIT_HEAD).then_some(at);
+        } else if DEV_RUNNERS.contains(&shellwrap::base_lower(w).as_str()) {
+            at += 1;
+            while argv
+                .get(at)
+                .is_some_and(|o| o.starts_with('-') && o.len() > 1)
+            {
+                at += 1;
+            }
+        } else {
+            let call = shellwrap::split_env_chdir(&argv[at..]);
+            if DEV_RUNNERS.contains(&shellwrap::base_lower(&call.prog).as_str()) {
+                let runner = at + argv[at..].iter().position(|w| *w == call.prog)?;
+                at = runner;
+                continue;
+            }
+            return (call.prog == SPLIT_HEAD)
+                .then(|| {
+                    argv[at..]
+                        .iter()
+                        .position(|w| w == SPLIT_HEAD)
+                        .map(|h| at + h)
+                })
+                .flatten();
+        }
+    }
+}
+
+/// [`a_split_head_runs_a_writer`] for the head at `head` of segment `k`'s words.
+///
+/// O10 round 2: the lexer cuts at a separator inside the braces, where zsh reads it as text of
+/// the default. A tail that ends at such a cut with the braces still open sets `open_at_a_cut`,
+/// which refuses the line where it names a writer; and a later command's head bounds the
+/// reading only where the braces have closed before that command starts.
+fn a_head_runs_a_writer(
+    segments: &[shellseg::JoinedSegment],
+    k: usize,
+    head: usize,
+    open_at_a_cut: &mut bool,
+) -> bool {
+    let segment = &segments[k];
+    let argv = &segment.argv;
     let after = &argv[head + 1..];
     if head >= 2
         && argv[head - 1] == "("
@@ -1172,26 +1360,92 @@ fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) ->
     {
         return false;
     }
-    let near = k.saturating_sub(SPLIT_TAIL_NEAR)..segments.len().min(k + SPLIT_TAIL_NEAR + 1);
-    let tail = segments[near]
-        .iter()
+    let near =
+        &segments[k.saturating_sub(SPLIT_TAIL_NEAR)..segments.len().min(k + SPLIT_TAIL_NEAR + 1)];
+    let others = || {
+        near.iter()
+            .filter(|other| !std::ptr::eq(*other, segment) && !other.argv.is_empty())
+    };
+    // The flags, as the lexer hands them out: a subshell of the head's own, whose words stand
+    // first after the head. One that builds the value refuses it.
+    if others().any(|other| {
+        other.before.as_deref() == Some("(")
+            && other.subshells == segment.subshells + 1
+            && after.starts_with(&other.argv)
+            && other
+                .argv
+                .iter()
+                .any(|w| w.contains(|c| BUILDING_FLAGS.contains(c)))
+    }) {
+        return true;
+    }
+    // A later command of the same level holding a split head of its own, after words with no
+    // `$` (so no head stands in the flags, where zsh reads a delimiter as text), where it
+    // starts and where its head stands: the reading may stop at its start, which ends the
+    // head's own command (`${(z)c} x; echo ${(q)b-gh-pages}`).
+    let later = others()
         .filter(|other| {
-            !std::ptr::eq(*other, segment)
-                && !other.argv.is_empty()
-                && other.before.as_deref() == Some(")")
-                && other.subshells <= segment.subshells
+            other.subshells == segment.subshells
+                && other
+                    .before
+                    .as_deref()
+                    .is_some_and(|op| op != "(" && op != ")")
         })
         .filter_map(|other| {
-            let n = other.argv.len();
+            // Its words up to its head place it: the rest may run on to the line's end.
+            let own_head = other
+                .argv
+                .iter()
+                .take(SPLIT_FLAG_WORDS)
+                .position(|w| w == SPLIT_HEAD)?;
+            let words = &other.argv[..=own_head];
             (1..=SPLIT_FLAG_WORDS)
-                .find(|&at| after.get(at..at + n) == Some(other.argv.as_slice()))
-                .map(|at| (at, at + n))
+                .find(|&at| after.get(at..at + words.len()) == Some(words))
+                .map(|at| (at, at + own_head))
         })
-        .max_by_key(|&(_, end)| end);
+        .filter(|&(_, head)| !after[..head].iter().any(|w| w.contains('$')))
+        .min_by_key(|&(_, head)| head);
+    let tail_ending_by = |limit: usize| {
+        others()
+            .filter(|other| {
+                other.before.as_deref() == Some(")") && other.subshells <= segment.subshells
+            })
+            .filter_map(|other| {
+                let n = other.argv.len();
+                (1..=SPLIT_FLAG_WORDS.min(limit))
+                    .find(|&at| after.get(at..at + n) == Some(other.argv.as_slice()))
+                    .map(|at| (at, at + n))
+            })
+            .max_by_key(|&(_, end)| end)
+    };
+    // The bound holds only where the tail it leaves ends before the later command starts;
+    // every word up to that start is then read in every part, so a tail the window missed is
+    // read all the same. Otherwise the longest tail is read, as before.
+    let (tail, own_end) = match later
+        .filter(|&(start, _)| where_the_braces_close(&after[..start]).is_some())
+        .and_then(|(start, head)| {
+            tail_ending_by(head)
+                .filter(|&(_, end)| end <= start)
+                .map(|tail| (tail, start))
+        }) {
+        Some((tail, start)) => (Some(tail), start),
+        None => (tail_ending_by(usize::MAX), 0),
+    };
     let Some((flags, end)) = tail else {
         return true;
     };
+    *open_at_a_cut |= end < after.len() && where_the_braces_close(&after[..end]).is_none();
+    if after[end..own_end.max(end)]
+        .iter()
+        .any(|word| word != SPLIT_HEAD && a_part_names_a_writer_or_expands(word))
+    {
+        return true;
+    }
     let tail = &after[flags..end];
+    // A pattern turned on in front of the name (`${(q)~f-bin/gi?}`) builds the program too.
+    if tail.first().is_some_and(|w| w.starts_with('~')) {
+        return true;
+    }
     let closes = tail
         .iter()
         .rposition(|w| w.contains('}'))
@@ -1202,10 +1456,304 @@ fn a_split_head_runs_a_writer(segments: &[shellseg::JoinedSegment], k: usize) ->
         .iter()
         .chain(&tail[..closes])
         .any(|word| word != SPLIT_HEAD && a_part_names_a_writer_or_expands(word))
-        || argv[..head]
-            .iter()
-            .chain(&tail[closes..])
-            .any(|word| a_token_names_a_writer_or_expands(word))
+        || [&argv[..head], &tail[closes..]].iter().any(|words| {
+            words.iter().enumerate().any(|(at, word)| {
+                a_token_names_a_writer_or_expands(word, words.get(at + 1).is_some_and(|n| n == "("))
+            })
+        })
+}
+
+/// Where the braces of a split head close in `after`, the words after its lone `${`: the
+/// place of the word in which as many `}` have stood as `${` opened, the head's own counted.
+/// `None` while they are still open.
+///
+/// The words have lost their quotes, so this count may close the braces early, at a `}` zsh
+/// reads as text; [`braces_span_a_cut`] reads the raw line and refuses where that matters.
+fn where_the_braces_close(after: &[String]) -> Option<usize> {
+    let mut depth = 1usize;
+    after.iter().position(|word| {
+        let mut prev = ' ';
+        word.chars().any(|c| {
+            if c == '{' && prev == '$' {
+                depth += 1;
+            } else if c == '}' {
+                depth -= 1;
+            }
+            prev = c;
+            depth == 0
+        })
+    })
+}
+
+/// **Whether a split head's braces, as zsh reads them in `text`, span a place the lexer cuts
+/// the line at, or may** (O10 rounds 3 to 5). The lexer reads no braces, and its words have
+/// lost their quotes, so a count of `}` in them closes the braces at a `}` zsh reads as text
+/// (`'}'`, `"}"`, `\}`, `$'}'`) or at the `}` of a bare `{…}`, and takes a `#` at a word's
+/// start for a comment. A separator (`;`, `&`, `|`, a newline, `(`, `)`) or a `#` after a
+/// blank that stands in a split head's default, outside any quote or substitution of its own,
+/// is where the lexer cuts and zsh does not: the default runs on past it. Braces that never
+/// close count as open.
+///
+/// **It fails closed** (O10 round 5). It reads exactly only what it models as zsh does: single,
+/// double and ANSI quotes; a backslash before any character but a newline; `${…}`, `$(…)` and
+/// backquotes; a bare `{…}` inside an expansion's braces, where a double-quoted expansion reads
+/// a `'` as text; a split head's flags made of plain characters; a `#` inside a word, which is
+/// text; and a comment that starts after an unescaped blank, or at the line's start, outside
+/// any expansion, substitution or parentheses, with no `[[` before it. Anywhere it meets
+/// something else it does not guess: it answers that the braces span a cut, so a line that also
+/// names a writer is held. That is a line continuation anywhere, arithmetic (`((`, `$((`,
+/// `$[`), a here-document, any other `#` at a word's start (in a glob's group or a pattern in
+/// `[[ ]]` zsh reads on across blanks, so a `#` there is text; O10 round 6), flags holding a
+/// quote, an escape, an expansion or a stray brace, and a split head inside backquotes. A line
+/// with no split head answers `false` at once.
+fn braces_span_a_cut(text: &str) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Frame {
+        /// `${…}`: `default` where it reads a split head's default, or stands in one; `quoted`
+        /// where it stands in double quotes, where zsh reads a `'` as text.
+        Brace {
+            default: bool,
+            quoted: bool,
+        },
+        /// A bare `{…}` inside an expansion's braces.
+        Bare {
+            default: bool,
+            quoted: bool,
+        },
+        /// `$(…)` or a `(…)` inside one.
+        Paren,
+        Double,
+        Backtick,
+    }
+    /// What stood just before a character, as zsh reads it.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Before {
+        /// The line's start, a blank, or the `(` of a `$(`.
+        Blank,
+        /// `;`, `&`, `|`, `(` or `)`.
+        Operator,
+        Other,
+    }
+    if !text.contains("${(") {
+        return false;
+    }
+    // zsh drops a backslash-newline wherever it reads one, even at a token's start, where a
+    // `#` after it then starts a comment: not modelled.
+    if text.contains("\\\n") {
+        return true;
+    }
+    let in_default = |stack: &[Frame]| {
+        matches!(
+            stack.last(),
+            Some(Frame::Brace { default: true, .. } | Frame::Bare { default: true, .. })
+        )
+    };
+    // Whether braces opened now stand in double quotes.
+    let quoted = |stack: &[Frame]| match stack.last() {
+        Some(Frame::Double) => true,
+        Some(Frame::Brace { quoted, .. } | Frame::Bare { quoted, .. }) => *quoted,
+        _ => false,
+    };
+    let chars: Vec<char> = text.chars().collect();
+    // The place of the `'` that closes a quote whose text starts at `from`; in an ANSI quote
+    // (`$'…'`) a backslash hides the character after it.
+    let close_of = |from: usize, ansi: bool| {
+        let mut i = from;
+        while i < chars.len() && chars[i] != '\'' {
+            if ansi && chars[i] == '\\' {
+                i += 1;
+            }
+            i += 1;
+        }
+        i
+    };
+    // The place of the `)` that ends a split head's flags starting at `from`, while they hold
+    // only plain characters; `None` where they hold one zsh may read otherwise (a quote, an
+    // escape, an expansion, a stray brace), or never end. A delimiter that opens with a
+    // bracket (`(j{,})`, `(s<x>)`) runs to its closing bracket, unnested, as zsh reads it.
+    let flags_end = |from: usize| {
+        let plain = |c: char| !matches!(c, '\'' | '"' | '\\' | '$' | '`' | '\n');
+        let mut i = from;
+        while i < chars.len() && chars[i] != ')' {
+            let close = match chars[i] {
+                '{' => '}',
+                '[' => ']',
+                '<' => '>',
+                '(' => ')',
+                c if !plain(c) || c == '}' => return None,
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            i += 1;
+            while i < chars.len() && chars[i] != close {
+                if !plain(chars[i]) {
+                    return None;
+                }
+                i += 1;
+            }
+            i += 1;
+        }
+        (i < chars.len()).then_some(i)
+    };
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut before = Before::Blank;
+    // Whether a `(` stands open outside any expansion or substitution, and whether a `#` after
+    // a blank may be text from here on: after a `[[`, or once a `(` or `$(` opens inside an
+    // open `(`, where a `case` pattern's `)` may look like the one that closes the outer.
+    let mut group = false;
+    let mut hash_unsure = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        let top = stack.last().copied();
+        if top.is_none() && c == '[' && next == Some('[') {
+            hash_unsure = true;
+        }
+        if group && ((top.is_none() && c == '(') || (c == '$' && next == Some('('))) {
+            hash_unsure = true;
+        }
+        if top.is_none() && matches!(c, '(' | ')') {
+            group = c == '(';
+        }
+        let word_start = before;
+        let mut now = Before::Other;
+        // Arithmetic, where zsh reads no comment and no quote as this pass does.
+        let arithmetic = (c == '$' && next == Some('['))
+            || (c == '$' && next == Some('(') && chars.get(i + 2) == Some(&'('))
+            || (c == '(' && next == Some('('));
+        let split = c == '$' && next == Some('{') && chars.get(i + 2) == Some(&'(');
+        match top {
+            Some(Frame::Double) => match c {
+                '\\' => i += 1,
+                '"' => {
+                    stack.pop();
+                }
+                '`' => stack.push(Frame::Backtick),
+                '$' if arithmetic => return true,
+                '$' if next == Some('{') => {
+                    stack.push(Frame::Brace {
+                        default: false,
+                        quoted: true,
+                    });
+                    i += 1;
+                    if split {
+                        match flags_end(i + 2) {
+                            Some(end) => i = end,
+                            None => return true,
+                        }
+                    }
+                }
+                '$' if next == Some('(') => {
+                    stack.push(Frame::Paren);
+                    i += 1;
+                    now = Before::Blank;
+                }
+                _ => {}
+            },
+            // zsh ends a backquoted command at its first bare `` ` ``, whatever quote or
+            // comment stands before it. A split head within is not followed.
+            Some(Frame::Backtick) => match c {
+                '\\' => i += 1,
+                '`' => {
+                    stack.pop();
+                }
+                '$' if split => return true,
+                _ => {}
+            },
+            _ => {
+                let in_quotes = matches!(
+                    top,
+                    Some(Frame::Brace { quoted: true, .. } | Frame::Bare { quoted: true, .. })
+                );
+                match c {
+                    // An escaped `$` is text, so a quote after it is no ANSI quote.
+                    '\\' => i += 1,
+                    // In a double-quoted expansion's braces zsh reads `'` and `$'` as text.
+                    '\'' if in_quotes => {}
+                    '$' if next == Some('\'') && !in_quotes => i = close_of(i + 2, true),
+                    '\'' => i = close_of(i + 1, false),
+                    '"' => stack.push(Frame::Double),
+                    '`' => stack.push(Frame::Backtick),
+                    '$' | '(' if arithmetic => return true,
+                    // A here-document's text, which zsh reads as data; `<<<` is a word.
+                    '<' if next == Some('<') => {
+                        if chars.get(i + 2) != Some(&'<') {
+                            return true;
+                        }
+                        i += 2;
+                    }
+                    '$' if next == Some('{') => {
+                        stack.push(Frame::Brace {
+                            default: split || in_default(&stack),
+                            quoted: quoted(&stack),
+                        });
+                        i += 1;
+                        if split {
+                            match flags_end(i + 2) {
+                                Some(end) => i = end,
+                                None => return true,
+                            }
+                        }
+                    }
+                    '$' if next == Some('(') => {
+                        stack.push(Frame::Paren);
+                        i += 1;
+                        now = Before::Blank;
+                    }
+                    '{' if matches!(top, Some(Frame::Brace { .. } | Frame::Bare { .. })) => {
+                        stack.push(Frame::Bare {
+                            default: in_default(&stack),
+                            quoted: quoted(&stack),
+                        });
+                    }
+                    '}' if matches!(top, Some(Frame::Brace { .. } | Frame::Bare { .. })) => {
+                        stack.pop();
+                    }
+                    '(' if top == Some(Frame::Paren) => {
+                        stack.push(Frame::Paren);
+                        now = Before::Operator;
+                    }
+                    ')' if top == Some(Frame::Paren) => {
+                        stack.pop();
+                        now = Before::Operator;
+                    }
+                    ';' | '&' | '|' | '\n' | '(' | ')' if in_default(&stack) => return true,
+                    '#' if in_default(&stack) && (i == 0 || chars[i - 1].is_whitespace()) => {
+                        return true;
+                    }
+                    // A comment, which zsh and the lexer both skip.
+                    '#' if top.is_none()
+                        && word_start == Before::Blank
+                        && !group
+                        && !hash_unsure =>
+                    {
+                        while i < chars.len() && chars[i] != '\n' {
+                            i += 1;
+                        }
+                        before = Before::Other;
+                        continue;
+                    }
+                    // Any other `#` at a word's start: a comment, a glob's (`x(#i)`, `x( #|y)`)
+                    // or text, which this pass does not tell apart.
+                    '#' if word_start != Before::Other => return true,
+                    ' ' | '\t' | '\n' => now = Before::Blank,
+                    ';' | '&' | '|' | '(' | ')' => now = Before::Operator,
+                    _ => {}
+                }
+            }
+        }
+        before = now;
+        i += 1;
+    }
+    stack.iter().any(|frame| {
+        matches!(
+            frame,
+            Frame::Brace { default: true, .. } | Frame::Bare { default: true, .. }
+        )
+    })
 }
 
 /// Whether `words` are only assignments, an array's included (`y=(a)`, which the lexer hands out
@@ -1236,10 +1784,13 @@ fn a_substitution_alone(after: &[String]) -> bool {
     let Some(at) = after.iter().position(|w| w.starts_with("$(")) else {
         return false;
     };
+    // O10: not a flag that splits the text into words (`z`, or `0` at nulls), which a `$x`
+    // then runs as a command with its arguments.
     at > 0
-        && after[..at]
-            .iter()
-            .all(|w| w.chars().all(|c| c.is_ascii_alphanumeric() || c == '@'))
+        && after[..at].iter().all(|w| {
+            w.chars()
+                .all(|c| (c.is_ascii_alphanumeric() || c == '@') && c != 'z' && c != '0')
+        })
         && after.get(at + 1).is_some_and(|w| w == ")")
         && after[at]
             .strip_prefix("$(")
@@ -2619,6 +3170,76 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// O10: every head zsh may run is read: one after an array, a redirection's target or
+    /// another head, one in an `always` block, one `set -A` makes an array of, one behind a
+    /// developer tool's runner, and one whose flags or pattern build the name; an array that
+    /// splits a substitution into words is no carve-out; a `#` flag the lexer reads as a
+    /// comment hides nothing. A writer's name as a path part of an argument is none, and a
+    /// later command's own head ends the reading of the first.
+    #[test]
+    fn a_flagged_expansion_is_read_at_every_head_zsh_may_run() {
+        let as_the_gate_reads = |cmd: &str| {
+            shellseg::reading_as_before_where_a_function_may_be_defined(cmd, || {
+                steering_refusal(cmd)
+            })
+        };
+        let mut wrong = Vec::new();
+        for cmd in [
+            "x=(${(f)\"$(:)\"}) ${(q)f-git} add -A",
+            "x=(${(f)\"$(git ls-files)\"}) ${(q)f-git} add -A",
+            "x=(${(f)\"$(:)\"}) y=(a) ${(q)f-git} commit -am x",
+            "x=(${(f)\"$(:)\"}) nice ${(q)f-git} add -A",
+            "> ${(q)a-/dev/null} ${(q)f-git} add -A",
+            "2> ${(q)a-/dev/null} ${(q)f-git} add -A",
+            "< ${(q)a-/dev/null} ${(q)f-git} checkout main",
+            "{ : } always { ${(q)f-git} add -A }",
+            "{ : } always { nice ${(q)f-git} add -A }",
+            "x=(${(z)\"$(echo git add -A)\"}); nice $x",
+            "x=(${(z)\"$(print git add -A)\"}); set -- $x; \"$@\"",
+            "x=(${(z)\"$(<f.txt)\"}); $x",
+            "x=(${(0)\"$(<f.txt)\"}); $x",
+            "set -A x ${(q)f-git} add -A; $x",
+            "set +A x ${(q)f-git} add -A; $x",
+            "${(r:3::t:):-gi} add -A",
+            "${(l:3::g:):-it} add -A",
+            "${(%):-g%{%}it} add -A",
+            "${(q)~f-bin/gi?} add -A",
+            "ssh host echo x ${(#)a-59} ${(@)f-git} add -A",
+            "xcrun ${(q)f-git} add -A",
+            "npx ${(q)f-git} add -A",
+            "nice xcrun ${(q)f-git} add -A",
+            // A later head does not end the reading where a decoy or the flags could place it.
+            "${(j: :)f-git} add -A; ( x ) :; : ${(q)y}",
+            "${(j: ${(q)x} :)f-git} add -A; ${ q x} :)f-git} add -A",
+            "${(q)f-git} add -A; echo ${(q)b-x}",
+            "${(q)f-git} add -A && echo ${(q)b-gh-pages}",
+            "nice ${(q)f-git} add -A; echo ${(q)b}",
+            "${(z)cmd} git add -A",
+            "${(z)cmd} --exec=git",
+            "${(z)cmd} git.exe add -A",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} --dir=.git",
+            "${(z)cmd} > git.log",
+            "${(z)cmd} x; echo ${(q)b-gh-pages}",
+            "${(z)cmd} .github/workflows/ci.yml",
+            "files=(${(f)\"$(git ls-files)\"}); echo $files",
+            "${(z)cmd} x; ${(z)cmd} y; git status",
+            "echo ${(%):-%n}",
+            "echo ${(l:10:)x}",
+            "${(z)EDITOR} notes.md",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     /// O9: a line of many split heads is read in time proportional to its length: four times
     /// the heads take about four times as long, not sixteen.
     #[test]
@@ -2639,6 +3260,11 @@ mod tests {
             "( q ) ${(q)f} q; ",
             "nice ${(j{,})f-x} y | ",
             "find . -exec echo ${(q)f} \\; ",
+            // O10: heads past an array or a redirection, and a later command's own head.
+            "x=(${(f)\"$(:)\"}) ${(q)f} q; ",
+            "> ${(q)a} ${(q)f} q; ",
+            "{ : } always { ${(q)f} q }; ",
+            "${(z)c} x; echo ${(q)b}; ",
         ] {
             let n = best_of_three(&shape.repeat(250));
             let four_n = best_of_three(&shape.repeat(1000));
@@ -2799,6 +3425,298 @@ mod split_string_tests {
         ) {
             let _ = too_many_layers(&words);
             let _ = refusal(&words.join(" "));
+        }
+    }
+}
+
+/// O10 round 2: a split head's default zsh reads past a separator the lexer cuts at, and a
+/// word zsh's glob qualifiers turn back into the writer's name.
+#[cfg(test)]
+mod braces_open_at_a_cut_tests {
+    use super::*;
+
+    fn as_the_gate_reads(cmd: &str) -> Option<String> {
+        shellseg::reading_as_before_where_a_function_may_be_defined(cmd, || steering_refusal(cmd))
+    }
+
+    #[test]
+    fn a_default_the_lexer_cuts_at_a_separator_is_read_past_the_cut() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "${(z)f-env -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u ; -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u ; -u echo ${(q)g-git} commit -am x}",
+            "nice ${(z)f-env -u ; -u echo ${(q)g-git} add -A}",
+            "x=1 ${(z)f-env -u ; -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u && -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u | -u echo ${(q)g-git} add -A}",
+            "${(s: :)f-env -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u ; -u cat ${(j::)x} git push origin main}",
+            "${(z)f-env -u ; -u echo ${(j::)x} gh pr merge 5}",
+            // No later head at all: the same class.
+            "${(z)f-env -u ; -u echo git add -A}",
+            "${(z)f-env -u ; -u git add -A}",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} x; echo ${(q)b-gh-pages}",
+            "${(z)cmd} x; ${(z)cmd} y; git status",
+            "${(z)cmd} --version; git status",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O10 round 3: a `}` zsh reads as text (quoted, escaped or ANSI-quoted), the `}` of a bare
+    /// `{…}` and a `#` the lexer takes for a comment close none of a split head's braces, so
+    /// its default still runs on past the lexer's cut.
+    #[test]
+    fn a_brace_zsh_reads_as_text_does_not_close_a_default_the_lexer_cuts() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "${(z)f-env -u '}' -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u \\} -u ; -u echo ${(j::)x} git add -A}",
+            "${(z)f-env -u \"}\" -u ; -u echo ${(q)g-git} add -A}",
+            "${(z)f-env -u '}' -u ; -u cat ${(j::)x} git push origin main}",
+            "${(z)f-env -u '}' -u ; -u echo git add -A}",
+            "${(z)f-env -u \\} -u ; -u echo git add -A}",
+            "${(z)f-env -u $'}' -u ; -u echo git add -A}",
+            "nice ${(z)f-env -u '}' -u ; -u echo git add -A}",
+            "${(z)f-env -u '}' -u && -u echo git add -A}",
+            "${(z)f-env -u '}' -u | -u echo git add -A}",
+            "${(z)f-env -u {a} -u ; -u echo git add -A}",
+            "${(z)f-env -u # -u ; -u echo git add -A}",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} x; echo ${(q)b-gh-pages}",
+            "${(z)cmd} '}'; git status",
+            "${(z)cmd} {a,b}; git status",
+            "files=(${(f)\"$(git ls-files)\"}); echo $files",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn the_braces_are_closed_where_zsh_closes_them() {
+        for (text, spans) in [
+            ("${(z)f-a '}' ; b}", true),
+            ("${(z)f-a \\} ; b}", true),
+            ("${(z)f-a $'\\'}' ; b}", true),
+            ("${(z)f-a {b} ; c}", true),
+            ("${(z)f-a # b}", true),
+            ("${(z)f-a", true),
+            ("${(s:}:)f-a ; b}", true),
+            ("${(z)f-a} ; b}", false),
+            ("${(z)f-${g-a}} ; b", false),
+            ("${(z)f-\"${g-;}\"} ; b", false),
+            ("${(z)f-$(a; b)} ; c", false),
+            ("${(f)\"$(git ls-files)\"}", false),
+            ("echo '${(z)f-a ; b'", false),
+            ("echo \"${f-a ; b}\"", false),
+            ("# ${(z)f-a ; b", false),
+            ("{ a; } ; ${(q)b-c} d", false),
+        ] {
+            assert_eq!(braces_span_a_cut(text), spans, "{text:?}");
+        }
+    }
+
+    /// O10 round 4: text before a split head is read as zsh reads it. An escaped `$` opens no
+    /// ANSI quote; a comment after a blank outside any expansion is skipped, and since round 5
+    /// any other `#` at a word's start holds the braces open; and in a double-quoted
+    /// expansion's braces a `'` is text.
+    #[test]
+    fn the_text_before_a_split_head_is_read_as_zsh_reads_it() {
+        let mut wrong = Vec::new();
+        for (text, spans) in [
+            ("echo \\$'\\' ; ${(z)f-a \\} ; b} ; echo '\\'", true),
+            ("x=$(echo a # it's\n) ; ${(z)f-a \\} ; b} ; echo 'b'", true),
+            ("x=$(echo a;# it's\n) ; ${(z)f-a \\} ; b}", true),
+            ("x=$(#it's\n) ; ${(z)f-a \\} ; b}", true),
+            ("x=$( (# it's\n) ) ; ${(z)f-a \\} ; b}", true),
+            ("echo a;# it's\n${(z)f-a \\} ; b}", true),
+            ("echo a&# it's\n${(z)f-a \\} ; b}", true),
+            ("echo \"${x-it's}\" ; ${(z)f-a \\} ; b}", true),
+            ("echo \"${x-$'}\" ; ${(z)f-a \\} ; b}", true),
+            ("echo \"${x-{it's}}\" ; ${(z)f-a \\} ; b}", true),
+            ("echo $'\\'' ; ${(z)f-a} ; b", false),
+            ("echo $'it\\'s' ${(z)f-a} ; b", false),
+            ("echo \\$'x' ${(z)f-a} ; b", false),
+            ("echo \"${x-'a'}\" ${(z)f-a} ; b", false),
+            ("echo ${x-'a;'} ${(z)f-a} ; b", false),
+            ("echo a;# it's", false),
+            ("echo a\\ #it ${(z)f-a ; b}", true),
+        ] {
+            if braces_span_a_cut(text) != spans {
+                wrong.push(format!("{text:?} should answer {spans}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O10 round 5: where the pass meets what it does not model exactly, it fails closed. A
+    /// line continuation (zsh drops it at a token's start, so a `#` after it starts a comment),
+    /// arithmetic (no comments there), a here-document, a `#` at a word's start anywhere but
+    /// after a blank outside any expansion, flags it cannot read plainly and a split head in
+    /// backquotes all hold the braces open.
+    #[test]
+    fn what_the_pass_does_not_model_holds_the_braces_open() {
+        let mut wrong = Vec::new();
+        for (text, spans) in [
+            ("echo a \\\n# it's\n${(z)f-a \\} ; b} ; echo 'b'", true),
+            (
+                "x=$(echo a \\\n# it's\n) ; ${(z)f-a \\} ; b} ; echo 'b'",
+                true,
+            ),
+            ("echo a;\\\n# it's\n${(z)f-a \\} ; b} ; echo 'b'", true),
+            ("(( ##a )) ; ${(z)f-a \\} ; b}", true),
+            (": $[ ##a ] ; ${(z)f-a \\} ; b}", true),
+            (": $(( ##a )) ; ${(z)f-a \\} ; b}", true),
+            ("echo \"$(( ##a ))\" ; ${(z)f-a \\} ; b}", true),
+            ("echo 'a\\\nb' ${(z)f-a} ; b", true),
+            ("cat <<E\nit's\nE\n${(z)f-a} ; b", true),
+            ("cat <<-E\nx\nE\n${(z)f-a} ; b", true),
+            ("echo `${(z)f-a}` ; b", true),
+            ("${(s:':)f-a} ; b", true),
+            ("${(s[)f-a} ; b", true),
+            ("${(s:}:)f-a} ; b", true),
+            ("\"${(s:\\::)f-a}\" ; b", true),
+            ("x=$(echo a # c\n) ; ${(z)f-a} ; b", true),
+            ("x=$( (# c\n) ) ; ${(z)f-a} ; b", true),
+            ("echo x(#i)foo ${(z)f-a} ; b", true),
+            ("echo a;# c\n${(z)f-a} ; b", true),
+            ("echo ${x:- #c} ${(z)f-a} ; b", true),
+            ("echo a # it's\n${(z)f-a} ; b", false),
+            ("# it's\n${(z)f-a} ; b", false),
+            ("echo a#b ${(z)f-a} ; b", false),
+            ("echo ${#x} $# ${(z)f-a} ; b", false),
+            ("cat <<<x ${(z)f-a} ; b", false),
+            ("echo 'a #b' \"c #d\" ${(z)f-a} ; b", false),
+            ("${(s: :)f-a} ${(j:,:)g} ${(@)h} ; b", false),
+            ("echo `date` ${(z)f-a} ; b", false),
+            ("${(s<)>)f-a} ${(j{,})g} ${(s[;])h} ; b", false),
+            ("(( x )) ; $[ y ] ; echo a \\\n b", false),
+        ] {
+            if braces_span_a_cut(text) != spans {
+                wrong.push(format!("{text:?} should answer {spans}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O10 round 6: a `#` after a blank is a comment only outside every `(` and `[[`. In a
+    /// glob's group, or a pattern in `[[ ]]`, zsh reads on across blanks, so it is text there
+    /// and the rest of the line runs. A `)` that may be a `case` pattern's closes no group.
+    #[test]
+    fn a_hash_after_a_blank_in_a_group_or_a_test_holds_the_braces_open() {
+        let mut wrong = Vec::new();
+        for (text, spans) in [
+            (": /( #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(tmp| #) ; ${(z)f-a \\} ; b}", true),
+            (": /(tmp|\n#) ; ${(z)f-a \\} ; b}", true),
+            (": /(b(a) #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(\\) #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(')' #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (": /(${x:-)} #|tmp) ; ${(z)f-a \\} ; b}", true),
+            (
+                ": /( $(case x in a) :;; esac) #|tmp) ; ${(z)f-a \\} ; b}",
+                true,
+            ),
+            (
+                ": /( \"$(case x in a) :;; esac)\" #|tmp) ; ${(z)f-a \\} ; b}",
+                true,
+            ),
+            (
+                ": /( <(case x in a) :;; esac) #|tmp) ; ${(z)f-a \\} ; b}",
+                true,
+            ),
+            ("[[ a == ( #|a) ]] ; ${(z)f-a \\} ; b}", true),
+            ("[[ a == ( #|a) ]] && ${(z)f-a \\} ; b}", true),
+            ("[[ a == a ]] # c\n${(z)f-a} ; b", true),
+            ("(a # c\n) ; ${(z)f-a} ; b", true),
+            ("(a) # it's\n${(z)f-a} ; b", false),
+            ("f() { a; } # it's\n${(z)f-a} ; b", false),
+            ("case x in a) b # it's\n;; esac; ${(z)f-a} ; b", false),
+            ("[ a = a ] # it's\n${(z)f-a} ; b", false),
+            ("echo \\( '(' \"[[\" # it's\n${(z)f-a} ; b", false),
+            ("echo $(a) # it's\n${(z)f-a} ; b", false),
+            (": /(a|tmp) ; [[ a == a ]] ; ${(z)f-a} ; b", false),
+        ] {
+            if braces_span_a_cut(text) != spans {
+                wrong.push(format!("{text:?} should answer {spans}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_word_a_glob_qualifier_may_turn_into_a_writer_is_read_whole() {
+        let mut wrong = Vec::new();
+        for cmd in [
+            "${(q)f-nice} git.log(:r) add -A",
+            "${(q)f-nice} .git(:e) add -A",
+            "${(q)f-nice} git/x(:h) add -A",
+            "${(q)f-nice} git.sh(:r) add -A",
+            "${(q)f-nice} bin/git.log(:t:r) add -A",
+            "${(q)f-nice} git.log(#q:r) add -A",
+            "${(q)f-nice} git.lo? add -A",
+        ] {
+            if as_the_gate_reads(cmd).is_none() {
+                wrong.push(format!("let through: {cmd:?}"));
+            }
+        }
+        for cmd in [
+            "${(z)cmd} --dir=.git",
+            "${(z)cmd} > git.log",
+            "${(z)cmd} git.log add -A",
+            "${(z)cmd} .github/workflows/ci.yml",
+        ] {
+            if as_the_gate_reads(cmd).is_some() {
+                wrong.push(format!("refused: {cmd:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The new readings keep a line of many split heads linear: braces open at every cut, and
+    /// qualified words after every head.
+    #[test]
+    fn a_line_of_open_braces_and_qualified_words_is_read_in_linear_time() {
+        let best_of_three = |line: &str| {
+            (0..3)
+                .map(|_| {
+                    let began = std::time::Instant::now();
+                    let _ = steering_refusal(line);
+                    began.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        for shape in [
+            "${(z)f-a ; ",
+            "${(z)f-a ; -u echo ${(q)g-x} y} ; ",
+            "${(q)f-x} a.log(:r) b(:h) q; ",
+            "${(z)f-a '}' \\} {b} \"${g-}\" $(c) x} ; ",
+        ] {
+            let n = best_of_three(&shape.repeat(250));
+            let four_n = best_of_three(&shape.repeat(1000));
+            assert!(
+                four_n < n * 8 + std::time::Duration::from_millis(50),
+                "{shape:?}: {n:?} for 250, {four_n:?} for 1000"
+            );
         }
     }
 }
