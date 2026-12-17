@@ -2733,7 +2733,7 @@ fn an_address_list_that_could_not_be_read_is_told_once_until_it_is_read_again() 
     for _ in 0..3 {
         refused();
     }
-    assert_eq!(heard.local()[before..], [unread.clone()]);
+    assert_eq!(&heard.local()[before..], std::slice::from_ref(&unread));
     refusals.addresses_read();
     for _ in 0..3 {
         refused();
