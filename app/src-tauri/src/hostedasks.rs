@@ -248,7 +248,7 @@ impl AsksInTheHost {
             self.given_again();
             return AskOutcome::Changed { ask: None };
         }
-        let outcome = here.carry(answer);
+        let outcome = written_inertly(here.carry(answer));
         if answer.by == Scope::LocalUi.word()
             && let Some(mine) = lock(&self.answering).get_mut(&answer.ask)
         {
@@ -294,6 +294,20 @@ impl AsksInTheHost {
             // The host never said, and this window carried the answer out: it knows itself.
             Ok(_) | Err(_) => carried.map(|outcome| said(outcome.into())),
         }
+    }
+}
+
+/// `outcome` with its words written out inertly, as every word of an ask is before the host is
+/// given it: other clients read them, and the host sends them on as they are.
+fn written_inertly(outcome: AskOutcome) -> AskOutcome {
+    match outcome {
+        AskOutcome::Refused { why } => AskOutcome::Refused {
+            why: crate::asking::said_inertly(&why),
+        },
+        AskOutcome::AnsweredElsewhere { by } => AskOutcome::AnsweredElsewhere {
+            by: crate::asking::said_inertly(&by),
+        },
+        outcome => outcome,
     }
 }
 

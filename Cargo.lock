@@ -6583,7 +6583,6 @@ dependencies = [
  "purlis-same-user",
  "purlis-session-protocol",
  "purlis-terminal",
- "purlis-unicode",
  "serde",
  "serde_json",
  "sha2 0.11.3",

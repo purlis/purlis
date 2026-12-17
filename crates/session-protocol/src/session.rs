@@ -777,8 +777,8 @@ use crate::view::{Limits, Views};
 /// `once` ([`Command::Answer`]) lands once, on the ask as it was shown, and is answered
 /// [`Answer::AskAnswered`]: the first answer wins, and a later one is told who answered. The
 /// host has the window that gave it the ask carry the answer out ([`Pushed::CarryAnswer`],
-/// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as every host before
-/// 1.115 refuses every one; such a host refuses the new commands `unknown_command`, and a window
+/// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as a host before 1.115
+/// refuses every one; such a host refuses the new commands `unknown_command`, and a window
 /// ([`HOLDS_ASKS`]) then answers its chats' asks itself, as before.
 pub const VERSION: Version = Version {
     major: 1,

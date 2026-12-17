@@ -239,12 +239,23 @@ fn a_file_twice_what_it_was_is_written_again_with_only_what_is_kept() {
 #[cfg(unix)]
 #[test]
 fn an_answer_that_cannot_be_written_is_not_begun() {
-    let folder = a_folder();
-    let answers = Answers::kept_in(folder.path(), 10);
+    let above = a_folder();
+    let folder = above.path().join("host");
+    let answers = Answers::kept_in(&folder, 10);
     let words = answers.words(&["allow"]);
+    // A file where the folder was: a folder only missing is made again, and no permission stops
+    // a root user.
     answers.kept().file = None;
-    std::fs::remove_dir_all(folder.path()).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "in the way").unwrap();
 
     assert!(answers.begin(named("A", &words), 10).is_err());
     assert_eq!(answers.known(named("A", &words)), Known::New);
+
+    std::fs::remove_file(&folder).unwrap();
+    assert_eq!(
+        answers.begin(named("A", &words), 10).unwrap(),
+        Known::New,
+        "only the file in the way stopped it"
+    );
 }

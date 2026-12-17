@@ -100,16 +100,11 @@ impl Drop for Timer {
 }
 
 /// **`outcome`, as a window said an answer ended, as it is kept and sent on**: its words cut to
-/// [`MOST_WORDS`] and written out inertly, and no ask of the window's making in it, since what an
-/// ask shows now is read from the book ([`Book::as_it_is_now`]).
+/// [`MOST_WORDS`], and no ask of the window's making in it, since what an ask shows now is read
+/// from the book ([`Book::as_it_is_now`]). The window writes its words out inertly, as it does
+/// every word of the asks it gives.
 pub(crate) fn said_by_the_window(outcome: AskOutcome) -> AskOutcome {
-    let cut = |said: String| -> String {
-        let said: String = said.chars().take(MOST_WORDS).collect();
-        purlis_unicode::marked(&said, purlis_unicode::Breaks::Marked)
-            .chars()
-            .take(MOST_WORDS)
-            .collect()
-    };
+    let cut = |said: String| -> String { said.chars().take(MOST_WORDS).collect() };
     match outcome {
         AskOutcome::Refused { why } => AskOutcome::Refused { why: cut(why) },
         AskOutcome::AnsweredElsewhere { by } => AskOutcome::AnsweredElsewhere { by: cut(by) },

@@ -378,6 +378,41 @@ fn an_ask_given_again_later_is_the_same_ask() {
     );
 }
 
+/// A window that ends each answer it carries out as this.
+struct Says(AskOutcome);
+
+impl AsksHere for Says {
+    fn shown(&self) -> Option<Vec<AskShown>> {
+        Some(vec![an_ask()])
+    }
+
+    fn carry(&self, _answer: &AnswerToCarry) -> AskOutcome {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn what_this_window_says_of_an_answer_is_written_out_inertly() {
+    let words = || "no\u{202E}\nmore".to_owned();
+    for outcome in [
+        AskOutcome::Refused { why: words() },
+        AskOutcome::AnsweredElsewhere { by: words() },
+    ] {
+        let asks = AsksInTheHost::default();
+        asks.kept_by(Arc::new(Says(outcome)));
+        let _ = asks.give(|| Some(Scripted::new(vec![held()])));
+
+        let (AskOutcome::Refused { why: said } | AskOutcome::AnsweredElsewhere { by: said }) =
+            asks.carry(&to_carry("allow", "approval", "D"))
+        else {
+            panic!("another outcome")
+        };
+
+        assert!(said.starts_with("no") && said.ends_with("more"), "{said}");
+        assert!(!said.contains(['\u{202E}', '\n']), "{said}");
+    }
+}
+
 #[test]
 fn an_ask_says_who_asks_and_each_choice_is_drawn_inertly() {
     let hooks = holding(&bash("ls"));

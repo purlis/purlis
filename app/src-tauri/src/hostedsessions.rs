@@ -5171,9 +5171,13 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                     use purlis_session_protocol::asks::AskOutcome;
                     let question = answer.question;
                     let outcome = match here {
-                        Some(here) => tokio::task::spawn_blocking(move || here.carry(&answer))
-                            .await
-                            .unwrap_or(AskOutcome::NotKnown {}),
+                        Some(here) => crate::off_the_window_background(
+                            "an_answer_carried",
+                            "carrying out an answer the session host took",
+                            move || Ok(here.carry(&answer)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
                         None => AskOutcome::Gone {},
                     };
                     let _ = client
