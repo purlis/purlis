@@ -14112,6 +14112,58 @@ fn a_chat_put_back_that_started_in_the_sandbox_stays_in_it_whatever_the_level_is
     ));
 }
 
+/// **A chat started on a pool runs in its runner's sandbox where Your level is no sandbox**
+/// (#9794), and its Notice says so: never that it runs without one.
+#[test]
+fn a_chat_on_a_pool_says_it_runs_in_the_runners_sandbox_where_your_level_is_no_sandbox() {
+    use purlis_core::sandbox::personal;
+    let plane = a_sandboxed_plane();
+    std::fs::write(
+        plane.path().join(purlis_core::profiles::LOCAL_FILE),
+        "[sandbox]\nlevel = \"off\"\n",
+    )
+    .expect("the local file");
+    personal::set_by_you(plane.path(), None, Some(personal::Choice::Off)).expect("your level");
+    let host = Pretend::default();
+    host.on_pool("builds");
+    let chats = restartable_chats_of(plane.path(), host.clone());
+
+    let session = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("it starts");
+
+    assert!(!host.named()[0].1.without_sandbox);
+    let said = chats.start_notes(session).join("\n");
+    assert!(
+        said.contains("runs in its runner's sandbox") && said.contains("Your level"),
+        "{said}"
+    );
+    assert!(!said.contains("without the sandbox"), "{said}");
+    assert!(!chats.record().chats[0].unsandboxed, "nor does its record");
+}
+
+/// **A chat on a pool is never started without the sandbox, and is refused before anything is
+/// asked of its runner** (#9794): the person's own lift names what they pressed, and the chat
+/// that was running runs on.
+#[test]
+fn a_chat_on_a_pool_restarted_without_the_sandbox_is_refused_before_its_runner_is_asked() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.on_pool("builds");
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    let session = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("it starts");
+
+    let refused = chats
+        .restart_without_sandbox(session, SIZE)
+        .expect_err("a runner starts its chats in their sandbox");
+
+    assert_eq!(refused, crate::hostedsessions::SANDBOXED_ON_A_RUNNER);
+    assert_eq!(host.named().len(), 1, "its runner was asked for nothing");
+    assert_eq!(chats.record().chats.len(), 1, "and the chat runs on");
+}
+
 /// **Only the person lifts the sandbox of a chat its runner runs** (#2446): this machine having
 /// no sandbox is no lift of the runner's, at a start or a put-back.
 #[test]
@@ -14122,11 +14174,14 @@ fn a_runner_chat_is_without_the_sandbox_only_by_the_persons_lift() {
         false,
         Some(&lifted_by(By::Person))
     ));
-    assert!(super::runner_runs_it_without_sandbox(
-        false,
-        false,
-        Some(&lifted_by(By::YourLevel(Via::Window)))
-    ));
+    assert!(
+        !super::runner_runs_it_without_sandbox(
+            false,
+            false,
+            Some(&lifted_by(By::YourLevel(Via::Window)))
+        ),
+        "your level is about this machine (#9794)"
+    );
     assert!(!super::runner_runs_it_without_sandbox(false, false, None));
     let none_here = lifted_by(By::NoBackend(Os::Windows));
     assert!(!super::runner_runs_it_without_sandbox(

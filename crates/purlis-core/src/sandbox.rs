@@ -8666,6 +8666,13 @@ impl Lifted {
     }
 }
 
+/// **What a chat on a pool says at its start where your level here is no sandbox** (#9794): your
+/// level is about chats on this machine, and a runner starts every chat in its sandbox (ruled
+/// 2026-11-08).
+pub const IN_THE_RUNNERS_SANDBOX: &str = "This chat runs in its runner's sandbox. Your level for \
+     this project is no sandbox, which is about chats on this machine (Settings › Project › \
+     Sandbox › Your level).";
+
 /// A change to one chat's sandbox, as its trust event records it (ADR 0067 §7; ADR 0075 §4's
 /// `trust.sandbox.off` and `trust.sandbox.on`).
 #[derive(Debug, Clone, PartialEq, Eq)]

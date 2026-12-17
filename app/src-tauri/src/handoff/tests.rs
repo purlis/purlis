@@ -13608,6 +13608,62 @@ fn a_chats_dispatch_to_a_pool_it_was_let_use_is_not_held_and_another_pool_still_
     );
 }
 
+/// **A dispatch to a pool starts in its runner's sandbox where Your level is no sandbox**
+/// (#9794): Your level is about this machine. It was refused after the person's Approve, since
+/// the runner was asked to start it without the sandbox.
+#[test]
+fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_sandbox() {
+    use purlis_core::sandbox::personal;
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let local = plane.root.join(purlis_core::profiles::LOCAL_FILE);
+    let mut text = std::fs::read_to_string(&local).expect("the local file");
+    text.push_str("\n[sandbox]\nlevel = \"off\"\n");
+    std::fs::write(&local, text).expect("the local file");
+    personal::set_by_you(&plane.root, None, Some(personal::Choice::Off)).expect("your level");
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    host.on_pool("builds");
+    assert!(matches!(
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {}),
+        Answer::HeldToMove { .. }
+    ));
+    let waiting = held.runner_dispatches().every()[0].id;
+
+    crate::runnerdispatches::approved_keeping(
+        &held,
+        &id,
+        waiting,
+        crate::runnerdispatches::Keep::Chat,
+        &|_| {},
+    )
+    .expect("approved, it starts");
+
+    let named = host.named();
+    assert_eq!(named.len(), 1, "started on the runner: {named:?}");
+    assert!(
+        !named[0].1.without_sandbox,
+        "in the runner's sandbox, whatever your level is here"
+    );
+    let started = named[0].0;
+    let recorded = held
+        .chats()
+        .record()
+        .chats
+        .into_iter()
+        .find(|chat| chat.number == Some(started))
+        .expect("on record");
+    assert!(!recorded.unsandboxed, "and its record says so");
+}
+
 /// **A dispatch naming a pool this machine doesn't keep is refused before anyone is asked**
 /// (#4965): no start could take it, so it starts nothing, holds nothing, and the chat is told why
 /// in words, as a word purlis can't read is. A pool this machine keeps still waits for Approve.
