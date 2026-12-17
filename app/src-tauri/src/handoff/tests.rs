@@ -5362,8 +5362,8 @@ fn the_word_a_dispatch_says_about_where_is_never_a_folder_or_a_branch() {
         assert_eq!(
             refused(&said),
             format!(
-                "--in is `worktree`, `worktree:<repo>` or `workspace:<name>`, not '{place}'. \
-                     Leave it out and the new chat works in this chat's folder."
+                "--in is `here`, `worktree`, `worktree:<repo>` or `workspace:<name>`, not \
+                     '{place}'. With `--in here` the new chat works in this chat's folder."
             ),
             "{place}"
         );
@@ -5742,6 +5742,25 @@ fn a_persona_that_isolates_gets_a_worktree_by_default_and_gives_way_where_there_
         .expect("its record");
     assert_eq!(record.place.worktree, None);
     assert_eq!(record.place.workspace.as_deref(), Some("beta"));
+
+    // #9733: and so does the asking chat's own folder, said by its word.
+    let (said, _) = dispatch_in(
+        &held,
+        &id,
+        &tickets,
+        in_a_repo,
+        (None, "look in here"),
+        "here",
+    );
+    let Answer::Dispatched {
+        chat, works, note, ..
+    } = said
+    else {
+        panic!("dispatched, not {said:?}")
+    };
+    assert_eq!((works, note), (None, None));
+    let opened = held.chats().recorded_chat(chat).expect("recorded");
+    assert_eq!(opened.cwd.as_deref(), Some(clone.as_path()));
 
     // From a chat that works in no repo, the default gives way, and the chat is told.
     let at_the_root = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
@@ -7542,6 +7561,65 @@ fn the_person_s_ask_names_where_the_new_chat_works_and_a_refusal_is_in_the_windo
     assert_eq!(
         ask_in("workspace:gamma").expect_err("no such workspace"),
         "This project has no workspace 'gamma', so no chat was started there."
+    );
+}
+
+#[test]
+fn an_isolating_persona_asked_into_this_chat_s_folder_is_cut_no_branch() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    // #9733: the dialog is told what the persona does by default, and the person's pick wins.
+    let plane = a_plane_with_personas();
+    std::fs::write(
+        plane.root.join("personas/devops/persona.md"),
+        "---\nname: devops\ndescription: the servers\ndispatch-isolation: worktree\n\
+             ---\n# devops\n",
+    )
+    .expect("its definition");
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let clone = a_clone(held.root());
+    let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
+
+    let told = crate::askplaces::places(&held, steward, "devops").expect("read");
+    assert!(told.isolates);
+    assert_eq!(told.branch.refused, None);
+    assert!(told.branch.stands_in.is_some());
+    assert!(
+        !crate::askplaces::places(&held, steward, "steward")
+            .expect("read")
+            .isolates
+    );
+
+    let arrived = ask_persona(
+        &held,
+        &id,
+        &PersonAsk {
+            chat: steward,
+            persona: "devops".to_owned(),
+            name: "check prod".to_owned(),
+            ask: "Is prod healthy?".to_owned(),
+            place: Some("here".to_owned()),
+        },
+        &purlis_core::sandbox::policy::Locks::none(),
+        STARTING,
+    )
+    .expect("it starts");
+    let started = held
+        .chats()
+        .recorded_chat(arrived.session)
+        .expect("recorded");
+    assert_eq!(started.cwd.as_deref(), Some(clone.as_path()));
+
+    // A chat that works in no repo is told why none can be cut, in the window's words.
+    let at_the_root = a_chat_as(&held, &plane.root, Some("steward"), &plane.root);
+    let told = crate::askplaces::places(&held, at_the_root, "devops").expect("read");
+    assert!(told.isolates);
+    assert_eq!(
+        told.branch.refused,
+        Some(purlis_core::dispatchplace::Refused::NotInARepo.in_window())
     );
 }
 

@@ -592,6 +592,7 @@ import type {
   PanelView,
   BrowsersEnded,
   AskEnded,
+  AskPlaces,
   ProjectReady,
   Rescreened,
   RowAction,
@@ -9068,10 +9069,17 @@ export const PlaneView = memo(function PlaneView({
     },
     [nameOf, plane, usingSkill],
   );
-  /** Who already works where the dialog's task would, by the core's sentence (#1534). */
   const askingFrom = askingPersona?.session;
+  const askingFor = askingPersona?.persona;
+  /** Where the dialog's task could work, as the core says it (#9733). */
+  const readAskPlaces = useCallback(async (): Promise<AskPlaces | undefined> => {
+    if (askingFrom === undefined || askingFor === undefined) return undefined;
+    const said = await commands.askPlaces(plane, askingFrom, askingFor);
+    return said.status === "ok" ? (said.data ?? undefined) : undefined;
+  }, [askingFor, askingFrom, plane]);
+  /** Who already works where the dialog's task would, by the core's sentence (#1534). */
   const folderShared = useCallback(
-    async (place: string | null): Promise<string | undefined> => {
+    async (place: string): Promise<string | undefined> => {
       if (askingFrom === undefined) return undefined;
       const said = await commands.taskFolderShared(plane, askingFrom, place);
       return said.status === "ok" ? (said.data ?? undefined) : undefined;
@@ -9084,7 +9092,7 @@ export const PlaneView = memo(function PlaneView({
    * started, so its tab arrives behind the one being read. A refusal stays in the dialog.
    */
   const sendAsk = useCallback(
-    async (name: string, ask: string, place: string | null) => {
+    async (name: string, ask: string, place: string) => {
       const asked = askingPersona;
       if (asked === undefined || asked.busy) return;
       setAskingPersona({ ...asked, trouble: undefined, busy: true });
@@ -13347,6 +13355,7 @@ export const PlaneView = memo(function PlaneView({
                     from={askingPersona.from}
                     trouble={askingPersona.trouble}
                     asking={askingPersona.busy}
+                    readPlaces={readAskPlaces}
                     folderShared={folderShared}
                     onAsk={(name, ask, place) => void sendAsk(name, ask, place)}
                     onCancel={() => setAskingPersona(undefined)}

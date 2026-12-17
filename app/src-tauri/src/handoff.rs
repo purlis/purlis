@@ -2309,7 +2309,7 @@ pub struct Wanted {
     pub brief: String,
     /// The profile asked for, or none.
     pub profile: Option<String>,
-    /// Where the new chat is to work, as it was asked (`--in`, #1453): `worktree`, or
+    /// Where the new chat is to work, as it was asked (`--in`, #1453): `here`, `worktree`,
     /// `workspace:<name>`, or none for the persona's own default, else the asking chat's
     /// folder. A word [`purlis_core::dispatchplace::asked`] reads, never a folder or a branch.
     ///
@@ -4811,8 +4811,9 @@ pub struct PersonAsk {
     pub name: String,
     /// What to ask.
     pub ask: String,
-    /// Where the new chat works, as the dialog's choice spells it (#1453): `worktree`,
-    /// `workspace:<name>`, or none for that chat's folder (or the persona's own default).
+    /// Where the new chat works, as the dialog's choice spells it (#1453): `here` for that
+    /// chat's folder (#9733), `worktree`, or `workspace:<name>`. None is the persona's own
+    /// default, else that chat's folder.
     pub place: Option<String>,
 }
 
@@ -4858,7 +4859,7 @@ pub fn ask_persona(
         brief: asked.ask.clone(),
         // The persona's own profile, else that chat's: the person's ask names none.
         profile: None,
-        // Where the dialog said, held to the same two words a chat's ask is.
+        // Where the dialog said, held to the same words a chat's ask is.
         place: asked.place.clone(),
         by: dispatchdecision::By::Person,
         // The person asks for a task; a handoff is a chat's own to make.
@@ -5045,7 +5046,7 @@ pub async fn ask_persona_offer(
 /// what you typed. Its report goes to that chat, marked as started by you. Answers the new
 /// chat's number; the window is told of it as it is told of any chat another chat started.
 ///
-/// `place` is where it works (#1453): `null` for that chat's folder, `worktree` for a branch of
+/// `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
 /// its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
 // On a blocking thread, as `start_chat` is: a chat on a profile resolves its launch.
 #[tauri::command]

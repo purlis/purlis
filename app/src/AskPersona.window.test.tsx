@@ -18,7 +18,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import App from "./App";
 import { askOfDispatch, askOfVault } from "./test-asks";
-import type { AskOffer, DispatchPending, VaultRefused } from "./bindings";
+import type { AskOffer, AskPlaces, DispatchPending, VaultRefused } from "./bindings";
 import { forgetDismissals } from "./dismissals";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { stripNamed } from "./test-strips";
@@ -101,9 +101,21 @@ type Core = {
   refusals?: VaultRefused[];
   /** What the steward chat asked of other personas, held for the person. */
   dispatches?: DispatchPending[];
+  /** Where the task could work, as the core says it (`ask_places`). */
+  places?: AskPlaces;
   /** The core's sentence for the tasks already working at each place, by its word. */
   shared?: Record<string, string>;
 };
+
+/** A chat that works in its workspace's one repo, asking a persona with no default of its own. */
+const IN_A_REPO: AskPlaces = {
+  isolates: false,
+  branch: { repos: ["api"], stands_in: "api", refused: null },
+};
+
+/** The core's sentence for a chat that works in no repo. */
+const NO_REPO =
+  "That chat works in no repo, so there is none to cut a branch of its own from. Choose that chat's folder, or ask from a chat that works in a repo.";
 
 /** Vault devops, refused to the steward chat: it is tagged for devops. */
 const REFUSED: VaultRefused = {
@@ -185,10 +197,9 @@ function core(now: Core) {
             ...(now.refusals ?? []).map((one) => askOfVault(one)),
           ],
         };
-      if (cmd === "task_folder_shared") {
-        const place = (args as { place: string | null }).place ?? "here";
-        return now.shared?.[place] ?? null;
-      }
+      if (cmd === "ask_places") return now.places ?? IN_A_REPO;
+      if (cmd === "task_folder_shared")
+        return now.shared?.[(args as { place: string }).place] ?? null;
       if (cmd === "ask_persona_chat") {
         if (now.refused !== undefined) throw new Error(now.refused);
         return 9;
@@ -265,8 +276,8 @@ describe("Ask a persona from a chat's tab", () => {
           persona: "devops",
           name: "check prod",
           ask: "Is prod healthy?",
-          // Nothing was picked: this chat's folder.
-          place: null,
+          // Nothing was picked: this chat's folder, by its word (#9733).
+          place: "here",
           columns: 80,
           rows: 24,
         },
@@ -314,7 +325,7 @@ describe("Ask a persona from a chat's tab", () => {
     ).toEqual(["true", "false", "false"]);
     expect(dialog).not.toHaveTextContent(/worktree/i);
 
-    await userEvent.click(within(places).getByRole("radio", { name: "A branch of its own" }));
+    await userEvent.click(within(places).getByRole("radio", { name: "A branch of its own there" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Ask devops" }));
 
     await waitFor(() =>
@@ -333,6 +344,49 @@ describe("Ask a persona from a chat's tab", () => {
     );
   });
 
+  it("picks the branch for a persona that isolates, and honours this chat's folder instead (#9733)", async () => {
+    const { asked } = await aStewardChat({ places: { ...IN_A_REPO, isolates: true } });
+    await chatMenu();
+    await pressMenuPath("Ask", "devops…");
+    const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
+    const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
+
+    await waitFor(() =>
+      expect(within(places).getByRole("radio", { name: "A branch of its own there" })).toBeChecked(),
+    );
+    expect(places).toHaveAccessibleDescription(
+      "devops works on a branch of its own unless you choose otherwise.",
+    );
+    expect(asked("ask_places")).toContainEqual({ plane: PLANE, session: 4, persona: "devops" });
+
+    await userEvent.type(within(dialog).getByLabelText("Task name"), "check prod");
+    await userEvent.type(within(dialog).getByLabelText("What to ask"), "Is prod healthy?");
+    await userEvent.click(within(places).getByRole("radio", { name: "This chat's folder" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Ask devops" }));
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.place)).toEqual(["here"]),
+    );
+  });
+
+  it("opens on this chat's folder, with why, where an isolating persona can be cut no branch (#9733)", async () => {
+    await aStewardChat({
+      places: { isolates: true, branch: { repos: [], stands_in: null, refused: NO_REPO } },
+    });
+    await chatMenu();
+    await pressMenuPath("Ask", "devops…");
+    const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
+    const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
+
+    const branch = within(places).getByRole("radio", { name: "A branch of its own there" });
+    await waitFor(() => expect(branch).toBeDisabled());
+    expect(within(places).getByRole("radio", { name: "This chat's folder" })).toBeChecked();
+    expect(places).toHaveAccessibleDescription(
+      "devops works on a branch of its own by default. None can be cut here, so this chat's folder is chosen.",
+    );
+    expect(places).toHaveTextContent(NO_REPO);
+  });
+
   it("names the tasks already working where it would work, before it starts (#1534)", async () => {
     const HERE =
       "'lint' is already working in workspaces/alpha with no branch of its own. There are no file locks between tasks: a file two of them change cannot be told apart afterwards. To keep them apart, choose a branch of its own for this one.";
@@ -342,11 +396,11 @@ describe("Ask a persona from a chat's tab", () => {
     const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
 
     expect(await within(dialog).findByTestId("ask-folder-shared")).toHaveTextContent(HERE);
-    expect(asked("task_folder_shared")).toContainEqual({ plane: PLANE, session: 4, place: null });
+    expect(asked("task_folder_shared")).toContainEqual({ plane: PLANE, session: 4, place: "here" });
 
     // A branch of its own is a folder purlis cuts for it alone: nothing is said, or asked.
     const before = asked("task_folder_shared").length;
-    await userEvent.click(within(dialog).getByRole("radio", { name: "A branch of its own" }));
+    await userEvent.click(within(dialog).getByRole("radio", { name: "A branch of its own there" }));
     await waitFor(() => expect(within(dialog).queryByTestId("ask-folder-shared")).toBeNull());
     expect(asked("task_folder_shared").length).toBe(before);
 
@@ -438,7 +492,7 @@ describe("Ask a persona from a chat's tab", () => {
           persona: "devops",
           name: "use vault prod",
           ask: "Run the check that needs vault prod.",
-          place: null,
+          place: "here",
           columns: 80,
           rows: 24,
         },

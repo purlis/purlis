@@ -984,6 +984,7 @@ export const commands = {
 	 */
 	askPersonaOffer: (plane: PlaneId) => typedError<AskOffer, string>(__TAURI_INVOKE("ask_persona_offer", { plane })),
 	askPersonaChat: __WINDOW_ONLY_RESULT,
+	askPlaces: __WINDOW_ONLY_RESULT,
 	/**
 	 *  What closing chat `session` would do with the chats below it: its persona chats, each with
 	 *  where it stands and whether it closes too, and every chat below it that is at work.
@@ -1718,7 +1719,7 @@ export const commands = {
 	/**
 	 *  What **Ask a persona…** from chat `session`'s tab says before it starts a task at `place`
 	 *  (#1534): the open tasks already working in that folder with no branch of their own, by
-	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `null` for
+	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `here` for
 	 *  that chat's folder, `workspace:<name>` for another workspace, `worktree` for a branch of its
 	 *  own, of which nothing is said. It starts nothing and changes nothing.
 	 * 
@@ -3800,6 +3801,19 @@ export type Ask = {
 	first: boolean,
 };
 
+/**  Whether a branch of its own can be cut somewhere, and from which repo. */
+export type AskBranch = {
+	/**
+	 *  The repos a branch can be cut from, by their clones' names: with two or more, the
+	 *  person says which.
+	 */
+	repos: string[],
+	/**  The repo the asking chat itself works in, whose branch is cut from where it stands. */
+	stands_in: string | null,
+	/**  Why no branch can be cut there, in the window's words. */
+	refused: string | null,
+};
+
 /**
  *  **An Ask about a chat's browser that ended with the browser**, as the window is told it: the
  *  Inbox keeps it as an Update.
@@ -3860,6 +3874,17 @@ export type AskOffer = {
 	 *  that chat's tab, and the palette's row says why.
 	 */
 	locked_for: AskLocked[],
+};
+
+/**  What the "Ask <persona>…" dialog is told of where its task could work. */
+export type AskPlaces = {
+	/**
+	 *  Whether the persona works on a branch of its own unless the person chooses otherwise
+	 *  (`dispatch-isolation: worktree`).
+	 */
+	isolates: boolean,
+	/**  A branch of its own where the asking chat works. */
+	branch: AskBranch,
 };
 
 /**  Which source an ask waits on. */

@@ -408,15 +408,15 @@ fn a_place_that_is_neither_word_is_refused_before_the_app_is_asked() {
     for (place, said) in [
         (
             "beta",
-            "✗ purlis dispatch: --in is `worktree`, `worktree:<repo>` or `workspace:<name>`, \
-             not 'beta'. Leave it out and the new chat works in this chat's folder. Nothing was \
-             started.\n",
+            "✗ purlis dispatch: --in is `here`, `worktree`, `worktree:<repo>` or \
+             `workspace:<name>`, not 'beta'. With `--in here` the new chat works in this \
+             chat's folder. Nothing was started.\n",
         ),
         (
             "worktree=main",
-            "✗ purlis dispatch: --in is `worktree`, `worktree:<repo>` or `workspace:<name>`, \
-             not 'worktree=main'. Leave it out and the new chat works in this chat's folder. \
-             Nothing was started.\n",
+            "✗ purlis dispatch: --in is `here`, `worktree`, `worktree:<repo>` or \
+             `workspace:<name>`, not 'worktree=main'. With `--in here` the new chat works in \
+             this chat's folder. Nothing was started.\n",
         ),
         (
             "worktree:../api",

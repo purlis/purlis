@@ -226,7 +226,7 @@ pub struct Options<'a> {
     /// `--profile`: one of the project's harness profiles, and one of those the project
     /// lists for the persona where it lists any (#1509).
     pub profile: Option<&'a str>,
-    /// `--in`: `worktree`, `workspace:<name>` (#1453), or `workspace:<name>:worktree` (#1472).
+    /// `--in`: `here` (#9733), `worktree`, `workspace:<name>` (#1453), or `workspace:<name>:worktree` (#1472).
     pub place: Option<&'a str>,
     /// `--long`: a long-running task (#3905), whose notes are its heartbeat and which purlis
     /// never asks for a report.
@@ -306,7 +306,7 @@ fn refusal(why: String) -> Markup {
     }
 }
 
-/// `--in` as the app will read it, or the refusal: one of its three words, said before a brief
+/// `--in` as the app will read it, or the refusal: one of its words, said before a brief
 /// is read. Whether the workspace is there, and whether this chat works in a repo a worktree
 /// can be cut from, are the app's to say, from its own record of this chat.
 fn placed(place: Option<&str>) -> Result<Option<String>, String> {
@@ -601,7 +601,7 @@ pub(crate) fn may_cut_a_worktree(
     match asked(place) {
         Ok(Some(Where::Worktree(_) | Where::WorktreeThere { .. })) => true,
         Ok(None) => persona.is_some_and(|persona| isolates(root, persona)),
-        Ok(Some(Where::Workspace(_))) | Err(_) => false,
+        Ok(Some(Where::Here | Where::Workspace(_))) | Err(_) => false,
     }
 }
 

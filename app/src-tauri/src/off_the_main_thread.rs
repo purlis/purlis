@@ -800,6 +800,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "artifact_unpin",
             "ask_persona_chat",
             "ask_persona_offer",
+            "ask_places",
             "attach_browser_proof",
             "branch_ahead_behind",
             "branch_status",

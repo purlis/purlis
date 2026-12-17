@@ -21,6 +21,8 @@ fn a_dispatch_names_a_worktree_or_a_workspace_and_nothing_else_is_a_place() {
     assert_eq!(asked(None), Ok(None));
     assert_eq!(asked(Some("  ")), Ok(None));
     assert_eq!(asked(Some("worktree")), Ok(Some(Where::Worktree(None))));
+    // #9733: the asking chat's folder has a word of its own.
+    assert_eq!(asked(Some(" here ")), Ok(Some(Where::Here)));
     // #3903: a repo's clone in the asking chat's workspace, by its folder's name.
     assert_eq!(
         asked(Some(" worktree:api ")),
@@ -31,13 +33,13 @@ fn a_dispatch_names_a_worktree_or_a_workspace_and_nothing_else_is_a_place() {
         Ok(Some(Where::Workspace("beta".to_owned())))
     );
     // A bare name, a folder, a branch: none is a word `--in` has.
-    for word in ["beta", "worktree=../x", "/tmp/x", "branch:main"] {
+    for word in ["beta", "here:api", "worktree=../x", "/tmp/x", "branch:main"] {
         assert_eq!(asked(Some(word)), Err(Refused::Word(word.to_owned())));
     }
     assert_eq!(
         Refused::Word("beta".to_owned()).say(),
-        "--in is `worktree`, `worktree:<repo>` or `workspace:<name>`, not 'beta'. Leave it out \
-         and the new chat works in this chat's folder."
+        "--in is `here`, `worktree`, `worktree:<repo>` or `workspace:<name>`, not 'beta'. With \
+         `--in here` the new chat works in this chat's folder."
     );
 }
 
@@ -404,6 +406,71 @@ fn a_worktree_asked_for_from_a_workspace_with_several_clones_names_them_until_on
             Some(&single.join("workspaces/alpha"))
         ),
         Ok(by_default("alpha", "api"))
+    );
+}
+
+/// A persona `name` whose definition makes a worktree its chats' default place.
+fn an_isolating_persona(root: &Path, name: &str) {
+    let folder = root.join("personas").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("persona.md"),
+        format!(
+            "---\nname: {name}\ndescription: isolates\ndispatch-isolation: worktree\n---\n\
+             # {name}\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn here_is_the_asking_chat_s_folder_for_a_persona_that_isolates_too() {
+    // #9733: the pick wins, and the persona's default only fills silence.
+    let (_dir, root) = project();
+    let clone = clone_in(&root, "alpha", "api");
+    an_isolating_persona(&root, "web");
+
+    assert!(matches!(
+        ground(&root, None, Some("web"), Some(&clone)),
+        Ok(Ground::Worktree(_))
+    ));
+    for cwd in [&clone, &root] {
+        let here = ground(&root, Some(Where::Here), Some("web"), Some(cwd)).unwrap();
+        // It was asked for, so no default gave way and the asking chat is told of none.
+        assert_eq!(here, Ground::Asker { fell_back: false });
+        assert_eq!(here.workspace(), None);
+    }
+}
+
+#[test]
+fn what_a_branch_could_be_cut_from_is_said_before_one_is_asked_for() {
+    // #9733, #3912: what the window's dialog reads, so it reads no folder itself.
+    let (_dir, root) = project();
+    let alpha = root.join("workspaces/alpha");
+    let refused = |cwd: &Path| branch_here(&root, Some(cwd)).refused;
+
+    // No repo: at the project's root, and in a workspace that holds no clone.
+    assert_eq!(refused(&root), Some(Refused::NotInARepo));
+    assert_eq!(refused(&alpha), Some(Refused::NotInARepo));
+    assert_eq!(branch_here(&root, None).refused, Some(Refused::NotInARepo));
+
+    let api = clone_in(&root, "alpha", "api");
+    let one = |stands_in: Option<&str>| BranchThere {
+        repos: vec!["api".to_owned()],
+        stands_in: stands_in.map(str::to_owned),
+        refused: None,
+    };
+    assert_eq!(branch_here(&root, Some(&alpha)), one(None));
+    assert_eq!(branch_here(&root, Some(&api)), one(Some("api")));
+
+    // Several: none is refused, since one of them is named.
+    clone_in(&root, "alpha", "web");
+    let several = branch_here(&root, Some(&alpha));
+    assert_eq!(several.repos, ["api", "web"]);
+    assert_eq!((several.stands_in, several.refused), (None, None));
+    assert_eq!(
+        branch_here(&root, Some(&api)).stands_in.as_deref(),
+        Some("api")
     );
 }
 

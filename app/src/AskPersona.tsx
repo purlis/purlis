@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createContext, useContext, useEffect, useState } from "react";
+import type { AskPlaces } from "./bindings";
 import { Choice, Field, SettingRow } from "./settings/components";
 import { Dialog } from "./ui/dialog/Dialog";
 
@@ -9,15 +10,19 @@ import { Dialog } from "./ui/dialog/Dialog";
 type Where = "here" | "branch" | "workspace";
 
 /**
- * **The word the core reads for where a chat works** (`ask_persona_chat`'s `place`, #1453): none
- * for the asking chat's folder, `worktree` for a branch of its own, `workspace:<name>` for
- * another workspace. The same two words a chat's own dispatch has, and nothing else: the dialog
+ * **The word the core reads for where a chat works** (`ask_persona_chat`'s `place`, #1453):
+ * `here` for the asking chat's folder, `worktree` for a branch of its own, `workspace:<name>` for
+ * another workspace. The same words a chat's own dispatch has, and nothing else: the dialog
  * names no folder and no branch.
+ *
+ * **A word is always sent** (#9733): left out, the persona's own default would decide, and a
+ * person who picked this chat's folder would get a branch nobody merges. `undefined` is a
+ * workspace still to be picked, which sends nothing.
  */
-export function placeOf(where: Where, workspace: string): string | null {
+export function placeOf(where: Where, workspace: string): string | undefined {
+  if (where === "here") return "here";
   if (where === "branch") return "worktree";
-  if (where === "workspace" && workspace !== "") return `workspace:${workspace}`;
-  return null;
+  return workspace === "" ? undefined : `workspace:${workspace}`;
 }
 
 /**
@@ -32,6 +37,11 @@ export function placeOf(where: Where, workspace: string): string | null {
  * **Where it works is one of three places** (#1453): this chat's folder, a branch of its own
  * that purlis cuts from the repo this chat works in (the window says *branch*, ADR 0072 §4),
  * or another workspace of the project. Nothing is merged for a branch of its own.
+ *
+ * **The person's pick wins; the persona's default only fills silence** (#9733). For a persona
+ * that works on a branch of its own by default the branch is picked as the dialog opens, and the
+ * dialog says so; where none can be cut, this chat's folder is, and it says why. The core says
+ * all of that in one answer (`ask_places`), and nothing is asked until it has.
  *
  * **Tasks already working in the folder it would work in are named before it starts** (#1534):
  * there are no file locks between tasks, so the dialog says who works there with no branch of
@@ -50,6 +60,7 @@ export function AskPersona({
   from,
   trouble,
   asking,
+  readPlaces,
   folderShared,
   onAsk,
   onCancel,
@@ -68,25 +79,43 @@ export function AskPersona({
   workspaces: readonly string[];
   /** Whether purlis is starting the chat right now, so the answer cannot be given twice. */
   asking: boolean;
+  /** Where the task could work, as the core says it (`ask_places`), or `undefined` where it
+   *  could not say: the dialog then opens on this chat's folder. */
+  readPlaces: () => Promise<AskPlaces | undefined>;
   /** The core's sentence naming the open tasks already working at `place` with no branch of
    *  their own, or `undefined` where none does (`task_folder_shared`). */
-  folderShared?: (place: string | null) => Promise<string | undefined>;
-  /** `place` is the core's word for where it works ({@link placeOf}); `null` is this chat's
-   *  folder. */
-  onAsk: (name: string, ask: string, place: string | null) => void;
+  folderShared?: (place: string) => Promise<string | undefined>;
+  /** `place` is the core's word for where it works ({@link placeOf}). */
+  onAsk: (name: string, ask: string, place: string) => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState(prefill?.name ?? "");
   const [ask, setAsk] = useState(prefill?.ask ?? "");
-  const [where, setWhere] = useState<Where>("here");
-  const [workspace, setWorkspace] = useState("");
-  // Another workspace is a pick that needs its second half before there is something to send.
-  const placed = where !== "workspace" || workspace !== "";
-  /** Who already works where it would, for the place it is said of. */
-  const [shared, setShared] = useState<{ place: string | null; says: string }>();
-  const place = placeOf(where, workspace);
+  /** What the core said of the places, once it has; `places` is `undefined` where it could not. */
+  const [read, setRead] = useState<{ places?: AskPlaces }>();
   useEffect(() => {
-    if (folderShared === undefined || !placed || place === "worktree") return;
+    let live = true;
+    void readPlaces()
+      .catch(() => undefined)
+      .then((places) => {
+        if (live) setRead({ places });
+      });
+    return () => {
+      live = false;
+    };
+  }, [readPlaces]);
+  const isolates = read?.places?.isolates === true;
+  const noBranch = read?.places?.branch.refused ?? undefined;
+  /** The person's pick, once they make one; until then the persona's default fills it. */
+  const [picked, setPicked] = useState<Where>();
+  const where: Where = picked ?? (isolates && noBranch === undefined ? "branch" : "here");
+  const [workspace, setWorkspace] = useState("");
+  /** Who already works where it would, for the place it is said of. */
+  const [shared, setShared] = useState<{ place: string; says: string }>();
+  // Another workspace is a pick that needs its second half before there is something to send.
+  const place = read === undefined ? undefined : placeOf(where, workspace);
+  useEffect(() => {
+    if (folderShared === undefined || place === undefined || place === "worktree") return;
     let live = true;
     void folderShared(place)
       .then((says) => {
@@ -97,10 +126,10 @@ export function AskPersona({
     return () => {
       live = false;
     };
-  }, [folderShared, place, placed]);
-  const ready = name.trim() !== "" && ask.trim() !== "" && placed && !asking;
+  }, [folderShared, place]);
+  const ready = name.trim() !== "" && ask.trim() !== "" && place !== undefined && !asking;
   const send = () => {
-    if (ready) onAsk(name, ask, placeOf(where, workspace));
+    if (ready) onAsk(name, ask, place);
   };
   // The focus goes back, as the dialog closes, to where it was as it opened, as `EndingChat`'s
   // does.
@@ -158,12 +187,19 @@ export function AskPersona({
 
       <SettingRow
         label="Where it works"
+        help={
+          !isolates
+            ? undefined
+            : noBranch === undefined
+              ? `${persona} works on a branch of its own unless you choose otherwise.`
+              : `${persona} works on a branch of its own by default. None can be cut here, so this chat's folder is chosen.`
+        }
         control={(ids) => (
           <Choice
             ids={ids}
             kind="radio"
             value={where}
-            onValueChange={(to) => setWhere(to as Where)}
+            onValueChange={(to) => setPicked(to as Where)}
             options={[
               {
                 value: "here",
@@ -176,8 +212,11 @@ export function AskPersona({
               },
               {
                 value: "branch",
-                label: "A branch of its own",
-                says: "purlis cuts a new branch, in a folder of its own, from the repo this chat works in. Nothing is merged for it: its report names the branch.",
+                label: "A branch of its own there",
+                says:
+                  noBranch ??
+                  "purlis cuts a new branch, in a folder of its own, from the repo this chat works in. Nothing is merged for it: its report names the branch.",
+                disabled: noBranch !== undefined,
               },
               {
                 value: "workspace",

@@ -165,6 +165,7 @@ describe("asking a persona", () => {
         chat="steward 3"
         workspaces={[]}
         asking={false}
+        readPlaces={() => new Promise(() => {})}
         onAsk={none}
         onCancel={none}
       />,

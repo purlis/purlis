@@ -873,7 +873,7 @@ pub(crate) async fn tasks_sharing_a_folder(
 
 /// What the dialog asking for a task from chat `session`'s tab says before it starts one at
 /// `place`, where open tasks already work there with no branch of their own; `None` where none
-/// does. `place` is the dialog's word: `None` for that chat's folder, `workspace:<name>` for
+/// does. `place` is the dialog's word: `here` or `None` for that chat's folder, `workspace:<name>` for
 /// another workspace's. A task given a branch of its own works in a folder purlis cuts for it
 /// alone, so nothing is said of `worktree`.
 pub(crate) fn sharing_before_asking(
@@ -882,7 +882,7 @@ pub(crate) fn sharing_before_asking(
     place: Option<&str>,
 ) -> Option<String> {
     let folder = match dispatchplace::asked(place).ok()? {
-        None => held.chats().chat_at(session)?.cwd?,
+        None | Some(dispatchplace::Where::Here) => held.chats().chat_at(session)?.cwd?,
         Some(dispatchplace::Where::Workspace(name)) => {
             dispatchplace::workspace_folder(held.root(), &name).ok()?.1
         }
@@ -898,7 +898,7 @@ pub(crate) fn sharing_before_asking(
 
 /// What **Ask a persona…** from chat `session`'s tab says before it starts a task at `place`
 /// (#1534): the open tasks already working in that folder with no branch of their own, by
-/// name, or `null` where none is. `place` is the dialog's word for where it works: `null` for
+/// name, or `null` where none is. `place` is the dialog's word for where it works: `here` for
 /// that chat's folder, `workspace:<name>` for another workspace, `worktree` for a branch of its
 /// own, of which nothing is said. It starts nothing and changes nothing.
 #[tauri::command]

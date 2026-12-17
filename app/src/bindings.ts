@@ -2286,10 +2286,18 @@ export const commands = {
 	 *  what you typed. Its report goes to that chat, marked as started by you. Answers the new
 	 *  chat's number; the window is told of it as it is told of any chat another chat started.
 	 * 
-	 *  `place` is where it works (#1453): `null` for that chat's folder, `worktree` for a branch of
+	 *  `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
 	 *  its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
 	 */
 	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, columns, rows })),
+	/**
+	 *  What **Ask <persona>…** from chat `session`'s tab is told of where the task could work:
+	 *  whether `persona` works on a branch of its own by default, and whether one can be cut. It
+	 *  starts nothing and changes nothing.
+	 * 
+	 *  Off the window's thread: it reads the persona's definition and the workspace's folders.
+	 */
+	askPlaces: (plane: PlaneId, session: number, persona: string) => typedError<AskPlaces, string>(__TAURI_INVOKE("ask_places", { plane, session, persona })),
 	/**
 	 *  What closing chat `session` would do with the chats below it: its persona chats, each with
 	 *  where it stands and whether it closes too, and every chat below it that is at work.
@@ -3753,7 +3761,7 @@ export const commands = {
 	/**
 	 *  What **Ask a persona…** from chat `session`'s tab says before it starts a task at `place`
 	 *  (#1534): the open tasks already working in that folder with no branch of their own, by
-	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `null` for
+	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `here` for
 	 *  that chat's folder, `workspace:<name>` for another workspace, `worktree` for a branch of its
 	 *  own, of which nothing is said. It starts nothing and changes nothing.
 	 * 
@@ -7405,6 +7413,19 @@ export type Ask = {
 	first: boolean,
 };
 
+/**  Whether a branch of its own can be cut somewhere, and from which repo. */
+export type AskBranch = {
+	/**
+	 *  The repos a branch can be cut from, by their clones' names: with two or more, the
+	 *  person says which.
+	 */
+	repos: string[],
+	/**  The repo the asking chat itself works in, whose branch is cut from where it stands. */
+	stands_in: string | null,
+	/**  Why no branch can be cut there, in the window's words. */
+	refused: string | null,
+};
+
 /**
  *  **An Ask about a chat's browser that ended with the browser**, as the window is told it: the
  *  Inbox keeps it as an Update.
@@ -7465,6 +7486,17 @@ export type AskOffer = {
 	 *  that chat's tab, and the palette's row says why.
 	 */
 	locked_for: AskLocked[],
+};
+
+/**  What the "Ask <persona>…" dialog is told of where its task could work. */
+export type AskPlaces = {
+	/**
+	 *  Whether the persona works on a branch of its own unless the person chooses otherwise
+	 *  (`dispatch-isolation: worktree`).
+	 */
+	isolates: boolean,
+	/**  A branch of its own where the asking chat works. */
+	branch: AskBranch,
 };
 
 /**  Which source an ask waits on. */
