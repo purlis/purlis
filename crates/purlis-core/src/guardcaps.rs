@@ -1486,24 +1486,24 @@ fn where_the_braces_close(after: &[String]) -> Option<usize> {
 }
 
 /// **Whether a split head's braces, as zsh reads them in `text`, span a place the lexer cuts
-/// the line at** (O10 round 3). The lexer reads no braces, and its words have lost their
-/// quotes, so a count of `}` in them closes the braces at a `}` zsh reads as text (`'}'`,
-/// `"}"`, `\}`, `$'}'`) or at the `}` of a bare `{…}`, and takes a `#` at a word's start for a
-/// comment. This reads the raw text in one pass, as zsh does: quotes and a backslash hide a
-/// brace, a bare `{` inside an expansion's braces opens a pair of its own, and a `${`, `$(` or
-/// `` ` `` within opens its own reading. A separator (`;`, `&`, `|`, a newline, `(`, `)`) or a
-/// `#` at a word's start that stands in a split head's default, outside any quote or
-/// substitution of its own, is where the lexer cuts and zsh does not: the default runs on past
-/// it. The flags in front of the default (`(z)`, `(s:}:)`) are read up to their first `)`.
-/// Braces that never close count as open.
+/// the line at, or may** (O10 rounds 3 to 5). The lexer reads no braces, and its words have
+/// lost their quotes, so a count of `}` in them closes the braces at a `}` zsh reads as text
+/// (`'}'`, `"}"`, `\}`, `$'}'`) or at the `}` of a bare `{…}`, and takes a `#` at a word's
+/// start for a comment. A separator (`;`, `&`, `|`, a newline, `(`, `)`) or a `#` after a
+/// blank that stands in a split head's default, outside any quote or substitution of its own,
+/// is where the lexer cuts and zsh does not: the default runs on past it. Braces that never
+/// close count as open.
 ///
-/// The text around the head is read as zsh reads it too (O10 round 4): an escaped `$` is text,
-/// so the quote after it is a plain one, not an ANSI quote; a `#` after an unescaped blank
-/// starts a comment outside any expansion and in a command substitution alike; and in a
-/// double-quoted expansion's braces a `'` is text. A `#` right after `;`, `&`, `|`, `(` or `)`
-/// starts a comment there, or is a glob's (`x(#i)`), which this pass cannot tell apart: it is
-/// read as text, and a line with a split head whose rest of that line holds a quote or a
-/// backslash counts as spanning a cut.
+/// **It fails closed** (O10 round 5). It reads exactly only what it models as zsh does:
+/// single, double and ANSI quotes; a backslash before any character but a newline; `${…}`,
+/// `$(…)` and backquotes; a bare `{…}` inside an expansion's braces, where a double-quoted
+/// expansion reads a `'` as text; a split head's flags made of plain characters; a `#` inside
+/// a word, which is text; and a comment that starts after an unescaped blank, or at the line's
+/// start, outside any expansion or substitution. Anywhere it meets something else it does not
+/// guess: it answers that the braces span a cut, so a line that also names a writer is held.
+/// That is a line continuation anywhere, arithmetic (`((`, `$((`, `$[`), a here-document, any
+/// other `#` at a word's start, flags holding a quote, an escape, an expansion or a stray
+/// brace, and a split head inside backquotes. A line with no split head answers `false` at once.
 fn braces_span_a_cut(text: &str) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum Frame {
@@ -1526,11 +1526,19 @@ fn braces_span_a_cut(text: &str) -> bool {
     /// What stood just before a character, as zsh reads it.
     #[derive(Clone, Copy, PartialEq)]
     enum Before {
-        /// The line's start, a blank, or the `(` of a `$(`: a `#` there starts a comment.
+        /// The line's start, a blank, or the `(` of a `$(`.
         Blank,
-        /// `;`, `&`, `|`, `(` or `)`: a `#` there starts a comment, or is a glob's (`x(#i)`).
+        /// `;`, `&`, `|`, `(` or `)`.
         Operator,
         Other,
+    }
+    if !text.contains("${(") {
+        return false;
+    }
+    // zsh drops a backslash-newline wherever it reads one, even at a token's start, where a
+    // `#` after it then starts a comment: not modelled.
+    if text.contains("\\\n") {
+        return true;
     }
     let in_default = |stack: &[Frame]| {
         matches!(
@@ -1557,12 +1565,38 @@ fn braces_span_a_cut(text: &str) -> bool {
         }
         i
     };
+    // The place of the `)` that ends a split head's flags starting at `from`, while they hold
+    // only plain characters; `None` where they hold one zsh may read otherwise (a quote, an
+    // escape, an expansion, a stray brace), or never end. A delimiter that opens with a
+    // bracket (`(j{,})`, `(s<x>)`) runs to its closing bracket, unnested, as zsh reads it.
+    let flags_end = |from: usize| {
+        let plain = |c: char| !matches!(c, '\'' | '"' | '\\' | '$' | '`' | '\n');
+        let mut i = from;
+        while i < chars.len() && chars[i] != ')' {
+            let close = match chars[i] {
+                '{' => '}',
+                '[' => ']',
+                '<' => '>',
+                '(' => ')',
+                c if !plain(c) || c == '}' => return None,
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            i += 1;
+            while i < chars.len() && chars[i] != close {
+                if !plain(chars[i]) {
+                    return None;
+                }
+                i += 1;
+            }
+            i += 1;
+        }
+        (i < chars.len()).then_some(i)
+    };
     let mut stack: Vec<Frame> = Vec::new();
     let mut before = Before::Blank;
-    // A `#` after an operator may start a comment holding quote text, which this pass then
-    // reads as zsh may not; and up to where a line was seen to hold none.
-    let mut unsure = false;
-    let mut plain_to = 0;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -1570,6 +1604,11 @@ fn braces_span_a_cut(text: &str) -> bool {
         let top = stack.last().copied();
         let word_start = before;
         let mut now = Before::Other;
+        // Arithmetic, where zsh reads no comment and no quote as this pass does.
+        let arithmetic = (c == '$' && next == Some('['))
+            || (c == '$' && next == Some('(') && chars.get(i + 2) == Some(&'('))
+            || (c == '(' && next == Some('('));
+        let split = c == '$' && next == Some('{') && chars.get(i + 2) == Some(&'(');
         match top {
             Some(Frame::Double) => match c {
                 '\\' => i += 1,
@@ -1577,12 +1616,19 @@ fn braces_span_a_cut(text: &str) -> bool {
                     stack.pop();
                 }
                 '`' => stack.push(Frame::Backtick),
+                '$' if arithmetic => return true,
                 '$' if next == Some('{') => {
                     stack.push(Frame::Brace {
                         default: false,
                         quoted: true,
                     });
                     i += 1;
+                    if split {
+                        match flags_end(i + 2) {
+                            Some(end) => i = end,
+                            None => return true,
+                        }
+                    }
                 }
                 '$' if next == Some('(') => {
                     stack.push(Frame::Paren);
@@ -1592,12 +1638,13 @@ fn braces_span_a_cut(text: &str) -> bool {
                 _ => {}
             },
             // zsh ends a backquoted command at its first bare `` ` ``, whatever quote or
-            // comment stands before it.
+            // comment stands before it. A split head within is not followed.
             Some(Frame::Backtick) => match c {
                 '\\' => i += 1,
                 '`' => {
                     stack.pop();
                 }
+                '$' if split => return true,
                 _ => {}
             },
             _ => {
@@ -1605,9 +1652,6 @@ fn braces_span_a_cut(text: &str) -> bool {
                     top,
                     Some(Frame::Brace { quoted: true, .. } | Frame::Bare { quoted: true, .. })
                 );
-                // Where zsh reads comments: outside any expansion, and in a command
-                // substitution.
-                let comments = matches!(top, None | Some(Frame::Paren));
                 match c {
                     // An escaped `$` is text, so a quote after it is no ANSI quote.
                     '\\' => i += 1,
@@ -1617,18 +1661,24 @@ fn braces_span_a_cut(text: &str) -> bool {
                     '\'' => i = close_of(i + 1, false),
                     '"' => stack.push(Frame::Double),
                     '`' => stack.push(Frame::Backtick),
+                    '$' | '(' if arithmetic => return true,
+                    // A here-document's text, which zsh reads as data; `<<<` is a word.
+                    '<' if next == Some('<') => {
+                        if chars.get(i + 2) != Some(&'<') {
+                            return true;
+                        }
+                        i += 2;
+                    }
                     '$' if next == Some('{') => {
-                        let opens_a_split = chars.get(i + 2) == Some(&'(');
                         stack.push(Frame::Brace {
-                            default: opens_a_split || in_default(&stack),
+                            default: split || in_default(&stack),
                             quoted: quoted(&stack),
                         });
                         i += 1;
-                        if opens_a_split {
-                            // The flags, up to their first `)`.
-                            i += 1;
-                            while i < chars.len() && chars[i] != ')' {
-                                i += 1;
+                        if split {
+                            match flags_end(i + 2) {
+                                Some(end) => i = end,
+                                None => return true,
                             }
                         }
                     }
@@ -1659,25 +1709,16 @@ fn braces_span_a_cut(text: &str) -> bool {
                         return true;
                     }
                     // A comment, which zsh and the lexer both skip.
-                    '#' if comments && word_start == Before::Blank => {
+                    '#' if top.is_none() && word_start == Before::Blank => {
                         while i < chars.len() && chars[i] != '\n' {
                             i += 1;
                         }
                         before = Before::Other;
                         continue;
                     }
-                    // A comment after `;`, or a glob's `#` after `(`: read on as text, and
-                    // unsure where the rest of the line holds a quote or a backslash.
-                    '#' if comments && word_start == Before::Operator && i >= plain_to => {
-                        let end = chars[i..]
-                            .iter()
-                            .position(|&c| c == '\n')
-                            .map_or(chars.len(), |n| i + n);
-                        unsure |= chars[i..end]
-                            .iter()
-                            .any(|c| matches!(c, '\'' | '"' | '`' | '\\'));
-                        plain_to = end;
-                    }
+                    // Any other `#` at a word's start: a comment, a glob's (`x(#i)`) or text,
+                    // which this pass does not tell apart.
+                    '#' if word_start != Before::Other => return true,
                     ' ' | '\t' | '\n' => now = Before::Blank,
                     ';' | '&' | '|' | '(' | ')' => now = Before::Operator,
                     _ => {}
@@ -1687,13 +1728,12 @@ fn braces_span_a_cut(text: &str) -> bool {
         before = now;
         i += 1;
     }
-    (unsure && text.contains("${("))
-        || stack.iter().any(|frame| {
-            matches!(
-                frame,
-                Frame::Brace { default: true, .. } | Frame::Bare { default: true, .. }
-            )
-        })
+    stack.iter().any(|frame| {
+        matches!(
+            frame,
+            Frame::Brace { default: true, .. } | Frame::Bare { default: true, .. }
+        )
+    })
 }
 
 /// Whether `words` are only assignments, an array's included (`y=(a)`, which the lexer hands out
@@ -3475,8 +3515,9 @@ mod braces_open_at_a_cut_tests {
     }
 
     /// O10 round 4: text before a split head is read as zsh reads it. An escaped `$` opens no
-    /// ANSI quote; a comment in a command substitution, or after an operator, is skipped; and
-    /// in a double-quoted expansion's braces a `'` is text.
+    /// ANSI quote; a comment after a blank outside any expansion is skipped, and since round 5
+    /// any other `#` at a word's start holds the braces open; and in a double-quoted
+    /// expansion's braces a `'` is text.
     #[test]
     fn the_text_before_a_split_head_is_read_as_zsh_reads_it() {
         let mut wrong = Vec::new();
@@ -3494,12 +3535,60 @@ mod braces_open_at_a_cut_tests {
             ("echo $'\\'' ; ${(z)f-a} ; b", false),
             ("echo $'it\\'s' ${(z)f-a} ; b", false),
             ("echo \\$'x' ${(z)f-a} ; b", false),
-            ("x=$(echo a # c\n) ; ${(z)f-a} ; b", false),
             ("echo \"${x-'a'}\" ${(z)f-a} ; b", false),
             ("echo ${x-'a;'} ${(z)f-a} ; b", false),
-            ("echo x(#i)foo ${(z)f-a} ; b", false),
             ("echo a;# it's", false),
             ("echo a\\ #it ${(z)f-a ; b}", true),
+        ] {
+            if braces_span_a_cut(text) != spans {
+                wrong.push(format!("{text:?} should answer {spans}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// O10 round 5: where the pass meets what it does not model exactly, it fails closed. A
+    /// line continuation (zsh drops it at a token's start, so a `#` after it starts a comment),
+    /// arithmetic (no comments there), a here-document, a `#` at a word's start anywhere but
+    /// after a blank outside any expansion, flags it cannot read plainly and a split head in
+    /// backquotes all hold the braces open.
+    #[test]
+    fn what_the_pass_does_not_model_holds_the_braces_open() {
+        let mut wrong = Vec::new();
+        for (text, spans) in [
+            ("echo a \\\n# it's\n${(z)f-a \\} ; b} ; echo 'b'", true),
+            (
+                "x=$(echo a \\\n# it's\n) ; ${(z)f-a \\} ; b} ; echo 'b'",
+                true,
+            ),
+            ("echo a;\\\n# it's\n${(z)f-a \\} ; b} ; echo 'b'", true),
+            ("(( ##a )) ; ${(z)f-a \\} ; b}", true),
+            (": $[ ##a ] ; ${(z)f-a \\} ; b}", true),
+            (": $(( ##a )) ; ${(z)f-a \\} ; b}", true),
+            ("echo \"$(( ##a ))\" ; ${(z)f-a \\} ; b}", true),
+            ("echo 'a\\\nb' ${(z)f-a} ; b", true),
+            ("cat <<E\nit's\nE\n${(z)f-a} ; b", true),
+            ("cat <<-E\nx\nE\n${(z)f-a} ; b", true),
+            ("echo `${(z)f-a}` ; b", true),
+            ("${(s:':)f-a} ; b", true),
+            ("${(s[)f-a} ; b", true),
+            ("${(s:}:)f-a} ; b", true),
+            ("\"${(s:\\::)f-a}\" ; b", true),
+            ("x=$(echo a # c\n) ; ${(z)f-a} ; b", true),
+            ("x=$( (# c\n) ) ; ${(z)f-a} ; b", true),
+            ("echo x(#i)foo ${(z)f-a} ; b", true),
+            ("echo a;# c\n${(z)f-a} ; b", true),
+            ("echo ${x:- #c} ${(z)f-a} ; b", true),
+            ("echo a # it's\n${(z)f-a} ; b", false),
+            ("# it's\n${(z)f-a} ; b", false),
+            ("echo a#b ${(z)f-a} ; b", false),
+            ("echo ${#x} $# ${(z)f-a} ; b", false),
+            ("cat <<<x ${(z)f-a} ; b", false),
+            ("echo 'a #b' \"c #d\" ${(z)f-a} ; b", false),
+            ("${(s: :)f-a} ${(j:,:)g} ${(@)h} ; b", false),
+            ("echo `date` ${(z)f-a} ; b", false),
+            ("${(s<)>)f-a} ${(j{,})g} ${(s[;])h} ; b", false),
+            ("(( x )) ; $[ y ] ; echo a \\\n b", false),
         ] {
             if braces_span_a_cut(text) != spans {
                 wrong.push(format!("{text:?} should answer {spans}"));

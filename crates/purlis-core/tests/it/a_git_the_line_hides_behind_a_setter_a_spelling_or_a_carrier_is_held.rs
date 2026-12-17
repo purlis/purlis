@@ -605,6 +605,35 @@ fn a_default_cut_behind_text_zsh_reads_its_own_way_is_held_as_written_plainly() 
     p.refused_as_written_plainly(&rows);
 }
 
+/// The same default, behind text the raw reading does not model exactly: a line continuation
+/// before a `#`, a `#` in arithmetic, a here-document, and a `#` at a word's start that is not
+/// plainly a comment. The reading fails closed there (O10 round 5).
+const A_DEFAULT_CUT_BEHIND_TEXT_THE_READING_DOES_NOT_MODEL: &[&str] = &[
+    "echo a \\\n# it's\n${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "echo a \\\n# it's\n${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}} ; echo 'b'",
+    "x=$(echo a \\\n# it's\n) ; ${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "echo a;\\\n# it's\n${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "(( ##a )) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    ": $[ ##a ] ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    ": $(( ##a )) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "cat <<E\nit's\nE\n${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "echo x(#i)it's ; ${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+];
+
+#[test]
+fn a_default_cut_behind_text_the_reading_does_not_model_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_BEHIND_TEXT_THE_READING_DOES_NOT_MODEL {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -644,10 +673,11 @@ fn a_line_that_hides_no_git_is_let_through() {
         "${(z)cmd} '}'; git status",
         "${(z)cmd} {a,b}; git status",
         // Quotes, comments and escapes before a split head, read as zsh reads them (O10 round 4).
-        "x=$(echo a # it's\n); ${(z)cmd} --version; git status",
+        "echo a # it's\n${(z)cmd} --version; git status",
         "echo \"${x-it's}\"; ${(z)cmd} --version; git status",
         "echo \\$'x' $'it\\'s'; ${(z)cmd} --version; git status",
-        "${(z)cmd} *(#i)readme; git status",
+        "${(z)cmd} readme#1; git status",
+        "echo ${#x} a#b; ${(z)cmd} --version; git status",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);
