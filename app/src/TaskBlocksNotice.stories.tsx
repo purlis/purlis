@@ -116,7 +116,8 @@ export const Open: Story = {
     const now = keepIn(canvasElement).getBoundingClientRect();
     await expect([now.x, now.y]).toEqual([was.x, was.y]);
     const box = within(canvasElement).getByRole("textbox");
-    await tabTo(box);
+    await untilFocused(() => box, "Say why puts the keyboard in the box");
+    expectFocusInSight();
     await userEvent.keyboard("half a thought{Escape}");
     await untilFocused(() => why, "Escape gives the keyboard back to Say why");
     await expect(within(canvasElement).queryByRole("textbox")).toBeNull();
