@@ -15,5 +15,9 @@ approved it.
 3. **A chat a runner composes is readied as that runner judges it**, at a dispatch and at each
    later start too, so a profile for sandboxed chats only is not refused for your level here.
    Nor is any start there refused because this machine can't apply a sandbox of its own.
+4. **A start readied for a runner is started only there.** Where its chat would start on this
+   machine by then, nothing is started, and the person is told to start it again.
+5. **What a runner says of its run is held to what was asked.** A start it says is outside the
+   sandbox is ended and refused, and is never recorded as unsandboxed.
 
 Nothing about a chat on this machine changes, and no sandbox is weaker than it was.

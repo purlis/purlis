@@ -2064,6 +2064,34 @@ fn a_floor_this_machine_cannot_apply_refuses_no_chat_its_runner_composes() {
     assert_eq!(there.floorless, None);
 }
 
+/// And so in a project with the sandbox on (#9794).
+#[test]
+fn a_machine_with_no_sandbox_readies_a_chat_for_its_runners_in_a_sandboxed_project() {
+    purlis_core::unsteered!();
+    let plane = a_sandboxed_plane();
+    plane.profile("claude", &plane.harness(), "");
+    let none_here = purlis_core::sandbox::Machine {
+        os: purlis_core::sandbox::Os::Windows,
+        ..a_mac()
+    };
+
+    let there = start::ready_for_a_runner_on(
+        &plane.start("work"),
+        plane.root(),
+        &purlis_core::harness_declaration::read(plane.root()),
+        &none_here,
+        &|_| true,
+    )
+    .expect("it starts in its runner's sandbox");
+
+    assert!(there.for_a_runner);
+    assert!(
+        !there.notices.iter().any(|said| said.contains("sandbox")),
+        "{:?}",
+        there.notices
+    );
+}
+
 #[test]
 fn a_chat_another_chat_asked_for_starts_without_its_profiles_prompts_off_words() {
     purlis_core::unsteered!();

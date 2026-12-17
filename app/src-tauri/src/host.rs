@@ -1597,6 +1597,12 @@ pub(crate) mod pretend {
             self.seen.on_a_runner.store(true, Ordering::SeqCst);
         }
 
+        /// Runs its chats on this machine from now on, as after its workspace moved here.
+        pub fn on_this_machine(&self) {
+            self.seen.on_a_runner.store(false, Ordering::SeqCst);
+            *lock(&self.seen.pool) = None;
+        }
+
         /// Runs its chats on a runner of the pool `pool` from now on (#2049).
         pub fn on_pool(&self, pool: &str) {
             self.on_a_runner();

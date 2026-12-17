@@ -204,6 +204,9 @@ pub struct Ready {
     /// ([`crate::handoff::first_message_argv`]): what a session host that composes the chat
     /// itself is handed in its place (#2446). `None` from [`ready`].
     pub first_message: Option<String>,
+    /// It was readied for a pool's runner to compose ([`ready_for_a_runner`], #9794), by the
+    /// rules that hold there: a start readied for a runner is started only there.
+    pub for_a_runner: bool,
 }
 
 /// A branch whose `AGENTS.md` is the operator's and hidden from `git status` by charter's line:
@@ -801,6 +804,7 @@ fn ready_given_on(
         agents_md,
         sign_in,
         first_message: None,
+        for_a_runner: composed == Composed::OnARunner,
     })
 }
 

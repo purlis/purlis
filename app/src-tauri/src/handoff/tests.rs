@@ -13662,6 +13662,11 @@ fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_san
         .find(|chat| chat.number == Some(started))
         .expect("on record");
     assert!(!recorded.unsandboxed, "and its record says so");
+    let said = held.chats().start_notes(started);
+    assert!(
+        said.contains(&purlis_core::sandbox::IN_THE_RUNNERS_SANDBOX.to_owned()),
+        "and its tab: {said:?}"
+    );
 }
 
 /// **A dispatch naming a pool this machine doesn't keep is refused before anyone is asked**

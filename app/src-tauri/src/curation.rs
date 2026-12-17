@@ -551,7 +551,7 @@ pub fn start_typed_where_it_can_be(
     let root = held.root().to_path_buf();
     let number = held.chats().sessions().deal();
     let name = number.to_string();
-    let ready = purlis_core::start::ready(
+    let ready = held.chats().ready_where_composed(
         &purlis_core::start::Start {
             profile: Some(chat.profile.clone()),
             persona: chat.persona.clone(),
@@ -568,7 +568,9 @@ pub fn start_typed_where_it_can_be(
             // The person's curation action, from the window (#2071).
             made: purlis_core::sandbox::Made::Window,
         },
-        &root,
+        // Where its workspace runs its chats, as it starts below (#9794).
+        None,
+        None,
     )?;
     // The same question the caller's menu asked, of the harness this start actually resolved:
     // its declaration, built-in or the project's (#967), and its card, for the line a refusal
@@ -765,7 +767,7 @@ fn sent(
     };
     let ready = match why {
         SentFor::Grade => purlis_core::skills::grades::ready_to_grade_on(&start, &root, model),
-        SentFor::FixASave => purlis_core::start::ready(&start, &root),
+        SentFor::FixASave => held.chats().ready_where_composed(&start, None, None),
         SentFor::PoolSetupHelp => purlis_core::poolsetup::help::ready_to_help(&start, &root),
     }
     .and_then(|ready| crate::handoff::told_first(ready, &chat.profile, &chat.prompt))?;
