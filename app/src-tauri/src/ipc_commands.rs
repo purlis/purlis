@@ -190,6 +190,7 @@ macro_rules! app_commands {
                 loginasks::answer_browser_login,
                 secretfills::answer_secret_fill,
                 pooltools::answer_pool_tool,
+                pooltools::always_allow_pool_tool,
                 secretasks::answer_secret_ask,
                 secretasks::answer_run_grant,
                 secretasks::link_secret_ask,

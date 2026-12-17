@@ -5240,7 +5240,8 @@ write into this folder cannot make its own text arrive as the person's.
   is no re-seal of entries on disk in bulk.
 - **Format:** generic passwords under the service `purlis-seal`: the key at account `answers`,
   32 random bytes as 64 hex digits; each anchor at account `<kind>:<anchor>`, the seal in hex.
-  The sets' kinds are `dispatch-answers` and `dispatch-nevers-live`.
+  The sets' kinds are `dispatch-answers`, `dispatch-nevers-live` and
+  `pool-allows-live`.
   **The planes a replaced key anchored** (#7714) are at the accounts `seal-key-replaced` and
   `seal-key-replaced-next`: each the seal, in hex, of the lines that follow (kind
   `seal-key-replaced`, no clone), then one entry a line, sorted: the account an anchor was kept
@@ -7497,38 +7498,36 @@ down rather than read off the code.
 - **Tier:** Clone state — this machine's, under `.purlis/`: never in the plane, never synced
   or committed. Deleting it makes each chat ask again.
 
-### `pool-login-optins.json` (this machine's config folder, outside the plane)
-- **What:** the person's opt-ins to log in on a pool's runner (#7190, ruling of 2026-11-18, ADR
-  0123): a list of `{"nonce", "persona", "login", "name", "bound"}` (`login` is the login's
-  identity, `name` the name it was declared by, which the Granted list shows), where `bound` is
-  what the opt-in stands for: the pool's name, the digest of its definition, its image digest,
-  the runner's device id, pinned link key and image, the cluster pod, the engine (for a pool on
-  another machine, the pin as trusted) and `marked`, the person's *This is my own* mark as the
-  pool carries it. Any change to it, or to the persona, login or pool, asks again, and so does
-  taking the mark back or giving it again. No value of any login, and a person's keep-off is
-  not kept.
-- **Written by** the app on the person's press (`purlis_core::poollogins::OptIns::allow`),
-  0600, through a temp file renamed over it, under the lock file `pool-login-optins.json.lock`
-  beside it; removed by Remove in the Granted list, when the pool is forgotten or removed, or
-  when its mark is taken back. A removal the store could not take (another process holds the
-  lock) is reported, and the entry is named by its nonce in `pool-login-optins.revoked` beside
-  it. It has no time limit. A runner never holds a value or a kept login.
-- **Tier:** Machine, device-bound — never synced, never committed, never in a plane. Deleting
-  it makes every login on a pool ask again.
+### `sandbox-grants/pool-allows.json` (purlis's folder in this machine's config folder, outside the plane)
+- **What:** what the person said yes to on a pool: a persona's browser login opted in (#7190, ADR
+  0123) and a persona's declared tool allowed with no Ask (#3409, ADR 0078 amended 2026-12-16).
+  A [sealed set](#the-seals-key--the-keyring-item-purlis-seal) of the machine's, not one
+  project's: `generation`, `live` and `entries`, each `{"kind", "text", "generation", "mac"}`,
+  with `kind` `login` or `tool`, sealed under an anchor that is a digest of purlis's config
+  folder, the live list anchored in the keyring under account `pool-allows-live:<anchor>`. A
+  sandboxed chat is denied reading and writing the file and its lock. `text` is JSON: `nonce`, `project` (the
+  anchor of the project a tool's Allow is for; empty for a login), `persona`, `id` (the login's
+  identity, or the tool's name), `name`, `bound`, and for a tool `vault`, `declared` (the digest
+  of its declaration) and `at`. `bound` is what the answer stands for: the pool's name, the
+  digest of its definition, its image digest, the runner's device id, pinned link key and image,
+  the cluster pod, the engine (for a pool on another machine, the pin as trusted) and `marked`,
+  the person's *This is my own* mark. Any change to it, or for a tool to its vault or
+  declaration, asks again. No value of any secret, and a person's keep-off is not kept.
+- **Written by** the app on the person's press (`purlis_core::poollogins::OptIns`), 0600, through
+  a temp file renamed over it, under the lock file `pool-allows.json.lock` beside it. An entry is
+  removed by Remove in the Allowed list, when the pool is forgotten or removed, or when its mark
+  is taken back, and a tool's also by Keep off on an Ask raised because something changed. Where
+  a removal cannot be written, the entry is held removed for the run and the whole file is
+  deleted; where that fails too, the keyring is given an empty live list, so every entry asks
+  again; and where that fails, the person is told it lasts until purlis restarts. The app verifies each entry's seal and the live list before it counts one; an entry
+  that does not verify asks again. It has no time limit.
+- **Status:** **internal** — **purlis only**.
+- **Tier:** Machine, device-bound — never synced, never committed, never in a plane. Deleting it
+  makes every login and tool on a pool ask again.
 
-### `pool-login-optins.revoked` (this machine's config folder, outside the plane)
-- **What:** the nonces of kept opt-ins whose removal the store could not take, each on a line of
-  its own, at most 1 MiB. An opt-in named here is never read. **It fails closed:** where this
-  file cannot be read (a link, a folder, a FIFO, not text, a last line cut short, or full) no
-  kept opt-in applies, and the person is asked again.
-- **Written by** the app, appended 0600 under the store's lock file (`pool-login-optins.json.lock`,
-  the one every write and compaction of the store takes), opened without following a link or
-  waiting, and judged by the file opened; each append starts a line of its own, and one that
-  would pass the cap is refused whole. A list that cannot be read is never appended to, so an
-  append cannot make it readable again. A removal that could not be written down, or whose lock
-  was not given, holds for the run alone, and the person is told so. The next write of the store
-  drops the nonces of entries that are gone, and starts a list that could not be read afresh.
-- **Tier:** Machine, device-bound — never synced, never committed, never in a plane.
+The files `pool-login-optins.json`, `pool-login-optins.json.lock` and
+`pool-login-optins.revoked` of an earlier purlis, at the config folder's root, are deleted
+unread.
 
 ### `app/browser-timelines/<chat>/`
 - **What:** chat `<chat>`'s browser timeline (#2017, spec #2008): what its agent did in its

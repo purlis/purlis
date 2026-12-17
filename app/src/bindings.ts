@@ -1156,6 +1156,14 @@ export const commands = {
 	 */
 	answerPoolTool: (plane: PlaneId, session: number, run: number, allow: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_pool_tool", { plane, session, run, allow })),
 	/**
+	 *  **Always allow on run `run` of chat `session`'s tool on its pool** (#3409): the run is sent
+	 *  its values, and a standing Allow is kept for the persona's tool on that pool. `shown` is what
+	 *  the person was shown it covers, and must still be what it covers. Audited first
+	 *  (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
+	 *  waits.
+	 */
+	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
+	/**
 	 *  **The person fills Secret ask `id`, or with no `value` says Not now** (#5068): a fill is
 	 *  stored in the vault and every command that waits on it runs; Not now tells them it was
 	 *  declined. Each chat that stopped waiting is nudged. A fill goes into `vault` under `key`
@@ -8947,6 +8955,11 @@ export type ChatNetwork = {
 	 *  where nothing says so.
 	 */
 	local_ports?: string | null,
+	/**
+	 *  **The runs of its tools on a pool sent under your standing Allow** (#3409), with no Ask,
+	 *  newest first. Kept while the app runs.
+	 */
+	standing_sends?: StandingSend[] | null,
 };
 
 /**  What the window is told of one chat, each time either fact changes. */
@@ -12095,7 +12108,13 @@ export type GrantWhat =
  *  kept on this machine across a restart and bound to the pool's definition and image. Given
  *  from its own Ask (`answer_pool_login`), never from a block's Allow.
  */
-"pool-login";
+"pool-login" | 
+/**
+ *  A persona's declared tool sent its vault values on a pool's runner with no Ask (#3409):
+ *  this project's, on this machine. Given from the tool's own Ask
+ *  (`always_allow_pool_tool`), never from a block's Allow.
+ */
+"pool-tool";
 
 /**  The folders chats may be granted, and those just dropped from the list. */
 export type GrantableFolders = {
@@ -14191,6 +14210,11 @@ export type Offered = {
 	 *  writes: #6177).
 	 */
 	scope?: RuleScope | null,
+	/**
+	 *  **What this answer asks once more before it acts**, with what it covers (#3409): Always
+	 *  allow of a pool's tool. Absent on an answer that acts on its press.
+	 */
+	confirm?: string | null,
 };
 
 /**  One skill a source offers. */
@@ -22013,6 +22037,14 @@ export type StallRendered = {
 export type StallTook = {
 	name: string,
 	ms: number,
+};
+
+/**  One run sent under the person's standing Allow (#3409). */
+export type StandingSend = {
+	tool: string,
+	pool: string,
+	/**  When, in seconds since 1970. */
+	at: number,
 };
 
 /**  Everything the picker draws, read from the plane when it is opened. */

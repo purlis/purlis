@@ -410,8 +410,15 @@ pub const HANDED_OUT: [&str; 7] = [
 ];
 
 /// `_trace_secret_use`: record that a credential was handed out — which command, which names,
-/// never a value. Best-effort and silent: the bookkeeping must never fail the delivery.
-pub fn trace_secret_use(ctx: &Ctx, event: &str, resolved: &[String], fields: &[(&str, Value)]) {
+/// never a value. Silent, and whether it was written is answered: most hand-outs go on either
+/// way, since the bookkeeping must never fail the delivery, and one nobody was asked about does
+/// not (#3409).
+pub fn trace_secret_use(
+    ctx: &Ctx,
+    event: &str,
+    resolved: &[String],
+    fields: &[(&str, Value)],
+) -> bool {
     debug_assert!(
         HANDED_OUT.contains(&event),
         "{event} is not in HANDED_OUT, so the retention sweep would collect it"
@@ -421,13 +428,13 @@ pub fn trace_secret_use(ctx: &Ctx, event: &str, resolved: &[String], fields: &[(
         .map(|(k, v)| (*k, value_free(v, resolved)))
         .collect();
     let session = crate::trace::bucket(&|name| ctx.env.get(name));
-    crate::trace::record_values(
+    crate::trace::record_values_written(
         &ctx.root,
         &session,
         event,
         &scrubbed,
         jiff::Zoned::now().datetime(),
-    );
+    )
 }
 
 // ---------------------------------------------------------------------------------------

@@ -2817,6 +2817,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::RUNNERS_FILE),
                 Access::ReadWrite,
             );
+            // The kept answers about those pools (#3409), and their lock: a chat neither reads
+            // nor changes what was allowed.
+            for kept in [
+                crate::poollogins::IN_CONFIG.to_owned(),
+                format!("{}.lock", crate::poollogins::IN_CONFIG),
+            ] {
+                deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
+            }
             // Which of those pools warm as a project opens (#7866): denied as they are.
             deny(
                 Class::HumanPowers,
