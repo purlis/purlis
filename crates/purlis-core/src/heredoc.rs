@@ -1218,7 +1218,7 @@ impl<'a> CouldRun<'a> {
         if let Some(words) = words.as_deref()
             && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
         {
-            let it = shellwrap::split_env_chdir(&as_handed(words));
+            let it = walked(words);
             if (SOURCING.contains(&prog.as_str())
                 && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
                 || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
@@ -1259,16 +1259,56 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    program_named(&shellwrap::split_env_chdir(&as_handed(words)))
+    program_named(&walked(words))
 }
 
-/// `words`, split from a line on blanks alone, each as [`as_the_shell_hands_it`]: the words a
-/// heredoc's reading hands [`shellwrap`] to name a program from (#9663).
+/// [`shellwrap::split_env_chdir`] of `words`, split from a line on blanks alone, each read as
+/// [`as_the_shell_hands_it`], with the program as it is written ([`program_as_written`], #9663).
+fn walked(words: &[String]) -> shellwrap::Invocation {
+    let handed = as_handed(words);
+    let mut it = shellwrap::split_env_chdir(&handed);
+    program_as_written(words, &handed, &mut it);
+    it
+}
+
+/// [`walked`], where the walk may run out among a wrapper's options
+/// ([`shellwrap::split_env_chdir_open`]). `written` holds each of `words` as it is written,
+/// where a word in `words` is already read as the shell hands it on ([`as_the_shell_hands_it`]
+/// reads such a word as it stands).
+fn walked_open(
+    words: &[String],
+    written: &[String],
+) -> (shellwrap::Invocation, Option<shellwrap::Open>) {
+    let handed = as_handed(words);
+    let (mut it, open) = shellwrap::split_env_chdir_open(&handed);
+    program_as_written(written, &handed, &mut it);
+    (it, open)
+}
+
+/// `words`, each as [`as_the_shell_hands_it`]: the words a heredoc's reading hands
+/// [`shellwrap`] to name a program from (#9663).
 fn as_handed(words: &[String]) -> Vec<String> {
     words
         .iter()
         .map(|w| as_the_shell_hands_it(w).into_owned())
         .collect()
+}
+
+/// `it`'s program as it is written in `written`, where the shell's reading changed that word.
+///
+/// A word is read as the shell hands it on so that an option is read as the option it is, and
+/// the program after it is found. The program word itself is named as it is written: one the
+/// shell would unquote to a name (`-c/fo\o`, `--en''v`) names none, and a body it opens is
+/// read as one it may run, as before (#9663). The walk takes every word before the program off
+/// the front ([`shellwrap::Invocation::taken`]), so it stands at that place.
+fn program_as_written(written: &[String], handed: &[String], it: &mut shellwrap::Invocation) {
+    let at = it.taken.len();
+    if let (Some(written), Some(handed)) = (written.get(at), handed.get(at))
+        && *handed == it.prog
+        && written != handed
+    {
+        it.prog.clone_from(written);
+    }
 }
 
 /// [`opener_program`] of words already placed.
@@ -1478,14 +1518,23 @@ const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "floc
 /// [`shellwrap::split_env`] strips a redirection that is a token of its own, as the lexer hands
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
-///
-/// Each word left is as [`as_the_shell_hands_it`], as [`opener_program`] reads it.
+#[cfg(test)]
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
+    words
+        .get(leading_redirections(words)..)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// How many of `words` the redirections in front of the program take, target and all: these
+/// words are split on whitespace alone, so `2>/dev/null` arrives as one word, and read as a
+/// program it would name `null`. It may be more than there are.
+fn leading_redirections(words: &[String]) -> usize {
     let mut i = 0usize;
     while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
         i += taken;
     }
-    as_handed(words.get(i..).unwrap_or_default())
+    i
 }
 
 /// How many words a redirection that `word` begins takes, itself among them, or `None` when

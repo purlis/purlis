@@ -11,3 +11,4 @@ cc 5c735fc5f71ff0e7ef0238a1aa3e903d4c10778ae4e007b055193bb95b633d75 # shrinks to
 cc 4b9eaef93bc305147ed0c561d9d884af850c2df57d180c52158cac02966011a1 # shrinks to "purlis secret exec v flock -- env " from 0 to 31 (CI job 152093034314)
 cc 05b49267f02afdf33a40309d4214f6d5cd38168d596b7a0c9fc795f4b4dbef38 # shrinks to front = 33, pieces = [(83, 0), (100, 5), (111, 0)], blanks = 1, from = None, own_word = false, steps = [1, 1]
 cc 1ac8820dcf1405110ddd0a7007d6ebc52254051e59b752976a446861a13b2df1 # shrinks to front = 36, pieces = [(68, 0), (80, 3), (100, 3), (57, 0)], blanks = 1, from = None, own_word = false, steps = [1]
+cc d95503f4047ffd9a91ef0936c2291ec8bf3465dbc4ef9b4c3f4736d31461c473 # shrinks to front = 5, pieces = [(93, 5), (103, 0)], blanks = 0, from = Some(Index(7378697629483820647)), own_word = false, steps = [1, 2]

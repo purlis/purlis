@@ -113,17 +113,27 @@ struct Named {
 
 /// [`Named`] of `words`, which no redirection leads, and `last` after them, what words after
 /// those can change, and the wrapper whose options the walk was reading when they ran out.
+///
+/// `written` holds each word as it is written, and `last` holds the last word both ways: a
+/// word read as the shell hands it on is placed so, and the program is named as it is written
+/// ([`walked_open`]).
 fn placed(
     words: &[String],
-    last: Option<String>,
+    written: &[String],
+    last: Option<(String, String)>,
 ) -> (Named, shellwrap::MoreWords, Option<Options>) {
     let mut words = words.to_vec();
-    words.extend(last);
-    let words = without_leading_redirections(&words);
+    let mut written = written.to_vec();
+    if let Some((word, as_written)) = last {
+        words.push(word);
+        written.push(as_written);
+    }
+    let from = leading_redirections(&words).min(words.len());
+    let (words, written) = (&words[from..], &written[from..]);
     if words.is_empty() {
         return (Named::default(), shellwrap::MoreWords::MayChangeIt, None);
     }
-    let (it, open) = shellwrap::split_env_chdir_open(&words);
+    let (it, open) = walked_open(words, written);
     let named = Named {
         name: program_named(&it),
         stands: !it.prog.is_empty(),
@@ -427,9 +437,11 @@ impl Word {
     }
 }
 
-/// What an answer was asked of: how many whole words, where the word after them starts, and
-/// that word's [`Word::stand_in`].
-type Asked = (usize, usize, (usize, String));
+/// What an answer was asked of: how many whole words, where the word after them starts, that
+/// word's [`Word::stand_in`] or the word the shell hands on, and whether it is the latter
+/// ([`Program::bare`]): the program is named from a word read so as it is written, which its
+/// bare reading does not tell (`-iu` and `-iu""`).
+type Asked = (usize, usize, (usize, String), bool);
 
 /// [`Named`] for the prefixes of one join, shortest first.
 #[derive(Default)]
@@ -440,6 +452,9 @@ struct Program {
     /// since `watch` and `parallel` read that of all their words, and the first of the two may
     /// be an option's value, which they do not.
     words: Vec<String>,
+    /// Each of `words` as it is written, where [`Program::bare`] read it as the shell hands it
+    /// on, and as it is in `words` elsewhere: what the program is named from ([`placed`]).
+    written: Vec<String>,
     /// How many of `words`, and of the words after them, the leading redirections take.
     redirected: usize,
     /// Where the first word not yet in `words` starts.
@@ -477,11 +492,15 @@ impl Program {
             let c = chars[self.seen];
             if c == ' ' {
                 let raw = &chars[self.next..self.seen];
-                let word = self
-                    .bare(raw)
-                    .unwrap_or_else(|| spelled(raw, &self.kept(raw)));
+                let (word, written) = match self.bare(raw) {
+                    Some(bare) => (bare, raw.iter().collect()),
+                    None => {
+                        let word = spelled(raw, &self.kept(raw));
+                        (word.clone(), word)
+                    }
+                };
                 self.next = self.seen + 1;
-                self.push(word);
+                self.push(word, written);
                 self.word = Word::default();
             } else {
                 self.word.then(c);
@@ -499,15 +518,17 @@ impl Program {
         {
             return named.clone();
         }
-        let rest = match self.words.get(self.redirected..) {
-            Some(rest) => rest,
+        let (Some(rest), Some(rest_written)) = (
+            self.words.get(self.redirected..),
+            self.written.get(self.redirected..),
+        ) else {
             // A redirection operator took the last word as its target.
-            None => return Named::default(),
+            return Named::default();
         };
         // Settled on the whole words alone: the last may be one cut short.
         if self.settled.is_none() && self.asked != Some(self.words.len()) {
             self.asked = Some(self.words.len());
-            let (named, more, options) = placed(rest, None);
+            let (named, more, options) = placed(rest, rest_written, None);
             self.options = options;
             match more {
                 shellwrap::MoreWords::MayChangeIt => {}
@@ -532,18 +553,25 @@ impl Program {
         }
         // A word read as the shell hands it on is asked of as that word: its short stand-in
         // may be the stand-in of a prefix of it the shell reads otherwise (`$'--` and `$'--'`).
+        let bare_read = bare.is_some();
         let kept = match bare {
             Some(bare) => (0, bare),
             None => self.kept(tail),
         };
-        let asked = (self.words.len(), self.next, kept);
+        let asked = (self.words.len(), self.next, kept, bare_read);
         if let Some((last, named)) = &self.last
             && *last == asked
         {
             return named.clone();
         }
         let last = spelled(tail, &asked.2);
-        let (named, _, _) = placed(rest, Some(last).filter(|w| !w.is_empty()));
+        let written = if bare_read {
+            tail.iter().collect()
+        } else {
+            last.clone()
+        };
+        let last = Some((last, written)).filter(|(w, _)| !w.is_empty());
+        let (named, _, _) = placed(rest, rest_written, last);
         self.last = Some((asked, named.clone()));
         named
     }
@@ -551,7 +579,7 @@ impl Program {
     /// The word being read, as the shell hands it on, where [`as_the_shell_hands_it`] reads it
     /// bare: a word a `secret exec`'s reading compares whole, or an option (#9663). It is
     /// handed [`placed`] as that word, never as a stand-in, which may be another word's (`$'--`
-    /// and `$'--'`).
+    /// and `$'--'`), and the program is named from it as it is written ([`Program::written`]).
     ///
     /// Only a word that may unquote to one is read. A substitution opens where a prefix is
     /// asked about, which a word holds from then on, so each word is read so at one prefix of
@@ -572,7 +600,7 @@ impl Program {
         self.word.stand_in(word, self.unpacks)
     }
 
-    fn push(&mut self, word: String) {
+    fn push(&mut self, word: String, written: String) {
         self.unpacks |=
             word.starts_with("--split-string") || (word.starts_with('-') && word.contains('S'));
         if word == "--" && matches!(self.settled, Some((_, true))) {
@@ -595,6 +623,7 @@ impl Program {
             return;
         }
         self.words.push(word);
+        self.written.push(written);
         self.options = None;
         if self.redirected < self.words.len()
             && let Some(taken) = redirection_takes(&self.words[self.redirected])
@@ -631,7 +660,12 @@ impl Program {
         // command's length.
         if self.options.is_none() && word.starts_with('-') && self.words.len() >= 2 * self.probed {
             self.probed = self.words.len();
-            self.options = placed(&self.words[self.redirected..], None).2;
+            self.options = placed(
+                &self.words[self.redirected..],
+                &self.written[self.redirected..],
+                None,
+            )
+            .2;
         }
         let Some(options) = &self.options else {
             return false;
@@ -780,7 +814,7 @@ mod tests {
         let said = shellseg::py_split(&line.slice(saved, at));
         let words = without_leading_redirections(&said);
         let Some(prog) = opener_program(Some(&words)) else {
-            let (prog, _, _) = shellwrap::split_env(&words);
+            let (prog, _, _) = shellwrap::split_env(&as_handed(&words));
             return own_word || !prog.is_empty();
         };
         is_executor(&prog)
@@ -808,7 +842,7 @@ mod tests {
             let whole = (
                 read_whole(&line, saved, at, own_word),
                 opener_program(Some(&words)),
-                !shellwrap::split_env(&words).0.is_empty(),
+                !shellwrap::split_env(&as_handed(&words)).0.is_empty(),
             );
             if got != whole {
                 return Some(format!(
@@ -1247,6 +1281,28 @@ mod tests {
                 Some(program),
                 "{text:?}"
             );
+            assert_eq!(mismatch_anywhere(&format!("{text} ")), None);
+        }
+    }
+
+    /// **The program word is named as it is written** (#9663): a word read bare for its
+    /// options names no program where it is the program and its spelling names none, so a body
+    /// it opens is read as one it may run, as before. A program written plainly is named as it
+    /// was, and so is one after a quoted option.
+    #[test]
+    fn a_program_word_the_shell_unquotes_is_named_as_it_is_written() {
+        for (text, program) in [
+            (r"-c/EOF--\n", None),
+            (r"-c/fo\o", None),
+            ("--en''v", None),
+            ("-''x", None),
+            ("sudo -\"u\" root --en''v", None),
+            ("-c/foo", Some("foo")),
+            ("--env", Some("--env")),
+            ("sudo -\"u\" root foo", Some("foo")),
+        ] {
+            let words: Vec<String> = text.split(' ').map(str::to_owned).collect();
+            assert_eq!(opener_program(Some(&words)).as_deref(), program, "{text:?}");
             assert_eq!(mismatch_anywhere(&format!("{text} ")), None);
         }
     }
