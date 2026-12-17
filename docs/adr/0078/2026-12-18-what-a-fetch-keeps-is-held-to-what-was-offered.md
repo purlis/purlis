@@ -4,7 +4,8 @@
 
 A fetch from a pool tells the runner what this desktop already has, the offer, and the runner
 leaves that out of its bundle. What the desktop keeps of the answer is now held to the same
-offer, so a fetch keeps only what the runner carried and what it was told.
+offer, so a fetch keeps only what the runner carried and what it was told, and a pool forgotten
+is offered none of it again.
 
 1. **A bundle's prerequisites are each reached from the offer.** A bundle from a pool the
    workspace does not run on, cut against a commit the offer does not reach, is refused whole, in
@@ -22,3 +23,10 @@ offer, so a fetch keeps only what the runner carried and what it was told.
    `refs/remotes/<pool>/` or recorded as fetched, in the same words whether or not this machine
    holds that commit. A runner that has nothing new sends no bundle, and its branches are kept
    where the offer reaches them.
+4. **A pool forgotten offers nothing again, and loses nothing.** As a pool is removed or
+   forgotten, in each project open then, its notes, its marks and the branches that came back
+   from it go, in one git transaction. A branch whose commit no local branch reaches is kept
+   under `refs/purlis/left/<pool>/<forget>/<branch>` (docs/plane-format.md), which no fetch
+   offers, and Changes lists it as from a pool forgotten. A pool added again under the name is
+   offered none of it. Where the clone has a remote of the pool's name, its branches are the
+   remote's and stay.
