@@ -2125,9 +2125,11 @@ fn pass_on(held: &Held, asker: u32, to: u32, note: Option<&str>) -> Result<Answe
                 return Err(dispatchtalk::passed_on_already(&name, to));
             }
             Some(_) => {}
-            None => ledger
-                .talk
-                .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?,
+            None => {
+                ledger
+                    .talk
+                    .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+            }
         }
     }
     written_trail(held);

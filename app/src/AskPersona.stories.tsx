@@ -98,8 +98,7 @@ const meta: Meta<typeof AskPersona> = {
 export default meta;
 type Story = StoryObj<typeof AskPersona>;
 
-const radio = (page: ReturnType<typeof within>, name: string) =>
-  page.findByRole<HTMLInputElement>("radio", { name });
+const radio = (page: ReturnType<typeof within>, name: string) => page.findByRole("radio", { name });
 
 /** A persona that isolates opens on the branch. The keyboard goes from the question to the
  *  picked place and up to this chat's folder, which is what is sent. */
