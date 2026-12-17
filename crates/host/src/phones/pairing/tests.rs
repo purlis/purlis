@@ -164,3 +164,25 @@ async fn the_window_is_never_shown_the_code_or_the_number() {
     assert!(shown.contains("Sam's iPhone"), "{shown}");
     assert!(!shown.contains(NUMBER), "{shown}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn each_way_a_pairing_fails_is_told_once_for_the_event_log_and_a_cancelled_one_is_not() {
+    let pairing = Pairing::default();
+    pairing.begins().unwrap();
+    pairing.failed();
+    pairing.failed();
+    assert_eq!(pairing.unrecorded(), [(NotPaired::CodeNotKnown, 1)]);
+    tokio::time::advance(LIVES_FOR).await;
+    // Told though nobody looked at it since, and though a new code follows it.
+    pairing.begins().unwrap();
+    assert_eq!(pairing.unrecorded(), [(NotPaired::CodeExpired, 2)]);
+    pairing.cancelled();
+    assert!(pairing.unrecorded().is_empty());
+
+    let (pairing, _spent) = waiting();
+    assert!(pairing.confirmed("000000", &phones()).is_err());
+    assert_eq!(pairing.unrecorded(), [(NotPaired::WrongNumber, 0)]);
+    let (pairing, spent) = waiting();
+    pairing.left(spent.number, PairingEnded::PhoneLeft);
+    assert_eq!(pairing.unrecorded(), [(NotPaired::PhoneLeft, 0)]);
+}

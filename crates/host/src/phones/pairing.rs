@@ -26,6 +26,7 @@ use tokio::time::Instant;
 
 use super::websocket::NotUpgraded;
 use super::{PhoneRecord, Phones};
+use crate::recording::NotPaired;
 
 /// How long a code lives unspent, and how long a phone then waits for its number.
 pub(crate) const LIVES_FOR: Duration = Duration::from_secs(120);
@@ -71,6 +72,8 @@ struct State {
     /// How many times a dialer failed while this code was live.
     tried: u32,
     pairings: u64,
+    /// How pairings ended that paired no phone, until the event log has each.
+    unrecorded: Vec<(NotPaired, u32)>,
 }
 
 /// This host's one pairing.
@@ -85,6 +88,7 @@ impl Default for Pairing {
                 stage: Stage::None,
                 tried: 0,
                 pairings: 0,
+                unrecorded: Vec::new(),
             }),
         }
     }
@@ -102,7 +106,7 @@ impl State {
     fn at(&mut self, now: Instant) -> &mut Self {
         match &self.stage {
             Stage::Live { until, .. } if *until <= now => {
-                self.stage = Stage::Ended(PairingEnded::CodeExpired);
+                self.ended(PairingEnded::CodeExpired);
             }
             Stage::Spent(waiting) if waiting.until <= now => {
                 self.ends(PairingEnded::NotConfirmed, TOO_LATE);
@@ -117,6 +121,19 @@ impl State {
         if let Stage::Spent(waiting) = &self.stage {
             waiting.tells.send_replace(Heard::NotPaired(why));
         }
+        self.ended(ended);
+    }
+
+    fn ended(&mut self, ended: PairingEnded) {
+        let why = match &ended {
+            PairingEnded::CodeExpired => Some(NotPaired::CodeExpired),
+            PairingEnded::NotConfirmed => Some(NotPaired::NotConfirmed),
+            PairingEnded::WrongNumber => Some(NotPaired::WrongNumber),
+            PairingEnded::PhoneLeft => Some(NotPaired::PhoneLeft),
+            PairingEnded::Refused => Some(NotPaired::Refused),
+            PairingEnded::Paired { .. } | PairingEnded::Cancelled | PairingEnded::Other => None,
+        };
+        self.unrecorded.extend(why.map(|why| (why, self.tried)));
         self.stage = Stage::Ended(ended);
     }
 }
@@ -130,7 +147,13 @@ impl Pairing {
     pub(crate) fn begins(&self) -> Result<PairingCode, String> {
         let code = PairingCode::generate()?;
         let mut state = self.state();
-        state.ends(PairingEnded::Cancelled, CANCELLED);
+        // One that ran out by now ended as that.
+        if matches!(
+            state.at(Instant::now()).stage,
+            Stage::Live { .. } | Stage::Spent(_)
+        ) {
+            state.ends(PairingEnded::Cancelled, CANCELLED);
+        }
         state.stage = Stage::Live {
             code: code.clone(),
             until: Instant::now() + LIVES_FOR,
@@ -167,10 +190,20 @@ impl Pairing {
         )
     }
 
-    /// A pairing handshake failed.
+    /// A pairing handshake failed, as its dialer did not know the code. One that went away, or
+    /// was too slow, is none of these.
     pub(crate) fn failed(&self) {
         let mut state = self.state();
+        if state.tried == 0 {
+            state.unrecorded.push((NotPaired::CodeNotKnown, 1));
+        }
         state.tried = state.tried.saturating_add(1);
+    }
+
+    /// How pairings ended that paired no phone and the event log has not been told of, with how
+    /// many connections did not know the code: each once.
+    pub(crate) fn unrecorded(&self) -> Vec<(NotPaired, u32)> {
+        std::mem::take(&mut self.state().at(Instant::now()).unrecorded)
     }
 
     /// **Spends `code`**, as a handshake with it completed: once, and only while it is live.
@@ -212,7 +245,7 @@ impl Pairing {
     pub(crate) fn left(&self, number: u64, ended: PairingEnded) {
         let mut state = self.state();
         if matches!(&state.stage, Stage::Spent(waiting) if waiting.number == number) {
-            state.stage = Stage::Ended(ended);
+            state.ended(ended);
         }
     }
 

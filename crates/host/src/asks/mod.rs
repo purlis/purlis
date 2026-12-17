@@ -602,6 +602,19 @@ impl Book {
         Ok(())
     }
 
+    /// Whether the answer `answer` to `project`'s ask `ask` lets its call run: none where the ask
+    /// is not held, or offers no such answer.
+    pub(crate) fn allows(&self, project: &str, ask: &str, answer: &str) -> Option<bool> {
+        self.held
+            .get(&(project.to_owned(), ask.to_owned()))?
+            .ask
+            .shown
+            .choices
+            .iter()
+            .find(|one| one.id == answer)
+            .map(|one| one.allows)
+    }
+
     /// Whether an answer to `project`'s ask `ask` is being carried out, so nobody knows yet
     /// whether it is the ask's first.
     pub(crate) fn is_being_answered(&self, project: &str, ask: &str) -> bool {

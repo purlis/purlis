@@ -103,10 +103,10 @@ fn phone() -> Keys {
 
 /// What the host wrote in the event log of its phones, each as one line.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<String>>>);
+pub(super) struct Log(Arc<Mutex<Vec<String>>>);
 
 impl Log {
-    fn said(&self) -> Vec<String> {
+    pub(super) fn said(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
 }
@@ -121,13 +121,29 @@ impl Record for Log {
     fn phone(&self, event: &PhoneEvent<'_>) -> Result<(), String> {
         self.0.lock().unwrap().push(match event {
             PhoneEvent::Paired { device } => format!("paired {device}"),
-            PhoneEvent::Removed { device } => format!("removed {device}"),
+            PhoneEvent::Removed { device, by } => format!("removed {device} by {}", by.word()),
             PhoneEvent::Linked { device } => format!("linked {device}"),
             PhoneEvent::Did {
                 device,
                 act,
+                on,
+                choice,
                 outcome,
-            } => format!("{device} {} {:?}", act.doing.kind(), outcome.class()),
+                ..
+            } => format!(
+                "{device} {act} {} {} {:?}",
+                choice.map_or("-", crate::Choice::word),
+                on.unwrap_or("-"),
+                outcome.class()
+            ),
+            PhoneEvent::Refused {
+                device,
+                why,
+                unwritten,
+            } => format!("{device} refused {} after {unwritten}", why.word()),
+            PhoneEvent::NotPaired { why, tried } => {
+                format!("not paired {} of {tried}", why.word())
+            }
         });
         Ok(())
     }
@@ -431,7 +447,7 @@ fn a_link_key_without_its_device_keys_signature_is_refused() {
 }
 
 #[test]
-fn a_handshake_begun_before_removal_is_refused_after_it() {
+fn a_removed_phones_proof_admits_nothing_and_its_signing_key_is_gone() {
     let phones = Arc::new(Phones::in_memory(HOME));
     let keys = phone();
     phones.add(keys.record()).unwrap();
@@ -532,7 +548,10 @@ async fn an_allow_signed_by_the_phone_lands_once_and_names_its_phone() {
 
     assert_eq!(
         home.log.said(),
-        [format!("linked {PHONE}"), format!("{PHONE} answer Done")],
+        [
+            format!("linked {PHONE}"),
+            format!("{PHONE} answer allow A Done")
+        ],
         "each action is recorded once, with its phone"
     );
 }
@@ -653,6 +672,89 @@ async fn a_frame_naming_another_device_id_is_refused() {
     assert!(is_refused(&outcome), "{outcome:?}");
 }
 
+/// Whatever it is refused for, with its phone and why, and nothing that it said.
+#[tokio::test]
+async fn an_action_refused_for_any_reason_is_recorded_with_the_phone_whose_link_it_came_on() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let deny = || act(&snapshot, answer(&snapshot.asks[0], "deny"));
+    let mut no_id = deny();
+    no_id.action = "words of the phone".into();
+    let mut another_phone = deny();
+    another_phone.device = OTHER.into();
+    let mut another_store = deny();
+    another_store.store = "words of the phone".into();
+    let mut signature = deny();
+    signature.signature = Some("00".into());
+    let mut no_choice = deny();
+    if let Doing::Answer { answer, .. } = &mut no_choice.doing {
+        *answer = "words of the phone".into();
+    }
+    let locked = act(&snapshot, Doing::RemoveThisPhone {});
+
+    let id = on.asks_for(serde_json::json!("words of the phone")).await;
+    assert!(is_refused(&on.outcome(id).await));
+    for act in [
+        no_id,
+        another_phone,
+        another_store,
+        signature,
+        no_choice,
+        locked,
+    ] {
+        assert_ne!(on.does(act).await, Outcome::Done {});
+    }
+
+    let said = home.log.said();
+    assert_eq!(
+        said[1..],
+        [
+            format!("{PHONE} refused unreadable after 0"),
+            format!("{PHONE} refused no_id after 0"),
+            format!("{PHONE} refused another_phone after 0"),
+            format!("{PHONE} refused another_store after 0"),
+            format!("{PHONE} refused signature after 0"),
+            format!("{PHONE} answer - - NothingDone"),
+            format!("{PHONE} remove_this_phone - - NothingDone"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn one_phones_refusals_past_the_most_a_minute_are_counted_and_not_written() {
+    let home = Home::with(vec![an_ask("A")]).await;
+    // On two links: the count is its phone's.
+    let (mut one, mut two) = (home.linked().await, home.linked().await);
+    for _ in 0..MOST_REFUSALS {
+        for on in [&mut one, &mut two] {
+            let id = on.asks_for(serde_json::json!("none")).await;
+            assert!(is_refused(&on.outcome(id).await));
+        }
+    }
+    let refused = home
+        .log
+        .said()
+        .iter()
+        .filter(|one| one.contains("refused"))
+        .count();
+    assert_eq!(refused, MOST_REFUSALS as usize);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_refusal_written_after_some_that_were_not_says_how_many() {
+    let phones = Phones::in_memory(HOME);
+    for _ in 0..MOST_REFUSALS {
+        assert_eq!(phones.writes_a_refusal(PHONE), Some(0));
+    }
+    assert_eq!(phones.writes_a_refusal(PHONE), None);
+    assert_eq!(phones.writes_a_refusal(PHONE), None);
+    assert_eq!(phones.writes_a_refusal(OTHER), Some(0));
+    tokio::time::advance(REFUSALS_EVERY).await;
+    assert_eq!(phones.writes_a_refusal(PHONE), Some(2));
+    assert_eq!(phones.writes_a_refusal(PHONE), Some(0));
+}
+
 #[tokio::test]
 async fn an_action_of_an_unknown_kind_or_field_is_refused_and_the_link_goes_on() {
     let home = Home::with(vec![an_ask("A")]).await;
@@ -756,7 +858,11 @@ async fn removing_a_phone_ends_its_open_links_and_refuses_its_action_in_flight()
     assert!(is_refused(&outcome), "{outcome:?}");
     assert!(home.window.phones().await.unwrap().phones.is_empty());
     assert!(names_kept_in(home.folder.path()).is_empty());
-    assert!(home.log.said().contains(&format!("removed {PHONE}")));
+    assert!(
+        home.log
+            .said()
+            .contains(&format!("removed {PHONE} by window"))
+    );
     let mut changed = false;
     while let Ok(Some(told)) =
         tokio::time::timeout(Duration::from_millis(200), home.told.recv()).await
@@ -785,6 +891,9 @@ async fn a_phone_may_remove_itself_signed_and_not_another_phone() {
     on.asks_for(serde_json::to_value(itself).unwrap()).await;
     tokio::time::timeout(PATIENCE, on.ends()).await.unwrap();
 
+    let said = home.log.said();
+    assert!(said.contains(&format!("{PHONE} refused another_phone after 0")));
+    assert!(said.contains(&format!("removed {PHONE} by phone")));
     let left = home.window.phones().await.unwrap().phones;
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].device, OTHER);
@@ -813,6 +922,7 @@ async fn a_terminal_removes_a_phone_and_a_host_given_no_phones_pairs_none() {
     assert_eq!(terminal.phones().await.unwrap().phones.len(), 1);
     terminal.remove_phone(PHONE).await.unwrap();
     terminal.remove_phone(PHONE).await.unwrap();
+    assert_eq!(home.log.said(), [format!("removed {PHONE} by terminal")]);
     assert!(terminal.phones().await.unwrap().phones.is_empty());
 
     let folder = tempfile::tempdir().unwrap();

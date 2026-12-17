@@ -5399,7 +5399,7 @@ impl session::Host for Hosting {
             }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
             Command::Phones => self.phones_now().await,
-            Command::RemovePhone { device } => self.remove_phone(device).await,
+            Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
             Command::SetRoute { on, network, port } => self.set_route(on, network, port).await,
             Command::PairPhone => self.pair_phone().await,
             Command::ConfirmPhone { number } => self.confirm_phone(number).await,
@@ -6230,10 +6230,8 @@ mod an_answer_at_work {
         }
     }
 
-    #[tokio::test]
-    async fn work_that_panics_leaves_its_ask_and_its_id_free() {
-        let hosting = Hosting::new(crate::ComposesNothing);
-        let shown = AskShown {
+    fn an_ask() -> AskShown {
+        AskShown {
             ask: "A".into(),
             chat: 3,
             chain: Vec::new(),
@@ -6249,7 +6247,53 @@ mod an_answer_at_work {
             expires: None,
             timed_out: None,
             elicits_a_secret: false,
+        }
+    }
+
+    /// The answer is taken, and its phone is in no record by the time it would be handed over.
+    #[tokio::test]
+    async fn an_ask_taken_for_a_phone_removed_before_the_hand_over_is_the_windows_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
+        let now = hosting.asks_now();
+        let held = hosting
+            .state()
+            .asks
+            .hold(1, "P", vec![an_ask()], now, &mut |_, _| true)
+            .unwrap();
+        let once = once(&held[0].digest, now);
+        let by = By {
+            phone: Some("01JB2Z3V5K7M9P1R3T5W7Y9A2A".into()),
+            ..By::scope(Scope::Phone)
         };
+        let answer = once.clone();
+        let outcome = hosting
+            .worked_once(
+                once.action.clone(),
+                "words".into(),
+                move |mut working, words| async move {
+                    let came_to = working
+                        .carry_an_answer_through(&by, "3", "A", "deny", &answer, &words)
+                        .await;
+                    (working, came_to)
+                },
+            )
+            .await;
+
+        assert_eq!(outcome, no_longer_paired());
+        assert!(!hosting.state().asks.is_being_answered("P", "A"));
+        assert_eq!(
+            hosting
+                .state()
+                .asks
+                .accept(&By::scope(Scope::LocalUi), "3", "A", "deny", &once, now),
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn work_that_panics_leaves_its_ask_and_its_id_free() {
+        let hosting = Hosting::new(crate::ComposesNothing);
         let take = |once: &AnswerOnce| {
             hosting
                 .state()
@@ -6259,7 +6303,7 @@ mod an_answer_at_work {
         let held = hosting
             .state()
             .asks
-            .hold(1, "P", vec![shown], 10, &mut |_, _| true)
+            .hold(1, "P", vec![an_ask()], 10, &mut |_, _| true)
             .unwrap();
         let once = once(&held[0].digest, 10);
         let claimed = hosting.state().asks.claim(&once.action, "words");

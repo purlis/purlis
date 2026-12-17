@@ -31,6 +31,7 @@ use purlis_session_protocol::hostlink::PublicKey;
 use purlis_session_protocol::phones::{PairedPhone, PhonesNow};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::asks::answers::hex;
 
@@ -48,6 +49,12 @@ const MOST_LINKS: usize = 4;
 
 /// The most of [`PHONES`] a host reads: far above [`MOST_PHONES`] records.
 const READ_AT_MOST: u64 = 256 * 1024;
+
+/// How many refusals of one phone are written in the event log in each [`REFUSALS_EVERY`],
+/// whatever links they came on.
+pub(crate) const MOST_REFUSALS: u32 = 10;
+
+const REFUSALS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// What a phone is told whose record is gone.
 pub(crate) const NO_LONGER_PAIRED: &str = "this phone is no longer paired with this computer";
@@ -123,8 +130,17 @@ pub(crate) struct Phones {
     /// This machine's device id, which every signature names.
     home: String,
     state: Mutex<State>,
+    /// The refusals of each phone.
+    refusals: Mutex<HashMap<String, Refusals>>,
     /// What every phone is shown, and its revisions.
     pub(crate) view: Mutex<view::View>,
+}
+
+/// One phone's refusals since `began`.
+struct Refusals {
+    began: Instant,
+    written: u32,
+    unwritten: u32,
 }
 
 /// **A phone's link, admitted**: it ends as this is dropped, and is told to end as the phone is
@@ -185,6 +201,7 @@ impl Phones {
                 linked: 0,
                 closed: false,
             }),
+            refusals: Mutex::default(),
             view: Mutex::default(),
         }
     }
@@ -387,6 +404,27 @@ impl Phones {
             .as_ref()
             .is_ok_and(|all| all.iter().any(|one| one.device == device));
         paired.then(work)
+    }
+
+    /// **Whether one more refusal of `device` is written in the event log**, so no phone fills it:
+    /// with how many before it were not, or none past [`MOST_REFUSALS`] of one minute.
+    pub(crate) fn writes_a_refusal(&self, device: &str) -> Option<u32> {
+        let now = Instant::now();
+        let mut refusals = self.refusals.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = refusals.entry(device.to_owned()).or_insert(Refusals {
+            began: now,
+            written: 0,
+            unwritten: 0,
+        });
+        if now.duration_since(one.began) >= REFUSALS_EVERY {
+            (one.began, one.written) = (now, 0);
+        }
+        if one.written >= MOST_REFUSALS {
+            one.unwritten = one.unwritten.saturating_add(1);
+            return None;
+        }
+        one.written += 1;
+        Some(std::mem::take(&mut one.unwritten))
     }
 
     fn write(&self, phones: &[PhoneRecord]) -> Result<(), String> {

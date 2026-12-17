@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError};
 
 use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
-use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk};
+use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::PairingText;
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
@@ -22,7 +22,7 @@ use crate::asks::{By, age_of};
 use crate::phones::route::Route;
 use crate::phones::view::View;
 use crate::phones::{Phones, from_hex};
-use crate::recording::{PhoneEvent, Stopped};
+use crate::recording::{Choice, NotWorkedOn, PhoneEvent, RemovedBy, Stopped};
 
 /// What a host that pairs no phone says.
 const PAIRS_NONE: &str = "this session host pairs no phone";
@@ -161,10 +161,18 @@ impl Hosting {
     }
 
     /// **Takes the phone `device` out of those paired**: its record first, then its links, and
-    /// only then is it answered.
-    pub(super) async fn remove_phone(&self, device: String) -> Result<Answer, Refusal> {
+    /// only then is it answered. `scope` is who asked.
+    pub(super) async fn remove_phone(
+        &self,
+        device: String,
+        scope: Scope,
+    ) -> Result<Answer, Refusal> {
         self.its_phones()?;
-        match self.removed(device).await {
+        let by = match scope {
+            Scope::Terminal => RemovedBy::Terminal,
+            _ => RemovedBy::Window,
+        };
+        match self.removed(device, by).await {
             Ok(()) => Ok(Answer::Done),
             Err(why) => Err(Refusal {
                 code: session::NOT_RECORDED.into(),
@@ -174,12 +182,15 @@ impl Hosting {
         }
     }
 
-    async fn removed(&self, device: String) -> Result<(), String> {
+    async fn removed(&self, device: String, by: RemovedBy) -> Result<(), String> {
         let phones = self.phones().cloned().ok_or(PAIRS_NONE)?;
         let hosting = self.clone();
         tokio::task::spawn_blocking(move || {
             if phones.remove(&device)? {
-                hosting.recorded(&PhoneEvent::Removed { device: &device });
+                hosting.recorded(&PhoneEvent::Removed {
+                    device: &device,
+                    by,
+                });
                 hosting.phones_changed();
                 if let Some(route) = hosting.route() {
                     route.look_again();
@@ -260,42 +271,32 @@ impl Hosting {
     }
 
     /// **What the action `said` by the phone `device` comes to**, done at most once. `too_soon`
-    /// says whether an ask of a digest was sent to that phone only just now.
+    /// says whether an ask of a digest was sent to that phone only just now. One refused before it
+    /// is worked on is recorded as that, with none of what it said.
     pub(crate) async fn act_of_a_phone(
         &self,
         device: &str,
         said: serde_json::Value,
         too_soon: impl Fn(&str) -> bool,
     ) -> Outcome {
-        let refused = |why: String| Outcome::Refused { why };
-        let act = match client::read_act(said) {
-            Ok(act) => act,
-            Err(why) => return refused(why),
-        };
-        if !a_ulid(&act.action) {
-            return refused("an action's id is a ULID its client made".into());
-        }
-        if act.device != device {
-            return refused("this action names another phone than the one that sent it".into());
-        }
-        if act.store != self.outcomes_store() {
-            return Outcome::NotKnown {};
-        }
-        let Some(phones) = self.phones() else {
-            return refused(PAIRS_NONE.into());
-        };
-        // Read now and not as the link began: a phone removed since has none.
-        let Some(key) = phones.signing_key(device) else {
-            return refused(crate::phones::NO_LONGER_PAIRED.into());
-        };
-        let bytes = signed::bytes(phones.home(), &act);
-        let unlocked = match &act.signature {
-            None => false,
-            Some(signature) => {
-                if !from_hex(signature).is_some_and(|der| key.signed(&bytes, &der)) {
-                    return refused("this action's signature is not this phone's for it".into());
-                }
-                true
+        let (act, bytes, unlocked) = match self.may_be_worked_on(device, said) {
+            Ok(read) => read,
+            Err((why, outcome)) => {
+                let (hosting, device) = (self.clone(), device.to_owned());
+                let _ = tokio::task::spawn_blocking(move || {
+                    let Some(phones) = hosting.phones() else {
+                        return;
+                    };
+                    if let Some(unwritten) = phones.writes_a_refusal(&device) {
+                        hosting.recorded(&PhoneEvent::Refused {
+                            device: &device,
+                            why,
+                            unwritten,
+                        });
+                    }
+                })
+                .await;
+                return outcome;
             }
         };
         let by = By {
@@ -316,6 +317,63 @@ impl Hosting {
             })
             .await;
         self.for_a_phone(outcome)
+    }
+
+    /// **The action `said` by the phone `device`, where it may be worked on**: with the bytes it
+    /// signs and whether its phone's signing key signed them; or why not, and what it comes to.
+    fn may_be_worked_on(
+        &self,
+        device: &str,
+        said: serde_json::Value,
+    ) -> Result<(Act, Vec<u8>, bool), (NotWorkedOn, Outcome)> {
+        let refused = |why, words: &str| {
+            Err((
+                why,
+                Outcome::Refused {
+                    why: words.to_owned(),
+                },
+            ))
+        };
+        let act = match client::read_act(said) {
+            Ok(act) => act,
+            Err(words) => return refused(NotWorkedOn::Unreadable, &words),
+        };
+        if !a_ulid(&act.action) {
+            return refused(
+                NotWorkedOn::NoId,
+                "an action's id is a ULID its client made",
+            );
+        }
+        if act.device != device {
+            return refused(
+                NotWorkedOn::AnotherPhone,
+                "this action names another phone than the one that sent it",
+            );
+        }
+        if act.store != self.outcomes_store() {
+            return Err((NotWorkedOn::AnotherStore, Outcome::NotKnown {}));
+        }
+        let Some(phones) = self.phones() else {
+            return refused(NotWorkedOn::NotPaired, PAIRS_NONE);
+        };
+        // Read now and not as the link began: a phone removed since has none.
+        let Some(key) = phones.signing_key(device) else {
+            return refused(NotWorkedOn::NotPaired, crate::phones::NO_LONGER_PAIRED);
+        };
+        let bytes = signed::bytes(phones.home(), &act);
+        let unlocked = match &act.signature {
+            None => false,
+            Some(signature) => {
+                if !from_hex(signature).is_some_and(|der| key.signed(&bytes, &der)) {
+                    return refused(
+                        NotWorkedOn::Signature,
+                        "this action's signature is not this phone's for it",
+                    );
+                }
+                true
+            }
+        };
+        Ok((act, bytes, unlocked))
     }
 
     /// `outcome` in the client protocol's words.
@@ -359,6 +417,22 @@ impl AtWork {
     /// **What a phone's `act` comes to**: its id is this call's alone to work on. Recorded with
     /// its phone once, as it is first decided.
     async fn carry_an_act_through(&mut self, by: &By, act: &Act, words: &str) -> AskOutcome {
+        // Read before it is worked on: an ask that is answered is held no more.
+        let choice = match &act.doing {
+            Doing::Answer {
+                project,
+                ask,
+                answer,
+                ..
+            } => self
+                .hosting
+                .state()
+                .asks
+                .allows(project, ask, answer)
+                .map(|allows| if allows { Choice::Allow } else { Choice::Deny }),
+            Doing::Stop { .. } => Some(Choice::Stop),
+            _ => None,
+        };
         let outcome = match &act.doing {
             Doing::Answer {
                 project,
@@ -384,11 +458,7 @@ impl AtWork {
         {
             let (hosting, act, outcome) = (self.hosting.clone(), act.clone(), outcome.clone());
             let _ = tokio::task::spawn_blocking(move || {
-                hosting.recorded(&PhoneEvent::Did {
-                    device: &device,
-                    act: &act,
-                    outcome: &outcome,
-                });
+                hosting.records_an_act(&device, &act, choice, &outcome);
             })
             .await;
         }
@@ -424,10 +494,15 @@ impl AtWork {
                     Doing::Stop { chat, run } => {
                         hosting.stopped_by_a_phone(device, chat, run).await
                     }
-                    Doing::RemoveThisPhone {} => match hosting.removed(device.to_owned()).await {
-                        Ok(()) => AskOutcome::Done {},
-                        Err(why) => AskOutcome::Refused { why },
-                    },
+                    Doing::RemoveThisPhone {} => {
+                        match hosting
+                            .removed(device.to_owned(), RemovedBy::ThePhone)
+                            .await
+                        {
+                            Ok(()) => AskOutcome::Done {},
+                            Err(why) => AskOutcome::Refused { why },
+                        }
+                    }
                     // Refused before it began.
                     _ => not_from_a_phone_yet(),
                 }
@@ -445,6 +520,43 @@ impl AtWork {
 }
 
 impl Hosting {
+    /// Records what `act` of the phone `device` came to. One that did nothing counts among that
+    /// phone's refusals, and one refused names only its kind and its choice.
+    fn records_an_act(
+        &self,
+        device: &str,
+        act: &Act,
+        choice: Option<Choice>,
+        outcome: &AskOutcome,
+    ) {
+        let unwritten = match outcome.class() {
+            OutcomeClass::NothingDone => {
+                match self
+                    .phones()
+                    .and_then(|phones| phones.writes_a_refusal(device))
+                {
+                    Some(unwritten) => unwritten,
+                    None => return,
+                }
+            }
+            OutcomeClass::Done | OutcomeClass::NotKnown => 0,
+        };
+        let on = match outcome {
+            // What it names may be no id of this host's, but the phone's own words.
+            AskOutcome::Refused { .. } | AskOutcome::Gone {} => None,
+            _ => act.doing.names(),
+        };
+        self.recorded(&PhoneEvent::Did {
+            device,
+            action: &act.action,
+            act: act.doing.kind(),
+            on,
+            choice,
+            outcome,
+            unwritten,
+        });
+    }
+
     /// Whether `by` may have `doing` done now, or what it comes to instead.
     fn may_do(&self, by: &By, doing: &Doing) -> Result<(), AskOutcome> {
         let refused = |why: &str| {
