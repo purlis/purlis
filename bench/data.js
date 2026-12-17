@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797485948838,
+  "lastUpdate": 1797494213177,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79170,6 +79170,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6550165,
             "unit": "ms",
             "extra": "median of 5 runs: 101.167, 101.213, 101.655, 101.785, 101.819 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "822665284810dfbaeab51f4af5d839d51d6c08a2",
+          "message": "Forge train: forge fetch measured, and a runner takes code from the forge where it is quicker (#9341, #9363, #9364, #9365) (#9748)\n\n* Forge train (#9341, #9363, #9364, #9365)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n* The window keeps only full commit ids from a runner's answer (#9364)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n* A forge fetch's two asks share one size and time bound (#9364)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n* forge/tests.rs carries its licence header (#9364)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n* style: cargo fmt\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n* Forge train: the CI fixes (clippy, a command's cost class, no repository address in notes)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n* uiRpc.ts carries the pool code rows' new fields (#9364)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0PH3CKEP6SYZRZYCG23DB1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T07:08:33Z",
+          "tree_id": "7127ee2c41f446ef171c056ade56074ae9df88b1",
+          "url": "https://github.com/purlis/purlis/commit/822665284810dfbaeab51f4af5d839d51d6c08a2"
+        },
+        "date": 1797494196424,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5651155000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.546, 0.563, 0.565, 0.568, 0.575 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.259175499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.237, 16.256, 16.259, 16.319, 16.414 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.596237,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.060, 100.982, 101.596, 101.881, 102.676 ms"
           }
         ]
       }
