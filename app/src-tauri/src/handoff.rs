@@ -3716,8 +3716,13 @@ fn dispatch_noting(
     // default worktree that gave way, and what the cut found (a dirty clone's changes stay
     // behind).
     let fell_back = match (&ground, to.as_deref()) {
-        (Ground::Asker { fell_back: true }, Some(persona)) => Some(match &wanted.moved {
-            None => dispatchplace::fell_back_note(persona),
+        (
+            Ground::Asker {
+                gave_way: Some(why),
+            },
+            Some(persona),
+        ) => Some(match &wanted.moved {
+            None => dispatchplace::fell_back_note(persona, why),
             Some(moved) => dispatchplace::handoff_fell_back_note(persona, &moved.workspace),
         }),
         _ => None,
@@ -4123,10 +4128,10 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             })
             .map_err(|refused| refused.say())?
         {
-            Ground::Asker { fell_back: false } => {
+            Ground::Asker { gave_way: None } => {
                 ("the asking chat's folder".to_owned(), at_the_asker)
             }
-            Ground::Asker { fell_back: true } => (
+            Ground::Asker { gave_way: Some(_) } => (
                 "the asking chat's folder (the persona's own worktree gives way)".to_owned(),
                 at_the_asker,
             ),

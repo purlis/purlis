@@ -5774,7 +5774,10 @@ fn a_persona_that_isolates_gets_a_worktree_by_default_and_gives_way_where_there_
     assert_eq!(works, None);
     assert_eq!(
         note,
-        Some(purlis_core::dispatchplace::fell_back_note("steward"))
+        Some(purlis_core::dispatchplace::fell_back_note(
+            "steward",
+            &purlis_core::dispatchplace::GaveWay::NoRepo
+        ))
     );
     let opened = held.chats().recorded_chat(chat).expect("recorded");
     assert_eq!(opened.cwd.as_deref(), Some(plane.root.as_path()));

@@ -222,7 +222,7 @@ fn a_dispatch_into_a_workspace_is_grounded_there_and_one_that_names_none_stays_w
     );
 
     let here = ground(&root, None, None, Some(&in_alpha)).unwrap();
-    assert_eq!(here, Ground::Asker { fell_back: false });
+    assert_eq!(here, Ground::Asker { gave_way: None });
     assert_eq!(here.workspace(), None);
     assert_eq!(
         said_to_the_asker(&here, None, false),
@@ -385,9 +385,26 @@ fn a_worktree_asked_for_from_a_workspace_with_several_clones_names_them_until_on
     )
     .unwrap();
     assert!(isolates(&root, "web"));
+    // It says which clones, and not that there is no repo (#9734).
+    let several = GaveWay::SeveralRepos(vec!["api".to_owned(), "web".to_owned()]);
     assert_eq!(
         ground(&root, None, Some("web"), Some(&alpha)),
-        Ok(Ground::Asker { fell_back: true })
+        Ok(Ground::Asker {
+            gave_way: Some(several.clone())
+        })
+    );
+    assert_eq!(
+        fell_back_note("web", &several),
+        "persona 'web' works in a worktree of its own by default, and this chat's workspace \
+         holds more than one repo ('api' and 'web'), so the new chat works in this chat's \
+         folder. `--in worktree:<repo>` names the one to cut a worktree from"
+    );
+    // From a chat that works in no repo, there is none to name.
+    assert_eq!(
+        ground(&root, None, Some("web"), Some(&root)),
+        Ok(Ground::Asker {
+            gave_way: Some(GaveWay::NoRepo)
+        })
     );
     // And where the workspace holds one clone, the default is a worktree of it.
     let (_one, single) = project();
@@ -437,7 +454,7 @@ fn here_is_the_asking_chat_s_folder_for_a_persona_that_isolates_too() {
     for cwd in [&clone, &root] {
         let here = ground(&root, Some(Where::Here), Some("web"), Some(cwd)).unwrap();
         // It was asked for, so no default gave way and the asking chat is told of none.
-        assert_eq!(here, Ground::Asker { fell_back: false });
+        assert_eq!(here, Ground::Asker { gave_way: None });
         assert_eq!(here.workspace(), None);
     }
 }
@@ -691,7 +708,7 @@ fn what_the_chats_are_told_names_the_branch_and_says_nothing_merges() {
          from the task's Changes in the window (a chat may ask them to)"
     );
     assert_eq!(
-        fell_back_note("web"),
+        fell_back_note("web", &GaveWay::NoRepo),
         "persona 'web' works in a worktree of its own by default, and this chat works in no \
          repo to cut one from, so the new chat works in this chat's folder"
     );
@@ -2190,8 +2207,10 @@ fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
         )
         .unwrap();
     }
-    let gave_way = Ground::Asker { fell_back: true };
-    let as_asked = Ground::Asker { fell_back: false };
+    let gave_way = Ground::Asker {
+        gave_way: Some(GaveWay::NoRepo),
+    };
+    let as_asked = Ground::Asker { gave_way: None };
     let of = |ws: &str, persona| ground_of_a_handoff(&root, ws, persona, Some(&api));
 
     // No clone there, or no workspace yet: the default gives way.
@@ -2201,6 +2220,18 @@ fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
     assert_eq!(of("beta", Some("web")), by_default("beta", "site"));
     assert_eq!(of("beta", Some("ops")), as_asked);
     assert_eq!(of("beta", None), as_asked);
+    // Several clones there are the reason, and not that there is none (#9734).
+    clone_in(&root, "delta", "db");
+    clone_in(&root, "delta", "site");
+    assert_eq!(
+        of("delta", Some("web")),
+        Ground::Asker {
+            gave_way: Some(GaveWay::SeveralRepos(vec![
+                "db".to_owned(),
+                "site".to_owned()
+            ])),
+        }
+    );
     // Into the asking chat's own workspace: cut from where that chat stands.
     assert_eq!(
         of("alpha", Some("web")),

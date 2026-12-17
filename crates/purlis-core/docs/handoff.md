@@ -480,8 +480,10 @@ persona's default, unless the dispatch says one word about where:
   like any other, claimed by the task, so the task commits, updates and pushes it with
   `purlis worktree commit`, `update` and `push`.
 - **A persona whose definition says `dispatch-isolation: worktree`** gets a worktree by
-  default, when the dispatch names no place. Where the asking chat works in no repo, that
-  default gives way to the asking chat's folder and the command says so. `--in` wins over it,
+  default, when the dispatch names no place. Where the asking chat works in no repo, or in a
+  workspace's own folder that holds several, that default gives way to the asking chat's folder
+  and the command says which of the two it was, and for several that `--in worktree:<repo>`
+  names one. `--in` wins over it,
   `--in here` too. **Ask a persona…** in the window picks the branch as it opens for such a
   persona and says so, or this chat's folder and why where none can be cut, and always sends
   the word you picked.

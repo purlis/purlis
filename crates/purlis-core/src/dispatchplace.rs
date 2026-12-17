@@ -726,14 +726,35 @@ fn id_tail(id: &str) -> String {
 pub enum Ground {
     /// The asking chat's own folder.
     Asker {
-        /// Set where the persona's own default was a worktree and the asking chat works in no
-        /// repo: the default gives way, and the asking chat is told.
-        fell_back: bool,
+        /// Set where the persona's own default was a worktree and none could be cut without
+        /// being asked more: the default gives way, and the asking chat is told why.
+        gave_way: Option<GaveWay>,
     },
     /// Another workspace's folder.
     Workspace { name: String, folder: PathBuf },
     /// A new worktree of this repo.
     Worktree(Repo),
+}
+
+/// Why a persona's default worktree gave way to the folder the chat would work in anyway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GaveWay {
+    /// There is no repo to cut one from.
+    NoRepo,
+    /// The workspace holds these clones, and nothing says which of them (#9734).
+    SeveralRepos(Vec<String>),
+}
+
+impl From<Refused> for GaveWay {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::WhichRepo { repos, .. } => Self::SeveralRepos(repos),
+            Refused::NoRepoThere {
+                named: None, repos, ..
+            } if !repos.is_empty() => Self::SeveralRepos(repos),
+            _ => Self::NoRepo,
+        }
+    }
 }
 
 impl Ground {
@@ -752,9 +773,9 @@ impl Ground {
 /// **What the dispatch names wins; the persona's default only fills its silence.** `here` is
 /// the asking chat's folder for a persona that isolates too (#9733). A worktree
 /// the dispatch asked for and that cannot be cut is a refusal. A worktree that is only the
-/// persona's default, for an asking chat that works in no repo, gives way to the asking chat's
-/// folder: a default that refused every dispatch from a chat outside a repo would be a persona
-/// nobody at the project's root could reach.
+/// persona's default, for an asking chat that works in no one repo, gives way to the asking
+/// chat's folder: a default that refused every dispatch from a chat outside a repo would be a
+/// persona nobody at the project's root could reach.
 pub fn ground(
     root: &Path,
     asked: Option<Where>,
@@ -762,7 +783,7 @@ pub fn ground(
     cwd: Option<&Path>,
 ) -> Result<Ground, Refused> {
     match asked {
-        Some(Where::Here) => Ok(Ground::Asker { fell_back: false }),
+        Some(Where::Here) => Ok(Ground::Asker { gave_way: None }),
         Some(Where::Workspace(asked)) => {
             let (name, folder) = workspace_folder(root, &asked)?;
             Ok(Ground::Workspace { name, folder })
@@ -775,10 +796,12 @@ pub fn ground(
         None if persona.is_some_and(|persona| isolates(root, persona)) => {
             Ok(match repo_of(root, cwd, None) {
                 Ok(repo) => Ground::Worktree(repo),
-                Err(_) => Ground::Asker { fell_back: true },
+                Err(refused) => Ground::Asker {
+                    gave_way: Some(refused.into()),
+                },
             })
         }
-        None => Ok(Ground::Asker { fell_back: false }),
+        None => Ok(Ground::Asker { gave_way: None }),
     }
 }
 
@@ -824,11 +847,16 @@ pub fn ground_of_a_handoff(
     cwd: Option<&Path>,
 ) -> Ground {
     if !persona.is_some_and(|persona| isolates(root, persona)) {
-        return Ground::Asker { fell_back: false };
+        return Ground::Asker { gave_way: None };
     }
     workspace_folder(root, ws)
         .and_then(|(name, _)| repo_there(root, &name, cwd, None))
-        .map_or(Ground::Asker { fell_back: true }, Ground::Worktree)
+        .map_or_else(
+            |refused| Ground::Asker {
+                gave_way: Some(refused.into()),
+            },
+            Ground::Worktree,
+        )
 }
 
 /// What the asking chat is told where a handoff's persona default gave way.
@@ -848,13 +876,22 @@ pub fn under_the_stamp(message: &str, line: &str) -> String {
     message.replacen("\n\n", &format!("\n⟨{line}⟩\n\n"), 1)
 }
 
-/// What the asking chat is told where the persona's default worktree gave way.
-pub fn fell_back_note(persona: &str) -> String {
-    format!(
-        "persona '{}' works in a worktree of its own by default, and this chat works in no \
-         repo to cut one from, so the new chat works in this chat's folder",
-        crate::shown::short(persona)
-    )
+/// What the asking chat is told where the persona's default worktree gave way, and, where the
+/// workspace holds several repos, how to name the one to cut it from (#9734).
+pub fn fell_back_note(persona: &str, why: &GaveWay) -> String {
+    let persona = crate::shown::short(persona);
+    match why {
+        GaveWay::NoRepo => format!(
+            "persona '{persona}' works in a worktree of its own by default, and this chat works \
+             in no repo to cut one from, so the new chat works in this chat's folder"
+        ),
+        GaveWay::SeveralRepos(repos) => format!(
+            "persona '{persona}' works in a worktree of its own by default, and this chat's \
+             workspace holds more than one repo ({}), so the new chat works in this chat's \
+             folder. `--in {WORKTREE_OF}<repo>` names the one to cut a worktree from",
+            crate::taskchanges::listed(repos)
+        ),
+    }
 }
 
 /// Cuts the worktree of the task named `task`, dispatch `id`, off `repo`'s clone: purlis's
