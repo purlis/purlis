@@ -77,6 +77,7 @@ import { List, ListRowSection } from "./ui/list/List";
 import { chatsOf, SnoozeAll, type Snoozing } from "./AsksSnooze";
 import { CoolingLine, RulesIMade } from "./AskRules";
 import { HeldActAsks } from "./HeldActAsks";
+import { PassOnAsks } from "./PassOnNotice";
 import { ChatMenuButton } from "./Menus";
 import type { Catalogued, Offer } from "./actions";
 
@@ -872,6 +873,8 @@ export const Inbox = memo(function Inbox({
       )}
       {/* **Held forge acts** (one login F2): a tag, release, CI-file push or fork a chat asked for. */}
       {drawsAsks && <HeldActAsks plane={plane} listed={heldActsListed} />}
+      {/* What a chat without the sandbox asks about its tasks (#7612): its pane has it too. */}
+      {drawsAsks && <PassOnAsks plane={plane} />}
       {drawsAsks && <DismissUndo hold={ignoring} cause="ask-ignored" said={ignoredSaid} />}
       {/* What was just dismissed, while its Undo stands (#5650). */}
       {(part === "updates" || part === "notices") && <DismissUndo hold={hold} />}

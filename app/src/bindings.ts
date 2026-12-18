@@ -15076,6 +15076,8 @@ export type PartsManifest = {
 export type PassOnShown = {
 	/**  The root chat's session. */
 	session: number,
+	/**  Its name as its tab shows it. Data, drawn as text. */
+	name: string,
 	/**  The persona its tasks would run as. */
 	persona: string,
 	state: PassOnState,

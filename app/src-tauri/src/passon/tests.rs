@@ -97,6 +97,7 @@ fn one_question_names_every_waiting_task_and_a_task_that_joins_is_listed_after()
         shown,
         vec![PassOnShown {
             session: 3,
+            name: String::new(),
             persona: "steward".to_owned(),
             state: PassOnState::Asked,
             waiting: vec!["measure the fetch".to_owned(), "read the CI log".to_owned()],

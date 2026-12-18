@@ -73,6 +73,8 @@ pub enum PassOnState {
 pub struct PassOnShown {
     /// The root chat's session.
     pub session: u32,
+    /// Its name as its tab shows it. Data, drawn as text.
+    pub name: String,
     /// The persona its tasks would run as.
     pub persona: String,
     pub state: PassOnState,
@@ -217,6 +219,7 @@ impl PassOn {
             .iter()
             .map(|(session, one)| PassOnShown {
                 session: *session,
+                name: String::new(),
                 persona: one.persona.clone(),
                 state: match one.question {
                     None => PassOnState::NotAsked,
@@ -270,7 +273,14 @@ pub fn shown(held: &Held) -> Vec<PassOnShown> {
     let root = held.root();
     let locks = purlis_core::sandbox::policy::Locks::of(root);
     let policy = passon::held_by_policy(root, &locks);
-    held.chats().pass_on().shown(policy.as_deref(), now())
+    let mut shown = held.chats().pass_on().shown(policy.as_deref(), now());
+    for one in &mut shown {
+        one.name = held
+            .chats()
+            .shown_name(one.session)
+            .unwrap_or_else(|| format!("chat {}", one.session));
+    }
+    shown
 }
 
 /// **The person's press on root `root`'s question, or on its menu's row**: `run` to run its tasks
