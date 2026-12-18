@@ -63,6 +63,13 @@ impl Signer {
         encode(sig.into_string().as_bytes())
     }
 
+    /// An image's line signed as the release signs it, for the image of `kind`
+    /// (`sign-runner-image`).
+    fn sign_image(&self, kind: Kind, line: &str, version: &str) -> String {
+        let secret = encode(self.keys.sk.to_box(None).unwrap().into_string().as_bytes());
+        crate::sign::signed_image(kind, line, &secret, None, version, 1_790_077_121).unwrap()
+    }
+
     fn entries(&self, version: &str) -> Vec<Entry> {
         TARGETS
             .iter()
@@ -429,7 +436,7 @@ fn a_release_names_the_runner_image_it_built_signed_for_its_version() {
     let signer = Signer::new();
     let runner = RunnerImage {
         line: RUNNER.into(),
-        signature: signer.sign(RUNNER.as_bytes(), Some("0.2.0")),
+        signature: signer.sign_image(Kind::Runner, RUNNER, "0.2.0"),
     };
     let (_, text) = assemble_with(
         Channel::Stable,
@@ -461,15 +468,24 @@ fn a_runner_image_the_app_would_not_take_stops_the_release() {
     for runner in [
         RunnerImage {
             line: RUNNER.into(),
-            signature: other.sign(RUNNER.as_bytes(), Some("0.2.0")),
+            signature: other.sign_image(Kind::Runner, RUNNER, "0.2.0"),
         },
         RunnerImage {
             line: RUNNER.into(),
-            signature: signer.sign(RUNNER.as_bytes(), Some("0.1.9")),
+            signature: signer.sign_image(Kind::Runner, RUNNER, "0.1.9"),
         },
         RunnerImage {
             line: "ghcr.io/purlis/purlis-runner:main".into(),
-            signature: signer.sign(b"ghcr.io/purlis/purlis-runner:main", Some("0.2.0")),
+            signature: signer.sign_image(
+                Kind::Runner,
+                "ghcr.io/purlis/purlis-runner:main",
+                "0.2.0",
+            ),
+        },
+        // The dev-lane image's line, signed as that, offered as the runner image (#9610).
+        RunnerImage {
+            line: RUNNER.into(),
+            signature: signer.sign_image(Kind::DevLane, RUNNER, "0.2.0"),
         },
     ] {
         let refused = assemble_with(
@@ -484,4 +500,97 @@ fn a_runner_image_the_app_would_not_take_stops_the_release() {
         .unwrap_err();
         assert!(matches!(refused, Refused::RunnerImage(_)), "{refused}");
     }
+}
+
+const DEV_LANE: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn release_of(signer: &Signer, images: Images<'_>) -> Result<Assembled, Refused> {
+    assemble_images(
+        Channel::Dev,
+        &signer.pubkey(),
+        "0.2.0",
+        "x",
+        "",
+        &signer.entries("0.2.0"),
+        images,
+    )
+}
+
+/// **A release names its dev-lane image beside its runner image** (#9610), each signed as its
+/// kind, and the app takes each under its own key.
+#[test]
+fn a_release_names_the_dev_lane_image_it_built_beside_its_runner_image() {
+    let signer = Signer::new();
+    let runner = RunnerImage {
+        line: RUNNER.into(),
+        signature: signer.sign_image(Kind::Runner, RUNNER, "0.2.0"),
+    };
+    let dev_lane = RunnerImage {
+        line: DEV_LANE.into(),
+        signature: signer.sign_image(Kind::DevLane, DEV_LANE, "0.2.0"),
+    };
+    let assembled = release_of(
+        &signer,
+        Images {
+            runner: Some(&runner),
+            dev_lane: Some(&dev_lane),
+        },
+    )
+    .expect("a release and both its images");
+    assert_eq!(assembled.dev_lane_left_out, None);
+    let doc: serde_json::Value = serde_json::from_str(&assembled.text).unwrap();
+    assert_eq!(doc["runnerImage"]["image"], RUNNER);
+    assert_eq!(doc["devLaneImage"]["image"], DEV_LANE);
+    let taken = of_this_version_as(Kind::DevLane, &doc, &signer.pubkey(), "0.2.0");
+    assert_eq!(taken.unwrap().unwrap().as_str(), DEV_LANE);
+}
+
+/// **A dev-lane image never holds the release back** (#9610): one the app would not take, or
+/// one with no runner image to stand on, is left out with its reason, and the manifest is
+/// written with the runner image alone, or with none.
+#[test]
+fn a_dev_lane_image_the_app_would_not_take_is_left_out_and_the_release_goes_on() {
+    let (signer, other) = (Signer::new(), Signer::new());
+    let runner = RunnerImage {
+        line: RUNNER.into(),
+        signature: signer.sign_image(Kind::Runner, RUNNER, "0.2.0"),
+    };
+    for dev_lane in [
+        // Signed as the runner image: it cannot stand in for the dev-lane one.
+        signer.sign_image(Kind::Runner, DEV_LANE, "0.2.0"),
+        other.sign_image(Kind::DevLane, DEV_LANE, "0.2.0"),
+        signer.sign_image(Kind::DevLane, DEV_LANE, "0.1.9"),
+        String::new(),
+    ]
+    .map(|signature| RunnerImage {
+        line: DEV_LANE.into(),
+        signature,
+    }) {
+        let assembled = release_of(
+            &signer,
+            Images {
+                runner: Some(&runner),
+                dev_lane: Some(&dev_lane),
+            },
+        )
+        .expect("the release goes on");
+        assert!(assembled.dev_lane_left_out.is_some(), "{dev_lane:?}");
+        let doc: serde_json::Value = serde_json::from_str(&assembled.text).unwrap();
+        assert!(doc.get("devLaneImage").is_none(), "{doc}");
+        assert_eq!(doc["runnerImage"]["image"], RUNNER);
+    }
+    let dev_lane = RunnerImage {
+        line: DEV_LANE.into(),
+        signature: signer.sign_image(Kind::DevLane, DEV_LANE, "0.2.0"),
+    };
+    let alone = release_of(
+        &signer,
+        Images {
+            runner: None,
+            dev_lane: Some(&dev_lane),
+        },
+    )
+    .expect("the release goes on");
+    assert!(alone.dev_lane_left_out.is_some());
+    assert!(!alone.text.contains("devLaneImage"), "{}", alone.text);
 }

@@ -44,6 +44,7 @@ use std::collections::BTreeMap;
 pub mod sign;
 pub mod weekly;
 
+use purlis_core::runnerimage::{Kind, of_this_version_as};
 use purlis_core::updates::{Channel, TARGETS};
 
 /// One platform's row: what to download and the signature over it.
@@ -173,7 +174,7 @@ pub fn assemble(
 
 /// **The runner image a release built, as its manifest names it** (#2749): the image's line,
 /// `<name>@sha256:<digest>`, and the `.sig` the updater's key made over it, with the release's
-/// version in its trusted comment.
+/// version in its trusted comment. The dev-lane image is named the same way (#9610).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerImage {
     pub line: String,
@@ -193,6 +194,49 @@ pub fn assemble_with(
     entries: &[Entry],
     runner_image: Option<&RunnerImage>,
 ) -> Result<(&'static str, String), Refused> {
+    let images = Images {
+        runner: runner_image,
+        dev_lane: None,
+    };
+    assemble_images(channel, pubkey, version, pub_date, notes, entries, images)
+        .map(|assembled| (assembled.file, assembled.text))
+}
+
+/// **The images a release built** (#2749, #9610): its runner image, and the dev-lane image on
+/// it, each where it was built and signed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Images<'a> {
+    /// The runner image, named as `runnerImage`.
+    pub runner: Option<&'a RunnerImage>,
+    /// The dev-lane image, named as `devLaneImage`, its line signed as that kind.
+    pub dev_lane: Option<&'a RunnerImage>,
+}
+
+/// A manifest [`assemble_images`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assembled {
+    /// The channel's manifest's file name ([`Channel::manifest`]).
+    pub file: &'static str,
+    /// The manifest.
+    pub text: String,
+    /// Why the dev-lane image the release was given is not in it, where the app would not
+    /// take it (#9610): the release goes on without it, and its run says so.
+    pub dev_lane_left_out: Option<String>,
+}
+
+/// [`assemble_with`], the manifest also naming the release's dev-lane image, `images.dev_lane`,
+/// as `devLaneImage` (#9610), checked as the app checks it, as the runner image is. A runner
+/// image the app would not take stops the release; a dev-lane image it would not take is left
+/// out, and [`Assembled::dev_lane_left_out`] says why.
+pub fn assemble_images(
+    channel: Channel,
+    pubkey: &str,
+    version: &str,
+    pub_date: &str,
+    notes: &str,
+    entries: &[Entry],
+    images: Images<'_>,
+) -> Result<Assembled, Refused> {
     purlis_core::updates::pubkey_usable(pubkey).map_err(|not| Refused::NoKey(not.why()))?;
     let public_key = decode_base64_text(pubkey.trim())
         .and_then(|text| minisign_verify::PublicKey::decode(&text).ok())
@@ -255,19 +299,45 @@ pub fn assemble_with(
         "pub_date": pub_date,
         "platforms": platforms,
     });
-    if let Some(runner_image) = runner_image {
-        doc[purlis_core::runnerimage::KEY] = serde_json::json!({
-            "image": runner_image.line,
-            "signature": runner_image.signature.trim(),
-        });
+    if let Some(runner_image) = images.runner {
+        named(&mut doc, Kind::Runner, runner_image);
         // Checked exactly as the app checks it, so a manifest no app would take an image from
         // is refused here.
-        purlis_core::runnerimage::of_this_version(&doc, pubkey, version)
-            .map_err(Refused::RunnerImage)?;
+        of_this_version_as(Kind::Runner, &doc, pubkey, version).map_err(Refused::RunnerImage)?;
+    }
+    // The dev-lane image is checked the same way, and one the app would not take is left out
+    // with its reason rather than refused: it never holds the release back (#9610).
+    // It is built on the runner image, so a release that names none names no dev-lane image
+    // either.
+    let mut dev_lane_left_out = None;
+    if images.dev_lane.is_some() && images.runner.is_none() {
+        dev_lane_left_out = Some(
+            "the release names no runner image, and the dev-lane image is built on it".to_owned(),
+        );
+    } else if let Some(dev_lane) = images.dev_lane {
+        named(&mut doc, Kind::DevLane, dev_lane);
+        if let Err(why) = of_this_version_as(Kind::DevLane, &doc, pubkey, version) {
+            if let Some(fields) = doc.as_object_mut() {
+                fields.remove(Kind::DevLane.key());
+            }
+            dev_lane_left_out = Some(why);
+        }
     }
     let mut text = serde_json::to_string_pretty(&doc).expect("plain data serde can always write");
     text.push('\n');
-    Ok((channel.manifest(), text))
+    Ok(Assembled {
+        file: channel.manifest(),
+        text,
+        dev_lane_left_out,
+    })
+}
+
+/// `image` under `kind`'s key of `doc`.
+fn named(doc: &mut serde_json::Value, kind: Kind, image: &RunnerImage) {
+    doc[kind.key()] = serde_json::json!({
+        "image": image.line,
+        "signature": image.signature.trim(),
+    });
 }
 
 /// Every file `text`, the manifest [`assemble`] wrote for `version`, is published as: the
