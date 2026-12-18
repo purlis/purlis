@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useContext, useId, useRef, useState } from "react";
+import { useContext, useId, useMemo, useRef, useState } from "react";
 import { commands, type PassOnShown, type PlaneId } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { inertly } from "./sandboxBlocks";
@@ -38,9 +38,8 @@ export function passOnSaid(one: PassOnShown | undefined): string | undefined {
 /** **Every root of the project, by session** (#7612 part 2), as the core says them. */
 export function usePassOn(plane: PlaneId): ReadonlyMap<number, PassOnShown> {
   const said = useHeld(READS.chatsPassOn(plane));
-  const map = new Map<number, PassOnShown>();
-  for (const one of said ?? []) map.set(one.session, one);
-  return map;
+  // Kept while the answer is: a read that answers the same draws nothing again.
+  return useMemo(() => new Map((said ?? []).map((one) => [one.session, one])), [said]);
 }
 
 /**
@@ -208,11 +207,17 @@ export function PassOnNotice({
 }
 
 /** **Each question a chat of the project asks about its tasks' sandbox, in Asks** (#7612). */
-export function PassOnAsks({ plane }: { plane: PlaneId }) {
-  const roots = usePassOn(plane);
+export function PassOnAsks({
+  plane,
+  roots,
+}: {
+  plane: PlaneId;
+  /** The roots of the project, as {@link usePassOn} reads them. */
+  roots: readonly PassOnShown[];
+}) {
   return (
     <>
-      {[...roots.values()].filter(asksThePerson).map((root) => (
+      {roots.filter(asksThePerson).map((root) => (
         <PassOnNotice key={root.session} plane={plane} root={root} at="inbox" />
       ))}
     </>
