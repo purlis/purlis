@@ -210,23 +210,24 @@ impl PoolTools {
 
     /// [`Self::answer_always`], and what came of it arrives on the answer (#9740): kept, held
     /// for this run of the app only, or not kept and why.
+    ///
+    /// The press that takes the Ask is the one told: its hearing is set while the Ask is held, so
+    /// a second press, which finds no Ask, takes nothing from the first.
     pub fn answer_always_told(
         &self,
         session: u32,
         run: u32,
     ) -> Option<(PoolToolWaits, mpsc::Receiver<Keeping>)> {
+        let mut asks = self.asks();
+        let (waits, answer) = asks.remove(&(session, run))?;
         let (tell, told) = mpsc::channel();
         self.keeping
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert((session, run), tell);
-        match self.answered_with(session, run, Answered::AlwaysAllowed) {
-            Some(waits) => Some((waits, told)),
-            None => {
-                self.no_longer_told(session, run);
-                None
-            }
-        }
+        drop(asks);
+        let _ = answer.send(Answered::AlwaysAllowed);
+        Some((waits, told))
     }
 
     /// Tells the press of Always allow on run `run` of chat `session` what came of it.
@@ -1299,7 +1300,7 @@ pub async fn always_allow_pool_tool(
     session: u32,
     run: u32,
     shown: String,
-) -> Result<(), String> {
+) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     crate::answer(
@@ -1320,7 +1321,7 @@ pub fn pool_tool_always_allowed(
     run: u32,
     shown: &str,
     audit: crate::sandboxing::Audit<'_>,
-) -> Result<(), String> {
+) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
     let Some(waits) = held.pool_tools().one(session, run) else {
         return Err(WAITS_NO_MORE.to_owned());
     };
@@ -1362,19 +1363,24 @@ pub fn pool_tool_always_allowed(
 
 /// **What the pane says of an Always allow, once the run kept it or did not** (#9740): nothing
 /// where it was kept, or where the run did not say in time; that it holds for this run of the app
-/// only; or that it was not kept, and why, once `unrecorded` has put that in the record.
+/// only, beside an answer that went through, with the Allowed list named, where its row says so;
+/// or that it was not kept, and why, once `unrecorded` has put that in the record.
 fn always_allowed_said(
     kept: Option<Keeping>,
     tool: &str,
     pool: &str,
     unrecorded: &dyn Fn(),
-) -> Result<(), String> {
+) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
     match kept {
-        None | Some(Keeping::Kept) => Ok(()),
-        Some(Keeping::ForThisRun) => Err(format!(
-            "purlis allowed {tool} on pool {pool}, but could not keep that Allow on this machine, \
-             so it holds for this run of the app only. After a restart the next run asks again."
-        )),
+        None | Some(Keeping::Kept) => Ok(None),
+        Some(Keeping::ForThisRun) => Ok(Some(crate::vaultroute::VaultAnswered {
+            said: format!(
+                "purlis allowed {tool} on pool {pool}, but could not keep that Allow on this \
+                 machine, so it holds for this run of the app only. After a restart the next run \
+                 asks again."
+            ),
+            allowed_list: true,
+        })),
         Some(Keeping::NotKept(why)) => {
             unrecorded();
             Err(format!(
