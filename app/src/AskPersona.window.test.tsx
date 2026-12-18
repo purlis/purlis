@@ -231,6 +231,10 @@ function core(now: Core) {
   };
 }
 
+/** What the dialog's footer says beside its buttons. */
+const summaryOf = (dialog: HTMLElement) =>
+  dialog.querySelector('[data-scope="dialog"][data-part="summary"]')?.textContent ?? "";
+
 async function settled() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -746,6 +750,73 @@ describe("Ask a persona from a chat's tab", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
     await waitFor(() => expect(send).not.toHaveAttribute("aria-disabled"));
     expect(send).toHaveFocus();
+  });
+
+  it("keeps the keyboard on Ask, unavailable with why, when the places cannot be read again after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    const unread = "purlis could not read the workspaces.";
+    let refusedYet = false;
+    let readsSince = 0;
+    await aStewardChat({
+      answer: () => {
+        refusedYet = true;
+        return Promise.reject(new Error(why));
+      },
+      places: () => {
+        if (!refusedYet) return IN_A_REPO;
+        readsSince += 1;
+        throw new Error(unread);
+      },
+    });
+    const { dialog, send } = await askedDevops();
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(readsSince).toBeGreaterThan(0));
+    await settled();
+    // The place it needs is no longer known: Ask cannot be pressed, and still holds the focus.
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    expect(dialog).toHaveTextContent(unread);
+  });
+
+  it("keeps the keyboard on Ask, unavailable with why, when the workspace picked is gone after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    let refusedYet = false;
+    await aStewardChat({
+      answer: () => {
+        refusedYet = true;
+        return Promise.reject(new Error(why));
+      },
+      places: () => (refusedYet ? { ...IN_A_REPO, workspaces: [] } : IN_A_REPO),
+    });
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Another workspace" }));
+    await pickIn(within(dialog).getByLabelText("Workspace"), "beta");
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    expect(summaryOf(dialog)).not.toBe("");
+  });
+
+  it("says why Ask is unavailable when the name is emptied after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    await aStewardChat({ refused: why });
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(send);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+
+    await userEvent.clear(within(dialog).getByLabelText("Task name"));
+
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(summaryOf(dialog)).toBe("Give the task a name.");
   });
 
   it("starts nothing on Cancel", async () => {
