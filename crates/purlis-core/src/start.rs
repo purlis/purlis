@@ -553,7 +553,7 @@ fn ready_given_on(
         // Under a policy that forbids the opt-out, no refusal sends the person to it (#1423).
         .map_err(|refused| refused.said_on(&crate::sandbox::policy::Locks::of(root), on_a_runner))?
         {
-            Some(crate::sandbox::Decided::Sandboxed(applied)) => (Some(applied), None),
+            Some(crate::sandbox::Decided::Sandboxed(applied)) => (Some(*applied), None),
             // Your level, and a sandbox this machine can't apply, are about this machine (#9794):
             // the runner sandboxes what it composes, or refuses it itself.
             Some(crate::sandbox::Decided::Unsandboxed(lifted))

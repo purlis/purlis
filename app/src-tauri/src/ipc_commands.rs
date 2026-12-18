@@ -369,6 +369,7 @@ macro_rules! app_commands {
                 put_away_chat_move,
                 handoff::ask_persona_offer,
                 handoff::ask_persona_chat,
+                askplaces::ask_places,
                 handoff::persona_chats_of,
                 handoff::close_chat_stopping,
                 chats_plane_updated,

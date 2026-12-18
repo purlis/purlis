@@ -543,6 +543,13 @@ folder, and two words the shell expands, read from a call inside it).
 And a read refused for a place the guard lost, on a line that spells no protected path, now says
 so (#9061): those among generated rows 1353 and 1408. No verdict loosened.
 
+**And a `#` that goes on with a word begins no comment (#9791).** Where a comment starts is now
+one rule, the shell's, that every reader asks. The frozen Python took a `#` for a comment wherever
+a blank or an operator stood right before it; after a line continuation, which the shell takes
+out, the word before the backslash goes on and the `#` is its text. One key moved, `ci` (where a
+line's comment starts), on one generated row, 2064, from 21 to -1: no comment, so what follows the
+`#` is read. No other key moved, and no verdict loosened.
+
 ## The session recording
 
 Re-record with:

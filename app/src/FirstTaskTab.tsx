@@ -49,6 +49,17 @@ export interface FirstTaskDoes {
 }
 
 /**
+ * The repo and the workspace a clone's folder is of: `workspaces/<workspace>/repos/<repo>` in the
+ * project's layout, or `workspaces/<workspace>/<repo>` for a clone made before it. A workspace may
+ * itself be named `repos`, so the folder over it says which.
+ */
+function placeOf(clone: string): { repo?: string; workspace?: string } {
+  const [repo, parent, above] = clone.split(/[\\/]/).filter(Boolean).reverse();
+  const inRepos = parent === "repos" && above !== undefined && above !== "workspaces";
+  return { repo, workspace: inRepos ? above : parent };
+}
+
+/**
  * **The first task** (FR-28, #621): the guided task FR-1 measures, offered in a tab beside the
  * first chat so it costs none of W10's interrupt budget.
  *
@@ -145,11 +156,10 @@ export function FirstTaskTab({
   }, [again]);
 
   // Which runs started before this launch: their branches are in the clone, whatever the window
-  // remembers, each with the command that shows its diff (#945). The clone is
-  // `<workspace>/<repo>` in the project's layout.
+  // remembers, each with the command that shows its diff (#945).
   useEffect(() => {
     let gone = false;
-    const [repo, workspace] = clone.split(/[\\/]/).filter(Boolean).reverse();
+    const { repo, workspace } = placeOf(clone);
     if (!repo || !workspace) return;
     void commands
       .firstTaskStarted(plane, workspace, repo)
@@ -173,8 +183,7 @@ export function FirstTaskTab({
   }, [plane, clone, again]);
 
   const runs = does?.runs[clone] ?? {};
-  // The clone is `<workspace>/<repo>` in the project's layout.
-  const [repoName, inWorkspace] = clone.split(/[\\/]/).filter(Boolean).reverse();
+  const { repo: repoName, workspace: inWorkspace } = placeOf(clone);
   const explain = repoName && inWorkspace ? does?.explains?.(inWorkspace, repoName) : undefined;
   const profiles = options?.profiles ?? [];
   const chosen = (run: number): ProfileRow | undefined => {

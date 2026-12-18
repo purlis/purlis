@@ -2771,20 +2771,25 @@ impl Held {
         );
     }
 
-    /// **Starts chat `session` again without the sandbox** (#1342): the person's own choice on a
-    /// block's Notice that purlis grants nothing for, for this chat's next run only, and audited
-    /// as any opt-out is. In the old one's place, as [`Self::restart_chat`]'s is.
+    /// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's own
+    /// choice, for this chat's next run only, and audited as any opt-out is, with the `reason`
+    /// they typed. In the old one's place, as [`Self::restart_chat`]'s is.
     ///
     /// **Not for a chat being hibernated, or hibernated** (#7677): the first would start a
     /// second program beside the one ending, and the second is woken only by Resume, a message the
     /// person types or a parent's `dispatch_tell`, as a `wake` run.
-    pub fn restart_chat_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
+    pub fn restart_chat_without_sandbox(
+        &self,
+        session: u32,
+        reason: Option<String>,
+        size: Size,
+    ) -> Result<u32, String> {
         self.not_while_stopping(session)?;
         self.not_while_hibernating(session)?;
         if self.hibernated.of(session).is_some() {
             return Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned());
         }
-        let started = self.chats.restart_without_sandbox(session, size)?;
+        let started = self.chats.restart_without_sandbox(session, reason, size)?;
         self.in_its_place(session, started);
         Ok(started)
     }

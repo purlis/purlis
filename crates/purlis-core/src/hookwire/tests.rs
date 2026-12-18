@@ -5863,3 +5863,22 @@ fn an_ask_turned_away_by_a_full_channel_is_asked_again_once_a_place_is_free() {
     );
     freed.join().expect("freed");
 }
+
+/// #9770: commands turned away together do not come back together.
+#[test]
+fn a_back_off_sleeps_somewhere_in_the_second_half_of_its_pause_and_not_always_the_same() {
+    let pause = std::time::Duration::from_millis(400);
+    let drawn: Vec<_> = (0..32).map(|_| jittered(pause)).collect();
+
+    assert!(
+        drawn
+            .iter()
+            .all(|slept| *slept >= pause / 2 && *slept <= pause),
+        "{drawn:?}"
+    );
+    assert!(drawn.iter().any(|slept| *slept != drawn[0]), "{drawn:?}");
+    assert_eq!(
+        jittered(std::time::Duration::ZERO),
+        std::time::Duration::ZERO
+    );
+}

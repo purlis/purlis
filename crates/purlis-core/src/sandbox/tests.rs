@@ -2497,15 +2497,18 @@ fn each_preset_has_the_name_settings_shows_it_by() {
 #[test]
 fn settings_counts_the_hosts_a_chat_is_granted_besides_its_presets() {
     let host = |written: &str| hosts::Host::parse(written).expect("a host");
-    let counted = counted_hosts(&hosts::off_this_machine(
-        hosts::in_force(
-            &[host("api.example.com"), host("10.0.0.5")],
-            &[host("api.example.com"), host("tools.example.org")],
-            &[],
-            &hosts::Locks::default(),
-        ),
-        &["10.0.0.5".parse().expect("an address")],
-    ));
+    let counted = counted_hosts(
+        &hosts::off_this_machine(
+            hosts::in_force(
+                &[host("api.example.com"), host("10.0.0.5")],
+                &[host("api.example.com"), host("tools.example.org")],
+                &[],
+                &hosts::Locks::default(),
+            ),
+            Some(&["10.0.0.5".parse().expect("an address")]),
+        )
+        .given,
+    );
     // This machine's own address reaches nothing, and a host yours repeats is the project's.
     assert_eq!(
         counted,
@@ -2716,6 +2719,7 @@ fn compiled(denied: Denied, os: Os) -> Compiled {
         homes: Homes::default(),
         widened: Widened::default(),
         own_temp_only: false,
+        hosts_not_given: Vec::new(),
     }
 }
 
@@ -4513,6 +4517,37 @@ fn a_system_with_no_backend_that_is_not_windows_still_fails_closed() {
             Os::Other
         )))
     );
+}
+
+#[test]
+fn a_typed_reason_is_kept_whole_up_to_four_hundred_characters() {
+    // The window's Why box takes as many (#7612), so what fits there is recorded as typed.
+    let typed = "y".repeat(400);
+    let plane = plane_saying(ON);
+    let Ok(Some(Decided::Unsandboxed(lifted))) = decide(
+        Harness::ClaudeCode,
+        plane.path(),
+        &machine(Os::MacOs),
+        &|_| true,
+        Some(&off(Some(&typed))),
+        None,
+    ) else {
+        panic!("unsandboxed");
+    };
+    assert_eq!(lifted.reason, Some(typed));
+}
+
+/// #7612: the record keeps the reason, so a secret typed into it is never kept.
+#[test]
+fn a_secret_in_a_typed_reason_is_found_and_never_kept() {
+    // Built here from its parts, so no line of this file holds one.
+    let token = format!("{}{}", "ghp_", "0123456789abcdefghijABCDEFGHIJ012345");
+    let opt_out = off(Some(&format!("it needs {token} today")));
+
+    assert!(opt_out.holds_a_secret());
+    assert_eq!(opt_out.kept_reason().as_deref(), Some("it needs *** today"));
+    assert!(!off(Some("it needs the simulator")).holds_a_secret());
+    assert!(!off(None).holds_a_secret());
 }
 
 #[test]
@@ -9534,7 +9569,7 @@ fn a_chat_at_every_level_starts_with_its_harness_own_check() {
             };
             let decided = decide(harness, &root, &on, &|_| true, None, None);
             let mut applied = match decided {
-                Ok(Some(Decided::Sandboxed(applied))) => Some(applied),
+                Ok(Some(Decided::Sandboxed(applied))) => Some(*applied),
                 Ok(Some(Decided::Unsandboxed(_))) if level == "off" => None,
                 other => panic!("{harness:?} at {level}: {other:?}"),
             };
