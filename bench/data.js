@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797572812183,
+  "lastUpdate": 1797573616326,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79674,6 +79674,48 @@ window.BENCHMARK_DATA = {
             "value": 101.45563849999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.952, 101.406, 101.456, 101.810, 102.034 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b020af3c177b6c4204081c792c09be86c4d1a47c",
+          "message": "ci-health: check out outcome-bars.yml, which the report reads (#9801)\n\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA021Y8FHATQF3BD50EEWPDM\nPurlis-Persona: steward",
+          "timestamp": "2026-12-18T05:00:59Z",
+          "tree_id": "b403d075b3213d430dc2e323f5307db893be6c88",
+          "url": "https://github.com/purlis/purlis/commit/b020af3c177b6c4204081c792c09be86c4d1a47c"
+        },
+        "date": 1797573602227,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35970199999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.351, 0.355, 0.360, 0.377, 0.380 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3778315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.328, 16.341, 16.378, 16.475, 16.862 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.29437250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.248, 101.267, 101.294, 101.576, 102.407 ms"
           }
         ]
       }
