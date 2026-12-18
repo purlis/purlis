@@ -687,12 +687,31 @@ pub enum RunnerForward {
 
 // ---- the credential lookup ----------------------------------------------------------------
 
-/// What one run's proxy last failed to have of the sign-ins, kept for the words of its refusals
-/// ([`CredentialSource::none_said`], #9729): the host, and why. A credential had for the host
-/// clears it, so a later refusal is never told an old reason.
+/// Why one run's proxy had no sign-in for each request it was just refused, kept only until the
+/// proxy asks for the words of that refusal ([`CredentialSource::none_said`], #9729), **by the
+/// request**: its forge host and its repo (#9840). So a document over two repos, or two requests
+/// at once, each say their own reason, never one another's. A credential had for a repo, or the
+/// words taken, clears its entry, so there is at most one per repo the run may reach.
 #[derive(Default)]
 struct SignInTrouble {
-    last: Mutex<Option<(String, SignInFailure)>>,
+    of: Mutex<HashMap<TroubleOf, SignInFailure>>,
+}
+
+/// Which request a failure is of: its forge host, the repo's id and its path.
+type TroubleOf = (String, Option<u64>, String);
+
+impl SignInTrouble {
+    fn of(request: &CredentialRequest) -> TroubleOf {
+        (
+            forge_host(&request.host),
+            request.repo_id,
+            request.repo.clone(),
+        )
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<TroubleOf, SignInFailure>> {
+        self.of.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A run's [`CredentialSource`]: the credential for the host and the account its project is
@@ -714,18 +733,10 @@ pub struct ProjectCredentials {
 type Told = HashMap<(u32, String), SignInState>;
 
 impl ProjectCredentials {
-    /// A credential was given for `host`: a Notice told to this chat for it is taken down.
-    fn signed_in(&self, host: &str) {
-        {
-            let mut last = self
-                .trouble
-                .last
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if last.as_ref().is_some_and(|(of, _)| of == host) {
-                *last = None;
-            }
-        }
+    /// A credential was given for `request`, on `host`: no old reason stays for it, and a Notice
+    /// told to this chat for the host is taken down.
+    fn signed_in(&self, request: &CredentialRequest, host: &str) {
+        self.trouble.lock().remove(&SignInTrouble::of(request));
         let Some(session) = self.sessions.session(&self.run) else {
             return;
         };
@@ -752,7 +763,7 @@ impl CredentialSource for ProjectCredentials {
             .map(|gate| gate.credential(request));
         match gated {
             Some(Ok(credential)) => {
-                self.signed_in(&host);
+                self.signed_in(request, &host);
                 return Ok(credential);
             }
             // The gate's own account is renewing: the chat waits for it, and nothing else answers
@@ -766,7 +777,7 @@ impl CredentialSource for ProjectCredentials {
         };
         let failure = match (gated, lookup) {
             (None, Ok(credential)) => {
-                self.signed_in(&host);
+                self.signed_in(request, &host);
                 return Ok(credential);
             }
             // A sign-in that is missing or ended names its step, as it always did.
@@ -781,11 +792,9 @@ impl CredentialSource for ProjectCredentials {
             },
         };
         let state = failure.state;
-        *self
-            .trouble
-            .last
+        self.trouble
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some((host.clone(), failure));
+            .insert(SignInTrouble::of(request), failure);
         // One Notice per open chat, host and state, however many requests; none for a forge that
         // could not be reached, which is not the person's to fix. A chat that is not open yet, or
         // whose pane is not there, has nowhere to say it, so it is not counted as told: its next
@@ -838,17 +847,13 @@ impl CredentialSource for ProjectCredentials {
         }
     }
 
-    /// The sentence of the last failure on `host`'s forge: a missing or ended sign-in names its
-    /// step, a forge that could not be reached says so (#9729).
-    fn none_said(&self, host: &str) -> Option<String> {
-        let host = forge_host(host);
+    /// The sentence of `request`'s own failure, just had: a missing or ended sign-in names its
+    /// step, a forge that could not be reached says so (#9729). Taken, so it is told once.
+    fn none_said(&self, request: &CredentialRequest) -> Option<String> {
         self.trouble
-            .last
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .filter(|(of, _)| *of == host)
-            .map(|(_, failure)| failure.said.clone())
+            .remove(&SignInTrouble::of(request))
+            .map(|failure| failure.said)
     }
 }
 

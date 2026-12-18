@@ -1418,6 +1418,57 @@ fn forgetting_a_project_on_this_machine_takes_its_tools_standing_allows_away() {
     );
 }
 
+/// #9840: forgetting an open project goes through the app's holder of its answers, so an Allow
+/// it holds for this run only goes with it, as a kept one does.
+#[test]
+fn forgetting_a_project_through_its_holder_takes_an_allow_held_for_this_run_away_too() {
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    let live = OptIns::default();
+    assert!(
+        !live.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        "nowhere to keep it: held for this run only"
+    );
+    assert_eq!(live.tool_grants(project.path()).len(), 1);
+
+    crate::machine::forget_project_with(config.path(), project.path(), &live).unwrap();
+
+    assert!(live.tool_grants(project.path()).is_empty());
+    assert!(matches!(
+        live.tool_standing(&kubectl, &bound("ci", "d1", "i1")),
+        ToolStanding::Unasked
+    ));
+}
+
+/// #9840: a project re-pointed with Locate leaves no Allow under the path it was at, as its
+/// approval is not carried to the folder found.
+#[cfg(unix)]
+#[test]
+fn a_located_project_leaves_no_tool_allow_under_the_path_it_was_at() {
+    let (config, planes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let a_plane = |at: &Path| {
+        std::fs::create_dir_all(at.join("workspaces").join("ide")).unwrap();
+        std::fs::write(at.join(crate::plane::MANIFEST), "").unwrap();
+        at.canonicalize().unwrap()
+    };
+    let gone = a_plane(&planes.path().join("was"));
+    crate::machine::update(config.path(), |store| {
+        store.remember(&gone, 1);
+    })
+    .unwrap();
+    let kubectl = used(&gone, "cluster", "digest-1");
+    assert!(OptIns::stored_in(config.path()).allow_tool(&kubectl, bound("ci", "d1", "i1"), 1));
+    let moved = planes.path().join("now");
+    std::fs::rename(&gone, &moved).unwrap();
+    let moved = moved.canonicalize().unwrap();
+
+    crate::machine::locate_project(config.path(), &gone, &moved).unwrap();
+
+    let restarted = after_a_restart(config.path());
+    assert!(restarted.tool_grants(&gone).is_empty(), "the old path's");
+    assert!(restarted.tool_grants(&moved).is_empty(), "nor carried over");
+}
+
 // In the app, only what the app sealed counts.
 
 struct InTheApp;

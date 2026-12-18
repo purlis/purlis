@@ -493,10 +493,13 @@ impl OptIns {
         // (#9741). After it the set is anchored again, and nothing on disk is vouched for.
         let replaced = self.key_replaced();
         if sealed_set::decides() {
+            // No more than the set keeps of anything (#9840): a file stuffed with entries for
+            // the window carries no more notes than an honest one could.
             let before: Vec<String> = if replaced {
                 set.entries
                     .iter()
                     .filter(|one| of_a_tool(&one.kind) && kept(TOOL_BEFORE_A_NEW_KEY, &one.text))
+                    .take(MOST_KEPT)
                     .map(|one| one.text.clone())
                     .collect()
             } else {
@@ -541,10 +544,12 @@ impl OptIns {
         if self.stored.is_none() {
             return false;
         }
+        // A note that a new key broke an Allow is no answer, and never stands in the way of one
+        // (#9840).
         let others = self
             .counting()
             .iter()
-            .filter(|(of, other)| !replaces(of, other))
+            .filter(|(of, other)| *of != TOOL_BEFORE_A_NEW_KEY && !replaces(of, other))
             .count();
         if others >= MOST_KEPT {
             return false;

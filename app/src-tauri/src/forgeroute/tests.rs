@@ -665,8 +665,9 @@ fn send(
     )
 }
 
-/// What the chat holding `sentinel` is sent when [`comment`] is refused with no sign-in: the
-/// proxy's own sentence, as the listener answers it (#9729), or `None` for the general advice.
+/// What the chat holding `sentinel` is sent when [`comment`] is refused with no sign-in: sent
+/// once more, the sentence that comes with that request's refusal (#9729, #9840), as the listener
+/// answers it, or `None` for the general advice.
 fn no_sign_in_said(scene: &Scene, run: &str, sentinel: &str) -> Option<String> {
     let host = "api.github.com";
     let head = RequestHead::new("POST", host, 443, "/repos/acme/app/issues/7/comments")
@@ -674,13 +675,19 @@ fn no_sign_in_said(scene: &Scene, run: &str, sentinel: &str) -> Option<String> {
     let headers = vec![
         ("Host".to_owned(), host.to_owned()),
         ("Authorization".to_owned(), format!("Bearer {sentinel}")),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
     ];
-    scene.listener.proxy_of(run).refused_said(
-        &ChatId::new(run),
-        &head,
-        &headers,
-        Refusal::NoCredential,
-    )
+    let proxy = scene.listener.proxy_of(run);
+    let chat = ChatId::new(run);
+    let (_, told) = proxy.handle_told(
+        &chat,
+        &Inbound {
+            head: &head,
+            headers: &headers,
+            body: b"{\"body\":\"hello\"}",
+        },
+    );
+    proxy.no_sign_in_said(&chat, &headers, told)
 }
 
 fn comment(scene: &Scene, run: &str, sentinel: &str) -> Outcome {
@@ -1570,6 +1577,20 @@ fn why_there_is_no_sign_in_is_told_only_to_the_chat_itself_and_never_after_a_sig
         no_sign_in_said(&scene, "run-1", "not-this-chats-sentinel"),
         None,
         "a caller that does not prove the chat is told the general advice alone"
+    );
+    let told = no_sign_in_said(&scene, "run-1", &params.sentinel);
+    assert!(told.is_some(), "the chat itself is told why");
+    assert_eq!(
+        scene.listener.proxy_of("run-1").no_sign_in_said(
+            &ChatId::new("run-1"),
+            &[(
+                "Authorization".to_owned(),
+                "Bearer not-this-chats-sentinel".to_owned()
+            )],
+            told
+        ),
+        None,
+        "nor is its sentence told to a caller that does not prove it"
     );
 
     lock(&scene.sign_ins.failing).clear();

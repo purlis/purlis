@@ -7566,11 +7566,27 @@ down rather than read off the code.
   a temp file renamed over it, under the lock file `pool-allows.json.lock` beside it. An entry is
   removed by Remove in the Allowed list, when the pool is forgotten or removed, or when its mark
   is taken back, and a tool's also by Keep off on an Ask raised because something changed, or when
-  its project is forgotten on this machine (#9739). Where
+  its project is forgotten on this machine (#9739; for an open project through the app's own
+  holder, so an Allow held for this run only goes too) or re-pointed with Locate, which carries
+  none to the folder found (#9840). At most 1024 entries count toward a new answer, and a
+  `tool-before-a-new-key` entry is never one of them; at most 1024 are carried over. Where
   a removal cannot be written, the entry is held removed for the run and the whole file is
   deleted; where that fails too, the keyring is given an empty live list, so every entry asks
   again; and where that fails, the person is told it lasts until purlis restarts. The app verifies each entry's seal and the live list before it counts one; an entry
   that does not verify asks again. It has no time limit.
+- **Kept on purpose, or known limits (#9840):** an Allow is keyed by its project's path, so a
+  project gone from the disk whose parent folder was reached through a link that is gone too
+  keeps its Allows under the old key; they count only for a project at that path again with the
+  same persona, tool, declaration, vault and pool. A removed persona's tool Allows stay for the
+  same reason: only a persona of that name with the identical declaration and vault matches them.
+  Between a new seal key and the set's next write, any `tool` entry that does not verify is said
+  on its Ask to be one the key broke, and that write carries it over as `tool-before-a-new-key`:
+  only words, never an Allow, as nothing sealed survives the key to check it against. Where that
+  write anchors the keyring and then fails to write the file, the carried-over entries are lost
+  and those Allows ask again with no reason given. An Always allow is recorded as a grant at the
+  machine level when pressed; where its run could not keep it on this machine, or held it for this
+  run of the app only, the run records its removal after it, however long keeping took, and the
+  Allowed list shows the one held in memory as holding for this run only.
 - **Status:** **internal** — **purlis only**.
 - **Tier:** Machine, device-bound — never synced, never committed, never in a plane. Deleting it
   makes every login and tool on a pool ask again.
