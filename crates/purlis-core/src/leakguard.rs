@@ -1681,7 +1681,7 @@ fn spells_the_state_folder(text: &str) -> bool {
         let tails =
             state_name_pieces(|name| (0..name.len() - 1).map(|n| name[n..].to_owned()).collect());
         Regex::new(&format!(
-            r"(?i)(?:[})`]|\$[a-z_]\w*?|\+=)(?:{tails})(?:$|[^\w.])"
+            r"(?i)(?:[}})`]|\$[a-z_]\w*?|\+=)(?:{tails})(?:$|[^\w.])"
         ))
         .expect("the state name's tails compile")
     });
