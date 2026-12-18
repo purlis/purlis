@@ -650,6 +650,14 @@ export async function answerTaken(
           return { status: "ok" };
         }
         if (option === "refuse") return commands.refuseRunnerDispatch(plane, path.id);
+        // A dispatch of a chat here that names a pool is approved in its ask (#9677), once or
+        // kept for the chat or its persona in its workspace.
+        if (option === "approve")
+          return commands.approveRunnerDispatchKeeping(plane, path.id, "once");
+        if (option === "approve-chat")
+          return commands.approveRunnerDispatchKeeping(plane, path.id, "chat");
+        if (option === "approve-persona")
+          return commands.approveRunnerDispatchKeeping(plane, path.id, "persona");
         break;
       case "sign-in":
         // Sign in sends nothing (#2035): the project's window opens a shell tab where the core
@@ -793,6 +801,11 @@ export async function answerTaken(
         // One run of a runner chat's declared tool (#2047): Allow this run has this desktop send
         // the tool its vault values on the pool's runner for that run alone; Keep off refuses it.
         // The command that waits goes on, or is refused, at once.
+        // Always allow hands back what it was shown to cover, which the core holds it to.
+        if (option === "always") {
+          const shown = ask.options.find((one) => one.id === option)?.confirm ?? "";
+          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown);
+        }
         if (option === "allow") return commands.answerPoolTool(plane, ask.session, path.run, true);
         if (option === "keep") return commands.answerPoolTool(plane, ask.session, path.run, false);
         break;

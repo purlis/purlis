@@ -76,7 +76,7 @@ fn machine(personas: &[&str]) -> (tempfile::TempDir, Ctx) {
 
 fn stored(ctx: &Ctx, vault: &str, key: &str) -> Option<String> {
     let vault = cmd::provider(ctx, vault).unwrap();
-    cmd::get_value(ctx, &vault, key).ok()
+    cmd::get_value(ctx, &vault, key).ok().map(|v| v.to_string())
 }
 
 /// **The line the retired flow wrote** for `persona`, its token in `vault`, on `SELF_HOSTED`: what

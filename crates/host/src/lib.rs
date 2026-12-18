@@ -49,6 +49,8 @@
 //! and exits as a success, so the manager does not start it again.
 
 #[cfg(unix)]
+mod asks;
+#[cfg(unix)]
 mod browsers;
 #[cfg(unix)]
 mod code;
@@ -98,7 +100,7 @@ pub use browsers::{
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
 #[cfg(unix)]
-pub use code::{CODE_TRANSFER_LOG, Carried, Code, MovesNoCode, TRANSFER_WITHIN};
+pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
 pub use confining::{Askable, Confine, ConfinesNothing, Confining, Planned, Tell, ToConfine};
 #[cfg(unix)]

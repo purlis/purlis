@@ -255,6 +255,43 @@ fn a_chat_on_a_sandbox_only_profile_never_starts_without_the_sandbox() {
     }
 }
 
+/// #9794: Your level is about this machine, so where it is no sandbox a profile for sandboxed
+/// chats only is refused here and readied for a pool's runner.
+#[test]
+fn a_sandbox_only_profile_at_level_off_is_refused_here_and_readied_for_a_runner() {
+    purlis_core::unsteered!();
+    use purlis_core::sandbox::personal;
+    let Some(_data) = in_a_data_home_of_its_own(
+        "a_chat_on_a_profile_made_here_runs_in_its_folder::a_sandbox_only_profile_at_level_off_is_refused_here_and_readied_for_a_runner",
+    ) else {
+        return;
+    };
+    let store = Homes::here().expect("the test's data home");
+    profilestore::create_sandbox_only(&store, "sandboxed", "claude", 1).expect("made");
+    let plane = project();
+    fs::write(
+        plane.path().join("charter.toml"),
+        "[sandbox]\nmode = \"on\"\n",
+    )
+    .unwrap();
+    fs::write(
+        plane.path().join(purlis_core::profiles::LOCAL_FILE),
+        "[sandbox]\nlevel = \"off\"\n",
+    )
+    .unwrap();
+    personal::set_by_you(plane.path(), None, Some(personal::Choice::Off)).unwrap();
+    let start = Start {
+        made: purlis_core::sandbox::Made::Window,
+        ..start_on("sandboxed", plane.path())
+    };
+
+    let refused = start::ready(&start, plane.path()).expect_err("refused here");
+    assert!(refused.contains("for sandboxed chats only"), "{refused}");
+
+    let there = start::ready_for_a_runner(&start, plane.path()).expect("readied for a runner");
+    assert!(there.for_a_runner);
+}
+
 #[test]
 fn on_linux_a_sandboxed_claude_code_chat_starts_inside_purlis_s_wrap_and_only_on_a_sandbox_only_profile()
  {

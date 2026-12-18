@@ -19,6 +19,7 @@ import { SKILL_STUDIO_ASKED, type SkillStudioAsk } from "./skillStudio";
 import { forgetStudio, renderStudioAt, STUDIO_HISTORY } from "./SkillStudioTab.testkit";
 import { need, skill, studio } from "./skillsListing.testkit";
 import { openViewAt } from "./ui/panel/viewHistory";
+import { boxReached, useAskedVault } from "./vaultBoxAsk";
 import { forgetEntering, enterSettings, PATIENCE, useEnteringFocus } from "./settings/entering";
 import { Button } from "./ui/button/Button";
 import type { LiveSetting, SettingsGroup } from "./settings/groups";
@@ -419,6 +420,32 @@ describe("a Go to into a view", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { description: "this project" })).toHaveFocus(),
     );
+  });
+});
+
+describe("Remove it again", () => {
+  const again = () =>
+    PLACED_CONTROLS.find((one) => one.words === "Remove it again") as PlacedControl;
+  const Asked = () => <output>{useAskedVault(PLANE) ?? "none"}</output>;
+  afterEach(() => act(() => boxReached()));
+
+  it("asks for the tab of the vault the message names, which takes the keyboard (#9770)", () => {
+    render(<Asked />);
+    act(() =>
+      goToPlaced(
+        again(),
+        PLANE,
+        "Open the tab of vault 'kept' in the app and press Remove it again.",
+        () => undefined,
+      ),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("kept");
+  });
+
+  it("goes nowhere for a message that names no vault", () => {
+    render(<Asked />);
+    act(() => goToPlaced(again(), PLANE, "press Remove it again", () => undefined));
+    expect(screen.getByRole("status")).toHaveTextContent("none");
   });
 });
 

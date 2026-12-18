@@ -583,6 +583,17 @@ impl Taken {
 /// ([`sealed`]). A folder that is not one reports wait in, or a name that is not a report's
 /// file, takes nothing.
 pub fn took_waiting(root: &Path, folder: &str, names: &[String]) -> Taken {
+    judged(root, folder, names, true)
+}
+
+/// **[`took_waiting`]'s answer with nothing taken** (#8411): which of `names` still wait in
+/// `folder`, and which of those the app wrote there. A hook prints them first and takes them
+/// after, so a report is never off disk before a turn has it.
+pub fn own_waiting(root: &Path, folder: &str, names: &[String]) -> Taken {
+    judged(root, folder, names, false)
+}
+
+fn judged(root: &Path, folder: &str, names: &[String], take: bool) -> Taken {
     let a_folder = folder
         .strip_prefix("chat-")
         .is_some_and(|n| n.parse::<u32>().is_ok())
@@ -609,7 +620,7 @@ pub fn took_waiting(root: &Path, folder: &str, names: &[String]) -> Taken {
             name: name.clone(),
             text,
         };
-        if !held.remove(name) {
+        if take && !held.remove(name) {
             // Somebody else took it first: theirs to hand over.
             continue;
         }
@@ -618,7 +629,9 @@ pub fn took_waiting(root: &Path, folder: &str, names: &[String]) -> Taken {
         }
         out.taken.push(name.clone());
     }
-    held.remove_if_empty();
+    if take {
+        held.remove_if_empty();
+    }
     out
 }
 

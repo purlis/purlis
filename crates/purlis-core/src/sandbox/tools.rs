@@ -70,6 +70,11 @@
 //! output, so the person reads one sentence beside such a tool's line ([`caution`]). The
 //! sentence is never part of the line an Allow is bound to.
 //!
+//! **A plain tool** (`plain = true`, #6883): run by its own name in a chat, its program runs as
+//! itself, with no vault read and no value handed, and its shim says so in one line on stderr.
+//! It gets the value only when `purlis secret exec` names it, brokered as any tool's run is. So
+//! a persona that needs a credential for one use of curl doesn't hand it to every curl.
+//!
 //! **A browser login** is a tool of its own kind ([`login`], D-PE-browser-1): `browser = "<login
 //! page>"` in place of `as`, and purlis, not the chat, opens that page in the chat's own browser
 //! and fills the login on its origin alone (#2016). It runs no program, and its shim runs
@@ -94,11 +99,15 @@ pub const KEY: &str = "tools";
 /// The key of a tool's table that names several values ([`Value`]).
 pub const VALUES_KEY: &str = "values";
 
+/// The key of a tool's table that says its program runs plain by its own name (#6883).
+pub const PLAIN_KEY: &str = "plain";
+
 /// The keys one tool's table holds: `as` and `key`, or `values`, for a program's; `browser`,
 /// `user` and `form` for a browser login's ([`login`]); `fill` and `card` for a secret-fill
 /// line's ([`fill`]); `args` for any program's ([`args`]); `mint` and
-/// `app` for a GitHub App's token's ([`mint`]); `host` for a forge's ([`host`]).
-const TOOL_KEYS: [&str; 13] = [
+/// `app` for a GitHub App's token's ([`mint`]); `host` for a forge's ([`host`]); `plain` for a
+/// program's that runs as itself by its own name.
+const TOOL_KEYS: [&str; 14] = [
     "vault",
     "as",
     "key",
@@ -112,10 +121,11 @@ const TOOL_KEYS: [&str; 13] = [
     host::KEY,
     fill::KEY,
     fill::CARD_KEY,
+    PLAIN_KEY,
 ];
 
 /// The keys one of a tool's `values` holds.
-const VALUE_KEYS: [&str; 2] = ["key", "as"];
+const VALUE_KEYS: [&str; 3] = ["key", "as", "optional"];
 
 /// **The most values one tool is handed** (T-1). Each is a file or a variable the run makes and
 /// a flag on the shim's line; a program that needs more than a handful of credentials at once is
@@ -159,6 +169,10 @@ pub struct Value {
     pub var: String,
     pub handed: Handed,
     pub key: String,
+    /// **Whether a brokered run may leave it out** (#6963): only where the declaration says
+    /// `optional = true`. Every other value is part of every run, so a server's address
+    /// declared beside a credential is never silently dropped.
+    pub optional: bool,
 }
 
 impl Value {
@@ -193,6 +207,9 @@ pub struct Tool {
     /// **Where the line is a secret-fill line** ([`fill`], #5116): its key and the one origin it
     /// goes to. Such a line runs no program and holds no [`Self::values`].
     pub fill: Option<fill::Fill>,
+    /// **Whether its program runs plain by its own name** (#6883): no vault is read and no
+    /// value handed unless `purlis secret exec` names it.
+    pub plain: bool,
 }
 
 impl Tool {
@@ -205,12 +222,14 @@ impl Tool {
                 var: var.to_owned(),
                 handed,
                 key: key.to_owned(),
+                optional: false,
             }],
             login: None,
             args: None,
             mint: None,
             host: None,
             fill: None,
+            plain: false,
         }
     }
 
@@ -218,6 +237,21 @@ impl Tool {
     /// chat's own browser, or a secret-fill line, which purlis fills there.
     pub fn runs_no_program(&self) -> bool {
         self.login.is_some() || self.fill.is_some()
+    }
+
+    /// **The tool with only the values a run asks for** (#6963), each asked as `env` or `file`
+    /// spells it. What the run is handed, and no more, is read and sent for it. Call it only on
+    /// a run [`declared`] took.
+    pub fn asked_of(&self, env: &[String], file: &[String]) -> Self {
+        let mut tool = self.clone();
+        tool.values.retain(|value| {
+            let asked = match value.handed {
+                Handed::File => file,
+                Handed::Env => env,
+            };
+            asked.contains(&value.spec())
+        });
+        tool
     }
 
     /// The values handed `handed`, as `secret exec` spells each (`VAR=key`), in order.
@@ -260,9 +294,15 @@ impl Tool {
             Some(patterns) => format!("{line}{}", args::spelled(patterns)),
             None => line,
         };
-        match &self.host {
+        let line = match &self.host {
             Some(host) => format!("{line}{}", host::spelled(host)),
             None => line,
+        };
+        // An Allow of the wrapped tool is no Allow of the plain one, nor the other way.
+        if self.plain {
+            format!("{line}, and run by its own name without it")
+        } else {
+            line
         }
     }
 
@@ -316,7 +356,15 @@ impl Tool {
         let each: Vec<String> = self
             .values
             .iter()
-            .map(|value| format!("{:?} as {} {}", value.key, value.var, value.handed.word()))
+            .map(|value| {
+                let may = if value.optional { " (optional)" } else { "" };
+                format!(
+                    "{:?} as {} {}{may}",
+                    value.key,
+                    value.var,
+                    value.handed.word()
+                )
+            })
             .collect();
         let listed = match each.split_last() {
             Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
@@ -831,6 +879,7 @@ pub fn keyed(
     };
     let mut with_args: Vec<(String, Vec<String>)> = Vec::new();
     let mut with_host: Vec<(String, String)> = Vec::new();
+    let mut plain: Vec<String> = Vec::new();
     for (name, tool) in table {
         let named = format!("{here}.tools.{name} in {file}");
         let mut fault =
@@ -856,6 +905,35 @@ pub fn keyed(
         if let Some(kind) = replaced::kind_named(name, tool) {
             fault(replaced::sentence(kind).to_owned());
             continue;
+        }
+        // `plain` (#6883), set on the tool once it is read whole, below.
+        match tool.get(PLAIN_KEY) {
+            None | Some(toml::Value::Boolean(false)) => {}
+            Some(toml::Value::Boolean(true)) => {
+                // A login or a fill line runs no program; a forge CLI is never run bare
+                // (#1349), and what mints or names a forge host is one.
+                let cannot = [login::KEY, fill::KEY, mint::KEY, mint::APP_KEY, host::KEY]
+                    .iter()
+                    .any(|key| tool.contains_key(*key))
+                    || FORGE_PROGRAMS
+                        .iter()
+                        .any(|forge| name.eq_ignore_ascii_case(forge));
+                if cannot {
+                    fault(
+                        "plain = true is for a program that runs with a value from a vault — \
+                         not a browser login, a secret-fill line, or a forge's tool"
+                            .to_owned(),
+                    );
+                    continue;
+                }
+                plain.push(name.clone());
+            }
+            Some(_) => {
+                fault(
+                    "plain is not true or false — write plain = true, or leave it out".to_owned(),
+                );
+                continue;
+            }
         }
         // Its `args` (#3421), set on the tool once it is read whole, below.
         match tool.get(args::KEY) {
@@ -950,6 +1028,7 @@ pub fn keyed(
                     mint: None,
                     host: None,
                     fill: None,
+                    plain: false,
                 }),
                 Err(why) => fault(why),
             }
@@ -972,6 +1051,7 @@ pub fn keyed(
                     mint: None,
                     host: None,
                     fill: Some(fill),
+                    plain: false,
                 }),
                 Err(why) => fault(why),
             }
@@ -1005,11 +1085,13 @@ pub fn keyed(
                         var: login::PASS_VAR.to_owned(),
                         handed: Handed::File,
                         key,
+                        optional: false,
                     })
                     .chain(user.map(|user| Value {
                         var: login::USER_VAR.to_owned(),
                         handed: Handed::File,
                         key: user,
+                        optional: false,
                     }))
                     .collect();
                     tools.push(Tool {
@@ -1021,6 +1103,7 @@ pub fn keyed(
                         mint: None,
                         host: None,
                         fill: None,
+                        plain: false,
                     });
                 }
                 Err(why) => fault(why),
@@ -1066,6 +1149,7 @@ pub fn keyed(
         tools.push(Tool::one(name, &vault, var, handed, &key));
     }
     for tool in &mut tools {
+        tool.plain = plain.contains(&tool.name);
         if let Some((_, patterns)) = with_args.iter().find(|(name, _)| *name == tool.name) {
             tool.args = Some(patterns.clone());
         }
@@ -1116,7 +1200,8 @@ fn values_of(values: &toml::Value) -> Result<Vec<Value>, String> {
         };
         if let Some(other) = value.keys().find(|key| !VALUE_KEYS.contains(&key.as_str())) {
             return Err(format!(
-                "values.{var}.{other} is not a key purlis reads — a value holds key and as"
+                "values.{var}.{other} is not a key purlis reads — a value holds key, as and \
+                 optional"
             ));
         }
         let text = |key: &str| {
@@ -1143,8 +1228,19 @@ fn values_of(values: &toml::Value) -> Result<Vec<Value>, String> {
                 ));
             }
         };
+        let optional = match value.get("optional") {
+            None => false,
+            Some(toml::Value::Boolean(optional)) => *optional,
+            Some(_) => {
+                return Err(format!(
+                    "values.{var}.optional is not true or false — write optional = true, or \
+                     leave it out"
+                ));
+            }
+        };
         out.push(Value {
             var: var.clone(),
+            optional,
             handed,
             key: key.to_owned(),
         });
@@ -1762,21 +1858,21 @@ fn names(ready: &Ready, named: &str) -> bool {
                 .is_ok_and(|real| ready.program.canonicalize().is_ok_and(|its| its == real)))
 }
 
-/// Whether `asked`, the hand-overs a chat asked for one way, are exactly `want`, the ones the
-/// tool declares that way: the same ones, each once, in any order.
-fn same_hand_overs(asked: &[String], want: &[String]) -> bool {
-    let mut asked: Vec<&str> = asked.iter().map(String::as_str).collect();
-    let mut want: Vec<&str> = want.iter().map(String::as_str).collect();
-    asked.sort_unstable();
-    want.sort_unstable();
-    asked == want
+/// Whether `asked`, the hand-overs a chat asked for one way, are among `want`, the ones the
+/// tool declares that way: each once, in any order.
+fn among_hand_overs(asked: &[String], want: &[String]) -> bool {
+    asked
+        .iter()
+        .enumerate()
+        .all(|(at, one)| want.contains(one) && !asked[..at].contains(one))
 }
 
 /// **Which of the chat's tools a brokered `secret exec` runs** (D-PE-ruling-2, the operator's
 /// ruling of 2026-10-12): `armed` is what the chat's start armed ([`super::Confines::tools`]),
 /// each allowed on this machine with its program found where no chat writes. The command runs
-/// only where its program is one of them and it asks for exactly that tool's vault and
-/// hand-over, nothing more; the run is then of the tool's own program, by its absolute path.
+/// only where its program is one of them and it asks for that tool's vault and each of its
+/// declared hand-overs, less only those marked optional (#6963), nothing more; the run is then
+/// of the tool's own program, by its absolute path.
 ///
 /// Anything else is refused with a sentence naming the tool to declare, or why the one declared
 /// is not armed here (`listed`, the persona's tools as the project's file lists them now): a
@@ -1822,16 +1918,31 @@ pub fn declared<'a>(
             ready.tool.name
         ));
     }
-    // Exactly the tool's vault and every one of its hand-overs, each the way it is declared,
-    // and nothing else: not a subset, not one more, not another pairing of variable and key,
-    // not a file where an env was declared, and never a `--dotenv` (T-1, D-PE-ruling-2).
-    let exact = asked.vault == ready.tool.vault
-        && same_hand_overs(asked.file, &ready.tool.specs(Handed::File))
-        && same_hand_overs(asked.env, &ready.tool.specs(Handed::Env))
+    // The tool's vault and every one of its hand-overs, each the way it is declared, less only
+    // those marked optional, and nothing else: not one more, not another pairing of variable
+    // and key, not a file where an env was declared, and never a `--dotenv` (T-1 as amended for
+    // #6963, D-PE-ruling-2). A run always hands at least one.
+    let within = asked.vault == ready.tool.vault
+        && among_hand_overs(asked.file, &ready.tool.specs(Handed::File))
+        && among_hand_overs(asked.env, &ready.tool.specs(Handed::Env))
+        && !(asked.file.is_empty() && asked.env.is_empty())
+        // Every value the declaration doesn't mark optional.
+        && ready.tool.values.iter().filter(|value| !value.optional).all(|value| {
+            match value.handed {
+                Handed::File => asked.file,
+                Handed::Env => asked.env,
+            }
+            .contains(&value.spec())
+        })
         && asked.dotenv.is_empty();
-    if !exact {
+    if !within {
+        let less = if ready.tool.values.iter().any(|value| value.optional) {
+            ", leaving out only what is marked optional"
+        } else {
+            ""
+        };
         return Err(format!(
-            "{} is {persona}'s tool {}, and a chat runs it with exactly that: run `{}`, or \
+            "{} is {persona}'s tool {}, and a chat runs it with exactly that{less}: run `{}`, or \
              `purlis secret exec {} {} -- {}`; {terminal}.",
             ready.tool.name,
             ready.tool.whole(),
@@ -3857,6 +3968,7 @@ pub fn for_run_grant(
                 var: var.to_owned(),
                 handed,
                 key: key.to_owned(),
+                optional: false,
             });
         }
     }
@@ -3879,6 +3991,7 @@ pub fn for_run_grant(
         mint: None,
         host: None,
         fill: None,
+        plain: false,
     };
     let resolved = resolve_beside(
         root,
@@ -4733,6 +4846,24 @@ pub fn shim(purlis: &Path, persona: &str, ready: &Ready) -> String {
                 "purlis: {}",
                 crate::secrets::brokered::login_by_the_browser_tool(&ready.tool.name)
             )),
+        );
+    }
+    if ready.tool.plain {
+        // The program as itself (#6883): nothing is asked of the app, so nothing is read.
+        return format!(
+            "#!/bin/sh\n# Written by purlis as a chat of {persona} starts (#6883). A plain `{name}` \
+             in that chat runs\n# as itself: no vault is read. `purlis secret exec {vault} … -- \
+             {name}` hands it its value.\n# Edits here are overwritten.\n\
+             echo {said} >&2\n{named}exec {program} \"$@\"\n",
+            name = ready.tool.name,
+            vault = ready.tool.vault,
+            said = quoted(&format!(
+                "purlis: {} ran without its vault (plain = true); `purlis secret exec` hands it \
+                 the value",
+                ready.tool.name
+            )),
+            named = named_exec(ready),
+            program = quoted(&ready.program.display().to_string()),
         );
     }
     let words: Vec<String> = std::iter::once(purlis.display().to_string())

@@ -309,6 +309,8 @@ export const DECISIONS: ReadonlySet<Shown["source"]> = new Set<Shown["source"]>(
   // A chat refused a branch it has no record of: Allow and Keep blocked are on the row, and
   // Allow records an owner, so it waits for the row to settle as every grant does.
   "let-chat-push",
+  // A dispatch that names a pool, approved on its row once or kept (#9677).
+  "pool-move",
 ]);
 
 /** The option id only a block loop's pause offers: its lead, Tell it to stop trying (`pauses.rs`). */
@@ -341,6 +343,7 @@ const QUESTION: Partial<Record<Shown["source"], string>> = {
   looping: "Let it go on?",
   "trust-clone": "Trust this clone?",
   "trust-clones": "Trust these clones?",
+  "pool-move": "Run this task on the pool?",
 };
 
 /** **The question a decision asks** (#5998), named as the person reads it: a run grant names
@@ -531,6 +534,7 @@ export const SOURCE_SAID: Record<Shown["source"], string> = {
   "proposed-change": "Proposes a change for you to apply",
   "runner-write": "Asks, from a pool's runner, to change this project",
   "runner-dispatch": "Asks, from a pool's runner, to start a chat here",
+  "pool-move": "Asks to run a task on a pool",
   "sign-in": "Asks you to sign a profile in",
   "sandbox-only": "Asks you to make a sandbox-only profile",
   "old-harness-plugins": "Old harness plugin settings, ignored now",
@@ -580,6 +584,7 @@ export function Ask({
   onIgnore,
   onSnooze,
   onStop,
+  more,
   onTouched,
   above,
   where,
@@ -612,6 +617,8 @@ export function Ask({
   onSnooze?: () => void;
   /** Stop its chat (#6013). Nothing where its chat cannot be stopped from here. */
   onStop?: () => void;
+  /** Its chat's … (#7612), on a sandbox ask alone: never an answer. */
+  more?: ReactNode;
   /** A way out of the Notice drawn in the row was pressed, with its words. */
   onTouched: (answer: string) => void;
   /**
@@ -1164,7 +1171,9 @@ export function Ask({
                 : answer(option, undefined, why ?? "")
             }
           >
-            {shape.go && <ChatActions who={who} onGo={onGo} onSnooze={onSnooze} onStop={onStop} />}
+            {shape.go && (
+              <ChatActions who={who} onGo={onGo} onSnooze={onSnooze} onStop={onStop} more={more} />
+            )}
           </AskDecision>
           {choosing && ask.answer.via === "trust-clones" && (
             <MessageForm id={`${id}-chosen`}>
@@ -1206,6 +1215,7 @@ export function Ask({
               onGo={shape.go ? onGo : undefined}
               onSnooze={onSnooze}
               onStop={onStop}
+              more={more}
             />
           </MessageLinks>
         )

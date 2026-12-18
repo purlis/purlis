@@ -5,15 +5,21 @@
 //! its own on a branch of its own (#1453, spec #1434).
 //!
 //! A dispatch may say where with `--in`: `workspace:<name>` for another workspace of the
-//! project, or `worktree` for a new worktree of the repo the asking chat works in. With
-//! neither, the persona's own `dispatch-isolation: worktree` is its default, and without that
-//! the chat works where the asking chat does.
+//! project, `worktree` for a new worktree of the repo the asking chat works in, or `here` for
+//! the asking chat's folder. With none of them, the persona's own `dispatch-isolation:
+//! worktree` is its default, and without that the chat works where the asking chat does. `here`
+//! is how that folder is asked for of a persona that isolates (#9733).
 //!
 //! **A chat whose workspace holds its clones in subfolders** (#3903, from #3897 concern 4)
 //! works in no repo itself, so `worktree` is cut from the workspace's one clone, and where it
 //! holds several, `worktree:<repo>` names which. Such a worktree is cut as `purlis worktree
 //! add` cuts one ([`Repo::from_default`]), and the task commits, updates and pushes it by the
 //! same brokered `purlis worktree` words.
+//!
+//! **A branch of its own in another workspace** is both words at once (#1472):
+//! `workspace:<name>:worktree`, or `workspace:<name>:worktree:<repo>`. And **a handoff**,
+//! which takes no `--in` and names its workspace in its own command, reads its persona's
+//! `dispatch-isolation` there ([`ground_of_a_handoff`]).
 //!
 //! # What the ask chooses, and what it never does
 //!
@@ -52,6 +58,9 @@ use crate::chatpiece::{self, Cut};
 use crate::dispatchrecord::{self, Record, Removed};
 use crate::worktree::{self, git, name, standing};
 
+/// `--in here`: the asking chat's folder, whatever the persona's default is (#9733).
+pub const HERE: &str = "here";
+
 /// `--in worktree`.
 pub const WORKTREE: &str = "worktree";
 
@@ -64,21 +73,30 @@ pub const WORKTREE_OF: &str = "worktree:";
 /// The persona key that makes a worktree its chats' default place to work.
 pub const ISOLATION_KEY: &str = "dispatch-isolation";
 
-/// What a dispatch asks for besides the asking chat's own folder.
+/// Where a dispatch asks to work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Where {
+    /// The asking chat's own folder, said rather than left out (#9733): a persona's own
+    /// default fills silence only, so this one is never moved to a branch.
+    Here,
     /// Another workspace of the project, by name.
     Workspace(String),
     /// A new worktree of the repo the asking chat works in, or of the clone of its workspace
     /// named here (#3903): a clone's folder name, which [`asked`] held to a repo's name.
     Worktree(Option<String>),
+    /// A new worktree of a repo of another workspace of the project (#1472): the workspace by
+    /// name, and the clone where the dispatch names one.
+    WorktreeThere {
+        workspace: String,
+        repo: Option<String>,
+    },
 }
 
 /// Why a persona chat is not started where it was asked to work. Each is a sentence the
 /// asking chat reads ([`Refused::say`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refused {
-    /// `--in` holds neither word.
+    /// `--in` holds none of its words.
     Word(String),
     /// What follows `workspace:` cannot name a workspace.
     WorkspaceName(String),
@@ -99,6 +117,14 @@ pub enum Refused {
     NoSuchRepo {
         workspace: String,
         repo: String,
+        repos: Vec<String>,
+    },
+    /// A branch was asked for in the workspace the dispatch named (#1472), and that
+    /// workspace does not say which repo's: it holds no clone, several and none was named, or
+    /// none by the name given.
+    NoRepoThere {
+        workspace: String,
+        named: Option<String>,
         repos: Vec<String>,
     },
     /// The worktree was not cut, and why, in the words of what refused it.
@@ -123,8 +149,8 @@ impl Refused {
     pub fn say(&self) -> String {
         match self {
             Self::Word(word) => format!(
-                "--in is `{WORKTREE}`, `{WORKTREE_OF}<repo>` or `{WORKSPACE}<name>`, not '{}'. \
-                 Leave it out and the new chat works in this chat's folder.",
+                "--in is `{HERE}`, `{WORKTREE}`, `{WORKTREE_OF}<repo>` or `{WORKSPACE}<name>`, \
+                 not '{}'. With `--in {HERE}` the new chat works in this chat's folder.",
                 crate::shown::short(word)
             ),
             Self::RepoName(name) => format!(
@@ -183,6 +209,34 @@ impl Refused {
                                  that works in a repo, or leave out `--in worktree` and the new \
                                  chat works in this chat's folder."
                 .to_owned(),
+            Self::NoRepoThere {
+                workspace,
+                named,
+                repos,
+            } => {
+                let ws = crate::shown::short(workspace);
+                let form = format!("--in {WORKSPACE}{ws}:{WORKTREE_OF}<repo>");
+                if repos.is_empty() {
+                    format!(
+                        "workspace '{ws}' holds no repo's clone, so no branch is cut there. \
+                         Leave out `:{WORKTREE}` and the new chat works in that workspace's \
+                         folder."
+                    )
+                } else if let Some(named) = named {
+                    format!(
+                        "workspace '{ws}' holds no clone called '{}', so nothing is cut. Its \
+                         clones are {}: name one with `{form}`.",
+                        crate::shown::short(named),
+                        crate::taskchanges::listed(repos),
+                    )
+                } else {
+                    format!(
+                        "workspace '{ws}' holds more than one repo's clone ({}), so `:{WORKTREE}` \
+                         does not say which one to cut a branch from. Name one: `{form}`.",
+                        crate::taskchanges::listed(repos),
+                    )
+                }
+            }
             // What refused it may be git's own words, on several lines and with no full
             // stop: said here as one line that ends in one.
             Self::Cut(why) => format!(
@@ -282,6 +336,30 @@ impl Refused {
                 "That chat's workspace holds no repo called '{}', so no branch was cut.",
                 crate::shown::short(repo)
             ),
+            Self::NoRepoThere {
+                workspace,
+                named,
+                repos,
+            } => {
+                let ws = crate::shown::short(workspace);
+                if repos.is_empty() {
+                    // Read before anything is asked too, under the dialog's tick.
+                    format!("Workspace '{ws}' holds no repo, so no branch can be cut there.")
+                } else if let Some(named) = named {
+                    format!(
+                        "Workspace '{ws}' holds no repo called '{}', only {}, so no branch was \
+                         cut there.",
+                        crate::shown::short(named),
+                        crate::taskchanges::listed(repos),
+                    )
+                } else {
+                    format!(
+                        "Workspace '{ws}' holds more than one repo ({}), so no branch was cut \
+                         there. Choose which repo to cut it from.",
+                        crate::taskchanges::listed(repos),
+                    )
+                }
+            }
             Self::Cut(why) => format!(
                 "purlis could not cut a branch for this task: {}.",
                 why.split_whitespace()
@@ -306,24 +384,46 @@ pub fn asked(raw: Option<&str>) -> Result<Option<Where>, Refused> {
     let Some(word) = raw.map(str::trim).filter(|word| !word.is_empty()) else {
         return Ok(None);
     };
+    if word == HERE {
+        return Ok(Some(Where::Here));
+    }
     if word == WORKTREE {
         return Ok(Some(Where::Worktree(None)));
     }
     if let Some(repo) = word.strip_prefix(WORKTREE_OF) {
-        // A clone's folder name, as a workspace's clones are listed by ([`crate::repos`]):
-        // never a path, and never purlis's own `.worktrees`.
-        if !crate::contain::repo_name_ok(repo) || repo.starts_with('.') {
-            return Err(Refused::RepoName(repo.to_owned()));
-        }
-        return Ok(Some(Where::Worktree(Some(repo.to_owned()))));
+        return Ok(Some(Where::Worktree(Some(clone_named(repo)?))));
     }
     let Some(named) = word.strip_prefix(WORKSPACE) else {
         return Err(Refused::Word(word.to_owned()));
     };
-    if !crate::contain::workspace_name_ok(named) {
-        return Err(Refused::WorkspaceName(named.to_owned()));
+    // `workspace:<name>:worktree[:<repo>]` asks for a branch of its own there (#1472). Any
+    // other `:` is left in the name, which no workspace's holds, and is refused as one.
+    let there = named
+        .split_once(':')
+        .and_then(|(ws, rest)| match rest.strip_prefix(WORKTREE_OF) {
+            Some(repo) => Some((ws, Some(repo))),
+            None => (rest == WORKTREE).then_some((ws, None)),
+        });
+    let workspace = there.map_or(named, |(ws, _)| ws);
+    if !crate::contain::workspace_name_ok(workspace) {
+        return Err(Refused::WorkspaceName(workspace.to_owned()));
     }
-    Ok(Some(Where::Workspace(named.to_owned())))
+    Ok(Some(match there {
+        None => Where::Workspace(workspace.to_owned()),
+        Some((_, repo)) => Where::WorktreeThere {
+            workspace: workspace.to_owned(),
+            repo: repo.map(clone_named).transpose()?,
+        },
+    }))
+}
+
+/// `repo` as a clone's folder name, as a workspace's clones are listed by ([`crate::repos`]):
+/// never a path, and never purlis's own `.worktrees`.
+fn clone_named(repo: &str) -> Result<String, Refused> {
+    if !crate::contain::repo_name_ok(repo) || repo.starts_with('.') {
+        return Err(Refused::RepoName(repo.to_owned()));
+    }
+    Ok(repo.to_owned())
 }
 
 /// Whether the definition of `persona`, with its chain applied, makes a worktree its chats'
@@ -499,13 +599,7 @@ fn under_workspaces(root: &Path, cwd: &Path) -> Option<(String, Vec<String>)> {
 /// `repos/` or directly under the workspace that hold a `.git` of their own and are reached
 /// through no link, as `purlis worktree add` finds a clone.
 fn clone_of_workspace(root: &Path, ws: &str, named: Option<&str>) -> Result<Repo, Refused> {
-    let repos: Vec<String> = crate::repos::clones(root, ws)
-        .map_err(|_| Refused::NotInARepo)?
-        .repos
-        .into_iter()
-        .map(|clone| clone.name)
-        .filter(|name| crate::contain::repo_name_ok(name) && name != worktree::DIR_NAME)
-        .collect();
+    let repos = clones_in(root, ws)?;
     let chosen = match (named, repos.as_slice()) {
         (Some(named), _) if repos.iter().any(|repo| repo == named) => named.to_owned(),
         (Some(named), _) => {
@@ -533,6 +627,66 @@ fn clone_of_workspace(root: &Path, ws: &str, named: Option<&str>) -> Result<Repo
             from_default: true,
         },
     )
+}
+
+/// The clones of workspace `ws` a worktree can be cut from, by their folders' names.
+fn clones_in(root: &Path, ws: &str) -> Result<Vec<String>, Refused> {
+    Ok(crate::repos::clones(root, ws)
+        .map_err(|_| Refused::NotInARepo)?
+        .repos
+        .into_iter()
+        .map(|clone| clone.name)
+        .filter(|name| crate::contain::repo_name_ok(name) && name != worktree::DIR_NAME)
+        .collect())
+}
+
+/// **What can be said of a branch of its own before one is asked for** (#9733, #3912): what the
+/// window's "Ask <persona>…" dialog draws its choice from, so the window reads no folder
+/// itself. Read as [`ground`] reads a place, and cuts nothing. What git itself refuses is still
+/// said at the cut.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BranchThere {
+    /// The clones a branch can be cut from. With two or more, the dialog asks which.
+    pub repos: Vec<String>,
+    /// The clone the asking chat itself stands in, whose branch is cut from where it stands.
+    pub stands_in: Option<String>,
+    /// Why no branch can be cut there. Several clones is no refusal: one of them is named.
+    pub refused: Option<Refused>,
+}
+
+/// [`BranchThere`] for a chat standing at `cwd`: what `worktree` and `worktree:<repo>` come to.
+pub fn branch_here(root: &Path, cwd: Option<&Path>) -> BranchThere {
+    let standing = cwd.and_then(|cwd| stands_in(root, cwd).ok());
+    let workspace = standing.as_ref().map_or_else(
+        || cwd.and_then(|cwd| workspace_standing_in(root, cwd)),
+        |repo| Some(repo.workspace.clone()),
+    );
+    BranchThere {
+        repos: workspace
+            .and_then(|ws| clones_in(root, &ws).ok())
+            .unwrap_or_default(),
+        stands_in: standing.map(|repo| repo.repo),
+        refused: repo_of(root, cwd, None)
+            .err()
+            .filter(|refused| !matches!(refused, Refused::WhichRepo { .. })),
+    }
+}
+
+/// [`BranchThere`] in workspace `ws`, which the person may name, for a chat standing at `cwd`:
+/// what `workspace:<ws>:worktree` and `workspace:<ws>:worktree:<repo>` come to (#9727).
+pub fn branch_there(root: &Path, ws: &str, cwd: Option<&Path>) -> BranchThere {
+    let found = repo_there(root, ws, cwd, None);
+    BranchThere {
+        repos: clones_in(root, ws).unwrap_or_default(),
+        stands_in: cwd
+            .and_then(|cwd| stands_in(root, cwd).ok())
+            .filter(|repo| repo.workspace == ws)
+            .map(|repo| repo.repo),
+        // Several clones is no refusal: one of them is named.
+        refused: found.err().filter(
+            |refused| !matches!(refused, Refused::NoRepoThere { repos, .. } if !repos.is_empty()),
+        ),
+    }
 }
 
 /// `repo` where its names can be a workspace's and a repo's and its clone holds a `.git`.
@@ -599,14 +753,35 @@ fn id_tail(id: &str) -> String {
 pub enum Ground {
     /// The asking chat's own folder.
     Asker {
-        /// Set where the persona's own default was a worktree and the asking chat works in no
-        /// repo: the default gives way, and the asking chat is told.
-        fell_back: bool,
+        /// Set where the persona's own default was a worktree and none could be cut without
+        /// being asked more: the default gives way, and the asking chat is told why.
+        gave_way: Option<GaveWay>,
     },
     /// Another workspace's folder.
     Workspace { name: String, folder: PathBuf },
     /// A new worktree of this repo.
     Worktree(Repo),
+}
+
+/// Why a persona's default worktree gave way to the folder the chat would work in anyway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GaveWay {
+    /// There is no repo to cut one from.
+    NoRepo,
+    /// The workspace holds these clones, and nothing says which of them (#9734).
+    SeveralRepos(Vec<String>),
+}
+
+impl From<Refused> for GaveWay {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::WhichRepo { repos, .. } => Self::SeveralRepos(repos),
+            Refused::NoRepoThere {
+                named: None, repos, ..
+            } if !repos.is_empty() => Self::SeveralRepos(repos),
+            _ => Self::NoRepo,
+        }
+    }
 }
 
 impl Ground {
@@ -622,11 +797,12 @@ impl Ground {
 
 /// Where the dispatch `asked` for, to `persona`, from a chat standing at `cwd`, comes to.
 ///
-/// **What the dispatch names wins; the persona's default only fills its silence.** A worktree
+/// **What the dispatch names wins; the persona's default only fills its silence.** `here` is
+/// the asking chat's folder for a persona that isolates too (#9733). A worktree
 /// the dispatch asked for and that cannot be cut is a refusal. A worktree that is only the
-/// persona's default, for an asking chat that works in no repo, gives way to the asking chat's
-/// folder: a default that refused every dispatch from a chat outside a repo would be a persona
-/// nobody at the project's root could reach.
+/// persona's default, for an asking chat that works in no one repo, gives way to the asking
+/// chat's folder: a default that refused every dispatch from a chat outside a repo would be a
+/// persona nobody at the project's root could reach.
 pub fn ground(
     root: &Path,
     asked: Option<Where>,
@@ -634,28 +810,115 @@ pub fn ground(
     cwd: Option<&Path>,
 ) -> Result<Ground, Refused> {
     match asked {
+        Some(Where::Here) => Ok(Ground::Asker { gave_way: None }),
         Some(Where::Workspace(asked)) => {
             let (name, folder) = workspace_folder(root, &asked)?;
             Ok(Ground::Workspace { name, folder })
         }
         Some(Where::Worktree(named)) => repo_of(root, cwd, named.as_deref()).map(Ground::Worktree),
+        Some(Where::WorktreeThere { workspace, repo }) => {
+            let (name, _) = workspace_folder(root, &workspace)?;
+            repo_there(root, &name, cwd, repo.as_deref()).map(Ground::Worktree)
+        }
         None if persona.is_some_and(|persona| isolates(root, persona)) => {
             Ok(match repo_of(root, cwd, None) {
                 Ok(repo) => Ground::Worktree(repo),
-                Err(_) => Ground::Asker { fell_back: true },
+                Err(refused) => Ground::Asker {
+                    gave_way: Some(refused.into()),
+                },
             })
         }
-        None => Ok(Ground::Asker { fell_back: false }),
+        None => Ok(Ground::Asker { gave_way: None }),
     }
 }
 
-/// What the asking chat is told where the persona's default worktree gave way.
-pub fn fell_back_note(persona: &str) -> String {
+/// The clone of workspace `ws`, which the dispatch named, that a branch is cut from (#1472):
+/// the one the asking chat stands in where that is a clone of `ws`, so it is cut from where
+/// that chat stands, else the one `named`, or the workspace's only one, cut as `purlis
+/// worktree add` cuts.
+fn repo_there(
+    root: &Path,
+    ws: &str,
+    cwd: Option<&Path>,
+    named: Option<&str>,
+) -> Result<Repo, Refused> {
+    let standing = cwd
+        .and_then(|cwd| stands_in(root, cwd).ok())
+        .filter(|repo| repo.workspace == ws && named.is_none_or(|named| named == repo.repo));
+    if let Some(repo) = standing {
+        return Ok(repo);
+    }
+    let there = |named: Option<&str>, repos| Refused::NoRepoThere {
+        workspace: ws.to_owned(),
+        named: named.map(str::to_owned),
+        repos,
+    };
+    clone_of_workspace(root, ws, named).map_err(|refused| match refused {
+        Refused::WhichRepo { repos, .. } => there(None, repos),
+        Refused::NoSuchRepo { repo, repos, .. } => there(Some(&repo), repos),
+        Refused::NotInARepo => there(named, Vec::new()),
+        other => other,
+    })
+}
+
+/// **Where a handoff into workspace `ws` works** (#1472), for `persona`, from a chat standing
+/// at `cwd`. A handoff says where its work goes by the workspace its own command names, and
+/// takes no `--in`. So its persona's `dispatch-isolation: worktree` speaks for the rest: its
+/// chat gets a branch of its own of that workspace's repo. Where the workspace does not say
+/// which repo (it holds no clone, several, or is not made yet), the default gives way to the
+/// workspace's folder, and the asking chat is told ([`handoff_fell_back_note`]).
+pub fn ground_of_a_handoff(
+    root: &Path,
+    ws: &str,
+    persona: Option<&str>,
+    cwd: Option<&Path>,
+) -> Ground {
+    if !persona.is_some_and(|persona| isolates(root, persona)) {
+        return Ground::Asker { gave_way: None };
+    }
+    workspace_folder(root, ws)
+        .and_then(|(name, _)| repo_there(root, &name, cwd, None))
+        .map_or_else(
+            |refused| Ground::Asker {
+                gave_way: Some(refused.into()),
+            },
+            Ground::Worktree,
+        )
+}
+
+/// What the asking chat is told where a handoff's persona default gave way.
+pub fn handoff_fell_back_note(persona: &str, ws: &str) -> String {
     format!(
-        "persona '{}' works in a worktree of its own by default, and this chat works in no \
-         repo to cut one from, so the new chat works in this chat's folder",
-        crate::shown::short(persona)
+        "persona '{}' works in a worktree of its own by default, and workspace '{}' holds no \
+         one repo to cut one from, so the new chat works in the workspace's folder",
+        crate::shown::short(persona),
+        crate::shown::short(ws)
     )
+}
+
+/// `message`, a first message purlis stamped, with `line` as one more line of purlis's own
+/// above the blank line that ends them: whole, on one line, every hidden character marked.
+pub fn under_the_stamp(message: &str, line: &str) -> String {
+    let line = crate::shown::one_line(line, crate::shown::NO_CLIP);
+    message.replacen("\n\n", &format!("\n⟨{line}⟩\n\n"), 1)
+}
+
+/// What the asking chat is told where the persona's default worktree gave way, and, where the
+/// workspace holds several repos, how to name the one to cut it from (#9734).
+pub fn fell_back_note(persona: &str, why: &GaveWay) -> String {
+    let persona = crate::shown::short(persona);
+    match why {
+        GaveWay::NoRepo => format!(
+            "persona '{persona}' works in a worktree of its own by default, and this chat works \
+             in no repo to cut one from, so the new chat works in this chat's folder"
+        ),
+        GaveWay::SeveralRepos(repos) => format!(
+            "persona '{persona}' works in a worktree of its own by default, and this chat's \
+             workspace holds more than one repo ({}), so the new chat works in this chat's \
+             folder. `--in {WORKTREE_OF}<repo>` names the one to cut a worktree from",
+            crate::taskchanges::listed(repos)
+        ),
+    }
 }
 
 /// Cuts the worktree of the task named `task`, dispatch `id`, off `repo`'s clone: purlis's
@@ -823,6 +1086,11 @@ pub const PUSHES_WITH: &str = "purlis worktree push";
 pub const MERGED_BY: &str = "only the person merges it, from the task's Changes in the window (a \
                              chat may ask them to)";
 
+/// Who merges a handoff's own branch, as both chats are told (#1472): [`MERGED_BY`]'s rule,
+/// naming where a handoff's row is, since it is no task.
+pub const MERGED_BY_OF_A_HANDOFF: &str = "only the person merges it, from Changes on this \
+                                          handoff's row in the window (a chat may ask them to)";
+
 /// What the persona chat is told under its stamp: where it works, and that purlis merges
 /// nothing for it and only the person does.
 ///
@@ -831,22 +1099,48 @@ pub const MERGED_BY: &str = "only the person merges it, from the task's Changes 
 /// so its own `git commit` is refused and the app commits for it. Telling it only to commit
 /// would send it into a refusal it cannot act on.
 pub fn told_the_chat(repo: &str, piece: &str, sandboxed: bool) -> String {
+    told_of_its_branch(
+        "this task",
+        &format!("your report names the branch, and {MERGED_BY}"),
+        repo,
+        piece,
+        sandboxed,
+    )
+}
+
+/// [`told_the_chat`] for a handed-off chat (#1472), which owes no report to name its branch.
+pub fn told_the_handed_off_chat(repo: &str, piece: &str, sandboxed: bool) -> String {
+    told_of_its_branch(
+        "this handoff",
+        MERGED_BY_OF_A_HANDOFF,
+        repo,
+        piece,
+        sandboxed,
+    )
+}
+
+fn told_of_its_branch(
+    cut_for: &str,
+    merged: &str,
+    repo: &str,
+    piece: &str,
+    sandboxed: bool,
+) -> String {
     if sandboxed {
         return format!(
-            "you work in a worktree of {repo} that purlis cut for this task, on the branch \
+            "you work in a worktree of {repo} that purlis cut for {cut_for}, on the branch \
              `{piece}`, which is yours alone. This chat is sandboxed, and a worktree's git \
              data is outside the folder it may write, so `git add` and `git commit` are \
              refused here: commit your work with `{COMMITS_WITH} -m \"<message>\" --all` (or \
              paths in place of `--all`; a new file must be named). It only commits. \
              `{UPDATES_WITH}` brings the branch up to its base and `{PUSHES_WITH}` pushes it, \
-             and the app runs both for you too. Nothing is merged for you: your report names \
-             the branch, and {MERGED_BY}"
+             and the app runs both for you too. Nothing is merged for you: {merged}"
         );
     }
     format!(
-        "you work in a worktree of {repo} that purlis cut for this task, on the branch \
+        "you work in a worktree of {repo} that purlis cut for {cut_for}, on the branch \
          `{piece}`, which is yours alone. Commit your work on it. Nothing is merged for you: \
-         your report names the branch, and {MERGED_BY}"
+         {merged}"
     )
 }
 
@@ -896,6 +1190,15 @@ pub fn said_to_the_asker(ground: &Ground, cut: Option<&Cut>, sandboxed: bool) ->
         ),
         (Ground::Asker { .. } | Ground::Worktree(_), None) => "in this chat's folder".to_owned(),
     }
+}
+
+/// What the chat that handed off is told of the branch purlis cut for the new chat (#1472),
+/// after "It works".
+pub fn said_of_a_handoffs_branch(cut: &Cut) -> String {
+    format!(
+        "in a worktree of its own, on the branch `{}` in {}. Nothing is merged for it: {}",
+        cut.branch, cut.repo, MERGED_BY_OF_A_HANDOFF
+    )
 }
 
 /// **Why a chat nobody is at may not start a chat in another workspace** (D-1453-16), or

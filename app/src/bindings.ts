@@ -1156,6 +1156,14 @@ export const commands = {
 	 */
 	answerPoolTool: (plane: PlaneId, session: number, run: number, allow: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_pool_tool", { plane, session, run, allow })),
 	/**
+	 *  **Always allow on run `run` of chat `session`'s tool on its pool** (#3409): the run is sent
+	 *  its values, and a standing Allow is kept for the persona's tool on that pool. `shown` is what
+	 *  the person was shown it covers, and must still be what it covers. Audited first
+	 *  (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
+	 *  waits.
+	 */
+	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
+	/**
 	 *  **The person fills Secret ask `id`, or with no `value` says Not now** (#5068): a fill is
 	 *  stored in the vault and every command that waits on it runs; Not now tells them it was
 	 *  declined. Each chat that stopped waiting is nudged. A fill goes into `vault` under `key`
@@ -1861,8 +1869,10 @@ export const commands = {
 	 *  Answers chat `session`'s ask `ask` with its option `option`, as the operator in this window.
 	 * 
 	 *  The answer goes back on the channel the ask came on, the chat's own permission hook, and
-	 *  the harness carries it out; nothing is typed into the chat. The first answer wins: one that
-	 *  comes too late, twice, or for another chat's ask is refused with a sentence saying why.
+	 *  the harness carries it out; nothing is typed into the chat. It goes through this machine's
+	 *  session host, which holds the ask (#9756), and is waited for off the window's thread. The
+	 *  first answer wins: one that comes too late, twice, or for another chat's ask is refused with
+	 *  a sentence saying why.
 	 */
 	answerAsk: (plane: PlaneId, session: number, ask: string, option: string) => typedError<null, string>(__TAURI_INVOKE("answer_ask", { plane, session, ask, option })),
 	/**
@@ -2224,16 +2234,17 @@ export const commands = {
 } | null, string>(__TAURI_INVOKE("chats_on_older_sandbox", { plane })),
 	/**
 	 *  **Why each open chat of the project runs at its level** (#5207): what its sandbox mark and a
-	 *  block's Notice say. A read. On a blocking thread: it reads the project's files.
+	 *  block's Notice say, and whether a restart could switch its sandbox (#7612). A read. On a
+	 *  blocking thread: it reads the project's files.
 	 */
 	chatsLevelWhy: (plane: PlaneId) => typedError<LevelWhy[], string>(__TAURI_INVOKE("chats_level_why", { plane })),
 	/**
-	 *  **Starts chat `session` again without the sandbox** (#1342): the person's choice on a block's
-	 *  Notice that purlis grants nothing for, for this one chat's next run, on its conversation.
-	 *  Audited as any opt-out is (`trust.sandbox.off`) and never inherited: a later start of the
-	 *  chat is sandboxed again.
+	 *  **Starts chat `session` again without the sandbox** (#1342, #7612): the person's answer to
+	 *  the one question every place a chat is shown asks, for this one chat's next run, on its
+	 *  conversation. Audited as any opt-out is (`trust.sandbox.off`), with the `reason` they typed, and
+	 *  never inherited: a later start of the chat is sandboxed again.
 	 */
-	restartChatWithoutSandbox: (plane: PlaneId, session: number, columns: number, rows: number) => typedError<OpenChat, string>(__TAURI_INVOKE("restart_chat_without_sandbox", { plane, session, columns, rows })),
+	restartChatWithoutSandbox: (plane: PlaneId, session: number, reason: string | null, columns: number, rows: number) => typedError<OpenChat, string>(__TAURI_INVOKE("restart_chat_without_sandbox", { plane, session, reason, columns, rows })),
 	/**
 	 *  **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
 	 *  checked now, and prepared in the background while the chat keeps working; the window then
@@ -2276,10 +2287,25 @@ export const commands = {
 	 *  what you typed. Its report goes to that chat, marked as started by you. Answers the new
 	 *  chat's number; the window is told of it as it is told of any chat another chat started.
 	 * 
-	 *  `place` is where it works (#1453): `null` for that chat's folder, `worktree` for a branch of
-	 *  its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
+	 *  `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
+	 *  its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
+	 *  `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
+	 *  its own there (#9727).
+	 * 
+	 *  `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
+	 *  on a default that has changed since, it starts nothing and says so. You are not asked about
+	 *  it again.
 	 */
-	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, columns, rows })),
+	askPersonaChat: (plane: PlaneId, session: number, persona: string, name: string, ask: string, place: string | null, runsOn: AskRunsOn, columns: number, rows: number) => typedError<number, string>(__TAURI_INVOKE("ask_persona_chat", { plane, session, persona, name, ask, place, runsOn, columns, rows })),
+	/**
+	 *  What **Ask <persona>…** from chat `session`'s tab is told of where the task could work and
+	 *  where it would run: whether `persona` works on a branch of its own by default, which repos a
+	 *  branch can be cut from in each workspace, and which pools it can run on. It starts nothing
+	 *  and changes nothing.
+	 * 
+	 *  Off the window's thread: it reads the persona's definition and the workspaces' folders.
+	 */
+	askPlaces: (plane: PlaneId, session: number, persona: string) => typedError<AskPlaces, string>(__TAURI_INVOKE("ask_places", { plane, session, persona })),
 	/**
 	 *  What closing chat `session` would do with the chats below it: its persona chats, each with
 	 *  where it stands and whether it closes too, and every chat below it that is at work.
@@ -3743,7 +3769,7 @@ export const commands = {
 	/**
 	 *  What **Ask a persona…** from chat `session`'s tab says before it starts a task at `place`
 	 *  (#1534): the open tasks already working in that folder with no branch of their own, by
-	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `null` for
+	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `here` for
 	 *  that chat's folder, `workspace:<name>` for another workspace, `worktree` for a branch of its
 	 *  own, of which nothing is said. It starts nothing and changes nothing.
 	 * 
@@ -5215,6 +5241,11 @@ export const commands = {
 	runnerDispatch: (plane: PlaneId, id: number) => typedError<RunnerDispatchWhole, string>(__TAURI_INVOKE("runner_dispatch", { plane, id })),
 	/**  **Approve** on a held dispatch, pressed in its own tab. Window-only. */
 	approveRunnerDispatch: (plane: PlaneId, id: number) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch", { plane, id })),
+	/**
+	 *  **Approve** on a held dispatch to a pool, kept as `keep` says (#9677): pressed on its Ask.
+	 *  Window-only. `keep` must be one the held dispatch offered.
+	 */
+	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep })),
 	/**  **Refuse** on a held dispatch: nothing starts. Window-only. */
 	refuseRunnerDispatch: (plane: PlaneId, id: number) => typedError<null, string>(__TAURI_INVOKE("refuse_runner_dispatch", { plane, id })),
 	/**  **Sets where a workspace's chats run** (#2046): the person's choice in its settings. */
@@ -5247,6 +5278,17 @@ export const commands = {
 	 *  its settings, one file or folder in a clone per entry. Answers what it holds after.
 	 */
 	setSendLeavesOut: (plane: PlaneId, workspace: string, entries: string[]) => typedError<string[], string>(__TAURI_INVOKE("set_send_leaves_out", { plane, workspace, entries })),
+	/**
+	 *  **Whether a pool's runners may take a workspace's history from the forge** (#9364):
+	 *  `false` where its `workspace.json` says `settings.code.from_forge: false`. Refused, with why,
+	 *  where that cannot be read.
+	 */
+	sendFromForge: (plane: PlaneId, workspace: string) => typedError<boolean, string>(__TAURI_INVOKE("send_from_forge", { plane, workspace })),
+	/**
+	 *  **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
+	 *  person's choice in its settings, which only ever asks for less. Answers what it holds after.
+	 */
+	setSendFromForge: (plane: PlaneId, workspace: string, allow: boolean) => typedError<boolean, string>(__TAURI_INVOKE("set_send_from_forge", { plane, workspace, allow })),
 	/**  Look for a newer charter now. The answer arrives as [`CHECKED`] or [`FAILED`]. */
 	checkForUpdate: () => __TAURI_INVOKE<void>("check_for_update"),
 	/**
@@ -5705,7 +5747,12 @@ export const commands = {
 	 *  The token comes in here and goes straight to the keyring — never the app's environment, never
 	 *  the window, never an error. The preferred path (#271 review, U3).
 	 */
-	vaultIdentityPut: (plane: PlaneId, vault: string, token: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_put", { plane, vault, token })),
+	vaultIdentityPut: (plane: PlaneId, vault: string, variable: string | null, token: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_put", { plane, vault, variable, token })),
+	/**
+	 *  Remove again a keyring item a store replaced and could not remove ([`remove_left_item`]).
+	 *  Names cross, never a value, and only an item purlis wrote down is removed.
+	 */
+	vaultIdentityRemoveLeft: (plane: PlaneId, vault: string, service: string, account: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_remove_left", { plane, vault, service, account })),
 	/**
 	 *  Make a persona: `charter persona create <name> [--role …] [--delegate-when …] [--extends …]`,
 	 *  where `parent` is `--extends` (a word TypeScript keeps for itself).
@@ -6543,7 +6590,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -7374,6 +7421,19 @@ export type Ask = {
 	first: boolean,
 };
 
+/**  Whether a branch of its own can be cut somewhere, and from which repo. */
+export type AskBranch = {
+	/**
+	 *  The repos a branch can be cut from, by their clones' names: with two or more, the
+	 *  person says which.
+	 */
+	repos: string[],
+	/**  The repo the asking chat itself works in, whose branch is cut from where it stands. */
+	stands_in: string | null,
+	/**  Why no branch can be cut there, in the window's words. */
+	refused: string | null,
+};
+
 /**
  *  **An Ask about a chat's browser that ended with the browser**, as the window is told it: the
  *  Inbox keeps it as an Update.
@@ -7436,6 +7496,47 @@ export type AskOffer = {
 	locked_for: AskLocked[],
 };
 
+/**  One place a task could work: the asking chat's folder, or another workspace. */
+export type AskPlace = {
+	/**  The workspace, or `null` for a chat at the project's root. */
+	workspace: string | null,
+	/**  Why no chat can start there, in the window's words. */
+	refused: string | null,
+	/**  A branch of its own there. */
+	branch: AskBranch,
+	/**  The pool a chat there runs on where nothing else is picked, or `null` for this machine. */
+	pool: string | null,
+	/**  Why none can start there as things are set: the pool named is gone, or can't start one. */
+	pool_refused: string | null,
+	/**  Why no pool is offered there. */
+	no_pool: string | null,
+};
+
+/**  What the "Ask <persona>…" dialog is told of where its task could work. */
+export type AskPlaces = {
+	/**
+	 *  Whether the persona works on a branch of its own unless the person chooses otherwise
+	 *  (`dispatch-isolation: worktree`).
+	 */
+	isolates: boolean,
+	/**  The asking chat's folder. */
+	here: AskPlace,
+	/**  Every other workspace of the project, by name. */
+	workspaces: AskPlace[],
+	/**  The pools this machine keeps, as Start chat offers them. */
+	pools: PoolInPicker[],
+	/**  The pool the asking chat itself runs on: its files there are not the files here. */
+	asker_on: string | null,
+};
+
+/**  Where a person's ask runs (#9727): their pick, and the default the dialog showed them. */
+export type AskRunsOn = {
+	/**  What they picked, or `null` for the default of where it works. */
+	picked: RunsOnPick | null,
+	/**  The pool the dialog said that default comes to, or `null` for this machine. */
+	shown: string | null,
+};
+
 /**  Which source an ask waits on. */
 export type AskSource = 
 /**  A permission prompt a chat or a task holds on its hook (HP-6). */
@@ -7471,6 +7572,11 @@ export type AskSource =
  *  person's Approve.
  */
 "runner-dispatch" | 
+/**
+ *  **A dispatch of a chat of this machine that names a pool to run on** (#9677): held for the
+ *  person, who answers it in the ask itself, once or kept for the chat or its persona.
+ */
+"pool-move" | 
 /**  A prompt shown in the harness's own terminal that purlis holds nothing for. */
 "terminal" | 
 /**  A chat whose turn ended with the next move the person's. */
@@ -8919,6 +9025,11 @@ export type ChatNetwork = {
 	 *  where nothing says so.
 	 */
 	local_ports?: string | null,
+	/**
+	 *  **The runs of its tools on a pool sent under your standing Allow** (#3409), with no Ask,
+	 *  newest first. Kept while the app runs.
+	 */
+	standing_sends?: StandingSend[] | null,
 };
 
 /**  What the window is told of one chat, each time either fact changes. */
@@ -9555,6 +9666,10 @@ export type CurationAction = {
 	cwd: string,
 	/**  The prompt, as it would be typed. Shown, never sent from here. */
 	prompt: string,
+	/**  Words drawn under its row, where the label alone would not say what a press does. */
+	says: string | null,
+	/**  The one repo it is about, for an action offered a row per repo. */
+	repo: string | null,
 };
 
 /**  Every subject the window asked about, and whether any action can be opened right now. */
@@ -10446,6 +10561,11 @@ export type DoctorRow = {
 	 *  calls [`plane_doctor_fix`]. `None` for a row charter cannot fix, and for the app's own.
 	 */
 	fix: DoctorFix | null,
+	/**
+	 *  The vaults whose tab has something to do about a token, on the `vault tokens` row
+	 *  alone (#1528): the dialog draws an **Open** button for each.
+	 */
+	vaults?: string[] | null,
 };
 
 /**  A row's verdict, as the window draws it. */
@@ -12058,7 +12178,13 @@ export type GrantWhat =
  *  kept on this machine across a restart and bound to the pool's definition and image. Given
  *  from its own Ask (`answer_pool_login`), never from a block's Allow.
  */
-"pool-login";
+"pool-login" | 
+/**
+ *  A persona's declared tool sent its vault values on a pool's runner with no Ask (#3409):
+ *  this project's, on this machine. Given from the tool's own Ask
+ *  (`always_allow_pool_tool`), never from a block's Allow.
+ */
+"pool-tool";
 
 /**  The folders chats may be granted, and those just dropped from the list. */
 export type GrantableFolders = {
@@ -12585,6 +12711,23 @@ export type InvisibleMark = {
 	said: string,
 };
 
+/**
+ *  **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
+ *  chat's later dispatches to the same pool: once, for this chat, or for its persona in its
+ *  workspace. A locked policy and an unattended chat are asked as they were: this answers only
+ *  where the task runs.
+ */
+export type Keep = 
+/**  This dispatch only. */
+"once" | 
+/**  This chat's dispatches to this pool, while it runs. */
+"chat" | 
+/**
+ *  This persona's chats, for work in this workspace, to this pool: a standing grant, listed
+ *  in Settings, which Revoke takes away.
+ */
+"persona";
+
 /**  How much of the brief the record holds. */
 export type Kept = 
 /**  All of it. */
@@ -12805,11 +12948,20 @@ export type LevelWaiting = {
 
 /**
  *  **Why one open chat runs at its level** (#5207), in the core's words
- *  ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say.
+ *  ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say. And
+ *  which way a restart could switch its sandbox (#7612): what the chat's list offers.
  */
 export type LevelWhy = {
 	session: number,
-	why: string,
+	/**
+	 *  Null for a chat held by a sandbox this window has no compile of, whose level no reason
+	 *  here describes.
+	 */
+	why: string | null,
+	/**  Whether it runs without the sandbox now, so what it is offered is a restart in it. */
+	unsandboxed: boolean,
+	/**  What holds it where it is, so no restart switches it. Null where a restart would. */
+	switch_held: SwitchHeld | null,
 };
 
 /**
@@ -14137,6 +14289,11 @@ export type Offered = {
 	 *  writes: #6177).
 	 */
 	scope?: RuleScope | null,
+	/**
+	 *  **What this answer asks once more before it acts**, with what it covers (#3409): Always
+	 *  allow of a pool's tool. Absent on an answer that acts on its press.
+	 */
+	confirm?: string | null,
 };
 
 /**  One skill a source offers. */
@@ -15787,10 +15944,14 @@ export type PoolCodeSettingRow = {
 	help: string,
 	/**  The value in force, as its choices say it. */
 	value: string,
-	/**  purlis's default, as its choices say it. */
+	/**  The value in force, in the words it is picked by. */
+	value_said: string,
+	/**  purlis's default, in the words it is picked by. */
 	default_said: string,
 	/**  Every value it takes, in order. */
 	choices: string[],
+	/**  The words each of `choices` is picked by, in the same order. */
+	choices_said: string[],
 	/**
 	 *  Where its value comes from: the window words it, and Reset has something to forget only
 	 *  where the person set it or it could not be read.
@@ -19010,6 +19171,11 @@ export type RunnerBranch = {
 	 *  checkout is on where there is none.
 	 */
 	ahead: number,
+	/**
+	 *  The forget that kept it, where its pool was forgotten since and it was kept apart (#9793).
+	 *  Null for a pool kept here.
+	 */
+	forgotten?: string | null,
 };
 
 /**
@@ -21957,6 +22123,14 @@ export type StallTook = {
 	ms: number,
 };
 
+/**  One run sent under the person's standing Allow (#3409). */
+export type StandingSend = {
+	tool: string,
+	pool: string,
+	/**  When, in seconds since 1970. */
+	at: number,
+};
+
 /**  Everything the picker draws, read from the plane when it is opened. */
 export type StartOptions = {
 	profiles: ProfileRow[],
@@ -22675,6 +22849,14 @@ export type SvgShape = {
 	tag: string,
 	attributes: { [key in string]: string },
 };
+
+/**
+ *  **What holds a chat in its sandbox, or out of it** (#7612): why a restart would not switch it.
+ *  A policy that forbids a chat without the sandbox; the pool whose runner it runs on, where every
+ *  chat is sandboxed; the person's own level, which is no sandbox, so a restart starts it
+ *  without one again; or no conversation to start again on, where every restart is refused.
+ */
+export type SwitchHeld = "policy" | "pool" | "your_level" | "no_conversation";
 
 /**  One tab window: the project it is of, and its number in that project's record. */
 export type TabWindow = {
@@ -23438,12 +23620,11 @@ export type VaultContents = {
 	 */
 	identity_in_app_env: string[],
 	/**
-	 *  How many tokens a store replaced could not be removed from the keyring (#1528): only on
-	 *  the answer to a token stored ([`put_identity`], [`move_identity`]), and only when some
-	 *  were left. The new token is in place; nothing refers to these any more, and the tab says
-	 *  so rather than leaving it to the log.
+	 *  The keyring items a store replaced and could not remove (#1528), from purlis's record of
+	 *  them, so the tab says so each time it opens until they are removed. Read with no keyring
+	 *  question.
 	 */
-	left?: number | null,
+	left_behind: VaultLeftItem[],
 	/**
 	 *  The one note that purlis moved this vault's items under its access rule (ruling V90d,
 	 *  #1180), in the window's words ([`moved_note`]): carried by the first answer that reads
@@ -23470,6 +23651,16 @@ export type VaultIdentity = {
 	 *  `variable` is then the core's word for that, and no variable's name to show.
 	 */
 	kept: boolean,
+};
+
+/**
+ *  One keyring item a store replaced and could not remove: where it is, and the store's
+ *  reason. Never a value.
+ */
+export type VaultLeftItem = {
+	service: string,
+	account: string,
+	why: string,
 };
 
 /**  The entry a linked entry reads, as its row names it. */

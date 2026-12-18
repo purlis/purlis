@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { useShowAskedVault } from "./vaultBoxAsk";
 import { SigningSetupAsked } from "./SigningRefusal";
 import {
   memo,
@@ -72,6 +73,7 @@ import {
   type PoolLimitOffer,
   type OpenRun,
   type Refused,
+  type AskRunsOn,
   type RunsOnPick,
   type Sidebar as SidebarModel,
   type StartOptions,
@@ -560,7 +562,9 @@ import { DRAFT, isMemory, memoryRefOf } from "./memories";
 import type { FirstTaskDoes } from "./FirstTaskTab";
 import { onAMac } from "./tabKeys";
 import { pressed, SIDE_KEY_IDS } from "./keys/registry";
-import { useLevelWhys, useOlderSandbox } from "./SandboxChanged";
+import { useChatLevels, useLevelWhys, useOlderSandbox } from "./SandboxChanged";
+import { switchOf } from "./sandboxSwitch";
+import { RestartWithoutSandbox } from "./RestartWithoutSandbox";
 import { useSandboxCommands } from "./sandboxAsked";
 import { useAskOffer } from "./askOffer";
 import {
@@ -591,6 +595,7 @@ import type {
   PanelView,
   BrowsersEnded,
   AskEnded,
+  AskPlaces,
   ProjectReady,
   Rescreened,
   RowAction,
@@ -5300,6 +5305,14 @@ export const PlaneView = memo(function PlaneView({
     },
     [plane, present],
   );
+  /** The Doctor's **Open <vault>** (#1528): the vault's tab comes to the front, and takes the
+   *  keyboard to the box of the token it lacks (`vaultBoxAsk.ts`). */
+  const showVault = useCallback(
+    (vault: string) => showView({ from: null, view: "vault", key: vault }, vault),
+    [showView],
+  );
+  useShowAskedVault(plane, showVault);
+
   /** A write on the person's own workspace files (#5376), while it asks; a new file opens in
    *  its file tab once made. */
   const workspaceWrites = useWorkspaceWrites(plane, (does, path) => {
@@ -8339,6 +8352,38 @@ export const PlaneView = memo(function PlaneView({
     const left = of("runner_left_behind_before_this_launch");
     return [new Set([...of("runner_gone_before_this_launch"), ...left]), new Set(left)] as const;
   }, [reopened, sidebar]);
+  /**
+   * **Which way a restart could switch a chat's sandbox** (#7612), as the core says of its level
+   * and as it is hibernated or not: what its list offers, wherever the chat is shown.
+   */
+  const chatLevels = useChatLevels(plane);
+  const hibernatedHere = useChatsSelect(chats, (states) => states.hibernated);
+  const sandboxSwitch = useCallback(
+    (session: number) => switchOf(chatLevels.get(session), hibernatedHere?.[session] === true),
+    [chatLevels, hibernatedHere],
+  );
+  /** The states of the chats held only by having no conversation to resume. A harness names its
+   *  conversation as its first turn begins, so a move of one asks the core again. */
+  const unnamedMoves = useChatsSelect(chats, (states) =>
+    [...chatLevels]
+      .filter(([, level]) => level.switch_held === "no_conversation")
+      .map(([session]) => `${session}=${states.bySession[session] ?? ""}`)
+      .join(","),
+  );
+  /** The chat whose sandbox a restart is asked about switching, and which way: one question for
+   *  every place it is asked from. Nothing is restarted before its answer. */
+  const [switchingSandbox, setSwitchingSandbox] = useState<{
+    session: number;
+    to: "without" | "in";
+  }>();
+  const restartWithoutSandbox = useCallback(
+    (session: number) => setSwitchingSandbox({ session, to: "without" }),
+    [],
+  );
+  const restartInSandbox = useCallback(
+    (session: number) => setSwitchingSandbox({ session, to: "in" }),
+    [],
+  );
   const hibernatable = useCallback(
     (session: number) => rowOf(session)?.hibernates === true,
     [rowOf],
@@ -8499,11 +8544,12 @@ export const PlaneView = memo(function PlaneView({
    * The chats still running under an older sandbox than the project's settings decide now
    * (#1428), asked again when those settings change on disk, when the window changes them
    * itself, when its chats change, and when a chat comes to be owed a restart or stops being
-   * (the core leaves out a chat that is owed one).
+   * (the core leaves out a chat that is owed one). And as a chat with no conversation moves, for
+   * what its level says after it ({@link unnamedMoves}).
    */
   const olderSandbox = useOlderSandbox(
     plane,
-    `${settingsChanges}:${sandboxCommands}:${chatsOpen}:${owedRestarts.join(",")}`,
+    `${settingsChanges}:${sandboxCommands}:${chatsOpen}:${owedRestarts.join(",")}:${unnamedMoves}`,
     inFront,
   );
   const restartThem = useCallback(
@@ -9059,10 +9105,19 @@ export const PlaneView = memo(function PlaneView({
     },
     [nameOf, plane, usingSkill],
   );
-  /** Who already works where the dialog's task would, by the core's sentence (#1534). */
   const askingFrom = askingPersona?.session;
+  const askingFor = askingPersona?.persona;
+  /** Where the dialog's task could work, as the core says it (#9733). */
+  const readAskPlaces = useCallback(async (): Promise<AskPlaces> => {
+    if (askingFrom === undefined || askingFor === undefined)
+      throw new Error("The chat to ask from is closed.");
+    const said = await commands.askPlaces(plane, askingFrom, askingFor);
+    if (said.status === "error") throw new Error(said.error);
+    return said.data;
+  }, [askingFor, askingFrom, plane]);
+  /** Who already works where the dialog's task would, by the core's sentence (#1534). */
   const folderShared = useCallback(
-    async (place: string | null): Promise<string | undefined> => {
+    async (place: string): Promise<string | undefined> => {
       if (askingFrom === undefined) return undefined;
       const said = await commands.taskFolderShared(plane, askingFrom, place);
       return said.status === "ok" ? (said.data ?? undefined) : undefined;
@@ -9075,7 +9130,7 @@ export const PlaneView = memo(function PlaneView({
    * started, so its tab arrives behind the one being read. A refusal stays in the dialog.
    */
   const sendAsk = useCallback(
-    async (name: string, ask: string, place: string | null) => {
+    async (name: string, ask: string, place: string, runsOn: AskRunsOn) => {
       const asked = askingPersona;
       if (asked === undefined || asked.busy) return;
       setAskingPersona({ ...asked, trouble: undefined, busy: true });
@@ -9087,6 +9142,7 @@ export const PlaneView = memo(function PlaneView({
           name,
           ask,
           place,
+          runsOn,
           STARTING_SIZE.columns,
           STARTING_SIZE.rows,
         )
@@ -9166,6 +9222,8 @@ export const PlaneView = memo(function PlaneView({
       unlinkWorkItem,
       startFresh: askStartFresh,
       restartChat,
+      restartWithoutSandbox,
+      restartInSandbox,
       hibernateChat,
       moveChat,
       endChat,
@@ -9322,6 +9380,8 @@ export const PlaneView = memo(function PlaneView({
       toggleRegionSeen,
       moveSideView,
       restartChat,
+      restartWithoutSandbox,
+      restartInSandbox,
       hibernateChat,
       moveChat,
       endChat,
@@ -10198,6 +10258,22 @@ export const PlaneView = memo(function PlaneView({
     [personas, sidebar],
   );
   const curations = useCurations(plane, subjects, curationsChanges);
+  /** The First task tab's acts, with its pointer to a tour of the repo (#616): here because
+   *  whether one is offered is the curations' answer. */
+  const firstTaskShown = useMemo<FirstTaskDoes>(
+    () => ({
+      ...firstTaskDoes,
+      explains: (workspace, repo) => {
+        const subject = `workspace:${workspace}`;
+        const action = curations?.subjects
+          .find((one) => one.subject === subject)
+          ?.actions.find((one) => one.repo === repo);
+        if (action === undefined || curations?.cannot != null) return undefined;
+        return () => void curate(subject, action.id, action.label);
+      },
+    }),
+    [curate, curations, firstTaskDoes],
+  );
 
   // The catalogue's screen-reader row says what pressing it does now: it is built again when
   // the mode is turned on or off, not only when something else draws this view again.
@@ -10287,6 +10363,7 @@ export const PlaneView = memo(function PlaneView({
             linkable: (session) => filedIn(session) !== OUTSIDE,
             planeUpdated: planeUpdates,
             restartable,
+            sandboxSwitch,
             conversational,
             hibernatable,
             hibernateGreyed,
@@ -10368,6 +10445,7 @@ export const PlaneView = memo(function PlaneView({
       filedIn,
       planeUpdates,
       restartable,
+      sandboxSwitch,
       conversational,
       hibernatable,
       hibernateGreyed,
@@ -12299,7 +12377,7 @@ export const PlaneView = memo(function PlaneView({
         askRestart={askRestart}
         sandboxBlocks={sandboxBlocks}
         dismissBlock={dismissBlock}
-        chatRestarted={chatRestarted}
+        askWithoutSandbox={restartWithoutSandbox}
         oweRestart={oweRestart}
         restartsSaid={restartsSaid}
         answerRestart={answerRestart}
@@ -12354,7 +12432,7 @@ export const PlaneView = memo(function PlaneView({
       askRestart,
       sandboxBlocks,
       dismissBlock,
-      chatRestarted,
+      restartWithoutSandbox,
       oweRestart,
       restartsSaid,
       answerRestart,
@@ -12734,6 +12812,9 @@ export const PlaneView = memo(function PlaneView({
                       // **The empty Asks' parts** (ADR 0121 decision 23): All chats filtered.
                       onAllChats={openAllChatsFrom}
                       onStop={stopFromARow}
+                      // A sandbox ask's … is its chat's own list (#7612).
+                      offers={besideRows}
+                      onPress={pressHeld}
                     />
                   ),
                   // **Updates** (#5644): the project's updates, as the Inbox listed them.
@@ -13049,7 +13130,7 @@ export const PlaneView = memo(function PlaneView({
                                   onRestartChat={askRestart}
                                   blocks={frontBlocks}
                                   onDismissBlock={dismissBlock}
-                                  onRestarted={chatRestarted}
+                                  onWithoutSandbox={restartWithoutSandbox}
                                   onAllowed={oweRestart}
                                   restartsSaid={restartsSaid}
                                   onRestartAnswer={answerRestart}
@@ -13071,7 +13152,7 @@ export const PlaneView = memo(function PlaneView({
                                       if (place !== undefined) enterSettings(place);
                                     },
                                   }}
-                                  firstTask={firstTaskDoes}
+                                  firstTask={firstTaskShown}
                                   onNewChatOn={newChatOn}
                                   split={{
                                     of: (view) => splitOf(tabs, view),
@@ -13312,18 +13393,13 @@ export const PlaneView = memo(function PlaneView({
                     key={`${askingPersona.session}:${askingPersona.persona}`}
                     persona={askingPersona.persona}
                     chat={nameOf(askingPersona.session)}
-                    // Every workspace but the one that chat works in: there, "this chat's folder" is it.
-                    workspaces={(sidebar?.workspaces ?? [])
-                      .filter(
-                        (ws) => !ws.chats.some((chat) => chat.session === askingPersona.session),
-                      )
-                      .map((ws) => ws.name)}
                     prefill={askingPersona.prefill}
                     from={askingPersona.from}
                     trouble={askingPersona.trouble}
                     asking={askingPersona.busy}
+                    readPlaces={readAskPlaces}
                     folderShared={folderShared}
-                    onAsk={(name, ask, place) => void sendAsk(name, ask, place)}
+                    onAsk={(name, ask, place, runsOn) => void sendAsk(name, ask, place, runsOn)}
                     onCancel={() => setAskingPersona(undefined)}
                   />
                 )}
@@ -13582,6 +13658,32 @@ export const PlaneView = memo(function PlaneView({
                       restartNow.current(session);
                     }}
                     onCancel={() => setRestartingTask(undefined)}
+                  />
+                )}
+                {switchingSandbox?.to === "without" && (
+                  <RestartWithoutSandbox
+                    key={switchingSandbox.session}
+                    plane={plane}
+                    session={switchingSandbox.session}
+                    name={nameOf(switchingSandbox.session)}
+                    onRestarted={(chat) => {
+                      setSwitchingSandbox(undefined);
+                      chatRestarted(switchingSandbox.session, chat);
+                    }}
+                    onCancel={() => setSwitchingSandbox(undefined)}
+                  />
+                )}
+                {switchingSandbox?.to === "in" && (
+                  <ChatAsk
+                    title={`Restart ${nameOf(switchingSandbox.session)} in the sandbox?`}
+                    says="It restarts on the same conversation, and its commands then run in the sandbox. Mid-turn, it waits for the turn to end, where purlis can see the turn."
+                    answer="Restart in the sandbox"
+                    busy={false}
+                    onAnswer={() => {
+                      setSwitchingSandbox(undefined);
+                      restartNow.current(switchingSandbox.session);
+                    }}
+                    onCancel={() => setSwitchingSandbox(undefined)}
                   />
                 )}
                 {endingChat && (

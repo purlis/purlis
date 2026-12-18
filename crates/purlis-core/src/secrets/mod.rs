@@ -59,6 +59,7 @@ pub mod tokeyring;
 pub mod totp;
 pub mod tty;
 pub mod vaultcmd;
+pub mod wipe;
 
 /// A value wiped from memory as it is dropped: what a vault value read for a run is held in
 /// (#3420), named here so every holder of one uses the one type.
@@ -653,7 +654,7 @@ fn identity_unset(
     if identity::kept(source) {
         return kept_token_missing(ctx, vault, target, keyring);
     }
-    if identity::in_keyring(ctx, vault) {
+    if identity::holds(ctx, vault, source) {
         let why = keyring.map_or_else(
             || Markup::from(format!("{} holds no token for it", keyring::STORE_NAME)),
             |e| e.message,

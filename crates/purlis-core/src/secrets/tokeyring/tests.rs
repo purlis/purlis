@@ -106,11 +106,11 @@ fn a_plain_file_vault_moves_to_the_keychain_whole_and_its_file_and_record_go() {
     let held = registry::vault(&plane.ctx, "ops").unwrap();
     assert_eq!(held.provider, "keyring");
     assert_eq!(
-        keyring::get(&plane.ctx, &held, "a").unwrap(),
+        keyring::get(&plane.ctx, &held, "a").unwrap().as_str(),
         "move-value-a-19"
     );
     assert_eq!(
-        keyring::get(&plane.ctx, &held, "b").unwrap(),
+        keyring::get(&plane.ctx, &held, "b").unwrap().as_str(),
         "move-value-b-23"
     );
     assert!(plain_file_vaults(&plane.ctx).unwrap().is_empty());

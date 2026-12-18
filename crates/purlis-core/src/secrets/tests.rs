@@ -163,8 +163,8 @@ fn nothing_that_holds_a_value_prints_it_in_debug() {
     let ctx = Ctx::new(std::path::Path::new("/p"), env.clone());
     let ran = run::Ran {
         code: 0,
-        stdout: "debug-leak-value".into(),
-        stderr: "debug-leak-value".into(),
+        stdout: String::from("debug-leak-value").into(),
+        stderr: String::from("debug-leak-value").into(),
     };
     let from = cmd::SetFrom {
         value: Some("debug-leak-value".into()),
@@ -215,7 +215,7 @@ fn renaming_a_secret_moves_its_value_to_the_new_key_and_the_old_one_is_gone() {
             "{provider}"
         );
         assert_eq!(
-            cmd::get_value(&ctx, &v, "NEW").unwrap(),
+            cmd::get_value(&ctx, &v, "NEW").unwrap().as_str(),
             "rename-value-7c1e"
         );
     }
@@ -231,8 +231,14 @@ fn a_rename_onto_a_key_that_exists_is_refused_and_both_are_left_as_they_were() {
 
     assert!(err.message.contains("'B'"), "{}", err.message);
     assert!(!err.message.contains("value-of"), "{}", err.message);
-    assert_eq!(cmd::get_value(&ctx, &v, "A").unwrap(), "value-of-a-19f");
-    assert_eq!(cmd::get_value(&ctx, &v, "B").unwrap(), "value-of-b-2d8");
+    assert_eq!(
+        cmd::get_value(&ctx, &v, "A").unwrap().as_str(),
+        "value-of-a-19f"
+    );
+    assert_eq!(
+        cmd::get_value(&ctx, &v, "B").unwrap().as_str(),
+        "value-of-b-2d8"
+    );
 }
 
 #[test]
@@ -1285,7 +1291,7 @@ fn a_keyring_held_reference_runs_the_pinned_op_and_refuses_any_other_cli() {
     // No PATH at all: only the pinned absolute `op` can answer.
     let bare = Ctx::new(root, Env::of(&[]));
     assert_eq!(
-        reference::get(&bare, &v, "A").unwrap(),
+        reference::get(&bare, &v, "A").unwrap().as_str(),
         "resolved-through-the-pin"
     );
     let err = reference::get(&bare, &v, "B").unwrap_err();
@@ -1485,6 +1491,118 @@ fn a_replaced_token_whose_old_item_cannot_be_deleted_is_kept_and_the_item_is_cou
 }
 
 #[test]
+fn an_item_that_could_not_be_removed_is_written_down_until_it_is_removed_again() {
+    const REPLACEMENT: &str = "ops_fixture-replacement-1528-9a";
+    let (tmp, bin, _op, v) = pinned_plane("");
+    let ctx = on_path(tmp.path(), bin.path());
+    identity::put_in_keyring(&ctx, &v, PASTED_TOKEN).unwrap();
+    let old = identity_record(&ctx)["ids"]["OP_TEAM_TOKEN"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(identity::left_behind(&ctx, "team"), Vec::new());
+    let store = KeepsEveryItem(keyring::FileStore::at(ctx.state.join(keyring::STUB_FILE)));
+    identity::keep_with(
+        &store,
+        &ctx,
+        &v,
+        &[("OP_TEAM_TOKEN".to_owned(), REPLACEMENT.to_owned())],
+    )
+    .unwrap();
+
+    let left = identity::left_behind(&ctx, "team");
+    assert_eq!(
+        left,
+        vec![identity::Left {
+            service: format!("purlis/@identity/{old}"),
+            account: "OP_TEAM_TOKEN".to_owned(),
+            why: "this keyring deletes nothing".to_owned(),
+        }]
+    );
+    let written =
+        registry::load_local(&ctx).unwrap()["vaults"]["team"]["config"][identity::LEFT].to_string();
+    assert!(!written.contains(PASTED_TOKEN), "never a value: {written}");
+
+    // Only what purlis wrote down is removed on its word.
+    let new = identity_record(&ctx)["ids"]["OP_TEAM_TOKEN"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        identity::remove_left(
+            &ctx,
+            "team",
+            &format!("purlis/@identity/{new}"),
+            "OP_TEAM_TOKEN"
+        )
+        .is_err(),
+        "the item in use is never removed"
+    );
+    assert_eq!(stub_items(&tmp).len(), 2);
+
+    identity::remove_left(&ctx, "team", &left[0].service, &left[0].account).unwrap();
+
+    assert_eq!(identity::left_behind(&ctx, "team"), Vec::new());
+    assert_eq!(
+        serde_json::Value::Object(stub_items(&tmp)),
+        serde_json::json!({ format!("purlis/@identity/{new}\nOP_TEAM_TOKEN"): REPLACEMENT })
+    );
+}
+
+#[test]
+fn a_vault_read_through_two_variables_takes_one_variables_token_at_a_time() {
+    let (tmp, bin, _op, _v) = pinned_plane("");
+    let ctx = on_path(tmp.path(), bin.path());
+    let mut config = serde_json::Map::new();
+    config.insert("op-vault".into(), serde_json::json!("Fixture"));
+    config.insert(
+        "env".into(),
+        serde_json::json!({
+            "OP_SERVICE_ACCOUNT_TOKEN": "OP_TEAM_TOKEN",
+            "OP_CONNECT_TOKEN": "OP_BILLING_TOKEN",
+        }),
+    );
+    registry::add_vault(&ctx, "two", "1password", config, None, false, false).unwrap();
+    let v = registry::vault(&ctx, "two").unwrap();
+    let held = |ctx: &Ctx| -> Vec<(String, bool)> {
+        identity::held(ctx, &v)
+            .into_iter()
+            .map(|b| (b.source, b.held == identity::Held::Keyring))
+            .collect()
+    };
+
+    identity::put_in_keyring_for(&ctx, &v, "OP_TEAM_TOKEN", "first").unwrap();
+    let mut said = held(&ctx);
+    said.sort();
+    assert_eq!(
+        said,
+        vec![
+            ("OP_BILLING_TOKEN".to_owned(), false),
+            ("OP_TEAM_TOKEN".to_owned(), true)
+        ]
+    );
+    assert!(
+        crate::secrets::identity_missing(&ctx, &v)
+            .unwrap()
+            .message
+            .to_string()
+            .contains("$OP_BILLING_TOKEN, which is unset")
+    );
+
+    let stored = identity::put_in_keyring_for(&ctx, &v, "OP_BILLING_TOKEN", "second").unwrap();
+    assert_eq!(stored.left, 0);
+    identity::put_in_keyring_for(&ctx, &v, "OP_TEAM_TOKEN", "third").unwrap();
+
+    let read = |source: &str| {
+        identity::from_keyring(&Ctx::new(tmp.path(), Env::of(&[])), &v, source).unwrap()
+    };
+    assert_eq!(read("OP_TEAM_TOKEN").as_deref(), Some("third"));
+    assert_eq!(read("OP_BILLING_TOKEN").as_deref(), Some("second"));
+    assert_eq!(stub_items(&tmp).len(), 2, "no replaced token stays behind");
+    assert!(identity::put_in_keyring_for(&ctx, &v, "OP_OTHER_TOKEN", "x").is_err());
+}
+
+#[test]
 fn a_replaced_token_kept_under_the_old_base_is_deleted_there() {
     let (tmp, bin, _op, v) = pinned_plane("");
     let ctx = on_path(tmp.path(), bin.path());
@@ -1661,14 +1779,17 @@ mod the_keys_lock {
         assert_eq!(index.keys["A"].updated, "t3");
         let read = FileStore::at(stub);
         assert_eq!(
-            keyring::get_with(&read, &c, &ops(), "A").unwrap(),
+            keyring::get_with(&read, &c, &ops(), "A").unwrap().as_str(),
             "a-second"
         );
         assert_eq!(
-            keyring::get_with(&read, &c, &ops(), "B").unwrap(),
+            keyring::get_with(&read, &c, &ops(), "B").unwrap().as_str(),
             "b-second"
         );
-        assert_eq!(keyring::get_with(&read, &c, &ops(), "Z").unwrap(), "z");
+        assert_eq!(
+            keyring::get_with(&read, &c, &ops(), "Z").unwrap().as_str(),
+            "z"
+        );
     }
 
     /// A store that holds items to the app, over the stub: every read of an item written
@@ -1753,7 +1874,7 @@ mod the_keys_lock {
         for w in 0..WRITERS {
             let key = format!("K{w}");
             assert_eq!(
-                keyring::get_with(&read, &c, &ops(), &key).unwrap(),
+                keyring::get_with(&read, &c, &ops(), &key).unwrap().as_str(),
                 format!("v{w}-{ROUNDS:02}"),
                 "a move wrote an older value of {key} over its last"
             );

@@ -155,7 +155,14 @@ import {
 } from "./tabs";
 import { WorkView } from "./WorkView";
 import { VaultTab } from "./VaultTab";
-import { chatLogId, listedMemoryOffers, memoryKeyRun, toKeep, type Offer } from "./actions";
+import {
+  chatLogId,
+  listedMemoryOffers,
+  memoryKeyRun,
+  toKeep,
+  type Catalogued,
+  type Offer,
+} from "./actions";
 import { factsChanged } from "./extensionFacts";
 import { onExtensionsChanged } from "./extensionsOn";
 import { ViewOpenButton } from "./ViewOpen";
@@ -472,6 +479,7 @@ export function ViewPane({
   onAsk,
   onVaultChanged,
   offerFor,
+  offers,
   onPress,
   changed = 0,
   onMemorySaved,
@@ -504,6 +512,8 @@ export function ViewPane({
   onVaultChanged: () => void;
   /** The catalogue, by row id: what the first row's own rows are looked up in (SI-3). */
   offerFor?: (id: string) => Offer | undefined;
+  /** The same catalogue, whole: what the … of a dispatch's open chat draws its list from. */
+  offers?: Catalogued;
   onPress?: (offer: Offer) => void;
   /**
    * Bumped when the plane changes on disk or a memory is written (SI-9b, ADR 0065 Q10): the
@@ -946,6 +956,8 @@ export function ViewPane({
             }
             onOpenRecord={(path, title) => onOpenView(sessionView(path), sessionTitle(title))}
             onChanges={(id, task) => onOpenView(taskChangesView(id), taskChangesTitle(task))}
+            offers={offers}
+            onPress={onPress}
           />
         ) : isActivity(view) ? (
           /* One chat's Activity (#1495): what it and its tasks said to each other, read from

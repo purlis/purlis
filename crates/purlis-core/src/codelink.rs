@@ -35,21 +35,27 @@ use std::path::{Path, PathBuf};
 
 use crate::worktree::git;
 
+pub mod choice;
 pub mod held;
+pub mod kept;
 mod moving;
+#[cfg(unix)]
+pub mod quarantine;
 #[cfg(unix)]
 pub mod seed;
 pub mod store;
+pub mod wants;
 
 mod folder;
 pub use folder::{branch_folder_of, stand};
 pub use moving::{
-    AT_RUNNER, MOVED, RAN_AT_RUNNER, Work, bring_home, bundle_work, ended_runs, forget_run,
-    give_work, receive_over, retire_runs, run_ended, sent, sent_to_run, take_over, take_work_back,
+    AT_RUNNER, LEFT, LeftBehind, MOVED, RAN_AT_RUNNER, SENT_TO, Work, bring_home, bundle_work,
+    ended_runs, forget_pool, forget_run, forget_sent, give_work, left_by_pools_forgotten,
+    note_sent, receive_over, retire_runs, run_ended, sent, sent_to_run, take_over, take_work_back,
     take_work_fresh, work_of,
 };
 #[cfg(unix)]
-pub use seed::{Seeded, seed};
+pub use seed::{Seeded, git_too_old, seed, seed_home};
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.
 pub const SNAPSHOTS: &str = "refs/purlis/snapshots/";
@@ -99,6 +105,14 @@ pub const FETCHES_WITH: [&str; 22] = [
 pub struct Ref {
     pub name: String,
     pub oid: String,
+}
+
+/// **One repository a successor runner is seeded with** (#9359, D13): its project's id, and its
+/// folder in the project as a send names it, `workspaces/<workspace>/<repo>`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Want {
+    pub project: String,
+    pub repo: String,
 }
 
 /// Why a transfer of code was not made. Each says what happened in a sentence.
@@ -855,10 +869,7 @@ pub fn bundle(
         into.into(),
     ];
     args.extend(refs.iter().map(|name| (*name).to_owned()));
-    let known: Vec<&String> = have
-        .iter()
-        .filter(|oid| an_oid(oid) && holds_commit(repo, oid))
-        .collect();
+    let known: Vec<&String> = have.iter().filter(|oid| a_held_commit(repo, oid)).collect();
     if !known.is_empty() {
         args.push("--not".into());
         args.extend(known.into_iter().cloned());
@@ -947,6 +958,12 @@ pub fn bundle_branch(
     })
 }
 
+/// **Whether a head the runner named is a commit `repo` holds** (#9364): a full commit id, and
+/// one of `repo`'s. Anything else the runner answers, such as `HEAD` or a ref name, is no head.
+pub fn a_held_commit(repo: &Path, oid: &str) -> bool {
+    an_oid(oid) && holds_commit(repo, oid)
+}
+
 /// Whether `repo` holds commit `oid`.
 fn holds_commit(repo: &Path, oid: &str) -> bool {
     run(repo, &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_ok_and(|ran| ran.ok())
@@ -956,6 +973,13 @@ fn holds_commit(repo: &Path, oid: &str) -> bool {
 /// header, as git's bundle format writes it (a `-` line each, before the blank line that ends
 /// it), never from what git says of it. Only full commit names are read.
 fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
+    let mut needs = prerequisite_lines(path)?;
+    needs.retain(|oid| an_oid(oid));
+    Ok(needs)
+}
+
+/// What each prerequisite line of the bundle at `path` names, whether a full commit name or not.
+fn prerequisite_lines(path: &Path) -> Result<Vec<String>, Refused> {
     use std::io::BufRead;
     let unread = |why: std::io::Error| Refused::Git(format!("the bundle could not be read: {why}"));
     let mut lines =
@@ -967,10 +991,7 @@ fn prerequisites_of(path: &Path) -> Result<Vec<String>, Refused> {
         }
         if let Some(rest) = line.strip_prefix(b"-") {
             let oid = rest.split(|byte| *byte == b' ').next().unwrap_or_default();
-            let oid = String::from_utf8_lossy(oid).into_owned();
-            if an_oid(&oid) {
-                needs.push(oid);
-            }
+            needs.push(String::from_utf8_lossy(oid).into_owned());
         }
     }
     Ok(needs)
@@ -1399,6 +1420,94 @@ fn made(repo: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **The host takes a forge fetch's wants into `repo`** (#9362, D6.6 and D6.10 of #9337): the one
+/// entry that writes `refs/purlis/forge/<role>`, which no send over the link may name
+/// ([`carried`]). Each of `refs` is a forge ref at the commit it names, with the quarantine's ref
+/// the bundle at `bundle` carries that commit under; the bundle may carry those refs and no other,
+/// checked and taken as every bundle is ([`FETCHES_WITH`]). A commit the clone holds already is
+/// set with no bundle. Answers every forge ref `repo` holds after.
+#[cfg(unix)]
+pub(crate) fn receive_forge(
+    repo: &Path,
+    bundle: Option<&Path>,
+    refs: &[(Ref, String)],
+) -> Result<Vec<Ref>, Refused> {
+    use purlis_host::protocol::session::ForgeRole;
+    let roles = [
+        ForgeRole::Upstream,
+        ForgeRole::Default,
+        ForgeRole::BaseUpstream,
+        ForgeRole::BaseDefault,
+    ];
+    for (one, from) in refs {
+        let role = one.name.strip_prefix(quarantine::FORGE).unwrap_or_default();
+        if !roles.iter().any(|known| known.word() == role)
+            || !an_oid(&one.oid)
+            || *from != format!("{}{}", quarantine::HELD, one.oid)
+        {
+            return Err(not_allowed(format!(
+                "`{}` is not a forge ref at a commit the quarantine holds, so nothing was taken",
+                one.name
+            )));
+        }
+    }
+    made(repo)?;
+    let mut carried_by_bundle: Vec<&str> = Vec::new();
+    if let Some(path) = bundle {
+        let heads = heads_of(repo, path)?;
+        for head in &heads {
+            if !refs
+                .iter()
+                .any(|(one, from)| *from == head.name && one.oid == head.oid)
+            {
+                return Err(not_allowed(format!(
+                    "the bundle carries `{}`, which was not named, so nothing was taken from it",
+                    head.name
+                )));
+            }
+        }
+        base_held(repo, path)?;
+        let text = path
+            .to_str()
+            .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
+        let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
+        args.extend(
+            [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                text,
+            ]
+            .map(str::to_owned),
+        );
+        for (one, from) in refs {
+            if heads.iter().any(|head| head.name == *from) {
+                args.push(format!("+{from}:{}", one.name));
+                carried_by_bundle.push(one.name.as_str());
+            }
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
+        if !ran.ok() {
+            return Err(git_failed("take what the forge sent", &ran));
+        }
+    }
+    for (one, _) in refs
+        .iter()
+        .filter(|(one, _)| !carried_by_bundle.contains(&one.name.as_str()))
+    {
+        if holds_commit(repo, &one.oid) && whole(repo, std::slice::from_ref(&one.oid))? {
+            let ran = run(repo, &["update-ref", &one.name, &one.oid])?;
+            if !ran.ok() {
+                return Err(git_failed(&format!("move {}", one.name), &ran));
+            }
+        }
+    }
+    refs_under(repo, &[quarantine::FORGE])
+}
+
 /// Every branch and snapshot `repo` holds.
 pub fn held_refs(repo: &Path) -> Result<Vec<Ref>, Refused> {
     refs_under(repo, &["refs/heads/", SNAPSHOTS])
@@ -1526,16 +1635,9 @@ pub fn take_back(
     take_back_as(repo, pool, Taking::default(), bundle, heads)
 }
 
-/// [`take_back`], where `beside` leaves every branch it did not name: a draining runner's come
-/// back beside those of the pool's runner now (#4248), and neither's fetch removes the other's.
-fn take_back_as(
-    repo: &Path,
-    pool: &str,
-    taking: Taking,
-    bundle: Option<&Path>,
-    heads: &[Ref],
-) -> Result<Vec<Ref>, Refused> {
-    let beside = taking.beside;
+/// **The pool whose name `pool`'s branches are kept under in `repo`**, or why none can be: asked
+/// before a runner is, so nothing is offered where nothing would be kept (#9793).
+fn kept_under<'a>(repo: &Path, pool: &'a str) -> Result<&'a str, Refused> {
     if !pool_ok(pool) {
         return Err(not_allowed(format!(
             "`{pool}` is not a pool's name refs can be kept under, so nothing was fetched"
@@ -1548,6 +1650,20 @@ fn take_back_as(
              would write over, so nothing was fetched: rename the pool or the remote"
         )));
     }
+    Ok(pool_itself)
+}
+
+/// [`take_back`], where `beside` leaves every branch it did not name: a draining runner's come
+/// back beside those of the pool's runner now (#4248), and neither's fetch removes the other's.
+fn take_back_as(
+    repo: &Path,
+    pool: &str,
+    taking: Taking,
+    bundle: Option<&Path>,
+    heads: &[Ref],
+) -> Result<Vec<Ref>, Refused> {
+    let beside = taking.beside;
+    let pool_itself = kept_under(repo, pool)?;
     // The pool's own runner never writes where a chat's fresh runner's branches are kept (#4569).
     let own = |name: &str| {
         pool != pool_itself || !name.strip_prefix(HEADS).is_some_and(of_a_fresh_runner)
@@ -1759,7 +1875,15 @@ pub fn fetch_back_beside(
 }
 
 /// [`fetch_back`] from a pool the clone's workspace no longer runs on (#4590): the pool is told
-/// only what came back from it, and nothing of what happened here since.
+/// only what it already has, and nothing of what happened here since: what came back from it, and
+/// what this desktop sent it ([`SENT_TO`], [`AT_RUNNER`], [`RAN_AT_RUNNER`]), so the first fetch
+/// carries what was made there and not the whole history (#9793). With none of that here, it is
+/// offered nothing. A fetch from a pool offers only what was sent there, and a branch whose commit
+/// neither came nor is reached from the offer refuses the whole fetch: a runner leaves out of its
+/// bundle only what the offer reaches.
+///
+/// **What a fetch keeps is held to what was offered.** A bundle cut against a commit the offer
+/// does not reach is refused, in the same words whether or not this machine holds that commit.
 pub fn fetch_back_left(
     repo: &Path,
     pool: &str,
@@ -1767,15 +1891,234 @@ pub fn fetch_back_left(
     scratch: &Path,
     through: impl FnOnce(Vec<String>, &Path) -> Result<(Vec<Ref>, bool), String>,
 ) -> Result<Vec<Ref>, Refused> {
-    let its_own = format!("refs/remotes/{pool}/");
-    fetch_back_as(
+    if !a_repository(repo) {
+        return Ok(Vec::new());
+    }
+    kept_under(repo, pool)?;
+    let its_own = [
+        format!("refs/remotes/{pool}/"),
+        format!("{AT_RUNNER}{pool}/"),
+        format!("{RAN_AT_RUNNER}{pool}/"),
+        format!("{SENT_TO}{pool}/"),
+    ];
+    let its_own: Vec<&str> = its_own.iter().map(String::as_str).collect();
+    let have = oids_under(repo, &its_own)?;
+    let offered = have.clone();
+    let through = |have: Vec<String>, into: &Path| {
+        let (heads, wrote) = through(have, into)?;
+        held_to_offer(repo, &heads, wrote.then_some(into), &offered, scratch)?;
+        Ok((heads, wrote))
+    };
+    fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
+}
+
+/// **What a fetch keeps is held to what was offered**: before anything of it is kept, the bundle
+/// at `bundle`, where the runner wrote one, is cut against commits `offered` reaches alone, its
+/// pack carries all that the refs it names need beyond them, and each head the runner named and
+/// the bundle did not carry is a commit `offered` reaches. Each refusal is in the same words
+/// whether or not this machine holds what it was about.
+fn held_to_offer(
+    repo: &Path,
+    heads: &[Ref],
+    bundle: Option<&Path>,
+    offered: &[String],
+    scratch: &Path,
+) -> Result<(), String> {
+    let needs = match bundle {
+        Some(bundle) => prerequisite_lines(bundle).map_err(|why| why.to_string())?,
+        None => Vec::new(),
+    };
+    if !needs.is_empty() && !all_reached_from(repo, &needs, offered) {
+        return Err(CUT_AGAINST_MORE.to_owned());
+    }
+    let carries = match bundle {
+        Some(bundle) => heads_of(repo, bundle).map_err(|why| why.to_string())?,
+        None => Vec::new(),
+    };
+    // Each name the header gives is one a fetch may keep, before git is given it in a refspec.
+    if let Some(one) = carries
+        .iter()
+        .find(|one| carried(&one.name).is_err() && !crate::files::turns::a_turn_ref(&one.name))
+    {
+        return Err(format!(
+            "the runner sent `{}`, which is not a branch, so nothing was fetched",
+            one.name
+        ));
+    }
+    none_unoffered(repo, heads, &carries, offered)?;
+    if let Some(bundle) = bundle
+        && !carries.is_empty()
+        && !carries_all_it_needs(repo, bundle, &needs, &carries, scratch)
+            .map_err(|why| why.to_string())?
+    {
+        return Err(CARRIES_TOO_LITTLE.to_owned());
+    }
+    Ok(())
+}
+
+/// **No head the runner named is at a commit it neither carried nor was offered**: of `heads`,
+/// each the bundle did not carry, `carries`, must be a commit, one of `offered` or reached from
+/// them (a tag of one is none), or
+/// the whole fetch is refused before anything of it is kept, in the same words whether or not
+/// this machine holds that commit.
+fn none_unoffered(
+    repo: &Path,
+    heads: &[Ref],
+    carries: &[Ref],
+    offered: &[String],
+) -> Result<(), String> {
+    let left: Vec<&Ref> = heads
+        .iter()
+        .filter(|head| !carries.contains(head))
+        .collect();
+    let oids: Vec<String> = left.iter().map(|head| head.oid.clone()).collect();
+    // One git for every head where all are offered, which is every honest fetch.
+    if oids.is_empty() || all_reached_from(repo, &oids, offered) {
+        return Ok(());
+    }
+    match left
+        .into_iter()
+        .find(|head| !reached_from(repo, &head.oid, offered))
+    {
+        Some(head) => Err(format!(
+            "the runner named `{}` at a commit it did not send and was not sent, so nothing was \
+             fetched",
+            head.name
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Why a fetch from a pool is refused whose bundle was cut against a commit the offer does not
+/// reach: the same words whether or not this machine holds it.
+const CUT_AGAINST_MORE: &str =
+    "the runner's bundle was cut against a commit it was not offered, so nothing was fetched";
+
+/// Why a fetch from a pool is refused whose bundle does not itself carry all that its branches
+/// need beyond its prerequisites: the same words whatever this machine holds.
+const CARRIES_TOO_LITTLE: &str = "the runner's bundle does not carry all that its branches need \
+     beyond what it was offered, so nothing was fetched";
+
+/// **Whether the bundle at `bundle` carries all that its refs `carries` need beyond `bases`**,
+/// its prerequisites, each of which the offer reaches. The bundle is fetched into a repository
+/// made in `scratch` that holds those commits and their files alone, fetched from `repo` with
+/// no history (`--depth=1`), so git finds no object and no delta's base in anything else this
+/// machine holds; the repository goes after. git's exit status alone: nothing of the pack is
+/// read here.
+fn carries_all_it_needs(
+    repo: &Path,
+    bundle: &Path,
+    bases: &[String],
+    carries: &[Ref],
+    scratch: &Path,
+) -> Result<bool, Refused> {
+    let apart = scratch.join("offered");
+    let _ = std::fs::remove_dir_all(&apart);
+    let made = run(scratch, &["init", "--quiet", &text_of(&apart)?])?;
+    if !made.ok() {
+        return Err(git_failed(
+            "make a repository to check the bundle in",
+            &made,
+        ));
+    }
+    let answer = taken_apart(repo, &apart, bundle, bases, carries);
+    let _ = std::fs::remove_dir_all(&apart);
+    answer
+}
+
+/// [`carries_all_it_needs`], in the repository made at `apart`.
+fn taken_apart(
+    repo: &Path,
+    apart: &Path,
+    bundle: &Path,
+    bases: &[String],
+    carries: &[Ref],
+) -> Result<bool, Refused> {
+    let fetch = |rest: Vec<String>| -> Result<git::Run, Refused> {
+        let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
+        args.extend(rest);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        git::run_network(apart, None, &args).map_err(git_missing)
+    };
+    let fetching = [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+    ]
+    .map(str::to_owned);
+    if !bases.is_empty() {
+        // Each base by its commit, which the clone serves only so asked.
+        let mut rest = vec![
+            "-c".to_owned(),
+            "uploadpack.allowAnySHA1InWant=true".to_owned(),
+        ];
+        rest.extend(fetching.clone());
+        rest.extend(["--depth=1".to_owned(), text_of(repo)?]);
+        rest.extend(bases.iter().cloned());
+        let ran = fetch(rest)?;
+        if !ran.ok() {
+            return Err(git_failed("hold what the pool was offered apart", &ran));
+        }
+    }
+    let mut rest = fetching.to_vec();
+    rest.push(text_of(bundle)?);
+    rest.extend(
+        carries
+            .iter()
+            .enumerate()
+            .map(|(n, one)| format!("+{}:refs/purlis/offered/{n}", one.name)),
+    );
+    Ok(fetch(rest)?.ok())
+}
+
+/// `path` as git is given it, or a refusal where it is not text.
+fn text_of(path: &Path) -> Result<String, Refused> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Refused::Git(format!("{} is not a path git can be given", path.display())))
+}
+
+/// Whether `oid`, a full commit name, is one of `from`, or one they reach.
+fn reached_from(repo: &Path, oid: &str, from: &[String]) -> bool {
+    all_reached_from(repo, std::slice::from_ref(&oid.to_owned()), from)
+}
+
+/// Whether each of `oids`, full commit names, is one of `from`, or one they reach: false where
+/// `repo` does not hold one, as where it does and `from` does not reach it, and false where one
+/// is a tree, a blob or a tag, which git would answer for by the commit it names or by none.
+fn all_reached_from(repo: &Path, oids: &[String], from: &[String]) -> bool {
+    if from.is_empty() || oids.is_empty() || !oids.iter().all(|oid| an_oid(oid)) {
+        return false;
+    }
+    if !all_commits(repo, oids) {
+        return false;
+    }
+    let mut args = vec!["rev-list", "--max-count=1"];
+    args.extend(oids.iter().map(String::as_str));
+    args.push("--not");
+    args.extend(from.iter().map(String::as_str));
+    args.push("--");
+    run(repo, &args).is_ok_and(|ran| ran.ok() && ran.out.trim().is_empty())
+}
+
+/// Whether each of `oids` is itself a commit `repo` holds: one git, which answers a name it does
+/// not hold as missing, and a tree, a blob or a tag as what it is.
+fn all_commits(repo: &Path, oids: &[String]) -> bool {
+    let asked: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+    let Ok(ran) = git::run_with_input(
         repo,
-        pool,
-        Taking::beside(beside),
-        &its_own,
-        scratch,
-        through,
-    )
+        &["cat-file", "--batch-check=%(objecttype)"],
+        asked.into_bytes(),
+        git::READ,
+    ) else {
+        return false;
+    };
+    let said = String::from_utf8_lossy(&ran.out);
+    ran.code == Some(0)
+        && said.lines().count() == oids.len()
+        && said.lines().all(|kind| kind == "commit")
 }
 
 fn fetch_back_as(
@@ -1789,10 +2132,35 @@ fn fetch_back_as(
     if !a_repository(repo) {
         return Ok(Vec::new());
     }
-    let mut have: Vec<String> = refs_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?
+    kept_under(repo, pool)?;
+    let have = oids_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?;
+    // What a fetch keeps is held to what was offered here too, as from a pool left.
+    let offered = have.clone();
+    let through = |have: Vec<String>, into: &Path| {
+        let (heads, wrote) = through(have, into)?;
+        held_to_offer(repo, &heads, wrote.then_some(into), &offered, scratch)?;
+        Ok((heads, wrote))
+    };
+    fetch_back_having(repo, pool, taking, have, scratch, through)
+}
+
+/// What the refs of `repo` under `prefixes` are at.
+fn oids_under(repo: &Path, prefixes: &[&str]) -> Result<Vec<String>, Refused> {
+    Ok(refs_under(repo, prefixes)?
         .into_iter()
         .map(|one| one.oid)
-        .collect();
+        .collect())
+}
+
+/// A fetch back that tells the runner `repo` has `have`.
+fn fetch_back_having(
+    repo: &Path,
+    pool: &str,
+    taking: Taking,
+    mut have: Vec<String>,
+    scratch: &Path,
+    through: impl FnOnce(Vec<String>, &Path) -> Result<(Vec<Ref>, bool), String>,
+) -> Result<Vec<Ref>, Refused> {
     have.sort();
     have.dedup();
     let into = scratch.join("fetch.bundle");
@@ -1827,30 +2195,36 @@ pub fn on_a_runner(repo: &Path, pool: &str) -> Vec<OnARunner> {
     kept.into_iter()
         .filter_map(|one| {
             let branch = one.name.strip_prefix(&prefix)?.to_owned();
-            let here = format!("{HEADS}{branch}");
-            let base = if holds_ref(repo, &here) {
-                here
-            } else {
-                "HEAD".to_owned()
-            };
-            let counted = run(
-                repo,
-                &[
-                    "rev-list",
-                    "--count",
-                    &format!("{base}..{}", one.name),
-                    "--",
-                ],
-            )
-            .ok()?;
-            let ahead = counted.line().parse().unwrap_or_default();
-            Some(OnARunner {
-                branch,
-                oid: one.oid,
-                ahead,
-            })
+            on_a_runner_as(repo, branch, one)
         })
         .collect()
+}
+
+/// `branch` of a runner, as `kept` holds it in `repo`, with what it has that the desktop's branch
+/// of that name, or what the desktop has checked out where it has none, does not.
+fn on_a_runner_as(repo: &Path, branch: String, kept: Ref) -> Option<OnARunner> {
+    let here = format!("{HEADS}{branch}");
+    let base = if holds_ref(repo, &here) {
+        here
+    } else {
+        "HEAD".to_owned()
+    };
+    let counted = run(
+        repo,
+        &[
+            "rev-list",
+            "--count",
+            &format!("{base}..{}", kept.name),
+            "--",
+        ],
+    )
+    .ok()?;
+    let ahead = counted.line().parse().unwrap_or_default();
+    Some(OnARunner {
+        branch,
+        oid: kept.oid,
+        ahead,
+    })
 }
 
 /// **[`on_a_runner`], for a pool `repo`'s workspace no longer runs on** (#4590): what came back
@@ -1907,6 +2281,12 @@ pub struct Moves {
     /// Where outside its home the runner's user may write, found once for each cutoff and kept,
     /// since that can't grow (#5030).
     writable: std::sync::Mutex<Option<held::Writable>>,
+    /// **The host's code store** (#9362, [`store`]): where a forge fetch keeps its quarantine.
+    /// None, and no fetch is made.
+    code_store: Option<std::path::PathBuf>,
+    /// The fixture forge's authority, which a test build alone may give (`FetchAddress::fixture`).
+    #[cfg(feature = "fenced")]
+    fixture_authority: Option<String>,
 }
 
 #[cfg(unix)]
@@ -1915,7 +2295,27 @@ impl Moves {
     /// its file system from `/` too.
     pub fn on_this_runner() -> Moves {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let code_store = store::root(&crate::sandbox::Machine::this());
+        // The quarantine's ends are checked as the host starts (#9362, D6.16).
+        if let Some(store) = &code_store
+            && let Some(data) = store.parent()
+        {
+            let removed = quarantine::sweep(
+                store,
+                &data.join(crate::datahome::PROJECTS),
+                std::time::SystemTime::now(),
+            );
+            if removed > 0 {
+                tracing::info!(
+                    removed,
+                    "purlis: forge repositories no project uses were removed"
+                );
+            }
+        }
         Moves {
+            code_store,
+            #[cfg(feature = "fenced")]
+            fixture_authority: None,
             own: home
                 .as_deref()
                 .map(|home| held::purlis_keeps_for_itself(&crate::envvar::var, home))
@@ -1930,12 +2330,62 @@ impl Moves {
     /// For a host in the home `home`, looking through nothing outside it.
     pub fn in_home(home: std::path::PathBuf) -> Moves {
         Moves {
+            code_store: None,
+            #[cfg(feature = "fenced")]
+            fixture_authority: None,
             home: Some(home),
             beyond: None,
             first: std::sync::OnceLock::new(),
             own: Vec::new(),
             writable: std::sync::Mutex::new(None),
         }
+    }
+
+    /// This, keeping its code store at `store` (#9362): a host's own, made by it.
+    pub fn keeping_its_code_store_in(self, store: std::path::PathBuf) -> Moves {
+        Moves {
+            code_store: Some(store),
+            ..self
+        }
+    }
+
+    /// This, trusting the fixture forge's authority `pem` for every fetch: a test build's only.
+    #[cfg(feature = "fenced")]
+    pub fn trusting_the_fixture_forge(self, pem: &str) -> Moves {
+        Moves {
+            fixture_authority: Some(pem.to_owned()),
+            ..self
+        }
+    }
+
+    /// The address a forge fetch is made from, checked (#9362).
+    fn fetch_address(
+        &self,
+        address: &str,
+    ) -> Result<crate::forge::fetchaddress::FetchAddress, purlis_host::protocol::session::Refusal>
+    {
+        #[cfg(feature = "fenced")]
+        let made = match &self.fixture_authority {
+            Some(pem) => crate::forge::fetchaddress::FetchAddress::fixture(address, pem),
+            None => crate::forge::fetchaddress::FetchAddress::new(address),
+        };
+        #[cfg(not(feature = "fenced"))]
+        let made = crate::forge::fetchaddress::FetchAddress::new(address);
+        made.map_err(|why| {
+            code_refused(Refused::NotAllowed(format!(
+                "the forge's address is not one a runner fetches from ({why}), so nothing was \
+                 fetched"
+            )))
+        })
+    }
+
+    /// The host's code store, or the refusal of a host that keeps none.
+    fn code_store(&self) -> Result<&Path, purlis_host::protocol::session::Refusal> {
+        self.code_store.as_deref().ok_or_else(|| {
+            code_refused(Refused::Git(
+                "this runner keeps no code store, so nothing was fetched from the forge".into(),
+            ))
+        })
     }
 
     /// This, looking through `root` too as the rest of its file system.
@@ -2016,6 +2466,61 @@ impl purlis_host::Code for Moves {
     {
         let at = repo_in(project, repo).map_err(code_refused)?;
         heads_held(&at).map(wire_refs).map_err(code_refused)
+    }
+
+    fn forge_repository(
+        &self,
+        address: &str,
+    ) -> Result<std::path::PathBuf, purlis_host::protocol::session::Refusal> {
+        let address = self.fetch_address(address)?;
+        quarantine::repository_of(self.code_store()?, &address).map_err(code_refused)
+    }
+
+    fn fetch_forge(
+        &self,
+        project: &Path,
+        repo: &str,
+        fetch: &purlis_host::ForgeFetch<'_>,
+    ) -> Result<
+        Vec<purlis_host::protocol::session::ForgeWant>,
+        purlis_host::protocol::session::Refusal,
+    > {
+        use purlis_host::protocol::session;
+        let address = self.fetch_address(fetch.address)?;
+        let store = self.code_store()?;
+        let at = repo_in(project, repo).map_err(code_refused)?;
+        quarantine::fetch(
+            store,
+            &at,
+            &quarantine::Fetch {
+                address: &address,
+                wants: fetch.wants,
+                bases: fetch.bases,
+                most_bytes: fetch.most_bytes,
+                until: fetch.until,
+                dropped: fetch.dropped,
+                told: fetch.told,
+                project: fetch.project,
+            },
+        )
+        .map_err(|ended| match ended {
+            quarantine::Ended::Refused(why) => code_refused(why),
+            ended @ quarantine::Ended::OverSize { .. } => session::Refusal {
+                code: session::OVER_SIZE.into(),
+                why: ended.to_string(),
+                data: None,
+            },
+            ended @ quarantine::Ended::OutOfTime => session::Refusal {
+                code: session::OUT_OF_TIME.into(),
+                why: ended.to_string(),
+                data: None,
+            },
+            ended @ quarantine::Ended::Dropped => session::Refusal {
+                code: session::NOT_STARTED.into(),
+                why: ended.to_string(),
+                data: None,
+            },
+        })
     }
 
     fn give(

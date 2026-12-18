@@ -14,6 +14,7 @@
 //! the harness's own documented variables for that sign-in.
 
 use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 use serde::{Deserialize, Serialize};
 
@@ -191,7 +192,7 @@ mod tests;
 /// among them.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Handed {
-    pairs: Vec<(String, String)>,
+    pairs: Vec<(String, Zeroizing<String>)>,
     /// The vault entry each of `pairs` was read from, in step with it: what a kept screen's mask
     /// names, and what a launch after a crash reads again to mask it (#6309).
     entries: Vec<crate::secrets::handedto::Entry>,
@@ -203,7 +204,7 @@ impl Handed {
     pub fn of(read: Vec<(String, crate::secrets::handedto::Entry, String)>) -> Self {
         let mut handed = Self::default();
         for (variable, entry, value) in read {
-            handed.pairs.push((variable, value));
+            handed.pairs.push((variable, Zeroizing::new(value)));
             handed.entries.push(entry);
         }
         handed
@@ -381,7 +382,8 @@ pub fn read(
         resolved.push(format!("{}/{}", reference.vault, reference.key));
     }
     // The values are what the record is scrubbed of; it names the entries.
-    let values: Vec<String> = pairs.iter().map(|(_, value)| value.clone()).collect();
+    let values: Zeroizing<Vec<String>> =
+        Zeroizing::new(pairs.iter().map(|(_, value)| value.to_string()).collect());
     cmd::trace_secret_use(
         ctx,
         PROFILE_SIGN_IN,
@@ -464,7 +466,7 @@ pub fn handed_onto(
         handed
             .pairs
             .iter()
-            .map(|(name, value)| (name.into(), value.into())),
+            .map(|(name, value)| (name.into(), value.as_str().into())),
     );
     env
 }

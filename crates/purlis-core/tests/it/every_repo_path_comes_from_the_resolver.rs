@@ -53,6 +53,12 @@ const ALLOWED: &[(&str, usize, &str)] = &[
          end finds on its own disk with `repofolder::folder` (`folder_of`), never a path",
     ),
     (
+        "crates/purlis-core/src/pools.rs",
+        1,
+        "`a_workspaces_repo` rewrites a repo's path in either layout to the name a send and a \
+         seed carry, `workspaces/<ws>/<repo>`, which each end finds on its own disk, never a path",
+    ),
+    (
         "crates/purlis-core/src/held.rs",
         1,
         "names a workspace's own store, never a repo",

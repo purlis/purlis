@@ -1,0 +1,39 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, refused (403) to a sign-in below Maintainer, and branches.md: Get a single repository branch, for a name not made yet (404 Branch Not Found)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"403 Forbidden\"}",
+        "err": "glab: 403 Forbidden (HTTP 403)",
+        "status": 403
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/repository/branches/task%2Fx"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"404 Branch Not Found\"}",
+        "err": "glab: 404 Branch Not Found (HTTP 404)",
+        "status": 404
+      }
+    }
+  ]
+}

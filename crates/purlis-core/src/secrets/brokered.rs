@@ -1103,7 +1103,7 @@ fn fills_missing(asker: &Asker, ctx: &Ctx, wanted: &Wanted) -> Vec<super::ask::r
         if read_out_of_reach(ctx, persona, &wanted.vault, &[key]).is_some() {
             continue;
         }
-        let lacks = cmd::get_value(ctx, &v, key).map(zeroize::Zeroizing::new);
+        let lacks = cmd::get_value(ctx, &v, key);
         if lacks
             .as_ref()
             .is_err_and(|e| matches!(e.kind, super::Kind::NotFound | super::Kind::BrokenLink))
@@ -2841,7 +2841,7 @@ fn read_for_fill(
     if let Some(why) = read_out_of_reach(&ctx, persona, vault, &[key]) {
         return Err(why);
     }
-    let got = cmd::get_value(&ctx, &provider, key).map(zeroize::Zeroizing::new);
+    let got = cmd::get_value(&ctx, &provider, key);
     // And again once read: a link written meanwhile is seen, and what was read goes unused.
     if let Some(why) = read_out_of_reach(&ctx, persona, vault, &[key]) {
         return Err(why);
@@ -2892,7 +2892,9 @@ fn read_login(
     let read_once = |key: &str| {
         let mut once = || cmd::get_value(ctx, &v, key);
         let Some(missing) = missing else {
-            return once().map(Secret::new).map_err(|e| refused(&e));
+            return once()
+                .map(|mut value| Secret::new(std::mem::take(&mut *value)))
+                .map_err(|e| refused(&e));
         };
         let need = super::ask::Need {
             chat: Some(asker.chat),
@@ -2913,7 +2915,7 @@ fn read_login(
         };
         missing
             .read_asking(need, &mut once)
-            .map(Secret::new)
+            .map(|mut value| Secret::new(std::mem::take(&mut *value)))
             .map_err(|unread| match unread {
                 super::ask::Unread::Vault(e) => refused(&e),
                 super::ask::Unread::Asked(line) => format!("{line}, so nothing was filled"),
@@ -3594,6 +3596,8 @@ pub struct Sent<'a> {
     pub pool: &'a str,
     /// That runner's device id.
     pub runner: &'a str,
+    /// Sent under the person's standing Allow, with no Ask for this run (#3409).
+    pub standing: bool,
 }
 
 /// **The request a run's values answer, as both chains name it** (#3406): the first 8 bytes of
@@ -3638,7 +3642,7 @@ impl Forwarded {
     /// chat's own session in project `root`, naming the vault, the keys, the runner's device id,
     /// its pool, the chat, its persona, the tool and the request. Kept by the 30-day sweep, as
     /// every hand-out is, until it is audited (V71).
-    pub fn record(&self, root: &Path, sent: &Sent<'_>) {
+    pub fn record(&self, root: &Path, sent: &Sent<'_>) -> bool {
         let chat = self.chat.to_string();
         let ctx = Ctx::new(root, Env::of(&[(crate::active::SESSION_ID_ENV, &chat)]));
         cmd::trace_secret_use(
@@ -3659,8 +3663,9 @@ impl Forwarded {
                 ("persona", Value::String(sent.persona.to_owned())),
                 ("tool", Value::String(self.tool.clone())),
                 ("request", Value::String(self.request.clone())),
+                ("standing_allow", Value::Bool(sent.standing)),
             ],
-        );
+        )
     }
 }
 
@@ -3770,6 +3775,22 @@ pub(crate) fn serve_recorded(
             program: &command[0],
         },
     );
+    // A tool's run that fails on its vault says where it came from (#8262): run by its plain
+    // name, "no vault named …" alone reads as the network refusing.
+    if let Ok(ready) = &declared {
+        vault_refused = vault_refused.map(|why| {
+            let name = &ready.tool.name;
+            // Where it is declared, as [`tools::keyed`]'s own sentences name it.
+            format!(
+                "{why} This run is {persona}'s tool {name}, declared at \
+                 {}.{}.{persona}.{}.{name} in {}.",
+                crate::sandbox::TABLE,
+                crate::sandbox::persona::KEY,
+                crate::sandbox::tools::KEY,
+                crate::sandbox::FILE,
+            )
+        });
+    }
     // Only a run a person can allow gets past a vault its persona may not use: never a server's,
     // and never where policy locks a vault to its persona (ADR 0112).
     let may_ask_for_the_vault = missing.is_some()
@@ -4075,12 +4096,19 @@ pub(crate) fn serve_recorded(
     } else {
         crate::sandbox::tools::a_run_starts_from
     };
+    // Nor the chat's own value for a variable its tool declares (#6963): a run that leaves a
+    // value out runs without that variable, never with the chat's in its place.
+    let tools_own: Vec<&str> = its_repository
+        .iter()
+        .flat_map(|ready| &ready.tool.values)
+        .map(|value| value.var.as_str())
+        .collect();
     let mut base: Vec<(OsString, OsString)> = wanted
         .environment
         .into_iter()
         .filter(|(k, _)| {
             let k = k.to_string_lossy();
-            may_hand_on(&k) && starts_from(&k)
+            may_hand_on(&k) && starts_from(&k) && !tools_own.contains(&k.as_ref())
         })
         .collect();
     for (k, v) in its_entry_sets.into_iter().filter(|(k, _)| may_hand_on(k)) {
@@ -4109,6 +4137,11 @@ pub(crate) fn serve_recorded(
     }
     for (k, v) in crate::sandbox::tools::home_of_its_own(beside.tmp()) {
         exec::set_var(&mut base, &k, v);
+    }
+    // What makes Java and .NET connect over IPv4 at the floor on macOS, as its chat has it: set
+    // here, after the chat's own options were left out, so a run's are purlis's alone.
+    if crate::sandbox::ipv4::wanted(confines.level) {
+        base = crate::sandbox::ipv4::arm(base);
     }
     // Its git held to the repository judged above (#3868).
     for (k, v) in held_to {
@@ -4217,7 +4250,7 @@ pub(crate) fn serve_recorded(
                     if let Some(why) = read_out_of_reach(&ctx, persona, &wanted.vault, &[key]) {
                         return Err(super::VaultError::new(why));
                     }
-                    let got = cmd::get_value(&ctx, v, key).map(zeroize::Zeroizing::new);
+                    let got = cmd::get_value(&ctx, v, key);
                     // And again once read: a link written meanwhile is seen (#5795).
                     if let Some(why) = read_out_of_reach(&ctx, persona, &wanted.vault, &[key]) {
                         return Err(super::VaultError::new(why));
@@ -4646,7 +4679,7 @@ fn tunnelled(
     let client = Client::of(program, env_var(&prepared.env, PGSSLMODE).flatten());
     let mut opening = Opening {
         reach: confines.decides(),
-        own: crate::sandbox::hosts::own_addresses(),
+        own: crate::sandbox::hosts::own_addresses_read(),
         reached,
         refusals,
         tunnels: Vec::new(),
@@ -4672,7 +4705,7 @@ fn tunnelled(
             pair.as_ref()
                 .map_or_else(|| value.to_string(), |pair| pair.target.clone()),
         );
-        let mut routed = route(&routed, &client, &opening.reach, &opening.own);
+        let mut routed = route(&routed, &client, &opening.reach, opening.own.as_deref());
         if pair
             .as_ref()
             .is_some_and(|pair| pair.by_name && !client.reads_hostaddr)
@@ -4708,7 +4741,7 @@ fn tunnelled(
                 Some(entry) => format!("{entry} in {}", handed.envvar),
                 None => handed.envvar.clone(),
             };
-            let routed = route(value, &client, &opening.reach, &opening.own);
+            let routed = route(value, &client, &opening.reach, opening.own.as_deref());
             if let Some((pointed, at)) = opening.open(&name, routed)? {
                 // The value it was is wiped as the file is pointed (#3420).
                 let was = zeroize::Zeroizing::new(std::mem::replace(value, pointed.at(at)));
@@ -4766,7 +4799,7 @@ fn handed_body(entries: &[(Option<String>, String)]) -> std::io::Result<String> 
 /// The tunnels one brokered run opens, and what it says of the values it does not point.
 struct Opening<'a> {
     reach: crate::sandbox::reach::Reach,
-    own: Vec<std::net::IpAddr>,
+    own: Option<Vec<std::net::IpAddr>>,
     reached: Option<crate::sandbox::egress::Reached>,
     refusals: &'a crate::sandbox::egress::Refusals,
     tunnels: Vec<crate::sandbox::tunnel::Tunnel>,
@@ -4828,6 +4861,13 @@ impl Opening<'_> {
                 self.notes.push(format!(
                     "{name} points at this machine, a link-local address or a cloud metadata \
                      service, which purlis's sandbox never reaches, so it was handed as it is."
+                ));
+                Ok(None)
+            }
+            Route::Unread(_) => {
+                self.notes.push(format!(
+                    "purlis could not read this machine's own addresses, so it opened no tunnel \
+                     for {name}, which was handed as it is."
                 ));
                 Ok(None)
             }

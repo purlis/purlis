@@ -151,14 +151,21 @@ fn lsof_tells_only_where_it_ends_with_its_own_answer_9648() {
     assert_eq!(holding_in(None, 100, parent), Holding::CouldNotTell);
 }
 
-/// **No `lsof` on the machine is "could not tell"**, never "nothing holds it" (#9648).
+/// **No `lsof` on the machine is "cannot look here"**, never "nothing holds it" (#9648), nor a
+/// passing "could not tell" to wait out (#9690 review): no look on this machine will tell.
 #[test]
-fn a_missing_lsof_could_not_tell_9648() {
+fn a_missing_lsof_cannot_look_here_9690() {
     let root = tempfile::tempdir().expect("a folder");
-    let (_, _, file) = a_shell_piece(root.path());
+    let (conversation, piece, file) = a_shell_piece(root.path());
     assert_eq!(
         held_below(&["/nonexistent/lsof"], &file, std::process::id()),
-        Holding::CouldNotTell
+        Holding::CannotLook
+    );
+    let pieces = [piece];
+    let no_lsof = |file: &Path, program: u32| held_below(&["/nonexistent/lsof"], file, program);
+    assert_eq!(
+        still_running_by(std::process::id(), &pieces, &conversation, &no_lsof),
+        Found::CannotLook
     );
 }
 
@@ -174,4 +181,5 @@ fn a_look_could_not_tell_only_where_none_was_found_running_9648() {
     assert_eq!(says(Holding::Below), Found::Running(vec![&pieces[0]]));
     assert_eq!(says(Holding::NotBelow), Found::Nothing);
     assert_eq!(says(Holding::CouldNotTell), Found::CouldNotTell);
+    assert_eq!(says(Holding::CannotLook), Found::CannotLook);
 }

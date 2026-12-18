@@ -2163,6 +2163,8 @@ function App() {
       linkWorkItem: () => undefined,
       startFresh: () => undefined,
       restartChat: () => undefined,
+      restartWithoutSandbox: () => undefined,
+      restartInSandbox: () => undefined,
       moveChat: () => undefined,
       endChat: () => undefined,
       askPersona: () => undefined,

@@ -63,6 +63,8 @@ mod queries;
 mod report;
 mod scan;
 mod secret;
+#[cfg(unix)]
+mod seedcode;
 mod session;
 mod shellguard;
 mod signing;
@@ -132,6 +134,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         arguments: Vec<std::ffi::OsString>,
     },
+    /// Seed a runner's home with repositories from its predecessor's (#9359). The app runs it in
+    /// a container that holds the two homes and nothing else, as a pool's old runner drains.
+    #[command(name = "seed-code", hide = true)]
+    SeedCode(Box<SeedCodeCommand>),
+
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
     /// session protocol. The app starts its own; this is the same host for a machine with no
@@ -699,6 +706,8 @@ enum Command {
         /// for a new worktree on its own branch (default: this chat's folder, or a worktree
         /// where the persona's definition says `dispatch-isolation: worktree`). From a
         /// workspace whose folder holds several clones, `worktree:<repo>` names the clone.
+        /// `workspace:<name>:worktree` (or `...:worktree:<repo>`) is a branch of its own in
+        /// that workspace. `here` is this chat's folder, whatever the persona's default is.
         #[arg(long = "in", value_name = "WHERE")]
         place: Option<String>,
         /// A long-running task, which works through many pieces and sends `purlis dispatch
@@ -845,6 +854,18 @@ struct NewsCommand {
     /// Retired with the range view (#352).
     #[arg(long, hide = true)]
     until: Option<String>,
+}
+
+/// What `seed-code` is given. Boxed in [`Command`], so clap reads it in a frame of its own: a
+/// test's thread has no stack to spare for more in that one.
+#[derive(Args)]
+struct SeedCodeCommand {
+    /// The predecessor's home.
+    from: std::path::PathBuf,
+    /// The successor's home.
+    into: std::path::PathBuf,
+    /// Each repository: its project's id, then its folder in the project.
+    named: Vec<String>,
 }
 
 #[derive(Args)]
@@ -1514,7 +1535,8 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
 }
 
 /// `purlis serve`'s host, keeping the projects it holds for its desktop in `<data>/projects`
-/// (#2046), where there is a data home.
+/// (#2046), and what a send of code brought before it was cut off in its code store (#9353),
+/// where there is a data home.
 #[cfg(unix)]
 fn kept_in_the_data_home(hosting: purlis_host::Hosting) -> purlis_host::Hosting {
     let Some(data) = purlis_core::datahome::root() else {
@@ -1525,7 +1547,22 @@ fn kept_in_the_data_home(hosting: purlis_host::Hosting) -> purlis_host::Hosting 
         voice::err(format!("this host keeps no projects of its own: {why}"));
         return hosting;
     }
-    hosting.keeping_projects_in(data.join(purlis_core::datahome::PROJECTS))
+    hosting
+        .keeping_projects_in(data.join(purlis_core::datahome::PROJECTS))
+        .keeping_partials_in(partials_folder(&data))
+}
+
+/// Where a host keeps its partials under the data home at `data`, with the code store marked as
+/// its host's before any is kept: the first forge fetch clears an unmarked one whole. The store
+/// is [`purlis_core::codelink::store`]'s to make, which the host does not link.
+#[cfg(unix)]
+fn partials_folder(data: &std::path::Path) -> std::path::PathBuf {
+    use purlis_core::codelink::store;
+    let root = data.join(store::DIR);
+    store::made(&root, store::PARTIALS).unwrap_or_else(|why| {
+        voice::err(format!("this host's code store could not be made: {why}"));
+        root.join(store::PARTIALS)
+    })
 }
 
 /// **How `purlis serve` starts a chat's confinement** (#2217): the core's start of the plan it
@@ -3967,6 +4004,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         Command::Hook { .. }
         | Command::Listen { .. }
         | Command::BuildSlot { .. }
+        | Command::SeedCode(_)
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -5801,6 +5839,11 @@ fn main() -> ExitCode {
         }
         return serve(suspends_after(*suspends_unlinked), *as_a_service);
     }
+    // Needs no project: a seed's container holds two runners' homes and no plane (#9359).
+    #[cfg(unix)]
+    if let Command::SeedCode(seed) = &cli.command {
+        return seedcode::run(&seed.from, &seed.into, &seed.named);
+    }
     // Needs no project: a runner's bridge to its own host, or its pairing (ADR 0078 §2, §3).
     if let Command::Bridge {
         pair,
@@ -6609,4 +6652,25 @@ fn turn_output_of(payload: &str) -> Option<hookwire::Output> {
         payload,
         purlis_core::skills::grade::outcomes::MOST_ANSWER_BYTES,
     )
+}
+
+#[cfg(all(test, unix))]
+mod partials_folder_tests {
+    use super::partials_folder;
+    use purlis_core::codelink::store;
+
+    #[test]
+    fn a_partial_survives_the_first_forge_fetch_on_a_fresh_data_home() {
+        let data = tempfile::tempdir().expect("a data home");
+        let partials = partials_folder(data.path());
+        // As `purlis_host` makes it: emptied as the host starts, then made where it is not there.
+        let _ = std::fs::remove_dir_all(&partials);
+        std::fs::create_dir_all(&partials).expect("the folder");
+        let arriving = partials.join("arriving");
+        std::fs::write(&arriving, b"half a bundle").expect("a partial");
+
+        store::made(&data.path().join(store::DIR), store::QUARANTINE).expect("a quarantine");
+
+        assert!(arriving.exists(), "the forge fetch removed a partial");
+    }
 }

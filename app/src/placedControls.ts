@@ -4,6 +4,7 @@
 import { askSavingTab } from "./saving";
 import { AT_THE_ROOT, askSkillStudio } from "./skillStudio";
 import type { SettingsLink } from "./settings/links";
+import { askVaultBox } from "./vaultBoxAsk";
 import { ASK_WAITS_MS } from "./windowControls";
 
 /**
@@ -25,10 +26,14 @@ export type PlacedControl = {
   goTo: string;
   /** How its accessible name starts, where that is more than its label ("Remove pool"). */
   spoken?: string;
-  /** Which one of several it is, from the message's words: the profile or pool it names. */
+  /** Which one of several it is, from the message's words: the profile, pool or vault it names. */
   about?: RegExp;
   /** Where it stands. */
-  at: { settings: SettingsLink } | { view: "saving" } | { view: "skill-studio"; need: string };
+  at:
+    | { settings: SettingsLink }
+    | { view: "saving" }
+    | { view: "skill-studio"; need: string }
+    | { view: "vault" };
 };
 
 /** Settings › You › This machine › Pools' list, where each pool and its profiles' lines stand. */
@@ -75,6 +80,15 @@ export const PLACED_CONTROLS: readonly PlacedControl[] = [
     goTo: "Make a new key and accept",
     at: { settings: { group: "project.policy", setting: "project.policy.standing" } },
   },
+  {
+    // `doctor/vaults.rs`: a token a store replaced and could not remove. The Doctor's own Open
+    // goes the same way: the vault's tab puts the keyboard on it (`vaultBoxAsk.ts`).
+    words: "Remove it again",
+    names: /\bpress Remove it again\b/,
+    goTo: "Remove it again",
+    about: /\btab of (?:vault|each of these vaults:) '([^']+)'/,
+    at: { view: "vault" },
+  },
 ];
 
 /** The words of the way to `control` on a message that names it. */
@@ -102,6 +116,11 @@ export function goToPlaced(
     return;
   }
   if (project === undefined) return;
+  if (at.view === "vault") {
+    const vault = control.about?.exec(message)?.[1];
+    if (vault !== undefined) askVaultBox(project, vault);
+    return;
+  }
   if (at.view === "saving") askSavingTab(project);
   else askSkillStudio(project, AT_THE_ROOT, "needs", at.need);
   reach(control.words, project);

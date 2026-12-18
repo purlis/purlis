@@ -79,6 +79,7 @@ pub mod dispatchliveness;
 pub mod dispatchmode;
 pub mod dispatchnever;
 pub mod dispatchplace;
+pub mod dispatchpool;
 pub mod dispatchprofiles;
 pub mod dispatchqueue;
 pub mod dispatchrecord;
@@ -154,6 +155,7 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+pub mod homeclients;
 #[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;

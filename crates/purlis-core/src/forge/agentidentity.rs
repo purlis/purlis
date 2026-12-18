@@ -1325,9 +1325,7 @@ fn jwt_of(ctx: &Ctx, app: &str) -> Result<Zeroizing<String>, String> {
     {
         return Err(NO_KEY_HERE.to_owned());
     }
-    let pem = Zeroizing::new(
-        cmd::read_to_mint(ctx, &vault, &key_of(app)).map_err(|e| e.message.to_string())?,
-    );
+    let pem = cmd::read_to_mint(ctx, &vault, &key_of(app)).map_err(|e| e.message.to_string())?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| e.to_string())?

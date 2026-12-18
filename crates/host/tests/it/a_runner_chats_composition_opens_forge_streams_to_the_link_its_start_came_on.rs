@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A chat a runner composes for a start that carries a forge route opens forge streams to the
-//! link its start came on** (1.107, #8734, ADR 0128 D9 as amended 2026-12-03): what composes it
-//! is given an opener, whose every stream reaches that link under the chat's run, and what it
+//! window that started it** (1.107, #8734, ADR 0128 D9 as amended 2026-12-03): what composes it
+//! is given an opener, whose every stream reaches, under the chat's run, the link its start came
+//! on, or the link that window's host made after it (#9702), and what it
 //! holds for the chat (its doors) ends with the chat's confinement. A start with no forge route
 //! is given no opener. A Probe's doors (1.108, #8288) end when its program does, with no close,
 //! before the window is told it ended: no route outlives the probe. The binary's composition is a
@@ -21,9 +22,11 @@ use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{Channel, Compose, HandOn, Hear, Hosting, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::forge::{Door, Forwarded, Opens};
+use purlis_session_protocol::hostlink::{self, Handshake, Identity, LinkKey, Liveness, Pinned};
 use purlis_session_protocol::link::{self, Acceptor};
 use purlis_session_protocol::session::{
-    self, Beside, Client, ConfinePlan, Events, Exit, ProgramKind, Pushed, StartProgram, Told,
+    self, Beside, Client, Command, ConfinePlan, Events, Exit, ProgramKind, Pushed, StartProgram,
+    Told,
 };
 use purlis_session_protocol::view::{Opened, Viewer};
 use purlis_terminal::session::Spec;
@@ -458,4 +461,135 @@ async fn a_chat_whose_program_ended_keeps_its_route_until_it_is_closed() {
     assert!(!confines.ended(&confinement), "its confinement stays");
     assert!(!held_ended.load(Ordering::SeqCst), "its route stays");
     client.close(&program).await.expect("closed");
+}
+
+/// The desktop's relay's names for two windows it relays to the runner.
+const WINDOW: &str = "01JA0WNDW0000000000000000";
+const ANOTHER_WINDOW: &str = "01JA0WNDW0000000000000001";
+
+/// A link between hosts to the runner, as its desktop's relay makes one for `window`: held, and
+/// named to it with `take_back`.
+async fn relayed_link(
+    runner: &Hosting,
+    project: &Path,
+    window: &str,
+) -> (Client, Acceptor, Events) {
+    let identity = |device: &str| Identity {
+        device: device.into(),
+        key: LinkKey::generate().unwrap(),
+    };
+    let (desktop, ours) = (
+        identity("01JA0DESKT0P00000000000000"),
+        identity("01JB0RUNNER0000000000000000"),
+    );
+    let pinned = |identity: &Identity| Pinned {
+        device: identity.device.clone(),
+        key: identity.key.public(),
+    };
+    let (peer, runner_pinned) = (pinned(&desktop), pinned(&ours));
+    let (a_end, b_end) = duplex(256 * 1024);
+    let serving = runner.clone();
+    tokio::spawn(async move {
+        let answered = hostlink::answer(
+            b_end,
+            Handshake::THIS_BUILD,
+            &ours,
+            &peer,
+            Liveness::default(),
+        )
+        .await
+        .unwrap();
+        session::serve(answered.link, serving, None).await
+    });
+    let linked = hostlink::connect(
+        a_end,
+        Handshake::THIS_BUILD,
+        &desktop,
+        &runner_pinned,
+        Liveness::default(),
+    )
+    .await
+    .unwrap();
+    let (client, streams, events) = Client::new(linked);
+    client
+        .hold_project(PROJECT, project.to_str().unwrap())
+        .await
+        .expect("held");
+    client
+        .call(Command::TakeBack {
+            window: window.into(),
+        })
+        .await
+        .expect("named");
+    (client, streams, events)
+}
+
+/// Sends `ping` on a new plain forge stream of the chat and reads what comes back, off the
+/// runtime, as the chat's door does.
+async fn what_a_forge_call_hears(opener: &OpenerSeen) -> String {
+    let opens = opener
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(Weak::upgrade)
+        .expect("the chat's doors keep its opener");
+    tokio::task::spawn_blocking(move || {
+        let mut stream = opens(Door::Plain).expect("opened");
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        stream.write_all(b"ping").unwrap();
+        let mut back = [0u8; 4];
+        stream.read_exact(&mut back).expect("answered");
+        String::from_utf8_lossy(&back).into_owned()
+    })
+    .await
+    .unwrap()
+}
+
+/// **#9702: a runner chat's forge call reaches its window over the link that window has now.**
+/// A link between hosts is renewed ahead of its limit and made again when it drops; the chat
+/// outlives both, so its forge streams must not be bound to the link its start came on. Another
+/// window's link is never handed one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chats_forge_call_reaches_its_window_on_the_link_made_after_its_start() {
+    let opener = OpenerSeen::default();
+    let runs = StandIns::default();
+    let runner = Hosting::with(
+        ComposesWithItsDoors {
+            held_ended: Arc::default(),
+            opener: Arc::clone(&opener),
+            calls_back: CallsBack::default(),
+            ends_slowly: Arc::default(),
+        },
+        runs.clone(),
+        Hears,
+        StandInConfines::default(),
+    );
+    let project = tempfile::tempdir().unwrap();
+
+    let (first, streams, first_events) = relayed_link(&runner, project.path(), WINDOW).await;
+    let window = answers_one_forge_stream(streams);
+    first
+        .start_program(start(Some(forwarded())))
+        .await
+        .expect("started");
+    let streams = window.await.unwrap();
+
+    // The relay renews the window's link, and the one the start came on ends. Another window's
+    // link is made after it, the newest the runner serves.
+    let (_next, next_streams, _next_events) = relayed_link(&runner, project.path(), WINDOW).await;
+    let (_other, mut other_streams, _other_events) =
+        relayed_link(&runner, project.path(), ANOTHER_WINDOW).await;
+    drop((first, first_events, streams));
+    // The runner sees the link end as its bytes stop: nothing tells the test when.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let window = answers_one_forge_stream(next_streams);
+    assert_eq!(what_a_forge_call_hears(&opener).await, "pong");
+    window.await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), other_streams.accept())
+            .await
+            .is_err(),
+        "no other window is handed the chat's forge call"
+    );
 }

@@ -14,10 +14,11 @@
 //!
 //! **Only positive evidence says "still running", and only positive evidence says "ended"**: a
 //! file that is gone or not the chat's own, and a command whose process left the chat's tree,
-//! answer that nothing runs. An `lsof` that is missing, fails or takes longer than
-//! [`crate::restartends::DEADLINE`] answers that purlis could not tell ([`Found::CouldNotTell`],
-//! #9648), which the quiet look reads as no change: a command it noted still running is not
-//! said to have ended on it.
+//! answer that nothing runs. An `lsof` that fails or takes longer than
+//! [`crate::restartends::DEADLINE`] answers that purlis could not tell this time
+//! ([`Found::CouldNotTell`], #9648), on which the quiet look notes nothing: a task is never said
+//! to have ended on it (#9690). A machine with no `lsof` answers that purlis cannot look here
+//! ([`Found::CannotLook`]), on which the quiet look says so at once (#9690 review).
 
 use std::path::Path;
 
@@ -49,8 +50,10 @@ pub enum Holding {
     Below,
     /// None does: `lsof` listed no such process.
     NotBelow,
-    /// `lsof` is missing, failed or took too long: no evidence either way.
+    /// `lsof` failed or took too long: no evidence either way, this time.
     CouldNotTell,
+    /// There is no `lsof` on the machine: no look will ever tell (#9690 review).
+    CannotLook,
 }
 
 /// **`lsof`'s answer for one file, read**: `answered` as [`crate::restartends::within`] gives
@@ -81,8 +84,10 @@ pub enum Found<'a> {
     Running(Vec<&'a Piece>),
     /// None does.
     Nothing,
-    /// None was found running, and of at least one purlis could not tell.
+    /// None was found running, and of at least one purlis could not tell this time.
     CouldNotTell,
+    /// None was found running, and purlis cannot look here: the machine has no `lsof`.
+    CannotLook,
 }
 
 /// **The background shells of `pieces` still running below the chat's program `program`**,
@@ -102,6 +107,7 @@ pub fn still_running_by<'a>(
 ) -> Found<'a> {
     let mut running = Vec::new();
     let mut could_not_tell = false;
+    let mut cannot_look = false;
     for piece in pieces.iter().filter(|piece| piece.kind == Kind::Shell) {
         let Some(real) = piece
             .output
@@ -114,12 +120,17 @@ pub fn still_running_by<'a>(
             Holding::Below => running.push(piece),
             Holding::NotBelow => {}
             Holding::CouldNotTell => could_not_tell = true,
+            Holding::CannotLook => cannot_look = true,
         }
     }
-    match (running.is_empty(), could_not_tell) {
-        (false, _) => Found::Running(running),
-        (true, true) => Found::CouldNotTell,
-        (true, false) => Found::Nothing,
+    if !running.is_empty() {
+        Found::Running(running)
+    } else if cannot_look {
+        Found::CannotLook
+    } else if could_not_tell {
+        Found::CouldNotTell
+    } else {
+        Found::Nothing
     }
 }
 
@@ -130,7 +141,7 @@ const LSOF: &[&str] = &["/usr/sbin/lsof", "/usr/bin/lsof"];
 /// `file` open.
 fn held_below(lsof: &[&str], file: &Path, program: u32) -> Holding {
     let Some(lsof) = lsof.iter().find(|path| Path::new(path).exists()) else {
-        return Holding::CouldNotTell;
+        return Holding::CannotLook;
     };
     // `-w`: no warnings; `-F p`: one `p<pid>` line for each process holding it.
     let mut command = std::process::Command::new(lsof);

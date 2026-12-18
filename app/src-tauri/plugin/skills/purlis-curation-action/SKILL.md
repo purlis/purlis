@@ -1,6 +1,6 @@
 ---
 name: purlis-curation-action
-description: When a person wants a purlis persona to offer a chat in the Curate menu, with a prompt typed, write its curation action. Use when asked to add, change or remove a curation action or Curate menu entry. Not for writing a skill (purlis-skill-studio) or a persona (purlis-persona).
+description: When a person wants a purlis persona to offer a chat in the Curate menu, with a prompt typed, write its curation action. Use when asked to add, change or remove a Curate menu entry. Not for writing a skill (purlis-skill-studio) or a persona (purlis-persona).
 ---
 
 # Adding a curation action
@@ -61,8 +61,9 @@ purlis persona curation remove <persona> <id>
 ```
 
 purlis's own actions are `charter/safe-remove`, `charter/compact`,
-`charter/add-curation-action` and `charter/create-theme`. A persona's action with one of their ids or labels is refused,
-so choose another.
+`charter/add-curation-action`, `charter/create-theme` and `charter/explain-repo`. A persona's
+action with one of their ids or labels is refused, and so is one on a workspace whose label starts
+with "Explain", so choose another.
 
 ## 3. Check it
 

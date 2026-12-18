@@ -472,6 +472,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Whether this desktop sends a persona's tool its vault values on a pool's runner (#2047):
     // the person's answer alone. No chat allows its own tool.
     "answer_pool_tool",
+    "always_allow_pool_tool",
     // A Secret ask (#5068, ADR 0109): only the person, in the window, fills a secret or
     // declines it. No chat, relayed link or other client answers one.
     "answer_secret_ask",
@@ -1240,12 +1241,18 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Where a new chat would run and why, for Start chat's Runs on row (#4536): this machine's
     // pools and settings, read for the person's own start in their window.
     "start_runs_on",
+    // Where a task asked from a chat's tab could work (#9733): which folders and repos, read for
+    // the person's own ask in their window, as `ask_persona_chat` is theirs alone.
+    "ask_places",
     // A pool's held runners (#4860): named in the person's question before Remove pool discards
     // their chats' conversations, in their window.
     "pool_held_runners",
     // What a workspace's sends to a runner leave out (#2046): the person's list, in their window.
     "send_leaves_out",
     "set_send_leaves_out",
+    // Where a workspace's history may come from on a runner (#9364), in the same settings.
+    "send_from_forge",
+    "set_send_from_forge",
     // A runner chat's held change to the project (#2046): only the person's press applies it,
     // and the change whole, for its own tab, is the person's to read.
     "apply_runner_write",
@@ -1255,6 +1262,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // the ask whole, for its own tab, is the person's to read.
     "runner_dispatch",
     "approve_runner_dispatch",
+    // Approve with a standing grant (#9677): once, or kept for the chat or its persona.
+    "approve_runner_dispatch_keeping",
     "refuse_runner_dispatch",
     // Taking a browser over, driving it and handing it back (#2014): what the person types into
     // a page is theirs, and only the window, where they see it, sends it.
@@ -1462,6 +1471,8 @@ pub const WINDOW_ONLY_CREDENTIALS: &[&str] = &[
     "vault_secret_rename",
     "vault_identity_put",
     "vault_identity_move",
+    // A replaced token's keyring item, removed again (#1528).
+    "vault_identity_remove_left",
     "finish_moving_vaults",
     // A plain-file vault's values moved into the keychain (#2071).
     "move_vault_to_keychain",

@@ -63,7 +63,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
+use crate::asks::{
+    AnswerOnce, AnswerToCarry, AskAnswered, AskChange, AskCursor, AskOutcome, AskShown,
+    AsksNowHeld, AsksSnapshot,
+};
 use crate::auth::Scope;
+use crate::code::{BundleSha256, SendId};
 use crate::grants::Power;
 use crate::link::{Acceptor, Link, LinkError, Opener};
 use crate::ui;
@@ -744,9 +749,59 @@ use crate::view::{Limits, Views};
 /// ([`Command::BuildSlots`], #9561), for the window's Builds item. A host before 1.112 refuses
 /// it `unknown_command`, which the window reads as no slots to show; a window before 1.112 never
 /// asks.
+///
+/// 1.113 has a runner's host fetch proven commits from a forge into a quarantine no chat reaches
+/// ([`Command::FetchForge`], #9362, D6 of #9337): each want by its exact commit, into one bare
+/// repository per forge repository under its code store, and only then into the project's clone,
+/// as `refs/purlis/forge/<role>`. It tells the link that asked how far it has come
+/// ([`Pushed::CodeFetchProgress`]), numbers and a phase alone, never the forge's words; ends a
+/// fetch at the bytes and the time it was given, and on [`Command::CodeDrop`]; refuses one past
+/// its bytes [`OVER_SIZE`]; and says it can fetch ([`Ability::FetchForge`]) only to a link of
+/// [`FETCHES_FORGE`] or later, so a window asks only a runner reached through a relay that knows
+/// the commands. A host before 1.113 refuses them `unknown_command`.
+///
+/// 1.114 resumes a send of code that was cut off (#9353). A send names its bundle's SHA-256 and
+/// its own id ([`CodeHeld::sha256`], [`CodeHeld::send_id`], now 128 bits), and a runner keeps
+/// what an ended send brought. `code_resume` ([`Command::CodeResume`]) answers how much it holds
+/// of one and that part's SHA-256, the next send goes from there ([`CodeHeld::from`]), and
+/// `code_drop` ([`Command::CodeDrop`]) lets go of it. A send from any other place is refused
+/// [`WRONG_OFFSET`]. `heads_held` says it can ([`Ability::Resumes`]). A window asks neither
+/// command of a runner that does not say so, and a runner tells [`WRONG_OFFSET`] only to a link
+/// of 1.114 or later ([`KNOWS_RESUME`]).
+///
+/// 1.115 has a host hold its projects' permission asks and take their answers (#9756, ADR 0135
+/// as it applies to asks). The window gives its own host a project's asks as it shows them
+/// ([`Command::HoldAsks`]), for a chat on this machine and for one on a runner alike. A client
+/// follows them from a cursor ([`Command::FollowAsks`]): a snapshot at a revision
+/// ([`Pushed::Asks`]), then each change ([`Pushed::AskChanged`]). An `answer` that carries
+/// `once` ([`Command::Answer`]) lands once, on the ask as it was shown, and is answered
+/// [`Answer::AskAnswered`]: the first answer wins, and a later one is told who answered. The
+/// host has the window that gave it the ask carry the answer out ([`Pushed::CarryAnswer`],
+/// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as a host before 1.115
+/// refuses every one; such a host refuses the new commands `unknown_command`, and a window
+/// ([`HOLDS_ASKS`]) then answers its chats' asks itself, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 112,
+    minor: 115,
+};
+
+/// The version that first holds its projects' asks and takes their answers (#9756).
+pub const HOLDS_ASKS: Version = Version {
+    major: 1,
+    minor: 115,
+};
+
+/// The version that first fetches from a forge into a runner's quarantine (#9362): a link before
+/// is told no [`Ability::FetchForge`].
+pub const FETCHES_FORGE: Version = Version {
+    major: 1,
+    minor: 113,
+};
+
+/// The version that first resumes a send of code (#9353).
+pub const KNOWS_RESUME: Version = Version {
+    major: 1,
+    minor: 114,
 };
 
 /// The version that first starts a chat in a branch folder of its runner's clone
@@ -1266,6 +1321,17 @@ pub const LINK_STOPPED: &str = "link_stopped";
 /// ([`RefusalData::send_id`]). Said only to a link of [`KNOWS_BUSY`] or later.
 pub const BUSY: &str = "busy";
 
+/// A forge fetch brought more than the bytes it was given (1.113, #9362, [`Command::FetchForge`]'s
+/// `most_bytes`): the runner ended it and removed what it was bringing. Unlike [`TOO_LARGE`], no
+/// larger limit is offered: the window sends that code over the link instead (D4 of #9337).
+pub const OVER_SIZE: &str = "over_size";
+
+/// A send of code that goes on from somewhere else than where the runner's partial ends (1.114,
+/// #9353, [`CodeHeld::from`]): refused before a byte is asked for, with how many the runner
+/// holds ([`RefusalData::bytes_held`], none of an id it does not hold). Said only to a link of
+/// [`KNOWS_RESUME`] or later.
+pub const WRONG_OFFSET: &str = "wrong_offset";
+
 /// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
 /// told [`NOT_STARTED`] in their place.
 pub const TYPED_REFUSALS: &[&str] = &[
@@ -1308,10 +1374,12 @@ pub const REFUSALS: &[&str] = &[
     NOT_LINKED,
     LINK_STOPPED,
     BUSY,
+    OVER_SIZE,
+    WRONG_OFFSET,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
-/// some.
+/// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -1333,11 +1401,38 @@ pub enum Command {
     Resize { chat: String, cols: u16, rows: u16 },
     /// The answer to one of a chat's asks (a needs-you). Only a human scope answers one
     /// (`local-ui` and `approval`), and an ask that elicits a secret only `local-ui`
-    /// ([`crate::grants`]).
+    /// ([`crate::grants`]). **It lands once** (1.115, #9756): `chat` is the chat's number in the
+    /// project `once` names, `answer` the id of the choice, and the host answers
+    /// [`Answer::AskAnswered`], the same to every retry of one `once`. One without `once` is
+    /// refused [`NO_SUCH_CHAT`], as by every host before 1.115.
     Answer {
         chat: String,
         ask: String,
         answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once: Option<Box<AnswerOnce>>,
+    },
+    /// **Every permission ask open in `project`, as the window shows it** (1.115, #9756), for the
+    /// host to hold in place of those this link gave before: answered [`Answer::AsksHeld`], and
+    /// refused [`TOO_LARGE`] past [`crate::asks::MOST_HELD_OF_A_PROJECT`] or
+    /// [`crate::asks::MOST_BYTES_OF_A_PROJECT`]. The host lets go of them as the link ends. The
+    /// window's alone, on its own host ([`crate::grants::Power::HoldAsks`]).
+    HoldAsks {
+        project: String,
+        asks: Vec<AskShown>,
+    },
+    /// **The window carried out, or could not, the answer the host handed it** as `question`
+    /// ([`Pushed::CarryAnswer`], 1.115). Answered [`Answer::Done`], also where nobody waits for
+    /// it any more.
+    AnswerCarried { question: u64, outcome: AskOutcome },
+    /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
+    /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
+    /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
+    /// [`Pushed::AskChanged`]), then each change as it is made. Answered [`Answer::Done`]. It ends
+    /// with the subscription, and a client that subscribes again follows again.
+    FollowAsks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<AskCursor>,
     },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
@@ -1792,6 +1887,45 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
     },
+    /// **Fetch proven commits from a forge into the runner's quarantine, then into a clone**
+    /// (1.113, #9362, D6 of #9337): `address` is the confirmed forge repository's (https, a host
+    /// name, no user in it), each of `wants` a commit the window proved it holds whole, named by
+    /// the role it plays. The host fetches each want by its exact commit into the one bare
+    /// repository it keeps for that forge repository under its code store, which no chat
+    /// reaches, from the ones of `bases` the clone holds; then hands the clone at `repo` of
+    /// `project` only the ancestry of the wants it holds, as `refs/purlis/forge/<role>`. Ended
+    /// past `most_bytes` ([`OVER_SIZE`]), past `within_secs` ([`OUT_OF_TIME`]), and by a
+    /// [`Command::CodeDrop`] naming `send_id`. Answered [`Answer::ForgeFetched`], with the wants
+    /// the clone holds after it: one the forge does not serve costs only itself. Held in the
+    /// repository's order with every take of it ([`BUSY`] to one that `waits`). The window's
+    /// alone ([`crate::grants::Power::Code`]), relayed for it.
+    FetchForge {
+        project: String,
+        #[serde(default)]
+        repo: String,
+        address: String,
+        wants: Vec<ForgeWant>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bases: Vec<String>,
+        most_bytes: u64,
+        within_secs: u64,
+        send_id: u64,
+        /// As [`Command::TakeCode`]'s `waits`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
+    },
+    /// **How much the host holds of a send that was cut off** (1.114, #9353): ends any stream
+    /// still bringing that send, then answers [`Answer::Resume`], with none held for an id it
+    /// does not keep. Refused [`BUSY`] while a send holds that repository, its take included.
+    /// The window's alone ([`crate::grants::Power::Code`]), relayed for it, and answered by a
+    /// host only to another host's link.
+    CodeResume { send_id: SendId },
+    /// **Let go of the send `send_id`**, ending what is still coming of it (1.113, #9362, D10.7
+    /// of #9337; 1.114, #9353): a forge fetch running under it is ended and refused, what it was
+    /// bringing removed, and what the host holds of a cut-off send of it is removed: a Cancel's,
+    /// or a send the window will not resume. Answered [`Answer::Done`], also for an id nothing
+    /// runs or is kept under. As [`Command::CodeResume`] for who may ask.
+    CodeDrop { send_id: SendId },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
     /// folder `piece`, where one is named) of `project` is put back as the turn's start had it,
@@ -1934,7 +2068,67 @@ pub struct CodeHeld {
     /// again: a second sender that names a send the runner is taking is told so
     /// ([`RefusalData::send_id`]). A host before 1.110 reads no such field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub send_id: Option<u64>,
+    pub send_id: Option<SendId>,
+    /// **The whole bundle's SHA-256, in lowercase hex** (1.114, #9353). With
+    /// [`CodeHeld::bytes`] and [`CodeHeld::send_id`], the runner keeps what the send brought if
+    /// it ends early, and takes it only once it holds that many bytes hashing to this. A host
+    /// before 1.114 reads no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<BundleSha256>,
+    /// **Where in the bundle this send's first byte is** (1.114, #9353), on a resume: how many
+    /// the runner answered `code_resume` it holds. None starts from the beginning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+}
+
+/// **A commit a forge fetch wants, and the role it plays** (1.113, #9362): what
+/// [`Command::FetchForge`] names and [`Answer::ForgeFetched`] answers.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ForgeWant {
+    pub role: ForgeRole,
+    /// The commit, as forty hexadecimal digits.
+    pub oid: String,
+}
+
+/// **Which of a clone's forge refs a want is** (1.113, #9362, D6 of #9337): the clone keeps it as
+/// `refs/purlis/forge/<role>`, at most one of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ForgeRole {
+    /// The tip of the branch's upstream.
+    Upstream,
+    /// The tip of the forge's default branch.
+    Default,
+    /// The merge base with the upstream, where its tip was not served.
+    BaseUpstream,
+    /// The merge base with the default branch, where its tip was not served.
+    BaseDefault,
+}
+
+impl ForgeRole {
+    /// Its word, as the clone's ref names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            ForgeRole::Upstream => "upstream",
+            ForgeRole::Default => "default",
+            ForgeRole::BaseUpstream => "base-upstream",
+            ForgeRole::BaseDefault => "base-default",
+        }
+    }
+}
+
+/// **How far a forge fetch has come** (1.113, #9362): [`Pushed::CodeFetchProgress`]'s phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FetchPhase {
+    /// Asked, and no byte of a pack has come yet.
+    Waiting,
+    /// A pack is coming.
+    Fetching,
+    /// What came is being checked whole.
+    Checking,
+    /// What came is going into the clone.
+    Entering,
 }
 
 /// One ref of a repository and the commit it is at (1.34): what `take_code` names and `code`
@@ -2181,7 +2375,8 @@ pub struct ReachNow {
 pub enum SandboxTold {
     /// It refused `host` on `port`, which nothing lists.
     Refused { host: String, port: u16 },
-    /// It refused `host` on `port` as an address of the machine, or a link-local one.
+    /// It refused `host` on `port` as an address of the machine, or a link-local one; or, where
+    /// `host` is the sentence that says so, because the machine's addresses could not be read.
     RefusedLocal { host: String, port: u16 },
     /// It has refused `count` hosts past the ones it names.
     RefusedMore { count: u64 },
@@ -3173,6 +3368,11 @@ pub enum Answer {
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
     /// (1.112).
     BuildSlots(BuildSlots),
+    /// The asks the host holds now of the project the window named, each with its digest:
+    /// [`Command::HoldAsks`] (1.115).
+    AsksHeld(AsksNowHeld),
+    /// What an answer to an ask came to: [`Command::Answer`] with `once` (1.115).
+    AskAnswered(Box<AskAnswered>),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -3197,6 +3397,14 @@ pub enum Answer {
         /// only to a link of [`KNOWS_TYPED_REFUSALS`] or later ([`Answer::said_to`]).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abilities: Vec<Ability>,
+    },
+    /// The wants a forge fetch left in the clone (1.113, #9362): [`Command::FetchForge`].
+    ForgeFetched { held: Vec<ForgeWant> },
+    /// What a host holds of a send that was cut off (1.114): [`Command::CodeResume`].
+    Resume {
+        bytes_held: u64,
+        /// The SHA-256 of those bytes: of no bytes where it holds none.
+        sha256: BundleSha256,
     },
     /// Where a conversation is kept, as its harness's declaration says it (1.44):
     /// [`Command::GiveConversation`].
@@ -3602,6 +3810,15 @@ impl Answer {
                 heads,
                 abilities: Vec::new(),
             },
+            // Only a link that knows the commands is told the host fetches (#9362): over a
+            // relay before 1.113 the window never sends one to be refused.
+            Answer::Code { heads, abilities } if version < FETCHES_FORGE => Answer::Code {
+                heads,
+                abilities: abilities
+                    .into_iter()
+                    .filter(|ability| *ability != Ability::FetchForge)
+                    .collect(),
+            },
             answer => answer,
         }
     }
@@ -3611,14 +3828,28 @@ impl Refusal {
     /// **This refusal, as a link of `version` is told it** (1.109, #9345): a code of
     /// [`TYPED_REFUSALS`] is [`NOT_STARTED`] to a link before [`KNOWS_TYPED_REFUSALS`], as it
     /// was before, and its data goes. Its sentence stays. So is [`BUSY`] to a link before
-    /// [`KNOWS_BUSY`] (1.110, #9352).
+    /// [`KNOWS_BUSY`] (1.110, #9352), and [`WRONG_OFFSET`] to one before [`KNOWS_RESUME`].
     #[must_use]
     pub fn said_to(self, version: Version) -> Refusal {
-        let unknown_busy = self.code == BUSY && version < KNOWS_BUSY;
-        if version >= KNOWS_TYPED_REFUSALS && !unknown_busy {
-            return self;
+        let unknown = (self.code == BUSY && version < KNOWS_BUSY)
+            || (self.code == WRONG_OFFSET && version < KNOWS_RESUME);
+        if version >= KNOWS_TYPED_REFUSALS && !unknown {
+            // A send's 128-bit id is no number to a link before it (#9353).
+            return match self.data {
+                Some(mut data)
+                    if version < KNOWS_RESUME
+                        && data.send_id.is_some_and(|id| u64::try_from(id.0).is_err()) =>
+                {
+                    data.send_id = None;
+                    Refusal {
+                        data: data.held(),
+                        ..self
+                    }
+                }
+                data => Refusal { data, ..self },
+            };
         }
-        let code = if unknown_busy || TYPED_REFUSALS.contains(&self.code.as_str()) {
+        let code = if unknown || TYPED_REFUSALS.contains(&self.code.as_str()) {
             NOT_STARTED.to_owned()
         } else {
             self.code
@@ -3654,7 +3885,10 @@ pub struct RefusalData {
     pub oids: Vec<String>,
     /// The send that is running ([`BUSY`]), where it named itself ([`CodeHeld::send_id`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub send_id: Option<u64>,
+    pub send_id: Option<SendId>,
+    /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_held: Option<u64>,
 }
 
 impl RefusalData {
@@ -3692,13 +3926,22 @@ pub enum RefusalReason {
 pub enum Ability {
     /// It refuses a send of code with the typed refusals of 1.109 ([`KNOWS_TYPED_REFUSALS`]).
     TypedRefusals,
+    /// It fetches from a forge into its quarantine (1.113, [`Command::FetchForge`]): said only
+    /// to a link of [`FETCHES_FORGE`] or later.
+    FetchForge,
+    /// It keeps what an ended send brought and takes the rest ([`Command::CodeResume`], 1.114).
+    Resumes,
     /// An ability of a later minor this one does not know.
     #[serde(other)]
     Unknown,
 }
 
 /// What this build's host can do with code ([`Ability`]), as its `heads_held` answers it.
-pub const ABILITIES: &[Ability] = &[Ability::TypedRefusals];
+pub const ABILITIES: &[Ability] = &[
+    Ability::TypedRefusals,
+    Ability::FetchForge,
+    Ability::Resumes,
+];
 
 /// **What a host holds of a repository, and what it can do** (`heads_held`, 1.100 and 1.109):
 /// [`Client::heads_held`]'s answer.
@@ -3834,6 +4077,14 @@ pub enum Pushed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
     },
+    /// **How far forge fetch `send_id` has come** (1.113, #9362): `bytes` brought so far, and its
+    /// phase. Numbers and a word alone, never what the forge wrote. Pushed to the link that asked
+    /// for the fetch, and by a relaying host to the window alone ([`crate::grants::Power::Code`]).
+    CodeFetchProgress {
+        send_id: u64,
+        bytes: u64,
+        phase: FetchPhase,
+    },
     /// **A terminal asks this window for a grade** (1.63, SK-61, #3241): pushed to one `local-ui`
     /// link that holds `project` on this host, which answers with [`Command::AnswerGrade`].
     GradeAsked {
@@ -3843,6 +4094,17 @@ pub enum Pushed {
         project_path: String,
         ask: GradeAsk,
     },
+    /// **Every ask the host holds, at a revision** (1.115, #9756): pushed to a link that follows
+    /// them ([`Command::FollowAsks`]), which replaces what it had with it.
+    Asks(AsksSnapshot),
+    /// **One change to the asks the host holds** (1.115): pushed to a link that follows them, in
+    /// the order the changes were made.
+    AskChanged(AskChange),
+    /// **Carry this answer out** (1.115): pushed to the window's link that gave the host the ask,
+    /// which answers it on the chat's own hook and says how that ended
+    /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
+    /// on none a runner's host says.
+    CarryAnswer(AnswerToCarry),
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -3983,6 +4245,9 @@ wire_words!(Command {
     Write => "write",
     Resize => "resize",
     Answer => "answer",
+    HoldAsks => "hold_asks",
+    AnswerCarried => "answer_carried",
+    FollowAsks => "follow_asks",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4046,6 +4311,9 @@ wire_words!(Command {
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
     HeadsHeld => "heads_held",
+    FetchForge => "fetch_forge",
+    CodeResume => "code_resume",
+    CodeDrop => "code_drop",
     UndoTurn => "undo_turn",
     ReadFile => "read_file",
     CancelEngineDownload => "cancel_engine_download",
@@ -4074,6 +4342,8 @@ impl Command {
             Command::Write { .. } => Power::Write,
             Command::Resize { .. } => Power::Resize,
             Command::Answer { .. } => Power::Answer,
+            Command::HoldAsks { .. } | Command::AnswerCarried { .. } => Power::HoldAsks,
+            Command::FollowAsks { .. } => Power::FollowAsks,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
             Command::Start(_) | Command::StartProgram(_) => Power::Start,
@@ -4131,6 +4401,9 @@ impl Command {
             | Command::ClonesOf { .. }
             | Command::ReposHeld
             | Command::HeadsHeld { .. }
+            | Command::FetchForge { .. }
+            | Command::CodeResume { .. }
+            | Command::CodeDrop { .. }
             | Command::UndoTurn { .. }
             | Command::ReadFile { .. } => Power::Code,
             Command::LogEnd => Power::EventLog,
@@ -4176,6 +4449,9 @@ impl Pushed {
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
+            Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
+            Pushed::CarryAnswer(_) => Some(Power::HoldAsks),
+            Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
             | Pushed::Missed { .. }
@@ -4205,6 +4481,8 @@ wire_words!(Answer {
     Driving => "driving",
     TakenBack => "taken_back",
     Code => "code",
+    ForgeFetched => "forge_fetched",
+    Resume => "resume",
     Conversation => "conversation",
     Clones => "clones",
     ReposHeld => "repos_held",
@@ -4221,6 +4499,8 @@ wire_words!(Answer {
     SignInStarted => "sign_in_started",
     SignInPrinted => "sign_in_printed",
     BuildSlots => "build_slots",
+    AsksHeld => "asks_held",
+    AskAnswered => "ask_answered",
     Done => "done",
 });
 
@@ -4249,9 +4529,13 @@ wire_words!(Pushed {
     LinkBack => "link_back",
     NotHeld => "not_held",
     EngineDownload => "engine_download",
+    CodeFetchProgress => "code_fetch_progress",
     GradeAsked => "grade_asked",
     StopGrade => "stop_grade",
     GradeStep => "grade_step",
+    Asks => "asks",
+    AskChanged => "ask_changed",
+    CarryAnswer => "carry_answer",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -4652,6 +4936,8 @@ enum Lane {
     Record,
     /// The moves and reads of one held project's kept board, by the project (1.10).
     Board(String),
+    /// The lists of one project's asks, by the project (1.115).
+    Asks(String),
     /// The acts asked of one browser (1.11): in order among themselves, and never ahead of or
     /// behind its views, so a long wait for text holds up no view of it.
     Browsing(String),
@@ -4680,6 +4966,8 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
+            // Never behind the answer it ends the wait of (1.115).
+            | Command::AnswerCarried { .. }
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -4702,6 +4990,11 @@ impl Lane {
             | Command::ClonesOf { .. }
             | Command::ReposHeld
             | Command::HeadsHeld { .. }
+            // Waits on the forge; and a drop is never behind the fetch it ends.
+            | Command::FetchForge { .. }
+            // Ends a send that is still coming, so never behind it.
+            | Command::CodeResume { .. }
+            | Command::CodeDrop { .. }
             | Command::UndoTurn { .. }
             // A read, which holds up nothing else.
             | Command::ReadFile { .. }
@@ -4734,9 +5027,13 @@ impl Lane {
             | Command::ChangeReach { confinement, .. }
             | Command::ReachOf { confinement } => Some(Lane::Confinement(confinement.clone())),
             // Where the log ends is asked before the subscribe that starts from it (1.41).
-            Command::Subscribe { .. } | Command::Unsubscribe | Command::LogEnd => {
-                Some(Lane::Subscription)
-            }
+            // And a follow of the asks comes on the subscription asked for before it (1.115).
+            Command::Subscribe { .. }
+            | Command::Unsubscribe
+            | Command::LogEnd
+            | Command::FollowAsks { .. } => Some(Lane::Subscription),
+            // The later list of a project's asks is never overtaken by the one before it.
+            Command::HoldAsks { project, .. } => Some(Lane::Asks(project.clone())),
             // The replies to one line keep their order: a command's frames, one after another.
             Command::ReplyHeard { heard, .. } => Some(Lane::Heard(*heard)),
             // A grade's answer and its steps keep their order: its end comes last.
@@ -5245,13 +5542,66 @@ impl Client {
         .await
     }
 
+    /// 1.0's `answer`, which names nothing it was given on: every host refuses it.
     pub async fn answer(&self, chat: &str, ask: &str, answer: &str) -> Result<(), CallError> {
         self.done(Command::Answer {
             chat: chat.into(),
             ask: ask.into(),
             answer: answer.into(),
+            once: None,
         })
         .await
+    }
+
+    /// **Answers chat `chat`'s ask `ask` with `answer`, once** (1.115, #9756).
+    pub async fn answer_once(
+        &self,
+        chat: u32,
+        ask: &str,
+        answer: &str,
+        once: AnswerOnce,
+    ) -> Result<AskAnswered, CallError> {
+        let command = Command::Answer {
+            chat: chat.to_string(),
+            ask: ask.into(),
+            answer: answer.into(),
+            once: Some(Box::new(once)),
+        };
+        match self.call(command).await? {
+            Answer::AskAnswered(answered) => Ok(*answered),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Gives the host every permission ask open in `project`** (1.115, #9756).
+    pub async fn hold_asks(
+        &self,
+        project: &str,
+        asks: Vec<AskShown>,
+    ) -> Result<AsksNowHeld, CallError> {
+        let command = Command::HoldAsks {
+            project: project.into(),
+            asks,
+        };
+        match self.call(command).await? {
+            Answer::AsksHeld(held) => Ok(held),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Follows the asks the host holds** (1.115, #9756), from `since` where it can.
+    pub async fn follow_asks(&self, since: Option<AskCursor>) -> Result<(), CallError> {
+        self.done(Command::FollowAsks { since }).await
+    }
+
+    /// **Says how the answer the host handed over as `question` ended** (1.115, #9756).
+    pub async fn answer_carried(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::AnswerCarried { question, outcome })
+            .await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
@@ -5770,6 +6120,34 @@ impl Client {
             .await?
         {
             Answer::Code { heads, abilities } => Ok(HeadsHeld { heads, abilities }),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **Fetch from a forge into the runner's quarantine, then into a clone** (1.113, #9362):
+    /// `fetch` is a [`Command::FetchForge`]. Answers the wants the clone holds after it.
+    pub async fn fetch_forge(&self, fetch: Command) -> Result<Vec<ForgeWant>, CallError> {
+        debug_assert!(matches!(fetch, Command::FetchForge { .. }));
+        match self.call(fetch).await? {
+            Answer::ForgeFetched { held } => Ok(held),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **How much the host holds of the send `send_id`** (1.114, #9353): that many bytes, and
+    /// their SHA-256.
+    pub async fn code_resume(&self, send_id: SendId) -> Result<(u64, BundleSha256), CallError> {
+        match self.call(Command::CodeResume { send_id }).await? {
+            Answer::Resume { bytes_held, sha256 } => Ok((bytes_held, sha256)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **Let go of the send `send_id`** (1.113, #9362; 1.114, #9353): its forge fetch ends, and
+    /// what the host holds of it goes. Nothing where there is neither.
+    pub async fn code_drop(&self, send_id: SendId) -> Result<(), CallError> {
+        match self.call(Command::CodeDrop { send_id }).await? {
+            Answer::Done => Ok(()),
             other => Err(unexpected(&other)),
         }
     }
@@ -6327,9 +6705,14 @@ impl Subscribed {
                 | Pushed::LinkBack {}
                 | Pushed::NotHeld { .. }
                 | Pushed::EngineDownload { .. }
+                | Pushed::CodeFetchProgress { .. }
                 | Pushed::GradeAsked { .. }
                 | Pushed::StopGrade { .. }
-                | Pushed::GradeStep { .. } => {}
+                | Pushed::GradeStep { .. }
+                // The asks have a cursor of their own, which their client keeps (1.115).
+                | Pushed::Asks(_)
+                | Pushed::AskChanged(_)
+                | Pushed::CarryAnswer(_) => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

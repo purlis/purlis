@@ -102,7 +102,7 @@ point asks it.
 | 8 | The person's own level (`on`/`floor`/`off`) per project and per persona (the persona's wins), kept in `purlis.local.toml`. A level is honoured only when the person set or confirmed it in Settings. A lower level the file alone says waits for Confirm | `crates/purlis-core/src/sandbox/personal.rs:313` (`in_force`), `:340` (`confirm`), `:362` (`set_by_you`); `app/src-tauri/src/yoursandbox.rs` | `sandbox` |
 | 9 | Bound on the person's level: full only under team `never` or admin `opt-out:false`; default full where the project turned it on, the floor otherwise, off once the team's off is accepted | `crates/purlis-core/src/sandbox/team.rs:616` (`allowed_levels_under`), `:585` (`clamp`); `crates/purlis-core/src/sandbox.rs:8195` (`bounded`) | `sandbox` |
 | 10 | A chat another chat asked for (dispatch/handoff) runs at the strictest level across the chain of chats that asked. A start that does not say how it was made, or whose chain is unknown, never takes `off` | `crates/purlis-core/src/sandbox.rs:8141` (`your_level`), `:8162` | `sandbox` |
-| 11 | Per-chat "Start without the sandbox": made in the window only (no CLI, file, profile or chat), lasts one run, never inherited, audited (`trust.sandbox.off`). The reason is kept to 200 characters | `crates/purlis-core/src/sandbox.rs:7804` (`OptOut`), `:7811` (`MOST_REASON_CHARS`), `:8284` | `sandbox` |
+| 11 | Per-chat "Start without the sandbox": made in the window only (no CLI, file, profile or chat), lasts one run, never inherited, audited (`trust.sandbox.off`). A running chat is restarted without it from its own list, after one question (#7612). The reason is kept to 400 characters | `crates/purlis-core/src/sandbox.rs:7804` (`OptOut`), `:7811` (`MOST_REASON_CHARS`), `:8284` | `sandbox` |
 | 12 | No opt-out on a sandbox-only profile, nor on a runner | `crates/purlis-core/src/start.rs:872` (`profile_refusal`), `crates/purlis-core/src/start.rs:832` (`without_sandbox_lock`), `app/src-tauri/src/hostedsessions.rs:4951` (`SANDBOXED_ON_A_RUNNER`) | `sandbox` |
 | 13 | A system with no backend (Windows): chats start unsandboxed with charter as the actor. Under a lock that requires the sandbox they are refused (`RequiredWithoutBackend`) | `crates/purlis-core/src/sandbox.rs:8304`, `:8299`; `crates/purlis-core/src/sandbox.rs:1574` (`has_backend`) | `sandbox` |
 | 14 | Your `on` means the full sandbox or no start (never a floorless start) | `crates/purlis-core/src/sandbox.rs:8256` | `sandbox` |
@@ -238,7 +238,7 @@ point asks it.
 | S3 | The session host's socket folder (`purlisd.sock`) is denied read and write to chats | `crates/purlis-core/src/sandbox.rs:2706` | `ports` |
 | S4 | A person may allow a local socket: by whole absolute path, links resolved; refused if hard-linked, owned by another user, in a world-writable folder, not a socket now, under a denied class, or a name-lookup socket | `crates/purlis-core/src/sandbox/services.rs:495` (`socket`) | `ports` |
 | S5 | A person may allow a macOS system service (mach-lookup) by whole reverse-DNS name; never a prefix, never keychain services | `crates/purlis-core/src/sandbox/services.rs:656` (`service`), `crates/purlis-core/src/sandbox/services.rs:652` (`NEVER_SERVICES`) | `ports` |
-| S6 | Claude Code chats can be allowed no system service by name (Notice offers Start without the sandbox instead) | `app/src-tauri/src/hooks.rs:2104` (`for_its_harness`) | `ports` |
+| S6 | Claude Code chats can be allowed no system service by name (Notice offers Restart without the sandbox… instead) | `app/src-tauri/src/hooks.rs:2104` (`for_its_harness`) | `ports` |
 | S7 | Grantable services offered to choose from: none listed | `crates/purlis-core/src/sandbox/services.rs:280` (`GRANTABLE_SERVICES = []`) | `ports` |
 | S8 | Socket/service scopes: once (next run), this chat, you (this project on this machine), machine (every project on this machine); **never project** (committed) | `crates/purlis-core/src/sandbox/grant.rs:109` (`machine_wide`), `crates/purlis-core/src/sandbox/grant.rs:116` (`machine_only`), `app/src-tauri/src/sandboxing.rs:1696` | `ports` |
 | S9 | Where machine-scope socket/service grants live: `~/.config/purlis/sandbox-grants/…`, never in the project | `crates/purlis-core/src/sandbox/local.rs:1460` (`everywhere_path`), `crates/purlis-core/src/sandbox/local.rs:194` (`path`) | `ports` |
@@ -479,13 +479,13 @@ point asks it.
 | # | Decision | Where | Family |
 |---|---|---|---|
 | C1 | Arm A2 runs only inside a plane (after the leak arm) | `crates/purlis-core/src/toolgate.rs:436` | `guards.credential` |
-| C2 | `git` with `GIT_SSH`/`GIT_SSH_COMMAND` in its env (attached or exported earlier) denied | `crates/purlis-core/src/credguard.rs:397` | `guards.credential` |
-| C3 | `GIT_CONFIG_KEY_n=core.sshCommand` env spelling denied | `crates/purlis-core/src/credguard.rs:408` | `guards.credential` |
-| C4 | `git -c core.sshCommand=…` / `--config-env=core.sshCommand` denied | `crates/purlis-core/src/credguard.rs:417`, `:425` | `guards.credential` |
-| C5 | `git config core.sshCommand <v>` (a write) denied; reading it allowed | `crates/purlis-core/src/credguard.rs:435` | `guards.credential` |
-| C6 | `git` with an SSH URL to a known forge as an operand denied (use HTTPS) | `crates/purlis-core/src/credguard.rs:448` | `guards.credential` |
-| C7 | Commit/tag signing denied: `--gpg-sign`, `-c commit/tag.gpgsign=true`, `-S` on commit/tag/merge/revert/cherry-pick/rebase/am, `-s/--sign` on tag | `crates/purlis-core/src/credguard.rs:474-498`; verbs `SIGN_VERBS` :150 | `guards.credential` |
-| C8 | `ssh git@<known forge>` denied (check with `<cli> auth status`) | `crates/purlis-core/src/credguard.rs:501` | `guards.credential` |
+| C2 | `git` with `GIT_SSH`/`GIT_SSH_COMMAND` in its env (attached or exported earlier) denied | `crates/purlis-core/src/credguard.rs:500` | `guards.credential` |
+| C3 | `GIT_CONFIG_KEY_n=core.sshCommand` env spelling denied | `crates/purlis-core/src/credguard.rs:515` | `guards.credential` |
+| C4 | `git -c core.sshCommand=…` / `--config-env=core.sshCommand` denied | `crates/purlis-core/src/credguard.rs:524`, `:532` | `guards.credential` |
+| C5 | `git config core.sshCommand <v>` (a write) denied; reading it allowed | `crates/purlis-core/src/credguard.rs:541` | `guards.credential` |
+| C6 | `git` with an SSH URL to a known forge as an operand denied (use HTTPS) | `crates/purlis-core/src/credguard.rs:553` | `guards.credential` |
+| C7 | Commit/tag signing denied: `--gpg-sign`, `-c commit/tag.gpgsign=true`, `-S` on commit/tag/merge/revert/cherry-pick/rebase/am, `-s/--sign` on tag | `crates/purlis-core/src/credguard.rs:575-598`; verbs `SIGN_VERBS` :151 | `guards.credential` |
+| C8 | `ssh git@<known forge>` denied (check with `<cli> auth status`) | `crates/purlis-core/src/credguard.rs:606` | `guards.credential` |
 
 ### Commit / push diff scan (SQ-16, SQ-7)
 

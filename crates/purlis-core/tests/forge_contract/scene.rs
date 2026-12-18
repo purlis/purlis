@@ -135,6 +135,7 @@ impl Scene {
                 title: "Add the parser".into(),
                 author: "octo".into(),
                 squash: true,
+                conflicts: false,
             },
             merged: 12,
             merge: MERGE.into(),

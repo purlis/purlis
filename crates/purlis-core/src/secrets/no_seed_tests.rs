@@ -446,7 +446,9 @@ fn an_empty_links_index_holds_no_link_and_a_vault_still_reads() {
     std::fs::create_dir_all(&c.state).unwrap();
     std::fs::write(crate::secrets::links::path(&c), "").unwrap();
     assert_eq!(
-        cmd::get_value(&c, &team(tmp.path()), "API").unwrap(),
+        cmd::get_value(&c, &team(tmp.path()), "API")
+            .unwrap()
+            .as_str(),
         "fixture-not-a-seed-5237"
     );
 }

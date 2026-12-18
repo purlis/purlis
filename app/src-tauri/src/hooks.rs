@@ -969,6 +969,18 @@ const PAST_THE_PROXY_ROUTE: &str = "This program connects to an internet address
                                     sandbox's proxy, such as curl, gh or kubectl, reaches a host \
                                     this project allows.";
 
+/// The way round a connection to another address of this machine than its loopback's.
+const OWN_ADDRESS_ROUTE: &str = "A chat reaches a service on this machine at 127.0.0.1 only, on \
+                                 a port you allow. Have the program connect to 127.0.0.1 \
+                                 instead.";
+
+/// What to do where this machine's own addresses could not be read: no Allow would help.
+const UNREAD_ADDRESSES_ROUTE: &str = "Until purlis can read this machine's network addresses, \
+                                      this chat reaches only the ports of this machine you \
+                                      allowed, and allowing a host does not change that. purlis \
+                                      reads them again at each connection, so have the chat try \
+                                      again. If it is blocked again, restart this machine.";
+
 /// What the quiet line of a connection dialled past the proxy says of it (#2423): nothing
 /// waits on it, since nothing the person allows lets it through.
 const PAST_THE_PROXY_SAID: &str = "A program connected to an internet address directly, \
@@ -1858,6 +1870,16 @@ fn offered_to(
                 .map(|address| address.to_string()),
             Some(PAST_THE_PROXY_ROUTE.to_owned()),
         ),
+        // Another address of this machine: its services are reached on its loopback alone, so the
+        // address is shown and never offered.
+        (Operation::Connect, Kind::OwnAddress) => (
+            BlockOffer::Unsandboxed,
+            target
+                .and_then(|address| address.parse::<std::net::SocketAddr>().ok())
+                .map(|address| address.to_string()),
+            Some(OWN_ADDRESS_ROUTE.to_owned()),
+        ),
+        (Operation::Connect, Kind::UnreadAddresses) => without_the_sandbox(UNREAD_ADDRESSES_ROUTE),
         // A local socket (D-sock-1): Allow, naming it whole, with what allowing it means.
         (Operation::Connect, Kind::LocalSocket) => {
             let Some(path) = target else {
@@ -3075,7 +3097,7 @@ impl Hooks {
         move || crate::asking::tell(&plane, &asks, &told)
     }
 
-    /// Answers chat `session`'s ask `ask` with `option`, as the operator in the window, on the
+    /// Answers chat `session`'s ask `ask` with `option`, from `by`, on the
     /// hook that waits on it; then tells the window the asks as they now are, answered or not.
     ///
     /// **An ask whose hook timed out is answered all the same** (#6007): the answer waits for
@@ -3086,13 +3108,13 @@ impl Hooks {
         session: u32,
         ask: &str,
         option: &str,
+        by: purlis_core::harness::asks::Answerer,
     ) -> Result<Option<purlis_core::harness::hooked::lapsed::Late>, String> {
         use purlis_core::eventlog::stops::{AskAnswered, Stop};
         use purlis_core::harness::asks::Refused;
         let id: purlis_core::harness::asks::AskId = ask.parse()?;
         let chat = session.to_string();
         let now = std::time::Instant::now();
-        let by = crate::asking::the_window();
         // R-229: the ask's group, read from the ask before it is answered and held no more.
         let group = self.group_of(&id, now);
         let answered = match self.asks.answer(&chat, &id, option, by, now) {

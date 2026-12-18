@@ -329,6 +329,41 @@ fn a_run_starts_without_the_chats_variables_that_make_a_program_load_code() {
     assert_eq!(stdout(&frames), "[][][][][][][][][kept]\n");
 }
 
+/// A run at the floor on macOS connects over IPv4 by purlis's own settings, and never with the
+/// options its chat set; the full sandbox sets none.
+#[test]
+fn a_run_at_the_floor_on_macos_has_purlis_s_own_ipv4_settings() {
+    let project = project();
+    for (level, on_macos) in [
+        (
+            crate::sandbox::Level::Floor,
+            "[-Djava.net.preferIPv4Stack=true][1]\n",
+        ),
+        (crate::sandbox::Level::Full, "[][]\n"),
+    ] {
+        let mut want = wanted(
+            project.path(),
+            "team",
+            sh(r#"echo "[$JAVA_TOOL_OPTIONS][$DOTNET_SYSTEM_NET_DISABLEIPV6]""#),
+        );
+        want.env = vec!["X=TOKEN".into()];
+        want.environment.push((
+            "JAVA_TOOL_OPTIONS".into(),
+            "-javaagent:/work/mine.jar".into(),
+        ));
+        let mut asker = asker(project.path(), Some("devops"));
+        asker.confines.as_mut().expect("its sandbox").level = level;
+        let frames = served(&asker, want);
+        assert_eq!(frames.last(), Some(&Frame::Exit(0)), "{frames:?}");
+        let expected = if cfg!(target_os = "macos") {
+            on_macos
+        } else {
+            "[][]\n"
+        };
+        assert_eq!(stdout(&frames), expected, "{level:?}");
+    }
+}
+
 /// #2047: a brokered tool runs with an environment of its own. Of the chat's variables it keeps
 /// only the language, the terminal and the like: no home or settings folder, no file of
 /// settings and no program a chat names reaches the tool, and its `HOME` and `XDG_*` folders
@@ -2384,7 +2419,8 @@ fn a_vault_tagged_for_another_persona_is_refused_naming_both_ways_forward() {
          then run the command again (no restart is needed); or, to have 'ops', the persona the \
          vault is tagged for, do the work, dispatch to it: `purlis dispatch --to ops`. A chat's \
          persona is fixed for its life, so nothing run in this chat changes which vaults it may \
-         use."
+         use. This run is devops's tool sh, declared at \
+         sandbox.personas.devops.tools.sh in charter.toml."
     );
 }
 
@@ -2506,12 +2542,14 @@ fn a_grant_for_a_vault_the_registry_no_longer_holds_opens_nothing() {
     // Allow on, and nobody to dispatch to. A mistyped name reads the same.
     assert_eq!(
         refusal(&frames),
-        "no vault named 'gone'. Register one with `purlis vault add gone`."
+        "no vault named 'gone'. Register one with `purlis vault add gone`. This run is devops's tool sh, declared at \
+         sandbox.personas.devops.tools.sh in charter.toml."
     );
     let typo = served(&asker(root, Some("devops")), wants_token(root, "op"));
     assert_eq!(
         refusal(&typo),
-        "no vault named 'op'. Register one with `purlis vault add op`."
+        "no vault named 'op'. Register one with `purlis vault add op`. This run is devops's tool sh, declared at \
+         sandbox.personas.devops.tools.sh in charter.toml."
     );
     for why in [refusal(&frames), refusal(&typo)] {
         assert!(!why.contains("Allow"), "{why}");
@@ -3961,6 +3999,72 @@ fn a_declared_tool_runs_its_own_program_from_a_path_without_the_chats_folders() 
     assert!(seen.contains("/usr/bin"), "{seen}");
 }
 
+/// A run that asks for part of a tool's values is handed that part alone, and the chat's own
+/// value for a variable it left out is not handed on either (#6963).
+#[test]
+fn a_partial_run_is_handed_what_it_asks_for_and_nothing_the_chat_set_in_its_place() {
+    use crate::sandbox::tools::{Handed, Ready, Tool, Value};
+    let project = project();
+    let mut asker = asker(project.path(), Some("devops"));
+    asker.confines.as_mut().unwrap().tools = vec![Ready {
+        tool: Tool {
+            values: vec![
+                Value {
+                    var: "PASS".into(),
+                    handed: Handed::Env,
+                    key: "TOKEN".into(),
+                    optional: false,
+                },
+                Value {
+                    var: "PGHOST".into(),
+                    handed: Handed::Env,
+                    key: "KUBECONFIG".into(),
+                    optional: true,
+                },
+            ],
+            ..Tool::one("sh", "team", "PASS", Handed::Env, "TOKEN")
+        },
+        program: PathBuf::from("/bin/sh"),
+    }];
+    let mut want = wanted(
+        project.path(),
+        "team",
+        sh(r#"echo "$PASS ${PGHOST:-unset}""#),
+    );
+    want.env = vec!["PASS=TOKEN".into()];
+    want.environment
+        .push(("PGHOST".into(), "from-the-chat.example.test".into()));
+    let frames = served_as_asked(&asker, want);
+    assert_eq!(frames.last(), Some(&Frame::Exit(0)), "{frames:?}");
+    assert_eq!(stdout(&frames), "*** unset\n");
+}
+
+/// A run of a declared tool that fails on its vault says which tool and which declaration it
+/// came from, so it doesn't read as the network refusing (#8262).
+#[test]
+fn a_tool_run_that_fails_on_its_vault_names_the_tool_and_its_declaration() {
+    use crate::sandbox::tools::{Handed, Ready, Tool};
+    let project = project();
+    let mut asker = asker(project.path(), Some("devops"));
+    asker.confines.as_mut().unwrap().tools = vec![Ready {
+        tool: Tool::one("sh", "sentry", "X", Handed::Env, "TOKEN"),
+        program: PathBuf::from("/bin/sh"),
+    }];
+    let mut want = wanted(project.path(), "sentry", sh("true"));
+    want.env = vec!["X=TOKEN".into()];
+    let frames = served_as_asked(&asker, want);
+    let [Frame::Refused { why, .. }] = frames.as_slice() else {
+        panic!("one refusal: {frames:?}");
+    };
+    assert!(why.contains("no vault named 'sentry'"), "{why}");
+    assert!(
+        why.contains(
+            "This run is devops's tool sh, declared at sandbox.personas.devops.tools.sh in charter.toml."
+        ),
+        "{why}"
+    );
+}
+
 /// A declared tool asked for with another key, another hand-over, more than its own, or a
 /// `--dotenv`, is refused: a chat's run hands a tool its own key and nothing else.
 #[test]
@@ -4014,11 +4118,13 @@ fn a_tool_handed_several_values_runs_with_exactly_them_and_nothing_else() {
                     var: "CONF".into(),
                     handed: Handed::File,
                     key: "KUBECONFIG".into(),
+                    optional: false,
                 },
                 Value {
                     var: "PASS".into(),
                     handed: Handed::Env,
                     key: "TOKEN".into(),
+                    optional: false,
                 },
             ],
             ..Tool::one("sh", "team", "PASS", Handed::Env, "TOKEN")
@@ -4188,6 +4294,7 @@ fn shop_login_armed(vault: &str, key: &str, user: Option<&str>) -> crate::sandbo
             var: USER_VAR.into(),
             handed: Handed::File,
             key: user.into(),
+            optional: false,
         });
     }
     Ready {
@@ -5454,6 +5561,7 @@ fn a_value_sent_to_a_runner_is_recorded_on_the_desktop_by_its_keys_and_never_its
             vault: "team",
             pool: "builds",
             runner: "01JB0RUNNER0000000000000000",
+            standing: false,
         },
     );
 

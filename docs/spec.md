@@ -348,7 +348,8 @@ how it is cited and nothing here is renumbered.
     workspace, a persona or the plane. purlis's own four come first (`charter/safe-remove`,
     `charter/compact` — "Compact & improve" — `charter/add-curation-action` and
     `charter/create-theme` — "Create a theme", on workspaces and the plane), ship inside the
-    binary and cannot be overridden; then each persona's, declared one file per action at
+    binary and cannot be overridden (a fifth of its own, `charter/explain-repo`, comes after the
+    personas', on a workspace with a clone, one row per repo where it has several, #616); then each persona's, declared one file per action at
     `personas/<persona>/curation/<id>.md` and run by that persona. A template has four
     variables and no expansion of anything else. A persona's file that is broken, or that takes
     a built-in's id or label, is left out with a warning and fails `purlis persona lint`.
@@ -507,6 +508,13 @@ dispatch` by each spelling it has (`--name`, `--to`, `--profile` first, and `rep
     as it checks a read, so a file the light editor would refuse is never handed on. With no
     editor chosen, the button asks for one.
     **ADR 0081 §3.**
+
+### The phone inbox — added 2026-12-17
+
+36. **A phone is a second client of purlis.** On an iPhone on the same private network as the
+    computer, the person sees what waits on them, answers it, reads the result and the diff, sends
+    a message, and stops or starts a chat. A project has one **home**, and every client attaches to
+    it. The spec is [`docs/phone-inbox.md`](phone-inbox.md). **ADR 0134.**
 
 ## Limits (acceptance)
 

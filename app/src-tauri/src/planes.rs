@@ -2759,20 +2759,25 @@ impl Held {
         );
     }
 
-    /// **Starts chat `session` again without the sandbox** (#1342): the person's own choice on a
-    /// block's Notice that purlis grants nothing for, for this chat's next run only, and audited
-    /// as any opt-out is. In the old one's place, as [`Self::restart_chat`]'s is.
+    /// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's own
+    /// choice, for this chat's next run only, and audited as any opt-out is, with the `reason`
+    /// they typed. In the old one's place, as [`Self::restart_chat`]'s is.
     ///
     /// **Not for a chat being hibernated, or hibernated** (#7677): the first would start a
     /// second program beside the one ending, and the second is woken only by Resume, a message the
     /// person types or a parent's `dispatch_tell`, as a `wake` run.
-    pub fn restart_chat_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
+    pub fn restart_chat_without_sandbox(
+        &self,
+        session: u32,
+        reason: Option<String>,
+        size: Size,
+    ) -> Result<u32, String> {
         self.not_while_stopping(session)?;
         self.not_while_hibernating(session)?;
         if self.hibernated.of(session).is_some() {
             return Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned());
         }
-        let started = self.chats.restart_without_sandbox(session, size)?;
+        let started = self.chats.restart_without_sandbox(session, reason, size)?;
         self.in_its_place(session, started);
         Ok(started)
     }
@@ -2819,7 +2824,9 @@ impl Held {
             .into_iter()
             .filter(|ask| ask.session == session)
         {
-            if let Err(why) = self.answer_ask(session, &ask.ask, "deny") {
+            // purlis's own, for a chat it ends now: on its hook, whatever its host does.
+            let by = crate::asking::the_window();
+            if let Err(why) = self.answer_here(session, &ask.ask, "deny", by) {
                 tracing::warn!("purlis: chat {session}'s ask was not refused ({why})");
             }
         }
@@ -3082,7 +3089,21 @@ impl Held {
         crate::asking::asking(&self.id, self.hooks.asks())
     }
 
-    /// Answers chat `session`'s ask `ask` with `option`, as the operator in the window (HP-6).
+    /// **Answers chat `session`'s ask `ask` with `option`, as the operator in the window**
+    /// (HP-6), through the session host that holds the ask (#9756), as every client does: the
+    /// host has this window carry it out ([`Self::answer_here`]), and the first answer wins.
+    /// Where no host holds it, this window answers it itself. It waits for the host, so it is
+    /// never called on the window's thread.
+    pub fn answer_ask(&self, session: u32, ask: &str, option: &str) -> Result<(), String> {
+        if let Some(answered) = self.chats.sessions().answer_an_ask(session, ask, option) {
+            return answered;
+        }
+        self.answer_here(session, ask, option, crate::asking::the_window())
+            .map(|_| ())
+    }
+
+    /// Answers chat `session`'s ask `ask` with `option`, from `by`, on the chat's own hook.
+    /// Whether its hook had gone, so the answer waits for the chat's same request (#6007).
     ///
     /// The chat's turn goes on, and the board says so; and a reported task is looked at again:
     /// a bound that passed while the ask was open is owed it from now (#1525).
@@ -3090,7 +3111,13 @@ impl Held {
     /// Only the prompt of the one who asked it goes (#1644): where the chat and a helper both
     /// asked, answering one leaves the other open. Who asked is read before the answer, since
     /// an answered ask is held no more; one this cannot read clears every prompt, as before.
-    pub fn answer_ask(&self, session: u32, ask: &str, option: &str) -> Result<(), String> {
+    fn answer_here(
+        &self,
+        session: u32,
+        ask: &str,
+        option: &str,
+        by: purlis_core::harness::asks::Answerer,
+    ) -> Result<bool, String> {
         let asker = ask
             .parse()
             .ok()
@@ -3109,7 +3136,7 @@ impl Held {
         // **An ask that timed out** (#6007): its hook has gone, so the answer waits for the
         // chat's same request, and the chat is told on its next turn to make it again. The
         // board is not moved: the chat still waits on its harness's own prompt, if it does.
-        if let Some(late) = self.hooks.answer(session, ask, option)? {
+        if let Some(late) = self.hooks.answer(session, ask, option, by)? {
             // An Allow of the harness's own ask resolves no block, late or not, so the block
             // count stands (Q263, Q280: `looping::allow_resolves`).
             let allowed = late.choice.kind == purlis_core::harness::model::ChoiceKind::Allow;
@@ -3121,7 +3148,7 @@ impl Held {
                 },
             );
             self.chats.asks_may_have_moved();
-            return Ok(());
+            return Ok(true);
         }
         // The answer is in the chat's Chat log already, as the registry applied it, a late one
         // included ([`crate::hooks::Hooks::answer`], R-229).
@@ -3132,7 +3159,7 @@ impl Held {
             (self.tell)(moved);
         }
         crate::dispatched::end_look(self, session, purlis_core::dispatched::Looked::Moved);
-        Ok(())
+        Ok(false)
     }
 
     /// Whether chat `session` has a permission ask open in the window's needs-you list.
@@ -4397,6 +4424,48 @@ fn no_host_yet() -> Hosting {
     Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting)))
 }
 
+/// A project's permission asks, for the session host that holds them (#9756).
+struct AsksOf(std::sync::Weak<Held>);
+
+impl crate::hostedasks::AsksHere for AsksOf {
+    fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
+        let held = self.0.upgrade()?;
+        Some(crate::hostedasks::shown(
+            held.hooks.asks(),
+            std::time::Instant::now(),
+            &|session| {
+                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
+                    crate::asking::asker_in(&held.chats, chat)
+                })
+            },
+        ))
+    }
+
+    fn carry(
+        &self,
+        answer: &purlis_session_protocol::asks::AnswerToCarry,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        use purlis_session_protocol::asks::AskOutcome;
+        let Some(held) = self.0.upgrade() else {
+            return AskOutcome::Gone {};
+        };
+        let Some(by) = crate::hostedasks::answerer(&answer.by) else {
+            return AskOutcome::Refused {
+                why: "this client answers no ask".to_owned(),
+            };
+        };
+        let now = std::time::Instant::now();
+        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
+            return outcome;
+        }
+        match held.answer_here(answer.chat, &answer.ask, &answer.answer, by) {
+            Ok(false) => AskOutcome::Done {},
+            Ok(true) => AskOutcome::KeptForTheRetry {},
+            Err(why) => AskOutcome::Refused { why },
+        }
+    }
+}
+
 impl Planes {
     /// A registry holding nothing, which is what the app comes up as before a plane is
     /// opened — and stays as, perfectly happily, when there is no plane to open.
@@ -5023,6 +5092,20 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // This machine's session host is given its permission asks each time they move, and has
+        // this window carry out each answer it takes (#9756).
+        held.chats
+            .sessions()
+            .keeps_asks_of(Arc::new(AsksOf(Arc::downgrade(&held))));
+        held.hooks.tell_asks_to(Arc::new({
+            let (asks, held) = (Arc::clone(&self.asks), Arc::downgrade(&held));
+            move |asking| {
+                if let Some(held) = held.upgrade() {
+                    held.chats.sessions().asks_moved();
+                }
+                asks(asking);
+            }
+        }));
         // A request in a merge queue from before is watched on until it lands or leaves (#9491).
         crate::mergeholds::opened(&Arc::downgrade(&held));
         // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
@@ -7505,6 +7588,11 @@ impl Planes {
             .map()
             .remove(plane)
             .ok_or_else(|| no_such(plane, "close"))?;
+        // A closed project's kept bundles go with it (#9356).
+        #[cfg(not(test))]
+        if let Some(kept) = purlis_core::codelink::kept::root_here() {
+            purlis_core::codelink::kept::Store::at(kept).forget_project(&held.root);
+        }
         Ok(Closing {
             plane: plane.clone(),
             held,

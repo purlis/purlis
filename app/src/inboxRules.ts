@@ -105,6 +105,7 @@ const ON_A_PANE: ReadonlySet<Shown["source"]> = new Set([
   "proposed-change",
   "runner-write",
   "runner-dispatch",
+  "pool-move",
   "browser",
   "browser-site",
   "browser-needs-you",

@@ -80,6 +80,8 @@ export const LANES = {
       "allowSandboxBlockForTasks",
       "revokeSandboxGrant",
       "allowRefusedVault",
+      // Always allow of a pool's tool is a grant, audited in this machine's network record (#3409).
+      "alwaysAllowPoolTool",
       // Always for a persona's browser is kept in this machine's answers (#2241).
       "allowChatBrowser",
       // A browser site for every chat here is kept in this machine's answers (#2018).
@@ -119,6 +121,8 @@ export const LANES = {
       "giveBackDispatch",
       "answerDispatchArrival",
       "dispatchGoneTold",
+      // Approve of a dispatch to a pool, keeping the answer for the chat or its persona (#9677).
+      "approveRunnerDispatchKeeping",
     ],
   },
   /** The project's work log: the item a chat is linked to, and the Work model laid over it.
