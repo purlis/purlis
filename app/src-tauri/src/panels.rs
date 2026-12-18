@@ -554,8 +554,7 @@ pub(crate) struct RunnerBranch {
     /// checkout is on where there is none.
     pub(crate) ahead: u32,
     /// The forget that kept it, where its pool was forgotten since and it was kept apart (#9793).
-    /// Absent for a pool kept here.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Null for a pool kept here.
     #[specta(optional)]
     pub(crate) forgotten: Option<String>,
 }

@@ -19094,7 +19094,7 @@ export type RunnerBranch = {
 	ahead: number,
 	/**
 	 *  The forget that kept it, where its pool was forgotten since and it was kept apart (#9793).
-	 *  Absent for a pool kept here.
+	 *  Null for a pool kept here.
 	 */
 	forgotten?: string | null,
 };
