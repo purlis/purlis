@@ -3634,14 +3634,13 @@ fn operated_on(value: &str, op: &str) -> Option<(String, usize)> {
             return None;
         }
         value.strip_prefix(pattern).unwrap_or(value).to_owned()
-    } else if let Some(pattern) = op.strip_prefix('%') {
+    } else {
+        let pattern = op.strip_prefix('%')?;
         let pattern = pattern.strip_prefix('%').unwrap_or(pattern);
         if !plain(pattern) {
             return None;
         }
         value.strip_suffix(pattern).unwrap_or(value).to_owned()
-    } else {
-        return None;
     };
     (operated.len() <= 4 * HELD_TAIL).then_some((operated, close))
 }
