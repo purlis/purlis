@@ -1299,10 +1299,26 @@ fn as_handed(words: &[String]) -> Vec<String> {
 /// A word is read as the shell hands it on so that an option is read as the option it is, and
 /// the program after it is found. The program word itself is named as it is written: one the
 /// shell would unquote to a name (`-c/fo\o`, `--en''v`) names none, and a body it opens is
-/// read as one it may run, as before (#9663). The walk takes every word before the program off
-/// the front ([`shellwrap::Invocation::taken`]), so it stands at that place.
+/// read as one it may run, as before (#9663).
+///
+/// The program and its arguments ([`shellwrap::Invocation::argv`]) are the words the line ends
+/// in, so the program stands that far from the end. Not where the words the walk took off the
+/// front end ([`shellwrap::Invocation::taken`]): `env -S` takes the pieces it splits its string
+/// into as well. The walk only takes words off the front and puts those pieces back there, so
+/// where the program and its arguments are not all words the line ends in, the program is a
+/// piece of such a string, which is never read bare, and is named as it is.
 fn program_as_written(written: &[String], handed: &[String], it: &mut shellwrap::Invocation) {
-    let at = it.taken.len();
+    let ends_in = it
+        .argv
+        .iter()
+        .rev()
+        .zip(handed.iter().rev())
+        .take_while(|(a, h)| a == h)
+        .count();
+    if ends_in < it.argv.len() {
+        return;
+    }
+    let at = handed.len() - ends_in;
     if let (Some(written), Some(handed)) = (written.get(at), handed.get(at))
         && *handed == it.prog
         && written != handed

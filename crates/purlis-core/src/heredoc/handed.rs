@@ -438,10 +438,11 @@ impl Word {
 }
 
 /// What an answer was asked of: how many whole words, where the word after them starts, that
-/// word's [`Word::stand_in`] or the word the shell hands on, and whether it is the latter
-/// ([`Program::bare`]): the program is named from a word read so as it is written, which its
-/// bare reading does not tell (`-iu` and `-iu""`).
-type Asked = (usize, usize, (usize, String), bool);
+/// word's [`Word::stand_in`] or the word the shell hands on, and, where it is the latter
+/// ([`Program::bare`]), how long it is as written: the program is named from a word read so as
+/// it is written, which its bare reading does not tell (`-iu` and `-iu""`, and `-\S/x"` with
+/// its quotation open and `-\S/x""` with it closed).
+type Asked = (usize, usize, (usize, String), Option<usize>);
 
 /// [`Named`] for the prefixes of one join, shortest first.
 #[derive(Default)]
@@ -558,7 +559,12 @@ impl Program {
             Some(bare) => (0, bare),
             None => self.kept(tail),
         };
-        let asked = (self.words.len(), self.next, kept, bare_read);
+        let asked = (
+            self.words.len(),
+            self.next,
+            kept,
+            bare_read.then_some(tail.len()),
+        );
         if let Some((last, named)) = &self.last
             && *last == asked
         {
@@ -1304,6 +1310,19 @@ mod tests {
             let words: Vec<String> = text.split(' ').map(str::to_owned).collect();
             assert_eq!(opener_program(Some(&words)).as_deref(), program, "{text:?}");
             assert_eq!(mismatch_anywhere(&format!("{text} ")), None);
+        }
+        // A prefix that leaves the quotation open reads bare as the word that closes it: the
+        // answer for the one is not the answer for the other (the proptest's find in CI).
+        // `env -S` takes the pieces of its string off the front too: the program is found from
+        // the end, not after them (the proptest's find).
+        for text in [
+            r#"parallel x=1 x=1 -\S/sudo.aa-x""/bash"""#,
+            r#"env -S "xx=$( << env - \-- "#,
+            "env -S'secret' 'secret' ",
+        ] {
+            for steps in [[1], [2]] {
+                assert_eq!(mismatch(text, 0, false, &steps), None, "{text:?}");
+            }
         }
     }
 
