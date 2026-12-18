@@ -7526,7 +7526,9 @@ down rather than read off the code.
   0123) and a persona's declared tool allowed with no Ask (#3409, ADR 0078 amended 2026-12-16).
   A [sealed set](#the-seals-key--the-keyring-item-purlis-seal) of the machine's, not one
   project's: `generation`, `live` and `entries`, each `{"kind", "text", "generation", "mac"}`,
-  with `kind` `login` or `tool`, sealed under an anchor that is a digest of purlis's config
+  with `kind` `login`, `tool` or `tool-before-a-new-key` (a tool's Allow a new seal key broke,
+  carried over the set's first write since, with the same `text`; only an Ask's words rest on
+  it, and it goes as the tool's Allow would, #9741), sealed under an anchor that is a digest of purlis's config
   folder, the live list anchored in the keyring under account `pool-allows-live:<anchor>`. A
   sandboxed chat is denied reading and writing the file and its lock. `text` is JSON: `nonce`, `project` (the
   anchor of the project a tool's Allow is for; empty for a login), `persona`, `id` (the login's

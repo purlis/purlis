@@ -1478,6 +1478,92 @@ fn in_the_app_a_tools_allow_a_new_seal_key_broke_asks_again_saying_so() {
 }
 
 #[test]
+fn in_the_app_every_tool_allow_a_new_seal_key_broke_says_so_after_the_set_is_written_again() {
+    let _app = InTheApp::new();
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let then = bound("ci", "d1", "i1");
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    let helm = ToolUse {
+        tool: "helm",
+        ..kubectl
+    };
+    let opt_ins = OptIns::stored_in(config.path());
+    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_000));
+    assert!(opt_ins.allow_tool(&helm, then.clone(), 1_800_000_100));
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+    // The person allows kubectl again: the set's first write since the new key.
+    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_200));
+
+    let opt_ins = after_a_restart(config.path());
+    assert_eq!(
+        opt_ins.tool_standing(&kubectl, &then),
+        ToolStanding::Allowed { at: 1_800_000_200 }
+    );
+    assert_eq!(
+        opt_ins.tool_standing(&helm, &then),
+        ToolStanding::Changed {
+            at: 1_800_000_100,
+            changed: vec![Thing::SealKey]
+        },
+        "the second Allow the key broke still says why after the write"
+    );
+    assert_eq!(
+        opt_ins
+            .tool_grants(project.path())
+            .iter()
+            .map(|one| one.tool.as_str())
+            .collect::<Vec<_>>(),
+        vec!["kubectl"],
+        "what a new key broke is no Allow in the list"
+    );
+
+    assert!(
+        !opt_ins
+            .remove_tool(project.path(), "devops", "helm", "ci")
+            .unwrap()
+    );
+    assert_eq!(
+        after_a_restart(config.path()).tool_standing(&helm, &then),
+        ToolStanding::Unasked,
+        "a broken Allow the person kept off or removed asks with no reason"
+    );
+}
+
+#[test]
+fn in_the_app_after_a_new_keys_first_write_an_answer_put_back_is_never_said_to_be_the_keys() {
+    let _app = InTheApp::new();
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let then = bound("ci", "d1", "i1");
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    let helm = ToolUse {
+        tool: "helm",
+        ..kubectl
+    };
+    let opt_ins = OptIns::stored_in(config.path());
+    assert!(opt_ins.allow_tool(&helm, then.clone(), 1_800_000_000));
+    let file = in_config(config.path());
+    let copy = std::fs::read(&file).unwrap();
+    assert!(
+        opt_ins
+            .remove_tool(project.path(), "devops", "helm", "ci")
+            .unwrap()
+    );
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_100));
+    std::fs::write(&file, copy).unwrap();
+
+    assert_eq!(
+        after_a_restart(config.path()).tool_standing(&helm, &then),
+        ToolStanding::Unasked,
+        "a removed Allow put back from before is no Allow a new key broke"
+    );
+}
+
+#[test]
 fn in_the_app_a_tools_allow_that_stopped_holding_with_no_new_key_asks_again_with_no_reason() {
     let _app = InTheApp::new();
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
