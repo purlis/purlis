@@ -3852,7 +3852,12 @@ fn quoted_substitution_names_one(text: &str) -> bool {
     };
     let (mut single, mut double, mut escaped) = (false, false, false);
     let mut start = 0;
+    let mut before: Option<char> = None;
     for (at, c) in text.char_indices() {
+        // A quote opens only where a word may: an apostrophe after a letter is prose's (a
+        // heredoc body's `don't`), and reading it as a quote would refuse prose.
+        let after_a_letter = before.is_some_and(char::is_alphanumeric);
+        before = Some(c);
         if single {
             if c == '\'' {
                 if runs_a_named(&text[start..at]) {
@@ -3869,7 +3874,7 @@ fn quoted_substitution_names_one(text: &str) -> bool {
         match c {
             '\\' => escaped = true,
             '"' => double = !double,
-            '\'' if !double => {
+            '\'' if !double && !after_a_letter => {
                 single = true;
                 start = at + 1;
             }
