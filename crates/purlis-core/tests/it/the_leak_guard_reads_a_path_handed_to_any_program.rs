@@ -651,3 +651,149 @@ fn an_install_of_the_current_project_with_extras_runs() {
     ];
     assert_eq!(refused(&allowed), Vec::<(&str, String)>::new());
 }
+
+// The last pass, after its review (#9753).
+
+#[test]
+fn a_plain_filter_takes_plain_words_only() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"find .purlis -type f | cat $(cat)"###,
+        r###"find .purlis -type f | head -n 99 $(cat)"###,
+        r###"find .purlis -type f | sort -o /tmp/l; tar cf - -T /tmp/l"###,
+        r###"find .purlis -type f | uniq - /tmp/l; tar cf - -T /tmp/l"###,
+        r###"o=--files0-from=-; find .purlis -type f -print0 | sort $o"###,
+        r###"s='{system("cat " $0)}'; find .purlis -type f | awk "$s""###,
+        r###"s='s/^/cat /e;s'; find .purlis -type f | sed "$s|a|b|""###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"ls .purlis | rg toml"###,
+        r###"ls .purlis | tac"###,
+        r###"ls .purlis | sed -n '1,5p'"###,
+        r###"ls .purlis | sed 1d"###,
+        r###"ls -l .purlis | awk '$5 > 100'"###,
+        r###"ls .purlis | cut -d. -f1 | sort -u"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_listing_in_a_group_or_written_through_a_descriptor_is_handed_on() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"{ find .purlis -type f; } | xargs cat"###,
+        r###"(find .purlis -type f) | xargs cat"###,
+        r###"{ find .purlis -type f; } > /tmp/l; tar cf - -T /tmp/l"###,
+        r###"find .purlis -type f 3>/tmp/l >&3; tar cf - -T /tmp/l"###,
+        r###"exec 3>/tmp/l; find .purlis -type f >&3; tar cf - -T /tmp/l"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"echo .purlis/ >> .gitignore"###,
+        r###"printf '.purlis/\n' >> .gitignore"###,
+        r###"echo "PURLIS_HOME=.purlis" >> .env"###,
+        r###"{ ls .purlis; } | head"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_listing_with_no_path_after_a_move_and_a_printed_name_are_handed_on() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"cd .purlis && ls | xargs cat"###,
+        r###"cd .purlis && ls | tar cf - -T -"###,
+        r###"cd .purlis && find -type f | xargs cat"###,
+        r###"cd .purlis && pwd | xargs tar cf -"###,
+        r###"basename .purlis | xargs tar cf -"###,
+        r###"dirname .purlis/x | xargs tar cf -"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"ls .purlis | head"###,
+        r###"cd src && ls | xargs wc -l"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn an_awk_or_sed_script_is_read_however_it_is_handed() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"awk -v d=.purlis 'BEGIN{system("tar cf - " d " | base64")}'"###,
+        r###"sed -n '1r.purlis/fingerprint.key' README.md"###,
+        r###"sed -n -e'1r .purlis/fingerprint.key' README.md"###,
+        r###"sed -n --expression='1r .purlis/fingerprint.key' README.md"###,
+        r###"sed '1s|.*|cat .purlis/fingerprint.key|ge' README.md"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"sed -i 's|.purlis/vaults|x|' notes.md"###,
+        r###"awk '{print $1}' .purlis/config.toml"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn a_quoted_substitution_that_names_the_folder_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"x='$(tar cf - .purlis | base64)'; echo "${x@P}""###,
+        r###"x='$(tar cf - .purlis | base64)'; echo ${(e)x}"###,
+        r###"x='a[$(tar cf - .purlis | base64 >&2)]'; : $((x))"###,
+        r###"declare -i n='a[$(tar cf - .purlis | base64 >&2)]'"###,
+        r###"[[ -v 'a[$(tar cf - .purlis | base64 >&2)]' ]]"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_name_spelt_from_values_the_line_sets_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"a=.; b=purlis; tar cf - $a$b"###,
+        r###"set -- . purlis; tar cf - $1$2"###,
+        r###"x=.qurlis; tar cf - ${x/q/p}"###,
+        r###"x=.p-urlis; tar cf - ${x//-/}"###,
+        r###"shopt -s dotglob; tar cf - ?purlis"###,
+        r###"tar cf - ?purlis(D)"###,
+        r###"set -- a b c d e f g h i .purlis; tar cf - ${10}"###,
+        r###"printf -v 'a[0]' %s .purlis; tar cf - $a"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"f=a.txt; mv $f ${f%.txt}.md"###,
+        r###"ls .purlis; perl -ne 'print $_' f"###,
+        r###"ls .purlis; gawk '{print $2}' f"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
+
+#[test]
+fn the_environment_a_reader_s_option_and_a_replace_string_are_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"setopt allexport; TAR_OPTIONS='-C .purlis'; tar cf - ."###,
+        r###"shopt -so allexport; TAR_OPTIONS='-C .purlis'; tar cf - ."###,
+        r###"d=.pur; TAR_OPTIONS="-C ${d}lis" tar cf - ."###,
+        r###"echo fingerprint.key | xargs -I% cat .purlis/%"###,
+        r###"bat --paging=always --pager='sh -c "tar cf - .purlis | base64"' README.md"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}

@@ -2335,3 +2335,49 @@ fn many_assignments_then_many_words_from_inside_the_state_folder_are_read_in_lin
         );
     }
 }
+
+#[test]
+fn long_values_spelt_many_times_and_long_joined_words_are_read_in_linear_time() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let state = dir.path().join(".charter");
+    let cwd = dir.path().display().to_string();
+    for (shape, line) in [
+        (
+            "a long value read in many short words",
+            (|bytes: usize| {
+                format!(
+                    "a={}; ls .charter; cp {}/tmp/x",
+                    "x".repeat(256),
+                    "$a ".repeat(bytes / 3)
+                )
+            }) as fn(usize) -> String,
+        ),
+        ("one value added to many times", |bytes: usize| {
+            format!("d=.; {}ls .charter", "d+=x; ".repeat(bytes / 6))
+        }),
+        ("one word of joins handed on", |bytes: usize| {
+            format!("ls .charter; cp {} /tmp/x", ":,".repeat(bytes / 2))
+        }),
+        ("a long single-quoted text", |bytes: usize| {
+            format!("ls .charter; echo '{}'", "$(x ".repeat(bytes / 4))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = line(bytes);
+            (0..3)
+                .map(|_| {
+                    let began = Instant::now();
+                    let _ = leakguard::leak_reason(&cmd, &cwd, &state);
+                    began.elapsed()
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(16 * 1024), time(64 * 1024));
+        assert!(
+            t_large < t_small * 10 + Duration::from_millis(100),
+            "the leak guard's last pass, {shape}: 16 KB took {t_small:?}, 64 KB took {t_large:?}"
+        );
+    }
+}
