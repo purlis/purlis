@@ -160,13 +160,20 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
 /// branch folder or commit here for it, as it writes nothing here for it unasked
 /// (`crate::brokered`). By the link the line came over, else the router's record of the chat on
 /// a pool. The refusal for chat `chat`, where it runs on one.
+///
+/// **It never sends the chat back to the command it ran** (#9923): the runner's purlis commits
+/// and updates a branch folder it made for the chat itself, so an ask that reaches the window
+/// came from a folder the runner did not make, or from a runner's purlis older than that.
 fn on_a_runner(held: &Held, chat: u32) -> Option<Answer> {
     let pool = crate::runnerdispatches::heard_from_a_pool(held, chat)?;
     Some(Answer::No {
         why: format!(
             "this chat runs on pool {pool}'s runner, and its git work is done there: purlis \
-             makes no clone, branch folder or commit on the person's machine for it. Run git on \
-             the runner; its branches come back here when its work is fetched"
+             makes no clone, branch folder or commit on the person's machine for it. The \
+             runner's purlis commits and updates only a branch folder it made for the chat, so \
+             this came from another folder, or the runner's purlis is older than this window's. \
+             Nothing was run. Work in the chat's own branch folder, or ask the person to update \
+             the pool; its branches come back here when its work is fetched"
         ),
     })
 }

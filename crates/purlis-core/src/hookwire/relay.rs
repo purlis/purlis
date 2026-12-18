@@ -54,8 +54,8 @@ use std::time::{Duration, Instant};
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
     Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
-    HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall,
-    Touching, TurnOutput,
+    GitAsk, GitWork, HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand,
+    ToolCall, Touching, TurnOutput, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -372,6 +372,10 @@ struct InAFolder {
     folder: std::path::PathBuf,
     persona: Option<String>,
     chat: Option<String>,
+    /// The chat's own forge route, as its start wired it (#9923): what a network git this host
+    /// runs for it goes through. `None` where its start wired none; the sentence where it wired
+    /// one git cannot use, which refuses every network git here for it.
+    route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
 }
 
 /// **The host's half**: hands every line its hook channel admits on to the window, and gives
@@ -721,11 +725,32 @@ impl Relaying {
             folder: folder.to_path_buf(),
             persona: persona.map(str::to_owned),
             chat: chat.map(str::to_owned),
+            route: None,
         };
         self.folders
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(number, stands);
+    }
+
+    /// **Chat `number`'s forge route, read from the environment its start was composed with**
+    /// (#9923): what a network git this host runs for it goes through, as the app's git for a
+    /// chat on its own machine goes through that chat's route (ADR 0128). `None` where its start
+    /// wired none. Said after [`Self::commits_in`]; a chat composed in no branch folder keeps
+    /// none.
+    pub fn routes_through(
+        &self,
+        number: u32,
+        route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    ) {
+        if let Some(stands) = self
+            .folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&number)
+        {
+            stands.route = route;
+        }
     }
 
     /// Chat `number` has ended: nothing commits for its number until a start says where again.
@@ -740,38 +765,7 @@ impl Relaying {
     /// the app commits with for a chat on its own machine, unsigned: the signing key stays
     /// there. `None` for any other chat, whose ask the window answers.
     fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
-        // Every chat composed here and not ended, so one folder has one writer (#3901).
-        let (stands, live) = {
-            let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
-            let stands = folders.get(&ask.chat)?.clone();
-            let live = folders
-                .iter()
-                .filter_map(|(number, one)| {
-                    Some(crate::piececlaim::Live {
-                        id: one.chat.clone()?,
-                        chat: Some(*number),
-                        back: true,
-                        title: None,
-                    })
-                })
-                .collect();
-            (stands, live)
-        };
-        let root = self.at()?;
-        let asker = crate::gitbroker::Asker {
-            chat: ask.chat,
-            cwd: Some(stands.folder),
-            persona: stands.persona,
-            harnessed: true,
-            unsandboxed: false,
-            open: crate::gitbroker::Open::FromAsker,
-            roots_git_held: false,
-            unreadable: Vec::new(),
-            config: None,
-            id: stands.chat,
-            live: Some(live),
-            policy: None,
-        };
+        let (root, asker, _) = self.asker_here(ask.chat)?;
         let identity = crate::worktree::git::Isolated::default();
         let (answer, refused) =
             crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
@@ -793,11 +787,101 @@ impl Relaying {
         Some(answer)
     }
 
+    /// **`purlis worktree update` of a chat composed here in a branch folder** (#9923): run by
+    /// the same core code the app runs for a chat on its own machine, by this host, which holds
+    /// the folder's git data the chat's sandbox may not write, through the chat's own forge
+    /// route. `None` for any other chat, or any other git work, whose ask the window answers.
+    fn update_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
+        let GitWork::WorktreeUpdate { step, .. } = &ask.work else {
+            return None;
+        };
+        let (root, asker, route) = self.asker_here(ask.chat)?;
+        let isolation = match route {
+            None => crate::worktree::git::Isolated::default(),
+            Some(Ok(route)) => crate::worktree::git::Isolated::default().through_route(route),
+            Some(Err(why)) => {
+                return Some(Answer::No {
+                    why: format!(
+                        "purlis could not read this chat's forge route ({why}), so nothing was \
+                         fetched. Start the chat again"
+                    ),
+                });
+            }
+        };
+        let answer = crate::gitbroker::answer_telling(
+            &root,
+            &asker,
+            ask,
+            &isolation,
+            jiff::Timestamp::now(),
+        )
+        .answer;
+        // A step that moved the branch is fetched by the window with the chat still open, as a
+        // commit made here is (#9796).
+        let moved = !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort);
+        if moved && matches!(answer, Answer::Said { code: 0, .. }) {
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **Who chat `chat` is, where this host composed it in a branch folder** (#9608): the
+    /// project here, the asker the core's brokered git judges, and the chat's forge route as its
+    /// start wired it. `None` for a chat composed elsewhere, or a host with no project.
+    #[allow(clippy::type_complexity)]
+    fn asker_here(
+        &self,
+        chat: u32,
+    ) -> Option<(
+        std::path::PathBuf,
+        crate::gitbroker::Asker,
+        Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    )> {
+        // Every chat composed here and not ended, so one folder has one writer (#3901).
+        let (stands, live) = {
+            let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
+            let stands = folders.get(&chat)?.clone();
+            let live = folders
+                .iter()
+                .filter_map(|(number, one)| {
+                    Some(crate::piececlaim::Live {
+                        id: one.chat.clone()?,
+                        chat: Some(*number),
+                        back: true,
+                        title: None,
+                    })
+                })
+                .collect();
+            (stands, live)
+        };
+        let root = self.at()?;
+        let asker = crate::gitbroker::Asker {
+            chat,
+            cwd: Some(stands.folder),
+            persona: stands.persona,
+            harnessed: true,
+            unsandboxed: false,
+            open: crate::gitbroker::Open::FromAsker,
+            roots_git_held: false,
+            unreadable: Vec::new(),
+            config: None,
+            id: stands.chat,
+            live: Some(live),
+            policy: None,
+        };
+        Some((root, asker, stands.route))
+    }
+
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
     /// looks at the asker, and tells the window once it has hung up.
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
         if let Ask::Commit(commit) = &ask
             && let Some(answer) = self.commit_here(commit)
+        {
+            return answer;
+        }
+        if let Ask::Git(git) = &ask
+            && let Some(answer) = self.update_here(git)
         {
             return answer;
         }

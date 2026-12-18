@@ -64,14 +64,16 @@ pub trait Channel: Send + Sync + 'static {
     /// Chat `number` is closed: a line for it is not read from now on.
     fn forget(&self, number: u32);
     /// **Chat `number` stands in `folder`, a branch folder this host made for it** (#9608), as
-    /// persona `persona` with the id `chat`: its commits are made here, not asked of the window.
-    /// A channel that makes none ignores it.
+    /// persona `persona` with the id `chat`: its commits and its branch folder's updates are made
+    /// here, not asked of the window. `env` is what its program is started with, which holds the
+    /// forge route its start wired, if any (#9923). A channel that makes none ignores it.
     fn commits_in(
         &self,
         _number: u32,
         _folder: &Path,
         _persona: Option<&str>,
         _chat: Option<&str>,
+        _env: &[(std::ffi::OsString, std::ffi::OsString)],
     ) {
     }
     /// What the window replied to line `id`.

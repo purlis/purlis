@@ -759,8 +759,16 @@ impl purlis_host::Channel for HookChannel {
         }
     }
 
-    fn commits_in(&self, number: u32, folder: &Path, persona: Option<&str>, chat: Option<&str>) {
+    fn commits_in(
+        &self,
+        number: u32,
+        folder: &Path,
+        persona: Option<&str>,
+        chat: Option<&str>,
+        env: &[(std::ffi::OsString, std::ffi::OsString)],
+    ) {
         self.relaying.commits_in(number, folder, persona, chat);
+        self.relaying.routes_through(number, route_in(env));
     }
 
     fn forget(&self, number: u32) {
@@ -849,6 +857,27 @@ impl Drop for HookChannel {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+    }
+}
+
+/// **The forge route a chat's start wired into `env`** (#9923), what a network git its host
+/// runs for it goes through ([`crate::forgewire::this_chats_git_route`]), with this binary as
+/// the helper git starts, which answers the sentinel. `None` where `env` carries no route; the
+/// sentence where it carries one git cannot use.
+fn route_in(
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> Option<Result<crate::worktree::git::NetworkRoute, String>> {
+    // The last setting of a name wins, as it does for the program started with them.
+    let var = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.to_str().map(str::to_owned))
+    };
+    match std::env::current_exe() {
+        Ok(exe) => crate::forgewire::this_chats_git_route(&var, &exe)
+            .map(|routed| routed.map_err(|why| why.to_string())),
+        Err(why) => var(crate::forge::gitcredential::SENTINEL_ENV).map(|_| Err(why.to_string())),
     }
 }
 

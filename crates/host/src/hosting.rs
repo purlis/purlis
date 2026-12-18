@@ -3051,13 +3051,14 @@ impl Hosting {
         // Where it runs, for a start the host composed: what its project's saver waits on.
         let cwd = spec.cwd.clone();
         // A chat in a branch folder this host made: told before the program runs, so none of its
-        // commits is asked of the window (#9608).
+        // commits or updates is asked of the window (#9608, #9923).
         if let (Some(channel), Some(_), Some(folder)) = (&channel, &start.branch_folder, &cwd) {
             channel.commits_in(
                 number,
                 folder,
                 start.persona.as_deref(),
                 start.program.as_deref(),
+                &spec.env,
             );
         }
         // Whether what it starts outside its group ends with it, kept for a crash's settling.
