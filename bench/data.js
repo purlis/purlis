@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797585059683,
+  "lastUpdate": 1797592119883,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79842,6 +79842,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0303895,
             "unit": "ms",
             "extra": "median of 5 runs: 100.038, 100.080, 101.030, 101.254, 101.563 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6b5332799e659976f8abe7e321335487944d27cf",
+          "message": "T15: persona-agents keeps a hidden model:, Ask a persona keeps the keyboard, a select says it is required (#9731, #9822, #9812) (#9836)\n\n* persona-agents: leave a parent's model: while a child's own model: hides it\n\nA profile: line in the parent would be inherited by a child that answers\nwith another model: and no profile:, and move that child's chats. The fix\nnow leaves the parent's line, and says which child holds it.\n\nCloses #9731\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Ask a persona keeps the keyboard on Ask while it asks and once refused\n\nAsk was disabled while the core worked, and a disabled button lets go of\nthe focus. It is unavailable instead (aria-disabled, aria-busy), as the\nanswer of Restart without the sandbox is since #9808, and stays disabled\nwhile a name, a question or a place is missing. Other main actions that\nare disabled while busy are listed in #9835.\n\nCloses #9822\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* A select can say it is required, and Ask a persona's do\n\nSelect takes isRequired. Its button can't carry aria-required, and React\nAria marks only its hidden native select, so the button says \"Required\"\nin its description, after its own words. Choice kind=\"select\" passes\nrequired on, and Ask a persona's Repo, Workspace and Repo in that\nworkspace use it. A story walks a required select by keyboard.\n\nCloses #9812\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Story pictures of Ask a persona while it asks and of a required select, as CI drew them (#9822, #9812)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Review fixes: Required said once, Return while asking, stories walked by keyboard (#9812, #9822)\n\nAsk a persona's rows no longer write \"Required.\" in their help: the\nselect says it in its description, so it was heard twice. The window\ntest pins each select's whole description, Repo in that workspace's too.\nReturn in a box while it asks sends nothing. WhileItAsks waits for the\nplaces and reaches Ask by Tab; Select/Required picks with the arrows.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Story pictures without the rows' Required, and a required select picked by keyboard; WhileItAsks formatted (#9812, #9822)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T09:30:23Z",
+          "tree_id": "52ae76ed097aea610c133f6d597fe7348861e3fc",
+          "url": "https://github.com/purlis/purlis/commit/6b5332799e659976f8abe7e321335487944d27cf"
+        },
+        "date": 1797592102642,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.68291,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.659, 0.676, 0.683, 0.686, 0.688 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.629889,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.407, 16.516, 16.630, 16.722, 16.785 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.3315735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.828, 101.858, 102.332, 102.408, 102.645 ms"
           }
         ]
       }
