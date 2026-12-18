@@ -2021,6 +2021,24 @@ impl Talk {
         taken
     }
 
+    /// **Takes back every message from a phone kept for chat `chat` that its hook has not
+    /// read** (#9764): true where one was.
+    pub fn take_back_from_phones(&mut self, chat: u32) -> bool {
+        let Some(said) = self.person.get_mut(&chat) else {
+            return false;
+        };
+        let before = said.len();
+        let read = &self.phone_read;
+        said.retain(|one| {
+            !matches!(one, PersonSaid::FromAPhone { .. }) || read.contains(&one.number())
+        });
+        let taken = said.len() != before;
+        if said.is_empty() {
+            self.person.remove(&chat);
+        }
+        taken
+    }
+
     /// **What the person said to chat `chat` that it has not been handed**, oldest first.
     /// Kept until the chat says it has each, by its number ([`Talk::handed_from_person`]): one
     /// that was read and never arrived is handed over again, and a task is never left paused

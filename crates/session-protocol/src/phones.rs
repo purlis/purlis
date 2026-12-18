@@ -28,7 +28,8 @@ pub struct MessageToDeliver {
     pub project: String,
     /// The chat's number in its project.
     pub chat: u32,
-    /// The chat's id, and the run the phone saw it in: the window delivers it to no other.
+    /// The id this host lists the chat by (never the chat's own id, ADR 0066), and the run the
+    /// phone saw it in: the window delivers it to no other.
     pub program: String,
     pub run: String,
     /// Who sent it: `phone:<its device id>`.

@@ -7501,6 +7501,17 @@ impl SessionHost for HostedSessions {
         }
     }
 
+    /// The host's id of a chat on this machine's host. None from a runner's host: a phone
+    /// reaches only this machine's (#9764).
+    fn program_of(&self, id: u32) -> Option<String> {
+        if self.kept_on_the_runner {
+            return None;
+        }
+        lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone())
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {

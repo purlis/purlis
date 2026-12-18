@@ -787,6 +787,14 @@ enum TaskScreens {
 }
 
 impl Held {
+    /// **Whether chat `chat` is still the one a phone saw as `program`** (#9764): the id this
+    /// machine's session host lists it by, which is what a phone is shown. Never the chat's own
+    /// id (ADR 0066): the host mints its own for each program, so the two differ for every chat
+    /// started here, and a chat that has the number since is another program.
+    pub(crate) fn is_the_chat_a_phone_saw(&self, chat: u32, program: &str) -> bool {
+        self.chats.sessions().program_of(chat).as_deref() == Some(program)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -4507,8 +4515,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
         let Some(held) = self.0.upgrade() else {
             return AskOutcome::Gone {};
         };
-        // The chat the phone saw, by its own id, and no other that has its number since.
-        if held.chats.id_of(message.chat).as_deref() != Some(message.program.as_str()) {
+        if !held.is_the_chat_a_phone_saw(message.chat, &message.program) {
             return AskOutcome::Gone {};
         }
         // A message never answers an ask: one the chat waits on now is answered first.

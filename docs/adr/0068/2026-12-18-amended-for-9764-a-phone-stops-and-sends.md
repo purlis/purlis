@@ -40,9 +40,17 @@ written. It builds on
   Otherwise refused.
 - **Done means the chat's hook has taken it.** A message the chat has not taken within 15
   seconds is taken back by the window and refused, so nothing kept only in the window's memory
-  is said to be sent, and a phone may send it again as a new message. Where the window's answer
-  never comes, the phone is told the outcome is not known; it reads the chat's turn before it
-  sends again, and a message that did arrive has moved it on.
+  is said to be sent, and a phone may send it again as a new message. Where purlis's line for it
+  is already typed, the turn that line starts runs all the same: the message is kept for that
+  turn's hook and the phone is told the outcome is not known. A line no turn takes within the
+  minute it is given has its message taken back.
+- **A message whose outcome is not known keeps its chat from another.** Where the window's
+  answer never comes, or its link goes first, the phone is told the outcome is not known, and
+  the host refuses another message to that chat at the same turn for two minutes, past the
+  longest the window holds one: the first may still arrive, and a message that did arrive has
+  moved the turn on.
+- **The chat is named by the id the host lists it by**, never by its own id (ADR 0066), which
+  only the window keeps.
 - **A message sent again is sent once**, by its id, as every action is (ADR 0135 §4).
 
 ## What is recorded

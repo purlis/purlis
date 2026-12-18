@@ -500,6 +500,14 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **The id this machine's session host knows chat `id` by** (#9764): the one it lists to
+    /// every client, a phone's among them. Never the chat's own id (ADR 0066), which the window
+    /// keeps and the host does not. None for a chat on a runner, or a host that runs nothing.
+    fn program_of(&self, id: u32) -> Option<String> {
+        let _ = id;
+        None
+    }
+
     /// **Whether the runner chat `id` runs on records its turns** (session protocol 1.78,
     /// #5427): they come back with its code, and one is undone there. False for a chat here,
     /// whose turns the window records itself, and for a runner too old to.

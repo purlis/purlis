@@ -3501,15 +3501,18 @@ pub fn from_a_phone(
         }
         std::thread::sleep(HANDED_LOOKED_AT_EVERY);
     }
-    // Taken back under the hold the hook hands it under: either the chat has it, or it never will.
-    if held.tasks().ledger().phone_message_taken_back(chat, number) {
-        AskOutcome::Refused {
+    // Taken back under the hold the hook hands it under: the chat has it, it never will, or the
+    // line typed for it is still to start its turn, which then hands it over.
+    let came_to = held.tasks().ledger().phone_message_taken_back(chat, number);
+    match came_to {
+        purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
+        purlis_core::dispatched::PhoneMessage::TakenBack => AskOutcome::Refused {
             why: "the chat did not take the message in time, so nothing was sent. Send it again \
                   once the chat waits for you"
                 .to_owned(),
-        }
-    } else {
-        AskOutcome::Done {}
+        },
+        // Neither sent nor refused: the phone looks at the chat before it sends again.
+        purlis_core::dispatched::PhoneMessage::OnItsWay => AskOutcome::NotKnown {},
     }
 }
 

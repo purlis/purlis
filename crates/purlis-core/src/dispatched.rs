@@ -1454,6 +1454,19 @@ pub fn interrupted_by_escape(harness: Option<crate::harness::Harness>) -> bool {
     matches!(harness, Some(Harness::ClaudeCode | Harness::Codex))
 }
 
+/// **What a message from a phone came to** once its wait for the chat's hook is over (#9764):
+/// [`Ledger::phone_message_taken_back`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhoneMessage {
+    /// The chat's hook read it: the chat has it.
+    Handed,
+    /// Taken back, nothing of it handed over: a later try is a message of its own.
+    TakenBack,
+    /// Kept: a line of purlis's is typed into the chat and its turn will hand it over. Whether
+    /// the chat takes that line is not known yet.
+    OnItsWay,
+}
+
 impl Ledger {
     /// The app started the persona chat `task` at `now`.
     pub fn started(&mut self, task: u32, now: SystemTime) {
@@ -1647,19 +1660,26 @@ impl Ledger {
         number
     }
 
-    /// **Takes back the message from a phone kept for chat `chat` as `number`**, where the chat
-    /// has not been handed it (#9764): true where it was taken back, false where the chat has
-    /// it. purlis's line for it goes with the last such message.
-    pub fn phone_message_taken_back(&mut self, chat: u32, number: u32) -> bool {
+    /// **Takes back the message from a phone kept for chat `chat` as `number`**, where nothing
+    /// is under way that would hand it over (#9764). purlis's line for it goes with the last
+    /// such message.
+    ///
+    /// **Never once a line of purlis's is typed into the chat** and its turn has not begun: that
+    /// turn begins all the same, and its hook hands the message over then. Taken back, the turn
+    /// would run on nothing, and the turn the phone saw would have moved under it.
+    pub fn phone_message_taken_back(&mut self, chat: u32, number: u32) -> PhoneMessage {
+        if self.typed.contains(&chat) && self.talk.holds(chat, number) {
+            return PhoneMessage::OnItsWay;
+        }
         if !self.talk.take_back(chat, number) {
-            return false;
+            return PhoneMessage::Handed;
         }
         if !self.talk.holds_from_a_phone(chat)
             && let Some(told) = self.landed.get_mut(&chat)
         {
             told.retain(|one| *one != Landed::FromAPhone);
         }
-        true
+        PhoneMessage::TakenBack
     }
 
     /// Chat `chat`'s harness said its turn ended on `text` (#1981), masked by the app already.
@@ -2489,8 +2509,18 @@ impl Ledger {
     /// The line purlis typed into chat `chat` was not taken: no turn began on it in the time a
     /// prompt is heard within ([`A_LINE_IS_TAKEN_WITHIN`]). The chat is no longer about to
     /// work. Answers whether a line was waited on.
+    ///
+    /// **A message from a phone it was typed for and has not read is taken back** (#9764): what
+    /// the phone was told may still reach the chat reaches it within that time, or never.
     pub fn line_not_taken(&mut self, chat: u32) -> bool {
-        self.typed.remove(&chat)
+        let waited = self.typed.remove(&chat);
+        if waited
+            && self.talk.take_back_from_phones(chat)
+            && let Some(told) = self.landed.get_mut(&chat)
+        {
+            told.retain(|one| *one != Landed::FromAPhone);
+        }
+        waited
     }
 
     /// **Whether a line of purlis's own is about to start a turn of chat `chat`** (#1491):
