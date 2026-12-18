@@ -11437,6 +11437,43 @@ export type PartsManifest = {
 	families: ManifestFamily[],
 };
 
+/**
+ *  **One root, as the window draws it** (#7612): its tab's words, its menu's row, and the Ask on
+ *  its pane and in Asks.
+ */
+export type PassOnShown = {
+	/**  The root chat's session. */
+	session: number,
+	/**  Its name as its tab shows it. Data, drawn as text. */
+	name: string,
+	/**  The persona its tasks would run as. */
+	persona: string,
+	state: PassOnState,
+	/**
+	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
+	 *  own name, drawn as text.
+	 */
+	waiting: string[],
+	/**
+	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
+	 *  nothing is offered. Null where none does.
+	 */
+	held: string | null,
+};
+
+/**  **Which way a root's question stands**, as its tab says it. */
+export type PassOnState = 
+/**  None of its tasks has asked yet. */
+"not_asked" | 
+/**  Its tasks wait for the person. */
+"asked" | 
+/**  Nobody answered within ten minutes: its tasks started sandboxed. */
+"lapsed" | 
+/**  Its tasks of its persona run without the sandbox too. */
+"run" | 
+/**  Its tasks are kept sandboxed. */
+"kept";
+
 /**  One percentage on the gauge, and the tone its threshold gives it. */
 export type Percent = {
 	/**
