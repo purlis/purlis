@@ -681,7 +681,7 @@ fn a_chat_ended_with_its_runner_is_not_started_again_without_the_sandbox() {
     let chats = one_put_back_ended_with_its_runner(&host);
 
     let refused = chats
-        .restart_without_sandbox(2, SIZE)
+        .restart_without_sandbox(2, None, SIZE)
         .expect_err("nothing resumes it");
 
     assert!(refused.contains("no longer keeps"), "{refused}");

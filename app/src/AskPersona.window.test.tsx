@@ -18,7 +18,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import App from "./App";
 import { askOfDispatch, askOfVault } from "./test-asks";
-import type { AskOffer, DispatchPending, VaultRefused } from "./bindings";
+import type { AskOffer, AskPlace, AskPlaces, DispatchPending, VaultRefused } from "./bindings";
 import { forgetDismissals } from "./dismissals";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { stripNamed } from "./test-strips";
@@ -101,9 +101,35 @@ type Core = {
   refusals?: VaultRefused[];
   /** What the steward chat asked of other personas, held for the person. */
   dispatches?: DispatchPending[];
+  /** Where the task could work, as the core says it (`ask_places`), or says each time. */
+  places?: AskPlaces | (() => AskPlaces | Promise<AskPlaces>);
   /** The core's sentence for the tasks already working at each place, by its word. */
   shared?: Record<string, string>;
 };
+
+/** A chat that works in its workspace's one repo, asking a persona with no default of its own. */
+const place = (workspace: string | null, over: Partial<AskPlace> = {}): AskPlace => ({
+  workspace,
+  refused: null,
+  branch: { repos: ["api"], stands_in: null, refused: null },
+  pool: null,
+  pool_refused: null,
+  no_pool: null,
+  ...over,
+});
+const HERE = place("alpha", { branch: { repos: ["api"], stands_in: "api", refused: null } });
+const IN_A_REPO: AskPlaces = {
+  isolates: false,
+  here: HERE,
+  workspaces: [place("beta")],
+  pools: [],
+  asker_on: null,
+};
+const POOLS = ["ci", "gpu"].map((pool) => ({ pool, offered: true, said: null }));
+
+/** The core's sentence for a chat that works in no repo. */
+const NO_REPO =
+  "That chat works in no repo, so there is none to cut a branch of its own from. Choose that chat's folder, or ask from a chat that works in a repo.";
 
 /** Vault devops, refused to the steward chat: it is tagged for devops. */
 const REFUSED: VaultRefused = {
@@ -185,10 +211,10 @@ function core(now: Core) {
             ...(now.refusals ?? []).map((one) => askOfVault(one)),
           ],
         };
-      if (cmd === "task_folder_shared") {
-        const place = (args as { place: string | null }).place ?? "here";
-        return now.shared?.[place] ?? null;
-      }
+      if (cmd === "ask_places")
+        return typeof now.places === "function" ? now.places() : (now.places ?? IN_A_REPO);
+      if (cmd === "task_folder_shared")
+        return now.shared?.[(args as { place: string }).place] ?? null;
       if (cmd === "ask_persona_chat") {
         if (now.refused !== undefined) throw new Error(now.refused);
         return 9;
@@ -222,6 +248,16 @@ async function chatMenu() {
   const strip = stripNamed("Tabs");
   const tab = await waitFor(() => within(strip).getAllByRole("tab")[0]);
   return chatList(tab.querySelector(".tab-name")?.textContent ?? "");
+}
+
+/** Ask devops…, opened from the chat's menu, with its boxes written. */
+async function askedDevops() {
+  await chatMenu();
+  await pressMenuPath("Ask", "devops…");
+  const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
+  await userEvent.type(within(dialog).getByLabelText("Task name"), "check prod");
+  await userEvent.type(within(dialog).getByLabelText("What to ask"), "Is prod healthy?");
+  return { dialog, send: within(dialog).getByRole("button", { name: /^Ask devops/ }) };
 }
 
 describe("Ask a persona from a chat's tab", () => {
@@ -265,8 +301,9 @@ describe("Ask a persona from a chat's tab", () => {
           persona: "devops",
           name: "check prod",
           ask: "Is prod healthy?",
-          // Nothing was picked: this chat's folder.
-          place: null,
+          // Nothing was picked: this chat's folder, by its word (#9733).
+          place: "here",
+          runsOn: { picked: null, shown: null },
           columns: 80,
           rows: 24,
         },
@@ -307,14 +344,17 @@ describe("Ask a persona from a chat's tab", () => {
     await userEvent.type(within(dialog).getByLabelText("What to ask"), "Is prod healthy?");
 
     const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
-    expect(
-      within(places)
-        .getAllByRole("radio")
-        .map((radio) => String((radio as HTMLInputElement).checked)),
-    ).toEqual(["true", "false", "false"]);
+    // Once the core has said the places: until then none is picked.
+    await waitFor(() =>
+      expect(
+        within(places)
+          .getAllByRole("radio")
+          .map((radio) => String((radio as HTMLInputElement).checked)),
+      ).toEqual(["true", "false", "false"]),
+    );
     expect(dialog).not.toHaveTextContent(/worktree/i);
 
-    await userEvent.click(within(places).getByRole("radio", { name: "A branch of its own" }));
+    await userEvent.click(within(places).getByRole("radio", { name: "A branch of its own there" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Ask devops" }));
 
     await waitFor(() =>
@@ -325,7 +365,9 @@ describe("Ask a persona from a chat's tab", () => {
           persona: "devops",
           name: "check prod",
           ask: "Is prod healthy?",
-          place: "worktree",
+          // The repo it stands in is named, so another in its place is refused.
+          place: "worktree:api",
+          runsOn: { picked: null, shown: null },
           columns: 80,
           rows: 24,
         },
@@ -333,20 +375,70 @@ describe("Ask a persona from a chat's tab", () => {
     );
   });
 
+  it("picks the branch for a persona that isolates, and honours this chat's folder instead (#9733)", async () => {
+    const { asked } = await aStewardChat({ places: { ...IN_A_REPO, isolates: true } });
+    await chatMenu();
+    await pressMenuPath("Ask", "devops…");
+    const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
+    const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
+
+    await waitFor(() =>
+      expect(
+        within(places).getByRole("radio", { name: "A branch of its own there" }),
+      ).toBeChecked(),
+    );
+    expect(places).toHaveAccessibleDescription(
+      "devops works on a branch of its own unless you choose otherwise.",
+    );
+    expect(asked("ask_places")).toContainEqual({ plane: PLANE, session: 4, persona: "devops" });
+
+    await userEvent.type(within(dialog).getByLabelText("Task name"), "check prod");
+    await userEvent.type(within(dialog).getByLabelText("What to ask"), "Is prod healthy?");
+    await userEvent.click(within(places).getByRole("radio", { name: "This chat's folder" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Ask devops" }));
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.place)).toEqual(["here"]),
+    );
+  });
+
+  it("opens on this chat's folder, with why, where an isolating persona can be cut no branch (#9733)", async () => {
+    await aStewardChat({
+      places: {
+        ...IN_A_REPO,
+        isolates: true,
+        here: place("alpha", { branch: { repos: [], stands_in: null, refused: NO_REPO } }),
+      },
+    });
+    await chatMenu();
+    await pressMenuPath("Ask", "devops…");
+    const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
+    const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
+
+    await waitFor(() =>
+      expect(within(places).getByRole("radio", { name: "This chat's folder" })).toBeChecked(),
+    );
+    expect(within(places).getByRole("radio", { name: "A branch of its own there" })).toBeDisabled();
+    expect(places).toHaveAccessibleDescription(
+      "devops works on a branch of its own by default. None can be cut here, so this chat's folder is chosen.",
+    );
+    expect(places).toHaveTextContent(NO_REPO);
+  });
+
   it("names the tasks already working where it would work, before it starts (#1534)", async () => {
-    const HERE =
+    const LINT =
       "'lint' is already working in workspaces/alpha with no branch of its own. There are no file locks between tasks: a file two of them change cannot be told apart afterwards. To keep them apart, choose a branch of its own for this one.";
-    const { asked } = await aStewardChat({ shared: { here: HERE } });
+    const { asked } = await aStewardChat({ shared: { here: LINT } });
     await chatMenu();
     await pressMenuPath("Ask", "devops…");
     const dialog = await screen.findByRole("dialog", { name: "Ask devops" });
 
-    expect(await within(dialog).findByTestId("ask-folder-shared")).toHaveTextContent(HERE);
-    expect(asked("task_folder_shared")).toContainEqual({ plane: PLANE, session: 4, place: null });
+    expect(await within(dialog).findByTestId("ask-folder-shared")).toHaveTextContent(LINT);
+    expect(asked("task_folder_shared")).toContainEqual({ plane: PLANE, session: 4, place: "here" });
 
     // A branch of its own is a folder purlis cuts for it alone: nothing is said, or asked.
     const before = asked("task_folder_shared").length;
-    await userEvent.click(within(dialog).getByRole("radio", { name: "A branch of its own" }));
+    await userEvent.click(within(dialog).getByRole("radio", { name: "A branch of its own there" }));
     await waitFor(() => expect(within(dialog).queryByTestId("ask-folder-shared")).toBeNull());
     expect(asked("task_folder_shared").length).toBe(before);
 
@@ -386,6 +478,211 @@ describe("Ask a persona from a chat's tab", () => {
     await waitFor(() =>
       expect(asked("ask_persona_chat").map((args) => args.place)).toEqual(["workspace:beta"]),
     );
+  });
+
+  it("asks which repo a branch is cut from, only where there are several (#3912)", async () => {
+    const { asked } = await aStewardChat({
+      places: {
+        ...IN_A_REPO,
+        here: place("alpha", {
+          branch: { repos: ["api", "web"], stands_in: null, refused: null },
+        }),
+      },
+    });
+    const { dialog, send } = await askedDevops();
+    expect(within(dialog).queryByLabelText("Repo")).toBeNull();
+
+    await userEvent.click(within(dialog).getByRole("radio", { name: "A branch of its own there" }));
+
+    expect(send).toBeDisabled();
+    expect(dialog).toHaveTextContent("Choose a repo.");
+    await pickIn(within(dialog).getByLabelText("Repo"), "web");
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.place)).toEqual(["worktree:web"]),
+    );
+  });
+
+  it("gives a task a branch of its own in another workspace, of the repo picked (#9727)", async () => {
+    const { asked } = await aStewardChat({
+      places: {
+        ...IN_A_REPO,
+        workspaces: [
+          place("beta", { branch: { repos: ["db", "site"], stands_in: null, refused: null } }),
+        ],
+      },
+    });
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Another workspace" }));
+    expect(dialog).toHaveTextContent("Choose a workspace.");
+    await pickIn(within(dialog).getByLabelText("Workspace"), "beta");
+    const tick = within(dialog).getByRole("checkbox", { name: "A branch of its own there" });
+    expect(tick).not.toBeChecked();
+    await waitFor(() => expect(send).toBeEnabled());
+
+    await userEvent.click(tick);
+
+    expect(send).toBeDisabled();
+    await pickIn(within(dialog).getByLabelText("Repo in that workspace"), "db");
+    // A branch is a folder of its own there: nobody else's is asked about.
+    expect(asked("task_folder_shared").map((args) => args.place)).not.toContain(
+      "workspace:beta:worktree:db",
+    );
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.place)).toEqual([
+        "workspace:beta:worktree:db",
+      ]),
+    );
+  });
+
+  it("names the pool a press would run on, and sends the person's pick of it (#9727)", async () => {
+    const { asked } = await aStewardChat({
+      places: { ...IN_A_REPO, workspaces: [place("beta", { pool: "ci" })], pools: POOLS },
+    });
+    const { dialog } = await askedDevops();
+    const runsOn = () => within(dialog).getByLabelText("Runs on");
+    expect(runsOn()).toHaveTextContent("Workspace default (this machine)");
+
+    // The default is the picked workspace's, and the button says what it comes to.
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Another workspace" }));
+    await pickIn(within(dialog).getByLabelText("Workspace"), "beta");
+    await waitFor(() => expect(runsOn()).toHaveTextContent("Workspace default (pool ci)"));
+    expect(within(dialog).getByRole("button", { name: "Ask devops on pool ci" })).toBeEnabled();
+
+    await pickIn(runsOn(), "Pool gpu");
+    await userEvent.click(
+      await within(dialog).findByRole("button", { name: "Ask devops on pool gpu" }),
+    );
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map(({ place, runsOn }) => ({ place, runsOn }))).toEqual([
+        { place: "workspace:beta", runsOn: { picked: { pool: "gpu" }, shown: "ci" } },
+      ]),
+    );
+  });
+
+  it("sends this machine where the workspace's default is a pool and the person says so", async () => {
+    const { asked } = await aStewardChat({
+      places: { ...IN_A_REPO, here: { ...HERE, pool: "ci" }, pools: POOLS },
+    });
+    const { dialog } = await askedDevops();
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Ask devops on pool ci" })).toBeEnabled(),
+    );
+
+    await pickIn(
+      within(dialog).getByLabelText("Runs on"),
+      "This machine, whatever the workspace says",
+    );
+    await userEvent.click(await within(dialog).findByRole("button", { name: "Ask devops" }));
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.runsOn)).toEqual([
+        { picked: { pool: null }, shown: "ci" },
+      ]),
+    );
+  });
+
+  it("sends nothing where the workspace's pool is gone, and says the core's sentence", async () => {
+    const gone = "Workspace alpha runs its chats on pool old: it isn't kept here.";
+    await aStewardChat({
+      places: { ...IN_A_REPO, here: { ...HERE, pool: "old", pool_refused: gone }, pools: POOLS },
+    });
+    const { dialog } = await askedDevops();
+
+    await waitFor(() => expect(dialog).toHaveTextContent(gone));
+    expect(dialog).toHaveTextContent("Choose where it runs.");
+    expect(within(dialog).getByRole("button", { name: "Ask devops on pool old" })).toBeDisabled();
+  });
+
+  it("shows no place as picked until the core has said which one the persona's is", async () => {
+    await aStewardChat({ places: () => new Promise<AskPlaces>(() => {}) });
+    const { dialog, send } = await askedDevops();
+
+    const radios = within(dialog).getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+    for (const radio of radios) {
+      expect(radio).toBeDisabled();
+      expect(radio).not.toBeChecked();
+    }
+    expect(send).toBeDisabled();
+  });
+
+  it("names the one repo of another workspace, so a clone in its place is refused", async () => {
+    const { asked } = await aStewardChat();
+    const { dialog, send } = await askedDevops();
+    await userEvent.click(within(dialog).getByRole("radio", { name: "Another workspace" }));
+    await pickIn(within(dialog).getByLabelText("Workspace"), "beta");
+    await userEvent.click(
+      within(dialog).getByRole("checkbox", { name: "A branch of its own there" }),
+    );
+    await waitFor(() => expect(send).toBeEnabled());
+    await userEvent.click(send);
+
+    await waitFor(() =>
+      expect(asked("ask_persona_chat").map((args) => args.place)).toEqual([
+        "workspace:beta:worktree:api",
+      ]),
+    );
+  });
+
+  it("holds the core to the default it showed, and shows the new one once refused", async () => {
+    const changed =
+      "Where this task would run has changed while you were writing: it is pool ci now, and it was this machine. Nothing was started. Check where it runs, then ask again.";
+    let pool: string | null = null;
+    const { asked } = await aStewardChat({
+      refused: changed,
+      places: () => ({ ...IN_A_REPO, here: { ...HERE, pool }, pools: POOLS }),
+    });
+    const { dialog, send } = await askedDevops();
+    await waitFor(() => expect(send).toBeEnabled());
+
+    pool = "ci";
+    await userEvent.click(send);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(changed);
+    expect(asked("ask_persona_chat").map((args) => args.runsOn)).toEqual([
+      { picked: null, shown: null },
+    ]);
+    expect(
+      await within(dialog).findByRole("button", { name: "Ask devops on pool ci" }),
+    ).toBeEnabled();
+  });
+
+  it("says a default it can't read is not known, never this machine", async () => {
+    const unread = "purlis could not read this machine's settings.";
+    await aStewardChat({
+      places: { ...IN_A_REPO, here: { ...HERE, pool_refused: unread }, pools: POOLS },
+    });
+    const { dialog, send } = await askedDevops();
+
+    const runsOn = await within(dialog).findByLabelText("Runs on");
+    expect(runsOn).toHaveTextContent("Workspace default (not known)");
+    expect(dialog).toHaveTextContent(unread);
+    expect(send).toBeDisabled();
+  });
+
+  it("says whose files are meant for a chat on a pool, under its folder and its branch", async () => {
+    await aStewardChat({ places: { ...IN_A_REPO, asker_on: "ci", pools: POOLS } });
+    const { dialog } = await askedDevops();
+
+    const places = within(dialog).getByRole("radiogroup", { name: "Where it works" });
+    await waitFor(() =>
+      expect(places).toHaveTextContent("the folder meant is the one on this machine"),
+    );
+    expect(places).toHaveTextContent("the repo meant is the one on this machine");
+  });
+
+  it("draws no Runs on where this machine keeps no pool", async () => {
+    await aStewardChat();
+    const { dialog, send } = await askedDevops();
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(within(dialog).queryByLabelText("Runs on")).toBeNull();
   });
 
   it("keeps what you typed and says the core's sentence when the chat does not start", async () => {
@@ -438,7 +735,8 @@ describe("Ask a persona from a chat's tab", () => {
           persona: "devops",
           name: "use vault prod",
           ask: "Run the check that needs vault prod.",
-          place: null,
+          place: "here",
+          runsOn: { picked: null, shown: null },
           columns: 80,
           rows: 24,
         },

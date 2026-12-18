@@ -61,8 +61,9 @@ purlis persona curation remove <persona> <id>
 ```
 
 purlis's own actions are `charter/safe-remove`, `charter/compact`,
-`charter/add-curation-action` and `charter/create-theme`. A persona's action with one of their ids or labels is refused,
-so choose another.
+`charter/add-curation-action`, `charter/create-theme` and `charter/explain-repo`. A persona's
+action with one of their ids or labels is refused, and so is one on a workspace whose label starts
+with "Explain", so choose another.
 
 ## 3. Check it
 

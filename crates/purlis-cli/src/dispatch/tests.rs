@@ -167,6 +167,8 @@ fn a_persona_that_isolates_by_default_is_given_the_worktree_s_wait() {
         Some("workspace:beta:worktree"),
         None
     ));
+    // #9733: nor is the asking chat's folder, said by its word.
+    assert!(!may_cut_a_worktree(root, Some("here"), Some("web")));
     // A place that names another workspace alone is never a worktree, whatever the persona
     // says.
     assert!(!may_cut_a_worktree(

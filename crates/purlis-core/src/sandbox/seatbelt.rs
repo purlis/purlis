@@ -906,7 +906,8 @@ pub fn profile(
 ///   Launch Services, and no program that hands a job to launchd, cron or at is run;
 /// - no unix socket but the chat's hook socket and the ones a person allowed it (the operator's
 ///   ruling Q1), whose folder is never written, and no port of this machine but the chat's own
-///   proxy's `proxy_ports`, through which every host is reached;
+///   proxy's `proxy_ports`, through which every host is reached; on macOS, no IPv6 connection
+///   but to those ports either ([`FLOOR_IPV6`]);
 /// - every denied path held as the full profile holds it: under each name the kernel may give it
 ///   (#1336, #1356), and every folder above it pinned as an entry up to `/`, so it is never moved
 ///   aside with what it holds; every name a later program runs ([`PLANTED`]) never written at any
@@ -925,6 +926,9 @@ pub fn floor_profile(
     // of the `processes` family.
     out.push_str(FLOOR_PROCESSES);
     out.push_str(FLOOR_HELD);
+    if cfg!(target_os = "macos") {
+        out.push_str(FLOOR_IPV6);
+    }
     out.push_str(&terminal_rules());
     let mut line = |text: String| {
         out.push_str(&text);
@@ -1169,6 +1173,15 @@ pub const FLOOR_PROCESSES: &str = "(deny appleevent-send)
 /// back after it.
 pub const FLOOR_HELD: &str = "(deny network-outbound (remote unix-socket))
 (deny network-outbound (remote ip \"localhost:*\"))
+";
+
+/// What the floor holds of IPv6 on macOS: every direct connection. An IPv6 host is reached through
+/// the chat's proxy, and each port the chat is given is given back after it. On Linux the
+/// supervisor judges each address itself, so this is not written there.
+///
+/// Written with `socket-domain` (measured).
+pub const FLOOR_IPV6: &str =
+    "(deny network-outbound (require-all (socket-domain AF_INET6) (remote ip \"*:*\")))
 ";
 
 /// The rules that keep every [`PLANTED`] name from being written, at any depth anywhere: the

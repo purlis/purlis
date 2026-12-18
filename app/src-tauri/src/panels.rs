@@ -553,6 +553,10 @@ pub(crate) struct RunnerBranch {
     /// The commits it has that this machine's branch of that name does not, or what this
     /// checkout is on where there is none.
     pub(crate) ahead: u32,
+    /// The forget that kept it, where its pool was forgotten since and it was kept apart (#9793).
+    /// Null for a pool kept here.
+    #[specta(optional)]
+    pub(crate) forgotten: Option<String>,
 }
 
 /// Every clone of one workspace, as the panels draw them.
@@ -1483,6 +1487,7 @@ pub(crate) fn repo_states(root: &Path, workspace: &str) -> Result<RepoStates, St
         .filter(|kept| Some(kept) != pool.as_ref())
         .collect();
     on_the_pools_it_left(&mut states, root, workspace, &left);
+    from_pools_forgotten(&mut states, root, workspace);
     if let Some(pool) = pool {
         on_its_runner(&mut states, root, workspace, &pool);
     }
@@ -1562,7 +1567,26 @@ fn runner_branches(
         pool: pool.clone(),
         branch: branch.branch,
         ahead: branch.ahead,
+        forgotten: None,
     })
+}
+
+/// What each clone of `workspace` in `states` kept from pools forgotten since (#9793): listed
+/// apart from what a pool kept here has, with the pool it came from.
+fn from_pools_forgotten(states: &mut RepoStates, root: &Path, workspace: &str) {
+    for row in &mut states.repos {
+        let Ok(clone) = purlis_core::repofolder::folder(root, workspace, &row.name) else {
+            continue;
+        };
+        let kept = purlis_core::codelink::left_by_pools_forgotten(&clone);
+        row.on_a_runner
+            .extend(kept.into_iter().map(|one| RunnerBranch {
+                pool: one.pool,
+                branch: one.on.branch,
+                ahead: one.on.ahead,
+                forgotten: Some(one.forget),
+            }));
+    }
 }
 
 /// What came back of each clone of `workspace` in `states` from `pools`, which it no longer runs

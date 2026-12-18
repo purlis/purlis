@@ -131,7 +131,7 @@ export const StandingNotices = memo(function StandingNotices({
   askRestart,
   sandboxBlocks,
   dismissBlock,
-  chatRestarted,
+  askWithoutSandbox,
   oweRestart,
   restartsSaid,
   answerRestart,
@@ -188,7 +188,7 @@ export const StandingNotices = memo(function StandingNotices({
   askRestart: (session: number) => Promise<unknown>;
   sandboxBlocks: ReturnType<typeof useSandboxBlocks>["blocks"];
   dismissBlock: (session: number, block: HeldBlock) => void;
-  chatRestarted: (was: number, chat: OpenChat) => void;
+  askWithoutSandbox: (session: number) => void;
   oweRestart: (session: number) => void;
   restartsSaid: Readonly<Record<number, RestartSaid>>;
   answerRestart: (session: number, act: RestartAct) => void;
@@ -446,7 +446,7 @@ export const StandingNotices = memo(function StandingNotices({
               onRestart={() => askRestart(session)}
               blocks={sandboxBlocks[session]}
               onDismissBlock={(block) => dismissBlock(session, block)}
-              onRestarted={(chat) => chatRestarted(session, chat)}
+              onWithoutSandbox={() => askWithoutSandbox(session)}
               onAllowed={() => oweRestart(session)}
               restartSaid={restartsSaid[session]}
               onRestartAnswer={(act) => answerRestart(session, act)}

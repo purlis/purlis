@@ -149,6 +149,8 @@ function doing(): Doing & { calls: string[] } {
     linkWorkItem: note("linkWorkItem"),
     startFresh: note("startFresh"),
     restartChat: note("restartChat"),
+    restartWithoutSandbox: note("restartWithoutSandbox"),
+    restartInSandbox: note("restartInSandbox"),
     moveChat: note("moveChat"),
     endChat: note("endChat"),
     askPersona: note("askPersona"),
@@ -3921,14 +3923,75 @@ describe("Restart chat on a chat (#1428)", () => {
   });
 
   it("is below the line in the chat's list, first, above Start fresh, Hibernate and End…", () => {
-    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 4)).toEqual([
+    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 6)).toEqual([
       "chat.restart:7",
+      "chat.unsandbox:7",
+      "chat.sandbox:7",
       "chat.fresh:7",
       // The first of the ways to stop it, which `menuModel` folds under Stop ▸ (#7877).
       "chat.hibernate:7",
       "chat.stop:7",
     ]);
     expect(menuOn({ on: "chat", session: 7 }).below).toContain("chat.end:7");
+  });
+});
+
+describe("a chat's sandbox, switched from its list (#7612)", () => {
+  const tabs = openTab(noTabs(), 7, "one");
+  const offersOf = (over: Partial<Now>) =>
+    catalogue(now({ tabs, restartable: () => true, ...over }));
+  const row = (id: string, over: Partial<Now>) => catalogued(offersOf(over)).get(id);
+
+  it("offers a chat in the sandbox a restart without it, which asks first", async () => {
+    const offers = offersOf({ sandboxSwitch: () => ({ to: "without" }) });
+
+    expect(catalogued(offers).get("chat.unsandbox:7")).toMatchObject({
+      title: "Restart chat one without the sandbox…",
+      available: true,
+    });
+    expect(catalogued(offers).get("chat.sandbox:7")).toBeUndefined();
+    expect(inPalette(offers).map((offer) => offer.id)).toContain("chat.unsandbox:7");
+    const hands = doing();
+    await run(offers, "chat.unsandbox:7", hands);
+    expect(hands.calls).toEqual(["restartWithoutSandbox:7"]);
+  });
+
+  it("offers a chat without the sandbox a restart in it, in the same place", async () => {
+    const offers = offersOf({ sandboxSwitch: () => ({ to: "in" }) });
+
+    expect(catalogued(offers).get("chat.sandbox:7")).toMatchObject({
+      title: "Restart chat one in the sandbox",
+      available: true,
+    });
+    expect(catalogued(offers).get("chat.unsandbox:7")).toBeUndefined();
+    const hands = doing();
+    await run(offers, "chat.sandbox:7", hands);
+    expect(hands.calls).toEqual(["restartInSandbox:7"]);
+  });
+
+  it("is off with its reason in the chat's list, and not in the palette, where it cannot run", () => {
+    for (const [to, id] of [
+      ["without", "chat.unsandbox:7"],
+      ["in", "chat.sandbox:7"],
+    ] as const) {
+      const offers = offersOf({ sandboxSwitch: () => ({ to, held: "Wake it first." }) });
+      expect(catalogued(offers).get(id)).toMatchObject({
+        available: false,
+        reason: "Wake it first.",
+        does: { verb: "nothing" },
+      });
+      expect(inPalette(offers).map((offer) => offer.id)).not.toContain(id);
+    }
+  });
+
+  it("has no row for a chat purlis has no answer about, nor for a shell", () => {
+    expect(row("chat.unsandbox:7", {})).toBeUndefined();
+    expect(
+      row("chat.unsandbox:7", {
+        restartable: () => false,
+        sandboxSwitch: () => ({ to: "without" }),
+      }),
+    ).toBeUndefined();
   });
 });
 
