@@ -8135,7 +8135,7 @@ fn every_restart_while_a_hibernation_is_in_flight_is_refused_and_starts_nothing(
     );
 
     assert_eq!(
-        held.restart_chat_without_sandbox(session, STARTING),
+        held.restart_chat_without_sandbox(session, None, STARTING),
         Err(crate::hibernation::STILL_HIBERNATING_NOT_RESTARTED.to_owned())
     );
     assert_eq!(
@@ -8157,7 +8157,7 @@ fn a_hibernated_chat_is_not_restarted_without_its_sandbox_but_resumed() {
     let asked = host.asked().len();
 
     assert_eq!(
-        held.restart_chat_without_sandbox(session, STARTING),
+        held.restart_chat_without_sandbox(session, None, STARTING),
         Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned())
     );
     assert_eq!(host.asked().len(), asked, "nothing started");

@@ -4232,9 +4232,21 @@ fn turned_away(why: &str) -> bool {
         .any(|busy| why == busy.to_string())
 }
 
-/// Sleeps `pause`, which then doubles up to a second, and answers whether a connection turned
-/// away may be made again: not once the wait since `began` would pass `within`, or
-/// [`A_FULL_APP_IS_WAITED_FOR`].
+/// **How long to sleep for a back-off's `pause`** (#9770): somewhere in its second half, drawn
+/// anew each time. Commands a busy app turned away together would otherwise all come back
+/// together, every time. Never longer than `pause`, so a bound reckoned with it still holds.
+pub fn jittered(pause: std::time::Duration) -> std::time::Duration {
+    use std::hash::{BuildHasher, RandomState};
+    let half = pause / 2;
+    // Seeded by the system for each process, and different at each draw.
+    let drawn = RandomState::new().hash_one(0_u8);
+    let spread = u64::try_from(half.as_nanos()).unwrap_or(u64::MAX).max(1);
+    half + std::time::Duration::from_nanos(drawn % spread)
+}
+
+/// Sleeps `pause`, [jittered], which then doubles up to a second, and answers whether a
+/// connection turned away may be made again: not once the wait since `began` would pass
+/// `within`, or [`A_FULL_APP_IS_WAITED_FOR`].
 #[cfg(unix)]
 fn waited_for_a_place(
     began: std::time::Instant,
@@ -4244,7 +4256,7 @@ fn waited_for_a_place(
     if began.elapsed() + *pause >= within.min(A_FULL_APP_IS_WAITED_FOR) {
         return false;
     }
-    std::thread::sleep(*pause);
+    std::thread::sleep(jittered(*pause));
     *pause = (*pause * 2).min(std::time::Duration::from_secs(1));
     true
 }

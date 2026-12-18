@@ -60,8 +60,9 @@ function seenOf(members: readonly Member[]): SeenBlock[] {
  *   after the question forms or changes, a press does nothing and says why.
  * - **A reason, where the person wants to give one** (#2088): Keep blocked stays one press and
  *   sends none (D-1987-4). **Say why…** beside it opens a box under the answers, so no answer
- *   moves; with it open, Keep blocked and Return in the box send what was typed, to each task.
- *   Escape closes the box and clears it. A task that joins keeps the typed text.
+ *   moves, and puts the keyboard in it; with it open, Keep blocked and Return in the box send what
+ *   was typed, to each task. Only Escape closes the box and clears it: Say why… pressed again goes
+ *   back to the box, and a task that joins keeps the typed text (#9770).
  */
 export function TaskBlocksNotice({
   plane,
@@ -96,6 +97,7 @@ export function TaskBlocksNotice({
   /** What is typed in the reason box, or nothing while it is closed (#2088). */
   const [why, setWhy] = useState<string>();
   const whyButton = useRef<HTMLButtonElement>(null);
+  const whyBox = useRef<HTMLInputElement>(null);
   const whyId = `${id}-why`;
   const count = group.members.length;
   const listing = group.members.map((one) => `${one.session}:${one.block.target ?? ""}`).join(",");
@@ -209,12 +211,14 @@ export function TaskBlocksNotice({
     <div className="block-allow" id={id}>
       {/* First, so it stands right under the answers and moves none of them. */}
       {why !== undefined && (
-        <div id={whyId}>
+        <div id={whyId} className="block-allow-why">
           <TextField
+            inputRef={whyBox}
+            autoFocus
             className="inbox-reason"
-            aria-label={`Why you keep it blocked, told to these ${count} tasks`}
+            // All in the label, which reads on the Notice's wash where a field's quiet help does not.
+            label="Why keep it blocked? (optional, each task is told)"
             value={why}
-            placeholder="Why keep it blocked? (optional, each task is told)"
             maxLength={REASON_TYPED_MOST}
             spellCheck
             onChange={setWhy}
@@ -285,7 +289,10 @@ export function TaskBlocksNotice({
   ];
   const sayWhy: NoticeAction = {
     label: "Say why…",
-    onPress: () => setWhy((was) => (was === undefined ? "" : undefined)),
+    onPress: () => {
+      if (why === undefined) setWhy("");
+      else whyBox.current?.focus();
+    },
     opens: { id: whyId, open: why !== undefined },
     button: whyButton,
   };

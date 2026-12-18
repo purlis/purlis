@@ -3,7 +3,9 @@
 
 import { Fragment, useEffect, useState } from "react";
 import { LoaderCircle, Send } from "lucide-react";
+import type { Catalogued, Offer } from "./actions";
 import { ChatAsk } from "./ChatAsk";
+import { ChatMenuButton } from "./Menus";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { Notice } from "./Notice";
 import { PersonaMark } from "./PersonaMark";
@@ -102,6 +104,8 @@ export function DispatchesTab({
   onShowChat,
   onOpenRecord,
   onChanges,
+  offers,
+  onPress,
 }: {
   plane: PlaneId;
   /** The workspace whose strip the tab was opened on, which it starts narrowed to; `undefined`
@@ -116,6 +120,10 @@ export function DispatchesTab({
   /** Open the Changes tab of the task of dispatch `id`, called `task`; none is offered
    *  without it. */
   onChanges?: (id: string, task: string) => void;
+  /** The catalogue, and what runs its rows (#7612): the … of a dispatch whose chat is open is
+   *  that chat's own list. */
+  offers?: Catalogued;
+  onPress?: (offer: Offer) => void;
 }) {
   const [said, setSaid] = useState<{ read?: Dispatches; trouble?: string }>();
   /** Lanes a forge refused for unsigned commits (#5630): their prompt is on their row. */
@@ -341,6 +349,15 @@ export function DispatchesTab({
                         <Twist open={read === row.id} />
                       </Button>
                       <Task row={row} onShowChat={onShowChat} onOpenRecord={onOpenRecord} />
+                      {row.open_session !== null &&
+                        offers !== undefined &&
+                        onPress !== undefined && (
+                          <ChatMenuButton
+                            session={row.open_session}
+                            offers={offers}
+                            onPress={onPress}
+                          />
+                        )}
                     </span>
                     {(signing.waiting ?? [])
                       .filter((lane) => row.open_session !== null && lane.chat === row.open_session)

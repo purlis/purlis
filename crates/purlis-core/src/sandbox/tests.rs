@@ -4516,6 +4516,37 @@ fn a_system_with_no_backend_that_is_not_windows_still_fails_closed() {
 }
 
 #[test]
+fn a_typed_reason_is_kept_whole_up_to_four_hundred_characters() {
+    // The window's Why box takes as many (#7612), so what fits there is recorded as typed.
+    let typed = "y".repeat(400);
+    let plane = plane_saying(ON);
+    let Ok(Some(Decided::Unsandboxed(lifted))) = decide(
+        Harness::ClaudeCode,
+        plane.path(),
+        &machine(Os::MacOs),
+        &|_| true,
+        Some(&off(Some(&typed))),
+        None,
+    ) else {
+        panic!("unsandboxed");
+    };
+    assert_eq!(lifted.reason, Some(typed));
+}
+
+/// #7612: the record keeps the reason, so a secret typed into it is never kept.
+#[test]
+fn a_secret_in_a_typed_reason_is_found_and_never_kept() {
+    // Built here from its parts, so no line of this file holds one.
+    let token = format!("{}{}", "ghp_", "0123456789abcdefghijABCDEFGHIJ012345");
+    let opt_out = off(Some(&format!("it needs {token} today")));
+
+    assert!(opt_out.holds_a_secret());
+    assert_eq!(opt_out.kept_reason().as_deref(), Some("it needs *** today"));
+    assert!(!off(Some("it needs the simulator")).holds_a_secret());
+    assert!(!off(None).holds_a_secret());
+}
+
+#[test]
 fn a_typed_reason_is_kept_to_one_short_line() {
     let long = format!("first line\nsecond {}", "x".repeat(600));
     let plane = plane_saying(ON);

@@ -984,6 +984,7 @@ export const commands = {
 	 */
 	askPersonaOffer: (plane: PlaneId) => typedError<AskOffer, string>(__TAURI_INVOKE("ask_persona_offer", { plane })),
 	askPersonaChat: __WINDOW_ONLY_RESULT,
+	askPlaces: __WINDOW_ONLY_RESULT,
 	/**
 	 *  What closing chat `session` would do with the chats below it: its persona chats, each with
 	 *  where it stands and whether it closes too, and every chat below it that is at work.
@@ -1718,7 +1719,7 @@ export const commands = {
 	/**
 	 *  What **Ask a persona…** from chat `session`'s tab says before it starts a task at `place`
 	 *  (#1534): the open tasks already working in that folder with no branch of their own, by
-	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `null` for
+	 *  name, or `null` where none is. `place` is the dialog's word for where it works: `here` for
 	 *  that chat's folder, `workspace:<name>` for another workspace, `worktree` for a branch of its
 	 *  own, of which nothing is said. It starts nothing and changes nothing.
 	 * 
@@ -3800,6 +3801,19 @@ export type Ask = {
 	first: boolean,
 };
 
+/**  Whether a branch of its own can be cut somewhere, and from which repo. */
+export type AskBranch = {
+	/**
+	 *  The repos a branch can be cut from, by their clones' names: with two or more, the
+	 *  person says which.
+	 */
+	repos: string[],
+	/**  The repo the asking chat itself works in, whose branch is cut from where it stands. */
+	stands_in: string | null,
+	/**  Why no branch can be cut there, in the window's words. */
+	refused: string | null,
+};
+
 /**
  *  **An Ask about a chat's browser that ended with the browser**, as the window is told it: the
  *  Inbox keeps it as an Update.
@@ -3860,6 +3874,47 @@ export type AskOffer = {
 	 *  that chat's tab, and the palette's row says why.
 	 */
 	locked_for: AskLocked[],
+};
+
+/**  One place a task could work: the asking chat's folder, or another workspace. */
+export type AskPlace = {
+	/**  The workspace, or `null` for a chat at the project's root. */
+	workspace: string | null,
+	/**  Why no chat can start there, in the window's words. */
+	refused: string | null,
+	/**  A branch of its own there. */
+	branch: AskBranch,
+	/**  The pool a chat there runs on where nothing else is picked, or `null` for this machine. */
+	pool: string | null,
+	/**  Why none can start there as things are set: the pool named is gone, or can't start one. */
+	pool_refused: string | null,
+	/**  Why no pool is offered there. */
+	no_pool: string | null,
+};
+
+/**  What the "Ask <persona>…" dialog is told of where its task could work. */
+export type AskPlaces = {
+	/**
+	 *  Whether the persona works on a branch of its own unless the person chooses otherwise
+	 *  (`dispatch-isolation: worktree`).
+	 */
+	isolates: boolean,
+	/**  The asking chat's folder. */
+	here: AskPlace,
+	/**  Every other workspace of the project, by name. */
+	workspaces: AskPlace[],
+	/**  The pools this machine keeps, as Start chat offers them. */
+	pools: PoolInPicker[],
+	/**  The pool the asking chat itself runs on: its files there are not the files here. */
+	asker_on: string | null,
+};
+
+/**  Where a person's ask runs (#9727): their pick, and the default the dialog showed them. */
+export type AskRunsOn = {
+	/**  What they picked, or `null` for the default of where it works. */
+	picked: RunsOnPick | null,
+	/**  The pool the dialog said that default comes to, or `null` for this machine. */
+	shown: string | null,
 };
 
 /**  Which source an ask waits on. */
@@ -9273,11 +9328,20 @@ export type LevelWaiting = {
 
 /**
  *  **Why one open chat runs at its level** (#5207), in the core's words
- *  ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say.
+ *  ([`purlis_core::sandbox::level_why`]): what its sandbox mark and its block's Notice say. And
+ *  which way a restart could switch its sandbox (#7612): what the chat's list offers.
  */
 export type LevelWhy = {
 	session: number,
-	why: string,
+	/**
+	 *  Null for a chat held by a sandbox this window has no compile of, whose level no reason
+	 *  here describes.
+	 */
+	why: string | null,
+	/**  Whether it runs without the sandbox now, so what it is offered is a restart in it. */
+	unsandboxed: boolean,
+	/**  What holds it where it is, so no restart switches it. Null where a restart would. */
+	switch_held: SwitchHeld | null,
 };
 
 /**
@@ -19160,6 +19224,14 @@ export type SvgShape = {
 	tag: string,
 	attributes: { [key in string]: string },
 };
+
+/**
+ *  **What holds a chat in its sandbox, or out of it** (#7612): why a restart would not switch it.
+ *  A policy that forbids a chat without the sandbox; the pool whose runner it runs on, where every
+ *  chat is sandboxed; the person's own level, which is no sandbox, so a restart starts it
+ *  without one again; or no conversation to start again on, where every restart is refused.
+ */
+export type SwitchHeld = "policy" | "pool" | "your_level" | "no_conversation";
 
 /**  One tab window: the project it is of, and its number in that project's record. */
 export type TabWindow = {

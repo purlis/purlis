@@ -550,6 +550,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: ACTION,
   },
+  "RestartWithoutSandbox.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "RestoringPane.tsx": {
     count: 1,
     why:
