@@ -3428,7 +3428,11 @@ fn dispatch_noting(
                 Standing::Inherited { root } => Some(root),
                 Standing::Neither => None,
             };
-            let now = crate::passon::now();
+            let now = pass_on.now();
+            let root_persona = root_of.and_then(|root| pass_on.root_persona(root));
+            // Let go by a lapse: it starts sandboxed, as its Ask said, whatever was answered
+            // since.
+            let lapsed = pass_on.lapsed_take(wanted);
             let verdict = passon::verdict(
                 &passon::Dispatch {
                     asker: from,
@@ -3438,6 +3442,7 @@ fn dispatch_noting(
                     standing,
                     asking_as: asking_as.persona.as_deref(),
                     to: asked.to.as_deref(),
+                    root_persona: root_persona.as_deref(),
                     on_a_pool,
                     held_by_policy,
                 },
@@ -3456,8 +3461,8 @@ fn dispatch_noting(
                         });
                     }
                 }
-                Verdict::Unsandboxed { root } => passed = Some(root),
-                Verdict::Sandboxed(_) => {}
+                Verdict::Unsandboxed { root } if !lapsed => passed = Some(root),
+                Verdict::Unsandboxed { .. } | Verdict::Sandboxed(_) => {}
             }
         }
         // **The last step: memory** (#1467, [`dispatchdecision::waits`]). Every check let it
@@ -4504,22 +4509,12 @@ pub fn memory_freed(
 }
 
 /// **Whether `wanted` would start on a pool**, whose runner sandboxes every chat (#7612 part 2):
-/// the pool it names, else the one its workspace `works_in` runs its chats on here. A task on
-/// one is never passed a start without the sandbox, nor asked about it.
+/// as its start reads it ([`crate::chats::Chats::starts_on_a_runner`]), in the workspace
+/// `works_in` it works in. A task on one is never passed a start without the sandbox, nor asked
+/// about it.
 fn runs_on_a_pool(held: &Held, wanted: &Wanted, works_in: Option<&str>) -> bool {
-    use purlis_core::machine::StartChoice;
-    match &wanted.runs_on {
-        Some(StartChoice::Pool(_)) => true,
-        Some(StartChoice::ThisMachine) => false,
-        None => match (held.chats().pools_in(), works_in) {
-            (Some(config), Some(workspace)) => purlis_core::machine::read(&config)
-                .store
-                .chat_place(held.root(), workspace, None)
-                .pool
-                .is_some(),
-            _ => false,
-        },
-    }
+    held.chats()
+        .starts_on_a_runner(works_in, wanted.runs_on.as_ref())
 }
 
 /// **A task that waited on the person's answer about the sandbox is decided again** (#7612 part

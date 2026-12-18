@@ -2315,6 +2315,17 @@ impl Chats {
     /// own runner does, wherever its workspace runs since (#4569). A person's own
     /// lift of the sandbox is refused there (#9794), before anything else of the start is read:
     /// a profile not signed in would raise its Ask for a start that can't be.
+    /// **Whether a chat started in `workspace`, asked to run on `runs_on`, starts on a pool**:
+    /// the one reading the start holds a start to, and a dispatch asks before it passes a task a
+    /// start without the sandbox (#7612 part 2), so the two never disagree.
+    pub(crate) fn starts_on_a_runner(
+        &self,
+        workspace: Option<&str>,
+        runs_on: Option<&purlis_core::machine::StartChoice>,
+    ) -> bool {
+        self.sessions.pool_for(workspace, runs_on).is_some()
+    }
+
     fn starts_on_a_pool(
         &self,
         asked: &purlis_core::start::Start,
@@ -2322,10 +2333,7 @@ impl Chats {
         id: Option<&str>,
     ) -> Result<bool, String> {
         let workspace = workspace_at_start(Some(&self.project), asked.cwd.as_deref());
-        let on_a_pool = self
-            .sessions
-            .pool_for(workspace.as_deref(), runs_on)
-            .is_some()
+        let on_a_pool = self.starts_on_a_runner(workspace.as_deref(), runs_on)
             || id.is_some_and(|id| self.own_runner_of(id).is_some());
         if on_a_pool && asked.without_sandbox.is_some() {
             return Err(crate::hostedsessions::SANDBOXED_ON_A_RUNNER.to_owned());
@@ -5388,6 +5396,9 @@ impl Chats {
                 lock(&self.ended).insert(session);
                 self.studio_job_stopped(session);
             }
+            // Its run without the sandbox is over, and what it passed on to its tasks with it
+            // (#7612 part 2): a restart's end is its new run's to say.
+            self.pass_on.ended(session);
         }
         self.project_settings.forget(session);
         // Its forge route goes with its program, whether or not it was a restart's.

@@ -186,3 +186,66 @@ fn a_policy_that_keeps_every_task_sandboxed_is_said_on_every_root() {
         Some("Your organisation keeps every chat sandboxed.")
     );
 }
+
+#[test]
+fn a_task_asked_for_again_waits_once_and_a_question_holds_at_most_its_bound() {
+    let pass_on = a_root();
+    let mut tidy = a_task("tidy up");
+    tidy.start = Some("token-1".to_owned());
+    assert!(pass_on.wait(3, &tidy, "tidy up", NOW));
+    assert!(
+        pass_on.wait(3, &tidy, "tidy up", NOW + 1),
+        "asked again: still waits"
+    );
+    assert_eq!(
+        pass_on.shown(None, NOW + 1)[0].waiting,
+        vec!["tidy up".to_owned()]
+    );
+
+    for n in 1..passon::MOST_WAITING {
+        let name = format!("task {n}");
+        assert!(pass_on.wait(3, &a_task(&name), &name, NOW + 2), "{n}");
+    }
+    assert!(
+        !pass_on.wait(3, &a_task("one too many"), "one too many", NOW + 3),
+        "not held: it starts sandboxed"
+    );
+    assert_eq!(
+        pass_on.shown(None, NOW + 3)[0].waiting.len(),
+        passon::MOST_WAITING
+    );
+}
+
+#[test]
+fn a_task_let_go_by_a_lapse_starts_sandboxed_whatever_is_answered_before_it_starts() {
+    let pass_on = a_root();
+    let one = a_task("one");
+    assert!(pass_on.wait(3, &one, "one", NOW));
+    let due = pass_on.due(NOW + TEN);
+    assert_eq!(due.len(), 1);
+    // Run, pressed while the lapsed tasks are still being started.
+    pass_on
+        .answered(3, Answer::Run, &[], NOW + TEN + 1)
+        .expect("answered");
+    assert!(pass_on.lapsed_take(&due[0]), "it starts sandboxed");
+    assert!(!pass_on.lapsed_take(&due[0]), "once");
+    assert!(!pass_on.lapsed_take(&a_task("two")));
+}
+
+#[test]
+fn the_persona_a_root_started_as_is_held_for_its_run() {
+    let pass_on = a_root();
+    assert_eq!(pass_on.root_persona(3).as_deref(), Some("steward"));
+    assert_eq!(pass_on.root_persona(9), None);
+    pass_on.ended(3);
+    assert_eq!(pass_on.root_persona(3), None);
+}
+
+#[test]
+fn a_test_stands_in_for_the_clock() {
+    let pass_on = a_root();
+    pass_on.clock_at(Some(NOW));
+    assert_eq!(pass_on.now(), NOW);
+    pass_on.clock_at(None);
+    assert!(pass_on.now() > NOW);
+}
