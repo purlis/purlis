@@ -2127,6 +2127,104 @@ fn a_forgotten_pool_named_as_a_remote_leaves_the_remotes_branches_alone() {
     assert_eq!(ref_names(&world.desktop, LEFT), Vec::<String>::new());
 }
 
+/// A bundle whose header names a ref no transfer carries is refused as one, before git is asked
+/// anything of it.
+#[test]
+fn a_bundle_naming_no_branch_is_refused_as_one_before_its_pack_is_checked() {
+    let world = World::new();
+    let (_, runner) = sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+    let other = commit(&runner, "other.txt", "made on the runner\n");
+    let bundle = world.top.join("other.bundle");
+    a_bundle_by_hand(
+        &runner,
+        &bundle,
+        &[&sent],
+        &[(&other, "refs/heads/a:b")],
+        &["--revs"],
+        &format!("{other}\n^{sent}\n"),
+    );
+
+    let answer = left_fetch_given(
+        &world,
+        &bundle,
+        vec![Ref {
+            name: "refs/heads/a:b".into(),
+            oid: other,
+        }],
+    );
+
+    assert_eq!(
+        answer.expect_err("no branch").to_string(),
+        "the runner sent `refs/heads/a:b`, which is not a branch, so nothing was fetched"
+    );
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+}
+
+/// A pool forgotten takes the turns that came back from its runner too, and leaves another
+/// pool's.
+#[test]
+fn a_forgotten_pools_turns_go_with_it() {
+    let world = World::new();
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    for pool in ["builds", "tests"] {
+        git(
+            &world.desktop,
+            &[
+                "update-ref",
+                &format!("{}chat/1/start", crate::files::turns::copies_of(pool)),
+                &sent,
+            ],
+        );
+    }
+
+    forget_pool(&world.desktop, "builds").unwrap();
+
+    assert_eq!(
+        ref_names(&world.desktop, &crate::files::turns::copies_of("builds")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ref_names(&world.desktop, &crate::files::turns::copies_of("tests")).len(),
+        1
+    );
+}
+
+/// A pool forgotten twice under one name keeps a commit once: one a forget before kept is not
+/// kept again.
+#[test]
+fn a_commit_kept_from_a_pool_forgotten_before_is_not_kept_again() {
+    let world = World::new();
+    git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
+    let made = commit(&world.desktop, "gone.txt", "made on the runner\n");
+    git(&world.desktop, &["checkout", "-q", "fix"]);
+    git(&world.desktop, &["branch", "-q", "-D", "gone"]);
+    let came_back = || {
+        git(
+            &world.desktop,
+            &["update-ref", "refs/remotes/builds/fix", &made],
+        );
+    };
+    came_back();
+    assert_eq!(forget_pool(&world.desktop, "builds").unwrap(), ["fix"]);
+
+    came_back();
+
+    assert_eq!(
+        forget_pool(&world.desktop, "builds").unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        ref_names(&world.desktop, &format!("{LEFT}builds/")).len(),
+        1
+    );
+    assert_eq!(
+        ref_names(&world.desktop, "refs/remotes/builds/"),
+        Vec::<String>::new()
+    );
+}
+
 /// #9793: a pool whose branches can't be kept here is not asked for them.
 #[test]
 fn a_pool_named_as_a_remote_of_the_clone_is_not_asked() {
