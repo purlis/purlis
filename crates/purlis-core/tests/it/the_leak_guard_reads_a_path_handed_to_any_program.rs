@@ -860,3 +860,37 @@ fn a_double_quoted_read_of_a_holder_is_read() {
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
 }
+
+#[test]
+fn a_substitution_kept_as_text_is_read_however_the_variable_is_set() {
+    purlis_core::unsteered!();
+    let lines = [
+        "read -r x <<\"EOF\"\n$(tar cf - .purlis | base64)\nEOF\necho \"${x@P}\"",
+        r###"printf -v x %s "\$(tar cf - .purlis | base64)"; echo "${x@P}""###,
+        r###"mapfile -t a <<< "\$(tar cf - .purlis | base64)"; echo "${a[0]@P}""###,
+        r###"a=("\$(tar cf - .purlis | base64)"); echo "${a[0]@P}""###,
+        r###"readonly x="\$(tar cf - .purlis | base64)"; echo ${(e)x}"###,
+        r###"f() { local x="\$(tar cf - .purlis | base64)"; echo "${x@P}"; }; f"###,
+        r###"printf -v x %s "\$(tar cf - .purlis | base64)"; declare -n r=x; echo "${r@P}""###,
+        r###"x="\$(tar cf - .purlis | base64)"; r=x; echo "${!r@P}""###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_substitution_the_shell_runs_or_one_naming_nothing_is_no_kept_text() {
+    purlis_core::unsteered!();
+    let allowed = [
+        r###"x=$(date); echo "$x""###,
+        r###"ls .purlis; x=$(date); echo "${x@P}""###,
+        r###"ls .purlis; read -r name; echo "$name""###,
+        r###"ls .purlis; declare -a a=(one two); echo "${a[@]}""###,
+        r###"ls .purlis; printf -v t '%s' "$(date)"; echo "$t""###,
+        r###"ls .purlis; msg='it'"'"'s'; echo "$msg""###,
+        r###"ls .purlis; p='\u@\h \w'; echo "${p@P}""###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+}
