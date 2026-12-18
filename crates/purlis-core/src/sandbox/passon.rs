@@ -99,6 +99,11 @@ pub struct Dispatch<'a> {
     pub asking_as: Option<&'a str>,
     /// The persona the task is for.
     pub to: Option<&'a str>,
+    /// **The persona the root ran as at its start**, as the app registered it then: what the
+    /// person was asked about, and the only persona a task is passed it as. Never read again
+    /// from the project, whose default a chat without the sandbox could change. None where the
+    /// app holds no root.
+    pub root_persona: Option<&'a str>,
     /// The task would start on a pool, whose runner sandboxes every chat.
     pub on_a_pool: bool,
     /// A policy holds every chat in its sandbox here ([`held_by_policy`]), read at this dispatch.
@@ -146,7 +151,9 @@ pub fn verdict(dispatch: &Dispatch<'_>, question: Option<Question>, now: i64) ->
         Standing::Inherited { root } => root,
         Standing::Neither => return Verdict::Sandboxed(Why::NotPassedOn),
     };
-    let own_persona = dispatch.asking_as.is_some() && dispatch.to == dispatch.asking_as;
+    let own_persona = dispatch.root_persona.is_some()
+        && dispatch.to == dispatch.root_persona
+        && dispatch.asking_as == dispatch.root_persona;
     if !(dispatch.by_a_chat && dispatch.task && dispatch.runs_unsandboxed && own_persona) {
         return Verdict::Sandboxed(Why::NotPassedOn);
     }
@@ -184,8 +191,12 @@ pub fn held_by_policy(root: &Path, locks: &policy::Locks) -> Option<String> {
         .then(|| "This project's policy is strict, so every task starts in its sandbox.".to_owned())
 }
 
+/// The most tasks one question holds. One more starts sandboxed at once, unasked: a chat cannot
+/// grow the Ask without bound.
+pub const MOST_WAITING: usize = 16;
+
 /// **The tasks waiting on one question**, in the order they asked: what its Ask names, each
-/// once.
+/// once, at most [`MOST_WAITING`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Waiting {
     tasks: Vec<(u32, String)>,
@@ -196,7 +207,7 @@ impl Waiting {
     /// Task `id`, called `name`, waits from `now`: false where it already does, so the list did
     /// not change.
     pub fn join(&mut self, id: u32, name: &str, now: i64) -> bool {
-        if self.tasks.iter().any(|(one, _)| *one == id) {
+        if self.is_full() || self.tasks.iter().any(|(one, _)| *one == id) {
             return false;
         }
         self.tasks.push((id, name.to_owned()));
@@ -225,6 +236,11 @@ impl Waiting {
             .into_iter()
             .map(|(id, _)| id)
             .collect()
+    }
+
+    /// Whether it holds [`MOST_WAITING`] tasks, so no other joins.
+    pub fn is_full(&self) -> bool {
+        self.tasks.len() >= MOST_WAITING
     }
 
     /// Whether no task waits.

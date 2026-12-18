@@ -18,6 +18,7 @@ fn from_the_root() -> Dispatch<'static> {
         standing: Standing::Root,
         asking_as: Some("steward"),
         to: Some("steward"),
+        root_persona: Some("steward"),
         on_a_pool: false,
         held_by_policy: false,
     }
@@ -291,4 +292,51 @@ fn a_question_lists_its_tasks_once_each_and_says_when_it_last_changed() {
     assert_eq!(waiting.changed_at(), Some(ASKED + 2));
     assert_eq!(waiting.take(), vec![11, 12]);
     assert!(waiting.names().is_empty());
+}
+
+#[test]
+fn a_task_is_passed_it_only_as_the_persona_its_root_ran_as_at_its_start() {
+    // The project's default persona changed under a root that names none: the asking chat and
+    // the task now both read as devops, but the root started, and was answered, as steward.
+    let moved = Dispatch {
+        asking_as: Some("devops"),
+        to: Some("devops"),
+        ..from_the_root()
+    };
+    assert_eq!(
+        verdict(&moved, asked(Some(Answer::Run)), ASKED),
+        Verdict::Sandboxed(Why::NotPassedOn)
+    );
+    let unknown = Dispatch {
+        root_persona: None,
+        ..from_the_root()
+    };
+    assert_eq!(
+        verdict(&unknown, asked(Some(Answer::Run)), ASKED),
+        Verdict::Sandboxed(Why::NotPassedOn)
+    );
+    // Below a root too.
+    let below = Dispatch {
+        asker: 7,
+        standing: Standing::Inherited { root: ROOT },
+        asking_as: Some("devops"),
+        to: Some("devops"),
+        ..from_the_root()
+    };
+    assert_eq!(
+        verdict(&below, asked(Some(Answer::Run)), ASKED),
+        Verdict::Sandboxed(Why::NotPassedOn)
+    );
+}
+
+#[test]
+fn a_question_names_at_most_its_bound_of_tasks() {
+    let mut waiting = Waiting::default();
+    for id in 0..u32::try_from(MOST_WAITING).unwrap() {
+        assert!(!waiting.is_full(), "{id}");
+        assert!(waiting.join(id, &format!("task {id}"), ASKED));
+    }
+    assert!(waiting.is_full());
+    assert!(!waiting.join(999, "one too many", ASKED), "not listed");
+    assert_eq!(waiting.names().len(), MOST_WAITING);
 }
