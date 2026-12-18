@@ -4057,6 +4057,8 @@ fn runs_a_named_substitution(segments: &[Vec<String>], stripped: &str) -> bool {
         return false;
     }
     let carries = |word: &str| !named_bodies(word).is_empty();
+    // Whether any word of the line holds such text, wherever the walk put it.
+    let the_line_carries = segments.iter().flatten().any(|word| carries(word));
     let mut holders: HashSet<String> = HashSet::new();
     let mut defining: HashSet<(usize, usize)> = HashSet::new();
     let mut links: Vec<(String, String)> = Vec::new();
@@ -4093,7 +4095,10 @@ fn runs_a_named_substitution(segments: &[Vec<String>], stripped: &str) -> bool {
                 continue;
             }
             defining.insert((at, k));
-            if carries(value) {
+            // An array's values may stand apart from its name (`a=(` …), so on a line that keeps
+            // the text an array or an empty assignment takes it too.
+            if carries(value) || (the_line_carries && (value.is_empty() || value.starts_with('(')))
+            {
                 holders.insert(name.to_owned());
             }
             if value.starts_with('(') && !value.ends_with(')') {
