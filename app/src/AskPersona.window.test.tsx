@@ -105,6 +105,8 @@ type Core = {
   places?: AskPlaces | (() => AskPlaces | Promise<AskPlaces>);
   /** The core's sentence for the tasks already working at each place, by its word. */
   shared?: Record<string, string>;
+  /** Its answer to `ask_persona_chat`, where a test holds it until it says. */
+  answer?: () => Promise<number>;
 };
 
 /** A chat that works in its workspace's one repo, asking a persona with no default of its own. */
@@ -216,6 +218,7 @@ function core(now: Core) {
       if (cmd === "task_folder_shared")
         return now.shared?.[(args as { place: string }).place] ?? null;
       if (cmd === "ask_persona_chat") {
+        if (now.answer) return now.answer();
         if (now.refused !== undefined) throw new Error(now.refused);
         return 9;
       }
@@ -700,6 +703,33 @@ describe("Ask a persona from a chat's tab", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
     expect(within(dialog).getByLabelText("Task name")).toHaveValue("check prod");
     expect(within(dialog).getByLabelText("What to ask")).toHaveValue("Is prod healthy?");
+  });
+
+  it("keeps the keyboard on Ask while the core works and once it refuses, and asks once (#9822)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    let refuse: (why: Error) => void = () => {};
+    const { asked } = await aStewardChat({
+      answer: () =>
+        new Promise<number>((_, reject) => {
+          refuse = reject;
+        }),
+    });
+    const { dialog, send } = await askedDevops();
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    // Unavailable while it asks, and not disabled: a disabled button lets go of the focus.
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).toHaveAccessibleName("Asking devops…");
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(asked("ask_persona_chat")).toHaveLength(1);
+
+    await act(async () => refuse(new Error(why)));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(send).not.toHaveAttribute("aria-disabled"));
+    expect(send).toHaveFocus();
   });
 
   it("starts nothing on Cancel", async () => {

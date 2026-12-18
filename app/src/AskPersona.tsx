@@ -166,7 +166,9 @@ export function AskPersona({
       live = false;
     };
   }, [folderShared, folder]);
-  const ready = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck && !asking;
+  /** Everything an ask needs is there: until it is, Ask is disabled. */
+  const filled = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck;
+  const ready = filled && !asking;
   const send = () => {
     if (ready && at && runs) onAsk(name, ask, word, runsOnOf(at, runs.value));
   };
@@ -193,7 +195,11 @@ export function AskPersona({
       main={{
         children: asking ? `Asking ${persona}…` : `Ask ${persona}${onItsPool}`,
         reserve: [`Ask ${persona}${onItsPool}`, `Asking ${persona}…`],
-        isDisabled: !ready,
+        isDisabled: !filled,
+        // Unavailable while it asks, never disabled: the keyboard stays on it, for a refusal
+        // (#9822), as on Restart without the sandbox's answer.
+        "aria-disabled": asking || undefined,
+        "aria-busy": asking,
         onPress: send,
       }}
       summary={summary}
