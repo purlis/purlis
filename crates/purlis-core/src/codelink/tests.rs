@@ -1954,6 +1954,87 @@ fn a_runners_branch_back_to_an_older_file_or_with_nothing_new_still_comes_home()
     }));
 }
 
+/// A runner's honest merge of two branches the pool was sent comes home from a pool left: a
+/// bundle with two prerequisites, each offered.
+#[test]
+fn a_runners_merge_of_two_branches_sent_comes_home_from_a_pool_left() {
+    let world = World::new();
+    let runner = world.runner_repo();
+    git(&world.desktop, &["checkout", "-q", "-b", "two", "main"]);
+    let two = commit(&world.desktop, "two.txt", "the second\n");
+    git(&world.desktop, &["checkout", "-q", "fix"]);
+    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    git(
+        &runner,
+        &["fetch", "-q", &world.desktop.to_string_lossy(), "two"],
+    );
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    note_sent(
+        &world.desktop,
+        "builds",
+        &[branch_at("fix", &sent), branch_at("two", &two)],
+    )
+    .unwrap();
+    git(&runner, &["checkout", "-q", "-b", "other", &sent]);
+    as_the_test(&runner, &["merge", "-q", "--no-ff", "--no-edit", &two]);
+    let merged = git(&runner, &["rev-parse", "HEAD"]);
+    let bundle = world.top.join("other.bundle");
+    git(
+        &runner,
+        &[
+            "bundle",
+            "create",
+            "-q",
+            &bundle.to_string_lossy(),
+            "refs/heads/other",
+            "--not",
+            &sent,
+            &two,
+        ],
+    );
+    assert_eq!(prerequisites_of(&bundle).unwrap().len(), 2);
+
+    left_fetch_given(&world, &bundle, vec![branch_at("other", &merged)]).unwrap();
+
+    assert_eq!(
+        git(&world.desktop, &["rev-parse", "refs/remotes/builds/other"]),
+        merged
+    );
+}
+
+/// From a pool left, a branch the runner forced back onto what was sent comes home where the
+/// runner has it now, and a branch it deleted goes.
+#[test]
+fn a_runners_branch_forced_back_and_one_deleted_come_home_from_a_pool_left() {
+    let world = World::new();
+    let (_, runner) = sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
+    git(&runner, &["checkout", "-q", "-b", "other", &sent]);
+    let first = commit(&runner, "other.txt", "first\n");
+    git(&runner, &["branch", "doomed", &first]);
+    let at = |branch: &str| {
+        git(
+            &world.desktop,
+            &["rev-parse", &format!("refs/remotes/builds/{branch}")],
+        )
+    };
+    told_to_a_left_pool(&world, &runner);
+    assert_eq!(at("other"), first);
+    assert_eq!(at("doomed"), first);
+
+    git(&runner, &["reset", "-q", "--hard", &sent]);
+    let second = commit(&runner, "other.txt", "second\n");
+    git(&runner, &["branch", "-q", "-D", "doomed"]);
+    let (told, _) = told_to_a_left_pool(&world, &runner);
+
+    assert!(told.contains(&first), "{told:?}");
+    assert_eq!(at("other"), second);
+    assert_eq!(
+        ref_names(&world.desktop, "refs/remotes/builds/doomed"),
+        Vec::<String>::new()
+    );
+}
+
 /// What a fetch keeps is held to what was offered on a pool the workspace runs on too: a branch
 /// the runner names at a commit it neither carried nor was offered is refused before anything is
 /// kept, in the same words whether or not this machine holds that commit.
