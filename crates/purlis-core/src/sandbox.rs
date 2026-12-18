@@ -9285,6 +9285,7 @@ pub mod local;
 pub mod localport;
 pub mod nat64;
 pub mod opencode;
+pub mod passon;
 pub mod persona;
 pub mod personal;
 pub mod plan;
