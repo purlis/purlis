@@ -296,6 +296,17 @@ impl Word {
         self.quoted |= matches!(c, '\'' | '"' | '\\');
         self.never_bare |=
             matches!(c, '(' | '`') || (self.after_dollar && !matches!(c, '\'' | '"'));
+        if self.after_dollar
+            && matches!(c, '\'' | '"')
+            && let Some(run) = &self.run
+            && run.alone == 1
+            && run.last + 1 == self.len
+        {
+            // A `$` that opens a quotation is no mark (#9784 review): a run it opened would
+            // let a later `(` or backtick be left out of the middle, and the word would read
+            // bare short and not whole.
+            self.run = None;
+        }
         self.after_dollar = c == '$' && !self.after_dollar;
         if self.marked {
             // `=`, an element's `]=` or `]+=`, `watch`'s `-x` up to its `-n` or `-q`, and the
@@ -964,7 +975,7 @@ mod tests {
     }
 
     /// Words the walk to a program reads, and the headers the executor scan cuts.
-    const PIECES: [&str; 167] = [
+    const PIECES: [&str; 173] = [
         "env",
         "sudo",
         "timeout",
@@ -1142,6 +1153,13 @@ mod tests {
         "'-x'",
         "-$'-'",
         r"-\S",
+        // Options holding an empty `$''` or `$""`, then a mark (the #9784 review's find).
+        "-u$''",
+        "--u$\"\"",
+        "-$''",
+        "$''",
+        "$\"\"",
+        "bash(",
     ];
 
     /// Every prefix of `text`, from its start, answered both ways.
@@ -1326,6 +1344,28 @@ mod tests {
         }
     }
 
+    /// **An option holding an empty `$''` or `$""` and a later mark is read alike at every
+    /// prefix** (the #9784 review's find): behind a runner and an assignment, a prefix before
+    /// the mark read the word bare and the whole line did not.
+    #[test]
+    fn an_option_with_an_empty_dollar_quotation_and_a_later_mark_agrees_at_every_prefix() {
+        let found = [
+            "watch x=1 --u$''bash(s",
+            "watch x=1 x=1 -u$''bash(s",
+            "watch x=1 x=1 -$''bash(s",
+            "watch x=1 x=1 --u$\"\"bash(s",
+            "watch x=1 x=1 --u$''ls(s",
+            "watch x=1 x=1 --u$''sh(s",
+            "watch x=1 x=1 --u$''zsh$(a<<A)",
+            "watch x=1 x=1 --u$''bash`s",
+            "parallel x=1 x=1 --u$''bash(s",
+        ]
+        .into_iter()
+        .filter_map(mismatch_anywhere)
+        .collect::<Vec<_>>();
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
     /// **The words a `secret exec`'s reading compares whole, and options, are read as the shell
     /// hands them on** (#9663): each spelling here is asked of `sh`, `bash` and `zsh` where it
     /// is theirs, which print the word they hand `printf`, and [`as_the_shell_hands_it`]
@@ -1474,7 +1514,7 @@ mod tests {
         }
     }
 
-    const FRONTS: [&str; 58] = [
+    const FRONTS: [&str; 59] = [
         "",
         "env ",
         "watch ",
@@ -1541,6 +1581,8 @@ mod tests {
         "sudo -\"u\" root ",
         "nice -\\n 5 ",
         "env -''S\"a\" ",
+        // An option after one assignment, behind a runner (the #9784 review's find).
+        "watch x=1 ",
     ];
 
     proptest! {
