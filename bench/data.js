@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797542333404,
+  "lastUpdate": 1797552603035,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79590,6 +79590,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3227395,
             "unit": "ms",
             "extra": "median of 5 runs: 100.929, 102.106, 102.323, 103.232, 104.069 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "46324daa660967119deb58b56884f74d2276f8ee",
+          "message": "Held pushes: a branch only behind main's CI files is told to merge main, and a held branch name says what failed (#8377, #9217) (#9827)\n\nA push whose CI files differ from the default branch's only because that branch moved is refused with the merge that clears it, and nobody is asked. A CI file the branch changed itself is held as before, and a protected branch the push merged still vouches first.\n\nA push that makes a branch while the branch record or the project's id does not read says which failed, instead of naming another branch name as the way out. The advice for a held name says the Allow is the person's press.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2R38WDPS42R5JS9AB8E60S\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T23:15:38Z",
+          "tree_id": "a40abc25f8cc1e8740040bd88ea2635e00aea2f8",
+          "url": "https://github.com/purlis/purlis/commit/46324daa660967119deb58b56884f74d2276f8ee"
+        },
+        "date": 1797552586591,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5882485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.574, 0.575, 0.588, 0.592, 0.632 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.395995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.342, 16.350, 16.396, 16.437, 16.469 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.365952,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.794, 101.142, 101.366, 101.517, 102.142 ms"
           }
         ]
       }
