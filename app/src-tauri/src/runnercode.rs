@@ -551,38 +551,45 @@ pub(crate) fn send(
     let mut once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
         let mut not_sent = None;
-        let sent = codelink::send(&repo, &leave_out, have, scratch.path(), |sending| {
-            let refs = code_refs(sending.refs);
-            carried.clone_from(&refs);
-            let (checkout, bundle) = (sending.checkout, sending.bundle);
-            // Kept for a later send of the same work: what it names, what it was cut against
-            // and what it leaves out.
-            let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
-            let (bundle_at, mut naming) = match (&keeping, bundle) {
-                (Some(keeping), Some(bundle)) => {
-                    let (path, naming) =
-                        keeping.bundle(bundle, &carried_by(&refs, have, &leave_out));
-                    (Some(path), naming)
+        let sent = codelink::send(
+            &repo,
+            &leave_out,
+            have,
+            scratch.path(),
+            codelink::Cut::Whole,
+            |sending| {
+                let refs = code_refs(sending.refs);
+                carried.clone_from(&refs);
+                let (checkout, bundle) = (sending.checkout, sending.bundle);
+                // Kept for a later send of the same work: what it names, what it was cut against
+                // and what it leaves out.
+                let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
+                let (bundle_at, mut naming) = match (&keeping, bundle) {
+                    (Some(keeping), Some(bundle)) => {
+                        let (path, naming) =
+                            keeping.bundle(bundle, &carried_by(&refs, have, &leave_out));
+                        (Some(path), naming)
+                    }
+                    _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
+                };
+                let bundle = bundle_at.as_deref();
+                let id = naming.as_ref().map(resume::Naming::id);
+                let landed = tried(link, project, rel, &mut budget, &refs, |left| {
+                    let checkout = Some(checkout.clone());
+                    let named = resume::next(&mut naming, link)?;
+                    let this = ThisTry { named, left };
+                    link.send_code_within(project, rel, refs.clone(), checkout, bundle, this)
+                });
+                if let Some(keeping) = &keeping {
+                    keeping.ended(id, landed.as_ref().err());
                 }
-                _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
-            };
-            let bundle = bundle_at.as_deref();
-            let id = naming.as_ref().map(resume::Naming::id);
-            let landed = tried(link, project, rel, &mut budget, &refs, |left| {
-                let checkout = Some(checkout.clone());
-                let named = resume::next(&mut naming, link)?;
-                let this = ThisTry { named, left };
-                link.send_code_within(project, rel, refs.clone(), checkout, bundle, this)
-            });
-            if let Some(keeping) = &keeping {
-                keeping.ended(id, landed.as_ref().err());
-            }
-            landed.map(core_refs).map_err(|why| {
-                let said = why.why.clone();
-                not_sent = Some(why);
-                said
-            })
-        });
+                landed.map(core_refs).map_err(|why| {
+                    let said = why.why.clone();
+                    not_sent = Some(why);
+                    said
+                })
+            },
+        );
         // The host's own words, kept as its refusal where it was one: that alone decides a send
         // made again whole. Its cause and a Cancel are said already, on the step's line
         // (`send_in_its_step`) and in its words, so nothing here carries them (#8498), but
