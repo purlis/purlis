@@ -530,3 +530,66 @@ fn a_keep_followed_to_a_restarted_chat_ends_with_its_pool_too() {
     pool_gone("removed-after-restart");
     assert!(!held.chat_may_use(9, "removed-after-restart"));
 }
+
+/// **An approved dispatch stays in its card while it starts** (#9606): its card says the start
+/// under way, named by the window's Start, and offers nothing to press; a second Approve, from
+/// any window, is refused in words, and so is Refuse. It leaves the list only once its start
+/// answers. It was taken out at Approve, so its card went and its tab said it "waits no more"
+/// while the start ran for minutes.
+#[test]
+fn an_approved_dispatch_stays_in_its_card_as_starting_with_nothing_to_press_until_its_start_answers()
+{
+    let held = RunnerDispatches::default();
+    let mut wanted = a_task(4, "Remote probe 1", "probe the runner");
+    wanted.runs_on = Some(StartChoice::Pool("docker-local".to_owned()));
+    let id = held
+        .note(None, Some("steward".to_owned()), wanted, 100)
+        .expect("held");
+    held.describe(id, vec![Keep::Once, Keep::Chat], None, None);
+
+    let one = held.begin_start(id, "01START").expect("it starts");
+
+    assert_eq!(one.id, id);
+    let shown = crate::asking::runner_dispatch(&held.every()[0]);
+    assert!(shown.options.is_empty(), "nothing to press while it starts");
+    let dispatch = shown.dispatch.expect("its card");
+    assert_eq!(dispatch.starting.as_deref(), Some("01START"));
+    assert_eq!(dispatch.pool.as_deref(), Some("docker-local"));
+    assert_eq!(
+        held.begin_start(id, "01OTHER").map(|_| ()),
+        Err(STARTING_ALREADY.to_owned()),
+        "a second Approve starts nothing"
+    );
+    assert!(held.refuse(id).is_none(), "a dispatch starting is not refused");
+    assert!(held.take(id).is_some(), "its start answered");
+    assert!(held.every().is_empty());
+}
+
+/// **A dispatch heard from a pool's runner starts on this machine** (#9606): its card's start
+/// names no pool, so its steps are said of this machine.
+#[test]
+fn a_dispatch_from_a_runner_starts_here_so_its_card_names_no_pool() {
+    let held = RunnerDispatches::default();
+    let id = held
+        .note(Some("builds"), None, a_task(4, "t", "b"), 100)
+        .expect("held");
+
+    held.begin_start(id, "01START").expect("it starts");
+
+    let dispatch = crate::asking::runner_dispatch(&held.every()[0])
+        .dispatch
+        .expect("its card");
+    assert_eq!(dispatch.pool, None);
+    assert_eq!(dispatch.starting.as_deref(), Some("01START"));
+}
+
+/// **What waits no more is said only of what waits no more** (#9606): a dispatch already
+/// answered, or whose chat closed.
+#[test]
+fn approve_of_a_dispatch_no_longer_held_says_it_waits_no_more() {
+    let held = RunnerDispatches::default();
+    assert_eq!(
+        held.begin_start(7, "01START").map(|_| ()),
+        Err(WAITS_NO_MORE.to_owned())
+    );
+}

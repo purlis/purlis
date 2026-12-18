@@ -54,7 +54,7 @@ const POOL_MOVE: Shown = {
   chain: ["steward 8"],
   answer: { via: "runner-dispatch", id: 3 },
   since: Math.floor(Date.parse("2026-12-19T11:59:00Z") / 1000),
-  dispatch: { brief: BRIEF },
+  dispatch: { brief: BRIEF, pool: "docker-local", starting: null },
 };
 
 function card(asks: Shown[] = [POOL_MOVE]) {
@@ -129,5 +129,68 @@ describe("a pool dispatch's card (#9922)", () => {
     await user.click(screen.getByRole("button", { name: "Refuse" }));
 
     await waitFor(() => expect(calls).toContain("refuse_runner_dispatch"));
+  });
+});
+
+/**
+ * **After Approve, its card shows the start until the runner answers** (#9606): each step in
+ * plain words, then what it started, or why it stopped waiting. It never says the dispatch
+ * "waits no more" while its start runs.
+ */
+describe("a pool dispatch's start, in its card (#9606)", () => {
+  it("says each step of its start after Approve, then what it started", async () => {
+    let answer: (said: string) => void = () => {};
+    const approved = new Promise<string>((resolve) => (answer = resolve));
+    const calls: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args });
+      if (cmd === "approve_runner_dispatch_keeping") return approved;
+      if (cmd === "start_chat_step") return { name: "code_send", sent: null };
+      return null;
+    });
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    card([{ ...POOL_MOVE, dispatch: { brief: BRIEF, pool: "docker-local", starting: null } }]);
+
+    read();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByText("Sending the code to docker-local…")).toBeInTheDocument();
+    const start = (calls.find((one) => one.cmd === "approve_runner_dispatch_keeping")?.args ??
+      {}) as { start?: unknown };
+    expect(typeof start.start).toBe("string");
+    expect(calls.find((one) => one.cmd === "start_chat_step")?.args).toEqual({
+      start: start.start,
+    });
+    await act(async () => answer("Started chat 12."));
+    expect(await screen.findByText(/Started chat 12\./)).toBeInTheDocument();
+  });
+
+  it("says why its start stopped waiting, with what to do", async () => {
+    const why =
+      "Not started: its code is 3,100 MiB, over pool docker-local's limit of 2,048 MiB. Raise the limit to 3,200 MiB in the pool's settings, then dispatch it again.";
+    mockIPC((cmd) => (cmd === "approve_runner_dispatch_keeping" ? why : null));
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    card([{ ...POOL_MOVE, dispatch: { brief: BRIEF, pool: "docker-local", starting: null } }]);
+
+    read();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.queryByText(/waits no more/)).toBeNull();
+  });
+
+  it("shows a start under way with nothing to press, whichever window approved it", async () => {
+    mockIPC((cmd) => (cmd === "start_chat_step" ? { name: "first_link", sent: null } : null));
+    card([
+      {
+        ...POOL_MOVE,
+        options: [],
+        dispatch: { brief: BRIEF, pool: "docker-local", starting: "01STARTING" },
+      },
+    ]);
+
+    expect(await screen.findByText("Linking to docker-local…")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refuse" })).toBeNull();
   });
 });
