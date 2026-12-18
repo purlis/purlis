@@ -281,3 +281,23 @@ export const TheCoreRefused: Story = {
     await untilFocused(() => page.getByLabelText("What to ask"), "It starts on the question");
   },
 };
+
+/** While the core asks, Ask is unavailable and keeps the keyboard, so a refusal finds it where
+ *  it was pressed; a second press sends nothing (#9822). */
+export const WhileItAsks: Story = {
+  args: { readPlaces: says(ISOLATES), asking: true },
+  play: async ({ canvasElement, args }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await untilFocused(() => page.getByLabelText("What to ask"), "It starts on the question");
+    const asking = page.getByRole("button", { name: "Asking devops…" });
+    // Disabled until the core has said where it can work; then only unavailable.
+    await waitFor(() => expect(asking).not.toBeDisabled());
+    await expect(asking).toHaveAttribute("aria-disabled", "true");
+    // Tab walks from the question to Ask: the places, then Cancel.
+    for (let step = 0; step < 8 && document.activeElement !== asking; step++) await userEvent.tab();
+    await untilFocused(() => asking, "Tab reaches Ask while it asks");
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onAsk).not.toHaveBeenCalled();
+    await expect(asking).toHaveFocus();
+  },
+};

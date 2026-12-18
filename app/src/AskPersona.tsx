@@ -166,7 +166,9 @@ export function AskPersona({
       live = false;
     };
   }, [folderShared, folder]);
-  const ready = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck && !asking;
+  /** Everything an ask needs is there: until it is, Ask is disabled. */
+  const filled = name.trim() !== "" && ask.trim() !== "" && word !== undefined && !stuck;
+  const ready = filled && !asking;
   const send = () => {
     if (ready && at && runs) onAsk(name, ask, word, runsOnOf(at, runs.value));
   };
@@ -193,7 +195,11 @@ export function AskPersona({
       main={{
         children: asking ? `Asking ${persona}…` : `Ask ${persona}${onItsPool}`,
         reserve: [`Ask ${persona}${onItsPool}`, `Asking ${persona}…`],
-        isDisabled: !ready,
+        isDisabled: !filled,
+        // Unavailable while it asks, never disabled: the keyboard stays on it, for a refusal
+        // (#9822), as on Restart without the sandbox's answer.
+        "aria-disabled": asking || undefined,
+        "aria-busy": asking,
         onPress: send,
       }}
       summary={summary}
@@ -289,14 +295,15 @@ export function AskPersona({
           label="Repo"
           help={
             repo !== "" && repo === places.here.branch.stands_in
-              ? "Required. Cut from where this chat works in it."
-              : "Required. Cut from the branch its remote names as the default."
+              ? "Cut from where this chat works in it."
+              : "Cut from the branch its remote names as the default."
           }
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={repo}
+              required
               unset="Choose a repo"
               onValueChange={setRepo}
               options={places.here.branch.repos.map((one) => ({ value: one, label: one }))}
@@ -307,12 +314,12 @@ export function AskPersona({
       {where === "workspace" && (
         <SettingRow
           label="Workspace"
-          help={there === undefined ? "Required." : undefined}
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={workspace}
+              required
               unset="Choose a workspace"
               onValueChange={(to) => {
                 setWorkspace(to);
@@ -351,12 +358,12 @@ export function AskPersona({
       {where === "workspace" && onBranchThere && asksRepo(there) && (
         <SettingRow
           label="Repo in that workspace"
-          help="Required."
           control={(ids) => (
             <Choice
               ids={ids}
               kind="select"
               value={repoThere}
+              required
               unset="Choose a repo"
               onValueChange={setRepoThere}
               options={(there?.branch.repos ?? []).map((one) => ({ value: one, label: one }))}
