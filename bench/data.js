@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797628064548,
+  "lastUpdate": 1797629997282,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80178,6 +80178,48 @@ window.BENCHMARK_DATA = {
             "value": 101.53247250000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.446, 101.493, 101.532, 101.941, 102.349 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0bf63713cd2f8f0406c8e0068365f7dcf8f35402",
+          "message": "A task is passed its chat's start without the sandbox only by the person's answer (#7612 part 2) (#9837)\n\n* Tests: a task passed its chat's start without the sandbox, only down an unbroken chain of one persona\n\nA root's own-persona task waits for the person's answer; a yes starts it without the sandbox and\nKeep them sandboxed starts it in it. Unanswered for 10 minutes it starts sandboxed, and an answer\nafter applies to later tasks. The chain breaks at a sandboxed chat, another persona, a handoff or\nthe person's own dispatch, and never resumes. A task on a pool is never asked, and a policy that\nholds the sandbox (locked, never, strict) wins over an answer. One question lists each task once.\nRed until the next commit.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A chat without the sandbox passes it on to its own persona's tasks, down an unbroken chain\n\npurlis_core::sandbox::passon decides what a task starts under: the root's answer, read only where\nthe asking chat runs without the sandbox now as a root or by its root's answer, and the task is a\nchat's task for its own persona. A pool and a policy that holds the sandbox come first and ask\nnothing. The question lapses after 10 minutes.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: a root's own-persona task waits on the person's one answer, and a run's end forgets it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A chat the person started without the sandbox asks once before passing it on to its own persona's tasks\n\nThe tasks wait for the answer, start sandboxed after ten minutes unanswered,\nand forget it when the root's run ends. Under a policy that holds the sandbox,\nor on a pool, nothing is asked.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the question about a chat's tasks' sandbox, its keyboard path and its menu row\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The window asks once, on the chat's pane and in Asks, before a chat's tasks run without the sandbox\n\nThe tab's sandbox mark says which way it went, and the chat's Restart menu\nchanges it. Running them asks twice; keeping them sandboxed is one press.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* ADR 0067 amended: a chat without the sandbox passes it on to its own tasks by one answer\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the generated settings are withdrawn only when the project file is gone on a settled tree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Withdraw the generated settings only when the project file is gone on a settled tree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Asks is handed the chats' questions about their tasks' sandbox, and the read waits for the rows or settings to move\n\nSo a settings change, a focus or time away draws Asks no more than before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Story baselines for the question about a chat's tasks' sandbox, as the pull request's run drew them\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A task is passed a start without the sandbox only as the persona its root started as, and one question holds at most 16 tasks\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The pass-on holds its root's persona from its start, ends with its program, lets lapsed tasks start sandboxed, reads a pool as the start does, and takes its clock from a test\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The question names its tasks only in its list, and a chat's menu answers it only while no task waits\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Withdraw a workspace folder's generated settings, too, only when the project file is gone on a settled tree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* ADR 0067 amendment: the persona held from the root's start, a program's end, the lapse and the bound\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The UI RPC client carries the root's types too\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: a task's start is read by the pass-on's record, which holds where no sandbox backend is\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A task let go by a lapse carries it through every wait, and a task of the same name with another brief waits as its own\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the pool, persona and chain cases assert their outcome, the answer stays window-only, and a refusing log or a policy answers nothing\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Story baselines for the question's changed list, as the pull request's run drew them\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the root's persona above a task of another persona is refused by the cycle rule, and a sandboxed chat of another persona passes nothing on\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T20:51:56Z",
+          "tree_id": "df64a92f9c798f78ee424cd608c30623e0d60f6c",
+          "url": "https://github.com/purlis/purlis/commit/0bf63713cd2f8f0406c8e0068365f7dcf8f35402"
+        },
+        "date": 1797629975937,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5670975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.560, 0.567, 0.577, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2969425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.231, 16.251, 16.297, 16.350, 16.384 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.80072000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.319, 100.738, 100.801, 100.997, 101.226 ms"
           }
         ]
       }
