@@ -1423,3 +1423,181 @@ fn a_task_that_reported_done_or_failed_still_sends_nothing_up() {
         }
     }
 }
+
+/// A task that ran on pool `builds`'s runner from a workspace on this machine, finished (#9798).
+fn a_finished_task_of_a_pool() -> (Plane, Pretend, Planes, Arc<Held>, String, u32) {
+    let (plane, host, planes, id, held, _, task) = a_steward_and_its_task();
+    host.runs_on_pool(task, "builds");
+    reports_and_ends(&held, &id, task);
+    let record = record_of(&held, task);
+    assert_eq!(record.ran_on.as_deref(), Some("pool:builds"), "{record:?}");
+    // What it is composed on from here on is the pool's runner.
+    host.on_pool("builds");
+    (plane, host, planes, held, record.id, task)
+}
+
+/// **Reopen starts a task that ran on a pool there, on its conversation** (#9798): the person's
+/// press is all it needs, and its workspace's own place decides nothing.
+#[test]
+fn reopen_starts_a_pools_task_on_that_pool_on_its_conversation() {
+    use purlis_core::machine::StartChoice;
+    let (_plane, host, _planes, held, dispatch, task) = a_finished_task_of_a_pool();
+    let conversation = record_of(&held, task)
+        .conversation
+        .expect("it ended in one");
+
+    let reopened = crate::finished::reopen(&held, &dispatch, A_SIZE).expect("reopened");
+
+    let asked = host.resumes();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].0, "builds");
+    assert_eq!(asked[0].1.number, task, "the run that must have ended");
+    assert_eq!(
+        asked[0]
+            .1
+            .looked_for
+            .as_ref()
+            .map(|chat| chat.conversation.as_str()),
+        Some(conversation.as_str())
+    );
+    let chat = held.chats().recorded_chat(reopened).expect("open");
+    assert_eq!(chat.runs_on, Some(StartChoice::Pool("builds".into())));
+    let (number, named, _) = host.named().pop().expect("started on the runner");
+    assert_eq!(number, reopened);
+    assert_eq!(named.resume.as_deref(), Some(conversation.as_str()));
+}
+
+/// **A task reopened on its pool runs in the runner's sandbox where Your level is no sandbox**
+/// (#9794, #9798): Your level is about this machine, and the runner is never sent it.
+#[test]
+fn reopen_on_a_pool_never_takes_your_level_to_the_runner() {
+    let (plane, host, _planes, held, dispatch, _) = a_finished_task_of_a_pool();
+    crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
+
+    let reopened = crate::finished::reopen(&held, &dispatch, A_SIZE).expect("reopened");
+
+    let (number, named, _) = host.named().pop().expect("started on the runner");
+    assert_eq!(number, reopened);
+    assert!(!named.without_sandbox, "in the runner's sandbox");
+    let chat = held.chats().recorded_chat(reopened).expect("open");
+    assert!(!chat.unsandboxed, "and its record says so");
+    assert!(
+        held.chats()
+            .start_notes(reopened)
+            .contains(&purlis_core::sandbox::IN_THE_RUNNERS_SANDBOX.to_owned()),
+        "and its tab"
+    );
+}
+
+/// **Where its conversation can't be had there, nothing starts anywhere** (#9798), and the row
+/// is still there to press again.
+#[test]
+fn reopen_refused_by_its_pool_names_the_pool_and_opens_no_chat() {
+    let (_plane, host, _planes, held, dispatch, task) = a_finished_task_of_a_pool();
+    host.refuses_resume("pool builds's runner could not be reached: it is off");
+    let (chats, openings, named) = (
+        open_chats(&held).len(),
+        host.openings().len(),
+        host.named().len(),
+    );
+
+    let why = crate::finished::reopen(&held, &dispatch, A_SIZE).expect_err("refused");
+
+    assert_eq!(
+        why,
+        "'check prod' was not reopened: pool builds's runner could not be reached: it is off"
+    );
+    assert_eq!(open_chats(&held).len(), chats);
+    assert_eq!(
+        (host.openings().len(), host.named().len()),
+        (openings, named)
+    );
+    assert!(!record_of(&held, task).cleared);
+}
+
+/// **Where a task runs is on its record from its start** (#9798), though it only followed its
+/// workspace to the pool: a launch that can't start it again has nothing else to go by.
+#[test]
+fn a_task_that_followed_its_workspace_to_a_pool_has_the_pool_on_its_record_at_once() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    host.runs_on_pool(steward + 1, "builds");
+
+    let task = a_task_of(&held, &id, steward, "check prod");
+
+    assert_eq!(task, steward + 1);
+    let record = record_of(&held, task);
+    assert!(record.running());
+    assert_eq!(record.ran_on.as_deref(), Some("pool:builds"));
+    assert_eq!(
+        held.chats().recorded_chat(task).expect("open").runs_on,
+        None
+    );
+}
+
+/// **A record from before purlis kept where a task ran follows its workspace as before** (#9798),
+/// and is refused only where that is here, a pool is kept, and its conversation was looked for
+/// and is not here.
+#[test]
+fn a_task_whose_record_does_not_say_where_it_ran_is_refused_only_where_nothing_can_be_resumed() {
+    use purlis_core::machine::StartChoice;
+    let plane = a_plane_with_personas().with_a_codex_persona();
+    let config = plane.root.join("claude-config");
+    let local = plane.root.join(purlis_core::profiles::LOCAL_FILE);
+    let mut profiles = std::fs::read_to_string(&local).expect("the local file");
+    profiles.push_str(&format!(
+        "\n[harness.mine]\nkind = \"claude\"\ncommand = [\"claude\"]\n\
+         env = {{ CLAUDE_CONFIG_DIR = {:?} }}\n",
+        config.display().to_string()
+    ));
+    std::fs::write(&local, profiles).expect("the profiles");
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = plane.root.join("workspaces/alpha");
+    let steward = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let task = a_task_of(&held, &id, steward, "check prod");
+    let mut record = record_of(&held, task);
+    record.ran_on = None;
+    let conversation =
+        purlis_core::harness::SessionId::new("0d6f3c1e-1111-4222-8333-444455556666").expect("one");
+    let on =
+        |profile: &str| crate::finished::starts_again_on(&held, &record, (profile, &conversation));
+
+    let why = on("mine").expect_err("looked for, and not here");
+    assert!(why.contains("does not say where it ran"), "{why}");
+    assert!(!why.contains("older purlis"), "{why}");
+    // A harness whose conversations can't be looked for is reopened as before.
+    assert_eq!(on("cx"), Ok(None));
+
+    let its = config.join("projects/any");
+    std::fs::create_dir_all(&its).expect("its folder");
+    std::fs::write(its.join(format!("{}.jsonl", conversation.as_str())), "{}\n").expect("kept");
+    assert_eq!(on("mine"), Ok(None), "its conversation is here");
+
+    // Its workspace runs on a pool: there, which is asked for the conversation before a start.
+    host.on_pool("builds");
+    for profile in ["mine", "cx"] {
+        assert_eq!(on(profile), Ok(Some(StartChoice::Pool("builds".into()))));
+    }
+}
+
+/// On a machine that keeps no pool, nothing is looked for.
+#[test]
+fn a_task_whose_record_does_not_say_where_it_ran_is_reopened_as_before_where_no_pool_is_kept() {
+    let (_plane, _host, _planes, id, held, _, task) = a_steward_and_its_task();
+    reports_and_ends(&held, &id, task);
+    let record = record_of(&held, task);
+    let at = dispatchrecord::dir(held.root()).join(format!("{}.json", record.id));
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&at).expect("its record")).expect("json");
+    kept.as_object_mut().expect("a record").remove("ran_on");
+    std::fs::write(&at, serde_json::to_vec_pretty(&kept).expect("json")).expect("written");
+
+    let (chat, _) = crate::finished::reopening(&held, &record.id).expect("as before");
+
+    assert_eq!(chat.runs_on, None);
+}

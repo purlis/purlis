@@ -8294,6 +8294,52 @@ impl SessionHost for HostedSessions {
         Ok(came_back)
     }
 
+    fn conversation_there(
+        &self,
+        chat: &crate::host::Moving,
+        into: &Path,
+    ) -> Result<Option<String>, String> {
+        let (link, project) = self.moving_link()?;
+        match link.fetch_conversation(&project, &carried(chat, ""), into) {
+            Ok(file) => Ok(Some(file)),
+            Err(why) if why.contains(purlis_core::conversationmove::NOTHING_TO_CARRY) => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The workspace's code goes first, as a start's does: the runner keeps the conversation for
+    /// a folder it has.
+    fn keeps_conversation(
+        &self,
+        chat: &crate::host::Moving,
+        file: &str,
+        from: &Path,
+    ) -> Result<(), String> {
+        let (link, project) = self.link_moving_in()?;
+        self.sends_the_workspace(&link, &project, false, Some(&chat.workspace))?;
+        crate::runnercode::send_conversation(&link, &project, &carried(chat, file), from)
+            .map_err(|why| conversation_not_moved(&why))
+    }
+
+    fn uncommitted_there(
+        &self,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<crate::runnerresume::Uncommitted, String> {
+        use crate::runnerresume::Uncommitted;
+        let (link, project) = self.moving_link()?;
+        Ok(match link.repos_held_within(link.proof_within()) {
+            Ok(Some((repos, unread))) => crate::runnerresume::uncommitted(
+                &self.root,
+                &crate::runnercode::held_of(repos),
+                &unread,
+                &project,
+                chat,
+            ),
+            Ok(None) => Uncommitted::NotSaid("it is too old to list what it holds".to_owned()),
+            Err(why) => return Err(why),
+        })
+    }
+
     /// Saved in the session host, where this project's chats run: the window starts no worker
     /// of its own (#2002).
     fn keep_saving(

@@ -665,13 +665,15 @@ pub(crate) fn report_for_held(
         outcome,
         changed: None,
     };
-    report_under(held, chat, text, Some(&task), false).map(|(_, tell)| tell)
+    report_under(held, chat, text, Some(&task), false, None).map(|(_, tell)| tell)
 }
 
 /// What follows a report of task `chat` once the lock it was taken under is let go: the chat
 /// that asked is woken, `tell` where it was told, and **the task's program is now to be
 /// ended** (#1485).
 pub(crate) fn after_a_report(held: &Held, chat: u32, tell: Option<u32>) {
+    // What it committed on a runner comes home now, and not as its chat is closed (#9796).
+    held.chats().bring_home_soon(chat);
     if let Some(asker) = tell {
         // Typed the line where it takes one. Where it does not, and this was the last task
         // it waited on, its held end of turn is the person's from here (#1491).
@@ -766,6 +768,8 @@ fn report_it(
     task: Option<&TaskReport>,
     voice: Voice,
 ) -> Result<Answer, String> {
+    // Read before the lock, since it runs git (#9796). A branch of its own is a task's alone.
+    let home = task.and_then(|_| crate::dispatches::home_of(held, chat));
     // From "is one owed" to "one was sent" under one lock, so two reports in flight are one
     // report and one refusal, and a restart of the chat that asked lands on one side of it.
     let deciding = held.chats().deciding();
@@ -786,7 +790,7 @@ fn report_it(
     // app's record, and it carries no word of a stop. Only the person's stop, or purlis's at a
     // limit they set, makes a report the stop's last words.
     let a_stop_s = last_words && !held.stopping().is_cancelling(chat);
-    let said = report_under(held, chat, summary, task, a_stop_s);
+    let said = report_under(held, chat, summary, task, a_stop_s, home);
     if said.is_err() && last_words {
         held.stopping().give_back_last_report(chat);
     }
@@ -799,7 +803,8 @@ fn report_it(
 }
 
 /// [`report_it`], under its lock. `last_words` says the chat is being stopped and this is the
-/// one report its stop asked for. Answers, beside the answer, the asking chat to tell that a
+/// one report its stop asked for; `home` is where its last commit is, of a task on a runner
+/// ([`crate::dispatches::home_of`]). Answers, beside the answer, the asking chat to tell that a
 /// task's report landed, once the lock is let go.
 fn report_under(
     held: &Held,
@@ -807,6 +812,7 @@ fn report_under(
     summary: &str,
     task: Option<&TaskReport>,
     last_words: bool,
+    home: Option<purlis_core::handback::Home>,
 ) -> Result<(Answer, Option<u32>), String> {
     use purlis_core::handback;
 
@@ -889,7 +895,8 @@ fn report_under(
     // **The branch a worktree task worked on is this app's record of what it cut** (#1453),
     // read from the dispatch's own record and never from the line: a chat cannot report another
     // branch as its own. What it says of branches rides `changed`, quoted as its words.
-    let cut_for_it = crate::dispatches::branch_of(held, chat);
+    let cut_for_it =
+        crate::dispatches::branch_of(held, chat).map(|branch| handback::Branch { home, ..branch });
     // What changed is the chat's words too, and held to the rule its report is.
     let task = match task {
         None => None,
