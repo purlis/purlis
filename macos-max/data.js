@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797543578371,
+  "lastUpdate": 1797553936346,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -37960,6 +37960,126 @@ window.BENCHMARK_DATA = {
             "value": 128.5,
             "unit": "ms",
             "extra": "median of 10 switches: 131, 124, 154, 128, 129, 128, 130, 128, 127, 129 ms; worst 154 ms; commit 7f0b28eaf73e5027e329ebd545e8d61ac3212c61, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "46324daa660967119deb58b56884f74d2276f8ee",
+          "message": "Held pushes: a branch only behind main's CI files is told to merge main, and a held branch name says what failed (#8377, #9217) (#9827)\n\nA push whose CI files differ from the default branch's only because that branch moved is refused with the merge that clears it, and nobody is asked. A CI file the branch changed itself is held as before, and a protected branch the push merged still vouches first.\n\nA push that makes a branch while the branch record or the project's id does not read says which failed, instead of naming another branch name as the way out. The advice for a held name says the Allow is the person's press.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2R38WDPS42R5JS9AB8E60S\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-17T23:15:38Z",
+          "tree_id": "a40abc25f8cc1e8740040bd88ea2635e00aea2f8",
+          "url": "https://github.com/purlis/purlis/commit/46324daa660967119deb58b56884f74d2276f8ee"
+        },
+        "date": 1797553919381,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 42, 36, 41, 38, 39, 42, 41, 40 ms; worst 47 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 44, 44, 43, 43, 44, 44, 42, 44 ms; worst 55 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 47, 47, 52, 65, 52, 47, 53, 75, 52 ms; worst 75 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 34, 53, 50, 48, 50, 58, 48, 51, 52, 53 ms; worst 58 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 42, 43, 43, 37, 51, 46, 49, 42 ms; worst 51 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 314.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 314, 315, 312, 317, 309, 337, 324, 309, 309, 322 ms; worst 337 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 37, 45, 33, 51, 41, 47, 45, 43, 46 ms; worst 51 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 134.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 122, 130, 131, 143, 132, 137, 141, 136, 149 ms; worst 149 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 38, 39, 40, 43, 40, 39, 42, 38 ms; worst 46 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 40, 37, 41, 38, 41, 39, 37, 41 ms; worst 41 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 37, 40, 43, 41, 44, 42, 43, 42, 44 ms; worst 44 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 42, 41, 42, 44, 40, 41, 43, 45, 42 ms; worst 45 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 44, 46, 41, 41, 42, 49, 48, 42 ms; worst 49 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 267.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 269, 264, 270, 279, 260, 258, 266, 271, 280, 262 ms; worst 280 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 46, 48, 51, 49, 51, 50, 53, 44, 46 ms; worst 53 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 147, 108, 131, 133, 126, 123, 119, 128, 124, 123 ms; worst 147 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
