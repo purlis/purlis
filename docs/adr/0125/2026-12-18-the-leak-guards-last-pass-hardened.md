@@ -21,10 +21,12 @@ The last pass reads more of what reaches a program, on a line near the state fol
   line names one, the last word (`$_`) and every positional parameter may carry it too. A word
   written in single quotes only reads none of them, but where a shell runs it as text (`eval`,
   `trap`, `sh -c`); in double quotes or none, every one does. A command substitution naming
-  the state folder or a secret path, kept as text in single quotes, or in a variable's value or
-  an array's subscript however it was quoted, is refused where any word reads it: a builtin's
-  own expansion may run it. A substitution the shell runs leaves its output, which is not text
-  that runs.
+  the state folder or a secret path, kept as text where the shell does not run it, is refused
+  in an array's subscript, and in a variable any other word reads, however the variable was set
+  (an assignment in any builtin's words, an array, `+=`, `printf -v`, `read`, `mapfile`, or a
+  name or nameref set to such a variable's name): a builtin's own expansion may run it. Which
+  substitutions the shell runs is read from the line, never from its quote characters; one it
+  runs leaves its output, which is not text that runs.
 - **Names handed on.** A listing's names are handed on unless every program it is piped to is
   a plain filter (`head`, `sort`, `grep`, `wc` and their like, named as themselves and run by
   nothing in front of them, writing no file, and given only the plain words their grammar
