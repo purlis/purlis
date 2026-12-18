@@ -624,6 +624,14 @@ const FooterPlace = createContext<Place | null>(null);
 export const returnFinds = (main: DialogAction | undefined): boolean =>
   main !== undefined && main.variant !== "grants" && (main.byReturn ?? main.variant !== "danger");
 
+/**
+ * **Whether `main` can be pressed now** (#9835): not disabled, and not made unavailable by hand
+ * (`aria-disabled`, the button family's busy answer, #3522). A key the dialog answers itself
+ * (Return in a field, ⌘⏎) presses it no more than the button would.
+ */
+export const pressesNow = (main: DialogAction): boolean =>
+  main.isDisabled !== true && String(main["aria-disabled"]) !== "true";
+
 /** The room of a grant's lock, held and never drawn, on an answer that may be a grant. */
 function LockRoom() {
   return <LockOpen aria-hidden="true" focusable="false" data-scope="reserved" data-part="lock" />;
@@ -702,7 +710,7 @@ export function DialogAnswers(answers: Answers) {
   useLayoutEffect(() => {
     if (!place) return;
     place.setSubmit(
-      main !== undefined && returnFinds(main) && !main.isDisabled ? main.onPress : undefined,
+      main !== undefined && returnFinds(main) && pressesNow(main) ? main.onPress : undefined,
     );
   });
   if (!place) return null;
@@ -807,7 +815,7 @@ function DialogRows({
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
     if (inside) submitFromInside.current?.();
-    else if (main !== undefined && returnFinds(main) && !main.isDisabled) main.onPress?.();
+    else if (main !== undefined && returnFinds(main) && pressesNow(main)) main.onPress?.();
   };
   const chord = (event: ReactKeyboardEvent<HTMLFormElement>) => {
     if (!chordSends(event.nativeEvent) || !event.currentTarget.contains(event.target as Node))
@@ -815,7 +823,7 @@ function DialogRows({
     if (
       inside ||
       main?.byChord !== true ||
-      main.isDisabled === true ||
+      !pressesNow(main) ||
       main.variant === "grants" ||
       main.variant === "danger"
     )
