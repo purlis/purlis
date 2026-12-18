@@ -294,8 +294,7 @@ export const WhileItAsks: Story = {
     await waitFor(() => expect(asking).not.toBeDisabled());
     await expect(asking).toHaveAttribute("aria-disabled", "true");
     // Tab walks from the question to Ask: the places, then Cancel.
-    for (let step = 0; step < 8 && document.activeElement !== asking; step++)
-      await userEvent.tab();
+    for (let step = 0; step < 8 && document.activeElement !== asking; step++) await userEvent.tab();
     await untilFocused(() => asking, "Tab reaches Ask while it asks");
     await userEvent.keyboard("{Enter}");
     await expect(args.onAsk).not.toHaveBeenCalled();
