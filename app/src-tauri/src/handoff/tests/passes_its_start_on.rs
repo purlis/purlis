@@ -36,6 +36,13 @@ fn shown_of(held: &Held, root: u32) -> crate::passon::PassOnShown {
         .expect("a root")
 }
 
+/// **Whether task `task` was passed nothing**: no root's answer started it without the sandbox.
+/// Read from the pass-on's own record, not from how the run started, which on a system with no
+/// sandbox backend is without the sandbox for every chat.
+fn not_passed_on(held: &Held, task: u32) -> bool {
+    held.chats().pass_on().standing(task) == purlis_core::sandbox::passon::Standing::Neither
+}
+
 /// Settles what an answer let go now, telling the window of each chat that started: their
 /// sessions.
 fn settled(held: &Held, id: &PlaneId) -> Vec<u32> {
@@ -120,6 +127,7 @@ fn run_starts_the_waiting_task_without_the_sandbox_and_it_passes_it_on_in_turn()
         panic!("dispatched, not {next:?}");
     };
     assert!(held.chats().started_unsandboxed(grandchild));
+    assert!(!not_passed_on(&held, grandchild), "passed on");
 }
 
 #[test]
@@ -132,7 +140,7 @@ fn keep_starts_the_waiting_task_sandboxed() {
     let started = settled(&held, &id);
 
     assert_eq!(started.len(), 1, "{started:?}");
-    assert!(!held.chats().started_unsandboxed(started[0]));
+    assert!(not_passed_on(&held, started[0]));
     assert_eq!(
         held.chats().pass_on().standing(started[0]),
         purlis_core::sandbox::passon::Standing::Neither
@@ -182,6 +190,7 @@ fn closing_the_root_ends_its_answer_and_its_tasks_after_start_sandboxed() {
     crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
     let task = a_task_of(&held, &id, root, "tidy up");
     assert!(held.chats().started_unsandboxed(task));
+    assert!(!not_passed_on(&held, task), "passed on");
 
     let _ = held.close_chat(root);
 
@@ -192,7 +201,7 @@ fn closing_the_root_ends_its_answer_and_its_tasks_after_start_sandboxed() {
         "its task's chain is broken"
     );
     let after = a_task_of(&held, &id, task, "and the docs");
-    assert!(!held.chats().started_unsandboxed(after), "sandboxed");
+    assert!(not_passed_on(&held, after), "sandboxed");
 }
 
 #[test]
@@ -208,9 +217,7 @@ fn a_root_closed_while_its_tasks_wait_lets_them_start_sandboxed() {
     // Its asking chat is gone, so it is refused as any dispatch of a closed chat is, or
     // starts sandboxed: never without the sandbox. Either way it no longer waits.
     assert!(
-        started
-            .iter()
-            .all(|task| !held.chats().started_unsandboxed(*task)),
+        started.iter().all(|task| not_passed_on(&held, *task)),
         "{started:?}"
     );
     assert_eq!(
@@ -230,7 +237,7 @@ fn a_root_closed_while_its_tasks_wait_lets_them_start_sandboxed() {
 fn a_passed_on_task(held: &Held, id: &PlaneId, root: u32) -> u32 {
     crate::passon::answer(held, root, true, &[]).expect("answered from its menu");
     let task = a_task_of(held, id, root, "tidy up");
-    assert!(held.chats().started_unsandboxed(task), "precondition");
+    assert!(!not_passed_on(held, task), "precondition");
     task
 }
 
@@ -243,7 +250,7 @@ fn its_chain_is_broken(held: &Held, id: &PlaneId, task: u32, after: &str) {
     );
     let next = a_task_of(held, id, task, "and the docs");
     assert!(
-        !held.chats().started_unsandboxed(next),
+        not_passed_on(&held, next),
         "{after}: its task's next task starts sandboxed"
     );
 }
@@ -333,7 +340,7 @@ fn a_sandboxed_task_as_another_persona_passes_nothing_on_to_a_task_of_the_roots_
     let Answer::Dispatched { chat: devops, .. } = said else {
         panic!("dispatched, not {said:?}");
     };
-    assert!(!held.chats().started_unsandboxed(devops), "sandboxed");
+    assert!(not_passed_on(&held, devops), "sandboxed");
 
     let (said, _) = dispatch(
         &held,
@@ -349,7 +356,7 @@ fn a_sandboxed_task_as_another_persona_passes_nothing_on_to_a_task_of_the_roots_
         "never asked about: {said:?}"
     );
     if let Answer::Dispatched { chat, .. } = said {
-        assert!(!held.chats().started_unsandboxed(chat), "sandboxed");
+        assert!(not_passed_on(&held, chat), "sandboxed");
     }
 }
 
@@ -362,7 +369,7 @@ fn a_task_started_sandboxed_before_a_run_passes_nothing_on_after_it() {
     let kept = settled(&held, &id);
     assert_eq!(kept.len(), 1, "{kept:?}");
     let kept = kept[0];
-    assert!(!held.chats().started_unsandboxed(kept), "precondition");
+    assert!(not_passed_on(&held, kept), "precondition");
 
     // The person changes the answer to Run.
     crate::passon::answer(&held, root, true, &[]).expect("answered again");
@@ -376,7 +383,7 @@ fn a_task_started_sandboxed_before_a_run_passes_nothing_on_after_it() {
         panic!("dispatched, not {said:?}");
     };
     assert!(
-        !held.chats().started_unsandboxed(chat),
+        not_passed_on(&held, chat),
         "the chain broke at the sandboxed task and never resumes below it"
     );
 }
@@ -394,7 +401,7 @@ fn a_task_that_would_start_on_a_pool_is_never_asked_about_and_never_unsandboxed(
         "never asked about: {said:?}"
     );
     if let Answer::Dispatched { chat, .. } = said {
-        assert!(!held.chats().started_unsandboxed(chat), "sandboxed");
+        assert!(not_passed_on(&held, chat), "sandboxed");
     }
 }
 
@@ -428,19 +435,20 @@ fn unanswered_for_ten_minutes_the_task_starts_sandboxed_and_a_later_run_moves_on
     let started = settled(&held, &id);
 
     assert_eq!(started.len(), 1, "{started:?}");
-    assert!(!held.chats().started_unsandboxed(started[0]), "sandboxed");
+    assert!(not_passed_on(&held, started[0]), "sandboxed");
     assert_eq!(
         shown_of(&held, root).state,
         crate::passon::PassOnState::Lapsed
     );
     // A task after the lapse does not wait.
     let after = a_task_of(&held, &id, root, "and the docs");
-    assert!(!held.chats().started_unsandboxed(after));
+    assert!(not_passed_on(&held, after));
     // Run, answered after it, moves only the tasks after the answer.
     crate::passon::answer(&held, root, true, &[]).expect("run");
-    assert!(!held.chats().started_unsandboxed(started[0]));
+    assert!(not_passed_on(&held, started[0]));
     let later = a_task_of(&held, &id, root, "and the tests");
     assert!(held.chats().started_unsandboxed(later));
+    assert!(!not_passed_on(&held, later), "passed on");
 }
 
 #[test]
@@ -482,7 +490,7 @@ fn the_persona_passed_on_is_the_one_the_root_started_as() {
     );
     if let Answer::Dispatched { chat, .. } = said {
         assert!(
-            !held.chats().started_unsandboxed(chat),
+            not_passed_on(&held, chat),
             "passed on only as the persona the root started as"
         );
     }
