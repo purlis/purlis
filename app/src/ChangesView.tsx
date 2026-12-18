@@ -261,9 +261,7 @@ const forgottenAs = (one: RunnerBranch, by: string) =>
   one.forgotten ? `${by}forgotten${by}${one.forgotten}` : "";
 /** Where a runner's branch came from: its pool, or a pool forgotten since (#9793). */
 const fromPool = (one: RunnerBranch) =>
-  one.forgotten
-    ? `from pool ${inertly(one.pool)}, forgotten`
-    : `on pool ${inertly(one.pool)}`;
+  one.forgotten ? `from pool ${inertly(one.pool)}, forgotten` : `on pool ${inertly(one.pool)}`;
 const leftOutRow = (repo: string) => `left-out:${repo}`;
 
 /** How many left-out files a row names before it says how many more there are. */

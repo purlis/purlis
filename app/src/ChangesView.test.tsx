@@ -198,9 +198,7 @@ describe("the Changes view", () => {
     expect(kept).toHaveTextContent("from pool builds, forgotten");
     expect(kept).toHaveTextContent("3 commits not on this machine");
     expect(kept).toHaveAttribute("role", "row");
-    expect(screen.getByTestId("runner-svc-builds-fix-login")).toHaveTextContent(
-      "on pool builds",
-    );
+    expect(screen.getByTestId("runner-svc-builds-fix-login")).toHaveTextContent("on pool builds");
   });
 
   it("draws a runner's branch name inertly, so it cannot turn its line around (#2046)", () => {
