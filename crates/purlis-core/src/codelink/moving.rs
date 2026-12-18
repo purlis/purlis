@@ -119,6 +119,130 @@ pub fn forget_sent(repo: &Path, pool: &str) -> Result<(), Refused> {
     Ok(())
 }
 
+/// **What came back from a pool forgotten since** (#9793): a branch of `refs/remotes/<pool>/`
+/// that no local branch reached as the pool was forgotten, kept as
+/// `refs/purlis/left/<pool>/<forget>/<branch>`. No fetch offers it to any pool.
+pub const LEFT: &str = "refs/purlis/left/";
+
+/// One branch kept from a pool forgotten since ([`LEFT`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftBehind {
+    /// The pool it came back from.
+    pub pool: String,
+    /// The forget that kept it, a ULID: two forgets of one pool's name keep theirs apart.
+    pub forget: String,
+    /// The branch as the pool named it, its commit, and what it has that this machine does not.
+    pub on: super::OnARunner,
+}
+
+/// **Pool `pool` is forgotten in the clone at `repo`**: its notes ([`SENT_TO`]), its marks
+/// ([`AT_RUNNER`], [`RAN_AT_RUNNER`]), its runner's turns and the branches that came back from it
+/// go, and each branch whose commit neither a local branch nor an earlier forget of the name
+/// reaches is kept under [`LEFT`]. Answers those kept.
+///
+/// Where the clone has a remote of the pool's own name, `refs/remotes/<pool>/` is the remote's,
+/// and nothing of it is touched. All of it is one git transaction: a branch a fetch moved since
+/// it was read fails the whole of it, and nothing is lost.
+pub fn forget_pool(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
+    // A pool's own name holds no `/`: a chat's fresh runner's, which does, is no pool to forget.
+    if pool.contains('/') || !super::pool_ok(pool) || !super::a_repository(repo) {
+        return Ok(Vec::new());
+    }
+    let mut updates = String::new();
+    for mark in super::refs_under(
+        repo,
+        &[
+            &format!("{AT_RUNNER}{pool}/"),
+            &format!("{RAN_AT_RUNNER}{pool}/"),
+            &format!("{SENT_TO}{pool}/"),
+            &crate::files::turns::copies_of(pool),
+        ],
+    )? {
+        updates.push_str(&format!("delete {} {}\n", mark.name, mark.oid));
+    }
+    let mut kept = Vec::new();
+    if !super::a_remote_of(repo, pool) {
+        let came = format!("refs/remotes/{pool}/");
+        let forget = ulid::Ulid::generate().to_string();
+        for one in super::refs_under(repo, &[&came])? {
+            let Some(branch) = one.name.strip_prefix(&came) else {
+                continue;
+            };
+            if !already_kept(repo, pool, &one.oid)? {
+                updates.push_str(&format!(
+                    "create {LEFT}{pool}/{forget}/{branch} {}\n",
+                    one.oid
+                ));
+                kept.push(branch.to_owned());
+            }
+            updates.push_str(&format!("delete {} {}\n", one.name, one.oid));
+        }
+    }
+    if updates.is_empty() {
+        return Ok(kept);
+    }
+    let ran = super::git::run_with_input(
+        repo,
+        &["update-ref", "--stdin"],
+        updates.into_bytes(),
+        super::git::READ,
+    )
+    .map_err(super::git_missing)?;
+    if ran.code != Some(0) {
+        return Err(Refused::Git(format!(
+            "git could not forget what came back from {pool}: {}",
+            String::from_utf8_lossy(&ran.err).trim()
+        )));
+    }
+    Ok(kept)
+}
+
+/// Whether commit `oid` is kept in `repo` with no copy: a local branch reaches it, or what an
+/// earlier forget of `pool`'s name kept does.
+fn already_kept(repo: &Path, pool: &str, oid: &str) -> Result<bool, Refused> {
+    let ran = run(
+        repo,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            &format!("--contains={oid}"),
+            HEADS,
+            &format!("{LEFT}{pool}/"),
+        ],
+    )?;
+    if !ran.ok() {
+        return Err(git_failed(
+            "read which branches reach a pool's branch",
+            &ran,
+        ));
+    }
+    Ok(!ran.out.trim().is_empty())
+}
+
+/// **What [`forget_pool`] kept in the clone at `repo`**, each with the pool it came from and
+/// what it has that this machine's branch of its name, or what is checked out, does not.
+pub fn left_by_pools_forgotten(repo: &Path) -> Vec<LeftBehind> {
+    if !super::a_repository(repo) {
+        return Vec::new();
+    }
+    let Ok(kept) = super::refs_under(repo, &[LEFT]) else {
+        return Vec::new();
+    };
+    kept.into_iter()
+        .filter_map(|one| {
+            let (pool, rest) = one.name.strip_prefix(LEFT)?.split_once('/')?;
+            let (forget, branch) = rest.split_once('/')?;
+            let (pool, forget, branch) = (pool.to_owned(), forget.to_owned(), branch.to_owned());
+            Some(LeftBehind {
+                pool,
+                forget,
+                on: super::on_a_runner_as(repo, branch, one)?,
+            })
+        })
+        .collect()
+}
+
 /// Marks `branch` of the clone at `repo` as sent to run on pool `pool`'s runner
 /// ([`AT_RUNNER`]).
 pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused> {

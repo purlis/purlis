@@ -19171,6 +19171,11 @@ export type RunnerBranch = {
 	 *  checkout is on where there is none.
 	 */
 	ahead: number,
+	/**
+	 *  The forget that kept it, where its pool was forgotten since and it was kept apart (#9793).
+	 *  Null for a pool kept here.
+	 */
+	forgotten?: string | null,
 };
 
 /**
