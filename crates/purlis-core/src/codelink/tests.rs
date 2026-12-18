@@ -1984,6 +1984,52 @@ fn a_branch_at_a_commit_neither_carried_nor_offered_is_refused_on_every_fetch_of
     assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
 }
 
+/// What a fetch keeps is held to what was offered on a pool run on: a bundle whose header names
+/// a branch at a commit its pack does not hold is refused, in the same words whether or not this
+/// machine holds that commit.
+#[test]
+fn a_bundle_naming_a_branch_its_pack_does_not_hold_is_refused_on_a_pool_run_on() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let runner = world.runner_repo();
+        send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+        // A commit this machine holds that no branch reaches: the branch it was made on is gone.
+        git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
+        let held = commit(&world.desktop, "gone.txt", "gone\n");
+        git(&world.desktop, &["checkout", "-q", "fix"]);
+        git(&world.desktop, &["branch", "-q", "-D", "gone"]);
+        let named = if held_here {
+            held
+        } else {
+            git(&runner, &["checkout", "-q", "-b", "apart", "fix"]);
+            commit(&runner, "apart.txt", "made on the runner alone\n")
+        };
+        git(&runner, &["checkout", "-q", "--orphan", "unrelated"]);
+        let unrelated = commit(&runner, "unrelated.txt", "nothing to do with it\n");
+        let bundle = world.top.join("other.bundle");
+        a_bundle_by_hand(
+            &runner,
+            &bundle,
+            &[],
+            &[(&named, "refs/heads/other")],
+            &["--revs"],
+            &format!("{unrelated}\n"),
+        );
+
+        let answer = fetch_back(&world.desktop, "builds", &world.scratch(), |_, into| {
+            std::fs::copy(&bundle, into).map_err(|why| why.to_string())?;
+            Ok((vec![branch_at("other", &named)], true))
+        });
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer
+            .expect_err("a branch its pack does not hold")
+            .to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
 /// The names of `repo`'s refs under `prefix`.
 fn ref_names(repo: &Path, prefix: &str) -> Vec<String> {
     git(repo, &["for-each-ref", "--format=%(refname)", prefix])
