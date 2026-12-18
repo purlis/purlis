@@ -200,9 +200,25 @@ image as a Docker pool runs a runner, with no network and with only `PATH` and `
 environment. It asks for each program at the repository's versions and compiles a C program and
 a crate. Then a second runner on the same home volume has to find that build fresh.
 
-**Not yet:** nothing publishes the dev-lane image, so a pool cannot follow it to the desktop's
-version, and Pool setup does not offer it. Until then, a team builds it as above, pushes it, and
-names it by digest, as a team's own image.
+**Published with each release** (#9610). `release.yml` calls `runner-image-dev-lane.yml` on the
+runner image the release built and checked. It builds the dev-lane image on each architecture,
+checks it with the contract and the dev check, and pushes it by digest into the runner image's
+own package, tagged `dev-lane-sha-<commit>`. It then signs it, attests its provenance and an
+SBOM of each architecture, and pulls and checks it with no sign-in. `dev-lane` moves last, and
+only forward. The update manifest names it as `devLaneImage`
+([Updating](updating.md#the-dev-lane-image-beside-it)). A dev-lane image that fails never holds
+a release back: its manifest then names none. It is checked as the runner image is, with its
+own workflow as the identity (`@refs/tags/v<version>` for a stable release):
+
+```bash
+cosign verify ghcr.io/purlis/purlis-runner@sha256:<digest> \
+  --certificate-identity https://github.com/purlis/purlis/.github/workflows/runner-image-dev-lane.yml@refs/heads/main \
+  --certificate-github-workflow-repository purlis/purlis \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+**Not yet:** Pool setup does not offer it, and a pool does not follow it. Until then, a team names
+it by digest, as a team's own image.
 
 ## The contract
 
