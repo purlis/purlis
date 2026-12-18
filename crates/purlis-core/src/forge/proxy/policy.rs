@@ -1278,6 +1278,16 @@ impl ChatPolicy {
         })
     }
 
+    /// Whether one of the chat's GitHub repos is served at `host:port`, by git or by the API, in
+    /// any case: the only places the plain door, which is `gh`'s alone, carries a request to
+    /// (#7689).
+    pub fn is_github_place(&self, host: &str, port: u16) -> bool {
+        let host = host.to_ascii_lowercase();
+        self.repos
+            .iter()
+            .any(|r| r.kind == Kind::GitHub && r.serves(&host, port))
+    }
+
     /// What `gh`'s `GH_HOST=github.localhost` means for this chat (ADR 0128 D3c): the one GitHub
     /// host its repos are on. `None` is: not that name. `Some(Err(AmbiguousHost))` is: two GitHub
     /// hosts are recorded (github.com and a GHES, or two GHES), which of them a call that names
@@ -2664,6 +2674,70 @@ mod tests {
             carried(Some(pinned)),
             "a pinned merge is sent"
         );
+    }
+
+    fn chat_on(repos: &[(Kind, &str, u16)]) -> super::ChatPolicy {
+        super::ChatPolicy::new(
+            repos
+                .iter()
+                .map(|(kind, host, port)| {
+                    super::AllowedRepo::new(*kind, host, *port, "acme/app", "main").expect("repo")
+                })
+                .collect(),
+        )
+    }
+
+    /// #7689: a portless `Host` on the plain door means 443 only for a GitHub API host the chat
+    /// has a repo on at 443, in any case: github.com's `api.github.com`, or a GHES's own host.
+    #[test]
+    fn only_a_github_api_host_on_443_is_read_without_a_port() {
+        let dotcom = chat_on(&[(Kind::GitHub, "github.com", 443)]);
+        assert!(dotcom.is_github_api_host("api.github.com"));
+        assert!(dotcom.is_github_api_host("API.GitHub.com"));
+        assert!(
+            !dotcom.is_github_api_host("github.com"),
+            "git's host, not the API's"
+        );
+        assert!(!dotcom.is_github_api_host("api.github.com.evil.example"));
+        let ghes = chat_on(&[(Kind::GitHub, "ghe.corp.example", 443)]);
+        assert!(ghes.is_github_api_host("ghe.corp.example"));
+        assert!(ghes.is_github_api_host("GHE.Corp.Example"));
+        assert!(!ghes.is_github_api_host("api.github.com"));
+        let ghes_8443 = chat_on(&[(Kind::GitHub, "ghe.corp.example", 8443)]);
+        assert!(
+            !ghes_8443.is_github_api_host("ghe.corp.example"),
+            "a GHES on another port is never reached without its port"
+        );
+        let gitlab = chat_on(&[(Kind::GitLab, "gitlab.com", 443)]);
+        assert!(!gitlab.is_github_api_host("gitlab.com"));
+    }
+
+    /// #7689: the plain door is `gh`'s alone, so only a place one of the chat's GitHub repos is
+    /// served at is carried there, in any case and at its own port.
+    #[test]
+    fn the_plain_door_reads_only_the_chats_github_places() {
+        let both = chat_on(&[
+            (Kind::GitHub, "github.com", 443),
+            (Kind::GitLab, "gitlab.com", 443),
+            (Kind::GitHub, "ghe.corp.example", 8443),
+        ]);
+        for (host, port) in [
+            ("api.github.com", 443),
+            ("github.com", 443),
+            ("API.GITHUB.COM", 443),
+            ("ghe.corp.example", 8443),
+        ] {
+            assert!(both.is_github_place(host, port), "{host}:{port}");
+        }
+        for (host, port) in [
+            ("gitlab.com", 443),
+            ("GitLab.com", 443),
+            ("api.github.com", 80),
+            ("ghe.corp.example", 443),
+            ("evil.example", 443),
+        ] {
+            assert!(!both.is_github_place(host, port), "{host}:{port}");
+        }
     }
 
     #[test]
