@@ -2563,6 +2563,8 @@ struct Scanned {
     ticks: Vec<(usize, Backtick)>,
     /// Where each comment stands, its newline not in it; none where [`Hash::Text`] was read.
     comments: Vec<std::ops::Range<usize>>,
+    /// How many `#`s it met that only #9791's rule could place ([`begins_a_comment`]).
+    doubts: usize,
 }
 
 /// What [`scan`] takes a `#` for.
@@ -2633,6 +2635,7 @@ pub fn backticks(line: &str) -> Vec<(usize, Backtick)> {
 /// about are contexts too. Neither is quoted, so they change no flag of a text with no comment.
 fn scan(line: &str, hash: Hash<'_>) -> Scanned {
     let mut comments: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut doubts = 0;
     let mut ticks: Vec<(usize, Backtick)> = Vec::new();
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
@@ -2680,13 +2683,17 @@ fn scan(line: &str, hash: Hash<'_>) -> Scanned {
                     i += 1;
                     continue;
                 }
-                '#' if begins_a_comment(&chars, i, top, in_test).unwrap_or(doubtful) => {
-                    let start = i;
-                    while i < n && chars[i] != '\n' {
-                        i += 1;
+                '#' => {
+                    let placed = begins_a_comment(&chars, i, top, in_test);
+                    doubts += usize::from(placed.is_none());
+                    if placed.unwrap_or(doubtful) {
+                        let start = i;
+                        while i < n && chars[i] != '\n' {
+                            i += 1;
+                        }
+                        comments.push(start..i);
+                        continue;
                     }
-                    comments.push(start..i);
-                    continue;
                 }
                 _ => {}
             }
@@ -2760,6 +2767,7 @@ fn scan(line: &str, hash: Hash<'_>) -> Scanned {
         flags,
         ticks,
         comments,
+        doubts,
     }
 }
 
@@ -2851,9 +2859,12 @@ pub(crate) fn comments_blanked(cmd: &str, doubtful: bool) -> String {
 
 /// `cmd` cut at each newline that ends a line, each continuation a shell splices taken out, with
 /// its comments read: those [`scan`] finds, reading `hash`.
-fn lines_around_comments(cmd: &str, hash: Hash<'_>) -> Vec<String> {
+fn lines_around_comments(cmd: &str, hash: Hash<'_>) -> (Vec<String>, usize) {
     let Scanned {
-        flags, comments, ..
+        flags,
+        comments,
+        doubts,
+        ..
     } = scan(cmd, hash);
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -2874,7 +2885,7 @@ fn lines_around_comments(cmd: &str, hash: Hash<'_>) -> Vec<String> {
         }
     }
     lines.push(line);
-    lines
+    (lines, doubts)
 }
 
 /// `cmd` cut at each newline that ends a line, its continuations spliced, as a reader that knows
@@ -2900,9 +2911,18 @@ fn lines_around_quotes(cmd: &str) -> Vec<String> {
 /// the split, that is reported, and [`on_either_reading`] judges the text again on the split that
 /// reads them.
 ///
-/// **Fails closed where it cannot place a `#`** ([`begins_a_comment`]): where the lines differ
-/// with such a one read as a comment and as text, the line is reported as unreadable
-/// ([`met_an_unreadable_line`]), and the call is refused.
+/// **A `#` only #9791's rule could place ([`begins_a_comment`]) is read both ways**, as every
+/// other reader reads one ([`crate::shellsubst::Hashes`]): where the lines differ with it read
+/// as a comment and as text, it is word text on this reading, and that is reported
+/// ([`met_a_hash_in_a_word`]), so [`on_either_hash_reading`] judges the text again with it read
+/// as a comment, as before #9791. Each reading is judged, so a command its quote would hide is
+/// read on the other.
+///
+/// **Fails closed where a second such `#` is met** on either reading: the shell may take one
+/// for a comment and the other for text, a split neither reading makes, so the line is reported
+/// as unreadable ([`met_an_unreadable_line`]), and the call is refused. With one alone the two
+/// readings are every split there is: both scans read alike up to the first such `#`, and a
+/// scan that meets no second one reads the rest as each reading of it does.
 fn line_split(cmd: &str) -> Vec<String> {
     let plain = lines_around_quotes(cmd);
     if !cmd.contains('#') {
@@ -2913,10 +2933,19 @@ fn line_split(cmd: &str) -> Vec<String> {
         let data = &data;
         lines_around_comments(cmd, Hash::Comment { doubtful, data })
     };
-    let commented = around(true);
-    if commented != around(false) {
+    let (as_comments, doubts_as_comments) = around(true);
+    let (as_text, doubts_as_text) = around(false);
+    let commented = if as_text == as_comments {
+        as_comments
+    } else if doubts_as_comments.max(doubts_as_text) > 1 {
         met_an_unreadable_line();
-    }
+        as_comments
+    } else if hashes_read_as_before() {
+        as_comments
+    } else {
+        met_a_hash_in_a_word();
+        as_text
+    };
     if commented == plain {
         return plain;
     }
@@ -3202,6 +3231,44 @@ mod tests {
         }
         for cmd in ["(a)#b; run it", "echo $(a) #b; run it", "echo a#b; c"] {
             assert_eq!(segments(cmd).len(), 1, "{cmd:?}");
+        }
+    }
+
+    /// #9829 after #9831: in a text that does not lex, a `#` only #9791's rule can place is
+    /// read both ways, as every other reader reads one, and the line it may hide is read on one
+    /// of them. A second such `#` leaves a split neither reading makes, and is unreadable.
+    #[test]
+    fn a_hash_in_doubt_in_a_text_that_does_not_lex_is_read_both_ways() {
+        let read = |cmd: &str| {
+            let mut readings = Vec::new();
+            let (_, unread) = unread_within(|| {
+                on_either_reading(|| -> Option<()> {
+                    readings.push(segment_argv(cmd));
+                    None
+                })
+            });
+            (readings, unread)
+        };
+        let holds = |segs: &[Vec<String>], program: &str| segs.iter().any(|s| s[0] == program);
+        for cmd in [
+            "echo *(#it's)\nrun it\necho '",
+            "echo $(true)#it's\nrun it\necho '",
+            "x=''' ' *(#1)'\n'\nrun it",
+            "python3 - <<'EOF'\nx=''' ' *(#1)'\n'\nEOF\nrun it | head -9",
+        ] {
+            let (readings, unread) = read(cmd);
+            assert_eq!(unread, None, "{cmd:?}");
+            assert!(readings.len() >= 2, "{cmd:?}: {readings:?}");
+            assert!(
+                readings.iter().any(|segs| holds(segs, "run")),
+                "{cmd:?}: {readings:?}"
+            );
+        }
+        for cmd in [
+            "echo $(true)#it's\necho *(#a'b)\nrun it\necho '",
+            "echo \\ #it's\necho $(true)#x'\nrun it\necho '",
+        ] {
+            assert_eq!(read(cmd).1, Some(Unread::NoEnd), "{cmd:?}");
         }
     }
 

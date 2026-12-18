@@ -194,14 +194,17 @@ fn a_push_after_a_comment_that_holds_a_quote_is_held_as_written_plainly() {
     p.refused_where(&SHAPES[..5], "git push origin v1.2.3");
 }
 
-/// A `#` the shell may read as text or as a comment, where the two end different lines: no
-/// split is certain, so the text is refused as unreadable. (A text the lexer reads whole, where
-/// it takes such a `#` for a comment, is #9791's.)
+/// A `#` the shell may read as text or as a comment, where the two end different lines: the text
+/// is judged on both splits, as #9791's rule reads such a `#` everywhere else. Where a second
+/// such `#` stands, the shell may read one each way, a split neither reading makes, so the text
+/// is refused as unreadable. (A text the lexer reads whole is #9791's.)
 #[test]
 fn a_merge_after_a_hash_that_cannot_be_placed_is_held() {
     purlis_core::unsteered!();
     Project::new().refused_where(
         &[
+            "echo $(true)#it's\necho *(#a'b)\n{}\necho '",
+            "echo \\ #it's\necho $(true)#x'\n{}\necho '",
             "echo b # it's\necho $(true)#'x\ny'\n{}\necho \"",
             "echo b # it's\necho $(true)#'x\ny'\ntrue && {}\necho \"",
             "echo b # it's\necho \\ #'x\ny'\n{}\necho '",
