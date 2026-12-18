@@ -1162,7 +1162,14 @@ export const commands = {
 	 *  (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
 	 *  waits.
 	 */
-	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
+	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<{
+	said: string,
+	/**
+	 *  Whether [`Self::said`] sends the person to Settings › Sandbox › Network › Allowed, where a row holds
+	 *  the vault for the chat's persona: the Notice that says it then links there (#5939).
+	 */
+	allowed_list: boolean,
+} | null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
 	/**
 	 *  **The person fills Secret ask `id`, or with no `value` says Not now** (#5068): a fill is
 	 *  stored in the vault and every command that waits on it runs; Not now tells them it was
@@ -1500,6 +1507,24 @@ export const commands = {
 	/**  Holders first, then builds past their wait, then waiters in their places. */
 	builds: BuildShown[],
 } | null, string>(__TAURI_INVOKE("build_slots", { plane })),
+	/**  **The phones paired with this machine, the route they come in on, and the pairing** (#9759). */
+	phonesShown: () => typedError<PhonesShown, string>(__TAURI_INVOKE("phones_shown")),
+	/**  **Takes the phone `device` out of those paired**: its record, then its connection. */
+	removePhone: (device: string) => typedError<null, string>(__TAURI_INVOKE("remove_phone", { device })),
+	/**
+	 *  **Turns the phones' route on or off**, on the network `network` and the port `port` where they
+	 *  are given, and on those it has where they are not.
+	 */
+	setPhoneRoute: (on: boolean, network: string | null, port: number | null) => typedError<null, string>(__TAURI_INVOKE("set_phone_route", { on, network, port })),
+	/**
+	 *  **Makes a pairing code** (#9760), which works once and for two minutes, and answers the text of
+	 *  its QR code. It ends the code before it.
+	 */
+	pairPhone: () => typedError<string, string>(__TAURI_INVOKE("pair_phone")),
+	/**  **Pairs the phone that waits, where it shows `number`.** Any other number ends the pairing. */
+	confirmPhone: (number: string) => typedError<null, string>(__TAURI_INVOKE("confirm_phone", { number })),
+	/**  **Ends the live code, or the pairing that waits.** */
+	cancelPhonePairing: () => typedError<null, string>(__TAURI_INVOKE("cancel_phone_pairing")),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -15315,6 +15340,80 @@ export type Phase =
  *  the window offers Close tab, a plain close that grants nothing (D-1361-7).
  */
 "kept_open";
+
+export type PhoneNetworkKind = 
+/**  One with a router: a home's, an office's. */
+"local" | 
+/**  One with none, such as a VPN. */
+"private";
+
+/**  One network the route may be chosen for. */
+export type PhoneNetworkShown = {
+	id: string,
+	kind: PhoneNetworkKind,
+	/**  What this machine calls it. */
+	name: string,
+	/**  Its addresses. */
+	range: string,
+};
+
+/**  How a pairing ended. */
+export type PhonePairingEnded = "paired" | "code_expired" | "not_confirmed" | "wrong_number" | "cancelled" | "phone_left" | "refused" | 
+/**  One a newer host gives, which this window does not know. */
+"other";
+
+/**  The pairing, never its code nor its number. */
+export type PhonePairingShown = {
+	/**  How long the code lives on, or the phone waits. */
+	seconds_left: number | null,
+	/**  Whether a phone used the code. */
+	used: boolean,
+	/**  The name of the phone that waits for its number to be typed. */
+	waiting: string | null,
+	/**  How many connections failed while this code was live. */
+	tried: number,
+	ended: PhonePairingEnded | null,
+};
+
+/**  The route phones come in on. */
+export type PhoneRouteShown = {
+	on: boolean,
+	port: number,
+	/**  The network chosen, whether or not this machine is on it now. */
+	network: PhoneNetworkShown | null,
+	/**  The networks this machine is on now. */
+	networks: PhoneNetworkShown[],
+	/**  The addresses it listens on now. */
+	listening: string[],
+	/**  Why it is on and listens on nothing. */
+	trouble: PhoneRouteTrouble | null,
+};
+
+/**  Why the route is on and listens on nothing. */
+export type PhoneRouteTrouble = "another_network" | "port_taken" | "port_a_chat_may_reach" | "cannot_listen" | "no_key" | 
+/**  One a newer host gives, which this window does not know. */
+"other";
+
+/**  One paired phone. */
+export type PhoneShown = {
+	device: string,
+	/**  The phone's own words, on one line with nothing hidden in them. */
+	name: string,
+	/**  In seconds since 1970. */
+	paired_at: number,
+	/**  In seconds since 1970, where it ever was linked. */
+	last_seen: number | null,
+	linked: boolean,
+};
+
+/**  **The phones, their route and the pairing, as Settings draws them.** */
+export type PhonesShown = {
+	phones: PhoneShown[],
+	/**  None where the session host keeps no route. */
+	route: PhoneRouteShown | null,
+	/**  The pairing, or how the last one ended; none where no code was made since the host began. */
+	pairing: PhonePairingShown | null,
+};
 
 /**  One piece, as the window shows it. */
 export type Piece = {

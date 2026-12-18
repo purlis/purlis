@@ -2333,6 +2333,20 @@ impl Recorder {
         Ok(event)
     }
 
+    /// **What a paired phone did** (#9758): one event of one of `entry::PHONE_KINDS`, under no
+    /// chat, naming the phone by its device id, made durable before it answers.
+    fn phone(&mut self, kind: &str, body: serde_json::Value) -> io::Result<Event> {
+        if !entry::PHONE_KINDS.contains(&kind) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{kind:?} is not a kind of a phone's event, so nothing was written"),
+            ));
+        }
+        let event = self.write(None, None, None, kind, body)?;
+        self.log.durable().through(event.seq)?;
+        Ok(event)
+    }
+
     /// **A human edit** (ADR 0084 §8): one event under chat `number`'s current run where a chat
     /// works in the folder, of its files and lines and never their contents, made durable before
     /// it answers.

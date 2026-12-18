@@ -218,6 +218,7 @@ pub mod personamark;
 pub mod personaprofile;
 pub mod personas;
 pub mod personaverbs;
+pub mod phoneroute;
 pub mod pickerstamp;
 pub mod piececlaim;
 pub mod piececmd;
@@ -283,6 +284,7 @@ pub mod rootupdate;
 pub mod roster;
 pub mod rulespelling;
 pub mod runnercursors;
+pub mod runnerhome;
 #[cfg(unix)]
 pub mod runnerhost;
 #[cfg(unix)]

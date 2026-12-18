@@ -1017,6 +1017,14 @@ fn a_fresh_runner_whose_fetch_failed_is_not_looked_through() {
 /// A window with `app`'s chats on `builds`, one of whose runners, `old`, drains, reached under its
 /// own name, as a window that started again reaches it.
 fn a_window_with_a_draining_runner(machine: &AMachine) -> (RoutedSessions, Pretend) {
+    a_window_with_a_draining_runner_at(machine, Path::new("/planes/a"))
+}
+
+/// [`a_window_with_a_draining_runner`], of the project at `root`.
+fn a_window_with_a_draining_runner_at(
+    machine: &AMachine,
+    root: &Path,
+) -> (RoutedSessions, Pretend) {
     let old = Pretend::default();
     old.on_a_runner();
     let to_a_pool: ToAPool = {
@@ -1033,7 +1041,7 @@ fn a_window_with_a_draining_runner(machine: &AMachine) -> (RoutedSessions, Prete
     });
     let store: Arc<dyn KeptPlaces> = machine.store.clone();
     let window = RoutedSessions::new(
-        Path::new("/planes/a"),
+        root,
         Box::new(machine.here.clone()),
         runs_on,
         on_pools(),
@@ -1353,6 +1361,161 @@ fn runner_chats_that_end_together_fetch_their_branches_once_at_a_time() {
     assert_eq!(world.builds.most_fetching_at_once(), 1);
 }
 
+/// A runner task's commits come home while its chat is open (#9796), and what asks during a
+/// fetch shares the one that follows it.
+#[test]
+fn commits_of_a_chat_still_running_are_fetched_once_at_a_time_and_once_more() {
+    let mut world = a_world();
+    world.sessions.commits_every = Duration::ZERO;
+    let number = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    let settled = || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !lock(&world.sessions.shared.ending).is_empty() {
+            assert!(std::time::Instant::now() < deadline, "never fetched");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // The one that left the list holds this until it is done.
+        let _one_at_a_time = lock(&world.sessions.shared.fetching);
+    };
+
+    // Asked for while a fetch runs: one more follows it, however many ask.
+    let committed = std::time::Instant::now();
+    let a_fetch_runs = lock(&world.sessions.shared.fetching);
+    for _ in 0..500 {
+        world.sessions.bring_home_soon(number, "app");
+    }
+    // Its program's end, in the same moment, waits with them.
+    world
+        .sessions
+        .fetches()
+        .soon(&world.sessions.shared, "builds", None);
+    assert_eq!(lock(&world.sessions.shared.ending).len(), 1);
+    assert!(world.builds.fetched().is_empty(), "nothing waited on it");
+    assert!(!world.sessions.fetched_since(number, "app", committed));
+    drop(a_fetch_runs);
+    settled();
+    let app = ("app".to_owned(), "builds".to_owned());
+    assert_eq!(world.builds.fetched(), vec![app.clone()]);
+    assert!(world.sessions.fetched_since(number, "app", committed));
+    let later = std::time::Instant::now();
+    assert!(
+        !world.sessions.fetched_since(number, "app", later),
+        "a fetch begun before a commit did not bring it"
+    );
+
+    // One that fails brought nothing anyone may count on.
+    world.builds.fetch_fails_with(Some("the link went"));
+    world.sessions.bring_home_soon(number, "app");
+    settled();
+    assert!(!world.sessions.fetched_since(number, "app", later));
+    world.builds.fetch_fails_with(None);
+
+    // A commit made after it is fetched for too, with the program still running.
+    world.sessions.bring_home_soon(number, "app");
+    settled();
+    assert_eq!(world.builds.fetched(), vec![app.clone(), app.clone(), app]);
+    assert!(world.sessions.fetched_since(number, "app", later));
+    assert_eq!(world.builds.most_fetching_at_once(), 1);
+}
+
+/// **Commits are fetched for at most once in each gap, and the last is never lost** (#9796): what
+/// is committed inside the gap is fetched once it is over, all of it together.
+#[test]
+fn commits_made_close_together_are_fetched_for_once_the_gap_is_over() {
+    let mut world = a_world();
+    world.sessions.commits_every = Duration::from_millis(400);
+    let number = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    let fetches = |many: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while world.builds.fetched().len() < many {
+            assert!(Instant::now() < deadline, "fetch {many} never came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _one_at_a_time = lock(&world.sessions.shared.fetching);
+    };
+    let began = Instant::now();
+    world.sessions.bring_home_soon(number, "app");
+    fetches(1);
+
+    for _ in 0..20 {
+        world.sessions.bring_home_soon(number, "app");
+    }
+    let last = Instant::now();
+    world.sessions.bring_home_soon(number, "app");
+    fetches(2);
+
+    assert!(began.elapsed() >= Duration::from_millis(400), "too soon");
+    assert!(world.sessions.fetched_since(number, "app", last));
+    assert_eq!(world.builds.fetched().len(), 2, "one for all of them");
+}
+
+/// A chat's end does not wait for the gap its commits wait for.
+#[test]
+fn a_chats_end_is_fetched_for_at_once_inside_the_gap() {
+    let mut world = a_world();
+    world.sessions.commits_every = Duration::from_secs(3600);
+    let number = world
+        .sessions
+        .open_named(None, &named_in("app"), Default::default(), &|_| {})
+        .unwrap()
+        .number;
+    lock(&world.sessions.shared.began).insert("builds".to_owned(), Instant::now());
+    world.sessions.bring_home_soon(number, "app");
+    assert!(world.builds.fetched().is_empty());
+
+    world
+        .sessions
+        .fetches()
+        .soon(&world.sessions.shared, "builds", None);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while world.builds.fetched().is_empty() {
+        assert!(Instant::now() < deadline, "it waited for the gap");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// **A fetch is clean with the chat that asked for it still open on a draining runner** (#9796):
+/// its commits are here, though more may come, so what its pool owes is not settled (#5393).
+#[test]
+fn a_fetch_from_a_draining_runner_is_clean_while_its_chat_runs_and_settles_nothing() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    old.program_still_runs(Some("its chat still runs"));
+    lock(&window.shared.chats).insert(7, "builds".to_owned());
+    let committed = Instant::now();
+
+    let said = fetches_what_is_owed(&window);
+
+    assert!(!said.is_empty(), "more may come, which is said");
+    assert!(window.fetched_since(7, "app", committed));
+    let back = fetch_back_pool(
+        &window.shared,
+        &window.to_a_pool,
+        &window.draining_of,
+        "builds",
+        "app",
+        false,
+    );
+    assert!(back.failed.is_empty() && !back.settles(), "{back:?}");
+}
+
+#[test]
+fn a_chat_on_this_machine_has_nothing_to_bring_home() {
+    let world = a_world();
+    world.sessions.bring_home_soon(41, "app");
+    assert!(lock(&world.sessions.shared.ending).is_empty());
+    assert!(world.builds.fetched().is_empty());
+}
+
 #[test]
 fn a_chat_on_a_pool_is_named_by_its_pool_and_one_here_by_none() {
     let world = a_world();
@@ -1542,6 +1705,10 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "stayed_on",
         "let_go_of_its_link",
         "when_a_program_ends",
+        // What a resume asks of each runner of the pool (#9798): the routing is asked to ready one.
+        "conversation_there",
+        "keeps_conversation",
+        "uncommitted_there",
     ];
     let unsaid: Vec<&String> = every
         .iter()
@@ -1961,4 +2128,298 @@ fn an_owed_move_is_spent_only_by_a_fetch_that_every_runner_answered() {
     machine.builds.fetch_fails_with(None);
     assert!(window.fetches_back_from("builds", "app").is_empty());
     assert_eq!(marks(), "");
+}
+
+/// A chat of `app` about to start again on `builds`, having last run as chat 7 (#9798).
+fn a_resuming_chat() -> crate::runnerresume::Resuming {
+    crate::runnerresume::Resuming {
+        number: 7,
+        looked_for: Some(crate::host::Moving {
+            workspace: "app".into(),
+            profile: "claude".into(),
+            conversation: "0d6f3c1e".into(),
+        }),
+        can_be_carried: true,
+        folder: None,
+    }
+}
+
+/// **A chat whose conversation is on its pool's runner now starts there with nothing carried**
+/// (#9798), though an older runner still drains with a copy of it.
+#[test]
+fn a_chat_resumes_on_the_runner_that_has_its_conversation() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    machine.builds.keeps("as it was, and on");
+    old.keeps("as it was");
+
+    window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .unwrap();
+
+    assert_eq!(
+        machine.builds.kept_conversation().as_deref(),
+        Some("as it was, and on")
+    );
+    assert!(old.fetched().is_empty());
+}
+
+/// **A conversation still on a runner the pool is moving off is carried to its runner now**
+/// (#9798), since the older one starts no chat: its commits first, then the conversation.
+#[test]
+fn a_chat_whose_conversation_is_on_a_draining_runner_is_carried_to_the_pools_runner_now() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    old.keeps("the conversation");
+
+    window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .unwrap();
+
+    assert_eq!(
+        machine.builds.kept_conversation().as_deref(),
+        Some("the conversation")
+    );
+    assert_eq!(
+        old.fetched(),
+        vec![("app".to_owned(), "builds".to_owned())],
+        "its commits came home"
+    );
+    assert_eq!(
+        old.kept_conversation().as_deref(),
+        Some("the conversation"),
+        "the older runner keeps its own"
+    );
+}
+
+/// **What would lose work or start a chat twice refuses, names the pool and carries nothing**
+/// (#9798).
+#[test]
+fn a_conversation_on_a_draining_runner_is_not_carried_where_work_could_be_lost() {
+    use crate::runnerresume::Uncommitted;
+    type Given = fn(&Pretend);
+    let cases: [(Given, &str); 4] = [
+        (|old| old.leaves_running(7, None), "it still runs on pool"),
+        (
+            |old| old.says_uncommitted(Uncommitted::In("workspaces/app/api".into())),
+            "workspaces/app/api on pool builds's older runner has changes",
+        ),
+        (
+            |old| old.says_uncommitted(Uncommitted::NotSaid("it is busy".into())),
+            "could not say",
+        ),
+        (
+            |old| old.fetch_fails("the link is down"),
+            "its commits did not come back",
+        ),
+    ];
+    for (given, said) in cases {
+        let machine = AMachine::new();
+        let (window, old) = a_window_with_a_draining_runner(&machine);
+        old.keeps("the conversation");
+        given(&old);
+
+        let why = window
+            .ready_to_resume("builds", &a_resuming_chat())
+            .expect_err(said);
+
+        assert!(why.contains(said), "{why}");
+        assert!(why.contains("builds"), "{why}");
+        assert_eq!(machine.builds.kept_conversation(), None, "{said}");
+    }
+}
+
+/// **A copy that failed, or came out as less than was sent, starts nothing** (#9798).
+#[test]
+fn a_conversation_copied_in_part_or_not_at_all_is_refused() {
+    let cases: [fn(&Pretend); 2] = [
+        |now| now.takes_no_copy("there is no room"),
+        |now| now.spoils_a_copy("the conv"),
+    ];
+    for given in cases {
+        let machine = AMachine::new();
+        let (window, old) = a_window_with_a_draining_runner(&machine);
+        old.keeps("the conversation");
+        given(&machine.builds);
+
+        let why = window
+            .ready_to_resume("builds", &a_resuming_chat())
+            .expect_err("refused");
+
+        assert!(
+            why.contains("was not copied to pool builds's new runner"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_chat_still_running_on_its_pools_runner_is_not_started_again() {
+    let machine = AMachine::new();
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+    machine.builds.keeps("the conversation");
+    machine.builds.leaves_running(7, None);
+
+    let why = window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .expect_err("refused");
+
+    assert!(why.contains("it still runs on pool builds"), "{why}");
+}
+
+#[test]
+fn a_conversation_no_runner_of_its_pool_has_is_refused_by_the_pools_name() {
+    let machine = AMachine::new();
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+
+    let why = window
+        .ready_to_resume("builds", &a_resuming_chat())
+        .expect_err("refused");
+
+    assert!(why.starts_with("no runner of pool builds has"), "{why}");
+}
+
+/// **A runner that can't be asked is never read as one that has no such conversation** (#9798):
+/// the pool's runner now, and an older one, whose copy the new one's may be only a part of.
+#[test]
+fn a_runner_that_can_not_be_asked_refuses_the_resume() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    let refused = |window: &RoutedSessions, resuming: &crate::runnerresume::Resuming| {
+        window
+            .ready_to_resume("builds", resuming)
+            .expect_err("refused")
+    };
+    old.cannot_say_what_it_keeps("the link is down");
+    for on_now in [false, true] {
+        if on_now {
+            machine.builds.keeps("the conversation");
+        }
+        let why = refused(&window, &a_resuming_chat());
+        assert!(
+            why.starts_with("pool builds's older runner could not be asked"),
+            "{why}"
+        );
+    }
+    machine.builds.cannot_say_what_it_keeps("the link is down");
+    let why = refused(&window, &a_resuming_chat());
+    assert!(
+        why.starts_with("pool builds's runner could not be asked"),
+        "{why}"
+    );
+
+    // One no link could even be made to, for a harness that can be looked for and one that can't.
+    let machine = AMachine::new();
+    machine.builds.keeps("the conversation");
+    let window = machine
+        .window()
+        .taking_back_from(Arc::new(|_: &str| vec![Ok("builds/unreached".to_owned())]));
+    let why = refused(&window, &a_resuming_chat());
+    assert!(why.contains("older runner could not be asked"), "{why}");
+    let codex = crate::runnerresume::Resuming {
+        can_be_carried: false,
+        ..a_resuming_chat()
+    };
+    let why = refused(&window, &codex);
+    assert!(why.contains("moving to a new runner"), "{why}");
+}
+
+/// **A chat carried from a draining runner goes on from its own last commit** (#9798), read from
+/// the clone here its branch folder is sent from.
+#[test]
+fn a_chat_is_carried_only_where_its_branch_here_holds_its_last_commit() {
+    let project = tempfile::tempdir().unwrap();
+    let repo = project.path().join("workspaces/app/api");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let done = purlis_core::worktree::git::run_untimed(&repo, args).expect("git runs");
+        assert!(done.ok(), "git {args:?}: {done:?}");
+        done.out.trim().to_owned()
+    };
+    let commit = |words: &str| {
+        git(&[
+            "-c",
+            "user.name=Person",
+            "-c",
+            "user.email=person",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            words,
+        ]);
+        git(&["rev-parse", "HEAD"])
+    };
+    git(&["init", "-q", "-b", "fix", "."]);
+    let cut = commit("cut");
+    let its_last = commit("the chat's");
+    git(&["checkout", "-q", "--detach"]);
+    // What the fetch brought, with the branch here still where it was cut.
+    git(&["update-ref", "refs/remotes/builds/fix", &its_last]);
+    git(&["update-ref", "refs/heads/fix", &cut]);
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner_at(&machine, project.path());
+    old.keeps("the conversation");
+    let in_fix = crate::runnerresume::Resuming {
+        folder: Some(crate::runnerresume::InAFolder {
+            repo: "api".into(),
+            branch: "fix".into(),
+            path: "workspaces/app/.worktrees/api/fix".into(),
+        }),
+        ..a_resuming_chat()
+    };
+
+    let why = window
+        .ready_to_resume("builds", &in_fix)
+        .expect_err("an older commit");
+    assert!(why.contains("They are in builds/fix"), "{why}");
+    assert_eq!(machine.builds.kept_conversation(), None);
+
+    git(&["update-ref", "refs/heads/fix", &its_last]);
+    window.ready_to_resume("builds", &in_fix).expect("carried");
+    assert_eq!(
+        machine.builds.kept_conversation().as_deref(),
+        Some("the conversation")
+    );
+}
+
+/// A harness whose conversations purlis can't look for starts where its pool runs, and not while
+/// the pool has two runners: which has it can't be told.
+#[test]
+fn a_conversation_that_can_not_be_looked_for_is_never_guessed_at_between_two_runners() {
+    let codex = crate::runnerresume::Resuming {
+        can_be_carried: false,
+        ..a_resuming_chat()
+    };
+    let machine = AMachine::new();
+    machine.window().ready_to_resume("builds", &codex).unwrap();
+
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+    let why = window
+        .ready_to_resume("builds", &codex)
+        .expect_err("refused");
+    assert!(
+        why.contains("pool builds is moving to a new runner"),
+        "{why}"
+    );
+}
+
+/// **A copy cut short by an earlier press is never started on** (#9798): the next press carries
+/// the conversation again, and refuses where the two copies are not one conversation.
+#[test]
+fn a_second_press_does_not_start_on_the_copy_the_first_one_refused() {
+    let machine = AMachine::new();
+    let (window, old) = a_window_with_a_draining_runner(&machine);
+    old.keeps("the conversation");
+    machine.builds.spoils_a_copy("the conv");
+    let press = || window.ready_to_resume("builds", &a_resuming_chat());
+    press().expect_err("cut short");
+    press().expect_err("cut short again, and not started on");
+
+    machine.builds.spoils_a_copy("the conversation");
+    press().expect("carried whole");
+
+    machine.builds.keeps("another one");
+    let why = press().expect_err("which is whole can't be told");
+    assert!(why.contains("different conversations"), "{why}");
 }

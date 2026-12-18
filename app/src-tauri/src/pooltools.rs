@@ -115,6 +115,22 @@ pub enum Answered {
 /// Each run that waits, by its chat and its number: what its Ask says, and what it is told.
 type Asks = HashMap<(u32, u32), (PoolToolWaits, mpsc::Sender<Answered>)>;
 
+/// **What came of an Always allow the person pressed** (#9740), told to the press so the pane
+/// says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Keeping {
+    /// Kept on this machine: it outlasts a restart.
+    Kept,
+    /// The store could not take it: held in memory for this run of the app only.
+    ForThisRun,
+    /// Not kept at all, and why: the pool changed before it was, or the run's command went.
+    NotKept(String),
+}
+
+/// How long the press waits to hear what came of its Always allow: the run reads the pool again
+/// before it keeps it. Past this the press says nothing more.
+const KEEPING_WAITS_AT_MOST: Duration = Duration::from_secs(30);
+
 /// The persona's tools as the project declares them, and as this machine allowed them.
 pub type ToolsOf<'a> = &'a dyn Fn(&Path, &str) -> (Vec<Tool>, Vec<Tool>);
 
@@ -140,6 +156,8 @@ pub struct PoolTools {
     asks: Mutex<Asks>,
     next: AtomicU32,
     sent: Mutex<HashMap<u32, Vec<SentUnder>>>,
+    /// The presses of Always allow waiting to hear what came of them, by chat and run.
+    keeping: Mutex<HashMap<(u32, u32), mpsc::Sender<Keeping>>>,
 }
 
 impl PoolTools {
@@ -184,8 +202,52 @@ impl PoolTools {
 
     /// **The person presses Always allow on run `run` of chat `session`'s tool** (#3409). The
     /// run it answered, or none where it waits no more.
+    #[cfg(test)]
     pub fn answer_always(&self, session: u32, run: u32) -> Option<PoolToolWaits> {
-        self.answered_with(session, run, Answered::AlwaysAllowed)
+        self.answer_always_told(session, run)
+            .map(|(waits, _)| waits)
+    }
+
+    /// [`Self::answer_always`], and what came of it arrives on the answer (#9740): kept, held
+    /// for this run of the app only, or not kept and why.
+    ///
+    /// The press that takes the Ask is the one told: its hearing is set while the Ask is held, so
+    /// a second press, which finds no Ask, takes nothing from the first.
+    pub fn answer_always_told(
+        &self,
+        session: u32,
+        run: u32,
+    ) -> Option<(PoolToolWaits, mpsc::Receiver<Keeping>)> {
+        let mut asks = self.asks();
+        let (waits, answer) = asks.remove(&(session, run))?;
+        let (tell, told) = mpsc::channel();
+        self.keeping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((session, run), tell);
+        drop(asks);
+        let _ = answer.send(Answered::AlwaysAllowed);
+        Some((waits, told))
+    }
+
+    /// Tells the press of Always allow on run `run` of chat `session` what came of it.
+    fn told_kept(&self, session: u32, run: u32, kept: Keeping) {
+        let tell = self
+            .keeping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(session, run));
+        if let Some(tell) = tell {
+            let _ = tell.send(kept);
+        }
+    }
+
+    /// The press of Always allow on run `run` of chat `session` hears no more.
+    pub fn no_longer_told(&self, session: u32, run: u32) {
+        self.keeping
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(session, run));
     }
 
     fn answered_with(&self, session: u32, run: u32, with: Answered) -> Option<PoolToolWaits> {
@@ -706,8 +768,9 @@ pub fn answered(
     let standing = waiting.allows.tool_standing(&used, &checked.bound);
     // A call that waited for the window is asked afresh, as a login is.
     let under_standing = matches!(standing, ToolStanding::Allowed { .. }) && !ask.waited;
+    // The run's number where the person pressed Always allow on its Ask.
     let always = if under_standing {
-        false
+        None
     } else {
         let changed = match standing {
             ToolStanding::Changed { at, changed } => Some((at, changed)),
@@ -715,7 +778,18 @@ pub fn answered(
         };
         asked_the_person(gate, &checked, &declared, changed, waiting, writer)?
     };
+    let not_kept = |why: String| {
+        if let Some(run) = always {
+            waiting
+                .tools
+                .told_kept(ask.chat, run, Keeping::NotKept(why));
+        }
+    };
     if waiting.gone.load(Ordering::SeqCst) {
+        not_kept(format!(
+            "the command of {} went before it was kept",
+            checked.tool.name
+        ));
         return Err(format!("the command of {} went", checked.tool.name));
     }
     // The pool and its runner as the person was shown them, still.
@@ -730,12 +804,25 @@ pub fn answered(
             Err(changed_said(&checked.tool.name, gate.pool))
         }
     };
-    as_shown()?;
-    // Kept only once the pool is seen to be as the Ask showed it (#3409).
-    if always {
-        waiting
+    if let Err(why) = as_shown() {
+        not_kept(format!("pool {} changed before it was kept", gate.pool));
+        return Err(why);
+    }
+    // Kept only once the pool is seen to be as the Ask showed it (#3409), and the press told
+    // whether it outlasts a restart (#9740).
+    if let Some(run) = always {
+        let kept = waiting
             .allows
             .allow_tool(&used, checked.bound.clone(), waiting.now);
+        waiting.tools.told_kept(
+            ask.chat,
+            run,
+            if kept {
+                Keeping::Kept
+            } else {
+                Keeping::ForThisRun
+            },
+        );
     }
     let values = (waiting.read)(&checked.persona, &checked.tool)?;
     // And once they are read: a vault may wait on a sign-in for as long as it takes (#4071).
@@ -765,8 +852,8 @@ pub fn answered(
     })
 }
 
-/// **Raises run `checked`'s Ask and waits for the person**: whether they pressed Always allow,
-/// or what the asker is told.
+/// **Raises run `checked`'s Ask and waits for the person**: the run's number where they pressed
+/// Always allow, or what the asker is told.
 fn asked_the_person(
     gate: &Gate<'_>,
     checked: &Checked,
@@ -774,7 +861,7 @@ fn asked_the_person(
     changed: Option<(u64, Vec<Thing>)>,
     waiting: &Waiting<'_>,
     writer: &mut dyn Write,
-) -> Result<bool, String> {
+) -> Result<Option<u32>, String> {
     let ask = gate.ask;
     let about_a_change = changed.is_some();
     let (answered, run) = waiting.tools.ask(PoolToolWaits {
@@ -824,8 +911,8 @@ fn asked_the_person(
         }
     };
     match answer {
-        Answered::Allowed => Ok(false),
-        Answered::AlwaysAllowed => Ok(true),
+        Answered::Allowed => Ok(None),
+        Answered::AlwaysAllowed => Ok(Some(run)),
         Answered::KeptOff => {
             // Kept off where something changed: the Allow from before goes, so it never counts
             // again if the change is undone. A removal the store could not take is logged there.
@@ -1213,7 +1300,7 @@ pub async fn always_allow_pool_tool(
     session: u32,
     run: u32,
     shown: String,
-) -> Result<(), String> {
+) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
     let held = planes.held(&plane)?;
     let network = planes.network().cloned();
     crate::answer(
@@ -1234,7 +1321,7 @@ pub fn pool_tool_always_allowed(
     run: u32,
     shown: &str,
     audit: crate::sandboxing::Audit<'_>,
-) -> Result<(), String> {
+) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
     let Some(waits) = held.pool_tools().one(session, run) else {
         return Err(WAITS_NO_MORE.to_owned());
     };
@@ -1244,27 +1331,64 @@ pub fn pool_tool_always_allowed(
                 .to_owned(),
         );
     }
-    audit(
-        Some(session),
-        &purlis_core::sandbox::grant::Audited {
-            granted: true,
-            what: crate::sandboxing::POOL_TOOL,
-            target: &format!(
-                "{}: {} on {} (runner {}, declaration {})",
-                waits.persona,
-                waits.tool,
-                waits.bound.pool,
-                waits.bound.runner,
-                waits.declared.chars().take(12).collect::<String>()
-            ),
-            level: purlis_core::sandbox::grant::Level::Machine,
-        },
-    )?;
-    if held.pool_tools().answer_always(session, run).is_none() {
+    let target = format!(
+        "{}: {} on {} (runner {}, declaration {})",
+        waits.persona,
+        waits.tool,
+        waits.bound.pool,
+        waits.bound.runner,
+        waits.declared.chars().take(12).collect::<String>()
+    );
+    let target = target.as_str();
+    let audited = move |granted| purlis_core::sandbox::grant::Audited {
+        granted,
+        what: crate::sandboxing::POOL_TOOL,
+        target,
+        level: purlis_core::sandbox::grant::Level::Machine,
+    };
+    audit(Some(session), &audited(true))?;
+    let Some((_, told)) = held.pool_tools().answer_always_told(session, run) else {
         return Err(WAITS_NO_MORE.to_owned());
-    }
+    };
     held.chats().asks_may_have_moved();
-    Ok(())
+    let kept = told.recv_timeout(KEEPING_WAITS_AT_MOST).ok();
+    held.pool_tools().no_longer_told(session, run);
+    always_allowed_said(kept, &waits.tool, &waits.bound.pool, &|| {
+        // Nothing was kept: the record says so, after the grant it holds (#9740).
+        if let Err(why) = audit(Some(session), &audited(false)) {
+            tracing::warn!("purlis: an Always allow that was not kept was not recorded ({why})");
+        }
+    })
+}
+
+/// **What the pane says of an Always allow, once the run kept it or did not** (#9740): nothing
+/// where it was kept, or where the run did not say in time; that it holds for this run of the app
+/// only, beside an answer that went through, with the Allowed list named, where its row says so;
+/// or that it was not kept, and why, once `unrecorded` has put that in the record.
+fn always_allowed_said(
+    kept: Option<Keeping>,
+    tool: &str,
+    pool: &str,
+    unrecorded: &dyn Fn(),
+) -> Result<Option<crate::vaultroute::VaultAnswered>, String> {
+    match kept {
+        None | Some(Keeping::Kept) => Ok(None),
+        Some(Keeping::ForThisRun) => Ok(Some(crate::vaultroute::VaultAnswered {
+            said: format!(
+                "purlis allowed {tool} on pool {pool}, but could not keep that Allow on this \
+                 machine, so it holds for this run of the app only. After a restart the next run \
+                 asks again."
+            ),
+            allowed_list: true,
+        })),
+        Some(Keeping::NotKept(why)) => {
+            unrecorded();
+            Err(format!(
+                "purlis kept no Always allow for {tool}: {why}, so this run was sent nothing. The \
+                 next run asks again."
+            ))
+        }
+    }
 }
 
 /// Whether `shown` is what Always allow on `waits` says it covers now.

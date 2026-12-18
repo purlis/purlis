@@ -1938,12 +1938,12 @@ fn the_conversation_a_task_ended_in_is_kept_for_a_reopen() {
     )
     .unwrap();
     // Not while it runs: its chat may still move to another conversation.
-    assert!(!ended_in(&root, &running.id, "9f2c-the-conversation").unwrap());
+    assert!(!ended_in(&root, &running.id, "9f2c-the-conversation", None).unwrap());
 
     let task = a_finished_task(&root, "check prod", 7, done("Healthy."), 1);
     assert_eq!(task.conversation, None);
-    assert!(ended_in(&root, &task.id, "9f2c-the-conversation").unwrap());
-    assert!(!ended_in(&root, &task.id, "9f2c-the-conversation").unwrap());
+    assert!(ended_in(&root, &task.id, "9f2c-the-conversation", None).unwrap());
+    assert!(!ended_in(&root, &task.id, "9f2c-the-conversation", None).unwrap());
     let kept = read(&root, &task.id).unwrap();
     assert_eq!(kept.conversation.as_deref(), Some("9f2c-the-conversation"));
     assert!(sound(&kept));
@@ -1959,6 +1959,36 @@ fn the_conversation_a_task_ended_in_is_kept_for_a_reopen() {
         Some(task.id)
     );
     assert_eq!(task_worked_by(&root, "01K6NOBODY0000000000000000"), None);
+}
+
+/// **Where a task ran is kept with its conversation** (#9798), so a Reopen starts it there. A
+/// record that does not say, or says a word purlis never wrote, says nothing.
+#[test]
+fn where_a_task_ran_is_kept_beside_its_conversation() {
+    let (_d, root) = project();
+    let task = a_finished_task(&root, "check prod", 7, done("Healthy."), 1);
+    let builds = StartChoice::Pool("builds".to_owned());
+
+    assert!(ended_in(&root, &task.id, "9f2c", None).unwrap());
+    let unsaid = read(&root, &task.id).unwrap();
+    assert_eq!(unsaid.where_it_ran(), None);
+    assert!(!serde_json::to_string(&unsaid).unwrap().contains("ran_on"));
+
+    assert!(ended_in(&root, &task.id, "9f2c", Some(&builds)).unwrap());
+    let kept = read(&root, &task.id).unwrap();
+    assert_eq!(kept.ran_on.as_deref(), Some("pool:builds"));
+    assert_eq!(kept.where_it_ran(), Some(builds));
+    assert!(sound(&kept));
+    // Said once, it stands where a later write can't tell.
+    assert!(!ended_in(&root, &task.id, "9f2c", None).unwrap());
+
+    for word in ["builds", "pool:", "pool:../x", "elsewhere"] {
+        let other = Record {
+            ran_on: Some(word.to_owned()),
+            ..kept.clone()
+        };
+        assert_eq!(other.where_it_ran(), None, "{word}");
+    }
 }
 
 #[test]
@@ -3996,4 +4026,30 @@ fn a_task_with_no_workspace_on_either_side_is_no_lineage() {
         o.place.workspace = None;
     });
     assert!(!lineage(&root, CUT));
+}
+
+/// **Where a task runs is kept from its start, through a move, and stands where its end could not
+/// say** (#9798): a launch that can't start it again knows only what the record says.
+#[test]
+fn where_a_task_runs_is_kept_from_its_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pool = |name: &str| StartChoice::Pool(name.to_owned());
+    let now = at("2026-12-18T09:00:00Z");
+    let opened = open_on(root, mint(), a_handoff(), Some(&pool("builds")), now).unwrap();
+    let ran = || read(root, &opened.id).unwrap().where_it_ran();
+    assert_eq!(ran(), Some(pool("builds")));
+
+    assert!(now_runs_on(root, &opened.id, &StartChoice::ThisMachine).unwrap());
+    assert!(!now_runs_on(root, &opened.id, &StartChoice::ThisMachine).unwrap());
+    assert!(now_runs_on(root, &opened.id, &pool("tests")).unwrap());
+
+    let ending = Ending {
+        report: None,
+        usage: None,
+    };
+    assert!(close(root, &opened.id, ending, now).unwrap());
+    assert!(!now_runs_on(root, &opened.id, &pool("builds")).unwrap());
+    assert!(ended_in(root, &opened.id, "conv-1", None).unwrap());
+    assert_eq!(ran(), Some(pool("tests")));
 }

@@ -451,6 +451,11 @@ fn an_answer_from_another_client_is_carried_out_only_where_that_client_is_offere
                 !choice.in_the_window,
                 "{choice:?}"
             );
+            assert_eq!(
+                from("phone:01M82PHONE").is_ok(),
+                !choice.in_the_window,
+                "{choice:?}"
+            );
         }
         let unoffered = AnswerToCarry {
             ask: ask.ask.clone(),
@@ -464,7 +469,17 @@ fn an_answer_from_another_client_is_carried_out_only_where_that_client_is_offere
 fn only_a_scope_that_answers_asks_is_an_answerer() {
     assert!(answerer("local-ui").is_some());
     assert!(answerer("approval").is_some());
-    for other in ["terminal", "fleet-mcp", "remote-link", "editor", "a phone"] {
+    assert!(answerer("phone:01M82PHONE").is_some());
+    assert_eq!(named("phone:01M82PHONE"), "a paired phone");
+    for other in [
+        "terminal",
+        "fleet-mcp",
+        "remote-link",
+        "editor",
+        "a phone",
+        // Only a phone has an id behind its word.
+        "local-ui:01M82PHONE",
+    ] {
         assert!(answerer(other).is_none(), "{other}");
     }
 }

@@ -7333,6 +7333,14 @@ nav.piece-files-head {
   min-block-size: 0;
 }
 
+/* A pairing code (#9760): large enough for a phone held at arm's length. */
+.qr-code {
+  display: block;
+  inline-size: 16rem;
+  max-inline-size: 100%;
+  margin-inline: auto;
+}
+
 .ui-setting-page {
   display: flex;
   flex: 1 1 auto;

@@ -1,0 +1,421 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The phones paired with this machine, as Settings shows and changes them** (#9759, #9760;
+//! ADR 0136), and what this binary tells the session host of its machine for their route.
+//!
+//! The phones, the route and the pairing are the session host's. The window asks its own host and
+//! holds nothing of them. Every command here is the window's alone: the host takes none of them
+//! from any other link, and a link's window is served none.
+
+use purlis_session_protocol::phones as said;
+use serde::Serialize;
+#[cfg(unix)]
+use std::sync::Arc;
+
+/// **The phones, their route and the pairing, as Settings draws them.**
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhonesShown {
+    pub phones: Vec<PhoneShown>,
+    /// None where the session host keeps no route.
+    pub route: Option<PhoneRouteShown>,
+    /// The pairing, or how the last one ended; none where no code was made since the host began.
+    pub pairing: Option<PhonePairingShown>,
+}
+
+/// One paired phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhoneShown {
+    pub device: String,
+    /// The phone's own words, on one line with nothing hidden in them.
+    pub name: String,
+    /// In seconds since 1970.
+    pub paired_at: u32,
+    /// In seconds since 1970, where it ever was linked.
+    pub last_seen: Option<u32>,
+    pub linked: bool,
+}
+
+/// The route phones come in on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhoneRouteShown {
+    pub on: bool,
+    pub port: u16,
+    /// The network chosen, whether or not this machine is on it now.
+    pub network: Option<PhoneNetworkShown>,
+    /// The networks this machine is on now.
+    pub networks: Vec<PhoneNetworkShown>,
+    /// The addresses it listens on now.
+    pub listening: Vec<String>,
+    /// Why it is on and listens on nothing.
+    pub trouble: Option<PhoneRouteTrouble>,
+}
+
+/// One network the route may be chosen for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhoneNetworkShown {
+    pub id: String,
+    pub kind: PhoneNetworkKind,
+    /// What this machine calls it.
+    pub name: String,
+    /// Its addresses.
+    pub range: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneNetworkKind {
+    /// One with a router: a home's, an office's.
+    Local,
+    /// One with none, such as a VPN.
+    Private,
+}
+
+/// Why the route is on and listens on nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneRouteTrouble {
+    AnotherNetwork,
+    PortTaken,
+    PortAChatMayReach,
+    CannotListen,
+    NoKey,
+    /// One a newer host gives, which this window does not know.
+    Other,
+}
+
+/// The pairing, never its code nor its number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+pub struct PhonePairingShown {
+    /// How long the code lives on, or the phone waits.
+    pub seconds_left: Option<u32>,
+    /// Whether a phone used the code.
+    pub used: bool,
+    /// The name of the phone that waits for its number to be typed.
+    pub waiting: Option<String>,
+    /// How many connections failed while this code was live.
+    pub tried: u32,
+    pub ended: Option<PhonePairingEnded>,
+}
+
+/// How a pairing ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PhonePairingEnded {
+    Paired,
+    CodeExpired,
+    NotConfirmed,
+    WrongNumber,
+    Cancelled,
+    PhoneLeft,
+    Refused,
+    /// One a newer host gives, which this window does not know.
+    Other,
+}
+
+/// `at` as JavaScript holds it exactly.
+fn seconds(at: u64) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
+}
+
+fn network(one: said::NetworkShown) -> PhoneNetworkShown {
+    PhoneNetworkShown {
+        id: one.id,
+        kind: match one.kind {
+            said::NetworkKind::Local => PhoneNetworkKind::Local,
+            said::NetworkKind::Private => PhoneNetworkKind::Private,
+        },
+        name: one.interface,
+        range: one.range,
+    }
+}
+
+fn route(one: said::RouteNow) -> PhoneRouteShown {
+    PhoneRouteShown {
+        on: one.on,
+        port: one.port,
+        network: one.network.map(network),
+        networks: one.networks.into_iter().map(network).collect(),
+        listening: one.listening,
+        trouble: one.trouble.map(|why| match why {
+            said::RouteTrouble::AnotherNetwork => PhoneRouteTrouble::AnotherNetwork,
+            said::RouteTrouble::PortTaken => PhoneRouteTrouble::PortTaken,
+            said::RouteTrouble::PortAChatMayReach => PhoneRouteTrouble::PortAChatMayReach,
+            said::RouteTrouble::CannotListen => PhoneRouteTrouble::CannotListen,
+            said::RouteTrouble::NoKey => PhoneRouteTrouble::NoKey,
+            said::RouteTrouble::Other => PhoneRouteTrouble::Other,
+        }),
+    }
+}
+
+fn pairing(one: said::PairingNow) -> PhonePairingShown {
+    PhonePairingShown {
+        seconds_left: one.seconds_left.map(seconds),
+        used: one.used,
+        waiting: one.waiting,
+        tried: one.tried,
+        ended: one.ended.map(|how| match how {
+            said::PairingEnded::Paired { .. } => PhonePairingEnded::Paired,
+            said::PairingEnded::CodeExpired => PhonePairingEnded::CodeExpired,
+            said::PairingEnded::NotConfirmed => PhonePairingEnded::NotConfirmed,
+            said::PairingEnded::WrongNumber => PhonePairingEnded::WrongNumber,
+            said::PairingEnded::Cancelled => PhonePairingEnded::Cancelled,
+            said::PairingEnded::PhoneLeft => PhonePairingEnded::PhoneLeft,
+            said::PairingEnded::Refused => PhonePairingEnded::Refused,
+            said::PairingEnded::Other => PhonePairingEnded::Other,
+        }),
+    }
+}
+
+/// What the host said of its phones, as Settings draws it.
+pub(crate) fn shown(now: said::PhonesNow) -> PhonesShown {
+    PhonesShown {
+        phones: now
+            .phones
+            .into_iter()
+            .map(|one| PhoneShown {
+                device: one.device,
+                name: one.name,
+                paired_at: seconds(one.paired_at),
+                last_seen: one.last_seen.map(seconds),
+                linked: one.linked,
+            })
+            .collect(),
+        route: now.route.map(route),
+        pairing: now.pairing.map(pairing),
+    }
+}
+
+/// What every command here says where no session host runs: Windows has none yet.
+#[cfg(not(unix))]
+const NO_HOST: &str = "phones are not supported on this computer yet";
+
+/// The link to the window's own host, which keeps the phones.
+#[cfg(unix)]
+fn host(app: &tauri::AppHandle) -> Result<Arc<crate::hostedsessions::Connection>, String> {
+    use tauri::Manager as _;
+    app.try_state::<crate::sessionhost::SessionHost>()
+        .map(|host| host.connection())
+        .ok_or_else(|| "the session host is not running".to_owned())
+}
+
+/// **The phones paired with this machine, the route they come in on, and the pairing** (#9759).
+#[tauri::command]
+#[specta::specta]
+pub async fn phones_shown(app: tauri::AppHandle) -> Result<PhonesShown, String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("phones_shown", "the paired phones", move || {
+            host.phones().map(shown)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = app;
+        Err(NO_HOST.into())
+    }
+}
+
+/// **Takes the phone `device` out of those paired**: its record, then its connection.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_phone(app: tauri::AppHandle, device: String) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("remove_phone", "removing the phone", move || {
+            host.remove_phone(device)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, device);
+        Err(NO_HOST.into())
+    }
+}
+
+/// **Turns the phones' route on or off**, on the network `network` and the port `port` where they
+/// are given, and on those it has where they are not.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_phone_route(
+    app: tauri::AppHandle,
+    on: bool,
+    network: Option<String>,
+    port: Option<u16>,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("set_phone_route", "the phones' route", move || {
+            host.set_phone_route(on, network, port)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, on, network, port);
+        Err(NO_HOST.into())
+    }
+}
+
+/// **Makes a pairing code** (#9760), which works once and for two minutes, and answers the text of
+/// its QR code. It ends the code before it.
+#[tauri::command]
+#[specta::specta]
+pub async fn pair_phone(app: tauri::AppHandle) -> Result<String, String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("pair_phone", "a pairing code", move || host.pair_phone()).await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = app;
+        Err(NO_HOST.into())
+    }
+}
+
+/// **Pairs the phone that waits, where it shows `number`.** Any other number ends the pairing.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_phone(app: tauri::AppHandle, number: String) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("confirm_phone", "pairing the phone", move || {
+            host.confirm_phone(number)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, number);
+        Err(NO_HOST.into())
+    }
+}
+
+/// **Ends the live code, or the pairing that waits.**
+#[tauri::command]
+#[specta::specta]
+pub async fn cancel_phone_pairing(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        let host = host(&app)?;
+        crate::answer("cancel_phone_pairing", "ending the pairing", move || {
+            host.cancel_phone_pairing()
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = app;
+        Err(NO_HOST.into())
+    }
+}
+
+/// **What the host asks of this machine for the phones' route** (ADR 0136 §5 and §7).
+#[cfg(unix)]
+pub(crate) struct Here {
+    pub(crate) config: std::path::PathBuf,
+}
+
+#[cfg(unix)]
+impl purlis_host::phones::route::OnThisMachine for Here {
+    /// The key this desktop links to its runners with, made here where it has none yet.
+    fn identity(&self) -> Result<purlis_session_protocol::hostlink::Identity, String> {
+        let keyring = purlis_core::linkkey::this_builds_keyring(&self.config);
+        purlis_core::linkkey::desktop(&self.config, &*keyring)
+            .map(purlis_core::linkkey::Desktop::into_identity)
+    }
+
+    fn takes(&self, port: u16) -> bool {
+        purlis_core::sandbox::localport::hold_elsewhere(&[port])
+    }
+
+    fn lets_go(&self, port: u16) {
+        purlis_core::sandbox::localport::release(port);
+    }
+
+    /// Whether a runner this machine keeps pins `key`. Where the runners cannot be read, it is
+    /// taken as one of theirs.
+    fn is_a_runners(&self, key: &purlis_session_protocol::hostlink::PublicKey) -> bool {
+        use purlis_core::runners;
+        let (Ok(kept), Ok(clusters), Ok(fresh)) = (
+            runners::read(&self.config),
+            runners::cluster_runners(&self.config),
+            runners::fresh_runners(&self.config),
+        ) else {
+            return true;
+        };
+        kept.iter()
+            .map(|one| &one.pinned)
+            .chain(clusters.iter().chain(&fresh).map(|one| &one.pinned))
+            .any(|pinned| pinned.key == *key)
+    }
+
+    fn unhidden(&self, line: &str) -> String {
+        unhidden(line)
+    }
+}
+
+/// A phone's own name without what a reader would not see in it.
+#[cfg(unix)]
+fn unhidden(line: &str) -> String {
+    purlis_unicode::unhidden(line, purlis_unicode::Breaks::Marked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_with_control_or_direction_characters_is_shown_without_them() {
+        assert_eq!(
+            unhidden("Sam\u{202E}'s\u{200B} iPhone\u{7}"),
+            "Sam's iPhone"
+        );
+        assert_eq!(unhidden("电话"), "电话");
+    }
+
+    #[test]
+    fn settings_is_shown_the_phones_their_route_and_how_the_last_pairing_ended() {
+        let now = said::PhonesNow {
+            phones: vec![said::PairedPhone {
+                device: "01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
+                name: "Sam's iPhone".into(),
+                paired_at: 1_797_000_000,
+                last_seen: None,
+                linked: true,
+            }],
+            route: Some(said::RouteNow {
+                on: true,
+                port: 47_810,
+                network: None,
+                networks: Vec::new(),
+                listening: Vec::new(),
+                trouble: Some(said::RouteTrouble::PortTaken),
+            }),
+            pairing: Some(said::PairingNow {
+                seconds_left: None,
+                used: false,
+                waiting: None,
+                tried: 3,
+                ended: Some(said::PairingEnded::Paired {
+                    device: "01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
+                }),
+            }),
+        };
+
+        let shown = serde_json::to_value(shown(now)).unwrap();
+
+        assert_eq!(shown["phones"][0]["name"], "Sam's iPhone");
+        assert_eq!(shown["route"]["trouble"], "port_taken");
+        assert_eq!(shown["pairing"]["ended"], "paired");
+        assert_eq!(shown["pairing"]["tried"], 3);
+    }
+}
