@@ -133,6 +133,9 @@ pub struct ToolGranted {
     pub bound: Bound,
     pub vault: String,
     pub declared: String,
+    /// Kept on this machine. `false` for one the store could not take, held in memory for this
+    /// run of the app only, which the Allowed list says (#9740).
+    pub lasting: bool,
 }
 
 /// **A thing an answer is bound to, that can change.**
@@ -279,8 +282,9 @@ pub(super) struct Stored {
 }
 
 impl Stored {
-    fn tool_granted(self) -> ToolGranted {
+    fn tool_granted(self, lasting: bool) -> ToolGranted {
         ToolGranted {
+            lasting,
             persona: self.persona,
             tool: self.id,
             pool: self.bound.pool.clone(),
@@ -744,8 +748,11 @@ impl OptIns {
     }
 
     /// **The person allows `used` without an Ask**, on the pool as `bound` says, at `at`: in
-    /// place of any standing Allow kept for that persona's tool on that pool.
-    pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) {
+    /// place of any standing Allow kept for that persona's tool on that pool. Whether it was kept
+    /// on this machine: where the store could not take it, it is held for this run of the app
+    /// only, and the person is told so (#9740).
+    #[must_use = "an Allow held for this run only is said to the person"]
+    pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) -> bool {
         let project = crate::sandbox::local::anchor_key(used.project);
         let key = Self::tool_key(&project, used.persona, used.tool, &bound.pool);
         let stored = Stored {
@@ -767,9 +774,11 @@ impl OptIns {
                 && one.id == key.2
                 && one.bound.pool == key.3
         };
-        if !self.keep(TOOL, &stored, replaces) {
+        let kept = self.keep(TOOL, &stored, replaces);
+        if !kept {
             lock(&self.held_tools).insert(key.clone(), stored);
         }
+        kept
     }
 
     /// Where `used` stands on the pool as `now` says it is.
@@ -833,20 +842,19 @@ impl OptIns {
     /// **The standing Allows of the project at `project`**, for the Allowed list.
     pub fn tool_grants(&self, project: &Path) -> Vec<ToolGranted> {
         let project = crate::sandbox::local::anchor_key(project);
+        // This run's first: an Allow held in memory is newer than any the store has for it.
+        let held: Vec<ToolGranted> = lock(&self.held_tools)
+            .values()
+            .filter(|one| one.project == project)
+            .cloned()
+            .map(|one| one.tool_granted(false))
+            .collect();
         let kept = self
             .counting()
             .into_iter()
             .filter(|(kind, one)| kind == TOOL && one.project == project)
-            .map(|(_, one)| one);
-        let mut all: Vec<ToolGranted> = kept
-            .chain(
-                lock(&self.held_tools)
-                    .values()
-                    .filter(|one| one.project == project)
-                    .cloned(),
-            )
-            .map(Stored::tool_granted)
-            .collect();
+            .map(|(_, one)| one.tool_granted(true));
+        let mut all: Vec<ToolGranted> = held.into_iter().chain(kept).collect();
         all.sort_by(|a, b| (&a.pool, &a.persona, &a.tool).cmp(&(&b.pool, &b.persona, &b.tool)));
         all.dedup_by(|a, b| (&a.pool, &a.persona, &a.tool) == (&b.pool, &b.persona, &b.tool));
         all
