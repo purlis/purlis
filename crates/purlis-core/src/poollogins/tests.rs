@@ -1528,6 +1528,95 @@ fn in_the_app_a_tools_allow_a_new_seal_key_broke_asks_again_saying_so() {
     );
 }
 
+/// #9838: a login's opt-in a new seal key broke asks again saying so, before the set is written
+/// and after, and is never an opt-in; one that stopped counting for any other reason says none.
+#[test]
+fn in_the_app_a_logins_opt_in_a_new_seal_key_broke_asks_again_saying_so() {
+    let _app = InTheApp::new();
+    let config = tempfile::tempdir().unwrap();
+    let then = bound("ci", "d1", "i1");
+    let opt_ins = OptIns::stored_in(config.path());
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+    opt_ins.allow("steward", "id-mail", "mail", then.clone());
+    assert_eq!(
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::Allowed
+    );
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+
+    let opt_ins = after_a_restart(config.path());
+    assert_eq!(
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::NewSealKey
+    );
+    assert_eq!(
+        opt_ins.standing("steward", "id-other", &then),
+        Standing::Unasked,
+        "only a login that was opted in is told one broke"
+    );
+    // The person opts the shop login in again: the set's first write since the new key.
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+
+    let opt_ins = after_a_restart(config.path());
+    assert_eq!(
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::Allowed
+    );
+    assert_eq!(
+        opt_ins.standing("steward", "id-mail", &then),
+        Standing::NewSealKey,
+        "the second opt-in the key broke still says why after the write"
+    );
+    assert_eq!(
+        opt_ins
+            .granted()
+            .iter()
+            .map(|one| one.login.as_str())
+            .collect::<Vec<_>>(),
+        vec!["id-shop"],
+        "what a new key broke is no opt-in in the list"
+    );
+    assert_eq!(
+        opt_ins.standing("steward", "id-mail", &bound("ci", "d2", "i1")),
+        Standing::NewSealKey,
+        "it asks again whatever the pool is now, and never says the pool changed"
+    );
+    opt_ins
+        .keep_off("steward", "id-mail", "mail", then.clone())
+        .unwrap();
+    assert_eq!(
+        after_a_restart(config.path()).standing("steward", "id-mail", &then),
+        Standing::Unasked,
+        "kept off: its note goes with it"
+    );
+}
+
+/// #9838: after a new key's first write, a login entry put back unsealed is no opt-in the key
+/// broke, and asks again with no reason.
+#[test]
+fn in_the_app_after_a_new_keys_first_write_a_login_put_back_is_never_said_to_be_the_keys() {
+    let _app = InTheApp::new();
+    let config = tempfile::tempdir().unwrap();
+    let then = bound("ci", "d1", "i1");
+    let opt_ins = OptIns::stored_in(config.path());
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+    let file = in_config(config.path());
+    let older = std::fs::read(&file).unwrap();
+    opt_ins.remove("steward", "id-shop", "ci").unwrap();
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+    opt_ins.allow("steward", "id-mail", "mail", then.clone());
+    std::fs::write(&file, older).unwrap();
+
+    assert_eq!(
+        after_a_restart(config.path()).standing("steward", "id-shop", &then),
+        Standing::Unasked
+    );
+}
+
 #[test]
 fn in_the_app_every_tool_allow_a_new_seal_key_broke_says_so_after_the_set_is_written_again() {
     let _app = InTheApp::new();

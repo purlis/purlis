@@ -7550,9 +7550,10 @@ down rather than read off the code.
   0123) and a persona's declared tool allowed with no Ask (#3409, ADR 0078 amended 2026-12-16).
   A [sealed set](#the-seals-key--the-keyring-item-purlis-seal) of the machine's, not one
   project's: `generation`, `live` and `entries`, each `{"kind", "text", "generation", "mac"}`,
-  with `kind` `login`, `tool` or `tool-before-a-new-key` (a tool's Allow a new seal key broke,
-  carried over the set's first write since, with the same `text`; only an Ask's words rest on
-  it, and it goes as the tool's Allow would, #9741), sealed under an anchor that is a digest of purlis's config
+  with `kind` `login`, `tool`, `tool-before-a-new-key` or `login-before-a-new-key` (a tool's
+  Allow or a login's opt-in a new seal key broke, carried over the set's first write since, with
+  the same `text`; only an Ask's words rest on it, and it goes as the Allow or opt-in would,
+  #9741, #9838), sealed under an anchor that is a digest of purlis's config
   folder, the live list anchored in the keyring under account `pool-allows-live:<anchor>`. A
   sandboxed chat is denied reading and writing the file and its lock. `text` is JSON: `nonce`, `project` (the
   anchor of the project a tool's Allow is for; empty for a login), `persona`, `id` (the login's
@@ -7579,8 +7580,8 @@ down rather than read off the code.
   keeps its Allows under the old key; they count only for a project at that path again with the
   same persona, tool, declaration, vault and pool. A removed persona's tool Allows stay for the
   same reason: only a persona of that name with the identical declaration and vault matches them.
-  Between a new seal key and the set's next write, any `tool` entry that does not verify is said
-  on its Ask to be one the key broke, and that write carries it over as `tool-before-a-new-key`:
+  Between a new seal key and the set's next write, any `tool` or `login` entry that does not
+  verify is said on its Ask to be one the key broke, and that write carries it over as such a note:
   only words, never an Allow, as nothing sealed survives the key to check it against. Where that
   write anchors the keyring and then fails to write the file, the carried-over entries are lost
   and those Allows ask again with no reason given. An Always allow is recorded as a grant at the

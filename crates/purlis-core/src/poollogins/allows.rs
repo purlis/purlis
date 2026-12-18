@@ -61,6 +61,33 @@ fn of_a_tool(kind: &str) -> bool {
     kind == TOOL || kind == TOOL_BEFORE_A_NEW_KEY
 }
 
+/// An entry's kind: a login's opt-in that stopped counting because purlis made a new seal key,
+/// carried over the set's first rewrite since as a tool's Allow is (#9838), so its Ask still says
+/// why. Never an opt-in: only the Ask's words rest on it.
+const LOGIN_BEFORE_A_NEW_KEY: &str = "login-before-a-new-key";
+
+/// Whether an entry of `kind` is about one login's opt-in: one kept, or one a new key broke.
+fn of_a_login(kind: &str) -> bool {
+    kind == LOGIN || kind == LOGIN_BEFORE_A_NEW_KEY
+}
+
+/// The kind an entry of `kind` is carried over as, where a new seal key broke it: `None` for one
+/// that is itself such a note.
+fn before_a_new_key(kind: &str) -> Option<&'static str> {
+    match kind {
+        TOOL => Some(TOOL_BEFORE_A_NEW_KEY),
+        LOGIN => Some(LOGIN_BEFORE_A_NEW_KEY),
+        TOOL_BEFORE_A_NEW_KEY => Some(TOOL_BEFORE_A_NEW_KEY),
+        LOGIN_BEFORE_A_NEW_KEY => Some(LOGIN_BEFORE_A_NEW_KEY),
+        _ => None,
+    }
+}
+
+/// Whether an entry of `kind` is purlis's note that a new key broke an answer: never an answer.
+fn a_note(kind: &str) -> bool {
+    kind == TOOL_BEFORE_A_NEW_KEY || kind == LOGIN_BEFORE_A_NEW_KEY
+}
+
 /// The most bytes read of the file: far past [`MOST_KEPT`] entries.
 const MOST_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -84,6 +111,9 @@ pub enum Standing {
     Changed,
     /// The person kept the login off on this pool, as it is now.
     KeptOff,
+    /// The person opted the login in, and it stopped counting because purlis made a new seal key
+    /// on this machine (#9838): it asks again, saying so. Never an opt-in.
+    NewSealKey,
 }
 
 /// **One opt-in as the Granted list shows it** (#7190 item 2): the persona, the login by its
@@ -495,23 +525,22 @@ impl OptIns {
         if sealed_set::decides() {
             // No more than the set keeps of anything (#9840): a file stuffed with entries for
             // the window carries no more notes than an honest one could.
-            let before: Vec<String> = if replaced {
+            // A login's opt-in is carried over as a tool's Allow is (#9838).
+            let before: Vec<(&str, String)> = if replaced {
                 set.entries
                     .iter()
-                    .filter(|one| of_a_tool(&one.kind) && kept(TOOL_BEFORE_A_NEW_KEY, &one.text))
+                    .filter_map(|one| {
+                        let note = before_a_new_key(&one.kind)?;
+                        kept(note, &one.text).then(|| (note, one.text.clone()))
+                    })
                     .take(MOST_KEPT)
-                    .map(|one| one.text.clone())
                     .collect()
             } else {
                 Vec::new()
             };
             let adds: Vec<(&str, &str)> = added
                 .into_iter()
-                .chain(
-                    before
-                        .iter()
-                        .map(|text| (TOOL_BEFORE_A_NEW_KEY, text.as_str())),
-                )
+                .chain(before.iter().map(|(note, text)| (*note, text.as_str())))
                 .collect();
             set.rewrite(STORE, &self.anchor(), kept, &adds)?;
         } else {
@@ -549,7 +578,7 @@ impl OptIns {
         let others = self
             .counting()
             .iter()
-            .filter(|(of, other)| *of != TOOL_BEFORE_A_NEW_KEY && !replaces(of, other))
+            .filter(|(of, other)| !a_note(of) && !replaces(of, other))
             .count();
         if others >= MOST_KEPT {
             return false;
@@ -624,7 +653,7 @@ impl OptIns {
             at: 0,
         };
         let replaces = |kind: &str, one: &Stored| {
-            kind == LOGIN && one.persona == persona && one.id == login && one.bound.pool == key.2
+            of_a_login(kind) && one.persona == persona && one.id == login && one.bound.pool == key.2
         };
         if !self.keep(LOGIN, &stored, replaces) {
             lock(&self.held).insert(
@@ -661,7 +690,7 @@ impl OptIns {
         bound: Bound,
     ) -> Result<(), NotTaken> {
         let taken = self.take_out(wait, |kind, one| {
-            kind == LOGIN
+            of_a_login(kind)
                 && one.persona == persona
                 && one.id == login
                 && one.bound.pool == bound.pool
@@ -728,7 +757,7 @@ impl OptIns {
             .any(|one| one.persona == persona && one.login == login && one.pool == pool);
         lock(&self.held).remove(&Self::key(persona, login, pool));
         self.take_out(wait, |kind, one| {
-            kind == LOGIN && one.persona == persona && one.id == login && one.bound.pool == pool
+            of_a_login(kind) && one.persona == persona && one.id == login && one.bound.pool == pool
         })?;
         Ok(was)
     }
@@ -781,11 +810,29 @@ impl OptIns {
             };
         }
         match lock(&self.held).get(&Self::key(persona, login, &now.pool)) {
-            None => Standing::Unasked,
-            Some(given) if given.bound != *now => Standing::Changed,
-            Some(given) if given.allowed => Standing::Allowed,
-            Some(_) => Standing::KeptOff,
+            None => {}
+            Some(given) if given.bound != *now => return Standing::Changed,
+            Some(given) if given.allowed => return Standing::Allowed,
+            Some(_) => return Standing::KeptOff,
         }
+        // Kept, and no longer counted because purlis made a new seal key (#9838): purlis's own
+        // sealed note of that, or, until the set is written again, the entry the key broke. Only
+        // words: nothing is opted in on either.
+        let this =
+            |one: &Stored| one.persona == persona && one.id == login && one.bound.pool == now.pool;
+        if self
+            .counting()
+            .iter()
+            .any(|(kind, one)| kind == LOGIN_BEFORE_A_NEW_KEY && this(one))
+            || (self
+                .written()
+                .iter()
+                .any(|(kind, one)| kind == LOGIN && this(one))
+                && self.key_replaced())
+        {
+            return Standing::NewSealKey;
+        }
+        Standing::Unasked
     }
 
     /// **The person allows `used` without an Ask**, on the pool as `bound` says, at `at`: in

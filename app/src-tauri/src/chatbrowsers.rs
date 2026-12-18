@@ -556,6 +556,9 @@ pub struct PoolLoginWaits {
     pub since: u64,
     /// The person answered before, for the pool as it was: its definition or image changed.
     pub changed: bool,
+    /// The person opted it in, and purlis made a new seal key on this machine since, so it
+    /// cannot vouch for that opt-in (#9838). Never said as a change to the pool.
+    pub new_seal_key: bool,
 }
 
 /// **Told what becomes of a chat's browser for the event log** (#2842): under the chat of the
@@ -2915,13 +2918,14 @@ impl ChatBrowsers {
     ) -> Result<(), (String, bool)> {
         use purlis_core::poollogins::Standing;
         let pool = &bound.pool;
-        let changed = match self.pool_logins.standing(persona, identity, bound) {
+        let (changed, new_seal_key) = match self.pool_logins.standing(persona, identity, bound) {
             Standing::Allowed if !waited => return Ok(()),
             Standing::KeptOff => {
                 return Err((pool_login_kept_off_said(persona, login, pool), false));
             }
-            Standing::Allowed | Standing::Unasked => false,
-            Standing::Changed => true,
+            Standing::Allowed | Standing::Unasked => (false, false),
+            Standing::Changed => (true, false),
+            Standing::NewSealKey => (false, true),
         };
         let mut asks = self
             .pool_asks
@@ -2939,10 +2943,18 @@ impl ChatBrowsers {
                     identity: identity.to_owned(),
                     since: now,
                     changed,
+                    new_seal_key,
                 },
             );
         }
-        Err((pool_login_asked_said(persona, login, pool, changed), raised))
+        let again = if changed {
+            AskedAgain::PoolChanged
+        } else if new_seal_key {
+            AskedAgain::NewSealKey
+        } else {
+            AskedAgain::No
+        };
+        Err((pool_login_asked_said(persona, login, pool, again), raised))
     }
 
     /// Every opt-in given on pool `pool`, and every Ask about one: its mark was taken back
@@ -4275,10 +4287,29 @@ pub struct LoginRead {
     pub granted: bool,
 }
 
+/// Why a pool login is asked about again, where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AskedAgain {
+    /// It was never asked, or nothing is said of why again.
+    No,
+    /// The pool or its runner changed since the person answered.
+    PoolChanged,
+    /// purlis made a new seal key on this machine since the person opted it in (#9838).
+    NewSealKey,
+}
+
 /// What a runner chat is told of its browser login `login` while the person is asked whether
-/// `persona`'s may be filled on pool `pool` (#2050), again where it `changed`.
-fn pool_login_asked_said(persona: &str, login: &str, pool: &str, changed: bool) -> String {
-    if changed {
+/// `persona`'s may be filled on pool `pool` (#2050), and why again, where it is.
+fn pool_login_asked_said(persona: &str, login: &str, pool: &str, again: AskedAgain) -> String {
+    if again == AskedAgain::NewSealKey {
+        return format!(
+            "purlis made a new seal key on this machine since the person let {persona}'s login \
+             {login} be filled on pool {pool}, so it cannot vouch for that answer and asked them \
+             again, and filled nothing: you are told once they answer; call browser_login again \
+             then, and go on with what needs no login meanwhile"
+        );
+    }
+    if again == AskedAgain::PoolChanged {
         format!(
             "pool {pool}'s runner changed since the person let {persona}'s login {login} be \
              filled there (its image, how it is defined, or the runner itself), so purlis asked \
