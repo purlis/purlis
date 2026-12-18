@@ -2305,8 +2305,9 @@ pub fn forget_project(config_root: &Path, plane: &Path) -> io::Result<bool> {
             plane.display()
         );
     }
-    // Its tools' standing Allows on pools go with it (#9739). One the store could not take out
-    // no longer applies all the same, and is said in the log.
+    // Its tools' standing Allows on pools go with it (#9739). This is a store of its own, read
+    // here, so where it cannot be rewritten, the file deleted or the keyring's list voided,
+    // nothing holds the removal: the log says the Allows still stand.
     if let Err(why) = crate::poollogins::OptIns::stored_in(config_root).forget_project(plane) {
         tracing::warn!(
             "purlis: a pool tool's Allow of {} could not be taken out of the store ({}); {}",
@@ -2315,7 +2316,7 @@ pub fn forget_project(config_root: &Path, plane: &Path) -> io::Result<bool> {
             if why.lasting {
                 "every kept pool answer is asked again"
             } else {
-                "it holds until purlis restarts"
+                "its kept Allows still stand: remove them in the Allowed list"
             }
         );
     }
