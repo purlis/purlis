@@ -87,9 +87,10 @@ pub enum About {
         repo: String,
         named: String,
     },
-    /// **The chat's merge the merge hold held** (#9463): request `number` of `repo`, which the
-    /// person's press merged. Told only where the merge is not what the ask said
-    /// ([`Answer::MergedInto`], [`Answer::MergedUnconfirmed`]).
+    /// **The chat's merge the merge hold held** (#9463, #9920): request `number` of `repo`. Its
+    /// chat is told what became of it: the person's press merged it, queued it, or merged it
+    /// other than as asked; the forge refused it; it was asked again or put away; or the merge
+    /// queue it went into merged it or let it go.
     Merge { repo: String, number: u64 },
 }
 
@@ -313,6 +314,44 @@ pub enum Answer {
     /// **A held merge the person pressed, which merged, but whose base could not be read after**
     /// (#9463), in these words: whether it merged into `asked` is not known.
     MergedUnconfirmed { asked: String, why: String },
+    /// **A held merge merged into `base`, as asked** (#9920): by the person's press, or by the
+    /// merge queue the press put it in (`by_queue`). `commit` is the merge commit, where the
+    /// forge said it.
+    Merged {
+        base: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+        #[serde(default)]
+        by_queue: bool,
+    },
+    /// **A held merge the person's press put in `base`'s merge queue or train** (#9920): the chat
+    /// is told again when it merges or leaves.
+    Queued { base: String },
+    /// **A held merge that left `base`'s merge queue or train without merging** (#9920), and was
+    /// `closed` too where it was.
+    LeftQueue { base: String, closed: bool },
+    /// **A held merge the person pressed, which the forge refused**, in its words (#9920): the
+    /// ask still waits.
+    Refused { why: String },
+    /// **A held merge the person pressed, which merged nothing because what they were shown no
+    /// longer holds** (#9920), in purlis's words: the person is asked again.
+    AskedAgain { why: String },
+    /// **A held merge put away, with nothing merged** (#9920).
+    PutAway { by: PutAwayBy },
+}
+
+/// **What put a held merge away** (#9920).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PutAwayBy {
+    /// The person pressed Don't merge.
+    Person,
+    /// A push moved the head past the one the chat pinned (#9070).
+    Push,
+    /// The forge has the request in its merge queue already (#9038).
+    AlreadyQueued,
+    /// The forge has the request merged already (#9038).
+    AlreadyMerged,
 }
 
 /// How a persona already holds a vault (#5801).
@@ -449,6 +488,71 @@ impl Outcome {
                 quoted_within(why, MOST_WITHDRAWN),
                 code(asked)
             ),
+            Answer::Merged {
+                base,
+                commit,
+                by_queue,
+            } => {
+                let by = if *by_queue {
+                    "its merge queue"
+                } else {
+                    "the person's press"
+                };
+                match commit {
+                    Some(commit) => format!(
+                        "Merged into {} by {by}, as merge commit {} — fetch {} before you build \
+                         on it.",
+                        code(base),
+                        code(commit),
+                        code(base)
+                    ),
+                    None => format!(
+                        "Merged into {} by {by}; purlis could not read its merge commit — fetch \
+                         {} to find it before you build on it.",
+                        code(base),
+                        code(base)
+                    ),
+                }
+            }
+            Answer::Queued { base } => format!(
+                "Put in {}'s merge queue by the person's press, so it merges in its turn — don't \
+                 merge it or push to its branch meanwhile; purlis tells you when it merges or \
+                 leaves the queue.",
+                code(base)
+            ),
+            Answer::LeftQueue { base, closed } => format!(
+                "{} {}'s merge queue without merging, so nothing was merged — tell the person; \
+                 don't merge it another way.",
+                if *closed { "Closed, and left" } else { "Left" },
+                code(base)
+            ),
+            Answer::Refused { why } => format!(
+                "Pressed by the person, but the forge did not merge it; its words, quoted as \
+                 data: {} — the ask still waits for the person; don't merge it another way.",
+                quoted_within(why, MOST_WITHDRAWN)
+            ),
+            Answer::AskedAgain { why } => format!(
+                "Not merged by the person's press; the reason, quoted as data: {} — the person \
+                 is asked again; don't merge it another way.",
+                quoted_within(why, MOST_WITHDRAWN)
+            ),
+            Answer::PutAway { by } => match by {
+                PutAwayBy::Person => "Put away by the person's Don't merge, so nothing was \
+                                      merged — don't merge or queue it another way."
+                    .to_owned(),
+                PutAwayBy::Push => "Put away because a push moved its head past the one you \
+                                    pinned, so nothing was merged — review the new head, then \
+                                    ask again pinned to it."
+                    .to_owned(),
+                PutAwayBy::AlreadyQueued => "Put away: the forge has it in a merge queue \
+                                             already, so nothing was done — purlis tells you \
+                                             when it merges or leaves the queue."
+                    .to_owned(),
+                PutAwayBy::AlreadyMerged => "Put away: the forge has it merged already, so \
+                                             nothing was done — fetch its base before you \
+                                             build on it."
+                    .to_owned(),
+            },
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \
                                     they're back."

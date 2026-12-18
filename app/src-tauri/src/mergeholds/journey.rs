@@ -96,6 +96,8 @@ struct Journey {
     root: PathBuf,
     clone: PathBuf,
     holds: MergeHolds,
+    /// Every outcome the chat was told, in turn (#9920).
+    told: std::sync::Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>,
 }
 
 impl Journey {
@@ -125,6 +127,7 @@ impl Journey {
             root,
             clone,
             holds: MergeHolds::default(),
+            told: std::sync::Mutex::default(),
         }
     }
 
@@ -204,6 +207,47 @@ impl Journey {
             &|| {},
         )
         .map(|_| ())
+        .map_err(|refused| refused.said)
+    }
+
+    /// The press of the ask's Enqueue as the window's command runs it, digest and all, so the
+    /// chat is told what it did (#9920).
+    fn pressed_as_the_window(&self, number: u64, head: &str) -> Result<(), String> {
+        let number = u32::try_from(number).unwrap();
+        super::reread(self, SESSION, REPO, number, head, Reread::AsksOnceMore)?;
+        let waits = self.holds.every()[0].clone();
+        let backend_of = |on: &OnForge| self.backend(on);
+        super::pressed_in(
+            self,
+            SESSION,
+            REPO,
+            number,
+            head,
+            waits.facts.ruleset.seen(),
+            &waits.facts.digest(waits.act),
+            &backend_of,
+        )
+        .map(|_| ())
+    }
+
+    /// What the chat was told, in turn: every telling is of the journey's request.
+    fn told(&self, number: u64) -> Vec<purlis_core::askoutcome::Answer> {
+        self.told
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(chat, outcome)| {
+                assert_eq!(*chat, SESSION);
+                assert_eq!(
+                    outcome.about,
+                    purlis_core::askoutcome::About::Merge {
+                        repo: REPO.to_owned(),
+                        number
+                    }
+                );
+                outcome.answer.clone()
+            })
+            .collect()
     }
 
     fn queued(&self) -> Vec<u64> {
@@ -247,7 +291,9 @@ impl Project for Journey {
     }
     fn record(&self, _chat: u32, _stop: Stop) {}
     fn keep_update(&self, _chat: u32, _key: String, _says: String) {}
-    fn tell_chat(&self, _chat: u32, _outcome: purlis_core::askoutcome::Outcome) {}
+    fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome) {
+        self.told.lock().unwrap().push((chat, outcome));
+    }
     fn moved(&self) {}
     fn queue_unread_moved(&self, _refused: Option<super::QueuedUnread>) {}
     fn changes(&self, _on: &OnForge, _base: &str, _head: &str) -> Result<Changes, String> {
@@ -258,6 +304,9 @@ impl Project for Journey {
     }
     fn landed(&self, on: &OnForge, key: &MergeKey) -> Option<Landing> {
         mergehold::landed(self.backend(on).as_ref(), &on.path, key)
+    }
+    fn merge_commit(&self, on: &OnForge, key: &MergeKey) -> Option<String> {
+        super::merge_commit_of(self.backend(on).as_ref(), &on.path, key.number)
     }
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
         mergehold::LandedRead::start(Arc::from(self.backend(on)), &on.path, key)
@@ -434,5 +483,66 @@ fn a_held_enqueue_asked_again_once_it_conflicts_says_the_ask_already_waiting_wou
              too. Merge \"main\" into its branch first (`purlis worktree update --merge`), push, \
              then ask again at the new head."
         )
+    );
+}
+
+/// #9920: the person's Enqueue puts the request in the fake's merge queue, and the chat is told
+/// so once; once the queue merges it, the watch tells the chat it merged, with the merge commit
+/// the fake wrote, once.
+#[test]
+fn a_queued_merge_tells_its_chat_queued_then_merged_with_the_merge_commit() {
+    use purlis_core::askoutcome::Answer as Told;
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    assert_eq!(journey.worked_out(number)["mergeable_state"], "clean");
+    assert!(matches!(
+        journey.enqueue(number, &head).0,
+        Answer::MergeHeld { .. }
+    ));
+
+    journey
+        .pressed_as_the_window(number, &head)
+        .expect("the press enqueues");
+
+    let queued = Told::Queued {
+        base: "main".to_owned(),
+    };
+    assert_eq!(journey.told(number), std::slice::from_ref(&queued));
+    assert!(super::watched_once(&journey), "still queued: watched on");
+    assert_eq!(
+        journey.told(number),
+        std::slice::from_ref(&queued),
+        "nothing new yet"
+    );
+
+    // The queue writes the group, and with no checks to wait for, merges it.
+    for _ in 0..3 {
+        journey
+            .fake
+            .clock()
+            .advance(std::time::Duration::from_secs(60));
+        let _ = journey.queued();
+    }
+    assert!(journey.queued().is_empty(), "the queue merged it");
+    let pull = journey.worked_out(number);
+    let commit = pull["merge_commit_sha"]
+        .as_str()
+        .expect("the fake names the merge commit")
+        .to_owned();
+
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+    assert_eq!(
+        journey.told(number),
+        [
+            queued,
+            Told::Merged {
+                base: "main".to_owned(),
+                commit: Some(commit),
+                by_queue: true,
+            }
+        ],
+        "told it merged, once"
     );
 }
