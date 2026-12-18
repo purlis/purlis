@@ -8,7 +8,7 @@
 # The job's checkout must have `fetch-depth: 2`. The runner's own Node runs the script: it reads
 # git and files, and needs no package.
 name: Change scope
-description: Says which of CI's scopes (rust, web, app, scenario, stories, tools, docs) a change needs.
+description: Says which of CI's scopes (rust, web, app, scenario, stories, tools, docs, ios) a change needs.
 outputs:
   rust:
     description: The Rust suite, fmt and clippy, licences and advisories, the recorded behaviour.
@@ -31,6 +31,9 @@ outputs:
   docs:
     description: The docs site.
     value: ${{ steps.scope.outputs.docs }}
+  ios:
+    description: The iPhone app's tests and build on a simulator, and its crates' licences and advisories.
+    value: ${{ steps.scope.outputs.ios }}
   web-parts:
     description: The parts of the web job this change needs, as JSON.
     value: ${{ steps.scope.outputs.web-parts }}
