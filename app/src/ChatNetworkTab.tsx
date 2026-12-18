@@ -53,10 +53,26 @@ export function ChatNetworkTab({ plane, session }: { plane: PlaneId; session?: n
     );
   if (network === undefined)
     return <p className="chat-network">Reading this chat&apos;s network…</p>;
+  // A run sent under the person's standing Allow had no Ask (#3409), so it is said here.
+  const sent = network.standing_sends ?? [];
+  const standing = sent.length > 0 && (
+    <section aria-label="Sent under your standing Allow">
+      <h2 className="ui-text-heading">Sent under your standing Allow</h2>
+      <ul aria-label="Sent under your standing Allow">
+        {sent.map((one, at) => (
+          <li key={at} className="ui-text-body">
+            <code className="ui-text-code">{one.tool}</code> on pool {one.pool},{" "}
+            {new Date(one.at * 1000).toLocaleString()}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
   if (!network.sandboxed)
     return (
       <div className="chat-network">
         <p>Not sandboxed: can reach anything.</p>
+        {standing}
       </div>
     );
   const groups = (Object.keys(BY) as ReachedBy[])
@@ -113,6 +129,7 @@ export function ChatNetworkTab({ plane, session }: { plane: PlaneId; session?: n
           </div>
         </section>
       )}
+      {standing}
       <section aria-label="Blocked">
         <h2>Blocked</h2>
         {network.refused.length === 0 ? (

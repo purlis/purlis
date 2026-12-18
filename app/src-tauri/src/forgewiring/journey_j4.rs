@@ -152,16 +152,15 @@ impl Recorded for OneRepo {
     fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
         self.record.forget_created(project, chat, gone);
     }
-    fn name_held_by_another(
+    fn name_hold(
         &self,
         project: &Path,
         chat: &str,
         host: &str,
         repo_id: u64,
         branch: &str,
-    ) -> bool {
-        self.record
-            .name_held_by_another(project, chat, host, repo_id, branch)
+    ) -> Option<purlis_core::forge::createdbranches::NameHold> {
+        self.record.name_hold(project, chat, host, repo_id, branch)
     }
     fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
         self.record.branch_owner(host, repo_id, branch)

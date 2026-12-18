@@ -193,6 +193,7 @@ pub fn refused(why: &Refused) -> String {
              `purlis worktree update --merge --base origin/<branch>`, then push.",
             super::behind_why(&super::prepare::quoted(branch))
         ),
+        Refused::BehindDefault { default, files } => super::behind_default_why(default, files),
         Refused::ForkNotAllowed(repo) => format!(
             "The host does not let the person fork {}. Ask an owner to allow forks.",
             repo.as_str()

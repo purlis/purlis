@@ -1,10 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
-import type { PlaneId, Shown } from "./bindings";
+import { useContext, useId, useState } from "react";
+import type { Offered, PlaneId, Shown } from "./bindings";
 import { answerTaken, asksMoved } from "./asks";
-import { Notice, type NoticeAction } from "./Notice";
+import { OTHER_SCOPES, waysOf } from "./AskDecision";
+import { FixWay, Notice, type NoticeAction } from "./Notice";
+import { NoticeWayGuard } from "./noticeSettle";
+import { ButtonRow } from "./ui/button/Button";
 
 /** The asks of a chat's browser its pane draws here, by the path each is answered on, and the
  *  label its Notice is named. */
@@ -24,6 +27,11 @@ const DRAWN: Readonly<Partial<Record<Shown["answer"]["via"], string>>> = {
  * Answer sends it. A grant among them waits for the Notice to settle, as every Notice that
  * grants does. A chat's browser asks are drawn so, and its asks on a pool's runner
  * (`PoolAskNotice`).
+ *
+ * Where an answer says what it covers (`Offered.confirm`, #3409: Always allow of a pool's tool),
+ * the answers are drawn as its row in Asks draws them (`waysOf`): the narrowest grant, then
+ * **Other scopes…** with the wider ones under the line, then the refusal. That answer asks once
+ * more, under the line, before it acts.
  */
 export function OneAsk({
   plane,
@@ -38,26 +46,58 @@ export function OneAsk({
 }) {
   const [refused, setRefused] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [first, ...rest] = ask.options.map((option): NoticeAction => ({
-    label: option.label,
-    busy,
-    allows: option.allows,
-    onPress: () => {
-      if (busy) return;
-      setBusy(true);
-      setRefused(undefined);
-      void answerTaken(plane, ask, option.id)
-        .then((answer) => {
-          if (answer.refused === undefined) onWay?.(option.label, ask);
-          else setRefused(answer.refused);
-        })
-        .finally(() => {
-          setBusy(false);
-          asksMoved(plane);
-        });
-    },
-  }));
+  const [scopesOpen, setScopesOpen] = useState(false);
+  /** The id of the answer that is asking once more. */
+  const [asking, setAsking] = useState<string>();
+  const mayAct = useContext(NoticeWayGuard);
+  const under = useId();
+  const send = (option: Offered) => {
+    if (busy) return;
+    setBusy(true);
+    setRefused(undefined);
+    void answerTaken(plane, ask, option.id)
+      .then((answer) => {
+        if (answer.refused === undefined) onWay?.(option.label, ask);
+        else setRefused(answer.refused);
+      })
+      .finally(() => {
+        setBusy(false);
+        asksMoved(plane);
+      });
+  };
+  const way = (option: Offered): NoticeAction => {
+    const sure = option.confirm != null;
+    return {
+      label: option.label,
+      busy,
+      allows: option.allows,
+      opens: sure ? { id: under, open: asking === option.id } : undefined,
+      onPress: () =>
+        sure ? setAsking((was) => (was === option.id ? undefined : option.id)) : send(option),
+    };
+  };
+  const folds = ask.options.some((option) => option.confirm != null);
+  const { main, wider, rest } = folds
+    ? waysOf(ask.options)
+    : { main: undefined, wider: [], rest: ask.options };
+  const [first, ...others] = [
+    ...(main === undefined ? [] : [way(main)]),
+    ...(wider.length === 0
+      ? []
+      : [
+          {
+            label: OTHER_SCOPES,
+            opens: { id: under, open: scopesOpen },
+            onPress: () => {
+              setScopesOpen((was) => !was);
+              setAsking(undefined);
+            },
+          },
+        ]),
+    ...rest.map(way),
+  ];
   if (first === undefined) return null;
+  const confirming = ask.options.find((option) => option.id === asking);
   return (
     <Notice
       cause={`${ask.ask}:${ask.says}`}
@@ -65,13 +105,47 @@ export function OneAsk({
       tone={refused === undefined ? "news" : "trouble"}
       label={label}
       since={ask.since}
-      fixes={[first, ...rest]}
+      fixes={[first, ...others]}
+      under={
+        !scopesOpen && confirming === undefined ? undefined : (
+          <div id={under}>
+            {scopesOpen && (
+              <ButtonRow size="sm" role="group" aria-label="Other scopes">
+                {wider.map((option) => (
+                  <FixWay key={option.id} fix={way(option)} mayAct={mayAct} />
+                ))}
+              </ButtonRow>
+            )}
+            {confirming?.confirm != null && (
+              <ButtonRow size="sm" role="group" aria-label={confirming.confirm}>
+                <span className="ui-text-strong">{confirming.confirm}</span>
+                <FixWay
+                  fix={{
+                    label: confirming.label,
+                    allows: true,
+                    busy,
+                    onPress: () => send(confirming),
+                  }}
+                  mayAct={mayAct}
+                />
+                <FixWay
+                  fix={{ label: "Cancel", onPress: () => setAsking(undefined) }}
+                  mayAct={always}
+                />
+              </ButtonRow>
+            )}
+          </div>
+        )
+      }
     >
       {ask.says}
       {refused !== undefined && ` ${refused}`}
     </Notice>
   );
 }
+
+/** What a way that grants nothing asks of the settle guard: nothing. */
+const always = () => true;
 
 /**
  * **What this chat's browser asks the person, on its pane**: what it may reach, the sites new

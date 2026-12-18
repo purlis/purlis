@@ -867,6 +867,8 @@ export type Offer = {
    * `available` is false. A note is about a row that can.
    */
   note?: string;
+  /** Words the row itself says under its label, in a menu (#616). */
+  says?: string;
   /**
    * For a row about one chat whose words differ while that chat is mid-turn: the chat, and
    * what the row reads then. **The surface that draws the row reads the chat's state as it
@@ -2076,6 +2078,8 @@ function curationRows(subject: SubjectCurations, cannotOpen: string | null): Off
         name,
       ),
       note: `Opens a chat ${who} in ${action.cwd}, with its prompt typed and not sent.`,
+      // Said on the row, not only in its tooltip (#616).
+      says: action.says ?? undefined,
       group,
     };
   });

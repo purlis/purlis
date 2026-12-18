@@ -80,6 +80,39 @@ fn a_passed_on_question_is_one_ask_in_the_task_s_own_words_with_the_chat_s_note_
     ));
 }
 
+/// #8368: a pass-on the app carried out after its asker stopped waiting is asked again, and is
+/// answered as done, never as a refusal. The question is one ask still.
+#[test]
+fn a_question_passed_on_twice_is_answered_as_passed_on_both_times() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    asks(
+        &held,
+        &id,
+        task,
+        What::Question {
+            text: "Which one?".to_owned(),
+        },
+    );
+    let pass = || {
+        asks(
+            &held,
+            &id,
+            steward,
+            What::PassOn {
+                to: task,
+                note: None,
+            },
+        )
+    };
+
+    let first = pass();
+    let again = pass();
+
+    assert!(matches!(first, Answer::Task(_)), "{first:?}");
+    assert_eq!(again, first);
+    assert_eq!(asks_of(&held, task).len(), 1);
+}
+
 #[test]
 fn only_a_task_s_asking_chat_may_pass_its_question_on() {
     let (plane, _host, _planes, id, held, _steward, task) = a_steward_and_a_working_task();

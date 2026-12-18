@@ -1,6 +1,6 @@
 ---
 name: purlis-browser
-description: When a purlis chat must log in to a website with a vault login, or needs several logged-in browsers, drive a real browser where purlis fills the password unseen. Use when asked to log in, sign in, or test behind auth. Not for an API's credential (purlis-secrets) or theming (purlis-theme).
+description: When a purlis chat must log in to a website with a vault login, or needs several logged-in browsers, drive a browser where purlis fills the password unseen. Use when asked to log in, sign in or test behind auth. Not for an API's credential (purlis-secrets) or theming (purlis-theme).
 ---
 
 # Driving a browser with vault credentials

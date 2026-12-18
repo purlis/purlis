@@ -2817,6 +2817,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::RUNNERS_FILE),
                 Access::ReadWrite,
             );
+            // The kept answers about those pools (#3409), and their lock: a chat neither reads
+            // nor changes what was allowed.
+            for kept in [
+                crate::poollogins::IN_CONFIG.to_owned(),
+                format!("{}.lock", crate::poollogins::IN_CONFIG),
+            ] {
+                deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
+            }
             // Which of those pools warm as a project opens (#7866): denied as they are.
             deny(
                 Class::HumanPowers,
@@ -8696,6 +8704,13 @@ impl Lifted {
         }
     }
 }
+
+/// **What a chat on a pool says at its start where your level here is no sandbox** (#9794): your
+/// level is about chats on this machine, and a runner starts every chat in its sandbox (ruled
+/// 2026-11-08).
+pub const IN_THE_RUNNERS_SANDBOX: &str = "This chat runs in its runner's sandbox. Your level for \
+     this project is no sandbox, which is about chats on this machine (Settings › Project › \
+     Sandbox › Your level).";
 
 /// A change to one chat's sandbox, as its trust event records it (ADR 0067 §7; ADR 0075 §4's
 /// `trust.sandbox.off` and `trust.sandbox.on`).

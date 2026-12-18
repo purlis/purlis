@@ -3111,9 +3111,9 @@ fn a_dispatch_that_timed_out_is_found_by_its_token_and_is_not_dispatched_twice()
 }
 
 /// #8267: `list`, which may be asked twice, is asked again when the app does not answer in
-/// time, and succeeds; `cancel`, which may not, is asked once.
+/// time, and succeeds. What may not is pinned by the command's own tests.
 #[test]
-fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_asked_once() {
+fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds() {
     purlis_core::unsteered!();
     let tmp = daily();
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -3147,25 +3147,6 @@ fn an_ask_that_may_be_asked_twice_is_asked_again_and_succeeds_and_any_other_is_a
         text(&out.stdout)
     );
     assert_eq!(the_task_asks(&asked).len(), 2, "asked twice");
-
-    // A cancel the app answers later than its two seconds is asked once, and said unanswered.
-    late.store(2_500, Ordering::SeqCst);
-    let out = purlis_patient(
-        &root(&tmp),
-        Some(&app),
-        ASKING,
-        &["dispatch", "cancel", "9"],
-        "",
-        Some(PATIENCE_MS),
-    );
-
-    assert_eq!(out.status.code(), Some(1));
-    assert!(
-        text(&out.stderr).contains("did not answer within 2 seconds"),
-        "{}",
-        text(&out.stderr)
-    );
-    assert_eq!(the_task_asks(&asked).len(), 3, "asked once");
 }
 
 /// #8370: a wait the app answers later than the command waits, while it answers other asks at
@@ -3261,5 +3242,144 @@ fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
         "purlis dispatch: cancelled 'tidy up' (chat 77): its chat never started, so purlis \
          ended its dispatch as one that did not start. No report comes from it. A branch \
          folder cut for it can be removed now.\n"
+    );
+}
+
+// ----- a follow-up is never taken before the turn has it (#8411) ----------------------------
+
+/// A follow-up left for the task, as the app leaves one.
+fn a_follow_up_waits(root: &Path) {
+    dispatchtalk::leave(
+        root,
+        STARTED,
+        &Message {
+            kind: Kind::FollowUp,
+            from: "steward 1".to_owned(),
+            chat: ASKING,
+            text: "Check your build.".to_owned(),
+            instruction: Some(496),
+        },
+    )
+    .expect("left");
+}
+
+/// #8411, #8617, #9012: a busy app takes the message off disk and answers after the turn's
+/// hook has stopped waiting. The turn is handed the text all the same: it is read and printed
+/// first, and only then said to be had.
+#[test]
+fn a_follow_up_reaches_its_turn_with_its_text_though_the_app_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    a_follow_up_waits(&root);
+    let at = root.clone();
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::TookMessages { names } => {
+            let taken = dispatchtalk::took(&at, STARTED, names);
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::TookMessages { taken }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root, &app, STARTED);
+
+    assert!(told.contains("> Check your build."), "{told}");
+    assert!(told.contains("instruction 496"), "{told}");
+}
+
+/// An app that never takes it, as one restarting: the next turn is handed it again, never a
+/// message with no text.
+#[test]
+fn a_follow_up_the_app_did_not_take_is_handed_to_the_next_turn_again() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    a_follow_up_waits(&root);
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| {
+        std::thread::sleep(A_BUSY_APP_TAKES);
+        Answer::No {
+            why: "not taken in this test".to_owned(),
+        }
+    });
+
+    for turn in 1..=2 {
+        let told = told_by_the_app_on_its_next_turn(&root, &app, STARTED);
+        assert!(told.contains("> Check your build."), "turn {turn}: {told}");
+    }
+}
+
+/// #8411: a task's report is read, printed and only then taken, as a message is. An app that
+/// takes it and answers late loses nothing.
+#[test]
+fn a_report_reaches_its_asking_chat_though_the_app_takes_it_and_answers_late() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    handback::leave(&root, For::Chat(ASKING), &the_report()).expect("left");
+    let at = root.clone();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::OwnHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => {
+            let taken = handback::took_waiting(&at, folder, names);
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::Took { taken }))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root, &app, ASKING);
+
+    assert!(told.contains("Forty are stuck."), "{told}");
+    let takes: Vec<bool> = the_task_asks(&asked)
+        .into_iter()
+        .filter_map(|(_, ask)| match ask.what {
+            What::OwnHandbacks { .. } => Some(false),
+            What::TookHandbacks { .. } => Some(true),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(takes, [false, true], "judged, then taken");
+    assert!(!told_by_the_app_on_its_next_turn(&root, &app, ASKING).contains("Forty are stuck."));
+}
+
+/// #8368: a cancel the app answers late is asked again, and says what happened. A cancel
+/// asked twice is one cancel.
+#[test]
+fn a_cancel_a_busy_app_answers_late_is_asked_again_and_says_it_is_cancelling() {
+    purlis_core::unsteered!();
+    let tmp = tempfile::tempdir().expect("a directory");
+    std::fs::create_dir_all(root(&tmp)).expect("a project");
+    let tries = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, move |_| {
+        if tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(PATIENCE_MS * 3));
+        }
+        Answer::Task(Box::new(Answered::Cancelling {
+            of: STARTED,
+            name: "check the queue".to_owned(),
+        }))
+    });
+
+    let out = purlis_patient(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "cancel", "9"],
+        "",
+        Some(PATIENCE_MS),
+    );
+
+    assert_eq!(text(&out.stderr), "");
+    assert!(
+        text(&out.stdout).starts_with("purlis dispatch: cancelling 'check the queue' (chat 9)."),
+        "{}",
+        text(&out.stdout)
     );
 }

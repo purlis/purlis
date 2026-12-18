@@ -191,10 +191,10 @@ fn own_git(tree: &Path, mut own: OwnGit) -> Option<OwnGit> {
         // `--all` is every ref, this HEAD and every other worktree's, less the hidden refs that
         // keep a removed branch's commits (R-168): those are lost with the folder all the same.
         // `--exclude` is read only before the `--all` it narrows.
-        let hidden = without_hidden_refs();
+        let [removed, sent] = without_hidden_refs();
         let mut args = vec!["log", "--format=%h %s", &named];
         args.extend(seen.iter().copied());
-        args.extend(["--not", &hidden, "--all", "--"]);
+        args.extend(["--not", &removed, &sent, "--all", "--"]);
         answered(&args)?.lines().map(str::to_owned).collect()
     };
     own.reflog_only = reflog_only;
@@ -391,10 +391,11 @@ pub fn drop_at(plane: &Path, ws: &str, repo: &str, branch: &str, tip: &str) -> b
         .is_some_and(|id| drop_carried(plane, ws, repo, branch, tip, id) == Dropped::Deleted)
 }
 
-/// `--exclude=refs/purlis/removed/*`: what leaves the hidden refs out of a `--all` it is
-/// written **before** (R-168); after the `--all`, git excludes nothing.
-pub fn without_hidden_refs() -> String {
-    format!("--exclude={REMOVED}*")
+/// `--exclude=refs/purlis/removed/*` and `--exclude=refs/purlis/sent-to/*`: what leaves the
+/// hidden refs, and the notes of what a pool was sent ([`crate::codelink::SENT_TO`]), out of a
+/// `--all` they are written **before** (R-168); after the `--all`, git excludes nothing.
+pub fn without_hidden_refs() -> [String; 2] {
+    [REMOVED, crate::codelink::SENT_TO].map(|hidden| format!("--exclude={hidden}*"))
 }
 
 /// **A removal's id** for [`drop_carried`]'s hidden ref: its mark's, inside [`under_mark`]

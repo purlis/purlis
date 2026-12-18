@@ -3596,6 +3596,8 @@ pub struct Sent<'a> {
     pub pool: &'a str,
     /// That runner's device id.
     pub runner: &'a str,
+    /// Sent under the person's standing Allow, with no Ask for this run (#3409).
+    pub standing: bool,
 }
 
 /// **The request a run's values answer, as both chains name it** (#3406): the first 8 bytes of
@@ -3640,7 +3642,7 @@ impl Forwarded {
     /// chat's own session in project `root`, naming the vault, the keys, the runner's device id,
     /// its pool, the chat, its persona, the tool and the request. Kept by the 30-day sweep, as
     /// every hand-out is, until it is audited (V71).
-    pub fn record(&self, root: &Path, sent: &Sent<'_>) {
+    pub fn record(&self, root: &Path, sent: &Sent<'_>) -> bool {
         let chat = self.chat.to_string();
         let ctx = Ctx::new(root, Env::of(&[(crate::active::SESSION_ID_ENV, &chat)]));
         cmd::trace_secret_use(
@@ -3661,8 +3663,9 @@ impl Forwarded {
                 ("persona", Value::String(sent.persona.to_owned())),
                 ("tool", Value::String(self.tool.clone())),
                 ("request", Value::String(self.request.clone())),
+                ("standing_allow", Value::Bool(sent.standing)),
             ],
-        );
+        )
     }
 }
 

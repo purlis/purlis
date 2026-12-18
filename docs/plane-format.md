@@ -255,6 +255,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`refs/purlis/turns/<chat>/<n>/start` and `…/end` — each turn of a chat, in a clone's git](#refspurlisturnschatnstart-and-end--each-turn-of-a-chat-in-a-clones-git)
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
   - [`refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner](#refspurlisat-runnerpoolbranch--a-branch-that-runs-on-a-runner)
+  - [`refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent](#refspurlissent-topoolcommit--what-a-pool-was-sent)
   - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
@@ -3441,7 +3442,9 @@ beside a purlis one is removed when the record is published (V93i).
   `.git/info/exclude`; purlis never touches the checkout's `.gitignore` and never stages
   anything in it (`charter/workspace.py:1916`–`1920`).
 - **Files purlis generates inside a clone** (`_guest_files`, `charter/workspace.py:2135`):
-  - `.claude/settings.json` — the same mirror as the workspace directory's.
+  - `.claude/settings.json` — the same mirror as the workspace directory's. **Once the project
+    stops generating it** (its own file is proved gone, or holds nothing that travels) the copy
+    is withdrawn at the next wire on the same proofs as a mirrored file, below (#1583).
   - `.claude/settings.local.json` — the plane's **local** ask/deny rules, checkout only
     (`charter/harness/claude_code.py:487`, `CHECKOUT_LOCAL_SETTINGS` at
     `charter/harness/claude_code.py:95`). It is *co-written*: the harness saves "don't ask
@@ -3541,6 +3544,24 @@ may move the branch once more, and removes it either way.
 - **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
   branch is started on a pool again.
 
+### `refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent
+
+Each branch tip this desktop sent to a pool in a send that landed (#9793), named by its commit.
+It is the base of the first fetch back from a pool the workspace does not run on: without it the
+runner would send its whole history. A fetch from a pool offers only what was sent there.
+
+- **Tier:** Clone state, rebuildable — in the desktop's clone's own git, never pushed by anything
+  purlis runs. Lost, the next fetch only carries more.
+- **Written by** the app as a send of a workspace's clone lands (`codelink::note_sent`), from what
+  this desktop sent and nothing the runner answers.
+- **Read by** the app's fetch from a pool the workspace does not run on
+  (`codelink::fetch_back_left`), with what came back from it and the marks of branches that run or
+  ran there. It moves no branch, and a reading of what would be lost leaves it out, as it does
+  `refs/purlis/removed/`.
+- **Removed** by a later send whose commit reaches it; by the next fetch that every runner of the
+  pool answers, since `refs/remotes/<pool>/` holds the base from then on; and as the pool is
+  removed or forgotten, in each project open then (`codelink::forget_sent`).
+
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 
 The commit a branch purlis deleted was at, kept so a removed folder can come back without the
@@ -3556,8 +3577,9 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
   was judged at, so the two refs move together or neither does. Restore (R1.1) will also write
   it. A chat's own git writing or deleting anything under `refs/purlis/` is refused.
 - **Read by** no loss reading: `unique_commits` reads `--branches --remotes`, and every
-  `--not --all` reading leaves the namespace out with `--exclude=refs/purlis/removed/*` before its
-  `--all`, so a commit only this ref holds still counts as lost with its folder.
+  `--not --all` reading leaves the namespace out with `--exclude=refs/purlis/removed/*` (and
+  `--exclude=refs/purlis/sent-to/*`) before its `--all`, so a commit only this ref holds still
+  counts as lost with its folder.
 - **Removed** by its own age at 30 days (R1.2), read from the ULID.
 
 ### `workspaces/<ws>/themes/` — the workspace's theme folders
@@ -4197,7 +4219,7 @@ is a string; "type" below is how purlis interprets it.
 | `description` | string | absent | **The persona's one-line description** (#1451), where `agent-description` is absent: quoted to a chat that runs as the persona (the session briefing's `> description:` line) and shown by `persona show` (`about:`). Inherited along `extends`. It was the generated agent's description override | stable | `charter/commands_persona.py:869` |
 | `agent-description` | string | absent | The persona's one-line description, read before `description` (#1451). It was the generated agent's description override (wins) | stable | `charter/commands_persona.py:869` |
 | `tools` | CSV of program names | absent = none | Programs auto-approved by the PreToolUse gate while active; unioned along `extends`. **purlis:** only as approved on this machine, since the grant is part of the plane-trust fingerprint (ADR 0035, *Grants*) with a digest of any `bin/` script a tool names; a grant that changed since prompts until the plane is approved again | stable | `charter/persona.py:1580`, `charter/toolgate.py:896` |
-| `agent-tools` | CSV of harness tool names | absent | **Retired in purlis (#1451): read by nothing.** It was the generated sub-agent's `tools:` allow-list, and a persona chat has every tool of its harness: a persona that listed no editing tool could not edit files as a sub-agent and can as a chat. `persona lint` and the `persona-agents` fix say what widened and leave the line. To deny a persona's chats a tool, name it in `disallowed-tools`. An allow-list for one persona's chats: #1460 | retired |
+| `agent-tools` | CSV of harness tool names | absent | **Retired in purlis (#1451): read by nothing.** It was the generated sub-agent's `tools:` allow-list, and a persona chat has every tool of its harness: a persona that listed no editing tool could not edit files as a sub-agent and can as a chat. `persona lint` says what widened, and the `persona-agents` fix says it and removes the line. To deny a persona's chats a tool, name it in `disallowed-tools`. It is not coming back as an allow-list (#1460) | retired |
 | `disallowed-tools` | CSV of the harness's own tool rules (`Write`, `Bash(git push:*)`) | absent | **Honoured for a persona chat on Claude Code** (#1451, D-1451-18): each entry is a deny rule of the chat's own `--settings`, which outranks every allow. Inherited along `extends`, child wins. **Fail closed elsewhere**: on Codex and opencode purlis cannot deny a chat a tool, so a chat as a persona that declares the key is not started there and a dispatch to it is refused, each with a sentence (`personaverbs::chatstart::unenforced`, asked by `start::ready` and `personaprofile::for_dispatch`). It was the generated sub-agent's `disallowedTools:` | stable | `crates/purlis-core/src/personaverbs/chatstart.rs`, `harness/claude.rs` `settings` |
 | `skills` | CSV of `[plugin:]skill` | absent | **The skills a chat as the persona loads** beside its own (`personas/<name>/skills/`), in any workspace, whatever the workspace was granted (ADR 0099 as amended 2026-10-21, #2768; **experimental** behind the `skill-studio` flag, and before it, or with the flag off on a project that does not require `project-skills`, read only by `persona stats`). Each entry is `purlis:<name>` (a built-in skill; `charter:<name>` still means the same one until the migration, #2784), `<plugin>:<name>` (a skill of a harness plugin, which the harness loads), `workspaces/<ws>:<name>` (the workspace skill `<name>` of the workspace `<ws>`, one plain folder name, which reaches the persona's chats in every workspace and wins over a copy in the chat's own workspace, though not over the persona's own; ADR 0099 as amended 2026-11-10, #2933), or `<name>` (the plane skill of that name the chat can reach, a project skill whatever its grant, else the harness's own skill of that name). A workspace's `settings.skills.off` does not reach a project skill the persona names. A named harness skill the chat's harness does not have on this machine, or a built-in skill purlis has none of, is left out, and a Notice on the chat names it. Written by Add and Remove in the Skill studio filtered to the persona (`purlis_core::skills::persona::change`), which writes the one line, `purlis:` for a built-in skill, and drops it when it empties. `persona lint` checks each entry as a chat's start reads it (#2934): one that names nothing (`:x`, `plugin:`), one written `charter:` (named `purlis:` until `purlis doctor --fix project-skills` rewrites it), a built-in skill purlis has none of, a harness skill no harness the project's profiles run has on this machine, and a bare name no skill the persona's chats can reach (its own, a workspace's or the project's) nor any such harness has, and a `workspaces/<ws>:<name>` whose workspace the project does not have or that holds no skill of that name, each a warning with its fix; with the flag off, on a project that does not require `project-skills`, it says only that the line is read with the flag on. `persona stats` compares the names, and the persona's own skills, with the skills it used. | experimental | `purlis_core::skills::names_of`, `purlis_skills::Reference`, `purlis_core::skills::persona::unresolved`; `charter/persona.py:1957`, `charter/commands_persona.py:908` |
 | `pinned-skills` | CSV of skill names | absent | **purlis only** (ADR 0102 §4, #2778; **experimental** behind the `skill-studio` flag). **The skills a chat as the persona always lists**, which the router never hides behind the index skill when the chat's set is past its skill budget, in any workspace, beside the workspace's own `settings.skills.pinned`. A pin only keeps a skill of the chat's set listed: it brings none into the set (`skills:` does). The persona's own line, not inherited along `extends`. Written by `purlis skill pin <name> -p <persona>` and `--off`, and by the Skill studio's Pinned switch (#3232), which refuse a name no skill has and a pin past the 64 a chat reads, and drop the line when it empties. | experimental | `purlis_core::personaverbs::pinned_skills`, `purlis_core::skills::pins_of` |
@@ -4206,13 +4228,13 @@ is a string; "type" below is how purlis interprets it.
 | `routing` | `off` \| `advise` \| `require` | absent/unknown → `off` | Drove the Python's UserPromptSubmit roster block. **Retired** in purlis (charter#369): read without error, acted on by nothing, and `purlis doctor` names the personas that still declare it. Work for another persona goes to a chat of its own, by dispatch (#1434) | retired | `charter/persona.py:936`, `:939`, `charter/hooks.py:8518` |
 | `routes-to` | CSV of persona names | absent | Priority order for the roster (never restricts). **Retired** with `routing` — there is no roster | retired | `charter/persona.py:962`, `:1001` |
 | `activity` | `orchestrator` \| `standby` \| `advisory` | absent | Declares memory volume is not a usage signal; changes `persona stats` status | stable | `charter/persona.py:2408`, `:2444` |
-| `dispatch-isolation` | `worktree` | absent | It emitted `isolation: worktree` into the generated sub-agent, which purlis no longer generates (#1451). **In purlis** (#1453): the persona's default place to work when a dispatch to it names none — its chat gets a worktree of its own, cut by the app off the repo the asking chat works in, and works in the asking chat's folder where that chat works in no repo. Read with the persona's chain applied. A dispatch's own `--in` wins over it | stable | `charter/commands_persona.py:802`, `:916`; `crates/purlis-core/src/dispatchplace.rs` `isolates` |
+| `dispatch-isolation` | `worktree` | absent | It emitted `isolation: worktree` into the generated sub-agent, which purlis no longer generates (#1451). **In purlis** (#1453): the persona's default place to work when a dispatch to it names none — its chat gets a worktree of its own, cut by the app off the repo the asking chat works in, and works in the asking chat's folder where that chat works in no repo. Read with the persona's chain applied. A dispatch's own `--in` wins over it. A handoff to the persona reads it in the workspace it moves into (#1472) | stable | `charter/commands_persona.py:802`, `:916`; `crates/purlis-core/src/dispatchplace.rs` `isolates` |
 | `wants` | CSV of persona names, the brackets optional (`wants: [devops, qa]`) | absent = nothing offered | **purlis only** (#1502, spec #1483; V100-20, V100-21; ADR 0090 as amended 2026-10-08). **The personas this one usually works with. It grants nothing, ever**: who may dispatch to whom stays in `[dispatch.grants]` and this machine's record, and nothing that decides a dispatch reads this key, so a persona that wants another is asked exactly as one that does not, and a chat nobody is at is refused as before. **A chat can write persona definitions** (its own persona's, and at the project's root any persona's, new ones included), so the line is treated as an offer a chat may have written, and gives no reach. It is read for the dispatch question alone: under its answers the Notice offers one box per wanted persona that nothing answers for yet ("Also let steward dispatch to:"), **unticked**, in alphabetical order, each with what that persona works with; an Allow keeps the asked pair and each ticked one for the same people as the answer pressed, each as its own audited grant. Offered: a persona's name as purlis mints one, of at most 40 characters, that is a persona of this project whose definition loads, not a `draft`, not a name purlis keeps for itself, and not the persona itself. **Ignored, and said by `purlis persona lint` (so counted by `purlis doctor`)**: a name no persona has, one whose definition does not load, a draft, a reserved name, the persona itself, `*` ("any persona" is granted in Settings only), anything that is not a persona's name or is too long, and every entry past the first 6 offered. Not offered either: a pair a grant covers, one you said never to, one policy locks, one you kept blocked in that chat, one with a question of its own waiting, and any at all while this machine's list of nevers does not read. Inherited along `extends`, the child's line replacing its parent's whole; lint says whose line it is. The definition is read when the question is raised and again when it is answered: only a name still offered then is granted, and an answer to a question that reads differently than it was shown grants nothing | stable | `crates/purlis-core/src/dispatchwants.rs` |
 | `profile` | the name of a harness profile, or the reserved `none` | absent = a chat dispatched to this persona starts on the asking chat's profile | **purlis only** (#1445). The profile this persona's chats start on: what the new-chat picker starts on when the persona is picked, and what a chat handed to it starts on, on whatever harness that profile runs. A name, never a command: it is only looked up among the profiles the project offers on this machine. **Only a built-in's name (`claude`, `codex`, `opencode`) or a declared harness's travels with the project**; a local profile's name is one machine's. Where the name is not offered on a machine, a chat handed to the persona starts on the asking chat's profile there, and the dispatch's answer, the new chat's stamp and the persona view say so. A profile that is offered and whose command has not been approved on that machine starts nothing. `none` names no profile, for a persona that would otherwise inherit one, so no profile called `none` can be named. Inherited along `extends`. Claude Code, Codex and opencode profiles are tested | stable | `crates/purlis-core/src/personaprofile.rs` `named_by`, `for_dispatch` |
-| `model` | string | absent | **purlis:** where `profile` is absent and the project offers a profile of exactly this name, it names that profile; any other value is read by nothing (#1451: it was passed verbatim into the generated agent's frontmatter). The `persona-agents` fix rewrites the line to `profile:` where it is read as one and the profile travels with the project (a built-in or a declared harness the project offers on that machine, and no definition of the `extends` chain has a `profile:` line). Otherwise it and `persona lint` report it, with what follows: **a chat as that persona runs on the asking chat's profile and model** (D-1451-20) | retired, but for the profile it may name | `charter/persona.py:305`, `charter/commands_persona.py:953` |
+| `model` | string | absent | **purlis:** where `profile` is absent and the project offers a profile of exactly this name, it names that profile; any other value is read by nothing (#1451: it was passed verbatim into the generated agent's frontmatter). The `persona-agents` fix rewrites the line to `profile:` where it is read as one and the profile travels with the project (a built-in or a declared harness the project offers on that machine, and no definition of the `extends` chain has a `profile:` line). A value no profile is called, on this machine or among those that travel, the fix removes (one only a teammate's machine has cannot be seen, and goes too), unless the persona has no `profile:` in its chain and an ancestor's `model:` names a profile, which removing it would move its chats onto. `persona lint` reports it, with what follows: **a chat as that persona runs on the asking chat's profile and model** (D-1451-20) | retired, but for the profile it may name | `charter/persona.py:305`, `charter/commands_persona.py:953` |
 | `color` | a palette name (`red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`) or `#rrggbb` | absent = a colour of the palette picked by the persona's name | **The persona's colour**, which its mark is drawn on wherever the persona appears in the app (#1449): a workspace's vocabulary (`settings.theme.colour`), and a hue of the theme drawn. Inherited along `extends`, child wins. A value that is neither is not drawn, and the persona's view and `persona lint` say so. No longer copied anywhere: the generated agent is retired (#1451). The `persona-agents` fix rewrites the two names Claude Code used that this palette spells otherwise (`cyan` to `teal`, `magenta` to `pink`) | stable | `crates/purlis-core/src/personamark.rs` (`mark`); `charter/persona.py:305` |
 | `icon` | one of purlis's persona icons, by name | absent = the persona's initials | **The persona's icon** (#1449): `anchor`, `book`, `bot`, `briefcase`, `bug`, `chart`, `clipboard`, `cloud`, `code`, `compass`, `cpu`, `database`, `eye`, `flask`, `git-branch`, `globe`, `graduation-cap`, `hammer`, `heart`, `key`, `leaf`, `lightbulb`, `lock`, `mail`, `map`, `megaphone`, `package`, `palette`, `pen`, `rocket`, `scale`, `search`, `server`, `shield`, `star`, `terminal`, `user`, `users`, `wrench`, `zap`. A name, never a path. Inherited along `extends`, child wins. Another value is not drawn, and the persona's view says so. A custom image in the folder is drawn instead (`icon.png` below) | stable | `crates/purlis-core/src/personamark.rs` (`ICONS`, `mark`) |
-| `memory` | string (truthy) | absent | **Retired in purlis (#1451): read by nothing.** It chose the harness's own memory store for the generated sub-agent and added a note to its body. A persona chat has the persona's memory in `personas/<name>/memory/`. `persona lint` and the `persona-agents` fix say so and leave the line. Choosing a harness store for a persona chat: #1460 | retired | `charter/commands_persona.py:962` |
+| `memory` | string (truthy) | absent | **Retired in purlis (#1451): read by nothing.** It chose the harness's own memory store for the generated sub-agent and added a note to its body. A persona chat has the persona's memory in `personas/<name>/memory/`. `persona lint` says so, and the `persona-agents` fix removes the line (#1460) | retired | `charter/commands_persona.py:962` |
 | `secret-need.<KEY>` | one line, the purpose | absent = the persona declares no Secret need | **purlis only** (ADR 0109, #5072, #5076). **A Secret need**: a credential the persona's work needs, by the key it is handed under, and what for, one line a key (the line format holds no list of pairs). `<KEY>` is ASCII letters, digits, `_`, `-` and `.`, starting with a letter or `_`, at most 128 bytes; a line whose key is not one is no need. A Secret ask for a declared key shows its purpose and no "not declared by this persona" tag. Inherited along `extends`, a child's line for a key answering instead of its parent's. **Read as committed** (the project's `HEAD`, the `extends` chain too), never from the file on disk, which a chat can write: an uncommitted line declares nothing, lifts no policy lock and shows no purpose. **Never a value, a vault entry or whether anyone filled it**: the need is shared and the fill stays on each person's machine. Written only on the person's word: by Fill with *Remember this need for the persona* ticked, by a vault row's *Offer as a Secret need*, each showing the exact line with its purpose editable (spec #5235, #5240), or by hand | stable | `crates/purlis-core/src/secrets/needs.rs` |
 
 Inheritance merge (`charter/persona.py:872`-`:909`): iterate the chain root→child; every
@@ -4526,7 +4548,7 @@ that runs it.
   - **An action that has an error is not offered**, and the list that leaves it out says so
     with a warning naming the file. So is one whose id or label is one of purlis's built-in
     actions' (`charter/safe-remove`, `charter/compact`, `charter/add-curation-action`,
-    `charter/create-theme`; labels compared case-insensitively): a built-in cannot be
+    `charter/create-theme`, `charter/explain-repo`; labels compared case-insensitively): a built-in cannot be
     overridden or impersonated. Nor is any action of a persona named `charter`, whose ids would
     read `charter/<id>`; the name is reserved (see [`personas/`](#personas)).
   - **Keep the prompt to one short line.** It is typed to be read before the operator presses
@@ -4941,7 +4963,7 @@ and harness. Nothing uploads it. A skill's page totals a built-in's misses by ha
 > machine, so a generated file whose charter text was edited cannot be told from a stale
 > one: the marker line says not to edit the file, and every sync overwrote such an edit.
 > The same fix rewrites `model:` and two `color:` values in `persona.md` (the key table
-> above), reports the retired keys, and removes the in-flight records and the agent map this
+> above), removes the retired keys and a `model:` that names no profile this machine offers or the project carries, and removes the in-flight records and the agent map this
 > machine kept for the sub-agents (in the state directory, below). It makes no commit, and a
 > second run changes nothing.
 >
@@ -5140,12 +5162,14 @@ before it is stored.
   same restart (`said-<old>/` to `said-<new>/`). Only the app writes either.
 - **Read by:** `charter hook userpromptsubmit` (`chat-<n>/`, `<n>` from `$CHARTER_SESSION_ID`)
   and `charter hook sessionstart` (`workspace-<ws>/`, the session's workspace, or `plane-root/`
-  for a session at the plane root). **The hook reads, and the app takes**: the hook reads each
-  file (`handback::waiting`) and asks the app over the hook socket to take what it read
-  (`TookHandbacks`); the app removes each file and says which it wrote there
-  (`handback::took_waiting`), so a report reaches one turn. Where no app answers, the hook takes
-  them itself (`handback::take`). The same `userpromptsubmit` hook reads `said-<n>/`
-  (`dispatchtalk::waiting`), and the app takes those (`TookMessages`, `dispatchtalk::took`).
+  for a session at the plane root). **The hook reads and prints, and only then the app takes**
+  (#8411): the hook reads each file (`handback::waiting`), asks the app over the hook socket
+  which it wrote there (`OwnHandbacks`), prints, and asks it to take what it printed
+  (`TookHandbacks`, `handback::took_waiting`). A take the app never carries out leaves the file,
+  and the next turn is handed it again. Where no app can be reached, a hook outside the sandbox
+  takes them itself. The same `userpromptsubmit` hook reads `said-<n>/`
+  (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
+  `dispatchtalk::took`).
   **Sealed:** each report's file carries `seal`, an HMAC-SHA256 under the plane's
   `fingerprint.key` of the report, its folder and its file's name, which only the app can make.
   A report whose seal does not hold where it waits is handed as a chat's words alone: its
@@ -5236,7 +5260,8 @@ write into this folder cannot make its own text arrive as the person's.
   is no re-seal of entries on disk in bulk.
 - **Format:** generic passwords under the service `purlis-seal`: the key at account `answers`,
   32 random bytes as 64 hex digits; each anchor at account `<kind>:<anchor>`, the seal in hex.
-  The sets' kinds are `dispatch-answers` and `dispatch-nevers-live`.
+  The sets' kinds are `dispatch-answers`, `dispatch-nevers-live` and
+  `pool-allows-live`.
   **The planes a replaced key anchored** (#7714) are at the accounts `seal-key-replaced` and
   `seal-key-replaced-next`: each the seal, in hex, of the lines that follow (kind
   `seal-key-replaced`, no clone), then one entry a line, sorted: the account an anchor was kept
@@ -5631,6 +5656,7 @@ literal `fixture-not-a-secret`.
 | `token` | string, `"keyring"` | *New vault* in the app with a service-account token, *Change how this vault signs in*, `vault add --token-stdin` (#1527) | **Declares that the vault is read with a service-account token purlis keeps in the system keyring, through no variable.** It names no secret, no variable and no keyring item, so it travels with `--share`. It reads as the binding `{"OP_SERVICE_ACCOUNT_TOKEN": "service-account-token"}`, where `service-account-token` is a fixed word that is no variable's name and is never looked up in an environment; an `env` binding of `OP_SERVICE_ACCOUNT_TOKEN` beside it is not honoured. The item is found only through the `identity` record in the local half, whose `bindings` and `ids` use that word as their source (the keyring item's account too). A vault that declares it on a machine with no record is refused as having no token there. Any other value is refused, never read as "no token". 1Password vaults only; a Python charter ignores the key | stable | `crates/purlis-core/src/secrets/identity.rs` (`TOKEN`, `KEPT_SOURCE`, `bindings`, `token_refusal`), `crates/purlis-core/src/secrets/setup.rs` |
 | `version` | string | hand-written only | read by nothing: it named a `browser://` resolver's package version | unused | `charter/secrets/reference.py:104` |
 | `identity` | object | the vault tab's token box / *Move…*, the guided set-up and `vault add --token-stdin` (in the same write as the vault's registration), into the **local half only** | The moved-token record: `{"held":"keyring","base":"purlis","bindings":{TARGET:SOURCE},"op_vault":…,"op_item":…,"account":…,"provider":…,"file":…,"op_cmd":…,"op_team":…,"ids":{SOURCE:<id>}}`. `provider` and `file` are the provider that reads the vault and the file of references it reads them from (`null` for none), pinned by every record made since #1528: a commit that changes either stops the kept token being used, and the read says which of the two changed, never its value (#1828). A record made before names neither; its next read writes them in from the vault as it is then, where that read is still the record's own. `op_item` is the item the vault keeps its secrets in, pinned by every record made since #1527. A record made before has none. When this machine chose the item the vault reads (its half's own `op-item`, or the default), the next read through the record writes that item into it, best effort, and from then on it is held to it like any other; when the committed half chose it, the record is not honoured and never pinned, and a read is refused until the token is given again from the vault's tab (#1542, ADR 0047's amendment of that date). Each source is read from the keyring item `<base>/@identity/<id>` (account the source name) first and the environment second. **`base` says which base, and only that one is read:** a move made now writes `"base":"purlis"` and its item under `purlis/@identity/<id>`; a record without the field was made before the rename and is read only from `charter/@identity/<id>` during the rename window (#1261). `rename-local`'s keychain copy switches a record to `purlis` only after every item of it read back the same from `purlis/@identity/<id>`, and `purlis migrate --undo` removes the field again (RN-6); a `base` charter does not know is an error. A read happens **only while the vault's effective `env` (with `token`)/op-vault/op-item/account still equal `bindings`/`op_vault`/`op_item`/`account`** and the pinned `op_cmd`/`op_team` verify. **Read from `.charter/vaults.json` alone**; a committed one is ignored, so a commit cannot mark or redirect (#271 review, U2/U5). charter-app only (#237, ADR 0047 as amended); a Python charter ignores the key | stable | `crates/purlis-core/src/secrets/identity.rs` (`MARK`, `BASE`, `READ_BASES`, `record`, `record_matches`, `pinned_op`) |
+| `identity_left` | array of `{service, account, why}` | purlis, when a store or a set-up replaces a kept token and cannot remove the old keyring item; into the **local half only** | The items still to remove: the keyring service and account, and the store's reason. Never a value. The vault's tab says each one until **Remove it again** succeeds, and the Doctor's `vault tokens` row names them. Only a service of the shape `<base>/@identity/<id>` that no vault's record names is shown or removed. **Tier:** Clone state (#1528) | stable | `crates/purlis-core/src/secrets/identity.rs` (`LEFT`, `left_behind`, `remove_left`) |
 
 Legacy spellings `op_vault` / `op_item` are still read (`charter/secrets/onepassword.py:134`,
 `:149`) and never written.
@@ -7492,38 +7518,36 @@ down rather than read off the code.
 - **Tier:** Clone state — this machine's, under `.purlis/`: never in the plane, never synced
   or committed. Deleting it makes each chat ask again.
 
-### `pool-login-optins.json` (this machine's config folder, outside the plane)
-- **What:** the person's opt-ins to log in on a pool's runner (#7190, ruling of 2026-11-18, ADR
-  0123): a list of `{"nonce", "persona", "login", "name", "bound"}` (`login` is the login's
-  identity, `name` the name it was declared by, which the Granted list shows), where `bound` is
-  what the opt-in stands for: the pool's name, the digest of its definition, its image digest,
-  the runner's device id, pinned link key and image, the cluster pod, the engine (for a pool on
-  another machine, the pin as trusted) and `marked`, the person's *This is my own* mark as the
-  pool carries it. Any change to it, or to the persona, login or pool, asks again, and so does
-  taking the mark back or giving it again. No value of any login, and a person's keep-off is
-  not kept.
-- **Written by** the app on the person's press (`purlis_core::poollogins::OptIns::allow`),
-  0600, through a temp file renamed over it, under the lock file `pool-login-optins.json.lock`
-  beside it; removed by Remove in the Granted list, when the pool is forgotten or removed, or
-  when its mark is taken back. A removal the store could not take (another process holds the
-  lock) is reported, and the entry is named by its nonce in `pool-login-optins.revoked` beside
-  it. It has no time limit. A runner never holds a value or a kept login.
-- **Tier:** Machine, device-bound — never synced, never committed, never in a plane. Deleting
-  it makes every login on a pool ask again.
+### `sandbox-grants/pool-allows.json` (purlis's folder in this machine's config folder, outside the plane)
+- **What:** what the person said yes to on a pool: a persona's browser login opted in (#7190, ADR
+  0123) and a persona's declared tool allowed with no Ask (#3409, ADR 0078 amended 2026-12-16).
+  A [sealed set](#the-seals-key--the-keyring-item-purlis-seal) of the machine's, not one
+  project's: `generation`, `live` and `entries`, each `{"kind", "text", "generation", "mac"}`,
+  with `kind` `login` or `tool`, sealed under an anchor that is a digest of purlis's config
+  folder, the live list anchored in the keyring under account `pool-allows-live:<anchor>`. A
+  sandboxed chat is denied reading and writing the file and its lock. `text` is JSON: `nonce`, `project` (the
+  anchor of the project a tool's Allow is for; empty for a login), `persona`, `id` (the login's
+  identity, or the tool's name), `name`, `bound`, and for a tool `vault`, `declared` (the digest
+  of its declaration) and `at`. `bound` is what the answer stands for: the pool's name, the
+  digest of its definition, its image digest, the runner's device id, pinned link key and image,
+  the cluster pod, the engine (for a pool on another machine, the pin as trusted) and `marked`,
+  the person's *This is my own* mark. Any change to it, or for a tool to its vault or
+  declaration, asks again. No value of any secret, and a person's keep-off is not kept.
+- **Written by** the app on the person's press (`purlis_core::poollogins::OptIns`), 0600, through
+  a temp file renamed over it, under the lock file `pool-allows.json.lock` beside it. An entry is
+  removed by Remove in the Allowed list, when the pool is forgotten or removed, or when its mark
+  is taken back, and a tool's also by Keep off on an Ask raised because something changed. Where
+  a removal cannot be written, the entry is held removed for the run and the whole file is
+  deleted; where that fails too, the keyring is given an empty live list, so every entry asks
+  again; and where that fails, the person is told it lasts until purlis restarts. The app verifies each entry's seal and the live list before it counts one; an entry
+  that does not verify asks again. It has no time limit.
+- **Status:** **internal** — **purlis only**.
+- **Tier:** Machine, device-bound — never synced, never committed, never in a plane. Deleting it
+  makes every login and tool on a pool ask again.
 
-### `pool-login-optins.revoked` (this machine's config folder, outside the plane)
-- **What:** the nonces of kept opt-ins whose removal the store could not take, each on a line of
-  its own, at most 1 MiB. An opt-in named here is never read. **It fails closed:** where this
-  file cannot be read (a link, a folder, a FIFO, not text, a last line cut short, or full) no
-  kept opt-in applies, and the person is asked again.
-- **Written by** the app, appended 0600 under the store's lock file (`pool-login-optins.json.lock`,
-  the one every write and compaction of the store takes), opened without following a link or
-  waiting, and judged by the file opened; each append starts a line of its own, and one that
-  would pass the cap is refused whole. A list that cannot be read is never appended to, so an
-  append cannot make it readable again. A removal that could not be written down, or whose lock
-  was not given, holds for the run alone, and the person is told so. The next write of the store
-  drops the nonces of entries that are gone, and starts a list that could not be read afresh.
-- **Tier:** Machine, device-bound — never synced, never committed, never in a plane.
+The files `pool-login-optins.json`, `pool-login-optins.json.lock` and
+`pool-login-optins.revoked` of an earlier purlis, at the config folder's root, are deleted
+unread.
 
 ### `app/browser-timelines/<chat>/`
 - **What:** chat `<chat>`'s browser timeline (#2017, spec #2008): what its agent did in its
@@ -7579,9 +7603,11 @@ down rather than read off the code.
   ownership record (`.purlis-generated`) names. That record sits where a chat may be able to
   write it, so purlis overwrites a file it names only when this note also holds the text found
   there, at that very path. It **withdraws** one only when every one of these holds: the
-  record names it (a mirror, under `.claude/agents` or `.claude/skills`; in a workspace, a
+  record names it (a mirror, under `.claude/agents` or `.claude/skills`; in a checkout, the
+  generated `.claude/settings.json` too, once the project stops generating it; in a workspace, a
   path under one of the layer's generated roots); the project no longer has it, and its own
   file is proved gone (a project file purlis could not read counts as held, not gone), or it is
+  the generated settings and the project's file is read and holds nothing that travels, or it is
   a `.claude/skills` copy of a project that requires `project-skills` (#2784); the copy
   still reads, with no link on the way, as a text the record holds; this note holds that text
   at that path; and, in a checkout, git does not track it. The machine-local settings are

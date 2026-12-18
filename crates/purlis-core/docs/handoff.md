@@ -325,7 +325,7 @@ which runs as a persona for its whole life.
 
 ```bash
 purlis dispatch --name "<short task>" [--to <persona>] [--profile <profile>] \
-                [--in workspace:<name> | --in worktree | --in worktree:<repo>] <<'BRIEF'
+                [--in workspace:<name>[:worktree[:<repo>]] | --in worktree | --in worktree:<repo>] <<'BRIEF'
 <the brief>
 BRIEF
 ```
@@ -479,9 +479,20 @@ The new chat works in the asking chat's folder unless the dispatch says one word
   default, when the dispatch names no place. Where the asking chat works in no repo, that
   default gives way to the asking chat's folder and the command says so. `--in` wins over it.
 
+- **`--in workspace:<name>:worktree`** (#1472) gives it a branch of its own in another
+  workspace: a worktree of that workspace's one clone, or with
+  `--in workspace:<name>:worktree:<repo>` of the clone named. A workspace that holds no clone,
+  or several with none named, is refused in a sentence that names them. Everything said above
+  of both words holds: the limits of both workspaces, the rule for a chat nobody is at, and
+  who merges the branch. Where the asking chat itself stands in a clone of that workspace, the
+  branch is cut from where it stands.
+
 **A handoff says where its work goes itself**, by the workspace its command names, and takes
-no `--in`: its chat stands in that workspace from the start, and a persona's
-`dispatch-isolation: worktree` cuts nothing for it. It is decided as a dispatch is, and
+no `--in`. **Its persona's `dispatch-isolation: worktree` is read there** (#1472): such a
+handoff's chat gets a branch of its own of that workspace's repo, the asking chat is told its
+name, and you merge or discard it from the handoff's row. Where the workspace does not say
+which repo (it holds no clone, several, or `--create` is only now making it), the chat works
+in the workspace's folder and the asking chat is told. A handoff is decided as a dispatch is, and
 **the limits of both workspaces hold for it too**: the asking chat's, and then the one it
 moves into, where a limit set to 0 switches it off whatever a persona's own limits say.
 **A chat nobody is at crosses into another workspace as another persona under a task's rule**:
