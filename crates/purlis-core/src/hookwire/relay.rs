@@ -378,6 +378,20 @@ struct InAFolder {
     route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
 }
 
+/// **What a commit made here says of its signing, as made on the pool's runner** (#9924): the
+/// core's line for a commit made unsigned names the person's own machine, where a key may be set
+/// up; a runner never signs, so the line names where the commit was made instead.
+fn made_on_a_runner(lines: &mut [crate::repocmd::Say]) {
+    use crate::gitbroker::commit::{UNSIGNED, UNSIGNED_ON_A_RUNNER};
+    use crate::repocmd::Say;
+    let unsigned = crate::tui::Markup::from(UNSIGNED);
+    for line in lines {
+        if matches!(line, Say::Info(said) if said.as_str() == unsigned.as_str()) {
+            *line = Say::Info(UNSIGNED_ON_A_RUNNER.into());
+        }
+    }
+}
+
 /// **The host's half**: hands every line its hook channel admits on to the window, and gives
 /// the hook what the window replied ([`Relaying::hearing`]).
 pub struct Relaying {
@@ -767,7 +781,7 @@ impl Relaying {
     fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
         let (root, asker, _) = self.asker_here(ask.chat)?;
         let identity = crate::worktree::git::Isolated::default();
-        let (answer, refused) =
+        let (mut answer, refused) =
             crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
         // The person hears of a commit the scan stopped, as of one on their own machine.
         if let Some(commit_refused) = refused {
@@ -781,7 +795,8 @@ impl Relaying {
         }
         // The window fetches it with the chat still open (#9796), and the chat's answer waits
         // for none of that.
-        if let Answer::Said { .. } = &answer {
+        if let Answer::Said { lines, .. } = &mut answer {
+            made_on_a_runner(lines);
             self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
         }
         Some(answer)

@@ -77,8 +77,13 @@ pub fn note_after_an_unknown_word(first: &str) {
 }
 
 /// The line after clap's error for `first`: where else purlis looked — installed extensions,
-/// and the built-ins of the bundle this binary is in, or a word that it is in none.
+/// and the built-ins of the bundle this binary is in, or a word that it is in none. A word that
+/// names what purlis's chat tools do is told the command and the tool for it instead
+/// ([`instead_of`]).
 fn unknown_word_note(first: &str, in_a_bundle: bool) -> String {
+    if let Some(instead) = instead_of(first) {
+        return instead.to_owned();
+    }
     if in_a_bundle {
         format!(
             "No extension on this machine is called '{first}' either, installed or built into \
@@ -89,6 +94,26 @@ fn unknown_word_note(first: &str, in_a_bundle: bool) -> String {
             "No extension installed on this machine is called '{first}' either. This purlis is \
              not inside the app's bundle, so it does not reach the app's built-in extensions."
         )
+    }
+}
+
+/// **The command and the chat tool for a word that names what they do** (#9924): a chat
+/// that guesses `purlis todo` or `purlis memory`, on a runner or anywhere, is told where todos
+/// and memory are, never that the app's bundle is out of reach, which has nothing to do with
+/// them. `None` for any other word.
+fn instead_of(first: &str) -> Option<&'static str> {
+    match first {
+        "todo" | "todos" => Some(
+            "Todos are `purlis workspace todo`: with no words it lists the open ones, with one \
+             it records it, and `done <slug>` closes one. In a chat, the todo_list, todo_add and \
+             todo_done tools do the same.",
+        ),
+        "memory" | "memories" | "remember" => Some(
+            "Memory is `purlis recall \"<keywords>\"`, which searches every base, and `purlis \
+             workspace remember \"<fact>\"`, which records one. In a chat, the memory_search and \
+             memory_add tools do the same.",
+        ),
+        _ => None,
     }
 }
 
