@@ -627,3 +627,66 @@ fn an_op_that_is_nowhere_is_refused_with_every_directory_that_was_searched() {
     let local = at.home.path().join(".local/bin");
     assert!(looked.contains(&local.display().to_string()), "{looked}");
 }
+
+/// What `op` says when it finds no account (#8788): in a sandboxed chat, where the sandbox
+/// denies `op`'s configuration folder, it says this however signed in the person is.
+const NO_ACCOUNT: &str = "[ERROR] 2026/12/02 14:01:00 No accounts configured for use with \
+                          1Password CLI.";
+
+#[test]
+fn in_a_sandboxed_chat_op_finding_no_account_names_the_sandbox_not_a_sign_in() {
+    let fake = Fake::new(&[(crate::hookwire::SANDBOXED_ENV, "1")]);
+    fake.fails("get", 1, "").fails("list", 1, NO_ACCOUNT);
+    let e = keys(&fake.ctx, &eng()).unwrap_err();
+    assert!(
+        e.message.starts_with(
+            "listing vault 'team' failed (op exit 1). This runs inside a sandboxed chat"
+        ),
+        "{}",
+        e.message
+    );
+    assert!(!e.message.contains("op signin"), "{}", e.message);
+}
+
+#[test]
+fn outside_a_sandboxed_chat_op_finding_no_account_still_says_to_sign_in() {
+    let fake = Fake::new(&[]);
+    fake.fails("get", 1, "").fails("list", 1, NO_ACCOUNT);
+    let e = keys(&fake.ctx, &eng()).unwrap_err();
+    assert!(e.message.contains("Sign in (`op signin`)"), "{}", e.message);
+    assert!(!e.message.contains("sandboxed chat"), "{}", e.message);
+}
+
+#[test]
+fn a_read_op_could_not_sign_in_for_is_never_reported_as_a_missing_secret() {
+    use crate::secrets::Cause;
+    for (env, says) in [
+        (
+            vec![(crate::hookwire::SANDBOXED_ENV, "1")],
+            "sandboxed chat",
+        ),
+        (vec![], "Sign in (`op signin`)"),
+    ] {
+        let fake = Fake::new(&env);
+        fake.fails("read", 1, NO_ACCOUNT);
+        let e = get(&fake.ctx, &eng(), "KEY").unwrap_err();
+        assert_ne!(e.kind, Kind::NotFound, "{}", e.message);
+        assert_eq!(e.cause, Some(Cause::SignIn));
+        assert!(
+            e.message
+                .starts_with("reading 'KEY' of vault 'team' failed (op exit 1)."),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains(says), "{}", e.message);
+    }
+}
+
+#[test]
+fn a_read_op_was_rate_limited_on_is_unknown_never_a_missing_secret() {
+    let fake = Fake::new(&[]);
+    fake.fails("read", 1, "[ERROR] you have been rate-limited");
+    let e = get(&fake.ctx, &eng(), "KEY").unwrap_err();
+    assert_ne!(e.kind, Kind::NotFound, "{}", e.message);
+    assert!(e.message.contains("UNKNOWN"), "{}", e.message);
+}
