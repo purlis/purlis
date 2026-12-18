@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797592119883,
+  "lastUpdate": 1797593556468,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79884,6 +79884,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3315735,
             "unit": "ms",
             "extra": "median of 5 runs: 100.828, 101.858, 102.332, 102.408, 102.645 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "06ff447c6be54bc394be9ae4f0f23fccc5b6eac6",
+          "message": "A chat's push honours the forge's own branch protection (#9296) (#9846)\n\nRe-cut of #9312 from current main. Before a chat's push makes or moves a\nbranch, the forge route asks GitHub (rulesets, classic protection) or\nGitLab (protected branches) whether a rule covers it, and refuses the\npush if one does, or if the rules can't be read. The app keeps answers\nfor 60 s and marks repos whose rules the sign-in can't read in the\ndoctor's forge route row.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3T6RWD67VADBM21PT50S18\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T10:28:24Z",
+          "tree_id": "28d114fd44d39cfac957fd96070f7404a608a35d",
+          "url": "https://github.com/purlis/purlis/commit/06ff447c6be54bc394be9ae4f0f23fccc5b6eac6"
+        },
+        "date": 1797593539159,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.351877,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.339, 0.340, 0.352, 0.354, 0.372 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.432669,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.309, 16.431, 16.433, 16.507, 16.575 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5088655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.782, 100.897, 101.509, 101.531, 102.854 ms"
           }
         ]
       }
