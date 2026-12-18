@@ -1562,3 +1562,147 @@ fn a_host_and_its_https_port_share_one_limit() {
     assert_eq!(host_key("Forge.Example"), host_key("forge.example:443"));
     assert_ne!(host_key("forge.example"), host_key("forge.example:8443"));
 }
+
+/// A healthy host whose first read is reset once every other read of the test has a turn or is
+/// waiting for one: the reads in flight with it answer once the reset has marked the host, and
+/// every later ask answers at once. It counts every ask.
+struct ResetOnce {
+    reads: Arc<HostReads>,
+    limit: usize,
+    waiting_for: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::forge::transport::Transport for ResetOnce {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let n = self.asked.fetch_add(1, SeqCst);
+        // A safety net only: no assertion rests on how long anything takes.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        if n < self.limit {
+            while self.reads.waiting(&forge.host) < self.waiting_for
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::yield_now();
+            }
+            if n == 0 {
+                return Err(NoAnswer::Missing("connection reset by peer".to_string()));
+            }
+            while !self.reads.is_dead(&forge.host) && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            // Gives the waiters woken by the reset the lock first, so a build that fails them
+            // on the mark shows it; the fixed build reads every repo however this falls.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let n = call.path().rsplit('r').next().unwrap_or("1").to_string();
+        Ok(Reply::of(
+            0,
+            format!(r#"{{"id": {n}, "default_branch": "main"}}"#),
+            String::new(),
+        ))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn one_reset_on_a_host_that_answers_the_rest_costs_no_read_waiting_behind_it() {
+    let home = tempfile::tempdir().unwrap();
+    let who = account("01RESET", Kind::GitHub, "forge.reset.example", "octocat");
+    accounts::keyring_at(home.path())
+        .set(&accounts::service(&who), "token", "canaryRESETtoken")
+        .unwrap();
+    // The app's limit, and five chats put back at once, each reading its six repos.
+    let (limit, starts, each) = (READS_PER_HOST, 5, 6);
+    let reads = Arc::new(HostReads::new(limit).pausing(|_| {}));
+    let host = Arc::new(ResetOnce {
+        reads: reads.clone(),
+        limit,
+        waiting_for: starts * each - limit,
+        asked: Default::default(),
+    });
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let paths: Vec<String> = (1..=each).map(|n| format!("octocat/r{n}")).collect();
+    let wanted: Vec<(&ForgeAccount, &str)> = paths.iter().map(|p| (&who, p.as_str())).collect();
+
+    let all: Vec<Vec<Result<RepoRead, String>>> = std::thread::scope(|scope| {
+        let started: Vec<_> = (0..starts)
+            .map(|_| {
+                scope.spawn(|| {
+                    let keyring = accounts::keyring_at(home.path());
+                    AsThePerson {
+                        keyring: keyring.as_ref(),
+                        reach: &reach,
+                        reads: &reads,
+                    }
+                    .read_all(&wanted)
+                })
+            })
+            .collect();
+        started.into_iter().map(|s| s.join().unwrap()).collect()
+    });
+
+    // Every repo is read: the reset read is asked once more, and no other read is lost to it.
+    for answers in &all {
+        let ids: Vec<u64> = answers
+            .iter()
+            .map(|a| {
+                a.as_ref()
+                    .map(|read| read.id)
+                    .unwrap_or_else(|why| panic!("{why}"))
+            })
+            .collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
+    }
+    assert_eq!(
+        host.asked.load(std::sync::atomic::Ordering::SeqCst),
+        starts * each + 1
+    );
+    assert!(!reads.is_dead(&who.host));
+}
+
+/// A token source that cannot give a token, as a keyring that is locked or a refresh that failed.
+struct NoToken;
+
+impl TokenSource for NoToken {
+    fn token(&self) -> Result<SecretString, ForgeError> {
+        Err(ForgeError::transport("the keyring is locked".to_string()))
+    }
+}
+
+#[test]
+fn a_read_that_failed_before_anything_was_sent_says_nothing_of_its_host() {
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    let who = personal();
+    keyring
+        .set(&accounts::service(&who), "token", "canaryNOTSENTtoken")
+        .unwrap();
+    // The app's own transport, whose token cannot be read: nothing reaches the network.
+    let reach = |forge: &Forge, _: Arc<dyn TokenSource>| {
+        crate::forge::http::Http::new(
+            forge.kind,
+            crate::forge::http::ApiRoot::github(&forge.host),
+            Arc::new(NoToken),
+        )
+        .map(|http| Arc::new(http) as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let reads = HostReads::new(READS_PER_HOST).pausing(|_| {});
+
+    let answer = AsThePerson {
+        keyring: keyring.as_ref(),
+        reach: &reach,
+        reads: &reads,
+    }
+    .read_all(&[(&who, "o/one")]);
+
+    assert!(answer[0].is_err());
+    // Another account's reads of the host are not failed for it.
+    assert!(!reads.is_dead(&who.host));
+}

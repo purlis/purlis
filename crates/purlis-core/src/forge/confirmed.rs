@@ -175,8 +175,10 @@ const PAUSE_WITHOUT_RETRY_AFTER: Duration = Duration::from_secs(1);
 /// store to give a tier (ADR 0069).
 ///
 /// **A host that left a read unanswered is marked** until one of its reads is answered again:
-/// a read waiting for a turn when that happens fails at once, in the same words, and
-/// [`AsThePerson::read_all`] does not ask it again. A host that is down holds each read for the
+/// a read waiting for a turn when that happens takes none while the mark stands, and fails in the
+/// same words once no read of the host is in flight with the mark still there; a read in flight
+/// that answers clears it, and the waiting reads take their turns. [`AsThePerson::read_all`] asks
+/// a read failed so once more after the burst, unless the host is still marked then. A host that is down holds each read for the
 /// whole deadline, so without the mark a relaunch with it unreachable would take a deadline for
 /// every `most` reads waiting, twice. A read that finds a turn free is still asked, so the next
 /// start finds out when the host is back.
@@ -267,7 +269,9 @@ impl HostReads {
     }
 
     /// Waits until `host` has fewer than the most reads in flight, then takes a turn on it. Fails
-    /// with the host's own words when, while it waited, a read of the host was left unanswered.
+    /// with the host's own words when, while it waited, a read of the host was left unanswered
+    /// and every read of it in flight then ended with none answered (#9832's review): one reset
+    /// on a host that answers the rest costs no read waiting behind it.
     fn turn(&self, host: &str) -> Result<Turn<'_>, String> {
         let key = host_key(host);
         let mut hosts = self.hosts();
@@ -276,12 +280,16 @@ impl HostReads {
         state.waiting += 1;
         let given = loop {
             let state = hosts.entry(key.clone()).or_default();
+            // Left unanswered since this began to wait: it waits for the host's other reads in
+            // flight, and fails only when each has ended with nothing answered since. One that
+            // answers clears the mark, and this is asked in its turn.
             if state.times_unanswered != seen
                 && let Some(said) = &state.unanswered
             {
-                break Err(said.clone());
-            }
-            if state.in_flight < self.most {
+                if state.in_flight == 0 {
+                    break Err(said.clone());
+                }
+            } else if state.in_flight < self.most {
                 state.in_flight += 1;
                 break Ok(());
             }
@@ -608,16 +616,19 @@ fn read_over(
             account.host
         )
     };
-    // A read waiting while another of its host is left unanswered fails in that read's words.
-    let turn = reads
-        .turn(&account.host)
-        .map_err(|said| Unread::kept(unreached(&said)))?;
+    // A read waiting while its host left every read in flight unanswered fails in that read's
+    // words, and is asked once more after the burst unless the host is still marked then.
+    let turn = reads.turn(&account.host).map_err(|said| Unread {
+        said: unreached(&said),
+        again: true,
+        pause: Duration::ZERO,
+    })?;
     let sent = transport.send(&forge, &Call::get(at, super::STATUS_TIMEOUT));
-    // A deadline passed or nothing came back; a request refused or held back before it was sent
-    // says nothing of the host.
+    // A deadline passed or nothing came back; a request refused, held back or failed before it
+    // was sent (the account's own token, say) says nothing of the host.
     let unanswered = sent.as_ref().err().and_then(|no| match no {
         NoAnswer::Timeout(said) | NoAnswer::Missing(said) => Some(said.as_str()),
-        NoAnswer::Refused(_) | NoAnswer::HeldBack { .. } => None,
+        NoAnswer::Unsent(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. } => None,
     });
     turn.end(match (&sent, unanswered) {
         (Ok(_), _) => Asked::Answered,

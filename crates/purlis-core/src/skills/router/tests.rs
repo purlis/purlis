@@ -1408,4 +1408,28 @@ fn the_stamps_of_many_chats_read_at_once_are_each_chats_own_8320() {
         "a start that read no plane skills"
     );
     assert_eq!(crate::skills::stamps_of(&chats), one_by_one);
+    // The route: the Codex chat reads the levels the first chat reads, on its own route. No
+    // stamp tells Claude Code's, opencode's and Codex's routes apart, so the levels and the set
+    // read from them are asked here: the set read for one route is never another route's.
+    fn levels<'a>(chat: &'a Running<'a>) -> crate::skills::Levels<'a> {
+        crate::skills::Levels::of(
+            chat.built_in,
+            chat.at(),
+            chat.persona_read(),
+            chat.harness.skills(),
+        )
+    }
+    assert_ne!(
+        levels(&chats[0]),
+        levels(&chats[4]),
+        "the harness's own route"
+    );
+    let routes = |chat: &Running<'_>| -> std::collections::HashSet<crate::skills::Route> {
+        crate::skills::unrouted_set(&levels(chat), None)
+            .from_the_plane()
+            .map(|effective| effective.route)
+            .collect()
+    };
+    assert_eq!(routes(&chats[0]), [crate::skills::Route::Plugin].into());
+    assert_eq!(routes(&chats[4]), [crate::skills::Route::Briefing].into());
 }

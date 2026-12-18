@@ -1772,9 +1772,12 @@ impl Asker {
         match self.send(caller, call) {
             Ok(answer) => Ok(answer),
             Err(NoAnswer::Timeout(why)) => Err(ForgeError::transport(format!("{doing}: {why}"))),
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
-                Err(no.error(no.said().to_string()))
-            }
+            Err(
+                no @ (NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. }),
+            ) => Err(no.error(no.said().to_string())),
         }
     }
 
@@ -1928,7 +1931,12 @@ impl Asker {
                     "{what_failed} ({path}) {why}"
                 )));
             }
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
+            Err(
+                no @ (NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. }),
+            ) => {
                 return Err(no.error(no.said().to_string()));
             }
         };
