@@ -1155,7 +1155,10 @@ describe("a change's Push and Land (#474)", () => {
     const push = within(asking).getByRole("button", { name: "Push" });
     await userEvent.click(push);
     await userEvent.click(push);
-    expect(push).toBeDisabled();
+    // Unavailable while it runs, never disabled: the keyboard stays on it (#9835).
+    expect(push).toHaveAttribute("aria-disabled", "true");
+    expect(push).toHaveAttribute("aria-busy", "true");
+    expect(push).toHaveFocus();
     finish(["✓ widget opened → #7"]);
 
     expect(await within(asking).findByText("✓ widget opened → #7")).toBeInTheDocument();
