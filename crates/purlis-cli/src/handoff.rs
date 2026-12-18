@@ -727,6 +727,7 @@ fn in_the_app(
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::HeldToMove { .. }
+            | Answer::HeldForTheSandbox { .. }
             | Answer::Task(_),
         )
         | Err(_) => Host::None,
@@ -801,6 +802,7 @@ pub(crate) fn ticketed_within(within: std::time::Duration) -> Ticketed {
             | Answer::Dispatched { .. }
             | Answer::NeedsGrant { .. }
             | Answer::HeldToMove { .. }
+            | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
             | Answer::Task(_),
         )
