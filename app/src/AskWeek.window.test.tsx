@@ -54,14 +54,15 @@ const week = (more: Partial<AskMeasure>): AskMeasure => ({
   plane: "/p/purlis",
   asks: 0,
   median_secs: null,
+  waited_secs: null,
   saved: 0,
   ...more,
 });
 
 describe("the week's line", () => {
-  it("says the asks, the median wait and the asks saved", () => {
-    expect(weekSaid(week({ asks: 12, median_secs: 150, saved: 3 }))).toBe(
-      "12 asks this week · answered in 2 min at the median · 3 saved by rules",
+  it("says the asks, the median wait, the time they waited in all and the asks saved", () => {
+    expect(weekSaid(week({ asks: 12, median_secs: 150, waited_secs: 3900, saved: 3 }))).toBe(
+      "12 asks this week · answered in 2 min at the median · waited 1 h 5 min in all · 3 saved by rules",
     );
     expect(weekSaid(week({ asks: 1 }))).toBe("1 ask this week");
   });
@@ -81,7 +82,7 @@ describe("All chats (#6021)", () => {
       asked.push(cmd);
       if (cmd === "ask_measures")
         return [
-          week({ asks: 3, median_secs: 30 }),
+          week({ asks: 3, median_secs: 30, waited_secs: 200 }),
           week({ plane: "/p/elsewhere/docs", saved: 2 }),
           week({ plane: "/p/quiet" }),
         ];
@@ -89,7 +90,11 @@ describe("All chats (#6021)", () => {
     });
     render(<AllChatsOf every={every()} onFilter={vi.fn()} onLeave={vi.fn()} />);
     await waitFor(() =>
-      expect(screen.getByText(/3 asks this week · answered in under a minute/)).toBeTruthy(),
+      expect(
+        screen.getByText(
+          /3 asks this week · answered in under a minute at the median · waited 3 min in all/,
+        ),
+      ).toBeTruthy(),
     );
     // A project with no chat open is named by its folder.
     expect(screen.getByText("docs")).toBeTruthy();

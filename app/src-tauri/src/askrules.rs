@@ -153,6 +153,9 @@ pub struct AskMeasure {
     /// The median time from an ask being raised to its answer, in seconds, over those whose
     /// raising is known.
     pub median_secs: Option<u32>,
+    /// How long those asks waited for the person in all, in seconds, over those whose raising is
+    /// known (#9766). Counted on this machine and sent nowhere.
+    pub waited_secs: Option<u32>,
     /// The asks its rules saved in the last seven days.
     pub saved: u32,
 }
@@ -182,6 +185,9 @@ pub async fn ask_measures(planes: tauri::State<'_, Planes>) -> Result<Vec<AskMea
                     asks: week.asks,
                     median_secs: week
                         .median_secs
+                        .map(|secs| u32::try_from(secs).unwrap_or(u32::MAX)),
+                    waited_secs: week
+                        .waited_secs
                         .map(|secs| u32::try_from(secs).unwrap_or(u32::MAX)),
                     saved: week.saved,
                 }
