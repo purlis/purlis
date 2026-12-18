@@ -170,8 +170,13 @@ fn only_the_provenance_job_can_sign_and_publish_can_only_read() {
         .collect();
     // `runner-image` calls `runner-image.yml`, whose `index` signs the runner image keyless
     // with its OIDC token (#2749): an image signature, never provenance, in a job that holds no
-    // secret and cannot write the release.
-    assert_eq!(signers, ["runner-image", "provenance"], "{signers:?}");
+    // secret and cannot write the release. `runner-image-dev-lane` calls
+    // `runner-image-dev-lane.yml`, which signs the dev-lane image the same way (#9610).
+    assert_eq!(
+        signers,
+        ["runner-image", "runner-image-dev-lane", "provenance"],
+        "{signers:?}"
+    );
     let attesters: Vec<&str> = jobs
         .iter()
         .filter(|j| {
@@ -182,7 +187,12 @@ fn only_the_provenance_job_can_sign_and_publish_can_only_read() {
         .collect();
     // `runner-image` calls `runner-image.yml`, whose `attest` attests the runner image's own
     // provenance and SBOMs to the image in the registry (#2191), never a file of the release.
-    assert_eq!(attesters, ["runner-image", "provenance"], "{attesters:?}");
+    // `runner-image-dev-lane` attests the dev-lane image's the same way (#9610).
+    assert_eq!(
+        attesters,
+        ["runner-image", "runner-image-dev-lane", "provenance"],
+        "{attesters:?}"
+    );
 }
 
 #[test]

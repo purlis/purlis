@@ -313,6 +313,9 @@ fn no_release_job_that_holds_a_key_or_publishes_restores_a_cache() {
             "sign-macos",
             "runner-image",
             "runner-image-signature",
+            // The dev-lane image's call and its signature (#9610), as the runner image's.
+            "runner-image-dev-lane",
+            "runner-image-dev-lane-signature",
             // Builds the Linux aarch64 runner binary, which is signed and published (#723).
             "runner-binary-aarch64",
             // Signs each runner platform's purlis when the run publishes (#723).
