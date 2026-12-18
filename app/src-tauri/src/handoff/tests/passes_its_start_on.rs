@@ -329,10 +329,11 @@ fn a_hibernated_root_loses_its_answer() {
 }
 
 #[test]
-fn a_sandboxed_task_as_another_persona_passes_nothing_on_to_a_task_of_the_roots_persona() {
+fn a_task_of_another_persona_is_refused_a_task_of_the_roots_persona_above_it() {
+    // steward (the root) → devops → steward: the cycle rule refuses it before the pass-on is
+    // read, which is stricter than starting it sandboxed.
     let (plane, _host, _planes, id, held, root) = a_root();
     crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
-    // The person allowed each persona to dispatch to the other, so only the pass-on decides.
     for (from, to) in [("steward", "devops"), ("devops", "steward")] {
         purlis_core::sandbox::local::grant_dispatch(&plane.root, from, to)
             .expect("the person allowed it on this machine");
@@ -359,10 +360,48 @@ fn a_sandboxed_task_as_another_persona_passes_nothing_on_to_a_task_of_the_roots_
         "tidy up",
     );
 
+    let Answer::No { why } = said else {
+        panic!("refused by the cycle rule, not {said:?}");
+    };
+    assert!(
+        why.contains("already in this chat's own chain of dispatches"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_sandboxed_chat_of_another_persona_starts_its_task_of_the_roots_persona_sandboxed_unasked() {
+    // A steward root elsewhere holds Run; a devops chat the person started sandboxed dispatches
+    // a steward task. Its chain holds no root, so nothing is passed and nobody is asked.
+    let (plane, _host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    purlis_core::sandbox::local::grant_dispatch(&plane.root, "devops", "steward")
+        .expect("the person allowed it on this machine");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let devops = a_chat_as(&held, &plane.root, Some("devops"), &alpha);
+    assert_eq!(
+        held.chats().pass_on().standing(devops),
+        purlis_core::sandbox::passon::Standing::Neither,
+        "precondition: no root"
+    );
+
+    let (said, _) = dispatch(
+        &held,
+        &id,
+        &Tickets::default(),
+        devops,
+        Some("steward"),
+        "tidy up",
+    );
+
     let Answer::Dispatched { chat, .. } = said else {
         panic!("dispatched, never asked about: {said:?}");
     };
     assert!(not_passed_on(&held, chat), "sandboxed");
+    assert!(
+        shown_of(&held, root).waiting.is_empty(),
+        "nothing waits on the root's question"
+    );
 }
 
 #[test]
