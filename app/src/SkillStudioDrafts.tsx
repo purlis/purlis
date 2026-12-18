@@ -184,7 +184,7 @@ export function DraftPage({
   // Accept and Discard are unavailable while either works, never disabled: the keyboard stays on
   // the one pressed, for a refusal (#9835).
   const whileBusy = { "aria-disabled": busy || undefined, "aria-busy": busy };
-  const discard = () => {
+  const discardIt = () => {
     if (!busy) onDiscard(draft);
   };
   const accept = local
@@ -254,7 +254,7 @@ export function DraftPage({
                 variant: "danger",
                 "aria-label": `Discard ${draft.name}`,
                 ...whileBusy,
-                onPress: discard,
+                onPress: discardIt,
               }
             : {
                 children: "Accept",
@@ -274,7 +274,7 @@ export function DraftPage({
                 variant: "danger",
                 "aria-label": `Discard ${draft.name}`,
                 ...whileBusy,
-                onPress: discard,
+                onPress: discardIt,
               }
         }
       >
