@@ -1493,7 +1493,7 @@ fn always_allow_tells_its_press_whether_it_was_kept_or_holds_for_this_run_only()
     let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
     assert_eq!(
         told.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Kept::ForThisRun
+        Keeping::ForThisRun
     );
     came(&run);
 
@@ -1508,7 +1508,7 @@ fn always_allow_tells_its_press_whether_it_was_kept_or_holds_for_this_run_only()
     let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
     assert_eq!(
         told.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Kept::Kept
+        Keeping::Kept
     );
     came(&run);
 }
@@ -1523,7 +1523,7 @@ fn always_allow_on_a_pool_that_changed_before_it_was_kept_keeps_nothing_and_says
 
     assert_eq!(
         told.recv_timeout(Duration::from_secs(10)).unwrap(),
-        Kept::NotKept("pool builds changed before it was kept".to_owned())
+        Keeping::NotKept("pool builds changed before it was kept".to_owned())
     );
     assert!(
         decided
@@ -1540,14 +1540,14 @@ fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept_and_records_the_o
     let record = || recorded.set(recorded.get() + 1);
 
     assert_eq!(
-        always_allowed_said(Some(Kept::Kept), "kubectl", "builds", &record),
+        always_allowed_said(Some(Keeping::Kept), "kubectl", "builds", &record),
         Ok(())
     );
     assert_eq!(
         always_allowed_said(None, "kubectl", "builds", &record),
         Ok(())
     );
-    let held = always_allowed_said(Some(Kept::ForThisRun), "kubectl", "builds", &record)
+    let held = always_allowed_said(Some(Keeping::ForThisRun), "kubectl", "builds", &record)
         .expect_err("said");
     assert!(
         held.contains("holds for this run of the app only"),
@@ -1556,7 +1556,7 @@ fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept_and_records_the_o
     assert_eq!(recorded.get(), 0, "an Allow that holds is no removal");
 
     let not = always_allowed_said(
-        Some(Kept::NotKept(
+        Some(Keeping::NotKept(
             "pool builds changed before it was kept".to_owned(),
         )),
         "kubectl",

@@ -118,7 +118,7 @@ type Asks = HashMap<(u32, u32), (PoolToolWaits, mpsc::Sender<Answered>)>;
 /// **What came of an Always allow the person pressed** (#9740), told to the press so the pane
 /// says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kept {
+pub enum Keeping {
     /// Kept on this machine: it outlasts a restart.
     Kept,
     /// The store could not take it: held in memory for this run of the app only.
@@ -157,7 +157,7 @@ pub struct PoolTools {
     next: AtomicU32,
     sent: Mutex<HashMap<u32, Vec<SentUnder>>>,
     /// The presses of Always allow waiting to hear what came of them, by chat and run.
-    keeping: Mutex<HashMap<(u32, u32), mpsc::Sender<Kept>>>,
+    keeping: Mutex<HashMap<(u32, u32), mpsc::Sender<Keeping>>>,
 }
 
 impl PoolTools {
@@ -202,6 +202,7 @@ impl PoolTools {
 
     /// **The person presses Always allow on run `run` of chat `session`'s tool** (#3409). The
     /// run it answered, or none where it waits no more.
+    #[cfg(test)]
     pub fn answer_always(&self, session: u32, run: u32) -> Option<PoolToolWaits> {
         self.answer_always_told(session, run)
             .map(|(waits, _)| waits)
@@ -213,7 +214,7 @@ impl PoolTools {
         &self,
         session: u32,
         run: u32,
-    ) -> Option<(PoolToolWaits, mpsc::Receiver<Kept>)> {
+    ) -> Option<(PoolToolWaits, mpsc::Receiver<Keeping>)> {
         let (tell, told) = mpsc::channel();
         self.keeping
             .lock()
@@ -229,7 +230,7 @@ impl PoolTools {
     }
 
     /// Tells the press of Always allow on run `run` of chat `session` what came of it.
-    fn told_kept(&self, session: u32, run: u32, kept: Kept) {
+    fn told_kept(&self, session: u32, run: u32, kept: Keeping) {
         let tell = self
             .keeping
             .lock()
@@ -778,7 +779,9 @@ pub fn answered(
     };
     let not_kept = |why: String| {
         if let Some(run) = always {
-            waiting.tools.told_kept(ask.chat, run, Kept::NotKept(why));
+            waiting
+                .tools
+                .told_kept(ask.chat, run, Keeping::NotKept(why));
         }
     };
     if waiting.gone.load(Ordering::SeqCst) {
@@ -813,7 +816,11 @@ pub fn answered(
         waiting.tools.told_kept(
             ask.chat,
             run,
-            if kept { Kept::Kept } else { Kept::ForThisRun },
+            if kept {
+                Keeping::Kept
+            } else {
+                Keeping::ForThisRun
+            },
         );
     }
     let values = (waiting.read)(&checked.persona, &checked.tool)?;
@@ -1357,18 +1364,18 @@ pub fn pool_tool_always_allowed(
 /// where it was kept, or where the run did not say in time; that it holds for this run of the app
 /// only; or that it was not kept, and why, once `unrecorded` has put that in the record.
 fn always_allowed_said(
-    kept: Option<Kept>,
+    kept: Option<Keeping>,
     tool: &str,
     pool: &str,
     unrecorded: &dyn Fn(),
 ) -> Result<(), String> {
     match kept {
-        None | Some(Kept::Kept) => Ok(()),
-        Some(Kept::ForThisRun) => Err(format!(
+        None | Some(Keeping::Kept) => Ok(()),
+        Some(Keeping::ForThisRun) => Err(format!(
             "purlis allowed {tool} on pool {pool}, but could not keep that Allow on this machine, \
              so it holds for this run of the app only. After a restart the next run asks again."
         )),
-        Some(Kept::NotKept(why)) => {
+        Some(Keeping::NotKept(why)) => {
             unrecorded();
             Err(format!(
                 "purlis kept no Always allow for {tool}: {why}, so this run was sent nothing. The \
