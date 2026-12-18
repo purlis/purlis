@@ -1485,6 +1485,123 @@ fn after_always_allow_the_next_run_is_sent_with_no_ask() {
 }
 
 #[test]
+fn always_allow_tells_its_press_whether_it_was_kept_or_holds_for_this_run_only() {
+    // Nowhere to keep it: held for this run of the app only, and the press is told.
+    let (tools, nowhere) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let run = deciding_with(tools.clone(), nowhere, builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::ForThisRun
+    );
+    came(&run);
+
+    // Kept on this machine.
+    let config = tempfile::tempdir().unwrap();
+    let (tools, kept) = (
+        Arc::new(PoolTools::default()),
+        Arc::new(OptIns::stored_in(config.path())),
+    );
+    let run = deciding_with(tools.clone(), kept, builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::Kept
+    );
+    came(&run);
+}
+
+#[test]
+fn a_second_always_allow_press_takes_nothing_from_the_first() {
+    let config = tempfile::tempdir().unwrap();
+    let (tools, kept) = (
+        Arc::new(PoolTools::default()),
+        Arc::new(OptIns::stored_in(config.path())),
+    );
+    let run = deciding_with(tools.clone(), kept, builds("a"), false);
+    let asked = the_run_asked(&tools);
+
+    let (_, first) = tools.answer_always_told(6, asked.run).expect("it waits");
+    assert!(
+        tools.answer_always_told(6, asked.run).is_none(),
+        "the second press finds no Ask"
+    );
+
+    assert_eq!(
+        first.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::Kept,
+        "the first press is still told what came of it"
+    );
+    came(&run);
+}
+
+#[test]
+fn always_allow_on_a_pool_that_changed_before_it_was_kept_keeps_nothing_and_says_why() {
+    let (tools, _gone, reads, owned, decided) = a_run_deciding(Duration::from_secs(60));
+    let asked = the_run_asked(&tools);
+    *owned.lock().unwrap() = builds("b");
+
+    let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
+
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::NotKept("pool builds changed before it was kept".to_owned())
+    );
+    assert!(
+        decided
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(*reads.lock().unwrap(), 0, "nothing was read for it");
+}
+
+#[test]
+fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept_and_records_the_one_not_kept() {
+    let recorded = std::cell::Cell::new(0);
+    let record = || recorded.set(recorded.get() + 1);
+
+    assert_eq!(
+        always_allowed_said(Some(Keeping::Kept), "kubectl", "builds", &record),
+        Ok(None)
+    );
+    assert_eq!(
+        always_allowed_said(None, "kubectl", "builds", &record),
+        Ok(None)
+    );
+    let held = always_allowed_said(Some(Keeping::ForThisRun), "kubectl", "builds", &record)
+        .expect("an Allow held for this run went through")
+        .expect("and says so");
+    assert!(
+        held.said.contains("holds for this run of the app only"),
+        "{}",
+        held.said
+    );
+    assert!(
+        held.allowed_list,
+        "it names the Allowed list, whose row says so"
+    );
+    assert_eq!(recorded.get(), 0, "an Allow that holds is no removal");
+
+    let not = always_allowed_said(
+        Some(Keeping::NotKept(
+            "pool builds changed before it was kept".to_owned(),
+        )),
+        "kubectl",
+        "builds",
+        &record,
+    )
+    .expect_err("said");
+    assert!(
+        not.contains("kept no Always allow for kubectl: pool builds changed before it was kept"),
+        "{not}"
+    );
+    assert_eq!(recorded.get(), 1, "the record says it was not kept");
+}
+
+#[test]
 fn a_changed_pool_under_a_standing_allow_asks_naming_what_changed() {
     let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
     let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);

@@ -448,12 +448,12 @@ fn ci_push(
     // A CI file the push leaves different from the default branch's tip now is a change, though
     // an older base made it so; one the push leaves as the branch's tip on the forge had it is
     // not the push's. `base` is the branch's tip, which the push's lease holds the forge to.
-    let (compare, already) = match against {
+    let (compare, already, default) = match &against {
         Against::BranchTip => {
-            let (_, default_tip) = forge.default_branch(repo).map_err(forge_said)?;
-            (default_tip, Some(&base))
+            let (default, default_tip) = forge.default_branch(repo).map_err(forge_said)?;
+            (default_tip, Some(&base), default)
         }
-        Against::DefaultBranch(_) => (base.clone(), None),
+        Against::DefaultBranch(default) => (base.clone(), None, default.clone()),
     };
     let diff: CiDiff = match check_push_since(
         forge.kind(),
@@ -467,6 +467,16 @@ fn ci_push(
         PushCheck::NoCiFiles => return Err(Refused::NoCiFiles),
         PushCheck::Refuse(why) => return Err(Refused::CiDiff(why)),
         PushCheck::CannotCheck(why) => return Err(Refused::CannotCheck(why)),
+        // Only the default branch moved since the branch merged it: not the branch's change, so
+        // not offered, and the merge that clears it is said (#8377). A branch new to the forge
+        // is behind the very commit its push would be made on, which says it whole (#7690).
+        PushCheck::BehindDefault(files) => {
+            let default = default.as_str().to_owned();
+            return Err(match &against {
+                Against::DefaultBranch(_) => Refused::Behind(default),
+                Against::BranchTip => Refused::BehindDefault { default, files },
+            });
+        }
     };
     // The push is one commit parented on `base` with the files the tip changes against it. A tip
     // that lacks any commit of `base` would make that commit undo them (#7690): it is not offered,

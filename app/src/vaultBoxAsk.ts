@@ -1,16 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 /**
  * **The Doctor's Open <vault>, asked for** (#1528): the vault's tab puts the keyboard on the box
- * of the token it lacks. One ask per window, let go after {@link BOX_WAITS_MS}, so a tab opened
- * later never takes the keyboard.
+ * of the token it lacks, or on **Remove it again** where it lacks none. One ask per window, let go
+ * after {@link BOX_WAITS_MS}, so a tab opened later never takes the keyboard.
  */
 export const BOX_WAITS_MS = 3000;
 
-type Ask = { plane: string; vault: string };
+/** `shown` once the project's view has brought the tab forward: the keyboard is still to take. */
+type Ask = { plane: string; vault: string; shown: boolean };
 
 let asked: Ask | undefined;
 let lapse: ReturnType<typeof setTimeout> | undefined;
@@ -23,7 +24,7 @@ const subscribe = (listener: () => void) => {
 
 /** Asks `vault`'s tab in the project `plane` for its empty box. */
 export function askVaultBox(plane: string, vault: string): void {
-  asked = { plane, vault };
+  asked = { plane, vault, shown: false };
   clearTimeout(lapse);
   lapse = setTimeout(boxReached, BOX_WAITS_MS);
   told();
@@ -42,9 +43,26 @@ export function useAskedBox(plane: string, vault: string): boolean {
   return useSyncExternalStore(subscribe, () => asked?.plane === plane && asked.vault === vault);
 }
 
-/** The vault of the project `plane` whose tab is asked for, which the project's view opens. */
+/** The vault of the project `plane` whose tab is asked for and not shown yet. */
 export function useAskedVault(plane: string): string | undefined {
-  return useSyncExternalStore(subscribe, () => (asked?.plane === plane ? asked.vault : undefined));
+  return useSyncExternalStore(subscribe, () =>
+    asked?.plane === plane && !asked.shown ? asked.vault : undefined,
+  );
+}
+
+/**
+ * **The tab asked for of the project `plane`, shown once** (#9770): `show` is the view's own way to
+ * bring a vault's tab forward, and a new one while the ask stands never brings it forward again,
+ * over a tab the person has gone to since.
+ */
+export function useShowAskedVault(plane: string, show: (vault: string) => void): void {
+  const vault = useAskedVault(plane);
+  useEffect(() => {
+    if (vault === undefined || asked === undefined) return;
+    asked = { ...asked, shown: true };
+    told();
+    show(vault);
+  }, [vault, show]);
 }
 
 /**

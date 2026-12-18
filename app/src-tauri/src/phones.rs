@@ -10,6 +10,8 @@
 
 use purlis_session_protocol::phones as said;
 use serde::Serialize;
+#[cfg(unix)]
+use std::sync::Arc;
 
 /// **The phones, their route and the pairing, as Settings draws them.**
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -188,20 +190,13 @@ pub(crate) fn shown(now: said::PhonesNow) -> PhonesShown {
 #[cfg(not(unix))]
 const NO_HOST: &str = "phones are not supported on this computer yet";
 
-/// Asks the window's own host, off the window's thread.
+/// The link to the window's own host, which keeps the phones.
 #[cfg(unix)]
-async fn asked<T: Send + 'static>(
-    app: &tauri::AppHandle,
-    command: &'static str,
-    what: &'static str,
-    ask: impl FnOnce(&crate::hostedsessions::Connection) -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+fn host(app: &tauri::AppHandle) -> Result<Arc<crate::hostedsessions::Connection>, String> {
     use tauri::Manager as _;
-    let connection = app
-        .try_state::<crate::sessionhost::SessionHost>()
+    app.try_state::<crate::sessionhost::SessionHost>()
         .map(|host| host.connection())
-        .ok_or("the session host is not running")?;
-    crate::answer(command, what, move || ask(&connection)).await
+        .ok_or_else(|| "the session host is not running".to_owned())
 }
 
 /// **The phones paired with this machine, the route they come in on, and the pairing** (#9759).
@@ -210,7 +205,8 @@ async fn asked<T: Send + 'static>(
 pub async fn phones_shown(app: tauri::AppHandle) -> Result<PhonesShown, String> {
     #[cfg(unix)]
     {
-        asked(&app, "phones_shown", "the paired phones", |host| {
+        let host = host(&app)?;
+        crate::answer("phones_shown", "the paired phones", move || {
             host.phones().map(shown)
         })
         .await
@@ -228,7 +224,8 @@ pub async fn phones_shown(app: tauri::AppHandle) -> Result<PhonesShown, String> 
 pub async fn remove_phone(app: tauri::AppHandle, device: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        asked(&app, "remove_phone", "removing the phone", move |host| {
+        let host = host(&app)?;
+        crate::answer("remove_phone", "removing the phone", move || {
             host.remove_phone(device)
         })
         .await
@@ -252,7 +249,8 @@ pub async fn set_phone_route(
 ) -> Result<(), String> {
     #[cfg(unix)]
     {
-        asked(&app, "set_phone_route", "the phones' route", move |host| {
+        let host = host(&app)?;
+        crate::answer("set_phone_route", "the phones' route", move || {
             host.set_phone_route(on, network, port)
         })
         .await
@@ -271,10 +269,8 @@ pub async fn set_phone_route(
 pub async fn pair_phone(app: tauri::AppHandle) -> Result<String, String> {
     #[cfg(unix)]
     {
-        asked(&app, "pair_phone", "a pairing code", |host| {
-            host.pair_phone()
-        })
-        .await
+        let host = host(&app)?;
+        crate::answer("pair_phone", "a pairing code", move || host.pair_phone()).await
     }
     #[cfg(not(unix))]
     {
@@ -289,7 +285,8 @@ pub async fn pair_phone(app: tauri::AppHandle) -> Result<String, String> {
 pub async fn confirm_phone(app: tauri::AppHandle, number: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        asked(&app, "confirm_phone", "pairing the phone", move |host| {
+        let host = host(&app)?;
+        crate::answer("confirm_phone", "pairing the phone", move || {
             host.confirm_phone(number)
         })
         .await
@@ -307,7 +304,8 @@ pub async fn confirm_phone(app: tauri::AppHandle, number: String) -> Result<(), 
 pub async fn cancel_phone_pairing(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(unix)]
     {
-        asked(&app, "cancel_phone_pairing", "ending the pairing", |host| {
+        let host = host(&app)?;
+        crate::answer("cancel_phone_pairing", "ending the pairing", move || {
             host.cancel_phone_pairing()
         })
         .await

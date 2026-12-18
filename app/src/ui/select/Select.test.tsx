@@ -347,6 +347,36 @@ describe("the select", () => {
     expect(select).not.toHaveAccessibleDescription();
   });
 
+  it("says it is required in its description, after the words its row gives it (#9812)", () => {
+    render(
+      <>
+        <Select
+          aria-label="Repo"
+          aria-describedby="help"
+          value=""
+          placeholder="Choose a repo"
+          options={[{ value: "api", label: "api" }]}
+          isRequired
+          onValueChange={() => {}}
+        />
+        <p id="help">Cut from the branch its remote names as the default.</p>
+      </>,
+    );
+    const select = selectNamed("Repo");
+    // A button can't carry `aria-required`, and React Aria marks only its hidden native select.
+    expect(select).not.toHaveAttribute("aria-required");
+    expect(select).toHaveAccessibleDescription(
+      "Cut from the branch its remote names as the default. Required",
+    );
+    // The words are heard, never drawn.
+    expect(screen.queryByText("Required")).not.toBeVisible();
+  });
+
+  it("says nothing of being required unless it is told so", () => {
+    render(<Filter start="beta" />);
+    expect(selectNamed("Filter by workspace")).not.toHaveAccessibleDescription();
+  });
+
   it("is not refused unless it is told so", () => {
     render(<Filter start="beta" />);
     const select = selectNamed("Filter by workspace");

@@ -19,7 +19,7 @@ use purlis_core::forge::proxy::listener::{
 };
 use purlis_core::forge::proxy::{AllowedRepo, Credential, ForgeRepoId, Kind, TokenKind};
 
-use super::{Credentials, Recorded, Seams, SignInFailure};
+use super::{Credentials, Recorded, Repos, Seams, SignInFailure};
 
 /// The person's sign-in, which only the stand-in forge may see.
 pub(crate) const SIGN_IN: &str = "StandInFORGEtoken-8288";
@@ -116,13 +116,16 @@ struct OneRepo {
 }
 
 impl Recorded for OneRepo {
-    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
-        vec![
-            AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
-                .expect("acme/app is a repo")
-                .with_node_id("R_acme_app")
-                .with_forge_id(ForgeRepoId::for_a_test(41)),
-        ]
+    fn repos(&self, _: &Path) -> Repos {
+        Repos {
+            allowed: vec![
+                AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
+                    .expect("acme/app is a repo")
+                    .with_node_id("R_acme_app")
+                    .with_forge_id(ForgeRepoId::for_a_test(41)),
+            ],
+            left_out: Vec::new(),
+        }
     }
     fn serving_clones(&self, _: &Path) -> Vec<(String, String, PathBuf)> {
         vec![(

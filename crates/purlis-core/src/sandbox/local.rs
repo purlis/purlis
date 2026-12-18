@@ -1590,7 +1590,9 @@ pub fn broken_by_a_new_key(root: &Path) -> bool {
 /// to press again: the old key goes last.
 pub fn renew_seal_key() -> io::Result<bool> {
     let [live, whole] = crate::dispatchnever::ANCHOR_KINDS;
-    crate::secrets::seal::renew_key(&[POLICY_KIND, live, whole]).map_err(io::Error::other)
+    // The kept pool answers too, so each says why it asks again (#9741).
+    let pools = crate::poollogins::ANCHOR_KIND;
+    crate::secrets::seal::renew_key(&[POLICY_KIND, live, whole, pools]).map_err(io::Error::other)
 }
 
 /// [`mark_sealed`] where a seal has just been read and verified with the key, so a plane sealed

@@ -86,6 +86,18 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::AnothersBranchName => {
             "purlis: another chat's record holds this branch name; push under another name, or ask the person to make this one"
         }
+        Refusal::ForgeProtected => {
+            "purlis: the forge's own rules protect this branch, so a chat does not make or move it; push under another name, or ask the person to push it"
+        }
+        Refusal::ForgeRulesUnread(_) => {
+            "purlis: whether the forge protects this branch could not be read, so nothing was sent; try again in a minute. For a new branch on GitLab, a sign-in below Maintainer can't read the rules: ask the person to make the branch and let this chat push it, or to push it"
+        }
+        Refusal::NameRecordUnread => {
+            "purlis: it could not read its record of which chat made which branch, so it makes no new branch under any name; ask the person to check purlis's machine config folder"
+        }
+        Refusal::ProjectIdUnread => {
+            "purlis: it could not read this project's folder to get its id, so it makes no new branch under any name; ask the person to check that the folder is there"
+        }
         Refusal::ReleaseOrTag => "purlis: a chat does not push tags or releases; ask the person",
         Refusal::PushOption => "purlis: push options are not carried; push without them",
         Refusal::NoAdvertisement => {
@@ -502,6 +514,28 @@ mod tests {
             );
             assert!(said.len() <= MOST_REASON, "{refusal:?}: {said}");
             assert_eq!(refusal.advice(), Some(said.trim_start_matches("purlis: ")));
+        }
+    }
+
+    /// Where the record or the project's id does not read, every name is held, so the refusal says
+    /// which of the two failed, and never "push under another name", which would be no way out.
+    #[test]
+    fn a_name_held_because_something_did_not_read_says_what_and_names_no_other_name() {
+        for (refusal, what) in [
+            (
+                Refusal::NameRecordUnread,
+                "its record of which chat made which branch",
+            ),
+            (
+                Refusal::ProjectIdUnread,
+                "this project's folder to get its id",
+            ),
+        ] {
+            let said = reason_for(refusal);
+            assert!(said.contains(&format!("could not read {what}")), "{said}");
+            assert!(said.contains("ask the person"), "{said}");
+            assert!(!said.contains("push under another name"), "{said}");
+            assert!(said.len() <= MOST_REASON, "{said}");
         }
     }
 

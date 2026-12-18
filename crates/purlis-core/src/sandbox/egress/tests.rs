@@ -2772,7 +2772,8 @@ fn a_chat_cannot_reach_the_route_through_its_proxy_tunnels_socks_or_browser() {
 }
 
 /// Nor where the person gave the chat services of this machine (by this Mac's name, or one left
-/// out of its plan and allowed since), nor where a range it may reach holds this machine.
+/// out of its plan, which is asked about on any other port), nor where a range it may reach holds
+/// this machine.
 #[cfg(unix)]
 #[test]
 fn a_chat_with_the_localhost_preset_or_an_allowed_private_range_cannot_reach_the_route() {
@@ -2786,10 +2787,19 @@ fn a_chat_with_the_localhost_preset_or_an_allowed_private_range_cannot_reach_the
     );
 
     let (proxy, asks, _heard) = leaving_out(vec![route], route);
-    let (_client, answered) = tunnel_to_localhost(&proxy, route);
-    until_held(&asks);
-    asks.allow_left_out(route);
-    assert_eq!(answered.join().unwrap(), "HTTP/1.1 403 Forbidden");
+    // Refused at once, never held to be asked about, and no less once something allowed it.
+    for allowed in [false, true] {
+        if allowed {
+            asks.allow_left_out(route);
+        }
+        let (_client, answered) = tunnel_to_localhost(&proxy, route);
+        assert_eq!(
+            answered.join().unwrap(),
+            "HTTP/1.1 403 Forbidden",
+            "allowed: {allowed}"
+        );
+        assert!(asks.asked().is_empty(), "allowed: {allowed}");
+    }
 
     let own = crate::sandbox::hosts::own_addresses_read().expect("this machine's addresses");
     assert!(!own.is_empty());
@@ -2846,4 +2856,67 @@ fn a_chat_cannot_reach_the_route_by_a_name_ipv6_or_a_mapped_address() {
     let reached =
         super::held_addresses("127.0.0.1", 5432, &reach, &[], &|_| true, &|_, _| vec![at]);
     assert!(matches!(reached, Ok(found) if found == [at]));
+}
+
+#[test]
+fn the_address_list_is_required_before_any_connect() {
+    let (_listener, port) = an_echo_server();
+    let reach = Reach::open(vec![exactly(port), format!("192.0.2.1:{port}")]);
+    assert!(matches!(
+        super::connect(LOOPBACK, port, &reach, None),
+        super::Connected::To(_)
+    ));
+    assert!(matches!(
+        super::connect("192.0.2.1", port, &reach, None),
+        super::Connected::OnlyLocal
+    ));
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_is_told_once_until_it_is_read_again() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for port in 1..20 {
+        refusals.heard_local("169.254.169.254", port);
+    }
+    let before = heard.local().len();
+    let refused = || {
+        let one = refusals.clone();
+        one.heard_unread(|| one.tell_local(super::UNREAD_HOST, 0));
+    };
+    let unread = format!("{}:0", super::UNREAD_HOST);
+    for _ in 0..3 {
+        refused();
+    }
+    assert_eq!(&heard.local()[before..], std::slice::from_ref(&unread));
+    refusals.addresses_read();
+    for _ in 0..3 {
+        refused();
+    }
+    assert_eq!(heard.local()[before..], [unread.clone(), unread]);
+    assert!(heard.refused().is_empty(), "never kept as a host to allow");
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_counts_as_told_only_once_its_telling_is_handed_over() {
+    let refusals = Heard::default().serving(Reach::open(Vec::new())).refusals;
+    refusals.heard_unread(|| {
+        assert!(refusals.unread_told.try_lock().is_err(), "held until then");
+    });
+    assert!(*refusals.unread_told.lock().expect("a lock"));
+    // With nobody to tell there is nothing to hand over, and nothing counts as told.
+    let nobody = Refusals::default();
+    nobody.heard_unread(|| panic!("handed to nobody"));
+    assert!(!*nobody.unread_told.lock().expect("a lock"));
+}
+
+/// What a proxy on a runner told of it is told here each time, since it told it once itself.
+#[test]
+fn an_unread_address_list_a_runner_s_proxy_tells_again_is_told_again() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for _ in 0..2 {
+        refusals.heard_local(super::UNREAD_HOST, 0);
+    }
+    assert_eq!(heard.local().len(), 2);
 }

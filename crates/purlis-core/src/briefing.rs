@@ -423,7 +423,7 @@ pub const SANDBOXED_NOTE: &str = "⬢ **This chat runs in purlis's sandbox.** Wh
      this project on their machine, or, for a host only, for everyone in the project) or **Keep \
      blocked**. If they allow it, this chat restarts on the same conversation and is told to \
      retry, so say what was blocked and wait for them. Where purlis grants nothing, the person \
-     alone may choose **Start without the sandbox** for this chat; never suggest it as something \
+     alone may choose **Restart without the sandbox** for this chat; never suggest it as something \
      you can do. **This chat's level is the person's alone**: they set it in **Settings › \
      Project › Sandbox › Your level**, and you cannot lower it, so never suggest you can, never \
      write it in a file for them to confirm, and never ask them to lower it. If \

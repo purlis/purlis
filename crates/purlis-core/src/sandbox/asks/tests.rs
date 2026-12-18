@@ -410,7 +410,7 @@ fn a_host_allowed_live_reaches_a_run_started_after_and_a_removed_one_does_not() 
     let live = asks.allowed_live();
     assert_eq!(live, vec![("db.example.com:6543".to_owned(), By::Chat)]);
     // Decided at the scope the person chose, as the chat's own proxy decides it (#1708).
-    match route(dsn, &Client::default(), &Reach::of(live), &[]) {
+    match route(dsn, &Client::default(), &Reach::of(live), Some(&[])) {
         Route::Through(_, decision) => assert_eq!(decision, Decision::Allowed(By::Chat)),
         other => panic!("not tunnelled: {other:?}"),
     }
@@ -421,7 +421,7 @@ fn a_host_allowed_live_reaches_a_run_started_after_and_a_removed_one_does_not() 
             dsn,
             &Client::default(),
             &Reach::of(asks.allowed_live()),
-            &[]
+            Some(&[])
         ),
         Route::Refused(_)
     ));
