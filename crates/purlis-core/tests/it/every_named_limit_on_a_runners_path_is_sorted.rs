@@ -46,6 +46,7 @@ const TREES: &[&str] = &[
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
+    "app/src-tauri/src/routedsessions.rs",
     "app/src-tauri/src/forgeroute/forwarded.rs",
     "crates/session-protocol/src/code.rs",
     "crates/session-protocol/src/forge.rs",
@@ -61,6 +62,18 @@ const TREES: &[&str] = &[
 
 /// Every one: its file, its name, its group, and why.
 const SORTED: &[(&str, &str, Group, &str)] = &[
+    (
+        "app/src-tauri/src/routedsessions.rs",
+        "FETCH_BACK_AT_MOST_EVERY",
+        Internal,
+        "how purlis waits or looks: the gap between the fetches the window's focus asks for",
+    ),
+    (
+        "app/src-tauri/src/routedsessions.rs",
+        "COMMITS_FETCHED_AT_MOST_EVERY",
+        Internal,
+        "how purlis waits or looks: the gap between the fetches a pool's commits ask for, the last of them always fetched (#9796)",
+    ),
     (
         "crates/host/src/code.rs",
         "TRANSFER_WITHIN",

@@ -45,7 +45,7 @@ use crate::runners::{ClusterKept, ClusterPool, Kept, Pool};
 
 mod allows;
 pub use allows::{
-    Granted, IN_CONFIG, NotTaken, OLD_IN_CONFIG, OptIns, Standing, Thing, ToolGranted,
+    ANCHOR_KIND, Granted, IN_CONFIG, NotTaken, OLD_IN_CONFIG, OptIns, Standing, Thing, ToolGranted,
     ToolStanding, ToolUse, bound_changes, day_said, declaration_digest, pool_no_longer_holds,
     pool_no_longer_holds_with, things_said,
 };

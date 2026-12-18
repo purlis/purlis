@@ -4063,7 +4063,7 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
     let (root, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let browsers = crate::chatbrowsers::ChatBrowsers::default()
         .keeping_answers(root.path(), Some(config.path()));
-    browsers.pool_opt_ins().allow_tool(
+    let kept = browsers.pool_opt_ins().allow_tool(
         &purlis_core::poollogins::ToolUse {
             project: root.path(),
             persona: "devops",
@@ -4084,6 +4084,7 @@ fn a_tools_standing_allow_is_listed_says_when_it_no_longer_holds_and_remove_take
         },
         1_800_000_000,
     );
+    assert!(kept);
 
     let rows = pool_tool_rows(root.path(), &browsers);
 

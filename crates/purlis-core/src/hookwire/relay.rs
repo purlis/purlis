@@ -53,8 +53,9 @@ use std::time::{Duration, Instant};
 
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
-    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitRefused, Doing, HarnessReason,
-    Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput,
+    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
+    HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall,
+    Touching, TurnOutput,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -94,6 +95,9 @@ pub enum Heard {
     Output(TurnOutput),
     /// A [`HarnessReason`]. Nothing is replied.
     Reason(HarnessReason),
+    /// A [`CommitMade`], said by the host that made it (#9796). Nothing is replied. A window
+    /// older than it drops a kind it does not know, and fetches as the chat ends.
+    Committed(CommitMade),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -127,6 +131,7 @@ impl Heard {
             Heard::Doing(doing) => Some(doing.chat),
             Heard::Output(output) => Some(output.chat),
             Heard::Reason(said) => Some(said.chat),
+            Heard::Committed(made) => Some(made.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -779,6 +784,11 @@ impl Relaying {
             if let Err(why) = self.taken(ask.chat, &line) {
                 tracing::info!("purlis: the window was not told of a refused commit: {why}");
             }
+        }
+        // The window fetches it with the chat still open (#9796), and the chat's answer waits
+        // for none of that.
+        if let Answer::Said { .. } = &answer {
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
         }
         Some(answer)
     }
@@ -1733,6 +1743,8 @@ impl Heeding {
             Heard::Doing(doing) => (self.hearing.doing)(doing),
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
+            // The window takes it as it comes, ahead of this hearing: no socket line is one.
+            Heard::Committed(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

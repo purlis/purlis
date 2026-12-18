@@ -23,7 +23,9 @@ use purlis_core::forge::mergestance::MergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Outcome, Refusal, Refused, RequestHead};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{Auth, Objects, Scene, graphql, headers, is_refused, push_body};
+use crate::support::forge_proxy::{
+    Auth, Objects, STAND_IN_NONE_SAID, Scene, graphql, headers, is_refused, push_body,
+};
 
 /// What a refusal says when nobody was asked.
 const NOBODY_ASKED: &str = "Nobody was asked, so it will not happen.";
@@ -529,6 +531,37 @@ fn a_caller_that_did_not_prove_itself_is_told_nothing_of_where_its_request_went(
     assert!(
         counted.lock().unwrap().is_empty(),
         "an unproven caller counts nothing"
+    );
+}
+
+#[test]
+fn a_refusal_with_no_sign_in_tells_the_chat_its_sources_reason_and_an_unproven_caller_none() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let head = RequestHead::new(
+        "POST",
+        "api.github.com",
+        443,
+        "/repos/acme/app/issues/7/comments",
+    );
+    let proven = headers(Auth::Bearer(s.a_sentinel.expose()));
+
+    assert_eq!(
+        s.proxy
+            .refused_said(&s.a, &head, &proven, Refusal::NoCredential)
+            .as_deref(),
+        Some(format!("{STAND_IN_NONE_SAID} api.github.com").as_str()),
+        "the chat is told why there was no sign-in (#9729)"
+    );
+    assert_eq!(
+        s.proxy.refused_said(
+            &s.a,
+            &head,
+            &headers(Auth::Bearer("not-the-sentinel")),
+            Refusal::NoCredential
+        ),
+        None,
+        "an unproven caller is told the general advice alone"
     );
 }
 

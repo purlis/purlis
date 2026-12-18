@@ -2640,6 +2640,7 @@ const SCENES: &[(&str, &str, &str)] = &[
     ("github", "forge_protects_branch", "failed"),
     ("github", "forge_protects_branch", "workflows"),
     ("github", "forge_protects_branch", "code_scanning"),
+    ("github", "forge_protects_branch", "unknown_type"),
     ("gitlab", "forge_protects_branch", "wildcard"),
     ("gitlab", "forge_protects_branch", "none"),
     ("gitlab", "forge_protects_branch", "failed"),
@@ -6570,6 +6571,21 @@ mod forge_protects_branch_scenes {
         }
     }
 
+    /// A rule of a type purlis does not know (one GitHub adds later) protects the branch: only
+    /// the types purlis knows to shape a write alone are left to the chat (#9851).
+    #[test]
+    fn a_github_rule_of_a_type_purlis_does_not_know_protects_the_branch() {
+        purlis_core::unsteered!();
+        for how in HOWS {
+            let (backend, me, check) = scene("github", "unknown_type", how);
+            assert_eq!(
+                backend.forge_protects_branch(&me, "acme/api", "main"),
+                Ok(BranchRules::Protected)
+            );
+            check();
+        }
+    }
+
     #[test]
     fn a_failed_read_of_githubs_rules_is_an_error() {
         purlis_core::unsteered!();
@@ -6635,7 +6651,7 @@ mod forge_protects_branch_scenes {
     }
 
     /// For a name not made yet, a sign-in below Maintainer cannot learn the rules: the answer
-    /// says so, and purlis's own list decides. GitLab enforces its rules on such a sign-in.
+    /// says so, and the route refuses the push (#9851).
     #[test]
     fn below_maintainer_a_gitlab_name_not_made_yet_has_unreadable_rules() {
         purlis_core::unsteered!();

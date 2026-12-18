@@ -226,9 +226,11 @@ mod opener;
 mod overlimit;
 mod panels;
 mod panics;
+mod passon;
 mod pasteread;
 mod pausing;
 mod personas;
+mod phones;
 mod piecefiles;
 mod pin;
 mod pinproposals;
@@ -273,6 +275,7 @@ mod runnerdispatches;
 mod runnerfiles;
 mod runnerlinks;
 mod runnerlog;
+mod runnerresume;
 mod runnerwrites;
 mod sandboxchoose;
 mod sandboxing;
@@ -3351,6 +3354,45 @@ async fn chats_level_why(
     .await
 }
 
+/// **What each chat the person runs without the sandbox passes on to its own persona's tasks**
+/// (#7612 part 2): which way its question went, the tasks waiting on it, and a policy that keeps
+/// every task sandboxed. A read of this app's memory, and of the project's policy, on a blocking
+/// thread.
+#[tauri::command]
+#[specta::specta]
+async fn chats_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<Vec<passon::PassOnShown>, String> {
+    let held = planes.held(&plane)?;
+    crate::answer(
+        "chats_pass_on",
+        "reading what the chats pass on",
+        move || Ok(passon::shown(&held)),
+    )
+    .await
+}
+
+/// **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
+/// of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
+/// waiting on it. Their press in the window alone, audited before anything changes; the tasks
+/// waiting then start, and the asking chats are told.
+#[tauri::command]
+#[specta::specta]
+async fn answer_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    run: bool,
+    seen: Vec<String>,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("answer_pass_on", "answering about the sandbox", move || {
+        passon::answer(&held, root, run, &seen)
+    })
+    .await
+}
+
 /// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's answer to
 /// the one question every place a chat is shown asks, for this one chat's next run, on its
 /// conversation. Audited as any opt-out is (`trust.sandbox.off`), with the `reason` they typed, and
@@ -4428,7 +4470,7 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
-            Some(config) => hosting
+            Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
                 .relaying_with(runnerlinks::relays_to(config.clone()))
                 // The kill switch reaches every runner this machine keeps (#2051).
@@ -4438,6 +4480,25 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             None => hosting,
         };
         purlis_core::browsers::given_to(hosting)
+    }
+}
+
+/// `hosting`, keeping the phones paired with this machine and the route they come in on (#9758,
+/// #9759, ADR 0136): the person's own host's alone, never a runner's, which `purlis serve` builds.
+/// Where this machine has no id to name itself by, it pairs none.
+#[cfg(unix)]
+fn keeping_phones(hosting: purlis_host::Hosting, config: &std::path::Path) -> purlis_host::Hosting {
+    match purlis_core::machine::device_id(config) {
+        Ok(home) => hosting
+            .keeping_phones_in(&purlis_core::machine::dir(config), &home)
+            // Listens on nothing until the person turns it on (#9759).
+            .routing_phones(phones::Here {
+                config: config.to_path_buf(),
+            }),
+        Err(why) => {
+            tracing::warn!("purlis: no phone is let in, as this machine has no id: {why}");
+            hosting
+        }
     }
 }
 

@@ -19,6 +19,7 @@ fn a_task(chat: u32, name: &str, brief: &str) -> Wanted {
         moved: None,
         long: false,
         start: None,
+        lapsed: false,
     }
 }
 

@@ -363,6 +363,8 @@ pub enum AnsweredBy {
     Window,
     /// The person, from a shell (`purlis inbox`).
     Inbox,
+    /// The person, on a paired phone (#9758): which one is in that action's own event.
+    Phone,
     /// No person: what the forge said of a merge ask's request settled it (#9038), as
     /// [`Answer::AlreadyQueued`], [`Answer::AlreadyMerged`], [`Answer::AlreadyClosed`],
     /// [`Answer::HeadMoved`] or [`Answer::Conflicts`].
@@ -374,6 +376,7 @@ impl From<crate::harness::asks::Answerer> for AnsweredBy {
         match by.scope() {
             crate::harness::asks::HumanScope::LocalUi => Self::Window,
             crate::harness::asks::HumanScope::Approval => Self::Inbox,
+            crate::harness::asks::HumanScope::Phone => Self::Phone,
         }
     }
 }

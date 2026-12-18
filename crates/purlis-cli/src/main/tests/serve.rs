@@ -6,8 +6,8 @@ use std::time::Duration;
 
 /// How long `purlis serve <args>` is left without a link before it suspends, as parsed.
 fn asked(args: &[&str]) -> Result<Option<Duration>, clap::Error> {
-    let words = ["purlis", "serve"].iter().chain(args).copied();
-    match Cli::try_parse_from(words)?.command {
+    let words = [&["purlis", "serve"][..], args].concat();
+    match parsing::parsed(&words)?.command {
         Command::Serve {
             suspends_unlinked, ..
         } => Ok(suspends_after(suspends_unlinked)),
@@ -47,8 +47,8 @@ fn serve_refuses_a_time_a_pool_could_not_keep() {
 /// What `purlis serve <args>` was asked to do with its host: install it, remove it, or serve it
 /// as a service manager's.
 fn kept(args: &[&str]) -> Result<(bool, bool, bool), clap::Error> {
-    let words = ["purlis", "serve"].iter().chain(args).copied();
-    match Cli::try_parse_from(words)?.command {
+    let words = [&["purlis", "serve"][..], args].concat();
+    match parsing::parsed(&words)?.command {
         Command::Serve {
             install,
             remove,

@@ -4,5 +4,7 @@
   moves a branch, its forge route now asks GitHub (rulesets and branch protection) or GitLab
   (protected branches) whether a rule covers it, and refuses the push if one does, as it already
   did for the branches purlis protects. If the rules can't be read, the push is refused too, and
-  the chat is told to try again or ask you to push. A GitLab sign-in below Maintainer, which
-  GitLab doesn't show its rules to, still pushes new branches: GitLab enforces its rules on it.
+  the chat is told to try again or ask you to push. GitLab shows its rules only to a Maintainer,
+  so under a sign-in below that a chat pushes to branches that exist and aren't protected, but
+  makes no new one: make the branch yourself and let the chat push it, or sign in as a
+  Maintainer.

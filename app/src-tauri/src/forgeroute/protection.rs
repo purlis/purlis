@@ -15,10 +15,10 @@
 //! - **Fail closed.** A repo the run has no record of, a forge that could not be asked and an
 //!   answer that cannot be read are an `Err`, and the core refuses the push.
 //! - **Rules the sign-in may not read** ([`BranchRules::Unreadable`]: GitLab's `401` or `403`
-//!   below Maintainer, for a name not made yet) protect nothing here: purlis's own list, which
-//!   the core reads first, decides. The repo is noted as one whose forge rules are unread
-//!   ([`RunProtection::rules_unread`]), and the doctor's `forge route` row names it. GitLab
-//!   still enforces its rules on such a sign-in, which cannot bypass them.
+//!   below Maintainer, for a name not made yet) are an `Err` too, so the core refuses the push
+//!   (#9851): a rule may admit the sign-in's role, and the push would then make a protected
+//!   branch. The repo is noted as one whose forge rules are unread
+//!   ([`RunProtection::rules_unread`]), and the doctor's `forge route` row names it.
 //! - **Kept briefly** ([`KEPT_FOR`]), per repo and branch: a push names a branch again within
 //!   seconds (a retry, a fix pushed on top), and a rule the person adds is seen within a
 //!   minute. A read that failed is not kept, so the next push asks again.
@@ -106,7 +106,8 @@ impl RunProtection {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(format!("{}/{}", key.0, key.1));
-                false
+                // Not kept: a branch the person makes meanwhile is read by its own flag next time.
+                return Err("the sign-in may not read the forge's branch rules".to_owned());
             }
         };
         let mut kept = self.kept();
@@ -118,7 +119,7 @@ impl RunProtection {
     }
 
     /// `host/path` of each of the run's repos whose forge rules its sign-in could not read: there
-    /// only purlis's own list held a chat's new branches.
+    /// a chat's push makes no new branch.
     pub fn rules_unread(&self) -> Vec<String> {
         self.unread
             .lock()
@@ -187,14 +188,15 @@ mod tests {
         assert_eq!(answers.asked.load(Ordering::SeqCst), 0);
     }
 
+    /// #9851: a rule the sign-in may not read may admit its role, so a new name is refused, as a
+    /// read that failed is, and asked again at the next push. The repo is marked for the doctor.
     #[test]
-    fn rules_the_sign_in_may_not_read_leave_purlis_own_list_to_decide_and_mark_the_repo() {
-        let (run, _) = run(Ok(BranchRules::Unreadable));
+    fn rules_the_sign_in_may_not_read_refuse_a_new_name_and_mark_the_repo() {
+        let (run, answers) = run(Ok(BranchRules::Unreadable));
         assert!(run.rules_unread().is_empty());
-        assert_eq!(
-            run.protects("github.com", "acme/app", "task/new"),
-            Ok(false)
-        );
+        assert!(run.protects("github.com", "acme/app", "task/new").is_err());
+        assert!(run.protects("github.com", "acme/app", "task/new").is_err());
+        assert_eq!(answers.asked.load(Ordering::SeqCst), 2);
         assert_eq!(run.rules_unread(), ["github.com/acme/app"]);
     }
 }

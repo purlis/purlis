@@ -55,6 +55,7 @@ mod listen;
 mod mcp;
 mod memory;
 mod permission;
+mod phone;
 mod piece;
 mod policy;
 mod pool;
@@ -505,6 +506,10 @@ enum Command {
         #[arg(long, value_name = "DRAFT")]
         from: std::path::PathBuf,
     },
+
+    /// The phones paired with this computer: list them, or remove one.
+    #[command(subcommand)]
+    Phone(phone::PhoneCommand),
 
     /// A pool's limits: list them, set one, or return one to the default.
     #[command(subcommand)]
@@ -1669,6 +1674,8 @@ fn read_only_standing(command: &Command) -> ReadOnly {
         )
         // This machine's pools, in its config home: nothing of a project's.
         | Command::Pool(_)
+        // The phones paired with this machine, which its session host keeps.
+        | Command::Phone(_)
         // This machine's signing key, in its keychain: nothing of a project's.
         | Command::Signing(_)
         // This machine's themes and the theme folders of the plane and its workspaces: read
@@ -4056,6 +4063,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
             | ProfileCommand::Authenticate { .. }
             | ProfileCommand::SignOut { .. },
         )
+        | Command::Phone(_)
         | Command::Pool(_)
         | Command::Signing(_)
         | Command::Vault(_) => {
@@ -6121,6 +6129,8 @@ fn main() -> ExitCode {
         Command::Stop { .. } => return stop_every_agent(),
         // A pool is this machine's, kept in its config home: no project is looked for.
         Command::Pool(command) => return pool::run(command),
+        // The phones are this machine's, kept by its session host: no project is looked for.
+        Command::Phone(command) => return phone::run(command),
         // The signing key is this machine's, kept in its keychain: no project is looked for.
         Command::Signing(command) => return signing::run(command),
         // `theme` reads this machine's themes, and the plane's when it runs in one, and needs
@@ -6629,6 +6639,10 @@ fn home_spelled(folder: &std::path::Path) -> String {
         None => folder.display().to_string(),
     }
 }
+
+#[cfg(test)]
+#[path = "main/tests/parsing.rs"]
+mod parsing;
 
 #[cfg(test)]
 #[path = "main/tests/core_words.rs"]

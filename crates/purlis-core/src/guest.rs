@@ -118,24 +118,92 @@ fn mirrors(plane: &Path) -> Vec<&'static str> {
 /// (only "not there" and "a component is not a directory" prove it,
 /// [`crate::worktree::listing::exists`]), or it is under a root the plane is no longer copied
 /// from ([`mirrors`]). For the generated [`SETTINGS`], whether the plane stopped generating
-/// them ([`stopped_generating`]).
-fn stopped_having(plane: &Path, rel: &str) -> bool {
+/// them ([`stopped_generating`]), looked at as `look` says.
+fn stopped_having(plane: &Path, rel: &str, look: Look) -> bool {
     if rel == SETTINGS {
-        return stopped_generating(plane);
+        return stopped_generating(plane, look);
     }
     !under(&mirrors(plane), rel)
         || crate::worktree::listing::exists(&plane.join(rel)) == Some(false)
 }
 
-/// Whether the plane at `plane` stopped generating the [`SETTINGS`] a checkout gets: its own
-/// file is proved gone, or it is read and holds nothing that travels. A file it cannot read or
-/// parse is one somebody is holding ([`layer::held`]), never one the project stopped having.
-fn stopped_generating(plane: &Path) -> bool {
+/// How long the project's [`SETTINGS`] must stay gone, with git at rest, before a copy is
+/// withdrawn: longer than git takes to write one file back.
+const SETTLED_FOR: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// **How the project's [`SETTINGS`] are looked at** before a copy of them is taken for one the
+/// project stopped generating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// For a read that changes nothing, such as a status: once, with git at rest, never
+    /// waiting.
+    Glance,
+    /// Before a withdrawal: gone on a settled tree, [`SETTLED_FOR`] apart.
+    Settled,
+}
+
+/// Whether the plane at `plane` stopped generating the [`SETTINGS`] a checkout or a workspace
+/// folder gets: its own file is proved gone on a settled tree, or it is read, with git at rest,
+/// and holds nothing that travels. A file it cannot read or parse is one somebody is holding
+/// ([`layer::held`]), never one the project stopped having.
+pub(crate) fn stopped_generating(plane: &Path, look: Look) -> bool {
+    match look {
+        Look::Glance => stopped_generating_after(plane, None::<fn()>),
+        Look::Settled => stopped_generating_after(plane, Some(|| std::thread::sleep(SETTLED_FOR))),
+    }
+}
+
+/// [`stopped_generating`], with `settle` what passes between the two reads of a file that is
+/// gone, none for a [`Look::Glance`]. **Gone only on a settled tree**: a pull, merge, rebase,
+/// cherry-pick or revert may take the file away to write it back, or stop on a commit whose
+/// settings hold nothing, so it counts only while git is writing nothing, on both sides of each
+/// read of the file, and only where it is still gone after the settle.
+fn stopped_generating_after(plane: &Path, settle: Option<impl FnOnce()>) -> bool {
+    let at_rest = || !git_is_rewriting(plane);
+    let gone = || crate::worktree::listing::exists(&plane.join(SETTINGS)) == Some(false);
+    if !at_rest() {
+        return false;
+    }
     match crate::worktree::listing::exists(&plane.join(SETTINGS)) {
-        Some(false) => true,
-        Some(true) => !layer::held(plane) && layer::settings_document(plane).is_none(),
+        Some(false) => {
+            if let Some(settle) = settle {
+                if !at_rest() {
+                    return false;
+                }
+                settle();
+                if !(at_rest() && gone()) {
+                    return false;
+                }
+            }
+            at_rest()
+        }
+        Some(true) => {
+            let says_nothing = !layer::held(plane) && layer::settings_document(plane).is_none();
+            says_nothing && at_rest()
+        }
         None => false,
     }
+}
+
+/// What git leaves in its directory while it is part way through writing a tree: its index's
+/// lock, and a merge's, rebase's, cherry-pick's or revert's state, a sequence of picks included.
+const GIT_AT_WORK: [&str; 7] = [
+    "index.lock",
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+];
+
+/// Whether git is part way through writing the tree at `root`, or the repository it is a folder
+/// of ([`GIT_AT_WORK`]). False where `root` is in no checkout.
+fn git_is_rewriting(root: &Path) -> bool {
+    let Some(dir) = root.ancestors().find_map(git_dir) else {
+        return false;
+    };
+    GIT_AT_WORK.iter().any(|name| dir.join(name).exists())
 }
 
 /// The delimiters of charter's managed block in a checkout's `info/exclude`.
@@ -668,11 +736,25 @@ fn retired_mirrors(
     offered: &BTreeMap<String, Vec<String>>,
     tracked: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
+    retired_mirrors_as(plane, tree, want, record, offered, tracked, Look::Settled)
+}
+
+/// [`retired_mirrors`], with the project's settings looked at as `look` says. Whether the
+/// project stopped having a path is asked last, after every cheap reading, so a copy that is
+/// edited, committed or not purlis's never waits on a settle.
+fn retired_mirrors_as(
+    plane: &Path,
+    tree: &Path,
+    want: &BTreeMap<String, String>,
+    record: &layer::Record,
+    offered: &BTreeMap<String, Vec<String>>,
+    tracked: &dyn Fn(&str) -> bool,
+    look: Look,
+) -> Vec<String> {
     record
         .paths()
         .filter(|rel| withdrawable(rel) && !want.contains_key(rel.as_str()))
         .filter(|rel| offered.contains_key(rel.as_str()))
-        .filter(|rel| stopped_having(plane, rel))
         .filter(|rel| {
             own_text(tree, rel).is_some_and(|text| {
                 let d = digest(&text);
@@ -680,6 +762,7 @@ fn retired_mirrors(
             })
         })
         .filter(|rel| !tracked(rel))
+        .filter(|rel| stopped_having(plane, rel, look))
         .cloned()
         .collect()
 }
@@ -717,8 +800,8 @@ fn withdraw_mirrors(
     let gone: Vec<String> = record
         .paths()
         .filter(|rel| withdrawable(rel) && !want.contains_key(rel.as_str()))
-        .filter(|rel| stopped_having(plane, rel))
         .filter(|rel| crate::worktree::listing::exists(&tree.join(rel.as_str())) == Some(false))
+        .filter(|rel| stopped_having(plane, rel, Look::Settled))
         .cloned()
         .collect();
     for rel in gone {
@@ -870,7 +953,7 @@ fn standing(
         })
         .collect();
     rows.extend(
-        retired_mirrors(plane, tree, want, &record, offered, tracked)
+        retired_mirrors_as(plane, tree, want, &record, offered, tracked, Look::Glance)
             .into_iter()
             .map(|rel| (rel, "unwanted")),
     );
@@ -4113,6 +4196,129 @@ mod tests {
         }));
         assert!(!mirrored_path(SETTINGS));
         assert!(!mirrored_path(".claude/agentsx/a.md"));
+    }
+
+    /// **The project's settings are taken for gone only on a settled tree**: while git is part
+    /// way through a pull, a merge or a rebase it may have taken the file away to write it back,
+    /// so nothing is withdrawn then, nor where the file is back after a short settle.
+    #[test]
+    fn the_generated_settings_are_withdrawn_only_when_the_project_file_is_gone_on_a_settled_tree() {
+        let (_dir, plane, _tree, _record) = mirrored_once(SETTINGS, "{}\n");
+        let git = plane.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+
+        let settled = |plane: &Path, settle: fn()| stopped_generating_after(plane, Some(settle));
+        // The control: gone, with git at rest, and still gone after the settle.
+        assert!(settled(plane.as_path(), || {}));
+
+        // Git is writing the tree: its index is locked, or a merge, rebase, cherry-pick, revert
+        // or a sequence of picks is under way.
+        for busy in GIT_AT_WORK {
+            let at = git.join(busy);
+            let a_folder = busy.starts_with("rebase") || busy == "sequencer";
+            if a_folder {
+                std::fs::create_dir_all(&at).unwrap();
+            } else {
+                std::fs::write(&at, "").unwrap();
+            }
+            assert!(git_is_rewriting(&plane), "{busy}");
+            assert!(!settled(plane.as_path(), || {}), "{busy}");
+            assert!(!stopped_generating(&plane, Look::Glance), "{busy}");
+            if a_folder {
+                std::fs::remove_dir_all(&at).unwrap();
+            } else {
+                std::fs::remove_file(&at).unwrap();
+            }
+        }
+        for named in ["CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"] {
+            assert!(GIT_AT_WORK.contains(&named), "{named}");
+        }
+        assert!(!git_is_rewriting(&plane));
+
+        // Git starts writing during the settle.
+        let lock = git.join("index.lock");
+        let plane_at = plane.clone();
+        assert!(!stopped_generating_after(
+            &plane,
+            Some(|| std::fs::write(plane_at.join(".git/index.lock"), "").unwrap())
+        ));
+        std::fs::remove_file(&lock).unwrap();
+
+        // The file is back after the settle: a pull wrote it again.
+        assert!(!stopped_generating_after(
+            &plane,
+            Some(|| write_into(&plane_at, SETTINGS, "{}\n").unwrap())
+        ));
+    }
+
+    /// **A project file that says nothing is taken for one only with git at rest**: a rebase
+    /// that stops on a commit whose settings hold no rules has not stopped generating them.
+    #[test]
+    fn a_settings_file_that_says_nothing_is_read_so_only_with_git_at_rest() {
+        let (_dir, plane, _tree, _record) = mirrored_once(SETTINGS, "{}\n");
+        let git = plane.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        write_into(&plane, SETTINGS, "{\"hooks\": {}}\n").unwrap();
+        assert!(stopped_generating(&plane, Look::Glance), "the control");
+        std::fs::create_dir_all(git.join("rebase-merge")).unwrap();
+        assert!(!stopped_generating(&plane, Look::Glance));
+        assert!(!stopped_generating_after(&plane, Some(|| {})));
+    }
+
+    /// **A project in a folder of a repository** is read by that repository's git.
+    #[test]
+    fn a_project_in_a_folder_of_a_repository_is_read_by_its_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("services/api");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        assert!(!git_is_rewriting(&project));
+        std::fs::write(dir.path().join(".git/MERGE_HEAD"), "").unwrap();
+        assert!(git_is_rewriting(&project));
+    }
+
+    /// **A read that changes nothing never waits on the settle**, and the cheap readings come
+    /// before it: a copy somebody edited is never kept waiting.
+    #[test]
+    fn a_status_never_waits_on_the_settle_and_an_edited_copy_never_does() {
+        let (_dir, plane, tree, record) = mirrored_once(SETTINGS, "{}\n");
+        assert!(stopped_generating_after(&plane, None::<fn()>));
+        assert!(stopped_generating(&plane, Look::Glance));
+        let offered = offered_as(&record);
+        let want = BTreeMap::new();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            retired_mirrors_as(
+                &plane,
+                &tree,
+                &want,
+                &record,
+                &offered,
+                &untracked,
+                Look::Glance
+            ),
+            [SETTINGS]
+        );
+        std::fs::write(tree.join(SETTINGS), "{\"env\": {}}\n").unwrap();
+        assert!(
+            retired_mirrors_as(
+                &plane,
+                &tree,
+                &want,
+                &record,
+                &offered,
+                &untracked,
+                Look::Settled
+            )
+            .is_empty()
+        );
+        assert!(started.elapsed() < SETTLED_FOR, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_folder_that_is_no_checkout_is_never_taken_for_one_git_is_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!git_is_rewriting(dir.path()));
     }
 
     #[cfg(unix)]

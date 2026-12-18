@@ -419,3 +419,7 @@ loopback address; a release build refuses one, and a test proves that.
 | #9758 | the `phone` scope, the phone records, the keys, the signatures, removal |
 | #9759 | the route and its listener |
 | #9760 | pairing |
+
+## Amendments
+
+Each is a file of its own, by its date, in [`0136/`](0136/).

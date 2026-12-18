@@ -836,6 +836,7 @@ describe("the one list of actions", () => {
       "Your settings: This machine",
       "Your settings: Browsers",
       "Your settings: Pools",
+      "Your settings: Phones",
       "Your settings: Accounts",
       "Your settings: Profiles",
       "Your settings: Previews",
@@ -2945,8 +2946,8 @@ describe("the palette at fifty chats", () => {
     // Detailed remote log for one hour, a setting's row. 1498 since #7637: the project's Chats
     // group and its Hibernate after, a setting's row. 1500 since G12a (#7208): the project's
     // Repo locks group and its lock row, a setting's row. 1501 since W6: Open work, for the
-    // workspace in front.
-    expect(offers).toHaveLength(1501);
+    // workspace in front. 1506 since #9759: Your settings: Phones, and its four settings' rows.
+    expect(offers).toHaveLength(1506);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(
@@ -3922,10 +3923,12 @@ describe("Restart chat on a chat (#1428)", () => {
   });
 
   it("is below the line in the chat's list, first, above Start fresh, Hibernate and End…", () => {
-    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 6)).toEqual([
+    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 7)).toEqual([
       "chat.restart:7",
       "chat.unsandbox:7",
       "chat.sandbox:7",
+      // What a chat without the sandbox passes on to its tasks (#7612 part 2), beside it.
+      "chat.passon:7",
       "chat.fresh:7",
       // The first of the ways to stop it, which `menuModel` folds under Stop ▸ (#7877).
       "chat.hibernate:7",

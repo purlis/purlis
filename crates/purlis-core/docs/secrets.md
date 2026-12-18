@@ -211,6 +211,8 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
 
   A call that only reads then leaves the write token out. A variable it leaves out is not set in
   the run, not even to the chat's own value. The Allow's line says which values are optional.
+  A run hands at least one value, so `optional = true` on a tool's only value is refused when
+  the project file loads (#9747).
   Leave a server's address, or anything else that says where a credential goes, without it. A tool is written one way or the other, never both; it takes at most 16 values, each in a
   variable of its own.
 

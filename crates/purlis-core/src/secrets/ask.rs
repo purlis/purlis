@@ -2003,8 +2003,8 @@ impl super::cmd::Io for AddSaid {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> crate::secrets::Zeroizing<String> {
+        crate::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _prompt: &str) -> String {
         String::new()

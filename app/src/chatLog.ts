@@ -204,6 +204,7 @@ const SETTLED_SAID: Readonly<Record<string, string>> = {
 const BY_SAID: Readonly<Record<string, string>> = {
   window: "by you in the window",
   inbox: "by you from purlis inbox",
+  phone: "by you on your phone",
 };
 
 /** **An ask, as one row draws it** (R-229): its raise, and its answer once there is one. */

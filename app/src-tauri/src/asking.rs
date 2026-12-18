@@ -3140,9 +3140,16 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
         .changed
         .as_ref()
         .map_or_else(String::new, |(at, changed)| {
+            let day = purlis_core::poollogins::day_said(*at);
+            // A new seal key is no change to the pool or the tool: it is said as itself (#9741).
+            if changed.contains(&purlis_core::poollogins::Thing::SealKey) {
+                return format!(
+                    "You always allowed this on {day}. Since then purlis made a new seal key on \
+                     this machine, so it cannot vouch for that Allow and asks again. "
+                );
+            }
             format!(
-                "You always allowed this on {}. Since then {} changed, so purlis asks again. ",
-                purlis_core::poollogins::day_said(*at),
+                "You always allowed this on {day}. Since then {} changed, so purlis asks again. ",
                 purlis_core::poollogins::things_said(changed)
             )
         });

@@ -1106,10 +1106,10 @@ impl Requests for GitLab {
     /// each is an error, so the push is refused, never let through on a list read in part.
     ///
     /// **A sign-in that may not read the rules** (GitLab answers `401` or `403` on
-    /// `protected_branches` below Maintainer) is not refused for it: the branch's own
-    /// `protected` (`repository/branches/{branch}`, which a Developer reads) answers for a
-    /// branch that exists, and a name not made yet is [`BranchRules::Unreadable`]. Such a
-    /// sign-in cannot bypass a rule, so GitLab enforces them itself. Any other failure (a `5xx`,
+    /// `protected_branches` below Maintainer) is not an error: the branch's own `protected`
+    /// (`repository/branches/{branch}`, which a Developer reads) answers for a branch that
+    /// exists, and a name not made yet is [`BranchRules::Unreadable`], which the route refuses:
+    /// a rule may admit the sign-in's role (#9851). Any other failure (a `5xx`,
     /// a timeout, a rate limit, an answer of the wrong shape) stays an error.
     fn forge_protects_branch(
         &self,

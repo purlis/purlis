@@ -701,6 +701,12 @@ export const commands = {
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
 	putAwayTaskQuiet: __WINDOW_ONLY_RESULT,
 	buildSlots: __WINDOW_ONLY_RESULT,
+	phonesShown: __WINDOW_ONLY_RESULT,
+	removePhone: __WINDOW_ONLY_RESULT,
+	setPhoneRoute: __WINDOW_ONLY_RESULT,
+	pairPhone: __WINDOW_ONLY_RESULT,
+	confirmPhone: __WINDOW_ONLY_RESULT,
+	cancelPhonePairing: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -967,6 +973,8 @@ export const commands = {
 } | null, string>(__TAURI_INVOKE("chats_on_older_sandbox", { plane })),
 	chatsLevelWhy: __WINDOW_ONLY_RESULT,
 	restartChatWithoutSandbox: __WINDOW_ONLY_RESULT,
+	chatsPassOn: __WINDOW_ONLY_RESULT,
+	answerPassOn: __WINDOW_ONLY_RESULT,
 	moveChat: __WINDOW_ONLY_RESULT,
 	moveChatNow: __WINDOW_ONLY_RESULT,
 	/**  **This project's chat moves** (#2048), as the window draws them when it is drawn anew. */
@@ -11446,6 +11454,43 @@ export type PartsManifest = {
 	families: ManifestFamily[],
 };
 
+/**
+ *  **One root, as the window draws it** (#7612): its tab's words, its menu's row, and the Ask on
+ *  its pane and in Asks.
+ */
+export type PassOnShown = {
+	/**  The root chat's session. */
+	session: number,
+	/**  Its name as its tab shows it. Data, drawn as text. */
+	name: string,
+	/**  The persona its tasks would run as. */
+	persona: string,
+	state: PassOnState,
+	/**
+	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
+	 *  own name, drawn as text.
+	 */
+	waiting: string[],
+	/**
+	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
+	 *  nothing is offered. Null where none does.
+	 */
+	held: string | null,
+};
+
+/**  **Which way a root's question stands**, as its tab says it. */
+export type PassOnState = 
+/**  None of its tasks has asked yet. */
+"not_asked" | 
+/**  Its tasks wait for the person. */
+"asked" | 
+/**  Nobody answered within ten minutes: its tasks started sandboxed. */
+"lapsed" | 
+/**  Its tasks of its persona run without the sandbox too. */
+"run" | 
+/**  Its tasks are kept sandboxed. */
+"kept";
+
 /**  One percentage on the gauge, and the tone its threshold gives it. */
 export type Percent = {
 	/**
@@ -11650,6 +11695,80 @@ export type Phase =
  *  the window offers Close tab, a plain close that grants nothing (D-1361-7).
  */
 "kept_open";
+
+export type PhoneNetworkKind = 
+/**  One with a router: a home's, an office's. */
+"local" | 
+/**  One with none, such as a VPN. */
+"private";
+
+/**  One network the route may be chosen for. */
+export type PhoneNetworkShown = {
+	id: string,
+	kind: PhoneNetworkKind,
+	/**  What this machine calls it. */
+	name: string,
+	/**  Its addresses. */
+	range: string,
+};
+
+/**  How a pairing ended. */
+export type PhonePairingEnded = "paired" | "code_expired" | "not_confirmed" | "wrong_number" | "cancelled" | "phone_left" | "refused" | 
+/**  One a newer host gives, which this window does not know. */
+"other";
+
+/**  The pairing, never its code nor its number. */
+export type PhonePairingShown = {
+	/**  How long the code lives on, or the phone waits. */
+	seconds_left: number | null,
+	/**  Whether a phone used the code. */
+	used: boolean,
+	/**  The name of the phone that waits for its number to be typed. */
+	waiting: string | null,
+	/**  How many connections failed while this code was live. */
+	tried: number,
+	ended: PhonePairingEnded | null,
+};
+
+/**  The route phones come in on. */
+export type PhoneRouteShown = {
+	on: boolean,
+	port: number,
+	/**  The network chosen, whether or not this machine is on it now. */
+	network: PhoneNetworkShown | null,
+	/**  The networks this machine is on now. */
+	networks: PhoneNetworkShown[],
+	/**  The addresses it listens on now. */
+	listening: string[],
+	/**  Why it is on and listens on nothing. */
+	trouble: PhoneRouteTrouble | null,
+};
+
+/**  Why the route is on and listens on nothing. */
+export type PhoneRouteTrouble = "another_network" | "port_taken" | "port_a_chat_may_reach" | "cannot_listen" | "no_key" | 
+/**  One a newer host gives, which this window does not know. */
+"other";
+
+/**  One paired phone. */
+export type PhoneShown = {
+	device: string,
+	/**  The phone's own words, on one line with nothing hidden in them. */
+	name: string,
+	/**  In seconds since 1970. */
+	paired_at: number,
+	/**  In seconds since 1970, where it ever was linked. */
+	last_seen: number | null,
+	linked: boolean,
+};
+
+/**  **The phones, their route and the pairing, as Settings draws them.** */
+export type PhonesShown = {
+	phones: PhoneShown[],
+	/**  None where the session host keeps no route. */
+	route: PhoneRouteShown | null,
+	/**  The pairing, or how the last one ended; none where no code was made since the host began. */
+	pairing: PhonePairingShown | null,
+};
 
 /**  One piece, as the window shows it. */
 export type Piece = {

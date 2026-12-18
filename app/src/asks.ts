@@ -804,7 +804,8 @@ export async function answerTaken(
         // Always allow hands back what it was shown to cover, which the core holds it to.
         if (option === "always") {
           const shown = ask.options.find((one) => one.id === option)?.confirm ?? "";
-          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown);
+          // An Allow held for this run of the app only went through, and says so (#9740).
+          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown).then(saying);
         }
         if (option === "allow") return commands.answerPoolTool(plane, ask.session, path.run, true);
         if (option === "keep") return commands.answerPoolTool(plane, ask.session, path.run, false);

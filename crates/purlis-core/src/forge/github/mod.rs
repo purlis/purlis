@@ -638,19 +638,27 @@ const BRANCH_NOT_FOUND: &str = "Branch not found";
 /// classic protection, protected or not (Q252).
 const NOT_FOUND: &str = "Not Found";
 
-/// The rule types that keep a branch from a chat (#9296): every [`MERGE_GATES`] rule, one that
-/// restricts who may make the branch, and the two that gate a merge on a workflow's or a code
-/// scan's result (`workflows`, `code_scanning`), which an admin's bypass skips as it skips the
-/// others.
-const WRITE_GATES: [&str; 8] = [
-    "pull_request",
-    "required_status_checks",
-    "required_deployments",
-    "merge_queue",
-    "update",
-    "creation",
-    "workflows",
-    "code_scanning",
+/// The rule types that only shape a write to a branch (#9296, #9851): what may be deleted or
+/// force-pushed, the history's shape, signatures, the patterns a commit, an email or a name
+/// must match, the limits on a pushed file's path, extension and size, and the automatic
+/// Copilot review of a pull request. They decide how a write looks, not who the branch is
+/// kept for. Every other type keeps the branch from a chat, a type GitHub adds later included:
+/// it counts until purlis knows it to be one of these.
+const SHAPE_ONLY: [&str; 14] = [
+    "deletion",
+    "non_fast_forward",
+    "required_linear_history",
+    "required_signatures",
+    "commit_message_pattern",
+    "commit_author_email_pattern",
+    "committer_email_pattern",
+    "branch_name_pattern",
+    "tag_name_pattern",
+    "file_path_restriction",
+    "max_file_path_length",
+    "file_extension_restriction",
+    "max_file_size",
+    "copilot_code_review",
 ];
 
 /// How many of a branch's rules purlis asks GitHub for on one page: a page this full may have a
@@ -931,12 +939,13 @@ impl Requests for GitHub {
     }
 
     /// **Whether GitHub's own rules keep `branch` from a chat** (#9296): a rule its rulesets give
-    /// the branch that restricts who makes, updates or merges it ([`WRITE_GATES`]), else any
-    /// classic branch protection of it. `rules/branches/{branch}` applies every ruleset's
-    /// patterns, `~ALL` and fnmatch included, to a name made yet or not, so purlis matches no
-    /// pattern itself. Rules that only shape a write (deletion, force pushes, linear history,
-    /// signatures, message patterns) do not count: GitHub holds the chat to them as it holds
-    /// anyone, and a `~ALL` ruleset of them would otherwise keep every branch from every chat.
+    /// the branch of any type but those that only shape a write ([`SHAPE_ONLY`]), so a type
+    /// purlis does not know counts, else any classic branch protection of it.
+    /// `rules/branches/{branch}` applies every ruleset's patterns, `~ALL` and fnmatch included,
+    /// to a name made yet or not, so purlis matches no pattern itself. The shape-only rules do
+    /// not count: a `~ALL` ruleset of them would otherwise keep every branch from every chat. A
+    /// sign-in on a ruleset's bypass list skips them too, which changes how a write looks, not
+    /// who the branch is kept for.
     ///
     /// Only GitHub's own `404 Branch not protected`, and `404 Branch not found` for a branch not
     /// made yet, are no classic protection. GitHub answers a sign-in without admin access a plain
@@ -968,7 +977,7 @@ impl Requests for GitHub {
             .ok_or_else(|| ForgeError::new(format!("{doing}: GitHub answered no list")))?;
         if rules
             .iter()
-            .any(|rule| WRITE_GATES.contains(&rule["type"].as_str().unwrap_or_default()))
+            .any(|rule| !SHAPE_ONLY.contains(&rule["type"].as_str().unwrap_or_default()))
         {
             return Ok(BranchRules::Protected);
         }

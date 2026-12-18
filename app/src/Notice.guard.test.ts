@@ -807,6 +807,20 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
       "pressed again retries. A runner whose key changed has a Notice of its own",
   },
+  "settings/PairPhone.tsx": {
+    count: 6,
+    why:
+      ACTION +
+      ". Pairing a phone (#9760), inside its dialog: the code being made, how many " +
+      "connections were refused, that a phone scanned it, which phone waits for its number, that " +
+      "it is paired, and why it ended; its New code, Cancel and Done are the ways on",
+  },
+  "settings/phones.tsx": {
+    count: 1,
+    why:
+      "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
+      "under the switch and beside the network and port that change it",
+  },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,
     why:

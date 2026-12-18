@@ -44,6 +44,23 @@ fn nothing_keeps_the_host_running_until_triggers_or_paired_devices_exist() {
     assert_eq!(kept_for(&[]), None);
 }
 
+/// Phone records that cannot be read let no phone in, so they keep no host running either.
+#[cfg(unix)]
+#[test]
+fn phone_records_that_cannot_be_read_keep_no_host_running() {
+    let config = tempfile::tempdir().unwrap();
+    let folder = crate::machine::dir(config.path());
+    // The file the sandbox denies is the one the host keeps.
+    assert_eq!(crate::machine::PHONES_FILE, purlis_host::phones::PHONES);
+    assert_eq!(
+        crate::machine::ROUTE_FILE,
+        purlis_host::phones::route::ROUTE
+    );
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(crate::machine::PHONES_FILE), "not a record").unwrap();
+    assert_eq!(reasons_here(config.path()), Vec::new());
+}
+
 #[test]
 fn why_the_host_keeps_running_names_one_reason_and_counts_more() {
     assert_eq!(

@@ -105,6 +105,12 @@ pub enum Entry {
     },
     /// The kill switch's journal, read again ([`Recorder::kill_switch_read`]).
     KillSwitchRead,
+    /// **What a paired phone did, or had done to it** (#9758, ADR 0136 §6), as one of
+    /// [`PHONE_KINDS`]: composed by the host from the keys the phone's link proved.
+    Phone {
+        kind: String,
+        body: serde_json::Value,
+    },
     /// Use skill…, or a prompt purlis filled in (#5186), typed a skill into chat `number`, unsent (SK-12): the run a prompt that
     /// shows it was sent opens ([`Recorder::skill_typed`]). Nothing is written until then.
     SkillTyped {
@@ -263,6 +269,7 @@ impl Recorder {
                 let config = self.config()?;
                 self.kill_switch_read(&config)
             }
+            Entry::Phone { kind, body } => one(self.phone(&kind, body)),
             Entry::Browser {
                 plane,
                 number,
@@ -321,6 +328,17 @@ impl Recorder {
         })
     }
 }
+
+/// The kinds of event a paired phone has (#9758): it was paired (#9760), linked, was removed, did
+/// something, or was refused before it did; and that of a pairing that paired none.
+pub(super) const PHONE_KINDS: [&str; 6] = [
+    "phone.paired",
+    "phone.linked",
+    "phone.removed",
+    "phone.acted",
+    "phone.refused",
+    "phone.not_paired",
+];
 
 /// What a trust or audited entry may be written as: one of the log's `trust.` kinds (a sandbox
 /// decision, a person's grant or revoke, an applied change), never any other.

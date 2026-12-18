@@ -5319,6 +5319,22 @@ impl Planes {
                 });
             })
         });
+        // **The person's answer on what a chat passes on of its start without the sandbox starts
+        // the tasks waiting on it** (#7612 part 2): on a thread of its own, as an Allow's start
+        // is, since a chat's start takes seconds. Weak for the handoff's reason.
+        held.chats().pass_on().settles_with({
+            let held = Arc::downgrade(&held);
+            let plane = id.clone();
+            let arrivals = Arc::clone(&self.arrivals);
+            Arc::new(move || {
+                let (held, plane, arrivals) = (held.clone(), plane.clone(), Arc::clone(&arrivals));
+                std::thread::spawn(move || {
+                    if let Some(held) = held.upgrade() {
+                        crate::passon::settle(&held, &plane, crate::passon::now(), &*arrivals);
+                    }
+                });
+            })
+        });
         // A dispatch waiting on this machine's memory starts once memory frees, or gives up
         // past the bound (#1467): looked at on a thread of the project's own, which ends with
         // the project. Weak for the handoff's reason.
@@ -5330,6 +5346,10 @@ impl Planes {
                 loop {
                     std::thread::sleep(crate::handoff::MEMORY_LOOKED_AT_EVERY);
                     let Some(held) = held.upgrade() else { break };
+                    // A question about the sandbox nobody answered in ten minutes lets its tasks
+                    // start sandboxed, and a root that ended lets its tasks be decided again
+                    // (#7612 part 2).
+                    crate::passon::settle(&held, &plane, crate::passon::now(), &*arrivals);
                     // A reading stood in for the machine's is a test's, which looks itself.
                     if held.held_dispatches().memory().stood_in() {
                         continue;
@@ -5490,6 +5510,33 @@ impl Planes {
                         .map(|one| purlis_core::secrets::mcpstart::masked(one))
                         .collect();
                     held.tasks().ledger().said_again(chat, said);
+                }
+            })
+        });
+        // A commit a runner made for a chat comes home with the chat still open (#9796). Weak
+        // for the handoff's reason. Noted at once, and asked for on a thread of its own: this is
+        // the link's thread, which an open chat's lock may be waiting on.
+        held.hooks.when_committed({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |made| {
+                let Some(now) = held.upgrade() else {
+                    return;
+                };
+                let chat = made.chat;
+                if !now.chats().committed_there(chat) {
+                    return;
+                }
+                let held = held.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("purlis-commit-home".into())
+                    .spawn(move || {
+                        if let Some(held) = held.upgrade() {
+                            held.chats().bring_home_soon(chat);
+                        }
+                    });
+                if let Err(why) = spawned {
+                    now.chats().asks_home_no_more(chat);
+                    tracing::warn!("purlis: a runner's commit waits for the next fetch: {why}");
                 }
             })
         });

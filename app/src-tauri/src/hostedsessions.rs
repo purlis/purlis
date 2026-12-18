@@ -1778,6 +1778,72 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// Sends `command`, which the host answers with nothing to show.
+    fn phones_done(&self, command: Command) -> Result<(), String> {
+        match self.wait(LINK_WITHIN)?.call(command)? {
+            Answer::Done => Ok(()),
+            other => Err(format!(
+                "the session host answered a phone command with {other:?}"
+            )),
+        }
+    }
+
+    /// **The phones paired with this machine, their route and the pairing** (#9759, #9760).
+    pub(crate) fn phones(&self) -> Result<purlis_session_protocol::phones::PhonesNow, String> {
+        match self.wait(LINK_WITHIN)?.call(Command::Phones)? {
+            Answer::Phones(now) => Ok(*now),
+            other => Err(format!(
+                "the session host answered the paired phones with {other:?}"
+            )),
+        }
+    }
+
+    /// Takes the phone `device` out of those paired, and ends its connection.
+    pub(crate) fn remove_phone(&self, device: String) -> Result<(), String> {
+        self.phones_done(Command::RemovePhone { device })
+    }
+
+    /// Turns the route phones come in on on or off. This process plans chats too, so the port is
+    /// kept from them here as the host keeps it there.
+    pub(crate) fn set_phone_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<(), String> {
+        if let (true, Some(port)) = (on, port)
+            && !purlis_core::sandbox::localport::hold_elsewhere(&[port])
+        {
+            return Err(format!(
+                "a running chat may reach port {port}, so phones cannot use it. Choose another port"
+            ));
+        }
+        self.phones_done(Command::SetRoute { on, network, port })
+    }
+
+    /// Makes a pairing code, and answers its QR code's text.
+    pub(crate) fn pair_phone(&self) -> Result<String, String> {
+        match self.wait(LINK_WITHIN)?.call(Command::PairPhone)? {
+            Answer::PairingCode(mut code) => Ok(std::mem::take(&mut code.text)),
+            other => Err(format!(
+                "the session host answered a pairing code with `{}`",
+                other.word()
+            )),
+        }
+    }
+
+    /// Pairs the phone that waits, where it shows `number`.
+    pub(crate) fn confirm_phone(&self, number: String) -> Result<(), String> {
+        self.phones_done(Command::ConfirmPhone { number })
+    }
+
+    /// Ends the live code, or the pairing that waits.
+    pub(crate) fn cancel_phone_pairing(&self) -> Result<(), String> {
+        self.phones_done(Command::CancelPairing)
+    }
+}
+
 /// What a moving chat's conversation is named by on a link (#2048).
 fn carried(chat: &crate::host::Moving, file: &str) -> purlis_host::Carried {
     purlis_host::Carried {
@@ -5212,6 +5278,8 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
+            // The paired phones: the window asks for them where it shows them (#9758).
+            Told::Pushed(Pushed::PhonesChanged {}) => {}
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }
@@ -8224,6 +8292,52 @@ impl SessionHost for HostedSessions {
                 .map_err(|why| format!("its conversation could not be kept here: {why}"))?;
         }
         Ok(came_back)
+    }
+
+    fn conversation_there(
+        &self,
+        chat: &crate::host::Moving,
+        into: &Path,
+    ) -> Result<Option<String>, String> {
+        let (link, project) = self.moving_link()?;
+        match link.fetch_conversation(&project, &carried(chat, ""), into) {
+            Ok(file) => Ok(Some(file)),
+            Err(why) if why.contains(purlis_core::conversationmove::NOTHING_TO_CARRY) => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The workspace's code goes first, as a start's does: the runner keeps the conversation for
+    /// a folder it has.
+    fn keeps_conversation(
+        &self,
+        chat: &crate::host::Moving,
+        file: &str,
+        from: &Path,
+    ) -> Result<(), String> {
+        let (link, project) = self.link_moving_in()?;
+        self.sends_the_workspace(&link, &project, false, Some(&chat.workspace))?;
+        crate::runnercode::send_conversation(&link, &project, &carried(chat, file), from)
+            .map_err(|why| conversation_not_moved(&why))
+    }
+
+    fn uncommitted_there(
+        &self,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<crate::runnerresume::Uncommitted, String> {
+        use crate::runnerresume::Uncommitted;
+        let (link, project) = self.moving_link()?;
+        Ok(match link.repos_held_within(link.proof_within()) {
+            Ok(Some((repos, unread))) => crate::runnerresume::uncommitted(
+                &self.root,
+                &crate::runnercode::held_of(repos),
+                &unread,
+                &project,
+                chat,
+            ),
+            Ok(None) => Uncommitted::NotSaid("it is too old to list what it holds".to_owned()),
+            Err(why) => return Err(why),
+        })
     }
 
     /// Saved in the session host, where this project's chats run: the window starts no worker

@@ -2811,6 +2811,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::machine::PEERS_FILE),
                 Access::ReadWrite,
             );
+            // The phones paired with this machine and the route they come in on (ADR 0136 §7,
+            // #9758, #9759): they say who is a phone and what listens for one, so chats neither
+            // read nor write them.
+            for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
+                deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
+            }
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,
@@ -9317,6 +9323,7 @@ pub mod local;
 pub mod localport;
 pub mod nat64;
 pub mod opencode;
+pub mod passon;
 pub mod persona;
 pub mod personal;
 pub mod plan;

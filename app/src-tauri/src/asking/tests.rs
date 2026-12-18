@@ -2744,6 +2744,25 @@ fn each_run_of_a_runner_chats_tool_asks_whether_its_values_may_be_sent_for_that_
         "{}",
         again.says
     );
+
+    // A new seal key is said as itself, never as a change to the pool or the tool (#9741).
+    let mut rekeyed = waits(4, false);
+    rekeyed.changed = Some((1_700_000_000, vec![purlis_core::poollogins::Thing::SealKey]));
+    world.pool_tools = vec![rekeyed];
+    let asks = world.asks();
+    let again = asks
+        .iter()
+        .find(|one| one.source == AskSource::PoolTool)
+        .unwrap();
+    assert!(
+        again.says.contains(
+            "Since then purlis made a new seal key on this machine, so it cannot vouch for that \
+             Allow and asks again. Wants to run"
+        ),
+        "{}",
+        again.says
+    );
+    assert!(!again.says.contains("seal key changed"), "{}", again.says);
 }
 
 /// #5075: a replace ask says the chat's reason as the chat's, and for a link names the entry it

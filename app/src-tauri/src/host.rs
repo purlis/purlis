@@ -590,6 +590,21 @@ pub trait SessionHost: Send + Sync {
         Vec::new()
     }
 
+    /// **Asks for what chat `id` of `workspace` committed on its pool's runner to come back, with
+    /// its program still running** (#9796), and returns at once. One fetch runs for a pool and
+    /// workspace at a time, and whatever asks meanwhile shares one more. Nothing, for a chat on
+    /// this machine, or on a fresh runner of its own, whose work comes back whole as it ends.
+    fn bring_home_soon(&self, id: u32, workspace: &str) {
+        let _ = (id, workspace);
+    }
+
+    /// Whether a fetch of `workspace` from the pool chat `id` runs on began after `since` and
+    /// finished with no failure (#9796).
+    fn fetched_since(&self, id: u32, workspace: &str, since: std::time::Instant) -> bool {
+        let _ = (id, workspace, since);
+        false
+    }
+
     /// [`Self::fetch_back`] from a pool `workspace` no longer runs on (#4590): it is told nothing
     /// of what this machine has but what came back from it.
     fn fetch_back_left(&self, workspace: &str, pool: &str) -> Vec<String> {
@@ -670,6 +685,54 @@ pub trait SessionHost: Send + Sync {
     /// before a tool here runs it.
     fn move_out(&self, pool: &str, chats: &[Moving]) -> Result<CameBack, String> {
         let _ = (pool, chats);
+        Err(MOVES_NO_CHAT.to_owned())
+    }
+
+    /// **Readies pool `pool`'s runner now for a chat to start again there on its conversation**
+    /// (#9798, [`crate::runnerresume`]): its conversation is there and the chat runs nowhere on
+    /// the pool. One still on an older runner the pool is moving off is carried over first.
+    /// Refused, in a sentence that names the pool, where that can't be shown.
+    fn ready_to_resume(
+        &self,
+        pool: &str,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<(), String> {
+        let _ = (pool, chat);
+        Ok(())
+    }
+
+    /// **Writes the conversation `chat` names, as this host's runner keeps it, into `into`**
+    /// (#9798), and answers where its harness keeps it: `None` where the runner says it has none.
+    /// An error where it could not say.
+    fn conversation_there(
+        &self,
+        chat: &Moving,
+        into: &std::path::Path,
+    ) -> Result<Option<String>, String> {
+        let _ = (chat, into);
+        Err(MOVES_NO_CHAT.to_owned())
+    }
+
+    /// **Has this host's runner keep the conversation at `from`** as `chat`'s (#9798), where its
+    /// harness keeps it (`file`, as [`Self::conversation_there`] answered), the project and the
+    /// workspace's code sent before it.
+    fn keeps_conversation(
+        &self,
+        chat: &Moving,
+        file: &str,
+        from: &std::path::Path,
+    ) -> Result<(), String> {
+        let _ = (chat, file, from);
+        Err(MOVES_NO_CHAT.to_owned())
+    }
+
+    /// **What this host's runner says of the work no commit has where `chat` works** (#9798). An
+    /// error where the runner could not be asked.
+    fn uncommitted_there(
+        &self,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<crate::runnerresume::Uncommitted, String> {
+        let _ = chat;
         Err(MOVES_NO_CHAT.to_owned())
     }
 
@@ -1436,6 +1499,20 @@ pub(crate) mod pretend {
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
         refusing: Mutex<Option<String>>,
+        /// The conversation its runner keeps ([`Pretend::keeps`], #9798).
+        conversation: Mutex<Option<Vec<u8>>>,
+        /// Why it can't say what it keeps ([`Pretend::cannot_say_what_it_keeps`]).
+        cannot_say: Mutex<Option<String>>,
+        /// What its runner keeps of a conversation sent to it, in place of what was sent
+        /// ([`Pretend::spoils_a_copy`]).
+        spoils: Mutex<Option<Vec<u8>>>,
+        /// Why it takes no conversation ([`Pretend::takes_no_copy`]).
+        takes_no_copy: Mutex<Option<String>>,
+        /// What it says of uncommitted work ([`Pretend::says_uncommitted`]).
+        uncommitted: Mutex<Option<crate::runnerresume::Uncommitted>>,
+        /// Each chat it was asked to ready, and why it refuses one ([`Pretend::resumes`]).
+        resumes: Mutex<Vec<(String, crate::runnerresume::Resuming)>>,
+        refuses_resume: Mutex<Option<String>>,
         /// What runs as a session is opened, once its number is announced
         /// ([`Pretend::while_opening`]).
         while_opening: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -1524,6 +1601,10 @@ pub(crate) mod pretend {
         /// Each fetch back it was asked for, by workspace and pool, and how many ran at once
         /// at most (#2046).
         fetched: Mutex<Vec<(String, String)>>,
+        /// Each chat whose commits it was asked to bring home while it runs (#9796).
+        home_asked: Mutex<Vec<(u32, String)>>,
+        /// Whether it says a fetch has finished since a chat's commit (#9796).
+        has_fetched: AtomicBool,
         /// Why a fetch back fails, while a test says one does: a fresh runner's whole fetch too.
         fetch_fails: Mutex<Option<String>>,
         /// What it says is not home, while a test says so ([`Pretend::not_home_says`]).
@@ -1637,6 +1718,16 @@ pub(crate) mod pretend {
             lock(&self.seen.fetched).clone()
         }
 
+        /// Says from now on that a fetch has finished since every chat's commit (#9796).
+        pub fn has_fetched(&self) {
+            self.seen.has_fetched.store(true, Ordering::SeqCst);
+        }
+
+        /// Each chat, and its workspace, whose commits it was asked to bring home (#9796).
+        pub fn home_asked(&self) -> Vec<(u32, String)> {
+            lock(&self.seen.home_asked).clone()
+        }
+
         /// Each fetch back fails with `why` from now on, or none where it is `None`.
         pub fn fetch_fails_with(&self, why: Option<&str>) {
             *lock(&self.seen.fetch_fails) = why.map(str::to_owned);
@@ -1675,6 +1766,49 @@ pub(crate) mod pretend {
         /// Its link reaches the runner `runner` from now on.
         pub fn reaches(&self, runner: &str) {
             *lock(&self.seen.reaches) = Some(runner.to_owned());
+        }
+
+        /// Its runner keeps `conversation` (#9798).
+        pub fn keeps(&self, conversation: &str) {
+            *lock(&self.seen.conversation) = Some(conversation.as_bytes().to_vec());
+        }
+
+        /// Its runner can't say whether it keeps a conversation.
+        pub fn cannot_say_what_it_keeps(&self, why: &str) {
+            *lock(&self.seen.cannot_say) = Some(why.to_owned());
+        }
+
+        /// The conversation its runner keeps.
+        pub fn kept_conversation(&self) -> Option<String> {
+            lock(&self.seen.conversation)
+                .as_ref()
+                .map(|kept| String::from_utf8_lossy(kept).into_owned())
+        }
+
+        /// A conversation sent to its runner is kept there as `part` alone.
+        pub fn spoils_a_copy(&self, part: &str) {
+            *lock(&self.seen.spoils) = Some(part.as_bytes().to_vec());
+        }
+
+        pub fn takes_no_copy(&self, why: &str) {
+            *lock(&self.seen.takes_no_copy) = Some(why.to_owned());
+        }
+
+        pub fn says_uncommitted(&self, said: crate::runnerresume::Uncommitted) {
+            *lock(&self.seen.uncommitted) = Some(said);
+        }
+
+        /// Each chat a pool was readied for, by the pool, in order.
+        pub fn resumes(&self) -> Vec<(String, crate::runnerresume::Resuming)> {
+            lock(&self.seen.resumes).clone()
+        }
+
+        pub fn refuses_resume(&self, why: &str) {
+            *lock(&self.seen.refuses_resume) = Some(why.to_owned());
+        }
+
+        pub fn resumes_again(&self) {
+            *lock(&self.seen.refuses_resume) = None;
         }
 
         /// Its runner drains from now on: its chats stay there, and new ones go elsewhere.
@@ -2205,6 +2339,50 @@ pub(crate) mod pretend {
             }
             Ok(super::CameBack::default())
         }
+        fn ready_to_resume(
+            &self,
+            pool: &str,
+            chat: &crate::runnerresume::Resuming,
+        ) -> Result<(), String> {
+            lock(&self.seen.resumes).push((pool.to_owned(), chat.clone()));
+            lock(&self.seen.refuses_resume).clone().map_or(Ok(()), Err)
+        }
+        fn conversation_there(
+            &self,
+            _chat: &super::Moving,
+            into: &std::path::Path,
+        ) -> Result<Option<String>, String> {
+            if let Some(why) = lock(&self.seen.cannot_say).clone() {
+                return Err(why);
+            }
+            let Some(kept) = lock(&self.seen.conversation).clone() else {
+                return Ok(None);
+            };
+            std::fs::write(into, kept).map_err(|why| why.to_string())?;
+            Ok(Some("{config}/projects/{cwd_key}/it.jsonl".to_owned()))
+        }
+        fn keeps_conversation(
+            &self,
+            _chat: &super::Moving,
+            _file: &str,
+            from: &std::path::Path,
+        ) -> Result<(), String> {
+            if let Some(why) = lock(&self.seen.takes_no_copy).clone() {
+                return Err(why);
+            }
+            let sent = std::fs::read(from).map_err(|why| why.to_string())?;
+            let kept = lock(&self.seen.spoils).clone().unwrap_or(sent);
+            *lock(&self.seen.conversation) = Some(kept);
+            Ok(())
+        }
+        fn uncommitted_there(
+            &self,
+            _chat: &crate::runnerresume::Resuming,
+        ) -> Result<crate::runnerresume::Uncommitted, String> {
+            Ok(lock(&self.seen.uncommitted)
+                .clone()
+                .unwrap_or(crate::runnerresume::Uncommitted::None))
+        }
         fn fetch_back_whole(&self, workspace: &str, runner: &str) -> Vec<String> {
             if let Some(why) = lock(&self.seen.fetch_fails).clone() {
                 return vec![why];
@@ -2238,6 +2416,12 @@ pub(crate) mod pretend {
         }
         fn let_go_of_its_link(&self) {
             *lock(&self.seen.links_let_go) += 1;
+        }
+        fn bring_home_soon(&self, id: u32, workspace: &str) {
+            lock(&self.seen.home_asked).push((id, workspace.to_owned()));
+        }
+        fn fetched_since(&self, _id: u32, _workspace: &str, _since: std::time::Instant) -> bool {
+            self.seen.has_fetched.load(Ordering::SeqCst)
         }
         fn fetch_back(&self, workspace: &str, pool: &str) -> Vec<String> {
             let now = self.seen.fetching.fetch_add(1, Ordering::SeqCst) + 1;

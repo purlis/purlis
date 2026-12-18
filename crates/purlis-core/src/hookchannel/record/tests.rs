@@ -449,3 +449,83 @@ fn a_run_the_window_replaced_ends_superseded_in_the_hosts_log_though_the_host_cl
         "ended once, superseded"
     );
 }
+
+/// The log as it is read back, after each event a host tells of a phone (ADR 0136 §6). That the
+/// device told is the one its keys proved is the host's, in `purlis_host::phones`.
+#[test]
+fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_proved() {
+    use purlis_host::{Choice, NotPaired, NotWorkedOn, PhoneEvent, RemovedBy};
+    let dir = tempfile::tempdir().unwrap();
+    let log = a_log_in(dir.path());
+    let device = "01J9PHNE000000000000000000";
+    let outcome = purlis_session_protocol::asks::AskOutcome::Done {};
+    let did = |act, choice| PhoneEvent::Did {
+        device,
+        action: "01J9ACTN000000000000000000",
+        act,
+        on: Some("01J9ASKK000000000000000000"),
+        choice: Some(choice),
+        outcome: &outcome,
+        unwritten: 0,
+    };
+    for event in [
+        PhoneEvent::Paired { device },
+        PhoneEvent::Linked { device },
+        did("answer", Choice::Allow),
+        did("answer", Choice::Deny),
+        did("stop", Choice::Stop),
+        PhoneEvent::Refused {
+            device,
+            why: NotWorkedOn::Signature,
+            unwritten: 3,
+        },
+        PhoneEvent::Removed {
+            device,
+            by: RemovedBy::Terminal,
+        },
+        PhoneEvent::NotPaired {
+            why: NotPaired::WrongNumber,
+            tried: 1,
+        },
+    ] {
+        log.phone(&event).expect("the host records it");
+    }
+
+    let read: Vec<_> = crate::eventlog::read(dir.path())
+        .expect("the log reads")
+        .into_iter()
+        .filter(|event| event.kind.starts_with("phone."))
+        .collect();
+
+    let kinds: Vec<&str> = read.iter().map(|event| event.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "phone.paired",
+            "phone.linked",
+            "phone.acted",
+            "phone.acted",
+            "phone.acted",
+            "phone.refused",
+            "phone.removed",
+            "phone.not_paired",
+        ]
+    );
+    for event in &read {
+        // Nobody's device yet, where no phone was paired.
+        let whose = (event.kind != "phone.not_paired").then_some(device);
+        assert_eq!(event.body["device"].as_str(), whose, "{}", event.kind);
+        if whose.is_some() {
+            assert_eq!(event.body["by"], "person", "{}", event.kind);
+        }
+    }
+    let said = |at: usize, what: &str| read[at].body[what].as_str().unwrap_or_default().to_owned();
+    assert_eq!(
+        [said(2, "choice"), said(3, "choice"), said(4, "choice")],
+        ["allow", "deny", "stop"]
+    );
+    assert_eq!(said(5, "why"), "signature");
+    assert_eq!(read[5].body["unwritten"], 3);
+    assert_eq!(said(6, "removed_by"), "terminal");
+    assert_eq!(said(7, "why"), "wrong_number");
+}

@@ -35,7 +35,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
@@ -84,6 +84,10 @@ pub type LinkedTo = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 /// The least time between two fetches of the runners' branches the window's focus asks for.
 const FETCH_BACK_AT_MOST_EVERY: Duration = Duration::from_secs(60);
 
+/// The least time between two fetches from a pool that its chats' commits ask for (#9796): a
+/// commit made sooner waits for the rest of it, and is fetched then.
+const COMMITS_FETCHED_AT_MOST_EVERY: Duration = Duration::from_secs(10);
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -106,6 +110,8 @@ pub struct RoutedSessions {
     every_start_on: Option<String>,
     /// The workspace each of those starts is kept under ([`Self::every_start_in`]).
     every_start_in: Option<String>,
+    /// [`COMMITS_FETCHED_AT_MOST_EVERY`], or what a test waits instead.
+    commits_every: Duration,
 }
 
 /// What this machine's host and each pool's said of who is open, while some have not
@@ -410,9 +416,16 @@ struct Shared {
     fetched: Mutex<Option<Instant>>,
     /// Held while the runners' branches are fetched, so no two fetches run into one clone.
     fetching: Mutex<()>,
-    /// The pools a fetch for a chat's end waits to run for: an end while one waits adds none,
-    /// since the one that waits fetches what that chat did too.
-    ending: Mutex<BTreeSet<String>>,
+    /// The pools a fetch waits to run for, and what each is to bring: whatever asks while one
+    /// waits is added to it and starts none ([`Fetches::soon`]).
+    ending: Mutex<BTreeMap<String, Wanted>>,
+    /// Told as a fetch that waits for its gap is to run at once.
+    ends_its_gap: Condvar,
+    /// When the last fetch [`Fetches::run`] made from each pool began.
+    began: Mutex<BTreeMap<String, Instant>>,
+    /// When the last fetch that finished with no failure began, of each workspace from each pool
+    /// (#9796).
+    fetched_clean: Mutex<BTreeMap<(String, String), Instant>>,
     /// The project these chats are of.
     root: std::sync::OnceLock<PathBuf>,
 }
@@ -445,6 +458,7 @@ impl RoutedSessions {
             },
             every_start_on: None,
             every_start_in: None,
+            commits_every: COMMITS_FETCHED_AT_MOST_EVERY,
         }
     }
 
@@ -600,6 +614,20 @@ impl RoutedSessions {
             workspace,
             false,
         )
+        .said()
+    }
+
+    /// What a fetch off the thread that asks for it runs with.
+    fn fetches(&self) -> Fetches {
+        Fetches {
+            root: self.root.clone(),
+            to_a_pool: Arc::clone(&self.to_a_pool),
+            draining_of: Arc::clone(&self.draining_of),
+            on_pools: Arc::clone(&self.on_pools),
+            fetch_from: Arc::clone(&self.fetch_from),
+            chats_kept: self.chats_kept.clone(),
+            commits_every: self.commits_every,
+        }
     }
 
     /// What every pool owes back, fetched as the window's focus fetches it (#8549): under the
@@ -761,6 +789,49 @@ impl RoutedSessions {
         }
     }
 
+    /// **Each older runner `pool` is moving off that this window reaches** (#9798): those its own
+    /// chats stayed on, and those that still run, by their own names. An error for one that could
+    /// not be told of.
+    fn moving_off(&self, pool: &str) -> Vec<Result<Arc<dyn SessionHost>, String>> {
+        let mut older: Vec<Result<Arc<dyn SessionHost>, String>> = lock(&self.shared.left)
+            .iter()
+            .filter(|left| left.link.pool == pool)
+            .map(|left| Ok(Arc::clone(&left.host)))
+            .collect();
+        for named in (self.draining_of)(pool) {
+            match named {
+                // None is one a host above reaches already.
+                Ok(named) => match self.asking(pool, &named) {
+                    Ok(asked) => older.extend(asked.map(|(_, host)| Ok(host))),
+                    Err(why) => older.push(Err(why)),
+                },
+                Err(why) => older.push(Err(why)),
+            }
+        }
+        older
+    }
+
+    /// The commits of `workspace` back from `host`, one of `pool`'s runners (#9798), one fetch at
+    /// a time as every fetch into a clone is. That the runner holds no such repository is nothing
+    /// to bring.
+    fn fetches_from(
+        &self,
+        host: &Arc<dyn SessionHost>,
+        pool: &str,
+        workspace: &str,
+    ) -> Vec<String> {
+        let routed = (self.on_pools)().remove(pool).unwrap_or_default();
+        let _one_at_a_time = lock(&self.shared.fetching);
+        let said = if routed.iter().any(|one| one == workspace) {
+            host.fetch_back(workspace, pool)
+        } else {
+            host.fetch_back_left(workspace, pool)
+        };
+        said.into_iter()
+            .filter(|why| !why.contains(purlis_core::codelink::NO_REPOSITORY_THERE))
+            .collect()
+    }
+
     /// The chats on the runner of `pool`, made now where they were not, and told what every
     /// host of the project is told.
     fn pool(&self, pool: &str) -> Result<Arc<dyn SessionHost>, String> {
@@ -808,24 +879,25 @@ impl RoutedSessions {
     /// **The host a window's restart asks the draining `runner` of `pool` through** (#4271), made
     /// the first time. `None` where this window moved the project off a draining runner itself: a
     /// link of its own to that runner holds what it started, and a second would be refused its name.
-    fn asking(&self, pool: &str, runner: &str) -> Option<NumberedHost> {
+    /// An error where no host could be made for it.
+    fn asking(&self, pool: &str, runner: &str) -> Result<Option<NumberedHost>, String> {
         let replacing = replacing_of(&self.shared, pool);
         let _one_at_a_time = lock(&replacing);
         if let Some((made, host)) = lock(&self.shared.asked).get(runner) {
-            return Some((*made, Arc::clone(host)));
+            return Ok(Some((*made, Arc::clone(host))));
         }
         if lock(&self.shared.left)
             .iter()
             .any(|left| left.link == RunnerLink::of_the_pool(pool))
         {
-            return None;
+            return Ok(None);
         }
         asked_through(
             &self.shared,
             &self.to_a_pool,
             &RunnerLink::to(pool, Some(runner)),
         )
-        .ok()
+        .map(Some)
     }
 
     /// Whether `pool`'s runner now, or one that drains, says it runs chat `number`, which is kept
@@ -838,7 +910,7 @@ impl RoutedSessions {
             return true;
         }
         for runner in (self.draining_of)(&pool).into_iter().flatten() {
-            if let Some((made, host)) = self.asking(&pool, &runner)
+            if let Ok(Some((made, host))) = self.asking(&pool, &runner)
                 && host.left_running(number)
             {
                 self.stays_where_it_was_found(number, pool, &runner, made, host);
@@ -872,7 +944,11 @@ impl RoutedSessions {
             return Ok(Some(host));
         }
         for runner in (self.draining_of)(pool) {
-            let (_, host) = self.asking(pool, &runner.map_err(|_| ())?).ok_or(())?;
+            let (_, host) = self
+                .asking(pool, &runner.map_err(|_| ())?)
+                .ok()
+                .flatten()
+                .ok_or(())?;
             if host.left_known(number).ok_or(())? {
                 return Ok(Some(host));
             }
@@ -977,7 +1053,7 @@ impl RoutedSessions {
                         for runner in (self.draining_of)(pool).into_iter().flatten() {
                             each.spawn(move || {
                                 if is_routed {
-                                    if let Some((_, host)) = self.asking(pool, &runner) {
+                                    if let Ok(Some((_, host))) = self.asking(pool, &runner) {
                                         host.hold_here();
                                     }
                                 } else {
@@ -1038,7 +1114,7 @@ impl RoutedSessions {
     /// on is that chat's: its link stays, and its browsers are read with the rest of the hosts
     /// left on a draining runner ([`SessionHost::browsers_left`]).
     fn ask_a_draining_runner_moved_off(&self, pool: &str, runner: &str) {
-        if let Some((made, host)) = self.asking(pool, runner) {
+        if let Ok(Some((made, host))) = self.asking(pool, runner) {
             if lock(&self.shared.left).iter().any(|left| left.made == made) {
                 host.hold_here();
                 return;
@@ -1417,8 +1493,117 @@ fn to_fetch(fetch_from: &OnPools, chats_kept: &ChatsKept) -> BTreeMap<String, BT
     all
 }
 
+/// What a fetch reaches the pools with, for one that runs off the thread that asks.
+#[derive(Clone)]
+struct Fetches {
+    root: PathBuf,
+    to_a_pool: ToAPool,
+    draining_of: DrainingOf,
+    on_pools: OnPools,
+    fetch_from: OnPools,
+    chats_kept: ChatsKept,
+    commits_every: Duration,
+}
+
+/// What the one fetch that waits for a pool is to bring back.
+#[derive(Default)]
+struct Wanted {
+    /// All that comes back from it ([`to_fetch`]), for a chat's end.
+    everything: bool,
+    /// Each workspace a chat still running asked for (#9796).
+    workspaces: BTreeSet<String>,
+}
+
+impl Fetches {
+    /// **Fetches from `pool` off the thread that asks**, since a fetch crosses the link:
+    /// `workspace`'s branches, or with none, all that comes back from it. **One fetch runs, and one
+    /// waits for each pool at most, whatever asks and however fast**: what asks while one waits is
+    /// added to that one. One that only commits asked for waits for the gap since the last
+    /// ([`COMMITS_FETCHED_AT_MOST_EVERY`]), and a chat's end ends that wait.
+    fn soon(&self, shared: &Arc<Shared>, pool: &str, workspace: Option<&str>) {
+        {
+            let mut ending = lock(&shared.ending);
+            let waits = ending.contains_key(pool);
+            let wanted = ending.entry(pool.to_owned()).or_default();
+            match workspace {
+                Some(workspace) => {
+                    wanted.workspaces.insert(workspace.to_owned());
+                }
+                None => {
+                    wanted.everything = true;
+                    shared.ends_its_gap.notify_all();
+                }
+            }
+            if waits {
+                return;
+            }
+        }
+        let spawned = std::thread::Builder::new()
+            .name("purlis-runner-end-fetch".into())
+            .spawn({
+                let (fetches, shared, pool) = (self.clone(), Arc::clone(shared), pool.to_owned());
+                move || fetches.run(&shared, &pool)
+            });
+        if let Err(why) = spawned {
+            lock(&shared.ending).remove(pool);
+            tracing::warn!("purlis: the runner's branches were not fetched: {why}");
+        }
+    }
+
+    /// The fetch that waited for `pool`, once none runs.
+    fn run(&self, shared: &Arc<Shared>, pool: &str) {
+        self.waits_its_gap(shared, pool);
+        let _one_at_a_time = lock(&shared.fetching);
+        // Taken before it fetches: this fetch may miss what is committed from here on.
+        let wanted = lock(&shared.ending).remove(pool).unwrap_or_default();
+        lock(&shared.began).insert(pool.to_owned(), Instant::now());
+        let mut workspaces = wanted.workspaces;
+        if wanted.everything {
+            workspaces.extend(
+                to_fetch(&self.fetch_from, &self.chats_kept)
+                    .remove(pool)
+                    .unwrap_or_default(),
+            );
+        }
+        for why in fetch_back_owed(
+            shared,
+            &self.to_a_pool,
+            &self.draining_of,
+            &self.on_pools,
+            &self.chats_kept,
+            pool,
+            &workspaces,
+        ) {
+            tracing::warn!("purlis: in {}: {why}", self.root.display());
+        }
+    }
+}
+
+impl Fetches {
+    /// Waits until the gap since `pool`'s last fetch is over, or a chat's end asks too. What
+    /// commits ask for meanwhile is added to what waits, so none is missed.
+    fn waits_its_gap(&self, shared: &Shared, pool: &str) {
+        let mut ending = lock(&shared.ending);
+        while ending.get(pool).is_some_and(|wanted| !wanted.everything) {
+            let left = lock(&shared.began)
+                .get(pool)
+                .map_or(Duration::ZERO, |began| {
+                    self.commits_every.saturating_sub(began.elapsed())
+                });
+            if left.is_zero() {
+                return;
+            }
+            ending = shared
+                .ends_its_gap
+                .wait_timeout(ending, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
 /// The branches of `workspaces` back from `pool`, each off what is owed once its fetch has no
-/// failure, and a failed one still owed for the next.
+/// failure and nothing more can come, and one that has still owed for the next.
 fn fetch_back_owed(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
@@ -1437,11 +1622,16 @@ fn fetch_back_owed(
         // A chat that leaves its record meanwhile owes what the fetch may have read too soon to
         // bring, so this fetch settles nothing and the next one does (#5393).
         let leaves = chats_kept.leaves();
-        let why = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
-        if why.is_empty() && chats_kept.leaves() == leaves {
+        let began = Instant::now();
+        let back = fetch_back_pool(shared, to_a_pool, draining_of, pool, workspace, left);
+        // What was committed before it began is here, whatever may yet be committed (#9796).
+        if back.failed.is_empty() {
+            lock(&shared.fetched_clean).insert((pool.to_owned(), workspace.clone()), began);
+        }
+        if back.settles() && chats_kept.leaves() == leaves {
             chats_kept.fetched(pool, workspace);
         }
-        failed.extend(why);
+        failed.extend(back.said());
     }
     if let Some(held_before) = held_before {
         let_go_of_what_the_fetch_made(shared, chats_kept, pool, &held_before);
@@ -1575,11 +1765,32 @@ fn fetch_back_all(
     failed
 }
 
+/// How one fetch of a workspace from a pool went ([`fetch_back_pool`]).
+#[derive(Debug, Default)]
+struct Back {
+    /// What did not come back, and why.
+    failed: Vec<String>,
+    /// Why more may yet come from a draining runner, which is no failure of this fetch.
+    may_yet_come: Vec<String>,
+}
+
+impl Back {
+    /// Whether nothing more can come, so what was owed is spent.
+    fn settles(&self) -> bool {
+        self.failed.is_empty() && self.may_yet_come.is_empty()
+    }
+
+    fn said(mut self) -> Vec<String> {
+        self.failed.append(&mut self.may_yet_come);
+        self.failed
+    }
+}
+
 /// The branches of `workspace` back from each runner of `pool`, each draining one's beside its
-/// runner's now (#4248). `left` is a pool it no longer runs on (#4590). What comes to no failure
-/// has asked every runner of the pool that runs, since a draining runner goes on that (#5393). A
-/// runner's word that it holds no such repository is nothing to fetch, and no failure. A draining
-/// runner still running a program of the project may yet commit, so that is one (#5393).
+/// runner's now (#4248). `left` is a pool it no longer runs on (#4590). What settles has asked
+/// every runner of the pool that runs, since a draining runner goes on that (#5393). A runner's
+/// word that it holds no such repository is nothing to fetch, and no failure. A draining runner
+/// still running a program of the project may yet commit, so that does not settle (#5393).
 fn fetch_back_pool(
     shared: &Arc<Shared>,
     to_a_pool: &ToAPool,
@@ -1587,7 +1798,7 @@ fn fetch_back_pool(
     pool: &str,
     workspace: &str,
     left: bool,
-) -> Vec<String> {
+) -> Back {
     let mut failed = Vec::new();
     let host = match pool_of(shared, to_a_pool, pool) {
         Ok(host) => Some(host),
@@ -1672,12 +1883,11 @@ fn fetch_back_pool(
         crate::runnercode::ended_runs(root, workspace, pool)
     });
     // Before the fetch: what ended after this may have committed since.
-    failed.extend(
-        draining
-            .iter()
-            .chain(&still_asked)
-            .filter_map(|host| host.programs_have_ended().err()),
-    );
+    let may_yet_come = draining
+        .iter()
+        .chain(&still_asked)
+        .filter_map(|host| host.programs_have_ended().err())
+        .collect();
     // The pool's runner last: where both have a branch, its commit is the one kept.
     let asked: Vec<Arc<dyn SessionHost>> = draining.into_iter().chain(host).collect();
     for host in &asked {
@@ -1700,12 +1910,16 @@ fn fetch_back_pool(
         });
     }
     // Every runner answered and each branch has had its look: what was owed is spent (#9608).
-    if failed.is_empty() {
+    let back = Back {
+        failed,
+        may_yet_come,
+    };
+    if back.settles() {
         for (repo, ended) in owed {
             purlis_core::codelink::retire_runs(&repo, &ended);
         }
     }
-    failed
+    back
 }
 
 /// What a start on a pool answers, by the number its chat was started as.
@@ -1987,11 +2201,7 @@ impl SessionHost for RoutedSessions {
     fn when_one_ends(&self, tell: Ends) {
         let told: Ends = {
             let shared = Arc::downgrade(&self.shared);
-            let to_a_pool = Arc::clone(&self.to_a_pool);
-            let root = self.root.clone();
-            let on_pools = Arc::clone(&self.on_pools);
-            let fetch_from = Arc::clone(&self.fetch_from);
-            let draining_of = Arc::clone(&self.draining_of);
+            let fetches = self.fetches();
             let chats_kept = self.chats_kept.clone();
             Arc::new(move |id, exit| {
                 // Its runner went after its program ended: there is nothing to fetch, and a
@@ -2023,48 +2233,8 @@ impl SessionHost for RoutedSessions {
                 if its_runner_went {
                     return;
                 }
-                // One fetch waits for each pool at most: chats that end together fetch once.
-                if !lock(&shared.ending).insert(pool.clone()) {
-                    return;
-                }
-                let (to_a_pool, draining_of, on_pools, fetch_from, root) = (
-                    Arc::clone(&to_a_pool),
-                    Arc::clone(&draining_of),
-                    Arc::clone(&on_pools),
-                    Arc::clone(&fetch_from),
-                    root.clone(),
-                );
-                let chats_kept = chats_kept.clone();
-                // Off the thread that tells: a fetch crosses the link.
-                let spawned = std::thread::Builder::new()
-                    .name("purlis-runner-end-fetch".into())
-                    .spawn({
-                        let shared = Arc::clone(&shared);
-                        let pool = pool.clone();
-                        move || {
-                            let _one_at_a_time = lock(&shared.fetching);
-                            lock(&shared.ending).remove(&pool);
-                            // This chat's pool alone, and what comes back from it.
-                            let workspaces = to_fetch(&fetch_from, &chats_kept)
-                                .remove(&pool)
-                                .unwrap_or_default();
-                            for why in fetch_back_owed(
-                                &shared,
-                                &to_a_pool,
-                                &draining_of,
-                                &on_pools,
-                                &chats_kept,
-                                &pool,
-                                &workspaces,
-                            ) {
-                                tracing::warn!("purlis: in {}: {why}", root.display());
-                            }
-                        }
-                    });
-                if let Err(why) = spawned {
-                    lock(&shared.ending).remove(&pool);
-                    tracing::warn!("purlis: the runner's branches were not fetched: {why}");
-                }
+                // This chat's pool alone, and what comes back from it.
+                fetches.soon(&shared, &pool, None);
             })
         };
         *lock(&self.shared.ends) = Some(Arc::clone(&told));
@@ -2285,6 +2455,77 @@ impl SessionHost for RoutedSessions {
         host.move_in(pool, chats)
     }
 
+    /// Its pool's runner now is asked first: a chat carried there once has left an older copy on
+    /// the runner it came from.
+    fn ready_to_resume(
+        &self,
+        pool: &str,
+        chat: &crate::runnerresume::Resuming,
+    ) -> Result<(), String> {
+        use crate::runnerresume as resume;
+        let (now, _under_way) = self
+            .pool_for_a_move(pool)
+            .map_err(|why| format!("pool {pool}'s runner could not be reached: {why}"))?;
+        // Started by this window and not closed: it runs on whichever runner it started on.
+        if lock(&self.shared.chats).contains_key(&chat.number) {
+            return Err(resume::still_runs(pool));
+        }
+        // One no runner can be looked in for, by its harness or for want of a profile or a
+        // workspace, starts where the pool runs it now, while the pool moves off no other runner.
+        let Some(moving) = chat.looked_for.as_ref().filter(|_| chat.can_be_carried) else {
+            return if self.moving_off(pool).is_empty() {
+                resume::runs_no_more(now.as_ref(), pool, chat)
+            } else {
+                Err(resume::cannot_be_carried(pool))
+            };
+        };
+        let scratch = tempfile::Builder::new()
+            .prefix("purlis-resume-")
+            .tempdir()
+            .map_err(|why| format!("there is no room on this machine to look for it: {why}"))?;
+        let (seen, was) = (scratch.path().join("now"), scratch.path().join("older"));
+        let on_now = now
+            .conversation_there(moving, &seen)
+            .map_err(|why| resume::did_not_say(pool, "runner", &why))?
+            .is_some();
+        for older in self.moving_off(pool) {
+            // One that can't be asked may have the conversation, or the whole of a copy that is
+            // only in part on the runner now.
+            let silent = |why: String| resume::did_not_say(pool, "older runner", &why);
+            let older = older.map_err(silent)?;
+            if older
+                .conversation_there(moving, &was)
+                .map_err(silent)?
+                .is_none()
+            {
+                continue;
+            }
+            // A copy carried by an earlier press is gone by only where it is whole.
+            if on_now {
+                match resume::copied(&seen, &was).map_err(|why| {
+                    format!("its copies on pool {pool}'s runners could not be compared: {why}")
+                })? {
+                    resume::Copied::Whole => continue,
+                    resume::Copied::Part => {}
+                    resume::Copied::Differs => return Err(resume::two_conversations(pool)),
+                }
+                resume::runs_no_more(now.as_ref(), pool, chat)?;
+            }
+            return resume::carry(
+                &self.root,
+                (older.as_ref(), now.as_ref()),
+                pool,
+                chat,
+                || self.fetches_from(&older, pool, &moving.workspace),
+            );
+        }
+        if on_now {
+            resume::runs_no_more(now.as_ref(), pool, chat)
+        } else {
+            Err(resume::on_no_runner(pool))
+        }
+    }
+
     fn move_out(
         &self,
         pool: &str,
@@ -2377,6 +2618,26 @@ impl SessionHost for RoutedSessions {
                 Some((pool, _)) => pool.to_owned(),
                 None => pool.clone(),
             })
+    }
+
+    fn bring_home_soon(&self, id: u32, workspace: &str) {
+        let Some(pool) = lock(&self.shared.chats).get(&id).cloned() else {
+            return;
+        };
+        // A chat's own fresh runner gives back everything once, as its program ends (#4569).
+        if pool.contains("/fresh-") {
+            return;
+        }
+        self.fetches().soon(&self.shared, &pool, Some(workspace));
+    }
+
+    fn fetched_since(&self, id: u32, workspace: &str, since: Instant) -> bool {
+        let Some(pool) = lock(&self.shared.chats).get(&id).cloned() else {
+            return false;
+        };
+        lock(&self.shared.fetched_clean)
+            .get(&(pool, workspace.to_owned()))
+            .is_some_and(|began| *began > since)
     }
 
     /// Each pool's own host answers this, to the router: the router itself drains with nothing.

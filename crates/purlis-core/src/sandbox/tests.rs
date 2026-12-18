@@ -2044,6 +2044,25 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
     }
 }
 
+/// The phone records say who is a paired phone, and the route's setting what listens for one (ADR
+/// 0136 §7): a chat neither reads, writes nor replaces them, under every name the config home has.
+#[test]
+fn a_chat_cannot_read_or_write_the_phone_records_or_the_route_setting() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        let folders = paths(&denied, Class::HumanPowers, Access::Write);
+        for config in ["purlis", "charter"] {
+            let home = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"));
+            for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
+                let file = home.join(file);
+                assert!(held.contains(&file), "{os:?}: {}", file.display());
+            }
+            assert!(folders.contains(&home), "{os:?}: {}", home.display());
+        }
+    }
+}
+
 /// A pool's code settings (D3, R-015) are the person's alone to set: a chat neither reads,
 /// writes nor replaces `pool-code.json`, under every name the config home has. The file is denied
 /// reading and writing, and the folder that holds it is denied writing, so no rename over it
@@ -2085,6 +2104,9 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/charterd"),
             // A runner's one peer (ADR 0078 §8, #2044).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/peers.json"),
+            // The phones paired with this machine (#9758).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/phones.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/route.json"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
             // The kept answers about pools (#3409), and their lock.
@@ -2109,6 +2131,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/purlisd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/phones.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/route.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
             // The kept answers about pools (#3409), and their lock.
             std::path::PathBuf::from(

@@ -801,11 +801,11 @@ pub enum BranchRules {
     /// No rule of the forge covers it.
     Open,
     /// **The sign-in may not read the forge's rules, and the branch is not made yet**: GitLab
-    /// answers `401` or `403` on `protected_branches` to a sign-in below Maintainer. purlis's own
-    /// list (the default branch, the built-in names, the project's) decides, and the route marks
-    /// the repo as one whose forge rules are unread. It is safe to let through: a sign-in that
-    /// cannot read the rules is no Maintainer, so it cannot bypass them, and GitLab enforces
-    /// them on its server.
+    /// answers `401` or `403` on `protected_branches` to a sign-in below Maintainer, and nothing
+    /// such a sign-in may read says whether a rule covers a name not made yet. The route refuses
+    /// the push, as it does a read that failed, and marks the repo as one whose forge rules are
+    /// unread. It is not safe to let through (#9851): such a sign-in cannot bypass a rule, but a
+    /// rule may itself admit its role, and the push would then make a protected branch.
     Unreadable,
 }
 
@@ -960,7 +960,8 @@ pub trait Requests {
     /// **Strict**: a read that fails, and an answer purlis cannot read whole, is an error, never
     /// "not protected"; the route refuses the push on it. The one exception is GitLab's `401` or
     /// `403` on its rules, which a sign-in below Maintainer gets: the branch's own `protected`
-    /// answers then, and for a name not made yet, [`BranchRules::Unreadable`].
+    /// answers then, and for a name not made yet, [`BranchRules::Unreadable`], which the route
+    /// refuses too.
     fn forge_protects_branch(
         &self,
         caller: &Caller,
