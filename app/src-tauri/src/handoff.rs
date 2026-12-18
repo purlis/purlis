@@ -665,13 +665,15 @@ pub(crate) fn report_for_held(
         outcome,
         changed: None,
     };
-    report_under(held, chat, text, Some(&task), false).map(|(_, tell)| tell)
+    report_under(held, chat, text, Some(&task), false, None).map(|(_, tell)| tell)
 }
 
 /// What follows a report of task `chat` once the lock it was taken under is let go: the chat
 /// that asked is woken, `tell` where it was told, and **the task's program is now to be
 /// ended** (#1485).
 pub(crate) fn after_a_report(held: &Held, chat: u32, tell: Option<u32>) {
+    // What it committed on a runner comes home now, and not as its chat is closed (#9796).
+    held.chats().bring_home_soon(chat);
     if let Some(asker) = tell {
         // Typed the line where it takes one. Where it does not, and this was the last task
         // it waited on, its held end of turn is the person's from here (#1491).
@@ -766,6 +768,8 @@ fn report_it(
     task: Option<&TaskReport>,
     voice: Voice,
 ) -> Result<Answer, String> {
+    // Read before the lock, since it runs git (#9796). A branch of its own is a task's alone.
+    let home = task.and_then(|_| crate::dispatches::home_of(held, chat));
     // From "is one owed" to "one was sent" under one lock, so two reports in flight are one
     // report and one refusal, and a restart of the chat that asked lands on one side of it.
     let deciding = held.chats().deciding();
@@ -786,7 +790,7 @@ fn report_it(
     // app's record, and it carries no word of a stop. Only the person's stop, or purlis's at a
     // limit they set, makes a report the stop's last words.
     let a_stop_s = last_words && !held.stopping().is_cancelling(chat);
-    let said = report_under(held, chat, summary, task, a_stop_s);
+    let said = report_under(held, chat, summary, task, a_stop_s, home);
     if said.is_err() && last_words {
         held.stopping().give_back_last_report(chat);
     }
@@ -799,7 +803,8 @@ fn report_it(
 }
 
 /// [`report_it`], under its lock. `last_words` says the chat is being stopped and this is the
-/// one report its stop asked for. Answers, beside the answer, the asking chat to tell that a
+/// one report its stop asked for; `home` is where its last commit is, of a task on a runner
+/// ([`crate::dispatches::home_of`]). Answers, beside the answer, the asking chat to tell that a
 /// task's report landed, once the lock is let go.
 fn report_under(
     held: &Held,
@@ -807,6 +812,7 @@ fn report_under(
     summary: &str,
     task: Option<&TaskReport>,
     last_words: bool,
+    home: Option<purlis_core::handback::Home>,
 ) -> Result<(Answer, Option<u32>), String> {
     use purlis_core::handback;
 
@@ -889,7 +895,8 @@ fn report_under(
     // **The branch a worktree task worked on is this app's record of what it cut** (#1453),
     // read from the dispatch's own record and never from the line: a chat cannot report another
     // branch as its own. What it says of branches rides `changed`, quoted as its words.
-    let cut_for_it = crate::dispatches::branch_of(held, chat);
+    let cut_for_it =
+        crate::dispatches::branch_of(held, chat).map(|branch| handback::Branch { home, ..branch });
     // What changed is the chat's words too, and held to the rule its report is.
     let task = match task {
         None => None,
@@ -2309,7 +2316,7 @@ pub struct Wanted {
     pub brief: String,
     /// The profile asked for, or none.
     pub profile: Option<String>,
-    /// Where the new chat is to work, as it was asked (`--in`, #1453): `worktree`, or
+    /// Where the new chat is to work, as it was asked (`--in`, #1453): `here`, `worktree`,
     /// `workspace:<name>`, or none for the persona's own default, else the asking chat's
     /// folder. A word [`purlis_core::dispatchplace::asked`] reads, never a folder or a branch.
     ///
@@ -3716,8 +3723,13 @@ fn dispatch_noting(
     // default worktree that gave way, and what the cut found (a dirty clone's changes stay
     // behind).
     let fell_back = match (&ground, to.as_deref()) {
-        (Ground::Asker { fell_back: true }, Some(persona)) => Some(match &wanted.moved {
-            None => dispatchplace::fell_back_note(persona),
+        (
+            Ground::Asker {
+                gave_way: Some(why),
+            },
+            Some(persona),
+        ) => Some(match &wanted.moved {
+            None => dispatchplace::fell_back_note(persona, why),
             Some(moved) => dispatchplace::handoff_fell_back_note(persona, &moved.workspace),
         }),
         _ => None,
@@ -4123,10 +4135,10 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             })
             .map_err(|refused| refused.say())?
         {
-            Ground::Asker { fell_back: false } => {
+            Ground::Asker { gave_way: None } => {
                 ("the asking chat's folder".to_owned(), at_the_asker)
             }
-            Ground::Asker { fell_back: true } => (
+            Ground::Asker { gave_way: Some(_) } => (
                 "the asking chat's folder (the persona's own worktree gives way)".to_owned(),
                 at_the_asker,
             ),
@@ -4811,9 +4823,25 @@ pub struct PersonAsk {
     pub name: String,
     /// What to ask.
     pub ask: String,
-    /// Where the new chat works, as the dialog's choice spells it (#1453): `worktree`,
-    /// `workspace:<name>`, or none for that chat's folder (or the persona's own default).
+    /// Where the new chat works, as the dialog's choice spells it (#1453): `here` for that
+    /// chat's folder (#9733), `worktree[:<repo>]`, or `workspace:<name>[:worktree[:<repo>]]`.
+    /// None is the persona's own default, else that chat's folder.
     pub place: Option<String>,
+    /// Where it runs, as the person picked it (#9727): none is as the workspace it works in
+    /// has it.
+    pub runs_on: Option<purlis_core::machine::StartChoice>,
+    /// The pool the dialog said that workspace's default comes to, none for this machine. An
+    /// ask left on a default that has changed since starts nothing.
+    pub default_shown: Option<String>,
+}
+
+/// Where a person's ask runs (#9727): their pick, and the default the dialog showed them.
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+pub(crate) struct AskRunsOn {
+    /// What they picked, or `null` for the default of where it works.
+    picked: Option<crate::RunsOnPick>,
+    /// The pool the dialog said that default comes to, or `null` for this machine.
+    shown: Option<String>,
 }
 
 /// **The person dispatches to a persona from a chat's tab** (#1438): a persona chat starts
@@ -4858,16 +4886,19 @@ pub fn ask_persona(
         brief: asked.ask.clone(),
         // The persona's own profile, else that chat's: the person's ask names none.
         profile: None,
-        // Where the dialog said, held to the same two words a chat's ask is.
+        // Where the dialog said, held to the same words a chat's ask is.
         place: asked.place.clone(),
         by: dispatchdecision::By::Person,
         // The person asks for a task; a handoff is a chat's own to make.
         moved: None,
         long: false,
-        runs_on: None,
+        // Theirs, so it is asked of nobody (#4536): only a chat's own pick waits for them.
+        runs_on: asked.runs_on.clone(),
         // The person's ask is answered in the window, never asked again by a command.
         start: None,
     };
+    crate::askplaces::can_run_there(held, &wanted)?;
+    crate::askplaces::default_as_shown(held, &wanted, asked.default_shown.as_deref())?;
     match dispatch_it(held, plane, &wanted, size)? {
         Dispatched::Started { it, .. } => Ok(*it),
         // The decision never asks the person for a grant of their own dispatch.
@@ -5045,8 +5076,14 @@ pub async fn ask_persona_offer(
 /// what you typed. Its report goes to that chat, marked as started by you. Answers the new
 /// chat's number; the window is told of it as it is told of any chat another chat started.
 ///
-/// `place` is where it works (#1453): `null` for that chat's folder, `worktree` for a branch of
-/// its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
+/// `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
+/// its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
+/// `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
+/// its own there (#9727).
+///
+/// `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
+/// on a default that has changed since, it starts nothing and says so. You are not asked about
+/// it again.
 // On a blocking thread, as `start_chat` is: a chat on a profile resolves its launch.
 #[tauri::command]
 #[specta::specta]
@@ -5059,6 +5096,7 @@ pub async fn ask_persona_chat(
     name: String,
     ask: String,
     place: Option<String>,
+    runs_on: AskRunsOn,
     columns: u16,
     rows: u16,
 ) -> Result<u32, String> {
@@ -5069,6 +5107,8 @@ pub async fn ask_persona_chat(
         name,
         ask,
         place,
+        runs_on: runs_on.picked.map(crate::RunsOnPick::choice).transpose()?,
+        default_shown: runs_on.shown,
     };
     let arrived = tauri::async_runtime::spawn_blocking(move || {
         asked_from_a_tab(&held, &plane, &asked, Size { columns, rows })

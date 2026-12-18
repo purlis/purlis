@@ -47,6 +47,7 @@ mod artifacts;
 mod asking;
 mod asknotify;
 mod askoutcome;
+mod askplaces;
 mod askrules;
 mod askwrites;
 mod atlimit;
@@ -273,6 +274,7 @@ mod runnerdispatches;
 mod runnerfiles;
 mod runnerlinks;
 mod runnerlog;
+mod runnerresume;
 mod runnerwrites;
 mod sandboxchoose;
 mod sandboxing;
@@ -3336,7 +3338,8 @@ async fn chats_on_older_sandbox(
 }
 
 /// **Why each open chat of the project runs at its level** (#5207): what its sandbox mark and a
-/// block's Notice say. A read. On a blocking thread: it reads the project's files.
+/// block's Notice say, and whether a restart could switch its sandbox (#7612). A read. On a
+/// blocking thread: it reads the project's files.
 #[tauri::command]
 #[specta::specta]
 async fn chats_level_why(
@@ -3350,16 +3353,17 @@ async fn chats_level_why(
     .await
 }
 
-/// **Starts chat `session` again without the sandbox** (#1342): the person's choice on a block's
-/// Notice that purlis grants nothing for, for this one chat's next run, on its conversation.
-/// Audited as any opt-out is (`trust.sandbox.off`) and never inherited: a later start of the
-/// chat is sandboxed again.
+/// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's answer to
+/// the one question every place a chat is shown asks, for this one chat's next run, on its
+/// conversation. Audited as any opt-out is (`trust.sandbox.off`), with the `reason` they typed, and
+/// never inherited: a later start of the chat is sandboxed again.
 #[tauri::command]
 #[specta::specta]
 async fn restart_chat_without_sandbox(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     session: u32,
+    reason: Option<String>,
     columns: u16,
     rows: u16,
 ) -> Result<OpenChat, String> {
@@ -3367,7 +3371,7 @@ async fn restart_chat_without_sandbox(
     crate::answer(
         "restart_chat_without_sandbox",
         "starting the chat again",
-        move || restarted_without_sandbox(&held, session, Size { columns, rows }),
+        move || restarted_without_sandbox(&held, session, reason, Size { columns, rows }),
     )
     .await
 }
@@ -3378,10 +3382,11 @@ async fn restart_chat_without_sandbox(
 fn restarted_without_sandbox(
     held: &planes::Held,
     session: u32,
+    reason: Option<String>,
     size: Size,
 ) -> Result<OpenChat, String> {
     prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
-    let started = held.restart_chat_without_sandbox(session, size)?;
+    let started = held.restart_chat_without_sandbox(session, reason, size)?;
     drawn(held, started)
 }
 

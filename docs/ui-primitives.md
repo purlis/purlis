@@ -544,7 +544,7 @@ refuses all four (`purlis/select-family`, an error).
 
 | Member | Is |
 | --- | --- |
-| `Select` | a button that shows what is picked and opens the list to pick from; `value`, `options` (`value`, `label`, `isDisabled`, `tooltip`), `onValueChange`, `placeholder`, `isDisabled`, `error`, `isInvalid`, `tooltip`, `size` |
+| `Select` | a button that shows what is picked and opens the list to pick from; `value`, `options` (`value`, `label`, `isDisabled`, `tooltip`), `onValueChange`, `placeholder`, `isDisabled`, `isRequired` (said in its description, #9812), `error`, `isInvalid`, `tooltip`, `size` |
 | `ComboBox` | a box to type in with the suggestions that match in a list under it; what is typed is the value, and a suggestion picked writes its words (Add a skill) |
 | `ListComboBox` | the box over a list drawn in place under it, always shown, whose rows and aim are its owner's (the command palette): the field family's box with the combobox's ARIA, which only this family writes |
 
@@ -1807,7 +1807,8 @@ words are written once, in `app/src/menuWords.ts`; and every menu is drawn by th
    says no more than the catalogue's note for its row; the whole note is the tooltip.
 3. **Rows of one kind are one row that opens a submenu.** *Open ▸* holds the views that open in
    a tab of their own (Activity, Network); *Ask ▸* a row per persona, named by the persona
-   alone; *Stop ▸* the ways to stop a chat, Hibernate first, which keeps its conversation;
+   alone; *Restart ▸* a chat's restart and the one that switches its sandbox; *Stop ▸* the
+   ways to stop a chat, Hibernate first, which keeps its conversation;
    *Curate ▸* and *Move to ▸* the rows the catalogue decides the length of. What every row of a submenu does is said once, as the tooltip of the
    row that opens it. A menu's top level is **at most ten rows in at most four groups**: the
    thing itself, what it opens or starts, how it runs, and last what ends or deletes it. A

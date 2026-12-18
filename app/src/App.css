@@ -2049,6 +2049,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The reason box of a question for several tasks (#9770): the part it stands in scrolls, and would
+   cut its focus ring at the edges, so it keeps the ring's own room on every side. */
+.block-allow-why {
+  padding: calc(var(--focus-ring-width) + var(--focus-ring-offset));
+}
+
 /* A browser login a chat suggests (#4595): the site is what's being confirmed, so it's the
    largest thing here and is never cut short. */
 .login-site {

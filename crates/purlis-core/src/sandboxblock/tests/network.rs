@@ -522,6 +522,37 @@ fn the_sandboxs_own_line_for_a_port_on_this_mac_names_the_port() {
     );
 }
 
+/// The same words for an address no Allow lets a chat reach: this machine's in another form, or an
+/// IPv6 one dialled past the proxy. Another machine's IPv4 address raises nothing, as before.
+#[test]
+fn a_client_refused_an_address_no_allow_names_is_a_block_of_that_address_s_kind() {
+    for (address, kind) in [
+        ("[::ffff:127.0.0.1]:5432", Some(Kind::OwnAddress)),
+        ("127.8.0.1:5432", Some(Kind::OwnAddress)),
+        ("[2001:db8::1]:443", Some(Kind::Address)),
+        ("192.0.2.1:443", None),
+    ] {
+        let found: Vec<(Block, Option<String>)> = kind
+            .map(|kind| {
+                let block = Block {
+                    operation: Operation::Connect,
+                    kind,
+                    ours: false,
+                };
+                (block, None)
+            })
+            .into_iter()
+            .collect();
+        let said = format!("dial tcp {address}: connect: operation not permitted");
+        for payload in [
+            failed("kubectl get pods", &format!("Exit code 1\n{said}")),
+            one_string("kubectl get pods", &format!("{said}\n")),
+        ] {
+            assert_eq!(detect_with_targets(&payload, &place()), found, "{address}");
+        }
+    }
+}
+
 /// qw384: the same words from a line that runs a program, with no failure beside them, raise
 /// the block and name no port: the person types it. A log merely printed raises none (#1972).
 #[test]

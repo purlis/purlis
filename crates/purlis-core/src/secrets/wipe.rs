@@ -87,6 +87,18 @@ pub fn read_wiped(from: impl Read) -> Zeroizing<Vec<u8>> {
     held
 }
 
+/// **`bytes` as text, in the same buffer**: nothing is copied, so the value's one copy stays
+/// wiped as it is let go of (#9747). `None` for bytes that are not UTF-8, wiped as they go.
+pub fn text_of(mut bytes: Zeroizing<Vec<u8>>) -> Option<Zeroizing<String>> {
+    match String::from_utf8(std::mem::take(&mut *bytes)) {
+        Ok(text) => Some(Zeroizing::new(text)),
+        Err(not_text) => {
+            drop(Zeroizing::new(not_text.into_bytes()));
+            None
+        }
+    }
+}
+
 /// [`read_wiped`] for a reader whose failure is the caller's to say.
 pub(crate) fn read_whole_wiped(from: impl Read) -> std::io::Result<Zeroizing<Vec<u8>>> {
     let mut held = Zeroizing::new(Vec::with_capacity(CHUNK));
@@ -165,5 +177,37 @@ mod tests {
             crate::secrets::onepassword::get,
             crate::secrets::cmd::get_value,
         ];
+    }
+
+    #[test]
+    fn text_of_a_buffer_is_that_buffer_and_not_a_copy() {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(64));
+        bytes.extend_from_slice(b"s3cret-value");
+        let at = bytes.as_ptr();
+
+        let text = text_of(bytes).expect("UTF-8");
+
+        assert_eq!(text.as_str(), "s3cret-value");
+        assert_eq!(
+            text.as_ptr(),
+            at,
+            "the value's one copy is the one that is wiped"
+        );
+        assert_eq!(text_of(Zeroizing::new(vec![0xff, 0xfe])), None);
+    }
+
+    #[test]
+    fn a_value_set_from_stdin_is_held_wiped_from_the_read_to_the_store() {
+        use crate::secrets::VaultError;
+        use crate::secrets::cmd::{Io, SetFrom, read_value};
+        type FromStdin = fn(&mut dyn Io) -> Zeroizing<String>;
+        type Value = fn(
+            &crate::secrets::Ctx,
+            &str,
+            &SetFrom,
+            &mut dyn Io,
+        ) -> Result<Zeroizing<String>, VaultError>;
+        let _: FromStdin = |io| io.read_stdin();
+        let _: Value = read_value;
     }
 }

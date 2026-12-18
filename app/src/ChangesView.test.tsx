@@ -163,6 +163,44 @@ describe("the Changes view", () => {
     expect(there).toHaveAttribute("role", "row");
   });
 
+  it("lists what came back from a pool forgotten since apart from the pool's own (#9793)", () => {
+    render(
+      <ChangesView
+        offers={NO_MENUS}
+        onPress={() => {}}
+        workspace="alpha"
+        state={state({
+          repos: {
+            workspace: "alpha",
+            cache_refused: null,
+            repos: [
+              repo("svc", {
+                on_a_runner: [
+                  { pool: "builds", branch: "fix-login", ahead: 0 },
+                  {
+                    pool: "builds",
+                    branch: "fix-login",
+                    ahead: 3,
+                    forgotten: "01KCMQ7Z0000000000000000AA",
+                  },
+                ],
+              }),
+            ],
+          },
+        })}
+      />,
+    );
+
+    const kept = screen.getByTestId(
+      "runner-svc-builds-fix-login-forgotten-01KCMQ7Z0000000000000000AA",
+    );
+    expect(kept).toHaveTextContent("fix-login");
+    expect(kept).toHaveTextContent("from pool builds, forgotten");
+    expect(kept).toHaveTextContent("3 commits not on this machine");
+    expect(kept).toHaveAttribute("role", "row");
+    expect(screen.getByTestId("runner-svc-builds-fix-login")).toHaveTextContent("on pool builds");
+  });
+
   it("draws a runner's branch name inertly, so it cannot turn its line around (#2046)", () => {
     render(
       <ChangesView

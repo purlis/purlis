@@ -342,7 +342,7 @@ fn a_task_a_launch_could_not_start_again_that_the_person_ends_keeps_its_conversa
             &root,
             &running,
             &why,
-            Some("conv-123"),
+            Some(("conv-123", None)),
             at("2026-10-08T09:00:00Z")
         )
         .unwrap()

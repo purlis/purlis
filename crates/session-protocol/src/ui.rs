@@ -1249,6 +1249,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Where a new chat would run and why, for Start chat's Runs on row (#4536): this machine's
     // pools and settings, read for the person's own start in their window.
     "start_runs_on",
+    // Where a task asked from a chat's tab could work (#9733): which folders and repos, read for
+    // the person's own ask in their window, as `ask_persona_chat` is theirs alone.
+    "ask_places",
     // A pool's held runners (#4860): named in the person's question before Remove pool discards
     // their chats' conversations, in their window.
     "pool_held_runners",

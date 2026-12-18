@@ -550,6 +550,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: ACTION,
   },
+  "RestartWithoutSandbox.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "RestoringPane.tsx": {
     count: 1,
     why:
@@ -838,7 +842,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 6,
     why:
       ACTION +
-      ". Pair a phone's steps (#9760), inside its dialog: the code being made, how many " +
+      ". Pairing a phone (#9760), inside its dialog: the code being made, how many " +
       "connections were refused, that a phone scanned it, which phone waits for its number, that " +
       "it is paired, and why it ended; its New code, Cancel and Done are the ways on",
   },

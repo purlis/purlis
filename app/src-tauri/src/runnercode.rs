@@ -490,7 +490,9 @@ fn landed(
 }
 
 /// **Pool `pool` was removed or forgotten**: no refused fetch of it is said any more, and the
-/// clones of the projects at `roots` keep no note of what it was sent (#9793).
+/// clones of the projects at `roots` keep no note of what it was sent, no mark of what runs
+/// there and none of what came back from it, but for each branch whose commits no local branch
+/// has, kept apart where no pool is offered it ([`codelink::forget_pool`], #9793).
 pub(crate) fn pool_gone(roots: &[&Path], pool: &str) {
     toolarge::pool_gone(pool);
     for root in roots {
@@ -503,10 +505,16 @@ pub(crate) fn pool_gone(roots: &[&Path], pool: &str) {
             };
             for rel in clones_of(root, &workspace) {
                 let forgot = folder_of(root, &rel).and_then(|repo| {
-                    codelink::forget_sent(&repo, pool).map_err(|why| why.to_string())
+                    codelink::forget_pool(&repo, pool).map_err(|why| why.to_string())
                 });
-                if let Err(why) = forgot {
-                    tracing::warn!("purlis: in {}: {why}", shown(&rel));
+                match forgot {
+                    Ok(kept) if !kept.is_empty() => tracing::info!(
+                        kept = kept.len(),
+                        "purlis: in {}: branches that came back from {pool} are kept apart",
+                        shown(&rel)
+                    ),
+                    Ok(_) => {}
+                    Err(why) => tracing::warn!("purlis: in {}: {why}", shown(&rel)),
                 }
             }
         }
@@ -1072,6 +1080,19 @@ fn clones_of(root: &Path, workspace: &str) -> Vec<String> {
         .collect();
     clones.sort();
     clones
+}
+
+/// **Each clone of `workspace` here that is on a branch**, with that branch: what a chat that
+/// works in the workspace's clones is sent on (#9798).
+pub(crate) fn branches_here(root: &Path, workspace: &str) -> Vec<(std::path::PathBuf, String)> {
+    clones_of(root, workspace)
+        .into_iter()
+        .filter_map(|rel| {
+            let repo = folder_of(root, &rel).ok()?;
+            let branch = codelink::current_branch(&repo)?;
+            Some((repo, branch))
+        })
+        .collect()
 }
 
 /// **The folder of the repository at `rel`** in the project at `root`: the project's own for an

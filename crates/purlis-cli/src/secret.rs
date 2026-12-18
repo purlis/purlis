@@ -304,12 +304,11 @@ impl Io for Console {
         std::io::stdin().is_terminal()
     }
 
-    fn read_stdin(&mut self) -> String {
-        // Read so that no buffer it outgrew is left behind (#3770): it may be a value.
+    fn read_stdin(&mut self) -> purlis_core::secrets::Zeroizing<String> {
+        // Read so that no buffer it outgrew is left behind (#3770): it may be a value. The text
+        // is that same buffer, never a copy of it (#9747).
         let bytes = purlis_core::secrets::wipe::read_wiped(std::io::stdin());
-        std::str::from_utf8(&bytes)
-            .map(str::to_owned)
-            .unwrap_or_default()
+        purlis_core::secrets::wipe::text_of(bytes).unwrap_or_default()
     }
 
     fn read_hidden(&mut self, prompt: &str) -> String {

@@ -31,7 +31,7 @@ use purlis_core::forge::proxy::{
     ForgeProxy, Kind,
 };
 
-use super::{Bound, Gate, Listener, Recorded, forge_host};
+use super::{Bound, Gate, LeftOut, Listener, Recorded, Repos, forge_host};
 
 /// The clones of the project at `project`: the checkouts the person's chats work in.
 pub fn clones_of(project: &Path) -> Vec<PathBuf> {
@@ -201,6 +201,7 @@ impl ConfirmedRecorded {
         let lookup = AsThePerson {
             keyring: keyring.as_ref(),
             reach,
+            reads: confirmed::HostReads::process(),
         };
         let accounts_listed = accounts::listed(&self.config_root).unwrap_or_default();
         // Read once for the sweep, and only where there is a record to ask about.
@@ -322,13 +323,16 @@ pub enum NotServing {
 impl Recorded for ConfirmedRecorded {
     /// The repos a chat of `project` may reach: each confirmed repo of its clones whose account is
     /// chosen and whose forge answers the person's read of it now (its default branch, which a
-    /// push is never allowed to move, and its ids). A repo the forge cannot be asked about is
-    /// left out, so the chat has no route to it.
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
+    /// push is never allowed to move, and its ids). A repo the forge cannot be asked about, even
+    /// once more after the others, is left out, so the chat has no route to it, and said in
+    /// [`Repos::left_out`]. Every read waits its turn on its host with every other read of the
+    /// app ([`confirmed::HostReads::process`], #8432).
+    fn repos(&self, project: &Path) -> Repos {
         let keyring = accounts::keyring_at(&self.config_root);
         let lookup = AsThePerson {
             keyring: keyring.as_ref(),
             reach: &crate::forgeaccounts::token_check,
+            reads: confirmed::HostReads::process(),
         };
         let listed = accounts::listed(&self.config_root).unwrap_or_default();
         // As a chat's own route serves a repo: the chosen account signed in, allowed and through
@@ -354,14 +358,19 @@ impl Recorded for ConfirmedRecorded {
         // gets this far.
         let committed = std::cell::OnceCell::new();
         let mut out: Vec<AllowedRepo> = Vec::new();
+        let mut left_out: Vec<LeftOut> = Vec::new();
         for ((repo, clone, _), read) in served.iter().zip(reads) {
             let read = match read {
                 Ok(read) => read,
                 Err(why) => {
-                    tracing::info!(
+                    tracing::warn!(
                         "purlis: {} was not given to a chat's route: {why}",
                         repo.path
                     );
+                    left_out.push(LeftOut {
+                        repo: format!("{}/{}", repo.host, repo.path),
+                        why,
+                    });
                     continue;
                 }
             };
@@ -392,8 +401,8 @@ impl Recorded for ConfirmedRecorded {
             // The default branch is read here, once, when the route is built (#7526): a repo whose
             // default is renamed mid-run keeps the old name until the next route. The ownership gate
             // on update-branch and rebase does not rest on it, so a stale name only widens what
-            // `protects` names. `with_protected_branches` has no caller: the forge read carries no
-            // branch-protection rules, and the gate refuses every branch the chat has no tip on.
+            // `protects` names. The forge's own protection rules are not part of this read: the
+            // run's proxy asks the forge for them at each push (`with_forge_rules`, #9296).
             let Ok(allowed) = AllowedRepo::new(kind, &host, port, &repo.path, &read.default_branch)
             else {
                 continue;
@@ -416,7 +425,10 @@ impl Recorded for ConfirmedRecorded {
                 out.push(allowed);
             }
         }
-        out
+        Repos {
+            allowed: out,
+            left_out,
+        }
     }
 
     /// The repos [`Self::repos`] would give with no forge asked: each confirmed repo of the

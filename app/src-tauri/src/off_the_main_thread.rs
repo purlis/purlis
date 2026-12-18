@@ -330,6 +330,9 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "arrange_workspace_pins",
             "ask_answered",
             "ask_measures",
+            // Of an open chat, which the counts fixture keeps none of: refused before it reads a
+            // place, its zero would be no count (#9727).
+            "ask_places",
             "browser_input",
             "browser_limits",
             "browser_viewed",

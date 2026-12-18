@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useContext, useMemo, useState } from "react";
-import {
-  commands,
-  type ChatBlocked,
-  type OpenChat,
-  type PlaneId,
-  type TheirAgentsMd,
-} from "./bindings";
+import { commands, type ChatBlocked, type PlaneId, type TheirAgentsMd } from "./bindings";
 import { CHOOSE_EDITOR, NO_EDITOR, yourEditor } from "./yourEditor";
 import { Notice, NoticeOf } from "./Notice";
 import { SandboxBlockNotice } from "./SandboxBlockNotice";
@@ -317,7 +311,7 @@ export function ChatNotices({
   blocks,
   onDismissBlock,
   onRestart,
-  onRestarted,
+  onWithoutSandbox,
   onAllowed,
   restartSaid,
   onRestartAnswer,
@@ -342,8 +336,9 @@ export function ChatNotices({
   /** What this chat's sandbox blocked, newest last, while any is up (#1338). */
   blocks?: readonly ChatBlocked[];
   onDismissBlock: (block: ChatBlocked) => void;
-  /** This chat started again in its place, without the sandbox, from a block's Notice (#1342). */
-  onRestarted: (chat: OpenChat) => void;
+  /** Opens the question that restarts this chat without the sandbox, from a block's Notice
+   *  (#1342, #7612). */
+  onWithoutSandbox: () => void;
   /** Something was allowed for this chat: it is owed a restart once its turn has ended. */
   onAllowed: () => void;
   /** What this pane says of this chat's restart (#1342, #1428), while there is something to say. */
@@ -456,7 +451,7 @@ export function ChatNotices({
           onDismiss={() => onDismissBlock(newest)}
           onAllowed={onAllowed}
           onAnswered={() => setAnsweredHere((was) => new Set([...was, noticeKey(newest)]))}
-          onRestarted={onRestarted}
+          onWithoutSandbox={onWithoutSandbox}
           onWay={onAnswer}
         />
       )}

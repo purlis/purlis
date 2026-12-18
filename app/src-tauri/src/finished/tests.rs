@@ -57,6 +57,7 @@ fn a_task(outcome: Outcome, text: &str) -> Record {
         last_note: None,
         usage: None,
         conversation: Some("9f2c-the-conversation".to_owned()),
+        ran_on: None,
         cleared: false,
         ended_by: None,
         ended_way: None,

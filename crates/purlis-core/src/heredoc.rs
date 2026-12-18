@@ -75,7 +75,7 @@ use regex::Regex;
 
 use crate::memstore::is_python_space;
 use crate::shellseg::{self, Quoting, Tok};
-use crate::shellsubst::{Inward, every_substitution};
+use crate::shellsubst::{Hashes, Inward, every_substitution};
 use crate::shellwrap::{self, base_lower};
 
 /// Programs that RUN a heredoc reaching their pipeline as CODE, so its body is never data —
@@ -223,10 +223,6 @@ const COMMAND_STARTS: [&str; 8] = ["&&", "||", ";;", ";", "|&", "|", "&", "\n"];
 /// Separators that END a pipeline — `_PIPELINE_BREAKS`. `|` is deliberately absent: it CONTINUES
 /// one, handing the body onward.
 const PIPELINE_BREAKS: [&str; 6] = ["&&", "||", ";;", ";", "&", "\n"];
-
-/// A `#` may begin a comment only where a word begins — `_BEFORE_COMMENT`. `echo a#b` prints
-/// `a#b`; `echo a #b` has a comment.
-const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 
 /// The `gh` commands whose `--body-file -` reads a body gh posts and never runs.
 ///
@@ -1218,7 +1214,7 @@ impl<'a> CouldRun<'a> {
         if let Some(words) = words.as_deref()
             && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
         {
-            let it = shellwrap::split_env_chdir(words);
+            let it = walked(words);
             if (SOURCING.contains(&prog.as_str())
                 && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
                 || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
@@ -1259,7 +1255,72 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    program_named(&shellwrap::split_env_chdir(words))
+    program_named(&walked(words))
+}
+
+/// [`shellwrap::split_env_chdir`] of `words`, split from a line on blanks alone, each read as
+/// [`as_the_shell_hands_it`], with the program as it is written ([`program_as_written`], #9663).
+fn walked(words: &[String]) -> shellwrap::Invocation {
+    let handed = as_handed(words);
+    let mut it = shellwrap::split_env_chdir(&handed);
+    program_as_written(words, &handed, &mut it);
+    it
+}
+
+/// [`walked`], where the walk may run out among a wrapper's options
+/// ([`shellwrap::split_env_chdir_open`]). `written` holds each of `words` as it is written,
+/// where a word in `words` is already read as the shell hands it on ([`as_the_shell_hands_it`]
+/// reads such a word as it stands).
+fn walked_open(
+    words: &[String],
+    written: &[String],
+) -> (shellwrap::Invocation, Option<shellwrap::Open>) {
+    let handed = as_handed(words);
+    let (mut it, open) = shellwrap::split_env_chdir_open(&handed);
+    program_as_written(written, &handed, &mut it);
+    (it, open)
+}
+
+/// `words`, each as [`as_the_shell_hands_it`]: the words a heredoc's reading hands
+/// [`shellwrap`] to name a program from (#9663).
+fn as_handed(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .map(|w| as_the_shell_hands_it(w).into_owned())
+        .collect()
+}
+
+/// `it`'s program as it is written in `written`, where the shell's reading changed that word.
+///
+/// A word is read as the shell hands it on so that an option is read as the option it is, and
+/// the program after it is found. The program word itself is named as it is written: one the
+/// shell would unquote to a name (`-c/fo\o`, `--en''v`) names none, and a body it opens is
+/// read as one it may run, as before (#9663).
+///
+/// The program and its arguments ([`shellwrap::Invocation::argv`]) are the words the line ends
+/// in, so the program stands that far from the end. Not where the words the walk took off the
+/// front end ([`shellwrap::Invocation::taken`]): `env -S` takes the pieces it splits its string
+/// into as well. The walk only takes words off the front and puts those pieces back there, so
+/// where the program and its arguments are not all words the line ends in, the program is a
+/// piece of such a string, which is never read bare, and is named as it is.
+fn program_as_written(written: &[String], handed: &[String], it: &mut shellwrap::Invocation) {
+    let ends_in = it
+        .argv
+        .iter()
+        .rev()
+        .zip(handed.iter().rev())
+        .take_while(|(a, h)| a == h)
+        .count();
+    if ends_in < it.argv.len() {
+        return;
+    }
+    let at = handed.len() - ends_in;
+    if let (Some(written), Some(handed)) = (written.get(at), handed.get(at))
+        && *handed == it.prog
+        && written != handed
+    {
+        it.prog.clone_from(written);
+    }
 }
 
 /// [`opener_program`] of words already placed.
@@ -1469,12 +1530,23 @@ const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "floc
 /// [`shellwrap::split_env`] strips a redirection that is a token of its own, as the lexer hands
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
+#[cfg(test)]
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
+    words
+        .get(leading_redirections(words)..)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// How many of `words` the redirections in front of the program take, target and all: these
+/// words are split on whitespace alone, so `2>/dev/null` arrives as one word, and read as a
+/// program it would name `null`. It may be more than there are.
+fn leading_redirections(words: &[String]) -> usize {
     let mut i = 0usize;
     while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
         i += taken;
     }
-    words.get(i..).unwrap_or_default().to_vec()
+    i
 }
 
 /// How many words a redirection that `word` begins takes, itself among them, or `None` when
@@ -1834,6 +1906,7 @@ pub fn ends_in_line_continuation(line: &str) -> bool {
 /// line as written.
 pub fn as_a_shell_joins(script: &str) -> String {
     let chars: Vec<char> = script.chars().collect();
+    let hashes = Hashes::of(&chars);
     let mut out = String::with_capacity(script.len());
     let mut open: Option<char> = None;
     let mut comment = false;
@@ -1866,7 +1939,7 @@ pub fn as_a_shell_joins(script: &str) -> String {
             }
         } else if c == '\'' || c == '"' {
             open = Some(c);
-        } else if c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1])) {
+        } else if c == '#' && hashes.begins_a_comment(&chars, i) {
             comment = true;
         }
         out.push(c);
@@ -1889,10 +1962,12 @@ fn continues_onto_the_next(line: &str) -> bool {
 /// backslash after this index is inside the comment and splices nothing — the fact
 /// [`heredoc_layout`] needs to stop folding a comment line into the next.
 pub fn comment_index(line: &Line) -> isize {
+    let hashes = Hashes::of(&line.chars);
     for (i, &c) in line.chars.iter().enumerate() {
         if c == '#'
             && !line.quoted(i)
-            && (i == 0 || (BEFORE_COMMENT.contains(line.chars[i - 1]) && !line.quoted(i - 1)))
+            && (i == 0 || !line.quoted(i - 1))
+            && hashes.begins_a_comment(&line.chars, i)
         {
             return i as isize;
         }
@@ -2040,6 +2115,7 @@ impl SubstitutionContext {
         at: &[usize],
     ) -> (Vec<Enclosed>, HashMap<usize, usize>) {
         let chars = &line.chars;
+        let hashes = Hashes::of(chars);
         let n = chars.len();
         // The substitutions open at each asked offset, and where each one closed. An offset the
         // walk steps over takes what is open at the next character it reads.
@@ -2128,8 +2204,7 @@ impl SubstitutionContext {
                     self.push(Frame::SingleQuoted);
                 }
                 i = k;
-            } else if self.comments && c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1]))
-            {
+            } else if self.comments && c == '#' && hashes.begins_a_comment(chars, i) {
                 // A comment, to the end of the line.
                 while i + 1 < n && chars[i + 1] != '\n' {
                     i += 1;
@@ -2604,9 +2679,15 @@ pub struct LayoutLine {
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
 /// layout is a function of the text alone, so the last few are kept, with whether the walk met a
 /// string nested too deep, which a hit reports again as a fresh walk would.
-/// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with whether
-/// a walk in it read a `case` ([`shellseg::met_a_case`]), which a hit reports again too.
-type Recent = std::collections::VecDeque<(String, (bool, bool, bool), Vec<LayoutLine>, bool, bool)>;
+/// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with what the
+/// walk met that is read twice ([`shellseg::Met`]), which a hit reports again too.
+type Recent = std::collections::VecDeque<(
+    String,
+    shellseg::ReadingNow,
+    Vec<LayoutLine>,
+    bool,
+    shellseg::Met,
+)>;
 
 std::thread_local! {
     static RECENT: std::cell::RefCell<Recent> = const { std::cell::RefCell::new(Recent::new()) };
@@ -2656,19 +2737,17 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
             .borrow()
             .iter()
             .find(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, layout, too_deep, cased)| (layout.clone(), *too_deep, *cased))
+            .map(|(_, _, layout, too_deep, met)| (layout.clone(), *too_deep, *met))
     });
-    if let Some((layout, too_deep, cased)) = hit {
+    if let Some((layout, too_deep, met)) = hit {
         if too_deep {
             shellseg::met_a_string_too_deep();
         }
-        if cased {
-            shellseg::met_a_case();
-        }
+        met.report();
         return layout;
     }
-    let ((layout, too_deep), cased) =
-        shellseg::case_read_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
+    let ((layout, too_deep), met) =
+        shellseg::met_within(|| shellseg::too_deep_within(|| layout_of(cmd)));
     if too_deep {
         shellseg::met_a_string_too_deep();
     }
@@ -2677,7 +2756,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         if recent.len() == KEPT {
             recent.pop_back();
         }
-        recent.push_front((cmd.to_owned(), reading, layout.clone(), too_deep, cased));
+        recent.push_front((cmd.to_owned(), reading, layout.clone(), too_deep, met));
     });
     layout
 }
@@ -3464,6 +3543,7 @@ enum LineStart {
 /// outside single quotes takes the character after it.
 fn quote_left_open(text: &str) -> Option<char> {
     let chars: Vec<char> = text.chars().collect();
+    let hashes = Hashes::of(&chars);
     let mut open: Option<char> = None;
     let mut i = 0;
     while i < chars.len() {
@@ -3482,7 +3562,7 @@ fn quote_left_open(text: &str) -> Option<char> {
             None => match c {
                 '\\' => i += 1,
                 '\'' | '"' => open = Some(c),
-                '#' if i == 0 || BEFORE_COMMENT.contains(chars[i - 1]) => {
+                '#' if hashes.begins_a_comment(&chars, i) => {
                     // A comment, to the end of its line.
                     while i < chars.len() && chars[i] != '\n' {
                         i += 1;
@@ -3877,6 +3957,55 @@ fn spell(source: &str) -> SpelledWord {
     word
 }
 
+/// The words a reading of the CLI's `secret exec` compares whole: its verb, and the `--` after
+/// which the CLI runs what follows (`shellwrap::secret_exec_command`).
+const COMPARED_WHOLE: [&str; 4] = ["--", "secret", "exec", "persona"];
+
+/// `word`, split from a line on blanks alone, as the shell hands it on where it unquotes to one
+/// of [`COMPARED_WHOLE`] or to an option: `'--'`, `"--"`, `\--`, `$'--'` and `ex''ec` reach the
+/// CLI as `--` and `exec`, and `--en''v`, `-\-env=A=b` and `-"u"` reach the CLI or a wrapper as
+/// `--env`, `--env=A=b` and `-u`. A reading that compares them as written would take another
+/// word for the command it runs, or an option's value for the program (#9663). The word is read
+/// as the lexer reads a string a shell is handed ([`shellseg::shell_split`]), and any other word
+/// is left as it is written: one that is not one word to the shell, holds a part the shell
+/// builds (`$D`, `$( … )`, which stay in the lexer's text), leaves a quotation open, or is
+/// handed on holding a blank, a control character, a quote, a backslash, a `$`, a backtick or
+/// a `(`. So a word read bare is read the same again: what it is handed on as holds nothing
+/// this would take off. Linear in the word.
+pub(crate) fn as_the_shell_hands_it(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains(['\'', '"', '\\']) || builds_a_part(word) {
+        return word.into();
+    }
+    match shellseg::shell_split(word).as_deref() {
+        Ok([one])
+            if COMPARED_WHOLE.contains(&one.as_str())
+                || (one.starts_with('-')
+                    && !one.chars().any(|c| {
+                        c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '(')
+                    })) =>
+        {
+            one.clone().into()
+        }
+        _ => word.into(),
+    }
+}
+
+/// Whether `word` holds a `(`, a backtick, or a `$` that opens no quotation (`$'…'`, `$"…"`):
+/// a part the shell builds, or hands on in the word. Such a word is never read bare by
+/// [`as_the_shell_hands_it`]. `handed::Word` keeps the same answer a character at a time.
+fn builds_a_part(word: &str) -> bool {
+    let mut after_dollar = false;
+    for c in word.chars() {
+        if matches!(c, '(' | '`') || (after_dollar && !matches!(c, '\'' | '"')) {
+            return true;
+        }
+        after_dollar = c == '$' && !after_dollar;
+    }
+    false
+}
+
 /// A segment's program, where the shell builds it.
 struct BuiltProgram {
     /// Where it stands among the segment's own words.
@@ -4209,12 +4338,23 @@ fn shell_runs(cmd: &str, with_body_substitutions: bool, leave_out: LeaveOut) -> 
     // The character offset the line starts at: the layout keeps every line, in order.
     let mut at = 0usize;
     let layout = heredoc_layout(cmd);
+    // The bodies only a program of another language runs are data where a `#` in them is one a
+    // shell would read on past: read as commands, their prose would be words it never was.
+    let foreign: Vec<&str> = layout
+        .iter()
+        .filter(|l| l.body && l.foreign && with_body_substitutions)
+        .map(|l| l.text.as_str())
+        .collect();
+    let foreign_is_data = Hashes::makes_data_of(&foreign.join("\n"));
     // A line left out; the last of a run is its terminator, which stays so the text around the
     // heredoc is read as it stands.
-    let left_out = |l: &LayoutLine| match leave_out {
-        LeaveOut::Nothing => false,
-        LeaveOut::Hedge => l.hedge,
-        LeaveOut::InPlace => runs_in_place(l) || (l.body && l.foreign),
+    let left_out = |l: &LayoutLine| {
+        (foreign_is_data && l.body && l.foreign)
+            || match leave_out {
+                LeaveOut::Nothing => false,
+                LeaveOut::Hedge => l.hedge,
+                LeaveOut::InPlace => runs_in_place(l) || (l.body && l.foreign),
+            }
     };
     let leaves_out: Vec<bool> = layout
         .iter()
@@ -4899,10 +5039,10 @@ mod tests {
             RECENT.with(|recent| {
                 recent.borrow_mut().push_front((
                     text.clone(),
-                    (false, false, false),
+                    shellseg::reading_now(),
                     layout_of(&text),
                     true,
-                    false,
+                    shellseg::Met::default(),
                 ));
             });
             let (layout, too_deep) = through_the_memo(&text);
@@ -4968,10 +5108,10 @@ mod tests {
         fn reported(
             lay: impl FnOnce() -> Vec<LayoutLine>,
         ) -> (Vec<LayoutLine>, Option<shellseg::Unread>, bool, bool) {
-            let (((layout, unread), cased), split) = shellseg::split_in_braces_within(|| {
-                shellseg::case_read_within(|| shellseg::unread_within(lay))
+            let (((layout, unread), met), split) = shellseg::split_in_braces_within(|| {
+                shellseg::met_within(|| shellseg::unread_within(lay))
             });
-            (layout, unread, cased, split)
+            (layout, unread, met.a_case, split)
         }
 
         proptest! {
@@ -5072,5 +5212,19 @@ mod tests {
                 prop_assert_eq!(bodies_line_by_line(&text), as_copied(&text));
             }
         }
+    }
+
+    /// #9791: the readers here take a `#` that goes on with a word as the shell does, so a
+    /// backslash or a quote after it is one.
+    #[test]
+    fn a_hash_that_goes_on_with_a_word_begins_no_comment() {
+        for line in ["echo $(a)#b \\", "echo \\;#b \\"] {
+            assert_eq!(comment_index(&Line::of(line)), -1, "{line:?}");
+            let joined = as_a_shell_joins(&format!("{line}\nc"));
+            assert!(!joined.contains('\n'), "{joined:?}");
+        }
+        assert_eq!(quote_left_open("echo $(a)#b 'c"), Some('\''));
+        assert_eq!(quote_left_open("(a)#b 'c"), None);
+        assert_eq!(comment_index(&Line::of("(a)#b")), 3);
     }
 }
