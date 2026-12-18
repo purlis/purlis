@@ -101,7 +101,7 @@ pub struct Skill {
 }
 
 /// How a harness's chat comes to know its skills (ADR 0063).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Route {
     /// The harness loads the bundled plugin, `skills/` included, for the chat alone.
     Plugin,

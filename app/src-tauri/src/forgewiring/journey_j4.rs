@@ -91,7 +91,7 @@ use purlis_core::windowonly::{self, Control};
 use super::{AsThePerson, CiPushGate, ProjectContext, Quarantines, Served};
 use crate::forgeroute::prod::{ConfirmedRecorded, CoreListenerTo};
 use crate::forgeroute::{
-    Credentials, ForgeRoutes, Gate, HeldSinks, Recorded, Seams, SessionOfRun, SignInFailure,
+    Credentials, ForgeRoutes, Gate, HeldSinks, Recorded, Repos, Seams, SessionOfRun, SignInFailure,
 };
 use crate::heldacts::HeldActState;
 
@@ -116,19 +116,22 @@ struct OneRepo {
 }
 
 impl Recorded for OneRepo {
-    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
-        vec![
-            AllowedRepo::new(
-                purlis_core::forge::proxy::Kind::GitHub,
-                "github.com",
-                443,
-                "acme/app",
-                "main",
-            )
-            .expect("acme/app is a repo")
-            .with_node_id("R_acme_app")
-            .with_forge_id(ForgeRepoId::for_a_test(REPO_ID)),
-        ]
+    fn repos(&self, _: &Path) -> Repos {
+        Repos {
+            allowed: vec![
+                AllowedRepo::new(
+                    purlis_core::forge::proxy::Kind::GitHub,
+                    "github.com",
+                    443,
+                    "acme/app",
+                    "main",
+                )
+                .expect("acme/app is a repo")
+                .with_node_id("R_acme_app")
+                .with_forge_id(ForgeRepoId::for_a_test(REPO_ID)),
+            ],
+            left_out: Vec::new(),
+        }
     }
     fn account(&self, _: &Path, host: &str) -> Option<String> {
         (host == "github.com").then(|| ACCOUNT.to_owned())

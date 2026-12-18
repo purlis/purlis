@@ -114,6 +114,8 @@ struct FakeRecorded {
     /// Reads of repos under way now, and the most there were at once.
     reading: AtomicUsize,
     most_reading: AtomicUsize,
+    /// What each project's read leaves out, as a forge that did not answer it does.
+    left_out: Mutex<HashMap<PathBuf, Vec<LeftOut>>>,
     /// The clone each served repo of a project is confirmed for: host, path and clone.
     clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
     /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
@@ -246,7 +248,7 @@ impl Recorded for FakeRecorded {
             .is_some_and(|(of, by, _, _)| !by.is_empty() && (of != project || by != chat))
             .then_some(purlis_core::forge::createdbranches::NameHold::AnothersRecord)
     }
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
+    fn repos(&self, project: &Path) -> Repos {
         let slow = *lock(&self.reads_for);
         if let Some(read) = slow {
             let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
@@ -254,7 +256,7 @@ impl Recorded for FakeRecorded {
             std::thread::sleep(read);
             self.reading.fetch_sub(1, Ordering::SeqCst);
         }
-        lock(&self.repos)
+        let allowed = lock(&self.repos)
             .get(project)
             .into_iter()
             .flatten()
@@ -266,7 +268,14 @@ impl Recorded for FakeRecorded {
                         7_000 + u64::from(*kind == Kind::GitLab),
                     ))
             })
-            .collect()
+            .collect();
+        Repos {
+            allowed,
+            left_out: lock(&self.left_out)
+                .get(project)
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
     fn serving(&self, project: &Path) -> Vec<(String, String)> {
         lock(&self.repos)
@@ -1932,6 +1941,83 @@ fn the_doctor_lists_only_the_newest_refusals_and_says_how_many_it_left_out() {
     );
     assert!(
         row.detail.contains("3 older blocked requests not shown"),
+        "{row:?}"
+    );
+}
+
+fn slow_api() -> LeftOut {
+    LeftOut {
+        repo: "git.slow.example/team/api".to_owned(),
+        why: "git.slow.example asked purlis to slow down (HTTP 429) when it read team/api. Try \
+              again in a minute."
+            .to_owned(),
+    }
+}
+
+/// #8432: a repo a run's start left out of its route is named by the doctor's row, as a problem,
+/// until that run starts again with it read.
+#[test]
+fn the_doctor_row_names_a_repo_a_runs_start_left_out_until_that_run_starts_again() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    // What a start read is kept whether or not its route is made after.
+    let _ = scene.routes.start("chat-1", "run-1", project);
+    // The forge answers the doctor's own read, but the chat started without the repo.
+    lock(&scene.recorded.left_out).clear();
+
+    let row = scene.routes.row(project);
+    assert!(row.problem, "{row:?}");
+    assert!(
+        row.detail.contains("git.slow.example/team/api") && row.detail.contains("HTTP 429"),
+        "{row:?}"
+    );
+    // The why's own closing stop is not doubled by the list.
+    assert!(
+        !row.detail.contains(".;") && !row.detail.ends_with('.'),
+        "{row:?}"
+    );
+    assert!(row.hint.contains("start the chat again"), "{row:?}");
+
+    // The same run starting again, with every repo read, clears it.
+    let _ = scene.routes.start("chat-1", "run-1", project);
+    assert!(!scene.routes.row(project).problem);
+}
+
+#[test]
+fn one_chats_clean_start_never_hides_another_chats_left_out_repo_and_a_stop_forgets_it() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let _ = scene.routes.start("chat-a", "run-a", project);
+    lock(&scene.recorded.left_out).clear();
+    let _ = scene.routes.start("chat-b", "run-b", project);
+
+    let row = scene.routes.row(project);
+    assert!(row.problem && row.detail.contains("team/api"), "{row:?}");
+
+    // B stopping changes nothing of A's; A stopping forgets it.
+    scene.routes.stop("run-b");
+    assert!(scene.routes.row(project).problem);
+    scene.routes.stop("run-a");
+    assert!(!scene.routes.row(project).problem);
+}
+
+#[test]
+fn the_doctor_row_names_a_repo_its_own_read_left_out_even_when_no_repo_was_given() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(
+        project.to_path_buf(),
+        vec![LeftOut {
+            repo: "git.slow.example/team/api".to_owned(),
+            why: "purlis could not reach git.slow.example: timed out".to_owned(),
+        }],
+    );
+
+    let row = scene.routes.row(project);
+    assert!(
+        row.problem && row.detail.contains("could not reach git.slow.example"),
         "{row:?}"
     );
 }
