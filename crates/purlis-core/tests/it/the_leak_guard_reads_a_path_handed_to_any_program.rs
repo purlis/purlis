@@ -813,8 +813,8 @@ fn a_variable_holding_a_substitution_that_names_the_folder_is_read_wherever_it_i
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
     let allowed = [
-        r###"n=$(ls .purlis | wc -l); echo "$n""###,
-        r###"n=$(ls .purlis | wc -l); echo "${n} entries""###,
+        r###"ls .purlis; p='$(date +%H:%M) \u'; echo "${p@P}""###,
+        r###"ls .purlis; t="\$(whoami)"; echo "$t""###,
     ];
     assert_eq!(
         refused_from("/plane", &allowed),
