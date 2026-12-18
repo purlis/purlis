@@ -91,6 +91,37 @@ fn the_time_to_answer_is_counted_from_when_the_ask_was_raised() {
 }
 
 #[test]
+fn the_time_asks_waited_is_the_sum_of_the_waits_whose_raising_is_known() {
+    let record = Record {
+        answered: vec![
+            answer("p", NOW - HOUR, Some(NOW - HOUR - 30)),
+            answer("p", NOW - 2 * HOUR, Some(NOW - 3 * HOUR)),
+            // Raised at a time its source did not know: no wait is guessed for it.
+            answer("p", NOW - 4 * HOUR, None),
+            // Answered before the week: not this week's wait.
+            answer("p", NOW - 8 * DAY, Some(NOW - 9 * DAY)),
+        ],
+        ..Record::default()
+    };
+    assert_eq!(
+        measures(&record, "p", &[], NOW).waited_secs,
+        Some(30 + HOUR)
+    );
+    let unknown = Record {
+        answered: vec![answer("p", NOW - HOUR, None)],
+        ..Record::default()
+    };
+    assert_eq!(measures(&unknown, "p", &[], NOW).waited_secs, None);
+}
+
+#[test]
+fn a_sum_of_waits_holds_at_its_most_and_is_none_for_no_waits() {
+    assert_eq!(total(&[]), None);
+    assert_eq!(total(&[0]), Some(0));
+    assert_eq!(total(&[u64::MAX, 5]), Some(u64::MAX));
+}
+
+#[test]
 fn the_median_of_an_even_count_is_the_mean_of_the_middle_two() {
     assert_eq!(median(vec![]), None);
     assert_eq!(median(vec![7]), Some(7));

@@ -7,7 +7,9 @@ import { commands, type AskMeasure } from "./bindings";
 /**
  * **Each project's week of asking** (ADR 0121 decision 18, #6021): a quiet line per project at
  * the head of All chats, saying how many asks the person answered in Asks in the last seven
- * days, the median time from an ask being raised to its answer, and how many asks its rules saved.
+ * days, the median time from an ask being raised to its answer, how long those asks waited for
+ * the person in all (#9766), and how many asks its rules saved. Each is counted on this computer
+ * and sent nowhere.
  *
  * It only tells: no control, no count on any icon and no notification. A project with nothing to
  * tell has no line, and with none at all there is nothing here.
@@ -38,11 +40,13 @@ export function AskWeek({
   );
 }
 
-/** `12 asks this week · answered in 2 min at the median · 3 saved by rules`. */
+/** `12 asks this week · answered in 2 min at the median · waited 1 h 5 min in all · 3 saved by
+ *  rules`. */
 export function weekSaid(week: AskMeasure): string {
   const parts = [`${week.asks === 1 ? "1 ask" : `${week.asks} asks`} this week`];
   if (week.median_secs !== null)
     parts.push(`answered in ${waitSaid(week.median_secs)} at the median`);
+  if (week.waited_secs !== null) parts.push(`waited ${waitSaid(week.waited_secs)} in all`);
   if (week.saved > 0) parts.push(`${week.saved} saved by rules`);
   return parts.join(" · ");
 }
