@@ -56,7 +56,10 @@ fn a_dispatch_from_a_pools_runner_is_approved_or_refused_in_its_card_with_its_br
         .collect();
     assert_eq!(
         offered,
-        vec![(crate::asking::APPROVE, true), (crate::asking::REFUSE, false)],
+        vec![
+            (crate::asking::APPROVE, true),
+            (crate::asking::REFUSE, false)
+        ],
         "answered in its card, never on a page of its own"
     );
     assert_eq!(
@@ -436,8 +439,13 @@ fn approve_kept_for_the_chat_is_a_rule_whose_undo_asks_again() {
     let one = held.every()[0].clone();
     held.let_chat_use(4, "builds");
 
-    let rule = kept_rule(std::path::Path::new("/projects/shop"), &one, Keep::Chat, 200)
-        .expect("a kept Approve is a rule");
+    let rule = kept_rule(
+        std::path::Path::new("/projects/shop"),
+        &one,
+        Keep::Chat,
+        200,
+    )
+    .expect("a kept Approve is a rule");
 
     assert_eq!(rule.source, "pool-move");
     assert_eq!(rule.session, 4);
@@ -538,7 +546,7 @@ fn a_keep_followed_to_a_restarted_chat_ends_with_its_pool_too() {
 /// while the start ran for minutes.
 #[test]
 fn an_approved_dispatch_stays_in_its_card_as_starting_with_nothing_to_press_until_its_start_answers()
-{
+ {
     let held = RunnerDispatches::default();
     let mut wanted = a_task(4, "Remote probe 1", "probe the runner");
     wanted.runs_on = Some(StartChoice::Pool("docker-local".to_owned()));
@@ -560,7 +568,10 @@ fn an_approved_dispatch_stays_in_its_card_as_starting_with_nothing_to_press_unti
         Err(STARTING_ALREADY.to_owned()),
         "a second Approve starts nothing"
     );
-    assert!(held.refuse(id).is_none(), "a dispatch starting is not refused");
+    assert!(
+        held.refuse(id).is_none(),
+        "a dispatch starting is not refused"
+    );
     assert!(held.take(id).is_some(), "its start answered");
     assert!(held.every().is_empty());
 }

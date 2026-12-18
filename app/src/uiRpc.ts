@@ -6760,6 +6760,17 @@ export type DispatchShown = {
 	 *  Data, never markup.
 	 */
 	brief: string,
+	/**
+	 *  The pool it starts on, as the chat asked; none where it starts on this machine. What its
+	 *  start's steps are said of (#9606).
+	 */
+	pool?: string | null,
+	/**
+	 *  **The Start under way since the person's Approve** (#9606): its steps name it, and the
+	 *  card says the step under way in place of its answers until the start answers. None
+	 *  while it waits on the person.
+	 */
+	starting?: string | null,
 };
 
 /**

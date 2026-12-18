@@ -223,6 +223,15 @@ pub struct DispatchShown {
     /// The brief whole, with its line breaks: drawn inertly, every credential shape masked.
     /// Data, never markup.
     pub brief: String,
+    /// The pool it starts on, as the chat asked; none where it starts on this machine. What its
+    /// start's steps are said of (#9606).
+    #[specta(optional)]
+    pub pool: Option<String>,
+    /// **The Start under way since the person's Approve** (#9606): its steps name it, and the
+    /// card says the step under way in place of its answers until the start answers. None
+    /// while it waits on the person.
+    #[specta(optional)]
+    pub starting: Option<String>,
 }
 
 /// **An ask's request, and the rule it offers** (#6010).
@@ -4103,7 +4112,10 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
         &one.wanted.runs_on,
         Some(purlis_core::machine::StartChoice::Pool(_)) if one.pool.is_none()
     );
-    let mut options: Vec<Offered> = if one.offers.is_empty() {
+    let mut options: Vec<Offered> = if one.starting.is_some() {
+        // **Approved, and starting** (#9606): nothing to press until its start answers.
+        Vec::new()
+    } else if one.offers.is_empty() {
         vec![yes(APPROVE, "Approve".to_owned())]
     } else {
         one.offers
@@ -4118,7 +4130,9 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
             })
             .collect()
     };
-    options.push(refuses(REFUSE, "Refuse"));
+    if one.starting.is_none() {
+        options.push(refuses(REFUSE, "Refuse"));
+    }
     Shown {
         session: one.session,
         ask: runner_dispatch_key(one.id),
@@ -4148,6 +4162,11 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
         run: None,
         dispatch: Some(DispatchShown {
             brief: brief_shown(&one.wanted.brief),
+            pool: match &one.wanted.runs_on {
+                Some(purlis_core::machine::StartChoice::Pool(pool)) => Some(said_inertly(pool)),
+                _ => None,
+            },
+            starting: one.starting.clone(),
         }),
     }
 }

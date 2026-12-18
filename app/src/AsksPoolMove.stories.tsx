@@ -8,6 +8,7 @@
  * workspace use it, and Refuse. Nothing is read in another tab, however long the brief.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { expect, userEvent, within } from "storybook/test";
 import type { Shown } from "./bindings";
 import { Inbox } from "./Inbox";
@@ -57,6 +58,13 @@ const fromARunner: Shown = {
   dispatch: { brief: "look at the cluster" },
 };
 
+/** **Approved, and starting** (#9606): its start's step in place of its answers. */
+const starting: Shown = {
+  ...poolMove,
+  options: [],
+  dispatch: { ...poolMove.dispatch!, pool: "builds", starting: "01STORYSTART" },
+};
+
 function Card({ ask = poolMove }: { ask?: Shown }) {
   return (
     <div style={{ inlineSize: 420 }}>
@@ -77,7 +85,18 @@ function Card({ ask = poolMove }: { ask?: Shown }) {
   );
 }
 
-const meta = { component: Card } satisfies Meta<typeof Card>;
+const meta = {
+  component: Card,
+  beforeEach: () => {
+    // The step a start is on, as the core answers it while the start runs (#9606).
+    mockIPC((cmd) =>
+      cmd === "start_chat_step"
+        ? { name: "code_send", sent: { mib: 120, of_mib: 412, all: false } }
+        : null,
+    );
+    return () => clearMocks();
+  },
+} satisfies Meta<typeof Card>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -137,6 +156,26 @@ export const FromARunner: Story = {
       await userEvent.tab();
     }
     await untilFocused(approve, "Tab reaches Approve");
+    expectFocusInSight();
+  },
+};
+
+/** **After Approve, the start's steps in its card** (#9606): what it is doing, in plain words,
+ *  how much of the code has gone, and nothing to press until the runner answers. Tab reaches
+ *  Go to chat, past the step it reads. */
+export const Starting: Story = {
+  args: { ask: starting },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText("Sending the code to builds…")).toBeInTheDocument();
+    await expect(canvas.getByText(/120 of 412 MiB/)).toBeInTheDocument();
+    await expect(canvas.queryByRole("button", { name: "Approve" })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: "Refuse" })).toBeNull();
+    const go = () => canvas.getByRole("button", { name: /Go to chat/ });
+    for (let step = 0; step < 8 && document.activeElement !== go(); step++) {
+      await userEvent.tab();
+    }
+    await untilFocused(go, "Tab reaches Go to chat");
     expectFocusInSight();
   },
 };

@@ -62,8 +62,13 @@ fn refused_before_said(runs_on: &StartChoice) -> String {
     )
 }
 
+/// What an answer to a dispatch whose start is under way is told (#9606): Approve was pressed,
+/// here or in another window, and its card says the start's steps until it answers.
+pub(crate) const STARTING_ALREADY: &str = "That dispatch is starting already: its card says \
+     each step until the runner answers.";
+
 /// Why an answer found nothing to answer.
-const WAITS_NO_MORE: &str = "That dispatch waits no more: it was answered already, or its chat \
+pub(crate) const WAITS_NO_MORE: &str = "That dispatch waits no more: it was answered already, or its chat \
      closed. Nothing was started.";
 
 /// **How long the person's Approve of a dispatch to a pool is kept** (#9677). Asked of the
@@ -106,6 +111,10 @@ pub struct HeldDispatch {
     /// What else its card says of it, as the app read it when it was held: where it works and
     /// the profile it would start on (#9677).
     pub about: Option<String>,
+    /// **The Start under way since the person's Approve** (#9606), by the id the window named:
+    /// it stays listed, with nothing to press, until its start answers, so its card says each
+    /// step. None while it waits on the person.
+    pub starting: Option<String>,
 }
 
 impl HeldDispatch {
@@ -257,6 +266,7 @@ impl RunnerDispatches {
             offers: Vec::new(),
             works_in: None,
             about: None,
+            starting: None,
         });
         Ok(id)
     }
@@ -315,6 +325,23 @@ impl RunnerDispatches {
         true
     }
 
+    /// **Held dispatch `id` starts, under the window's Start `start`** (#9606): it stays listed
+    /// until [`Self::take`], with nothing to press. Refused in words where it is starting already
+    /// or waits no more.
+    pub fn begin_start(&self, id: u32, start: &str) -> Result<HeldDispatch, String> {
+        let mut inner = self.lock();
+        let one = inner
+            .held
+            .iter_mut()
+            .find(|one| one.id == id)
+            .ok_or_else(|| WAITS_NO_MORE.to_owned())?;
+        if one.starting.is_some() {
+            return Err(STARTING_ALREADY.to_owned());
+        }
+        one.starting = Some(start.to_owned());
+        Ok(one.clone())
+    }
+
     /// Every dispatch held, oldest first.
     pub fn every(&self) -> Vec<HeldDispatch> {
         self.lock().held.clone()
@@ -332,7 +359,11 @@ impl RunnerDispatches {
     /// ([`Self::refused_before`]), and the ones to that place still waiting go with it.
     pub fn refuse(&self, id: u32) -> Option<Refused> {
         let mut inner = self.lock();
-        let at = inner.held.iter().position(|one| one.id == id)?;
+        // One whose start is under way is the person's Approve already (#9606).
+        let at = inner
+            .held
+            .iter()
+            .position(|one| one.id == id && one.starting.is_none())?;
         let one = inner.held.remove(at);
         let mut with_it = Vec::new();
         if one.pool.is_none()
@@ -343,6 +374,7 @@ impl RunnerDispatches {
                 .partition(|other| {
                     other.session == one.session
                         && other.pool.is_none()
+                        && other.starting.is_none()
                         && other.wanted.runs_on.as_ref() == Some(runs_on)
                 });
             inner.held = rest;
@@ -595,7 +627,11 @@ pub fn kept_rule(
         ),
         Keep::Persona => (
             Scope::Machine,
-            crate::dispatchgrants::pool_grant_id(one.from.as_deref()?, one.works_in.as_deref()?, pool),
+            crate::dispatchgrants::pool_grant_id(
+                one.from.as_deref()?,
+                one.works_in.as_deref()?,
+                pool,
+            ),
             crate::asking::APPROVE_PERSONA,
         ),
     };
@@ -797,7 +833,7 @@ pub async fn approve_runner_dispatch(
         "starting a runner chat's dispatch",
         move || {
             let arrivals = Mutex::new(Vec::new());
-            let said = approved(&held, &plane, id, &|it| {
+            let said = approved(&held, &plane, id, None, &|it| {
                 arrivals
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -825,6 +861,7 @@ pub async fn approve_runner_dispatch_keeping(
     plane: PlaneId,
     id: u32,
     keep: Keep,
+    start: Option<String>,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
     let (said, arrivals) = crate::answer(
@@ -832,7 +869,7 @@ pub async fn approve_runner_dispatch_keeping(
         "starting a dispatch to a pool",
         move || {
             let arrivals = Mutex::new(Vec::new());
-            let said = approved_keeping(&held, &plane, id, keep, &|it| {
+            let said = approved_keeping(&held, &plane, id, keep, start.as_deref(), &|it| {
                 arrivals
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -858,6 +895,7 @@ pub fn approved_keeping(
     plane: &PlaneId,
     id: u32,
     keep: Keep,
+    start: Option<&str>,
     arrived: &(dyn Fn(Arrived) + Send + Sync),
 ) -> Result<String, String> {
     let one = held
@@ -866,6 +904,9 @@ pub fn approved_keeping(
         .into_iter()
         .find(|one| one.id == id)
         .ok_or_else(|| WAITS_NO_MORE.to_owned())?;
+    if one.starting.is_some() {
+        return Err(STARTING_ALREADY.to_owned());
+    }
     if keep != Keep::Once && !one.offers.contains(&keep) {
         return Err(
             "That answer is not offered for this dispatch, so nothing was kept or started."
@@ -936,33 +977,39 @@ pub fn approved_keeping(
             tracing::warn!("purlis could not list the kept Approve in Rules I made: {why}");
         }
     }
-    approved(held, plane, id, arrived)
+    approved(held, plane, id, start, arrived)
 }
 
 /// [`approve_runner_dispatch`]'s work, for project `held`: taken out, and decided as a chat of
 /// this machine's dispatch is decided. What the window says of it.
+///
+/// **It stays in its card while it starts** (#9606): marked starting under the window's Start
+/// `start` (one is made where the window named none), so every step of the start names it and
+/// the card reads the step under way by it; taken out once the start answers, with what it
+/// started, or why not, which the window says.
 pub fn approved(
     held: &Held,
     plane: &PlaneId,
     id: u32,
+    start: Option<&str>,
     arrived: &(dyn Fn(Arrived) + Send + Sync),
 ) -> Result<String, String> {
-    let one = held
-        .runner_dispatches()
-        .take(id)
-        .ok_or_else(|| WAITS_NO_MORE.to_owned())?;
+    use purlis_session_protocol::steps::{self, StartId};
+    let start = start.and_then(StartId::parse).unwrap_or_else(StartId::mint);
+    let one = held.runner_dispatches().begin_start(id, start.as_str())?;
     held.chats().asks_may_have_moved();
     // The persona as the decision resolves it, for a failed row.
     let to = crate::handoff::would_start(held, &one.wanted)
         .ok()
         .and_then(|would| would.to)
         .or_else(|| one.to().map(str::to_owned));
-    Ok(crate::handoff::start_approved(
-        held,
-        plane,
-        (&one.wanted, to),
-        arrived,
-    ))
+    let said = {
+        let _named = steps::starting(start);
+        crate::handoff::start_approved(held, plane, (&one.wanted, to), arrived)
+    };
+    held.runner_dispatches().take(id);
+    held.chats().asks_may_have_moved();
+    Ok(said)
 }
 
 /// **Refuse** on a held dispatch: nothing starts. Window-only.
@@ -984,10 +1031,19 @@ pub async fn refuse_runner_dispatch(
 
 /// [`refuse_runner_dispatch`]'s work, for project `held`: the chat is told on its next turn.
 pub fn refused(held: &Held, id: u32) -> Result<(), String> {
-    let Refused { one, with_it } = held
-        .runner_dispatches()
-        .refuse(id)
-        .ok_or_else(|| WAITS_NO_MORE.to_owned())?;
+    let Refused { one, with_it } = held.runner_dispatches().refuse(id).ok_or_else(|| {
+        let starting = held
+            .runner_dispatches()
+            .every()
+            .iter()
+            .any(|one| one.id == id && one.starting.is_some());
+        if starting {
+            STARTING_ALREADY
+        } else {
+            WAITS_NO_MORE
+        }
+        .to_owned()
+    })?;
     crate::handoff::tell_refused(held, &one.wanted, &refused_said(&one));
     // Its chat's other asks to the same place go with it, each told so (#4862).
     for other in with_it {

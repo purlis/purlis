@@ -175,7 +175,7 @@ describe("a pool dispatch's start, in its card (#9606)", () => {
     read();
     await user.click(screen.getByRole("button", { name: "Approve" }));
 
-    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(await screen.findByText(/Raise the limit to 3,200 MiB/)).toHaveTextContent(why);
     expect(screen.queryByText(/waits no more/)).toBeNull();
   });
 

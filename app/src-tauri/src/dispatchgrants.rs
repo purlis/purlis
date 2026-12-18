@@ -4254,7 +4254,10 @@ pub(crate) fn pool_grant_id(asking: &str, workspace: &str, pool: &str) -> String
 /// **Undo of a rule a kept Approve made** (#9922), in project `held`: a chat's keep is let go,
 /// a persona's grant revoked as Revoke on Settings' list revokes it, audited. One gone already is
 /// nothing to undo. None where `grant` is neither, for another source to take away.
-pub(crate) fn revoke_kept_pool(held: &crate::planes::Held, grant: &str) -> Option<Result<(), String>> {
+pub(crate) fn revoke_kept_pool(
+    held: &crate::planes::Held,
+    grant: &str,
+) -> Option<Result<(), String>> {
     if held.runner_dispatches().forget_kept(grant) {
         return Some(Ok(()));
     }
@@ -4268,9 +4271,12 @@ pub(crate) fn revoke_kept_pool(held: &crate::planes::Held, grant: &str) -> Optio
     if !still {
         return Some(Ok(()));
     }
-    Some(revoke(root, held.dispatch_grants(), grant, &|number, audited| {
-        held.hooks().record_dispatch_grant(root, number, audited)
-    }))
+    Some(revoke(
+        root,
+        held.dispatch_grants(),
+        grant,
+        &|number, audited| held.hooks().record_dispatch_grant(root, number, audited),
+    ))
 }
 
 /// **Revoke** on Settings' list of dispatch grants: the grant called `id` is audited and taken

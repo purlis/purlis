@@ -89,7 +89,7 @@ fn approve_starts_the_held_dispatch_as_it_was_asked() {
     let waiting = held.runner_dispatches().every()[0].id;
 
     let arrived = Mutex::new(None);
-    crate::runnerdispatches::approved(&held, &id, waiting, &|it| {
+    crate::runnerdispatches::approved(&held, &id, waiting, None, &|it| {
         *arrived.lock().unwrap() = Some(it);
     })
     .expect("approved");
@@ -116,7 +116,7 @@ fn approve_starts_the_held_dispatch_as_it_was_asked() {
         Some(purlis_core::handback::Answered::Started)
     );
     // Answered once: a second Approve starts nothing.
-    assert!(crate::runnerdispatches::approved(&held, &id, waiting, &nothing_opens).is_err());
+    assert!(crate::runnerdispatches::approved(&held, &id, waiting, None, &nothing_opens).is_err());
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn approve_opens_a_held_handoff() {
     let waiting = held.runner_dispatches().every()[0].id;
 
     let arrived = Mutex::new(None);
-    crate::runnerdispatches::approved(&held, &id, waiting, &|it| {
+    crate::runnerdispatches::approved(&held, &id, waiting, None, &|it| {
         *arrived.lock().unwrap() = Some(it);
     })
     .expect("approved");

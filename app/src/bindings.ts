@@ -5270,7 +5270,7 @@ export const commands = {
 	 *  **Approve** on a held dispatch to a pool, kept as `keep` says (#9677): pressed on its Ask.
 	 *  Window-only. `keep` must be one the held dispatch offered.
 	 */
-	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep })),
+	approveRunnerDispatchKeeping: (plane: PlaneId, id: number, keep: Keep, start: string | null) => typedError<string, string>(__TAURI_INVOKE("approve_runner_dispatch_keeping", { plane, id, keep, start })),
 	/**  **Refuse** on a held dispatch: nothing starts. Window-only. */
 	refuseRunnerDispatch: (plane: PlaneId, id: number) => typedError<null, string>(__TAURI_INVOKE("refuse_runner_dispatch", { plane, id })),
 	/**  **Sets where a workspace's chats run** (#2046): the person's choice in its settings. */
@@ -10399,6 +10399,17 @@ export type DispatchShown = {
 	 *  Data, never markup.
 	 */
 	brief: string,
+	/**
+	 *  The pool it starts on, as the chat asked; none where it starts on this machine. What its
+	 *  start's steps are said of (#9606).
+	 */
+	pool?: string | null,
+	/**
+	 *  **The Start under way since the person's Approve** (#9606): its steps name it, and the
+	 *  card says the step under way in place of its answers until the start answers. None
+	 *  while it waits on the person.
+	 */
+	starting?: string | null,
 };
 
 /**

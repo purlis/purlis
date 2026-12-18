@@ -963,7 +963,10 @@ describe("a chat's proposed pin (#5963)", () => {
 
 describe("a runner chat's open or dispatch", () => {
   it("is approved and refused in its card, through its own commands, and opens nothing (#9922)", async () => {
-    const calls = sent({ approve_runner_dispatch_keeping: "Started chat 9.", refuse_runner_dispatch: null });
+    const calls = sent({
+      approve_runner_dispatch_keeping: "Started chat 9.",
+      refuse_runner_dispatch: null,
+    });
     expect(opensItsWindow(RUNNER_DISPATCH, "approve")).toBe(false);
     expect(await answerTaken(PLANE, RUNNER_DISPATCH, "approve")).toEqual(
       expect.objectContaining({ refused: undefined, live: false, said: "Started chat 9." }),

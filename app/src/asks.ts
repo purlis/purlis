@@ -561,6 +561,9 @@ export async function answerTaken(
   run?: RunGiven,
   /** Where a Secret ask's value is stored, where the person changed it (#5072, Change). */
   named?: { vault?: string; key?: string },
+  /** The Start the window named for a held dispatch's Approve (#9606): its steps name it, and
+   *  its card reads the step under way by it. */
+  start?: string,
 ): Promise<{
   refused: string | undefined;
   live: boolean;
@@ -654,7 +657,12 @@ export async function answerTaken(
         if (option === "refuse") return commands.refuseRunnerDispatch(plane, path.id);
         const keep = KEEP_OF[option];
         if (keep === undefined) break;
-        const approved = await commands.approveRunnerDispatchKeeping(plane, path.id, keep);
+        const approved = await commands.approveRunnerDispatchKeeping(
+          plane,
+          path.id,
+          keep,
+          start ?? null,
+        );
         if (approved.status === "ok") said = approved.data;
         return approved.status === "ok" ? { status: "ok" } : approved;
       }
