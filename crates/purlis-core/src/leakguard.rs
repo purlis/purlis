@@ -3556,7 +3556,9 @@ fn plain_filter(seg: &[String]) -> bool {
         base.as_str(),
         "sed" | "gsed" | "awk" | "gawk" | "mawk" | "nawk"
     );
+    // Run by nothing in front of it but assignments: `xargs cat` runs `cat` on the names.
     PLAIN_FILTERS.contains(&base.as_str())
+        && it.taken.iter().all(|word| assigns(word).is_some())
         && is_that_program(&it.prog)
         && !writes_out(seg)
         && !args.iter().any(|w| {
