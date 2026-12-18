@@ -190,6 +190,9 @@ impl Lane {
             Decision::Refused(reach::Refused::Policy | reach::Refused::ForgeRoute) => {
                 Verdict::Refused(Refusal::Policy)
             }
+            Decision::Refused(reach::Refused::ThisMachineUnknown) => {
+                Verdict::Refused(Refusal::ThisMachineUnknown)
+            }
             // Never for a public address or a name of no local machine; refused all the same.
             Decision::Refused(reach::Refused::LocalAddress) => Verdict::Refused(Refusal::NotPublic),
             by => Verdict::Carry { by, at },

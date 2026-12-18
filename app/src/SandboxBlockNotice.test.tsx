@@ -60,7 +60,7 @@ function drawn(block: ChatBlocked = UNNAMED, readOnly?: string) {
         more={0}
         onDismiss={vi.fn()}
         onAllowed={vi.fn()}
-        onRestarted={vi.fn()}
+        onWithoutSandbox={vi.fn()}
       />
     </ReadOnlySaid.Provider>,
   );
@@ -197,7 +197,7 @@ describe("the block Notice's ways out", () => {
         more={0}
         onDismiss={vi.fn()}
         onAllowed={vi.fn()}
-        onRestarted={vi.fn()}
+        onWithoutSandbox={vi.fn()}
         onWay={(words, ask) => ways.push({ words, ask: ask.ask })}
       />,
     );
@@ -285,7 +285,7 @@ describe("the block Notice's ways out", () => {
           more={0}
           onDismiss={vi.fn()}
           onAllowed={vi.fn()}
-          onRestarted={vi.fn()}
+          onWithoutSandbox={vi.fn()}
         />
       </NoticeWayGuard>,
     );
@@ -439,9 +439,7 @@ describe("the certificate check's Notice (R1, 2026-10-13)", () => {
     expect(screen.getByText(/This project turns certificate checks off/)).toBeTruthy();
     expect(screen.getByText(/Settings › Sandbox/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Start without the sandbox for this chat" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Restart without the sandbox…" })).toBeTruthy();
   });
 
   it("says who locked them and offers nothing where policy forbids the way out too", () => {
@@ -455,7 +453,7 @@ describe("the certificate check's Notice (R1, 2026-10-13)", () => {
     expect(screen.getByText(/Policy turns certificate checks off on this machine/)).toBeTruthy();
     expect(screen.getByText(/set by IT/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Allow/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Start without the sandbox/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /without the sandbox/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Restart this chat" })).toBeNull();
   });
 });
@@ -523,7 +521,7 @@ describe("Keep blocked on a block that is not a host (#1987)", () => {
         more={0}
         onDismiss={onDismiss}
         onAllowed={vi.fn()}
-        onRestarted={vi.fn()}
+        onWithoutSandbox={vi.fn()}
       />,
     );
     return { asked, onDismiss };
@@ -644,7 +642,7 @@ describe("a service on this Mac's Notice (qw384)", () => {
           more={0}
           onDismiss={vi.fn()}
           onAllowed={onAllowed}
-          onRestarted={vi.fn()}
+          onWithoutSandbox={vi.fn()}
         />,
       );
       return {
@@ -799,7 +797,7 @@ describe("an Allow that restarts the chat says beforehand what will end (#1986)"
         more={0}
         onDismiss={vi.fn()}
         onAllowed={vi.fn()}
-        onRestarted={vi.fn()}
+        onWithoutSandbox={vi.fn()}
       />,
     );
     return asked;
@@ -852,7 +850,7 @@ describe("a block's Notice, and why this chat runs at its level (#5207)", () => 
         more={0}
         onDismiss={vi.fn()}
         onAllowed={vi.fn()}
-        onRestarted={vi.fn()}
+        onWithoutSandbox={vi.fn()}
       />
     );
   };

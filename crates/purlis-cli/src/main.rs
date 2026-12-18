@@ -707,7 +707,7 @@ enum Command {
         /// where the persona's definition says `dispatch-isolation: worktree`). From a
         /// workspace whose folder holds several clones, `worktree:<repo>` names the clone.
         /// `workspace:<name>:worktree` (or `...:worktree:<repo>`) is a branch of its own in
-        /// that workspace.
+        /// that workspace. `here` is this chat's folder, whatever the persona's default is.
         #[arg(long = "in", value_name = "WHERE")]
         place: Option<String>,
         /// A long-running task, which works through many pieces and sends `purlis dispatch

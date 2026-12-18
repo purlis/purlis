@@ -77,6 +77,8 @@ import { List, ListRowSection } from "./ui/list/List";
 import { chatsOf, SnoozeAll, type Snoozing } from "./AsksSnooze";
 import { CoolingLine, RulesIMade } from "./AskRules";
 import { HeldActAsks } from "./HeldActAsks";
+import { ChatMenuButton } from "./Menus";
+import type { Catalogued, Offer } from "./actions";
 
 import { chainSaid, NothingDone } from "./inboxRowParts";
 import { inOrder, type Standing } from "./asksOrder";
@@ -277,6 +279,8 @@ export const Inbox = memo(function Inbox({
   snoozing,
   cooling,
   onStop,
+  offers,
+  onPress,
   hold,
   quietTop,
   onAllChats,
@@ -373,6 +377,10 @@ export const Inbox = memo(function Inbox({
   /** **Stop on an ask's row** (ADR 0121 decision 21, #6013): its chat stopped, as its row in the
    *  Chats list stops it. Without it, the row's Stop is off. */
   onStop?: (session: number) => void;
+  /** **The catalogue, and what runs its rows** (#7612): a sandbox ask's … opens its chat's own
+   *  list from it. Without them, no row has one. */
+  offers?: Catalogued;
+  onPress?: (offer: Offer) => void;
   /** **Dismiss and Dismiss all wait for their Undo here** (#5650): Updates' lines and the
    *  Notices taken away at once, each one's own Dismiss carried out when the Undo goes. Without
    *  it, a Dismiss is carried out at once and no Undo stands. */
@@ -774,6 +782,11 @@ export const Inbox = memo(function Inbox({
               )
       }
       onStop={onStop === undefined ? undefined : () => onStop(ask.session)}
+      more={
+        offers !== undefined && onPress !== undefined && ask.source.startsWith("sandbox-") ? (
+          <ChatMenuButton session={ask.session} offers={offers} onPress={onPress} />
+        ) : undefined
+      }
       onTouched={(answer) => touch(ask, answer)}
       above={places.slice(0, places.indexOf(askKey(ask))).join("\n")}
     />

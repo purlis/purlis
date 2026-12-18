@@ -45,6 +45,14 @@ pub const DIALLED: &str = "network-outbound";
 pub const SOCKET_NOT_TAKEN: &str =
     "(the chat's socket could not be taken: pidfd_getfd was refused)";
 
+/// What a connection refused on an address of this machine other than its loopback's is told as
+/// refused on: this, then the address and port.
+pub const OWN_ADDRESS: &str = "(this machine) ";
+
+/// What a connection is told as refused on where this machine's own addresses could not be read,
+/// so whether it was to this machine is not known.
+pub const ADDRESSES_NOT_READ: &str = "(this machine's addresses could not be read)";
+
 /// The most refusals waiting to be told.
 pub const QUEUED: usize = PER_WINDOW;
 

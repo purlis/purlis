@@ -15,6 +15,8 @@ afterEach(() => {
   cleanup();
   clearMocks();
   vi.useRealTimers();
+  // Here, so a test whose wait never passes leaves no stand-in to the next one (#9770).
+  vi.unstubAllGlobals();
 });
 
 const PLANE = "/home/dev/plane";
@@ -1222,7 +1224,30 @@ describe("a 1Password vault's token", () => {
     draw();
 
     await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
-    vi.unstubAllGlobals();
+  });
+
+  it("puts the keyboard on Remove it again when the Doctor asked and no box is empty (#9770)", async () => {
+    core({ ...two("keyring", "keyring"), left_behind: [LEFT] });
+    vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) =>
+      setTimeout(() => then(0), 0),
+    );
+    askVaultBox(PLANE, "ops");
+    draw();
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Remove it again" })).toHaveFocus(),
+    );
+  });
+
+  it("puts it on the empty box, where there is one beside an item left behind (#9770)", async () => {
+    core({ ...two("keyring", "unset"), left_behind: [LEFT] });
+    vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) =>
+      setTimeout(() => then(0), 0),
+    );
+    askVaultBox(PLANE, "ops");
+    draw();
+
+    await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
   });
 
   it("draws one box for a vault whose bindings all read one variable, as the core counts (#1528)", async () => {

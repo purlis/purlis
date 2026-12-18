@@ -70,7 +70,7 @@ mod vault_registry;
 mod vaults;
 mod work;
 
-pub use vaults::token_tabs;
+pub use vaults::TOKENS as VAULT_TOKENS;
 
 /// Python's truthiness of a TOML value, for `crate::alerts`, which reads the same manifest
 /// sections through the same `(cfg.get(name) or {})` idiom.

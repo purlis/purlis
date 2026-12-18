@@ -156,9 +156,9 @@ pub struct DoctorRow {
 }
 
 /// `row`, naming the vaults to open where it is the `vault tokens` row (#1528).
-fn with_vaults(root: &std::path::Path, mut row: DoctorRow) -> DoctorRow {
-    if row.name == "vault tokens" && row.status != DoctorStatus::Ok {
-        row.vaults = Some(purlis_core::doctor::token_tabs(root));
+fn with_vaults(doctor: &Doctor, mut row: DoctorRow) -> DoctorRow {
+    if row.name == purlis_core::doctor::VAULT_TOKENS && row.status != DoctorStatus::Ok {
+        row.vaults = Some(doctor.token_tabs());
     }
     row
 }
@@ -615,7 +615,7 @@ fn report_in(
         rows: doctor
             .run()
             .into_iter()
-            .map(|row| with_vaults(root, DoctorRow::from(row)))
+            .map(|row| with_vaults(&doctor, DoctorRow::from(row)))
             .collect(),
         app_rows: [
             chat_footer(root),

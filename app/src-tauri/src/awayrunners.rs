@@ -262,6 +262,7 @@ fn branches_of(root: &Path, workspace: &str, pool: &str) -> Vec<BranchesOfAClone
                         pool: pool.to_owned(),
                         branch: branch.branch,
                         ahead: branch.ahead,
+                        forgotten: None,
                     })
                     .collect();
             (!branches.is_empty()).then(|| BranchesOfAClone {
@@ -336,6 +337,7 @@ mod tests {
                 pool: pool.into(),
                 branch: format!("{pool}-work"),
                 ahead: 1,
+                forgotten: None,
             }],
         }
     }

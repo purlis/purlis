@@ -6,8 +6,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { parseQuarantine, problemsWith } from "./quarantine.mjs";
+import { BUDGETS_FILE, CI_FILE, JOB_WORKFLOWS } from "./job-budgets.mjs";
+
+import { parseQuarantine, problemsWith, QUARANTINE_FILE } from "./quarantine.mjs";
 
 import {
   ISSUE_TITLE,
@@ -616,4 +620,16 @@ test("red on a green run and the flaky tests count another workflow's runs apart
   });
   assert.match(read, /read from 8 of main's green push and nightly runs, and the green ones of `outcome-bars\.yml` \(7\): each/);
   assert.match(read, /warning in those 2 runs, and every run of `outcome-bars\.yml` \(9\), by test:/);
+});
+
+test("the workflow checks out every file the report reads from the checkout", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/ci-health.yml", import.meta.url), "utf8");
+  const block = /^ +sparse-checkout: \|\n((?: {12}.*\n)+)/m.exec(workflow)[1];
+  const checkedOut = block.trim().split("\n").map((line) => line.trim());
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const read = [CI_FILE, BUDGETS_FILE, QUARANTINE_FILE, ...Object.values(JOB_WORKFLOWS)].map(
+    (path) => `/${relative(root, path).split(sep).join("/")}`,
+  );
+  const missing = read.filter((path) => !checkedOut.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry)));
+  assert.deepEqual(missing, []);
 });
