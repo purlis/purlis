@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797582295042,
+  "lastUpdate": 1797585059683,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79800,6 +79800,48 @@ window.BENCHMARK_DATA = {
             "value": 101.362508,
             "unit": "ms",
             "extra": "median of 5 runs: 100.558, 100.902, 101.363, 102.854, 103.408 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a5efa16bc7f2f610e79aaabca0a907b105f1a878",
+          "message": "Guards: one rule for where a comment starts, so a # inside a word or a pattern group hides no command (#9791, #9806) (#9831)\n\n* Guards: one rule for where a comment starts, so a # inside a word hides no command (#9791, #9806)\n\nEvery reader of a command line asks shellsubst::Hashes. A line with such a # is judged on the new\nreading and on the old one, and refused if either refuses it, so nothing loosens.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1RM30A29GHPVW2ERPTZBNP\nPurlis-Persona: steward\n\n* Guard oracle marker: this run draws the whole public list (#9791)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1RM30A29GHPVW2ERPTZBNP\nPurlis-Persona: steward\n\n* Guard oracle marker removed (#9791)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA1RM30A29GHPVW2ERPTZBNP\nPurlis-Persona: steward\n\n* Guards: a group that only looks like an array's, a process substitution's or a function's holds a pattern (#9806)\n\nEvery plain open paren in a test, one after an equals sign that makes no\narray, one after a redirection sign that starts no process substitution,\nand a blank-only pair after no command name now hold a pattern, so a\nblank-hash in them is text on the first reading. The second reading\nkeeps the old one, so nothing loosens.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA37HX108BFH2FGYZB3C3350\nPurlis-Persona: steward\n\n* Guard oracle marker: this run draws the whole public list (#9791, #9806)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA37HX108BFH2FGYZB3C3350\nPurlis-Persona: steward\n\n* Guard oracle marker removed (#9791, #9806)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA37HX108BFH2FGYZB3C3350\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T08:17:31Z",
+          "tree_id": "827bbc880ba47c9da59e879b16d430bd6b072b0b",
+          "url": "https://github.com/purlis/purlis/commit/a5efa16bc7f2f610e79aaabca0a907b105f1a878"
+        },
+        "date": 1797585042943,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.556824,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.556, 0.557, 0.559, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.233018,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.175, 16.230, 16.233, 16.288, 16.328 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0303895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.038, 100.080, 101.030, 101.254, 101.563 ms"
           }
         ]
       }
