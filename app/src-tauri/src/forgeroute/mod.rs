@@ -169,16 +169,7 @@ impl Credentials for AccountCredentials {
         let got = self
             .0
             .credential_of(host, account, now)
-            .map_err(|e| SignInFailure {
-                state: match &e {
-                    Why::None { .. } => SignInState::Missing,
-                    // The forge could not be asked: not a sign-in that ended.
-                    Why::Unreachable { .. } => SignInState::Unavailable,
-                    _ => SignInState::Ended,
-                },
-                // C's sentence names the step and carries no token.
-                said: e.to_string(),
-            })?;
+            .map_err(|e| failure_of(host, &e))?;
         Ok(Credential {
             token_kind: match got.token_kind() {
                 Made::SignIn | Made::GitHubUser => TokenKind::Oauth,
@@ -191,6 +182,26 @@ impl Credentials for AccountCredentials {
     fn check(&self, host: &str, account: &str) -> Result<(), SignInFailure> {
         self.credential(host, account).map(|_| ())
     }
+}
+
+/// **What a chat is told of slice C's `why`** (#9729): C's own sentence where it was written for
+/// whoever reads it (a sign-in that ended, a forge out of reach, a token past its date), and
+/// otherwise this module's own words for the state. C's other sentences can name a file of the
+/// config folder or quote it, so they never reach a chat.
+fn failure_of(host: &str, why: &purlis_core::forge::credential::CredentialError) -> SignInFailure {
+    use purlis_core::forge::credential::CredentialError as Why;
+    let state = match why {
+        Why::None { .. } => SignInState::Missing,
+        // The forge could not be asked: not a sign-in that ended.
+        Why::Unreachable { .. } => SignInState::Unavailable,
+        _ => SignInState::Ended,
+    };
+    let said = match why {
+        // C's sentence names the step and carries no token.
+        Why::SignInAgain { .. } | Why::Unreachable { .. } | Why::Expired { .. } => why.to_string(),
+        Why::None { .. } | Why::Unusable { .. } => sign_in_words(host, state),
+    };
+    SignInFailure { state, said }
 }
 
 /// **Slice G's** store: a project's recorded repos and the account it is bound to on a host.

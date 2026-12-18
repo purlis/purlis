@@ -1561,6 +1561,28 @@ fn why_there_is_no_sign_in_is_told_only_to_the_chat_itself_and_never_after_a_sig
 }
 
 #[test]
+fn a_chat_is_never_told_a_sign_in_failure_that_names_a_file_of_the_config_folder() {
+    use purlis_core::forge::credential::CredentialError as Why;
+    let unreadable = Why::Unusable {
+        host: "github.com".into(),
+        said: "purlis cannot read /Users/someone/.config/purlis/forge-accounts.json: denied".into(),
+    };
+    let told = failure_of("github.com", &unreadable);
+    assert!(!told.said.contains('/'), "{}", told.said);
+    assert_eq!(told.said, sign_in_words("github.com", told.state));
+
+    let ended = Why::SignInAgain {
+        host: "github.com".into(),
+        said: "The sign-in for github.com has ended. Sign in again.".into(),
+    };
+    assert_eq!(
+        failure_of("github.com", &ended).said,
+        "The sign-in for github.com has ended. Sign in again.",
+        "a sentence written for its reader is told as it is"
+    );
+}
+
+#[test]
 fn a_forge_that_could_not_be_reached_is_unreachable_not_ended_and_raises_no_notice() {
     let scene = Scene::new();
     scene
