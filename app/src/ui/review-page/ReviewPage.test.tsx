@@ -128,6 +128,28 @@ describe("a review page", () => {
     }
   });
 
+  it("never presses a main action made unavailable by hand, a busy one, by Return or ⌘⏎ (#9835)", () => {
+    const start = vi.fn();
+    render(
+      <Plan
+        main={{
+          children: "Start grading · 12 chats",
+          byChord: true,
+          "aria-disabled": true,
+          "aria-busy": true,
+          onPress: start,
+        }}
+      />,
+    );
+    returnInTheField();
+    const box = screen.getByRole("textbox", { name: "At most, in dollars" });
+    const mac = navigator.platform.startsWith("Mac");
+    act(() => {
+      fireEvent.keyDown(box, { key: "Enter", metaKey: mac, ctrlKey: !mac });
+    });
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("presses a main action that says so by ⌘⏎, as a dialog's", () => {
     const start = vi.fn();
     render(
