@@ -1937,7 +1937,8 @@ fn carried_by(repo: &Path, into: &Path, wrote: bool) -> Result<Vec<Ref>, String>
 }
 
 /// **No head the runner named is at a commit it neither carried nor was offered**: of `heads`,
-/// each the bundle did not carry, `carries`, must be one of `offered` or reached from them, or
+/// each the bundle did not carry, `carries`, must be a commit, one of `offered` or reached from
+/// them (a tag of one is none), or
 /// the whole fetch is refused before anything of it is kept, in the same words whether or not
 /// this machine holds that commit.
 fn none_unoffered(
@@ -2065,9 +2066,13 @@ fn reached_from(repo: &Path, oid: &str, from: &[String]) -> bool {
 }
 
 /// Whether each of `oids`, full commit names, is one of `from`, or one they reach: false where
-/// `repo` does not hold one, as where it does and `from` does not reach it.
+/// `repo` does not hold one, as where it does and `from` does not reach it, and false where one
+/// is a tree, a blob or a tag, which git would answer for by the commit it names or by none.
 fn all_reached_from(repo: &Path, oids: &[String], from: &[String]) -> bool {
     if from.is_empty() || oids.is_empty() || !oids.iter().all(|oid| an_oid(oid)) {
+        return false;
+    }
+    if !all_commits(repo, oids) {
         return false;
     }
     let mut args = vec!["rev-list", "--max-count=1"];
@@ -2076,6 +2081,24 @@ fn all_reached_from(repo: &Path, oids: &[String], from: &[String]) -> bool {
     args.extend(from.iter().map(String::as_str));
     args.push("--");
     run(repo, &args).is_ok_and(|ran| ran.ok() && ran.out.trim().is_empty())
+}
+
+/// Whether each of `oids` is itself a commit `repo` holds: one git, which answers a name it does
+/// not hold as missing, and a tree, a blob or a tag as what it is.
+fn all_commits(repo: &Path, oids: &[String]) -> bool {
+    let asked: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+    let Ok(ran) = git::run_with_input(
+        repo,
+        &["cat-file", "--batch-check=%(objecttype)"],
+        asked.into_bytes(),
+        git::READ,
+    ) else {
+        return false;
+    };
+    let said = String::from_utf8_lossy(&ran.out);
+    ran.code == Some(0)
+        && said.lines().count() == oids.len()
+        && said.lines().all(|kind| kind == "commit")
 }
 
 fn fetch_back_as(
