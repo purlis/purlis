@@ -1239,3 +1239,94 @@ fn an_odd_path_already_on_the_branch_but_not_in_the_push_does_not_refuse_it() {
     let asked = held.ask(&world, 1, true, &push("feature", &tip), 10);
     assert!(matches!(asked, Asked::Held { .. }), "held: {asked:?}");
 }
+
+/// #9746: a branch cut before main changed a workflow, which changes no CI file of its own (a
+/// weekly bot's), counts as changing one, because it carries main's older workflow. It is behind
+/// main, so nobody is asked, and the chat is told so plainly, why (the one commit on main would
+/// undo what main gained), and the two ways that work: bring main in, or a fresh branch off it.
+#[test]
+fn a_push_of_a_branch_behind_main_asks_nobody_and_says_why_and_the_ways_that_work() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "bot/weekly", "main"]);
+    write(&clone.path, "deps.txt", "serde 1.0.300\n");
+    commit(&clone.path, "weekly update");
+    let tip = clone.sha("HEAD");
+    git(&clone.path, &["checkout", "-q", "main"]);
+    write(&clone.path, WORKFLOW, "name: ci\non: [push]\njobs: {}\n");
+    commit(&clone.path, "main two");
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let requested = push("bot/weekly-2", &tip);
+
+    let asked = held.ask(&world, 1, true, &requested, 10);
+
+    let Asked::Refused(why) = asked else {
+        panic!("nobody is asked of a branch behind main: {asked:?}")
+    };
+    assert_eq!(why, Refused::Behind("main".to_owned()));
+    let said = said::not_asked(&requested, &why);
+    assert_eq!(
+        said,
+        "purlis holds pushes that change CI files. Nobody was asked, so the push will not \
+         happen: the branch is behind \"main\", so a push would undo what it gained since. Merge \
+         it in from a branch folder (`purlis worktree update --merge`), then push."
+    );
+    assert!(held.every().is_empty(), "no ask waits");
+    assert!(forge.log().is_empty(), "nothing was pushed");
+}
+
+/// #8377: `feature` is on the forge with main's current workflow, and the push puts main's older one
+/// back, though no commit of the branch's own changes it. Pressing would publish the older workflow,
+/// so nobody is asked, and the chat is told that only main moved and the merge that clears it.
+#[test]
+fn a_push_to_a_branch_on_the_forge_that_only_lacks_mains_newer_workflow_asks_nobody() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "older", "main"]);
+    write(&clone.path, "src/older.rs", "// older\n");
+    commit(&clone.path, "work on the older main");
+    let tip = clone.sha("HEAD");
+    git(&clone.path, &["checkout", "-q", "main"]);
+    write(&clone.path, WORKFLOW, "name: ci\non: [push]\njobs: {}\n");
+    commit(&clone.path, "main two");
+    git(&clone.path, &["checkout", "-q", "-b", "feature", "main"]);
+    write(&clone.path, "src/feature.rs", "// feature\n");
+    commit(&clone.path, "feature on the current main");
+    let on_forge = clone.sha("HEAD");
+    git(&clone.path, &["checkout", "-q", "main"]);
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    forge.with(|s| {
+        s.branches.insert("feature".into(), on_forge);
+    });
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let requested = push("feature", &tip);
+
+    let asked = held.ask(&world, 1, true, &requested, 10);
+
+    let Asked::Refused(why) = asked else {
+        panic!("nobody is asked of main's older workflow: {asked:?}")
+    };
+    assert_eq!(
+        why,
+        Refused::BehindDefault {
+            default: "main".to_owned(),
+            files: vec![WORKFLOW.to_owned()],
+        }
+    );
+    let said = said::not_asked(&requested, &why);
+    assert!(
+        said.contains(
+            "Nobody was asked, so the push will not happen: `main` has newer CI files than this \
+             branch. Run `purlis worktree update --merge --base origin/main`, then push again"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("sign-in"), "{said}");
+    assert!(held.every().is_empty(), "no ask waits");
+    assert!(forge.log().is_empty(), "nothing was pushed");
+}

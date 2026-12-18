@@ -191,6 +191,11 @@
       ]
     },
     {
+      "at": "pooltools.rs always_allow_pool_tool",
+      "writes": "this machine's network record",
+      "by": ["alwaysAllowPoolTool"]
+    },
+    {
       "at": "runnerdispatches.rs approved_keeping",
       "writes": "the project's dispatch grants, this machine's acceptances and nevers, and the dispatches held",
       "by": ["approveRunnerDispatchKeeping"]

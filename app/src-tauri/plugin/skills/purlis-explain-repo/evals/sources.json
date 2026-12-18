@@ -1,0 +1,181 @@
+{
+  "tier": "standard",
+  "neighbours": [
+    "purlis-repo-work"
+  ],
+  "prompts": [
+    {
+      "query": "Give me a tour of this repo.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Explain this repo to me.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Explain the repo purlis in the workspace smart-ide.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "I'm new to this codebase, walk me through it.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "What is this project and how is it laid out?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Show me around the api repo.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "How is this repo organised?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Onboard me onto the billing service.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "What does this repository do?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Where do I start reading in this repo?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Give me an overview of the web clone.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Help me get my bearings in this codebase.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "I just cloned it. What am I looking at?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Summarise the structure of this repo for a newcomer.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "How do people build and test this project? I've never seen it.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Walk me through the main folders.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Explain the architecture of this repo at a high level.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "What are the important parts of this codebase?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Can you introduce me to the infra repo?",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "A short tour of the project, please, before we touch anything.",
+      "source": "Plausible phrasing a person types: a tour of a repo (ticket #616)."
+    },
+    {
+      "query": "Fix the failing test in this repo.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Add a --json flag to the status command.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Build the project and tell me why it fails.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Commit these changes on a new branch.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Refactor the parser in this repo.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Run the linter and fix what it finds.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Update the dependencies of the web app.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Rename the config loader and update its callers.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Open a branch folder for issue 42.",
+      "source": "Near miss (purlis-repo-work): work in a repo, not a tour of it.",
+      "belongs_to": "purlis-repo-work"
+    },
+    {
+      "query": "Explain what a monad is.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "What did we decide about retries?",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Tidy this workspace's memory.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Log in to the staging dashboard.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Create a theme from our brand colour.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Is purlis up to date?",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Hand this off to a new chat.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Delete the reporting workspace.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Write a session record, we're done.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "What's the weather like?",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Store this API token.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    },
+    {
+      "query": "Translate this paragraph into French.",
+      "source": "Plausible phrasing a person types: unrelated to a repo tour."
+    }
+  ]
+}

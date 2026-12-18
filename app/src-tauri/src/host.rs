@@ -996,6 +996,24 @@ pub trait SessionHost: Send + Sync {
         let _ = relayed;
     }
 
+    /// Gives the session host on this machine the project's permission asks `here` shows, and
+    /// has it carry out each answer the host takes (#9756). A host that runs its chats in this
+    /// process holds none.
+    fn keeps_asks_of(&self, here: std::sync::Arc<dyn crate::hostedasks::AsksHere>) {
+        let _ = here;
+    }
+
+    /// The project's permission asks may have moved: the session host is given them as they are
+    /// now, behind whoever says so.
+    fn asks_moved(&self) {}
+
+    /// **Answers chat `session`'s ask through the session host that holds it** (#9756), waiting
+    /// for what it came to. `None` where no host holds it, so the window answers it itself.
+    fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
+        let _ = (session, ask, option);
+        None
+    }
+
     /// **Whether chat `number` is still in the host from before this window** (#2006): its
     /// program runs there, or ended there, after the window that started it went without a
     /// quit. A chat put back is then reattached ([`Self::reattach`]) rather than started again,
@@ -1595,6 +1613,12 @@ pub(crate) mod pretend {
         /// Runs its chats on a runner from now on, which composes each harness chat (#2446).
         pub fn on_a_runner(&self) {
             self.seen.on_a_runner.store(true, Ordering::SeqCst);
+        }
+
+        /// Runs its chats on this machine from now on, as after its workspace moved here.
+        pub fn on_this_machine(&self) {
+            self.seen.on_a_runner.store(false, Ordering::SeqCst);
+            *lock(&self.seen.pool) = None;
         }
 
         /// Runs its chats on a runner of the pool `pool` from now on (#2049).

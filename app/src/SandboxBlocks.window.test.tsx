@@ -473,7 +473,7 @@ describe("a block of the chat's own work is never a dead end (#1342)", () => {
     );
     const notice = await screen.findByRole("status", { name: "Sandbox block" });
     expect(notice).toHaveTextContent(
-      "Only you can choose to start this chat again without the sandbox: it restarts now, even mid-turn",
+      "Only you can choose to restart this chat without the sandbox. purlis asks before it does.",
     );
     // The folder is the chat's own word, drawn apart from purlis's sentence.
     expect(screen.getByText("/Users/dev/Library/LaunchAgents").tagName).toBe("CODE");
@@ -481,15 +481,47 @@ describe("a block of the chat's own work is never a dead end (#1342)", () => {
       within(notice).queryByRole("button", { name: "Allow for me on this machine" }),
     ).toBeNull();
     await userEvent.click(
-      within(notice).getByRole("button", { name: "Start without the sandbox for this chat" }),
+      within(notice).getByRole("button", { name: "Restart without the sandbox…" }),
+    );
+    // The press asks and starts nothing: the keyboard is on Cancel (#7612).
+    // It names the chat as its tab does: its program, then its own name ("claude 4" here).
+    const asks = await screen.findByRole("alertdialog", {
+      name: "Restart claude claude 4 without the sandbox?",
+    });
+    await waitFor(() => expect(within(asks).getByRole("button", { name: "Cancel" })).toHaveFocus());
+    expect(asked("restart_chat_without_sandbox")).toEqual([]);
+
+    await userEvent.type(within(asks).getByLabelText("Why (optional)"), "LaunchAgents{Enter}");
+    expect(asked("restart_chat_without_sandbox")).toEqual([]);
+
+    await userEvent.click(
+      within(asks).getByRole("button", { name: "Restart without the sandbox" }),
     );
     await waitFor(() =>
       expect(asked("restart_chat_without_sandbox")).toEqual([
-        { plane: PLANE, session: 4, columns: 80, rows: 24 },
+        { plane: PLANE, session: 4, reason: "LaunchAgents", columns: 80, rows: 24 },
       ]),
     );
     expect(await screen.findByText("session 11")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(asked("allow_sandbox_block")).toEqual([]);
+  });
+
+  it("restarts nothing where the question is cancelled", async () => {
+    const { asked } = await aChat();
+    await act(() =>
+      emit("chat-sandbox-blocked", { ...THEIRS, kind: "home", offer: "unsandboxed" }),
+    );
+    const notice = await screen.findByRole("status", { name: "Sandbox block" });
+    await userEvent.click(
+      within(notice).getByRole("button", { name: "Restart without the sandbox…" }),
+    );
+    const asks = await screen.findByRole("alertdialog");
+    await userEvent.click(within(asks).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(asked("restart_chat_without_sandbox")).toEqual([]);
+    expect(screen.getByRole("status", { name: "Sandbox block" })).toBeInTheDocument();
   });
 
   it("names the host a refused lookup was of, and offers no Allow for it", async () => {
@@ -676,7 +708,7 @@ describe("a block policy forbids offers nothing it forbids and says who forbade 
     expect(within(notice).queryByRole("button", { name: "Other scopes…" })).toBeNull();
   });
 
-  it("offers no Allow and no Start without the sandbox, and names the policy and its owner", async () => {
+  it("offers no Allow and no restart without the sandbox, and names the policy and its owner", async () => {
     const { asked } = await aChat();
     await act(() =>
       emit("chat-sandbox-blocked", {
@@ -693,7 +725,7 @@ describe("a block policy forbids offers nothing it forbids and says who forbade 
       "Allow for me on this machine",
       "Other scopes…",
       "Always allow…",
-      "Start without the sandbox for this chat",
+      "Restart without the sandbox…",
     ])
       expect(within(notice).queryByRole("button", { name })).toBeNull();
     // Never a dead end in silence: it can still be put away, and nothing was allowed.
@@ -702,7 +734,7 @@ describe("a block policy forbids offers nothing it forbids and says who forbade 
     expect(asked("restart_chat_without_sandbox")).toEqual([]);
   });
 
-  it("offers Start without the sandbox, saying why, where policy forbids only the Allow", async () => {
+  it("offers the restart without the sandbox, saying why, where policy forbids only the Allow", async () => {
     await aChat();
     await act(() =>
       emit("chat-sandbox-blocked", {
@@ -716,7 +748,7 @@ describe("a block policy forbids offers nothing it forbids and says who forbade 
     const notice = await screen.findByRole("status", { name: "Sandbox block" });
     expect(notice).toHaveTextContent(LOCKED);
     expect(
-      within(notice).getByRole("button", { name: "Start without the sandbox for this chat" }),
+      within(notice).getByRole("button", { name: "Restart without the sandbox…" }),
     ).toBeInTheDocument();
   });
 });

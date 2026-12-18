@@ -26,6 +26,8 @@ import {
 } from "./actions";
 import { Menued, useNoBrowserMenu } from "./Menus";
 import { rowName } from "./menus.testkit";
+import { SUBMENU } from "./menuWords";
+import { HELD_SAID, type SandboxSwitch } from "./sandboxSwitch";
 import { NOT_HIBERNATED } from "./hibernationWords";
 import { TIP_AFTER_MS } from "./ui/menu/MenuTip";
 import { noTabs, openTab, openView, selectTab, splitFocusedPane } from "./tabs";
@@ -287,7 +289,7 @@ describe("a menu on screen", () => {
   /** A trigger with a chat's list on it (#4753), or its tab's menu, and what was pressed: the
    *  chat's tab is behind another, the project has twelve personas, and the chat is listed, so
    *  it has its Stop rows. */
-  function aMenu(of: "chat" | "tab" = "chat") {
+  function aMenu(of: "chat" | "tab" = "chat", sandbox: SandboxSwitch = { to: "without" }) {
     const pressed: string[] = [];
     const tabs = openTab(openTab(noTabs(), 7, "16", "console-developer"), 9, "1", "smart-ide");
     const listed = (session: number, name: string) => ({
@@ -313,6 +315,7 @@ describe("a menu on screen", () => {
           ask: { personas: TWELVE, locked: null },
           askable: () => true,
           restartable: () => true,
+          sandboxSwitch: () => sandbox,
           listed: [listed(7, NAME), listed(9, "smart-ide 1")],
         }),
       ),
@@ -474,8 +477,7 @@ describe("a menu on screen", () => {
       if (found === undefined) throw new Error(`no row ${name}`);
       return found;
     };
-    // The catalogue's note as it reads now: this chat reports no state, and the note says so.
-    expect(row("Restart")).toHaveAccessibleDescription(/It keeps its conversation/);
+    expect(row("Restart")).toHaveAccessibleDescription(SUBMENU.restart.tip);
     expect(row("Start fresh")).toHaveAccessibleDescription(FRESH_UNCHANGED);
     expect(row("End…")).toHaveAccessibleDescription("Ends the program it runs. There is no undo.");
     // A row with nothing more to say than its words has none.
@@ -605,6 +607,21 @@ describe("a menu on screen", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("keeps a restart's note, and why one is off, inside Restart ▸ (#7612)", async () => {
+    aMenu("chat", { to: "without", held: HELD_SAID.policy });
+    await open();
+
+    const sub = await openSub("Restart");
+    const restart = await waitFor(() =>
+      within(sub).getByRole("menuitem", { name: "Restart chat" }),
+    );
+    // The catalogue's note as it reads now: this chat reports no state, and the note says so.
+    expect(restart).toHaveAccessibleDescription(/It keeps its conversation/);
+    const without = within(sub).getByRole("menuitem", { name: "Restart without the sandbox…" });
+    expect(without).toHaveAttribute("aria-disabled", "true");
+    expect(without).toHaveAccessibleDescription(HELD_SAID.policy);
+  });
+
   it("colours only what cannot be undone, by meaning and by look", async () => {
     // `ends-it` is the house meaning (D-1719-3) and the `danger` variant the look (DS-2): a
     // row that cannot be undone carries both, and no other row carries either.
@@ -639,7 +656,7 @@ describe("a menu on screen", () => {
       "aria-keyshortcuts",
       "F2",
     );
-    expect(keys("Restart")).toBeNull();
+    expect(keys("End…")).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 
@@ -727,6 +744,8 @@ function curations(cannot: string | null = null): NonNullable<Now["curations"]> 
     id,
     label,
     declared_by: by,
+    says: null,
+    repo: null,
     runner: by ?? "steward",
     cwd: "/plane/workspaces/alpha",
     prompt: `${label} alpha.`,
@@ -915,6 +934,8 @@ describe("the Curate ▸ submenu (ADR 0061)", () => {
           id: "ops/audit",
           label: "Audit the plane",
           declared_by: "ops",
+          says: null,
+          repo: null,
           runner: "ops",
           cwd: "/plane",
           prompt: "Audit.",

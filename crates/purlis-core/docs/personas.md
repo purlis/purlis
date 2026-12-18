@@ -88,8 +88,8 @@ The frontmatter is flat `key: value` lines. The keys this version acts on:
 | `icon`, `color` | What the persona is drawn with in the app: one of purlis's icons by name, and a palette colour or `#rrggbb`. |
 | `disallowed-tools` | Tools a chat as this persona is denied. **Honoured on Claude Code**, as deny rules of the chat's own settings. On Codex and opencode purlis cannot deny them, so a chat as this persona is **refused** there, and so is a dispatch to it. |
 | `skills` | The skills a chat as the persona loads beside its own, in any workspace (#2768, behind the Skill studio's flag): `purlis:purlis-<name>`, `<plugin>:<name>` or a skill's name. A built-in skill's old name, `purlis:handoff`, reads as `purlis:purlis-handoff`, and a bare `handoff` is any other skill's name. `persona lint` warns of an entry that names nothing, one written `charter:`, and one its chats start without (#2934). `persona stats` compares them with the skills it used. |
-| `dispatch-isolation` | `worktree`: a chat dispatched to this persona works in a worktree of its own, on a branch of its own, when the dispatch names no place (`purlis docs show handoff`, *Where it works*). |
-| `agent-tools`, `memory`, and a `model` that names no profile | **Read by nothing.** Each only fed the sub-agent purlis used to generate — see *Personas are chats, not sub-agents* below. |
+| `dispatch-isolation` | `worktree`: a chat dispatched to this persona works in a worktree of its own, on a branch of its own, when the dispatch names no place (`--in here` names the asking chat's folder), and a chat handed to it does the same in the workspace it moves into (`purlis docs show handoff`, *Where it works*). |
+| `agent-tools`, `memory`, and a `model` that names no profile | **Read by nothing.** Each only fed the sub-agent purlis used to generate, and `purlis doctor --fix persona-agents` removes the line — see *Personas are chats, not sub-agents* below. |
 
 Other keys are kept in the file and not acted on in this version.
 
@@ -370,8 +370,9 @@ persona that declares `disallowed-tools:` is refused with a sentence, in the new
 and for a dispatch alike. A deny-list does not turn into a comment.
 
 **What a chat does not get.** `agent-tools:` was the sub-agent's allow-list, and nothing reads
-it: a persona that could not edit files as a sub-agent can as a chat. `persona lint` says each
-key nothing reads by name. `dispatch-isolation: worktree` is read again: it started the
+it: a persona that could not edit files as a sub-agent can as a chat. It is not coming back as an
+allow-list: `disallowed-tools:` is the one tool rule a persona's definition carries. `persona
+lint` says each key nothing reads by name. `dispatch-isolation: worktree` is read again: it started the
 sub-agent in its own worktree, and now a chat dispatched to the persona works in a worktree of
 its own when the dispatch names no place (`purlis docs show handoff`, *Where it works*).
 Nothing asks before two chats write in one tree any more. To keep a persona from a tool, name the tool in
@@ -441,13 +442,20 @@ changes nothing more.
   persona nor a persona it `extends:` has a `profile:` line. That is the case in which its
   chats already start on that profile, so the rewrite moves no chat. A profile that exists on
   this machine only is not written into a committed file.
-- **Any other `model:` is reported, and it changes what the persona costs.** A `model:` that
-  named a model (`opus`, `sonnet`, `haiku`) picked the sub-agent's model. A chat as that
-  persona runs on the asking chat's profile, with that profile's model. Name the profile the
-  persona's chats start on with `profile:`.
+- **A `model:` that names no profile this machine offers or the project carries is removed,
+  and what its chats run on is said.** A
+  `model:` that named a model (`opus`, `sonnet`, `haiku`) picked the sub-agent's model; a chat
+  as that persona runs on the asking chat's profile, with that profile's model and its cost.
+  Name the profile the persona's chats start on with `profile:`. A built-in or declared
+  profile this machine does not offer is one the project carries, so its line stays, and the
+  fix says so. A line is also
+  kept where the persona has no `profile:` in its chain and a persona it `extends:` names a
+  profile with `model:`, because removing it would move its chats onto that one. A profile
+  that exists only on a teammate's machine cannot be told from a model's name, so its line is
+  removed: `git restore` puts it back.
 - **`color: cyan` becomes `teal`, and `magenta` becomes `pink`**: Claude Code's names for two
   colours of purlis's palette. Any other value purlis cannot draw is reported.
-- **The keys nothing reads are reported and left where they are**, each with what widened:
+- **The keys nothing reads are removed**, each line said with what it held and what widened:
 
   | Key | What it did in the generated sub-agent | Now |
   | --- | --- | --- |

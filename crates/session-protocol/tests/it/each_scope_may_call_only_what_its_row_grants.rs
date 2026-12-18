@@ -143,6 +143,7 @@ fn every_command() -> Vec<Command> {
             chat: CHAT.into(),
             ask: ASK.into(),
             answer: "yes".into(),
+            once: None,
         },
         Command::Stop { chat: CHAT.into() },
         Command::Start(Start {
@@ -534,6 +535,17 @@ fn every_command() -> Vec<Command> {
                 pin: "0123456789abcdef0123456789abcdef01234567".into(),
             },
         },
+        // The asks a host holds (1.115, #9756): given and carried out by the window, followed by
+        // the scopes that may answer one.
+        Command::HoldAsks {
+            project: "01J9PRJCT00000000000000000".into(),
+            asks: Vec::new(),
+        },
+        Command::AnswerCarried {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
+        Command::FollowAsks { since: None },
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -665,6 +677,9 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "repos_held",
             "undo_turn",
             "log_end",
+            "hold_asks",
+            "answer_carried",
+            "follow_asks",
             "answer_grade",
             "grade_step",
             "inspect",
@@ -784,6 +799,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "readiness",
             "stop_all",
             "kill_switch",
+            "follow_asks",
         ],
         Scope::Editor => &[],
     }

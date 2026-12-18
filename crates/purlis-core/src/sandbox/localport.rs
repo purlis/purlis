@@ -327,20 +327,23 @@ pub fn named_port(target: &str) -> Option<u16> {
 /// 127.0.0.1:50795`. None for any other line, and for an address that is not this machine's
 /// loopback.
 pub fn refused_in(line: &str) -> Option<u16> {
+    loopback_port(refused_address_in(line)?)
+}
+
+/// **The address and port a program's own refusal of a connection names**, whatever machine it
+/// is on, in the words [`refused_in`] reads.
+pub fn refused_address_in(line: &str) -> Option<&str> {
     let lower = line.to_ascii_lowercase();
     if let Some(at) = lower.find("dial tcp ")
         && lower.contains("connect: operation not permitted")
     {
-        let rest = &line[at + "dial tcp ".len()..];
         // `dial tcp 127.0.0.1:50795: connect: …` and `dial tcp [::1]:50795: connect: …`.
-        let address = rest.split(": ").next()?;
-        return loopback_port(address);
+        return line[at + "dial tcp ".len()..].split(": ").next();
     }
-    if let Some(at) = lower.find("connect eperm ") {
-        let rest = &line[at + "connect eperm ".len()..];
-        return loopback_port(rest.split_whitespace().next()?);
-    }
-    None
+    let at = lower.find("connect eperm ")?;
+    line[at + "connect eperm ".len()..]
+        .split_whitespace()
+        .next()
 }
 
 /// **Where a chat's server on `port` listens** (#2019): the socket `<port>.sock` in `folder`,

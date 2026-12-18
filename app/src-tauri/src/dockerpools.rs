@@ -673,6 +673,7 @@ pub async fn remove_docker_pool(
             }
             removed.map(|left| {
                 let logins = crate::chatbrowsers::forget_pool_logins_in(&held, &name).err();
+                its_code_notes_go(&held, &name);
                 PoolRemoval::Removed {
                     left: said_together([left, logins]),
                 }
@@ -787,6 +788,13 @@ fn gone_from_here(
     )
 }
 
+/// What was sent to pool `name` is noted in no project open here any more (#9793).
+#[cfg(unix)]
+fn its_code_notes_go(held: &[std::sync::Arc<crate::planes::Held>], name: &str) {
+    let roots: Vec<&std::path::Path> = held.iter().map(|project| project.root()).collect();
+    crate::runnercode::pool_gone(&roots, name);
+}
+
 /// [`gone_from_here`], given the window's `browsers` and the `connection` to its host.
 #[cfg(unix)]
 fn let_go_here(
@@ -798,6 +806,7 @@ fn let_go_here(
     left: &[purlis_core::pools::LeftThere],
 ) -> Option<String> {
     let logins_kept = crate::chatbrowsers::forget_pool_logins_in(held, name).err();
+    its_code_notes_go(held, name);
     // Its browsers first, while their links stand: each is stopped on its machine where that
     // answers, and one it did not answer for is listed as left there (#7187 item 6).
     let browsers_left = match browsers {
@@ -1843,6 +1852,50 @@ pub async fn set_send_leaves_out(
         "set_send_leaves_out",
         "setting what the workspace's sends leave out",
         move || purlis_core::settings::workspace::set_send_leaves_out(&root, &workspace, &entries),
+    )
+    .await
+}
+
+/// **Whether a pool's runners may take a workspace's history from the forge** (#9364):
+/// `false` where its `workspace.json` says `settings.code.from_forge: false`. Refused, with why,
+/// where that cannot be read.
+#[tauri::command]
+#[specta::specta]
+pub async fn send_from_forge(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    workspace: String,
+) -> Result<bool, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "send_from_forge",
+        "reading where the workspace's history may come from",
+        move || {
+            use purlis_core::settings::workspace::{FromForge, code_from_forge};
+            match code_from_forge(&root, &workspace) {
+                FromForge::NotRead(why) => Err(why),
+                said => Ok(said.allows()),
+            }
+        },
+    )
+    .await
+}
+
+/// **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
+/// person's choice in its settings, which only ever asks for less. Answers what it holds after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_send_from_forge(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    workspace: String,
+    allow: bool,
+) -> Result<bool, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "set_send_from_forge",
+        "setting where the workspace's history may come from",
+        move || purlis_core::settings::workspace::set_code_from_forge(&root, &workspace, allow),
     )
     .await
 }

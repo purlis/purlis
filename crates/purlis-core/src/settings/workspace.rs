@@ -688,6 +688,28 @@ pub fn read_file(root: &Path, workspace: &str) -> Result<Read, String> {
     })
 }
 
+/// **Sets whether a pool's runners may take `workspace`'s history from the forge** (#9364),
+/// through this level's own save. It only asks for less: `false` writes
+/// `settings.code.from_forge: false`, and `true` removes the key. Answers what it holds after.
+pub fn set_code_from_forge(plane: &Path, workspace: &str, allow: bool) -> Result<bool, String> {
+    crate::settings::writable(plane)?;
+    let read = read_file(plane, workspace)?;
+    let base = read.exists.then_some(read.text.as_str());
+    let path = vec![
+        crate::settings::Step::Key(CODE.to_owned()),
+        crate::settings::Step::Key(FROM_FORGE.to_owned()),
+    ];
+    let value = (!allow).then_some(crate::settings::Value::Bool(false));
+    save(
+        plane,
+        workspace,
+        base,
+        &[crate::settings::Edit { path, value }],
+    )
+    .map_err(|why| why.join(" "))?;
+    Ok(code_from_forge(plane, workspace).allows())
+}
+
 /// Apply `edits` to the settings of `workspace`'s manifest and write it — or say every reason it
 /// was not written.
 ///

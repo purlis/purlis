@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { boxReached, useAskedVault } from "./vaultBoxAsk";
 import { answersOf } from "./ui/dialog/dialog.testkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -218,6 +219,22 @@ describe("the doctor's dialog", () => {
     // A green row's hint is not drawn, as the CLI's table does not draw it.
     expect(within(dialog).queryByText("identity fix")).toBeNull();
     expect(within(dialog).getByText("schema fix")).toBeInTheDocument();
+  });
+
+  it("offers to open each vault the vault tokens row names, and closes as it asks (#1528)", async () => {
+    const rows = [row("vault tokens", "warn", { vaults: ["team", "edge"] })];
+    render(<Health doctor={state({ plane: PLANE, report: report(rows) })} />);
+    const Asked = () => <output>{useAskedVault(PLANE) ?? ""}</output>;
+    render(<Asked />);
+
+    await userEvent.click(button());
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Open edge" })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Open team" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.querySelector("output")).toHaveTextContent("team");
+    act(() => boxReached());
   });
 
   it("says the unported rows' shared hint once, not once a row", async () => {

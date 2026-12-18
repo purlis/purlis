@@ -177,3 +177,93 @@ fn a_workspaces_mirrored_agent_is_withdrawn_once_the_fix_removes_the_projects_fi
         "{rows:?}"
     );
 }
+
+const SETTINGS: &str = ".claude/settings.json";
+
+#[test]
+fn settings_the_project_stopped_generating_leave_the_checkout_with_their_line() {
+    purlis_core::unsteered!();
+    // #1583: a dropped plugin, `env` value or rule otherwise stays in force in every clone.
+    // Both ways a project stops generating the file: it removes its own, or what is left of
+    // it holds nothing that travels.
+    for left in [
+        None,
+        Some("{\"permissions\": {\"allow\": [\"Bash(ls *)\"]}}\n"),
+    ] {
+        let f = support::plane_with_clone("svc");
+        f.give_the_plane_a_layer();
+        guest::wire(&f.plane, &f.clone);
+        assert!(f.clone.join(SETTINGS).exists(), "generated first");
+
+        match left {
+            Some(text) => std::fs::write(f.plane.join(SETTINGS), text).unwrap(),
+            None => std::fs::remove_file(f.plane.join(SETTINGS)).unwrap(),
+        }
+        let before = guest::status(&f.plane, &f.clone);
+        let wired = guest::wire(&f.plane, &f.clone);
+
+        assert!(
+            before.rows.contains(&(SETTINGS.to_owned(), "unwanted")),
+            "{left:?}: {:?}",
+            before.rows
+        );
+        assert!(
+            wired
+                .rows
+                .iter()
+                .any(|r| r.rel == SETTINGS && r.status == guest::Status::Removed),
+            "{left:?}: {wired:?}"
+        );
+        assert!(!f.clone.join(SETTINGS).exists(), "{left:?}");
+        assert!(!guest::marker_at(&f.clone).contains_key(SETTINGS));
+        assert!(
+            !exclude_of(&f.clone).contains("/.claude/settings.json\n"),
+            "{left:?}: {}",
+            exclude_of(&f.clone)
+        );
+        // The machine-local file is the harness's to write too, and stays.
+        assert!(f.clone.join(".claude/settings.local.json").exists());
+    }
+}
+
+#[test]
+fn settings_stay_while_the_project_s_file_will_not_parse_or_the_copy_is_not_purlis_s_alone() {
+    purlis_core::unsteered!();
+    let wired_clone = || {
+        let f = support::plane_with_clone("svc");
+        f.give_the_plane_a_layer();
+        guest::wire(&f.plane, &f.clone);
+        let written = std::fs::read_to_string(f.clone.join(SETTINGS)).unwrap();
+        (f, written)
+    };
+
+    // A project file somebody is holding is not a project that stopped generating.
+    let (f, written) = wired_clone();
+    std::fs::write(f.plane.join(SETTINGS), "{ not json").unwrap();
+    guest::wire(&f.plane, &f.clone);
+    assert_eq!(
+        std::fs::read_to_string(f.clone.join(SETTINGS)).unwrap(),
+        written
+    );
+
+    // An edited copy is the operator's.
+    let (f, _) = wired_clone();
+    std::fs::write(f.clone.join(SETTINGS), "{\"env\": {}}\n").unwrap();
+    std::fs::remove_file(f.plane.join(SETTINGS)).unwrap();
+    guest::wire(&f.plane, &f.clone);
+    assert_eq!(
+        std::fs::read_to_string(f.clone.join(SETTINGS)).unwrap(),
+        "{\"env\": {}}\n"
+    );
+
+    // A tracked copy is the repository's.
+    let (f, written) = wired_clone();
+    support::git(&f.clone, &["add", "-f", SETTINGS]);
+    support::git(&f.clone, &["commit", "-q", "-m", "keep the settings"]);
+    std::fs::remove_file(f.plane.join(SETTINGS)).unwrap();
+    guest::wire(&f.plane, &f.clone);
+    assert_eq!(
+        std::fs::read_to_string(f.clone.join(SETTINGS)).unwrap(),
+        written
+    );
+}

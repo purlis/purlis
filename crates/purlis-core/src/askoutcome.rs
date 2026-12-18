@@ -492,7 +492,7 @@ fn held_act_word(act: &str) -> String {
 }
 
 /// `name` in a code span: one line, with no backtick to close the span early.
-fn code(name: &str) -> String {
+pub(crate) fn code(name: &str) -> String {
     format!(
         "`{}`",
         crate::shown::one_line(&name.replace('`', ""), MOST_NAMED)

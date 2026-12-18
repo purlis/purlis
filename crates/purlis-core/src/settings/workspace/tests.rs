@@ -1150,3 +1150,18 @@ fn an_older_builds_own_write_keeps_a_settings_code_it_does_not_read() {
     assert_eq!(after["settings"]["code"], code);
     assert_eq!(after["settings"]["extensions"]["stats"]["enabled"], false);
 }
+
+/// R-117 (#9364): the workspace's switch writes `from_forge: false` and takes it out again, so
+/// it only ever asks for less.
+#[test]
+fn the_forge_switch_writes_only_the_ask_for_less() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("charter.toml"), "").unwrap();
+    std::fs::create_dir_all(dir.path().join("workspaces/alpha")).unwrap();
+    assert!(!set_code_from_forge(dir.path(), "alpha", false).unwrap());
+    assert_eq!(code_from_forge(dir.path(), "alpha"), FromForge::AsksNot);
+    assert!(set_code_from_forge(dir.path(), "alpha", true).unwrap());
+    let written =
+        std::fs::read_to_string(dir.path().join("workspaces/alpha/workspace.json")).unwrap();
+    assert!(!written.contains("from_forge"), "{written}");
+}

@@ -144,7 +144,7 @@ fn a_wrapped_chat(out: &Path) -> (sandbox::Applied, PathBuf) {
     let Decided::Sandboxed(applied) = decided else {
         panic!("not sandboxed: {decided:?}");
     };
-    (applied, root)
+    (*applied, root)
 }
 
 /// `script`, run by `/bin/sh` as the chat's own program, under the chat's whole line: its

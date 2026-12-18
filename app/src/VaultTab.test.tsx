@@ -6,6 +6,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { VaultTab } from "./VaultTab";
+import { askVaultBox } from "./vaultBoxAsk";
 import { cellsOf, findGrid } from "./ui/table/table.testkit";
 import { saidOfTheOldExport } from "./VaultSignIn";
 import type { UnreadFor, VaultContents, VaultSecret } from "./bindings";
@@ -14,6 +15,8 @@ afterEach(() => {
   cleanup();
   clearMocks();
   vi.useRealTimers();
+  // Here, so a test whose wait never passes leaves no stand-in to the next one (#9770).
+  vi.unstubAllGlobals();
 });
 
 const PLANE = "/home/dev/plane";
@@ -46,6 +49,7 @@ function contents(secrets: VaultSecret[], over: Partial<VaultContents> = {}): Va
     identity_unset_elsewhere: [],
     identity: [],
     identity_in_app_env: [],
+    left_behind: [],
     ...over,
   };
 }
@@ -858,7 +862,7 @@ describe("a 1Password vault's token", () => {
 
     expect(asked.at(-1)).toEqual({
       cmd: "vault_identity_put",
-      args: { plane: PLANE, vault: "ops", token: PUT },
+      args: { plane: PLANE, vault: "ops", variable: null, token: PUT },
     });
     noValueAnywhere(PUT);
     expect(await screen.findByRole("status")).toHaveTextContent(
@@ -868,20 +872,51 @@ describe("a 1Password vault's token", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
-  it("says when old tokens it replaced could not be removed from your system keychain", async () => {
-    // #1528: the new token is in place; the old ones are said in the tab, not only logged.
-    core(team("environment"), { vault_identity_put: { ...team("keyring"), left: 2 } });
+  const LEFT = {
+    service: "purlis/@identity/0123456789abcdef",
+    account: "OP_TEAM_TOKEN",
+    why: "access denied",
+  };
+  const withLeft = () => ({ ...team("keyring"), left_behind: [LEFT] });
+
+  it("says an item left behind each time the tab opens, naming its service and account", async () => {
+    // #1528: read from purlis's record, so it is said after a restart too.
+    core(withLeft());
     draw();
 
-    await userEvent.type(await screen.findByLabelText("Token for $OP_TEAM_TOKEN"), PUT);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Put this vault's token in your system keychain" }),
-    );
-
-    const said = await screen.findByRole("alert");
-    expect(said).toHaveTextContent("Stored $OP_TEAM_TOKEN in your system keychain");
+    const said = await screen.findByText(/could not remove the old one/);
+    expect(said).toHaveTextContent("The new token is in use.");
+    expect(said).toHaveTextContent("access denied");
     expect(said).toHaveTextContent(
-      "purlis could not remove the 2 tokens it replaced from your system keychain. Nothing reads them any more: you can delete them there.",
+      "service purlis/@identity/0123456789abcdef, account OP_TEAM_TOKEN",
+    );
+  });
+
+  it("removes it again on the press, and drops the line once it is gone", async () => {
+    const asked = core(withLeft(), { vault_identity_remove_left: team("keyring") });
+    draw();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remove it again" }));
+
+    expect(asked.at(-1)).toEqual({
+      cmd: "vault_identity_remove_left",
+      args: { plane: PLANE, vault: "ops", service: LEFT.service, account: LEFT.account },
+    });
+    await waitFor(() =>
+      expect(screen.queryByText(/could not remove the old one/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("region", { name: "Vault ops" })).toHaveFocus();
+  });
+
+  it("copies that one item's service and account", async () => {
+    const user = userEvent.setup();
+    core(withLeft());
+    draw();
+
+    await user.click(await screen.findByRole("button", { name: "Copy service and account" }));
+
+    expect(await navigator.clipboard.readText()).toBe(
+      "service purlis/@identity/0123456789abcdef\naccount OP_TEAM_TOKEN",
     );
   });
 
@@ -1007,7 +1042,7 @@ describe("a 1Password vault's token", () => {
 
     expect(asked.at(-1)).toEqual({
       cmd: "vault_identity_put",
-      args: { plane: PLANE, vault: "ops", token: PUT },
+      args: { plane: PLANE, vault: "ops", variable: null, token: PUT },
     });
     expect(await findGrid(screen, "Secrets in ops")).toBeInTheDocument();
     expect(rows()).toEqual([["DEPLOY", "—", "—", "", ""]]);
@@ -1117,26 +1152,102 @@ describe("a 1Password vault's token", () => {
     noValueAnywhere(PUT);
   });
 
-  it("draws no box for a vault read through several variables, and says why", async () => {
-    core(
-      contents([], {
-        provider: "1password",
-        refused: { why: UNSET, kind: "no-token" },
-        identity: [
-          { variable: "OP_TEAM_TOKEN", held: "unset", kept: false },
-          { variable: "OP_CONNECT_TOKEN", held: "unset", kept: false },
-        ],
-      }),
-    );
+  /** A vault read through two variables, each held as told. */
+  function two(first: "unset" | "keyring", second: "unset" | "keyring"): VaultContents {
+    const whole = first === "keyring" && second === "keyring";
+    return contents([], {
+      provider: "1password",
+      refused: whole ? null : { why: UNSET, kind: "no-token" },
+      identity: [
+        { variable: "OP_TEAM_TOKEN", held: first, kept: false },
+        { variable: "OP_CONNECT_TOKEN", held: second, kept: false },
+      ],
+    });
+  }
+
+  it("draws a row per variable for a vault read through several, each saying where its token is", async () => {
+    core(two("keyring", "unset"));
     draw();
 
+    expect(await screen.findByText(/It still needs \$OP_CONNECT_TOKEN\./)).toBeInTheDocument();
+    expect(screen.getByText("Kept, not read")).toBeInTheDocument();
+    expect(screen.getByText("No token yet")).toBeInTheDocument();
     expect(
-      await screen.findByText(
-        /Read through \$OP_TEAM_TOKEN, \$OP_CONNECT_TOKEN\. A box stores one token and this vault needs 2/,
-      ),
+      screen.getByRole("button", { name: "Change the token for $OP_TEAM_TOKEN" }),
+    ).toBeEnabled();
+    expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    expect(screen.queryByLabelText("Token for $OP_TEAM_TOKEN")).not.toBeInTheDocument();
+  });
+
+  it("stores one variable's token on Enter, names it, and keeps Store off while the box is empty", async () => {
+    const asked = core(two("unset", "unset"), { vault_identity_put: two("keyring", "unset") });
+    draw();
+    const store = await screen.findByRole("button", {
+      name: "Store the token for $OP_TEAM_TOKEN",
+    });
+    expect(store).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText("Token for $OP_TEAM_TOKEN"), `${PUT}{Enter}`);
+
+    expect(asked.at(-1)).toEqual({
+      cmd: "vault_identity_put",
+      args: { plane: PLANE, vault: "ops", variable: "OP_TEAM_TOKEN", token: PUT },
+    });
+    expect(
+      await screen.findByText("Stored. The vault still needs $OP_CONNECT_TOKEN."),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: PUT_IT })).not.toBeInTheDocument();
-    expect(document.querySelector("input[type=password]")).toBeNull();
+    noValueAnywhere(PUT);
+  });
+
+  it("opens a kept token's box on Change, with the keyboard in it", async () => {
+    core(two("keyring", "keyring"));
+    draw();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Change the token for $OP_CONNECT_TOKEN" }),
+    );
+
+    await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
+  });
+
+  it("puts the keyboard on the empty box when the Doctor asked for this vault", async () => {
+    core(two("keyring", "unset"));
+    // Frames on this test's own timers: jsdom's frame loop does not run again once a test
+    // before this one has started it on a fake clock.
+    vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) =>
+      setTimeout(() => then(0), 0),
+    );
+    askVaultBox(PLANE, "ops");
+    draw();
+
+    await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
+  });
+
+  it("puts the keyboard on Remove it again when the Doctor asked and no box is empty (#9770)", async () => {
+    core({ ...two("keyring", "keyring"), left_behind: [LEFT] });
+    vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) =>
+      setTimeout(() => then(0), 0),
+    );
+    askVaultBox(PLANE, "ops");
+    draw();
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Remove it again" })).toHaveFocus(),
+    );
+  });
+
+  it("puts it on the empty box, where there is one beside an item left behind (#9770)", async () => {
+    core({ ...two("keyring", "unset"), left_behind: [LEFT] });
+    vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) =>
+      setTimeout(() => then(0), 0),
+    );
+    askVaultBox(PLANE, "ops");
+    draw();
+
+    await waitFor(() => expect(screen.getByLabelText("Token for $OP_CONNECT_TOKEN")).toHaveFocus());
   });
 
   it("draws one box for a vault whose bindings all read one variable, as the core counts (#1528)", async () => {
@@ -1157,7 +1268,7 @@ describe("a 1Password vault's token", () => {
     expect(await screen.findByText(PASTE_HERE)).toBeInTheDocument();
     expect(screen.getByLabelText("Token for $OP_TEAM_TOKEN")).toHaveAttribute("type", "password");
     expect(screen.getByRole("button", { name: PUT_IT })).toBeEnabled();
-    expect(screen.queryByText(/A box stores one token/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: /Variables/ })).not.toBeInTheDocument();
   });
 
   // --- a token is stored per vault: the others are pointed at, never written -------------- //

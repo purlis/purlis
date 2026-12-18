@@ -2164,8 +2164,6 @@ fn start_on(
     (declared, launch): LaunchRead<'_>,
     size: Size,
 ) -> Result<Arrived, String> {
-    use purlis_core::start;
-
     // Its own name is a number no chat in this plane has had, dealt now so the chat can be
     // started under it: with no task name its tab says `<persona> <N>`, the ordinary default,
     // and four handoffs from one chat are four different tabs (charter-app#258).
@@ -2174,7 +2172,9 @@ fn start_on(
         .unwrap_or_else(|| held.chats().sessions().deal());
     let name = number.to_string();
     let start = start_of(name.clone())?;
-    let ready = start::ready_read(&start, held.root(), declared, launch)
+    let ready = held
+        .chats()
+        .ready_read_where_composed(&start, opening.runs_on.as_ref(), (declared, launch))
         .map_err(|why| crate::asking::start_refused(held, why))
         .and_then(|ready| {
             told_first(
@@ -2309,7 +2309,7 @@ pub struct Wanted {
     pub brief: String,
     /// The profile asked for, or none.
     pub profile: Option<String>,
-    /// Where the new chat is to work, as it was asked (`--in`, #1453): `worktree`, or
+    /// Where the new chat is to work, as it was asked (`--in`, #1453): `here`, `worktree`,
     /// `workspace:<name>`, or none for the persona's own default, else the asking chat's
     /// folder. A word [`purlis_core::dispatchplace::asked`] reads, never a folder or a branch.
     ///
@@ -2980,12 +2980,17 @@ fn dispatch_noting(
         By::Person => refused.in_window(),
     };
     //
-    // **A handoff's place is the workspace it names, and nothing here** (D-T61-2): where its
-    // work moves is its own word, checked by [`moving`], so it is given no `--in` and its
-    // persona's default worktree is not cut for it. The rule for a chat nobody is at that
-    // crosses workspaces is a task's (D-1453-16): a handoff's own is ruling V99f's.
+    // **A handoff's workspace is the one it names** (D-T61-2): where its work moves is its own
+    // word, checked by [`moving`], and it is given no `--in`. Its persona's default worktree
+    // is cut there (#1472). The rule for a chat nobody is at that crosses workspaces is a
+    // task's (D-1453-16): a handoff's own is ruling V99f's.
     let ground = match &wanted.moved {
-        Some(_) => Ground::Asker { fell_back: false },
+        Some(moved) => dispatchplace::ground_of_a_handoff(
+            root,
+            &moved.workspace,
+            pair.to.as_deref(),
+            asking.cwd.as_deref(),
+        ),
         None => dispatchplace::asked(wanted.place.as_deref())
             .and_then(|asked| {
                 dispatchplace::ground(root, asked, pair.to.as_deref(), asking.cwd.as_deref())
@@ -2994,12 +2999,13 @@ fn dispatch_noting(
     };
     // A worktree's folder and branch are named for the dispatch, so its record's id is minted
     // now and the record is opened under it once the chat has started.
-    // Only a task is given one, and a task has a name.
-    let named_for = match (&ground, &label) {
-        (Ground::Worktree(repo), Some(task)) => {
+    // A task has a name; a handoff may give none, and its branch is then called `handoff`.
+    let named_for = match &ground {
+        Ground::Worktree(repo) => {
             let id = dispatchrecord::mint();
-            let piece = dispatchplace::piece_name(task, &id);
-            Some((id, repo.clone(), piece, task.clone()))
+            let task = label.clone().unwrap_or_else(|| "handoff".to_owned());
+            let piece = dispatchplace::piece_name(&task, &id);
+            Some((id, repo.clone(), piece, task))
         }
         _ => None,
     };
@@ -3031,12 +3037,16 @@ fn dispatch_noting(
     let sandboxed = named_for.is_some() && dispatchplace::starts_sandboxed(root);
     let mut on_a_branch: Vec<String> = named_for
         .iter()
-        .map(|(_, repo, piece, _)| dispatchplace::told_the_chat(&repo.repo, piece, sandboxed))
+        .map(|(_, repo, piece, _)| match &wanted.moved {
+            None => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
+            Some(_) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
+        })
         .collect();
     // And one started in another workspace than its asker's is told which is its own: the
     // stamp names the asking chat's (D-1453-28).
-    if let Ground::Workspace { name, .. } = &ground
-        && workspace.as_deref() != Some(name.as_str())
+    if wanted.moved.is_none()
+        && let Some(name) = ground.workspace()
+        && workspace.as_deref() != Some(name)
     {
         on_a_branch.push(dispatchplace::told_of_its_workspace(
             name,
@@ -3055,8 +3065,11 @@ fn dispatch_noting(
     // of `on_a_branch` (D-T61-2).
     let when = jiff::Zoned::now().datetime();
     let message = match (&wanted.moved, wanted.by) {
-        (Some(moved), _) => handoff::delivered_noting(&moved.message, &asker, note.as_deref())
-            .expect("the stamp was read a moment ago"),
+        (Some(moved), _) => on_a_branch.iter().fold(
+            handoff::delivered_noting(&moved.message, &asker, note.as_deref())
+                .expect("the stamp was read a moment ago"),
+            |message, line| dispatchplace::under_the_stamp(&message, line),
+        ),
         (None, By::Chat) => handoff::task_message_telling(
             &asker,
             &place,
@@ -3127,6 +3140,8 @@ fn dispatch_noting(
     let to_another = pair.to.is_some() && pair.to != pair.asking;
     let crosses_into = match (&wanted.moved, &ground) {
         (None, Ground::Workspace { name, .. }) => Some(name.as_str()),
+        // A branch cut in another workspace is a crossing too (#1472).
+        (None, Ground::Worktree(repo)) => Some(repo.workspace.as_str()),
         (Some(_), _) if to_another => moves_into.as_deref(),
         _ => None,
     };
@@ -3477,6 +3492,7 @@ fn dispatch_noting(
                 workspace: ground.workspace().map(str::to_owned).or(workspace.clone()),
                 brief: &wanted.brief,
                 by_person: wanted.by == By::Person,
+                handoff: wanted.moved.as_ref().map(|_| label.clone()),
             },
         );
     }
@@ -3578,7 +3594,11 @@ fn dispatch_noting(
             // The workspace it works in, which is where it is filed and what its record says:
             // the one a handoff moved the work to, or the one a task's place names.
             workspace: match &wanted.moved {
-                Some(moved) => Some(moved.workspace.clone()),
+                // By the folder's own name where its branch was cut there.
+                Some(moved) => ground
+                    .workspace()
+                    .map(str::to_owned)
+                    .or_else(|| Some(moved.workspace.clone())),
                 None => ground.workspace().map(str::to_owned).or(workspace.clone()),
             },
             number: Some(number),
@@ -3696,9 +3716,15 @@ fn dispatch_noting(
     // default worktree that gave way, and what the cut found (a dirty clone's changes stay
     // behind).
     let fell_back = match (&ground, to.as_deref()) {
-        (Ground::Asker { fell_back: true }, Some(persona)) => {
-            Some(dispatchplace::fell_back_note(persona))
-        }
+        (
+            Ground::Asker {
+                gave_way: Some(why),
+            },
+            Some(persona),
+        ) => Some(match &wanted.moved {
+            None => dispatchplace::fell_back_note(persona, why),
+            Some(moved) => dispatchplace::handoff_fell_back_note(persona, &moved.workspace),
+        }),
         _ => None,
     };
     // A second task in the same folder, with no branch of its own, is named beside the first
@@ -3722,6 +3748,13 @@ fn dispatch_noting(
         .chain(sharing)
         .chain(claimed)
         .chain(cant_report)
+        // A handoff's answer has no line of its own for where the chat works: its note says
+        // the branch (#1472).
+        .chain(
+            cut.iter()
+                .filter(|_| wanted.moved.is_some())
+                .map(|cut| format!("it works {}", dispatchplace::said_of_a_handoffs_branch(cut))),
+        )
         .chain(cut.iter().flat_map(|cut| {
             cut.notes
                 .iter()
@@ -3731,7 +3764,15 @@ fn dispatch_noting(
         .collect();
     // Said only where it is not simply the asking chat's folder.
     let works = match (&ground, &cut) {
+        _ if wanted.moved.is_some() => None,
         (Ground::Asker { .. }, None) => None,
+        (Ground::Worktree(repo), _) if workspace.as_deref() != Some(repo.workspace.as_str()) => {
+            Some(format!(
+                "in workspace '{}', {}",
+                repo.workspace,
+                dispatchplace::said_to_the_asker(&ground, cut.as_ref(), sandboxed)
+            ))
+        }
         _ => Some(dispatchplace::said_to_the_asker(
             &ground,
             cut.as_ref(),
@@ -4066,7 +4107,18 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             moving(root, wanted.chat, moved)?;
             let works = match moved.create_vision {
                 Some(_) => format!("workspace {}, which it creates", moved.workspace),
-                None => format!("workspace {}", moved.workspace),
+                None => match dispatchplace::ground_of_a_handoff(
+                    root,
+                    &moved.workspace,
+                    pair.to.as_deref(),
+                    asking.cwd.as_deref(),
+                ) {
+                    Ground::Worktree(repo) => format!(
+                        "workspace {}, on a new branch of {}",
+                        moved.workspace, repo.repo
+                    ),
+                    _ => format!("workspace {}", moved.workspace),
+                },
             };
             (works, Some(moved.workspace.clone()))
         }
@@ -4076,17 +4128,24 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             })
             .map_err(|refused| refused.say())?
         {
-            Ground::Asker { fell_back: false } => {
+            Ground::Asker { gave_way: None } => {
                 ("the asking chat's folder".to_owned(), at_the_asker)
             }
-            Ground::Asker { fell_back: true } => (
+            Ground::Asker { gave_way: Some(_) } => (
                 "the asking chat's folder (the persona's own worktree gives way)".to_owned(),
                 at_the_asker,
             ),
             Ground::Workspace { name, .. } => (format!("workspace {name}"), Some(name)),
             Ground::Worktree(repo) => (
-                format!("a new worktree and branch of {}", repo.repo),
-                at_the_asker,
+                if at_the_asker.as_deref() == Some(repo.workspace.as_str()) {
+                    format!("a new worktree and branch of {}", repo.repo)
+                } else {
+                    format!(
+                        "a new worktree and branch of {} in workspace {}",
+                        repo.repo, repo.workspace
+                    )
+                },
+                Some(repo.workspace),
             ),
         },
     };
@@ -4529,6 +4588,8 @@ struct EarlyFacts<'a> {
     workspace: Option<String>,
     brief: &'a str,
     by_person: bool,
+    /// Set for a handoff (#1472), with the name it gave, where it gave one.
+    handoff: Option<Option<String>>,
 }
 
 /// **Opens the record of a worktree task before its worktree is cut** (#1472): `ids` are the
@@ -4559,7 +4620,10 @@ fn early_record(
         held,
         id,
         dispatchrecord::Opening {
-            mode: dispatchrecord::Mode::Task,
+            mode: match facts.handoff {
+                Some(_) => dispatchrecord::Mode::Handoff,
+                None => dispatchrecord::Mode::Task,
+            },
             asker: Asker {
                 chat: asker,
                 workspace: asked_from,
@@ -4578,7 +4642,10 @@ fn early_record(
                 profile: Some(facts.profile.to_owned()),
                 session_record: None,
             },
-            task: Some(task.to_owned()),
+            task: match &facts.handoff {
+                Some(named) => named.clone(),
+                None => Some(task.to_owned()),
+            },
             place: Worked {
                 workspace: facts.workspace.clone(),
                 folder: None,
@@ -4591,7 +4658,7 @@ fn early_record(
                 }),
             },
             brief: facts.brief.to_owned(),
-            report_owed: true,
+            report_owed: facts.handoff.is_none(),
         },
     );
 }
@@ -4749,9 +4816,25 @@ pub struct PersonAsk {
     pub name: String,
     /// What to ask.
     pub ask: String,
-    /// Where the new chat works, as the dialog's choice spells it (#1453): `worktree`,
-    /// `workspace:<name>`, or none for that chat's folder (or the persona's own default).
+    /// Where the new chat works, as the dialog's choice spells it (#1453): `here` for that
+    /// chat's folder (#9733), `worktree[:<repo>]`, or `workspace:<name>[:worktree[:<repo>]]`.
+    /// None is the persona's own default, else that chat's folder.
     pub place: Option<String>,
+    /// Where it runs, as the person picked it (#9727): none is as the workspace it works in
+    /// has it.
+    pub runs_on: Option<purlis_core::machine::StartChoice>,
+    /// The pool the dialog said that workspace's default comes to, none for this machine. An
+    /// ask left on a default that has changed since starts nothing.
+    pub default_shown: Option<String>,
+}
+
+/// Where a person's ask runs (#9727): their pick, and the default the dialog showed them.
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+pub(crate) struct AskRunsOn {
+    /// What they picked, or `null` for the default of where it works.
+    picked: Option<crate::RunsOnPick>,
+    /// The pool the dialog said that default comes to, or `null` for this machine.
+    shown: Option<String>,
 }
 
 /// **The person dispatches to a persona from a chat's tab** (#1438): a persona chat starts
@@ -4796,16 +4879,19 @@ pub fn ask_persona(
         brief: asked.ask.clone(),
         // The persona's own profile, else that chat's: the person's ask names none.
         profile: None,
-        // Where the dialog said, held to the same two words a chat's ask is.
+        // Where the dialog said, held to the same words a chat's ask is.
         place: asked.place.clone(),
         by: dispatchdecision::By::Person,
         // The person asks for a task; a handoff is a chat's own to make.
         moved: None,
         long: false,
-        runs_on: None,
+        // Theirs, so it is asked of nobody (#4536): only a chat's own pick waits for them.
+        runs_on: asked.runs_on.clone(),
         // The person's ask is answered in the window, never asked again by a command.
         start: None,
     };
+    crate::askplaces::can_run_there(held, &wanted)?;
+    crate::askplaces::default_as_shown(held, &wanted, asked.default_shown.as_deref())?;
     match dispatch_it(held, plane, &wanted, size)? {
         Dispatched::Started { it, .. } => Ok(*it),
         // The decision never asks the person for a grant of their own dispatch.
@@ -4983,8 +5069,14 @@ pub async fn ask_persona_offer(
 /// what you typed. Its report goes to that chat, marked as started by you. Answers the new
 /// chat's number; the window is told of it as it is told of any chat another chat started.
 ///
-/// `place` is where it works (#1453): `null` for that chat's folder, `worktree` for a branch of
-/// its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
+/// `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
+/// its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
+/// `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
+/// its own there (#9727).
+///
+/// `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
+/// on a default that has changed since, it starts nothing and says so. You are not asked about
+/// it again.
 // On a blocking thread, as `start_chat` is: a chat on a profile resolves its launch.
 #[tauri::command]
 #[specta::specta]
@@ -4997,6 +5089,7 @@ pub async fn ask_persona_chat(
     name: String,
     ask: String,
     place: Option<String>,
+    runs_on: AskRunsOn,
     columns: u16,
     rows: u16,
 ) -> Result<u32, String> {
@@ -5007,6 +5100,8 @@ pub async fn ask_persona_chat(
         name,
         ask,
         place,
+        runs_on: runs_on.picked.map(crate::RunsOnPick::choice).transpose()?,
+        default_shown: runs_on.shown,
     };
     let arrived = tauri::async_runtime::spawn_blocking(move || {
         asked_from_a_tab(&held, &plane, &asked, Size { columns, rows })

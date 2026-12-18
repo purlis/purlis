@@ -584,6 +584,7 @@ export function Ask({
   onIgnore,
   onSnooze,
   onStop,
+  more,
   onTouched,
   above,
   where,
@@ -616,6 +617,8 @@ export function Ask({
   onSnooze?: () => void;
   /** Stop its chat (#6013). Nothing where its chat cannot be stopped from here. */
   onStop?: () => void;
+  /** Its chat's … (#7612), on a sandbox ask alone: never an answer. */
+  more?: ReactNode;
   /** A way out of the Notice drawn in the row was pressed, with its words. */
   onTouched: (answer: string) => void;
   /**
@@ -1168,7 +1171,9 @@ export function Ask({
                 : answer(option, undefined, why ?? "")
             }
           >
-            {shape.go && <ChatActions who={who} onGo={onGo} onSnooze={onSnooze} onStop={onStop} />}
+            {shape.go && (
+              <ChatActions who={who} onGo={onGo} onSnooze={onSnooze} onStop={onStop} more={more} />
+            )}
           </AskDecision>
           {choosing && ask.answer.via === "trust-clones" && (
             <MessageForm id={`${id}-chosen`}>
@@ -1210,6 +1215,7 @@ export function Ask({
               onGo={shape.go ? onGo : undefined}
               onSnooze={onSnooze}
               onStop={onStop}
+              more={more}
             />
           </MessageLinks>
         )

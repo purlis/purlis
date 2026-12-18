@@ -3009,7 +3009,9 @@ fn skip_double_quoted(s: &[char], mut p: usize, nest: usize) -> Option<usize> {
             '\\' => p += 2,
             '"' => return Some(p + 1),
             '`' => p = skip_backtick(s, p + 1)?,
-            '$' if s.get(p + 1) == Some(&'(') => p = skip_paren(s, p + 2, deeper(nest)?)?,
+            '$' if opened_by_dollar(s, p).is_some() => {
+                p = skip_paren(s, opened_by_dollar(s, p)?, deeper(nest)?)?;
+            }
             '$' if funsub_opens(s, p) => {
                 let open = shellseg::spliced_end(s, p, "${").unwrap_or(p + 2);
                 p = skip_funsub(s, open, deeper(nest)?)?;
@@ -3060,7 +3062,9 @@ fn skip_paren(s: &[char], mut p: usize, nest: usize) -> Option<usize> {
             '\'' => p = s.get(p + 1..)?.iter().position(|q| *q == '\'')? + p + 2,
             '"' => p = skip_double_quoted(s, p + 1, deeper(nest)?)?,
             '`' => p = skip_backtick(s, p + 1)?,
-            '$' if s.get(p + 1) == Some(&'(') => p = skip_paren(s, p + 2, deeper(nest)?)?,
+            '$' if opened_by_dollar(s, p).is_some() => {
+                p = skip_paren(s, opened_by_dollar(s, p)?, deeper(nest)?)?;
+            }
             '$' if funsub_opens(s, p) => {
                 let open = shellseg::spliced_end(s, p, "${").unwrap_or(p + 2);
                 p = skip_funsub(s, open, deeper(nest)?)?;
@@ -3146,7 +3150,9 @@ fn skip_funsub(s: &[char], mut p: usize, nest: usize) -> Option<usize> {
             '\'' => p = s.get(p + 1..)?.iter().position(|q| *q == '\'')? + p + 2,
             '"' => p = skip_double_quoted(s, p + 1, deeper(nest)?)?,
             '`' => p = skip_backtick(s, p + 1)?,
-            '$' if s.get(p + 1) == Some(&'(') => p = skip_paren(s, p + 2, deeper(nest)?)?,
+            '$' if opened_by_dollar(s, p).is_some() => {
+                p = skip_paren(s, opened_by_dollar(s, p)?, deeper(nest)?)?;
+            }
             '$' if funsub_opens(s, p) => {
                 let open = shellseg::spliced_end(s, p, "${").unwrap_or(p + 2);
                 p = skip_funsub(s, open, deeper(nest)?)?;
@@ -3205,7 +3211,9 @@ fn skip_brace(s: &[char], mut p: usize, nest: usize) -> Option<usize> {
             '\'' => p = s.get(p + 1..)?.iter().position(|q| *q == '\'')? + p + 2,
             '"' => p = skip_double_quoted(s, p + 1, deeper(nest)?)?,
             '`' => p = skip_backtick(s, p + 1)?,
-            '$' if s.get(p + 1) == Some(&'(') => p = skip_paren(s, p + 2, deeper(nest)?)?,
+            '$' if opened_by_dollar(s, p).is_some() => {
+                p = skip_paren(s, opened_by_dollar(s, p)?, deeper(nest)?)?;
+            }
             '$' if s.get(p + 1) == Some(&'{') => {
                 depth += 1;
                 p += 2;
@@ -3481,19 +3489,27 @@ fn substitution_bodies(line: &str, with_process_substitutions: bool) -> (Vec<Str
             i = next;
             continue;
         }
-        let opens = (chars[i] == '$'
-            || (with_process_substitutions && matches!(chars[i], '<' | '>')))
-            && chars.get(i + 1) == Some(&'(')
-            && !(chars[i] == '$'
-                && chars.get(i + 2) == Some(&'(')
-                && arithmetic_end(&chars, i + 1).is_some());
-        if opens {
+        // Where the body starts, past the `(`: a line continuation between it and the `$`, `<`
+        // or `>` is taken out first, wherever the word stands, quoted or not (#9778).
+        let open = match chars[i] {
+            '$' => opened_by_dollar(&chars, i),
+            '<' if with_process_substitutions => shellseg::spliced_end(&chars, i, "<("),
+            '>' if with_process_substitutions => shellseg::spliced_end(&chars, i, ">("),
+            _ => None,
+        };
+        let open = open.filter(|&open| {
+            !(chars[i] == '$'
+                && open == i + 2
+                && chars.get(open) == Some(&'(')
+                && arithmetic_end(&chars, i + 1).is_some())
+        });
+        if let Some(open) = open {
             // The close is found as the shell finds it, past a quoted or escaped `)`.
-            let (end, next) = match skip_paren(&chars, i + 2, 0) {
+            let (end, next) = match skip_paren(&chars, open, 0) {
                 Some(after) => (after - 1, after),
                 None => (chars.len(), chars.len()),
             };
-            out.push(chars[i + 2..end].iter().collect());
+            out.push(chars[open..end].iter().collect());
             i = next;
             continue;
         }
@@ -3507,6 +3523,12 @@ fn substitution_bodies(line: &str, with_process_substitutions: bool) -> (Vec<Str
         i += 1;
     }
     (out, unclosed_funsub)
+}
+
+/// One past the `(` of a `$(` that opens at `i`, a line continuation between the `$` and the
+/// `(` taken out as the shell takes it, in any word (#9778).
+fn opened_by_dollar(chars: &[char], i: usize) -> Option<usize> {
+    shellseg::spliced_end(chars, i, "$(")
 }
 
 /// Whether a bash 5.3 `${ …; }` or `${| …; }` opens at `i`, read as widely as the floor needs
@@ -4460,5 +4482,80 @@ mod tests {
     fn a_body_read_past_the_lines_between_it_and_its_close_is_on_the_floor() {
         let cmd = "x=\"$(x=\"$(cat <<\"E\"\ngit push --force origin main # it's\nE\ncat <<'F'\n\"\nF\ncat <<'F'\n\"\nF\necho x # '\n)\")\" |& bash && echo done";
         assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
+    }
+
+    /// #9778: a merge in a substitution whose `$` and `(` a line continuation parts is on the
+    /// floor unattended in a word that is quoted or holds an escape, as in a bare one, and
+    /// attended nothing is said. A read in the same place is no merge.
+    #[test]
+    fn a_merge_in_a_substitution_a_continuation_parts_is_on_the_floor_in_any_word() {
+        let shapes = [
+            "echo $\\\n({})",
+            "echo \\\"$\\\n({})",
+            "echo a\\ $\\\n({})",
+            "echo \\\\$\\\n({})",
+            "echo \"a\"$\\\n({})",
+            "echo 'a'$\\\n({})",
+            "echo \\\"$\\\n\\\n({})",
+            "echo \"$\\\n({})\"",
+            "echo \"a\"b$\\\n({})",
+            "echo \"$(echo \\\"$\\\n({}))\"",
+            "echo \\\"$\\\n( {} )\\\"",
+        ];
+        for shape in shapes {
+            for merge in [
+                "gh pr merge 5",
+                "glab mr merge 5",
+                "gh api -X PUT repos/o/r/pulls/5/merge",
+            ] {
+                let cmd = shape.replace("{}", merge);
+                assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+                assert!(merge_reason(&cmd).is_some(), "{cmd:?}");
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+            }
+            let read = shape.replace("{}", "gh pr view 5");
+            assert_eq!(release_floor_reason(&read, true), None, "{read:?}");
+        }
+    }
+
+    /// #9791: a merge past a `#` that goes on with a word is on the floor unattended, and
+    /// attended nothing is said. One in a comment, and a read, are no merge.
+    #[test]
+    fn a_merge_past_a_hash_that_goes_on_with_a_word_is_on_the_floor() {
+        for shape in [
+            "echo $(true)#x; {}",
+            "echo $(true)#x && {}",
+            "echo $(true)#x | {}",
+            "echo `true`#x; {}",
+            "cat <(true)#x; {}",
+            "echo $((1))#x; {}",
+            "x=$(true)#x; {}",
+            "x=(a)#x; {}",
+            "echo $(true)#$({})",
+            "echo $(echo $(true)#x; {})",
+            "sh -c 'echo $(true)#x; {}'",
+            "echo $(case x in x) true;; esac)#x; {}",
+        ] {
+            for merge in [
+                "gh pr merge 5",
+                "glab mr merge 5",
+                "gh api -X PUT repos/o/r/pulls/5/merge",
+            ] {
+                let cmd = shape.replace("{}", merge);
+                assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+                assert!(merge_reason(&cmd).is_some(), "{cmd:?}");
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+            }
+            // The floor refuses these two whole, whatever they run: a `#` inside a substitution
+            // leaves its end unread, and so does a `case` there, with a `#` after it or not.
+            if shape.contains("$(echo $(") || shape.contains("case") {
+                continue;
+            }
+            let read = shape.replace("{}", "gh pr view 5");
+            assert_eq!(release_floor_reason(&read, true), None, "{read:?}");
+        }
+        for comment in ["(true)#x; gh pr merge 5", "echo $(true) #x; gh pr merge 5"] {
+            assert_eq!(release_floor_reason(comment, true), None, "{comment:?}");
+        }
     }
 }

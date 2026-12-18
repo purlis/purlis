@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ReactNode } from "react";
 import { Button } from "./ui/button/Button";
 
 /**
@@ -25,6 +26,9 @@ export type ChatActionsProps = {
   onSnooze?: () => void;
   /** Stop. Nothing where its program has ended. */
   onStop?: () => void;
+  /** The chat's own list, behind a … after its actions (#7612): no answer, and only where the
+   *  row needs more of it than these, as a sandbox ask does. */
+  more?: ReactNode;
 };
 
 /** Why Snooze is off: nothing to put away. */
@@ -33,7 +37,7 @@ export const NOTHING_TO_SNOOZE = "It asks nothing, so there is nothing to snooze
 export const NOTHING_TO_STOP = "It has ended, so there is nothing to stop.";
 
 /** A chat row's actions, in the one order. A place draws them in its own row of links. */
-export function ChatActions({ who, answer, onGo, onSnooze, onStop }: ChatActionsProps) {
+export function ChatActions({ who, answer, onGo, onSnooze, onStop, more }: ChatActionsProps) {
   return (
     <>
       {answer !== undefined && (
@@ -81,6 +85,7 @@ export function ChatActions({ who, answer, onGo, onSnooze, onStop }: ChatActions
           >
             Stop
           </Button>
+          {more}
         </>
       )}
     </>

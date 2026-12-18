@@ -271,9 +271,13 @@ const ALL: [Limit; 12] = [
         clusters_only: false,
         takes_effect: TakesEffect::NextAttempt,
         measured: Measurement {
-            on: "a whole bundle of purlis itself, on 2026-11-01",
-            found: "235 MiB",
-            chosen_because: "over four times a large real repository, and what purlis has always carried",
+            on: "a whole bundle of purlis itself, on 2026-11-01; and one forge fetch of this \
+                 project's repository into an empty repository, 2026-12-16 (#9341, Actions \
+                 run 49773484891)",
+            found: "235 MiB over the link; the forge fetch kept 2770 MiB",
+            chosen_because: "over four times a large real repository, and what purlis has always \
+                             carried; on the forge path it bounds what a runner's host may take \
+                             from the forge, and a repository past it goes over the link",
         },
     },
     Limit {
@@ -292,7 +296,9 @@ const ALL: [Limit; 12] = [
         measured: Measurement {
             on: "a start sending bytes that do not compress, debug builds through docker exec on a CI runner, 2026-11-01",
             found: "64 MiB in 20 s, 256 MiB in 101 s, 512 MiB in 273 s: about half a second a MiB",
-            chosen_because: "holds the default largest code even on that slow build, about 9 minutes",
+            chosen_because: "holds the default largest code even on that slow build, about 9 \
+                             minutes; a fetch from a forge has a clock of its own of this \
+                             length, and the send over the link starts its clock after it",
         },
     },
     Limit {
