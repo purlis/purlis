@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797601166715,
+  "lastUpdate": 1797610168104,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -39158,6 +39158,126 @@ window.BENCHMARK_DATA = {
             "value": 130.5,
             "unit": "ms",
             "extra": "median of 10 switches: 131, 120, 111, 117, 131, 127, 139, 144, 134, 130 ms; worst 144 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5ef95623d0612bd18559498166db8157359166a0",
+          "message": "T18: vault reads in a chat name the sandbox, persona create, persona-agents leftovers (#8788, #7614, #9841) (#9896)\n\n* A 1Password read in a sandboxed chat names the sandbox, not a sign-in\n\nRoot cause of #8788: every sandboxed chat's sandbox denies op's\nconfiguration folder (~/.config/op, ~/.op; sandbox.rs, the Vaults class).\nA vault read the app does not take runs in the chat's own process\n(secret list and vault verify always, secret exec when no app answers the\nhook line), so op there finds no account however signed in the person is,\nand its 'no accounts configured' was told as 'sign in (op signin)'.\nVaults whose service-account token the keyring keeps need no\nconfiguration folder, which is why they still read in the same chat. The\nreport's restart fits: once the restarted app took secret exec's line,\nthe read ran in the app's process. The app log has no line because the\nfailure never reached the app.\n\n- In a sandboxed chat (PURLIS_SANDBOXED=1) the diagnosis says the sandbox\n  hides the sign-in, that signing in changes nothing, and what to do.\n- An op read that fails with a diagnosed cause (no sign-in, rate limit,\n  no network) is that failure, never 'no secret'. An undiagnosed failure\n  is still 'no secret', as recorded.\n\nCloses #8788\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* persona-agents settles in one run and names whose line it is; Ask keeps the keyboard\n\nThe leftovers of the T15 review (#9836):\n\n- A persona called readme: personaverbs::names() leaves a flat README\n  out, but load() reads personas/readme.md as a persona a chat can be\n  dispatched to. hidden_by now walks every persona load() reads, so a\n  readme that extends a parent with its own model: holds the parent's\n  line too.\n- The note named the first descendant by name, which can be a grandchild\n  that only inherits the line. It names the persona whose own model: line\n  it is.\n- A run decides a persona after every one that extends it, so a child\n  whose model: names another profile is carried over first and its parent\n  in the same run, wherever the two sort. No second run.\n- Four cases: a grandchild inheriting a middle persona's model:, a child\n  that sorts before its parent, a child with profile: none, a child whose\n  own model: is its parent's.\n- Ask a persona: once a refusal has come, Ask is never disabled again.\n  If the places cannot be read again, or the place picked is gone, it is\n  unavailable (aria-disabled) and keeps the focus, and the summary says\n  why.\n\nCloses #9841\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* The no-account test asks that a chat is never told to sign in\n\nIts first assertion refused any mention of op signin, and the sentence\nsays that signing in changes nothing. It now refuses the instruction\nto sign in, which is what #8788 is about.\n\nRefs #8788\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* A 1Password read refused as unauthorised says so for a read\n\nReview of #9896 (F3, F6): since a diagnosed read failure is no longer\n'no secret', a read refused as unauthorised was told the write sentence\n('no WRITE access ... the same token reads perfectly well'). A read now\nhas its own words. Tests: that sentence on a read and the write one on a\nwrite; an undiagnosed read failure is still NotFound, in a chat and out;\na rate-limited read in a chat is unknown.\n\nRefs #8788\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* persona-agents walks a README in capitals; Ask says why after a refusal\n\nReview of #9896 (F1, F6):\n- On a disk that does not tell case apart, personas/README.md loads as\n  the persona readme. loadable() now tries each file stem and folder\n  name in lowercase, so hidden_by sees it. The test checks the rewrite\n  is held back where the disk reads it as readme, and goes ahead where\n  it does not.\n- Ask a persona: a test for the picked workspace being gone after a\n  refusal (Ask stays focused, unavailable, and the summary says why).\n  After a refusal, an emptied name or question now says so in the\n  summary.\n\nRefs #9841\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T14:56:50Z",
+          "tree_id": "3c939e7dc30347466dd6647f30f9e0c2fee48944",
+          "url": "https://github.com/purlis/purlis/commit/5ef95623d0612bd18559498166db8157359166a0"
+        },
+        "date": 1797610153582,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 42, 43, 43, 43, 39, 39, 43, 38, 45 ms; worst 50 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 47, 45, 47, 45, 42, 44, 43, 44, 44 ms; worst 70 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 54, 54, 51, 52, 50, 50, 47, 52, 50 ms; worst 54 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 49, 52, 45, 51, 51, 50, 58, 51, 50 ms; worst 58 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 38, 50, 38, 42, 41, 40, 38, 40, 39 ms; worst 50 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 315,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 307, 312, 325, 330, 321, 317, 309, 313, 355 ms; worst 355 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 44, 42, 43, 43, 41, 42, 46, 42, 47 ms; worst 47 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 131.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 135, 129, 122, 139, 132, 142, 123, 130, 131 ms; worst 143 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 41, 39, 39, 38, 40, 42, 42, 38 ms; worst 46 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 39, 38, 39, 39, 40, 40, 39, 41 ms; worst 41 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 42, 44, 44, 41, 43, 42, 43, 45 ms; worst 46 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 33, 40, 43, 43, 43, 39, 43, 37, 43 ms; worst 59 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 39, 42, 41, 43, 38, 41, 36, 44, 43 ms; worst 50 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 269.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 264, 272, 259, 279, 285, 267, 266, 280, 257, 277 ms; worst 285 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 51, 50, 45, 44, 42, 41, 54, 40, 48 ms; worst 54 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 135,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 158, 135, 121, 146, 128, 126, 135, 141, 127 ms; worst 158 ms; commit 5ef95623d0612bd18559498166db8157359166a0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
