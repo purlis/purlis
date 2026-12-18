@@ -112,8 +112,9 @@ export function AnswerPanel({
         answers
           ? {
               children: "Send",
-              // Unavailable while it sends, never disabled: the keyboard stays on it, for a
-              // refusal. `send` itself refuses a second press.
+              // Unavailable while it sends, never disabled, so the keyboard is never dropped to
+              // the page. On a refusal it goes to the answer's box, which holds what was typed
+              // (`useAnswerQuestion`'s refocus). `send` itself refuses a second press.
               isDisabled: shut !== undefined,
               "aria-disabled": sending || undefined,
               "aria-busy": sending,
