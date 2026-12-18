@@ -43,6 +43,7 @@ mod moving;
 pub mod quarantine;
 #[cfg(unix)]
 pub mod seed;
+mod shallow;
 pub mod store;
 pub mod wants;
 
@@ -56,6 +57,7 @@ pub use moving::{
 };
 #[cfg(unix)]
 pub use seed::{Seeded, git_too_old, seed, seed_home};
+pub use shallow::{Cut, MOST_SHALLOW, bundle_branch_cut, receive_cut};
 
 /// Where a branch's snapshot of uncommitted work is kept, in a repository either end holds.
 pub const SNAPSHOTS: &str = "refs/purlis/snapshots/";
@@ -895,6 +897,9 @@ pub struct Sent {
     /// The changed or new files the snapshot left out, as a save to the forge would refuse them
     /// ([`snapshot_leaving`]): what the window names.
     pub left_out: Vec<String>,
+    /// The commits the bundle carries without their parents, which the runner records as cut
+    /// before it takes it ([`Cut::Tips`]): none for a bundle of the whole history.
+    pub shallow: Vec<String>,
 }
 
 /// **The desktop bundles `branch` of `repo` for a runner**, into `into`: the branch as it is
@@ -955,6 +960,7 @@ pub fn bundle_branch(
         refs,
         bundled: bundled?,
         left_out,
+        shallow: Vec::new(),
     })
 }
 

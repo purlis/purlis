@@ -3,7 +3,7 @@
 *Built by #9929* (map #7180). It amends the amendment of 2026-10-20 (code moves as git bundles),
 those of 2026-12-16 (history a forge serves may come from the forge) and 2026-12-17 (a pool's code
 limits bound a forge fetch too), and the fetch's offer of 2026-12-18. It changes the session
-protocol, so it says what 1.117 adds.
+protocol, so it says what 1.118 adds.
 
 **Why.** A first send carried a repository's whole history. purlis's own clone holds about 4 GB
 of it: a send of 2550 MiB ran out of its time after 574 s on a remote pool, and the forge's whole
@@ -11,13 +11,13 @@ history was ended past 3200 MiB. The branch's tip alone, cut by git at depth 1, 
 998 MiB, 39 % of the whole. 1062 MiB of the tip's 1212 MiB of files are story screenshots
 (#9630).
 
-1. **A send that leaves nothing out is the tips alone.** Where a send to a runner of 1.117 or
+1. **A send that leaves nothing out is the tips alone.** Where a send to a runner of 1.118 or
    later stands on nothing the runner holds (a first send, a runner that holds nothing of the
    repository, or a send made again whole after a refusal), the desktop does not bundle the clone
    itself. It fills a repository apart, in the send's scratch folder, with `git fetch --depth=1`
    from the clone, of exactly the refs the send names, and bundles that repository. Each tip goes
    with its files whole and none of its history. The commits git cut there, its own `shallow`
-   file, go with the send as `shallow` (`take_code`, 1.117). A runner before 1.117 is sent the
+   file, go with the send as `shallow` (`take_code`, 1.118). A runner before 1.118 is sent the
    history whole, as before.
 2. **The runner records the cut as git records one.** Before it takes a bundle whose send names
    `shallow`, the runner's host adds each named commit it does not hold yet to the repository's

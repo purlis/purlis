@@ -141,6 +141,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how many branch tips one send notes as a fetch's base: past it, a fetch back only carries more (#9793)",
     ),
     (
+        "crates/purlis-core/src/codelink/shallow.rs",
+        "MOST_SHALLOW",
+        Security,
+        "how many commits one send may have a runner record as cut: each is a line the host writes into a repository's shallow file (#9929)",
+    ),
+    (
         "crates/purlis-core/src/codelink/seed.rs",
         "SEEDS_SINCE",
         Security,
