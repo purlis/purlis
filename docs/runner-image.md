@@ -182,7 +182,8 @@ It adds:
   **`curl`**.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
-  its `package-lock.json`. Corepack comes with Node.
+  its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package
+  manager is reached through it.
 
 **Caches stay on the pool's volume.** `CARGO_HOME` is not set, so cargo keeps its registry in
 the runner's home, which is the runner's own volume. A sandboxed chat's caches are in its
