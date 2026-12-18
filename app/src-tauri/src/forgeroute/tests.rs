@@ -665,6 +665,24 @@ fn send(
     )
 }
 
+/// What the chat holding `sentinel` is sent when [`comment`] is refused with no sign-in: the
+/// proxy's own sentence, as the listener answers it (#9729), or `None` for the general advice.
+fn no_sign_in_said(scene: &Scene, run: &str, sentinel: &str) -> Option<String> {
+    let host = "api.github.com";
+    let head = RequestHead::new("POST", host, 443, "/repos/acme/app/issues/7/comments")
+        .with_content_type(Some("application/json"));
+    let headers = vec![
+        ("Host".to_owned(), host.to_owned()),
+        ("Authorization".to_owned(), format!("Bearer {sentinel}")),
+    ];
+    scene.listener.proxy_of(run).refused_said(
+        &ChatId::new(run),
+        &head,
+        &headers,
+        Refusal::NoCredential,
+    )
+}
+
 fn comment(scene: &Scene, run: &str, sentinel: &str) -> Outcome {
     send(
         scene,
@@ -1329,7 +1347,7 @@ fn a_missing_sign_in_is_refused_in_words_that_name_the_sign_in_step_and_noticed_
         );
     }
 
-    let said = scene.routes.refusal_message("run-1", Refusal::NoCredential);
+    let said = no_sign_in_said(&scene, "run-1", &params.sentinel).unwrap_or_default();
     assert!(
         said.contains("github.com") && said.contains("Sign in") && said.contains("Accounts"),
         "{said}"
@@ -1515,10 +1533,8 @@ fn an_ended_sign_in_says_it_ended_and_a_host_with_no_bound_account_is_missing() 
         Outcome::Refused(Refusal::NoCredential)
     ));
     assert!(
-        scene
-            .routes
-            .refusal_message("run-1", Refusal::NoCredential)
-            .contains("has ended")
+        no_sign_in_said(&scene, "run-1", &params.sentinel)
+            .is_some_and(|said| said.contains("has ended"))
     );
 
     lock(&scene.recorded.accounts).clear();
@@ -1528,15 +1544,65 @@ fn an_ended_sign_in_says_it_ended_and_a_host_with_no_bound_account_is_missing() 
         Outcome::Refused(Refusal::NoCredential)
     ));
     assert!(
-        scene
-            .routes
-            .refusal_message("run-2", Refusal::NoCredential)
-            .contains("no sign-in")
+        no_sign_in_said(&scene, "run-2", &other.sentinel)
+            .is_some_and(|said| said.contains("no sign-in"))
     );
     assert_eq!(
         lock(&scene.notices.needed).len(),
         2,
         "each chat is told once"
+    );
+}
+
+#[test]
+fn why_there_is_no_sign_in_is_told_only_to_the_chat_itself_and_never_after_a_sign_in() {
+    let scene = Scene::new();
+    scene
+        .sign_ins
+        .fail("github.com", "alice", SignInState::Ended);
+    let params = scene.start("chat-1", "run-1", "/p/one");
+    assert!(matches!(
+        comment(&scene, "run-1", &params.sentinel),
+        Outcome::Refused(Refusal::NoCredential)
+    ));
+
+    assert_eq!(
+        no_sign_in_said(&scene, "run-1", "not-this-chats-sentinel"),
+        None,
+        "a caller that does not prove the chat is told the general advice alone"
+    );
+
+    lock(&scene.sign_ins.failing).clear();
+    assert!(matches!(
+        comment(&scene, "run-1", &params.sentinel),
+        Outcome::Forward(_)
+    ));
+    assert_eq!(
+        no_sign_in_said(&scene, "run-1", &params.sentinel),
+        None,
+        "a sign-in had since leaves no old reason to tell"
+    );
+}
+
+#[test]
+fn a_chat_is_never_told_a_sign_in_failure_that_names_a_file_of_the_config_folder() {
+    use purlis_core::forge::credential::CredentialError as Why;
+    let unreadable = Why::Unusable {
+        host: "github.com".into(),
+        said: "purlis cannot read /Users/someone/.config/purlis/forge-accounts.json: denied".into(),
+    };
+    let told = failure_of("github.com", &unreadable);
+    assert!(!told.said.contains('/'), "{}", told.said);
+    assert_eq!(told.said, sign_in_words("github.com", told.state));
+
+    let ended = Why::SignInAgain {
+        host: "github.com".into(),
+        said: "The sign-in for github.com has ended. Sign in again.".into(),
+    };
+    assert_eq!(
+        failure_of("github.com", &ended).said,
+        "The sign-in for github.com has ended. Sign in again.",
+        "a sentence written for its reader is told as it is"
     );
 }
 
@@ -1551,7 +1617,7 @@ fn a_forge_that_could_not_be_reached_is_unreachable_not_ended_and_raises_no_noti
     let outcome = comment(&scene, "run-1", &params.sentinel);
 
     assert!(matches!(outcome, Outcome::Refused(Refusal::NoCredential)));
-    let said = scene.routes.refusal_message("run-1", Refusal::NoCredential);
+    let said = no_sign_in_said(&scene, "run-1", &params.sentinel).unwrap_or_default();
     assert!(
         said.contains("could not reach") && !said.contains("ended"),
         "{said}"
@@ -2337,10 +2403,8 @@ fn a_gate_that_serves_the_repo_decides_the_credential_and_one_that_does_not_give
         "{refused:?}"
     );
     assert!(
-        scene
-            .routes
-            .refusal_message("run-1", Refusal::NoCredential)
-            .contains("confirmed"),
+        no_sign_in_said(&scene, "run-1", &params.sentinel)
+            .is_some_and(|said| said.contains("confirmed")),
         "the sentence names what to check"
     );
 

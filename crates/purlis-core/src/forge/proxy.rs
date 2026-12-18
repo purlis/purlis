@@ -169,6 +169,14 @@ pub trait CredentialSource: Send + Sync {
     fn refused(&self, _request: &CredentialRequest, _refused: &[u8]) -> CredentialRefused {
         CredentialRefused::SignInAgain
     }
+
+    /// **Why this source last had no credential for `host`**, as a sentence for the chat refused
+    /// with [`Refusal::NoCredential`] (#9729): a sign-in that is missing, ended, not confirmed for
+    /// the repo, or a forge it could not reach. `None` where it knows no more than that it has
+    /// none; the chat is then told the refusal's general advice. A wrapper passes it on.
+    fn none_said(&self, _host: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the credential's source made of the forge's `401` ([`CredentialSource::refused`]).
@@ -512,7 +520,10 @@ impl ForgeProxy {
     /// with the act, the repo and why. `None` for any other refusal, which says what it always did.
     ///
     /// **Only a caller whose `headers` prove it is `chat` is told where the request went** and how
-    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone.
+    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone. For
+    /// [`Refusal::NoCredential`], a proven chat is told its source's sentence
+    /// ([`CredentialSource::none_said`]); any other caller, or a source with none, the refusal's
+    /// general advice.
     pub fn refused_said(
         &self,
         chat: &ChatId,
@@ -522,6 +533,14 @@ impl ForgeProxy {
     ) -> Option<String> {
         if refusal == Refusal::CredentialRenewing {
             return Some(self.renewing_said(chat));
+        }
+        // Why there was no sign-in is the source's to say, and only to the chat itself (#9729).
+        if refusal == Refusal::NoCredential {
+            return self
+                .sentinels
+                .proves(chat, headers)
+                .then(|| self.credentials.none_said(&head.host))
+                .flatten();
         }
         if !said::is_said(refusal) {
             return None;

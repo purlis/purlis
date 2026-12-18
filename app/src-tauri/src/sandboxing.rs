@@ -2814,7 +2814,10 @@ fn pool_tool_rows(
                 at: u32::try_from(one.at).ok(),
                 chat: None,
                 locked: None,
-                waiting: stale.map(no_longer_holds),
+                // Held in memory where the store could not take it, and said so (#9740).
+                waiting: stale
+                    .map(no_longer_holds)
+                    .or_else(|| (!one.lasting).then(|| HELD_FOR_THIS_RUN.to_owned())),
                 for_no_persona: false,
                 expected: false,
                 cautions: None,
@@ -2822,6 +2825,10 @@ fn pool_tool_rows(
         })
         .collect()
 }
+
+/// What a pool tool's row says where its Allow could not be kept on this machine (#9740).
+const HELD_FOR_THIS_RUN: &str = "Holds for this run of the app only: purlis could not keep it on \
+     this machine. After a restart the next run asks again.";
 
 /// The standing Allow a Granted list's `id` names, where it names one: the persona, the tool
 /// and the pool.
