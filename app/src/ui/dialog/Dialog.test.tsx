@@ -674,6 +674,11 @@ describe("a dialog", () => {
  * came, not from ⌘⏎.
  */
 describe("a main action made unavailable by hand", () => {
+  const formOf = (field: HTMLElement) => {
+    const form = field.closest("form");
+    if (form === null) throw new Error("the field is in no form");
+    return form;
+  };
   const chord = (on: Element) => {
     const mac = navigator.platform.startsWith("Mac");
     act(() => {
@@ -698,7 +703,7 @@ describe("a main action made unavailable by hand", () => {
     const field = screen.getByRole("textbox", { name: "Name" });
     await waitFor(() => expect(field).toHaveFocus());
     await userEvent.type(field, "steward{Enter}");
-    fireEvent.submit(field.closest("form")!);
+    fireEvent.submit(formOf(field));
     expect(saved).not.toHaveBeenCalled();
   });
 
@@ -745,7 +750,7 @@ describe("a main action made unavailable by hand", () => {
     const field = screen.getByRole("textbox", { name: "Code" });
     await waitFor(() => expect(field).toHaveFocus());
     await userEvent.type(field, "1234{Enter}");
-    fireEvent.submit(field.closest("form")!);
+    fireEvent.submit(formOf(field));
     expect(sent).not.toHaveBeenCalled();
   });
 
@@ -777,7 +782,7 @@ describe("a main action made unavailable by hand", () => {
     );
     const field = screen.getByRole("textbox", { name: "Question" });
     await waitFor(() => expect(field).toHaveFocus());
-    fireEvent.submit(field.closest("form")!);
+    fireEvent.submit(formOf(field));
     chord(field);
     expect(asked).toHaveBeenCalledTimes(2);
   });
