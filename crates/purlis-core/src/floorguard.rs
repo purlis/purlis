@@ -693,14 +693,21 @@ fn trusted_names_it_defines(toks: &[String]) -> StandIns {
 /// `<(…)`). The words a function is handed (`"$@"`, `$*`, `$1`) are none: they are the caller's,
 /// and a caller is read as any other line. One pass, no allocation.
 fn the_line_may_reach_a_forge(text: &str) -> bool {
+    names_a_forge_cli(text, true)
+}
+
+/// Whether `text` names `gh` or `glab` as a word, read through quotes and backslashes, in any
+/// case; and, where `fills`, whether it holds a word the shell fills in from outside
+/// ([`the_line_may_reach_a_forge`]).
+fn names_a_forge_cli(text: &str, fills: bool) -> bool {
     let bytes = text.as_bytes();
     let see_through = |b: u8| matches!(b, b'\'' | b'"' | b'\\');
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
         match b {
-            b'`' => return true,
-            b'$' => {
+            b'`' if fills => return true,
+            b'$' if fills => {
                 if matches!(bytes.get(i + 1), Some(b'(' | b'{' | b'[' | b'\'' | b'"'))
                     || bytes
                         .get(i + 1)
@@ -710,7 +717,7 @@ fn the_line_may_reach_a_forge(text: &str) -> bool {
                 }
                 i += 1;
             }
-            b'<' | b'>' if bytes.get(i + 1) == Some(&b'(') => return true,
+            b'<' | b'>' if fills && bytes.get(i + 1) == Some(&b'(') => return true,
             _ if an_identifier_byte(b) => {
                 // A name, quotes stepped through, compared with `gh` and `glab` in any case.
                 let mut name = [0u8; 4];
@@ -1113,6 +1120,52 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     })
 }
 
+/// What a refusal by [`lines_unplaced_may_merge`] adds.
+const LINES_UNPLACED: &str = "A quote in it is never closed, or it ends in a backslash, and a \
+     heredoc or a line ending in backslashes stands before that, so purlis can't tell where its \
+     lines begin. Close the quote, or write the script to a file and run the file.";
+
+/// **Whether `cmd` does not lex, its lines cannot be placed, and it may name a forge merge**
+/// (#9829's review).
+///
+/// A text that does not lex is read line by line, and bash runs each finished line before it
+/// meets what is left open. That split is exact only where nothing before a line can move where
+/// the line starts. Two things can, and the fallback does not read them as a shell does: a
+/// heredoc, whose layout in such a text is made by a split that knows no comment, so a quote in
+/// a later comment joins lines or turns them into body; and a run of backslashes before a
+/// newline, which the fallback takes for a continuation however many stand there. Where either
+/// is in the text, a merge it names is refused as unreadable, unattended only (the floor says
+/// nothing attended), as the plane-root guard refuses an unread line that may name git. A
+/// heredoc moves a line only through a comment, so it counts only with a `#` in the text, and
+/// the text is asked again with its comments blanked (a quote in a comment before the heredoc
+/// hides its opener from the layout, and the lexer reads no body).
+///
+/// The merge is read as words: `gh` or `glab` spelled as one, through quotes and backslashes,
+/// and `merge`. A filled-in word alone does not count, or every script fed to an interpreter
+/// with a `$` in it would be refused. `runs` is `cmd` without the heredoc bodies no shell runs:
+/// a script that lexes once those are taken out (a commit message in a heredoc) is read as
+/// before.
+fn lines_unplaced_may_merge(cmd: &str, runs: &str) -> bool {
+    let heredoc = cmd.contains("<<") && cmd.contains('#');
+    if !heredoc && !cmd.contains("\\\\\n") {
+        return false;
+    }
+    let text = shellwrap::prefilter_text(cmd);
+    let named = |word: &str| text.contains(word);
+    if !((named("merge") && names_a_forge_cli(cmd, false)) || (named("charter") && named("land"))) {
+        return false;
+    }
+    let unlexed = |runs: &str| shellseg::lex(&shellseg::unbacktick(runs)).is_err();
+    unlexed(runs)
+        || (heredoc
+            && [true, false].into_iter().any(|doubtful| {
+                let blanked = shellseg::comments_blanked(cmd, doubtful);
+                unlexed(&crate::heredoc::commands_a_shell_runs_without_the_hedge(
+                    &blanked,
+                ))
+            }))
+}
+
 /// [`floor`] of the line as written.
 fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String> {
     // Taken by this level alone ([`NotItsWords`]).
@@ -1149,6 +1202,9 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    if lines_unplaced_may_merge(cmd, &runs) {
+        return Some(format!("{fix}{} {LINES_UNPLACED}", merge::UNREADABLE));
+    }
     let mut segments = match &read_once {
         Some(readings) => commands_from(readings),
         None => commands_of(&runs),
@@ -3617,6 +3673,64 @@ mod tests {
             "echo a # it's gh pr merge 5\necho '",
             "echo a # it's\n# gh pr merge 5\necho '",
             "echo a # it's\ngh pr view 5\necho '",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
+    /// Texts that do not lex whose lines the fallback cannot place: a heredoc fed to a program
+    /// that is no shell before a comment that holds a quote, and a line ending in an even run of
+    /// backslashes. `{}` is the merge.
+    const UNPLACED: &[&str] = &[
+        "cat <<E\nx\nE\necho a # it's\n{}\necho '",
+        "cat <<'E'\nx\nE\necho a # it's\n{}\necho '",
+        "cat <<E\nx\nE\necho a # it's\n{}\necho \\",
+        "cat <<E\nx\nE\necho a #x \"y\n{}\n\"",
+        "cat <<E >/dev/null\nx\nE\necho a # it's\n{}\necho '",
+        "tee /dev/null <<E\nx\nE\necho a # it's\n{}\necho '",
+        "wc -l <<E\nx\nE\necho a # it's\n{}\necho \"",
+        "grep -c x <<E\nx\nE\necho a # it's\n{}\necho '",
+        "sed -n p <<E\nx\nE\necho a # it's\n{}\necho '",
+        "while read l; do :; done <<E\nx\nE\necho a # it's\n{}\necho '",
+        "echo a # it's\ncat <<E\nit's\nE\n{}\necho '",
+        "# it's\ncat <<E\nit's\nE\n{}\necho '",
+        "echo y \\\\\n{}\necho '",
+        "echo y\\\\\n{}\necho '",
+        "echo y \\\\\\\\\n{}\necho '",
+        "echo y \\\\\n{}\necho \"",
+        "echo y \\\\\n{}\necho \\",
+    ];
+
+    /// #9829's review: where the line fallback cannot place the lines of a text that does not
+    /// lex, a forge merge it names is refused unattended, and default mode still hears nothing.
+    #[test]
+    fn a_merge_in_a_text_whose_lines_cannot_be_placed_is_refused_unattended() {
+        for shape in UNPLACED {
+            for call in ["gh pr merge 5", "glab mr merge 5"] {
+                let cmd = shape.replace("{}", call);
+                let said = release_floor_reason(&cmd, true);
+                assert!(
+                    said.as_deref()
+                        .is_some_and(|s| s.contains(merge::UNREADABLE)),
+                    "{cmd:?}: {said:?}"
+                );
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+            }
+        }
+    }
+
+    /// The same texts with a read in the merge's place, and a merge only a heredoc's body holds
+    /// as data in a text that lexes, stay let through.
+    #[test]
+    fn a_read_in_a_text_whose_lines_cannot_be_placed_is_let_through() {
+        for shape in UNPLACED {
+            let cmd = shape.replace("{}", "gh pr view 5");
+            assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+        }
+        for cmd in [
+            "cat <<'E'\ngh pr merge 5 # it's\nE\necho a",
+            "cat <<'E'\nit's\ngh pr merge 5\nE",
+            "echo y \\\\\ngh pr view 5",
         ] {
             assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
         }

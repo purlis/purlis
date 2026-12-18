@@ -2724,6 +2724,26 @@ fn bodies_of_data(cmd: &str) -> Vec<std::ops::Range<usize>> {
     data
 }
 
+/// `cmd` with each comment the reading that knows comments finds blanked, its newline kept
+/// (#9829's review): the text a shell that reads the comments sees, for a caller that asks how
+/// a heredoc lays it out. A quote in a comment can hide a heredoc's opener from the layout, which
+/// knows no comment. A `#` only #9791's rule could place is taken for a comment where `doubtful`
+/// says so, and one in a heredoc body nothing runs ([`bodies_of_data`]) for none.
+pub(crate) fn comments_blanked(cmd: &str, doubtful: bool) -> String {
+    let data = bodies_of_data(cmd);
+    let Scanned { comments, .. } = scan(
+        cmd,
+        Hash::Comment {
+            doubtful,
+            data: &data,
+        },
+    );
+    cmd.chars()
+        .enumerate()
+        .map(|(i, c)| if within(&comments, i) { ' ' } else { c })
+        .collect()
+}
+
 /// `cmd` cut at each newline that ends a line, each continuation a shell splices taken out, with
 /// its comments read: those [`scan`] finds, reading `hash`.
 fn lines_around_comments(cmd: &str, hash: Hash<'_>) -> Vec<String> {

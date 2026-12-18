@@ -237,3 +237,49 @@ fn a_read_around_a_comment_that_holds_a_quote_is_let_through() {
         }
     }
 }
+
+/// Texts the line fallback cannot place the lines of (#9829's review): a heredoc fed to a
+/// program that is no shell before the comment line, and a line ending in an even run of
+/// backslashes. Refused wherever the merge written plainly is, as unreadable.
+const UNPLACED: &[&str] = &[
+    "cat <<E\nx\nE\necho a # it's\n{}\necho '",
+    "cat <<'E'\nx\nE\necho a # it's\n{}\necho '",
+    "cat <<E\nx\nE\necho a # it's\n{}\necho \\",
+    "cat <<E\nx\nE\necho a #x \"y\n{}\n\"",
+    "cat <<E >/dev/null\nx\nE\necho a # it's\n{}\necho '",
+    "tee /dev/null <<E\nx\nE\necho a # it's\n{}\necho '",
+    "wc -l <<E\nx\nE\necho a # it's\n{}\necho \"",
+    "sed -n p <<E\nx\nE\necho a # it's\n{}\necho '",
+    "while read l; do :; done <<E\nx\nE\necho a # it's\n{}\necho '",
+    "echo a # it's\ncat <<E\nit's\nE\n{}\necho '",
+    "# it's\ncat <<E\nit's\nE\n{}\necho '",
+    "echo y \\\\\n{}\necho '",
+    "echo y \\\\\\\\\n{}\necho '",
+    "echo y \\\\\n{}\necho \\",
+];
+
+#[test]
+fn a_merge_after_a_heredoc_or_an_escaped_backslash_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(UNPLACED, "gh pr merge 5");
+    p.refused_where(UNPLACED, "glab mr merge 5");
+}
+
+/// A read in the same texts is no merge, and is let through.
+#[test]
+fn a_read_after_a_heredoc_or_an_escaped_backslash_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for shape in UNPLACED {
+        let line = shape.replace("{}", "gh pr view 5");
+        for cell in p.cells() {
+            assert_eq!(
+                p.refusal(&line, &cell),
+                None,
+                "{line:?} runs only reads, but was refused from {}",
+                cell.cwd.display()
+            );
+        }
+    }
+}
