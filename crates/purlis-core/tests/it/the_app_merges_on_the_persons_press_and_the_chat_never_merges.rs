@@ -30,6 +30,7 @@ impl MergeForge for Forge {
         Ok(At {
             base: self.base.unwrap_or("main").try_into().unwrap(),
             squash: self.squash,
+            conflicts: false,
         })
     }
 

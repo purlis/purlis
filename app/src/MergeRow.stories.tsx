@@ -31,6 +31,7 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   ruleset,
   ruleset_why: null,
   lock_changed: false,
+  unaccepted: false,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,

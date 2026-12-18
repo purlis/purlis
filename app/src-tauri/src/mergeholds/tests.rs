@@ -73,6 +73,9 @@ struct Fake {
     waits_at_landed: Mutex<Vec<Option<MergeWaits>>>,
     /// What a retarget of request 12 was answered as each time a stop was recorded (#9592).
     waits_at_record: Mutex<Vec<Option<MergeWaits>>>,
+    /// Whether chat 4's merges are held only because this machine has not accepted the
+    /// project's policy (#9845, #7779).
+    unaccepted: bool,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -154,6 +157,7 @@ impl Fake {
             landing_read: Mutex::new(None),
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
+            unaccepted: false,
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -204,6 +208,9 @@ impl Fake {
 impl Project for Fake {
     fn root(&self) -> &Path {
         &self.root
+    }
+    fn merges_unaccepted(&self, chat: u32) -> bool {
+        self.unaccepted && chat == 4
     }
     fn is_open(&self, chat: u32) -> bool {
         self.open && chat == 4
@@ -370,6 +377,42 @@ fn only_a_hooks_merge_is_read_within_the_hooks_wait() {
     assert!(
         mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN >= mergehold::THE_FORGE_IS_READ_WITHIN * 5
     );
+}
+
+/// #9845, #7779: a merge held only because this machine has not accepted the project's policy
+/// says so on its row in Asks, at the head it was raised at and at a head a try again moved it
+/// to; one held by the policy itself says nothing of it.
+#[test]
+fn a_merge_held_only_by_an_unaccepted_policy_says_so_on_its_row() {
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let row = |project: &Fake| match crate::asking::merge_hold(&project.holds.every()[0]).answer {
+        crate::asking::AnswerPath::MergeHold { facts, .. } => facts.unaccepted,
+        other => panic!("{other:?}"),
+    };
+    assert!(!row(&project), "held by the policy itself: nothing said");
+
+    let mut project = Fake::new();
+    project.unaccepted = true;
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert!(
+        row(&project),
+        "held only by the acceptance: said on its row"
+    );
+
+    *project.read.lock().unwrap() = Ok(at(MOVED));
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert_eq!(project.holds.every()[0].key.head.as_str(), MOVED);
+    assert!(row(&project), "the ask at the moved head says it too");
 }
 
 #[test]
@@ -638,7 +681,8 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             HEAD,
             Seen::Protects,
             &backend_of,
-            &|| {}
+            &|| {},
+            &|_, _| {},
         ),
         Err(mergehold::NotMerged::NotHeld.to_string()),
         "the ask at the old head is gone"
@@ -662,7 +706,8 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             HEAD,
             Seen::Protects,
             &backend_of,
-            &|| {}
+            &|| {},
+            &|_, _| {},
         ),
         Ok(None)
     );
@@ -709,6 +754,7 @@ fn a_press_reaches_the_forge_its_ask_was_raised_on_by_host_and_path() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     );
     let _ = super::press(
         &holds,
@@ -719,6 +765,7 @@ fn a_press_reaches_the_forge_its_ask_was_raised_on_by_host_and_path() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     );
     assert_eq!(*reached.lock().unwrap(), ["github.com", "ghe.example.com"]);
 }
@@ -823,7 +870,8 @@ fn a_press_on_a_repo_with_a_merge_queue_queues_it_at_the_asks_head_through_the_f
             HEAD,
             Seen::Protects,
             &backend_of,
-            &|| {}
+            &|| {},
+            &|_, _| {},
         ),
         Ok(None)
     );
@@ -1410,6 +1458,7 @@ fn a_press_the_forge_refuses_shows_the_forges_words_and_the_ask_still_waits() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     )
     .expect_err("the forge refused");
 
@@ -1429,6 +1478,7 @@ impl mergehold::MergeForge for HeldMerge {
         Ok(mergehold::At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -1584,6 +1634,7 @@ fn a_press_that_merged_into_another_base_says_so() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     )
     .expect("it merged")
     .expect("it says where")
@@ -1817,7 +1868,8 @@ fn a_request_a_press_queued_refuses_a_retarget_until_it_lands_or_leaves() {
                 HEAD,
                 Seen::Protects,
                 &backend_of,
-                &|| {}
+                &|| {},
+                &|_, _| {},
             ),
             Ok(None)
         );
@@ -2213,6 +2265,7 @@ fn a_pressed_request_waits_until_its_press_returns_though_its_ask_was_raised_aga
                 *during = Some((project.holds.every().len(), waits(&project)));
             }
         },
+        &|_, _| {},
     );
 
     assert_eq!(

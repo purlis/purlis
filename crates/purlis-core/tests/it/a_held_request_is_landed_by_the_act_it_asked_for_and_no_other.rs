@@ -75,6 +75,7 @@ impl MergeForge for Forge {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -106,6 +107,7 @@ impl MergeForge for MergeOnly {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -398,6 +400,7 @@ impl MergeForge for Blocks {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -468,6 +471,7 @@ impl MergeForge for Panics {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -510,6 +514,7 @@ impl MergeForge for Blocked {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -641,6 +646,7 @@ impl MergeForge for BlocksThenQueues {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 

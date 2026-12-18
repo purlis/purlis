@@ -84,6 +84,7 @@ impl MergeForge for Forge {
         Ok(At {
             base: base.as_str().try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 

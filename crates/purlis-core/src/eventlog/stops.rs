@@ -347,6 +347,10 @@ pub enum Answer {
     /// so the ask went and the chat asks again pinned to the new head (#9070). By
     /// [`AnsweredBy::Forge`] alone.
     HeadMoved,
+    /// Nobody answered: the person's press found the forge says its request conflicts with its
+    /// base, which the forge refuses to land, so the ask went and the chat merges the base in
+    /// and asks again at the new head (#9845). By [`AnsweredBy::Forge`] alone.
+    Conflicts,
 }
 
 /// **Who answered an ask** (R-229): the person, named by the human scope the answer came
@@ -360,8 +364,8 @@ pub enum AnsweredBy {
     /// The person, from a shell (`purlis inbox`).
     Inbox,
     /// No person: what the forge said of a merge ask's request settled it (#9038), as
-    /// [`Answer::AlreadyQueued`], [`Answer::AlreadyMerged`], [`Answer::AlreadyClosed`] or
-    /// [`Answer::HeadMoved`].
+    /// [`Answer::AlreadyQueued`], [`Answer::AlreadyMerged`], [`Answer::AlreadyClosed`],
+    /// [`Answer::HeadMoved`] or [`Answer::Conflicts`].
     Forge,
 }
 
@@ -434,6 +438,17 @@ impl AskAnswered {
         Self {
             ask: AskGroup::Hold,
             answer: Answer::HeadMoved,
+            by: AnsweredBy::Forge,
+        }
+    }
+
+    /// **A merge ask put away because its request conflicts with its base** (#9845): the
+    /// forge refuses to land it until its branch takes the base, so nobody is offered the same
+    /// act again at that head.
+    pub fn put_away_for_a_conflict() -> Self {
+        Self {
+            ask: AskGroup::Hold,
+            answer: Answer::Conflicts,
             by: AnsweredBy::Forge,
         }
     }

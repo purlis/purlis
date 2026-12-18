@@ -27,6 +27,14 @@ const RULESET_SAID: Record<RulesetShown, (base: string, why: string | null) => s
 export const LOCK_CHANGED =
   "The repo's lock changed since this was first asked. See Settings › Project › Repo locks.";
 
+/**
+ * **A merge held only because this machine hasn't accepted the project's policy** (#9845, #7779):
+ * the committed policy lets the chat's merges through, and what was accepted here doesn't, so the
+ * row says why it was held and where the remedy is.
+ */
+export const HELD_UNACCEPTED =
+  "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.";
+
 /** **What the person has seen of the head** (T1-41; R-122, R-123), as the core says it. A merge
  *  takes two presses whichever it is (Q268): this says what the second is asked over. The
  *  approving reviewer's login (Q277) comes after purlis's own words, as plain text. */
@@ -68,6 +76,7 @@ export function MergeFacts({ facts }: { facts: MergeShown }) {
       {`Into ${facts.base}, opened by ${facts.author}. Checks ${facts.checks} as of ${clock(facts.read_at)}. `}
       <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
+      {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && ` ${NOT_PUSHED_HERE}`}
       {" Title, as the chat may have written it: "}

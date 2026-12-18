@@ -41,6 +41,7 @@ const hold = (session: number, since: number, offered = false): Shown => ({
       ruleset: "none",
       ruleset_why: null,
       lock_changed: false,
+      unaccepted: false,
       look: "not-viewed",
       approved_by: null,
       since_viewed: null,

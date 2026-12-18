@@ -65,6 +65,7 @@ impl MergeForge for Forge<'_> {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
