@@ -303,6 +303,7 @@ export function AskPersona({
               ids={ids}
               kind="select"
               value={repo}
+              required
               unset="Choose a repo"
               onValueChange={setRepo}
               options={places.here.branch.repos.map((one) => ({ value: one, label: one }))}
@@ -319,6 +320,7 @@ export function AskPersona({
               ids={ids}
               kind="select"
               value={workspace}
+              required
               unset="Choose a workspace"
               onValueChange={(to) => {
                 setWorkspace(to);
@@ -363,6 +365,7 @@ export function AskPersona({
               ids={ids}
               kind="select"
               value={repoThere}
+              required
               unset="Choose a repo"
               onValueChange={setRepoThere}
               options={(there?.branch.repos ?? []).map((one) => ({ value: one, label: one }))}

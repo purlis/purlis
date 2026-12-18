@@ -472,6 +472,7 @@ describe("Ask a persona from a chat's tab", () => {
     // The pick has a second half, and nothing is sent without it.
     expect(send).toBeDisabled();
     const which = within(dialog).getByLabelText("Workspace");
+    expect(which).toHaveAccessibleDescription(/Required$/);
     // The workspace this chat works in is not offered: there, this chat's folder is the pick.
     expect(within(which).queryByRole("option", { name: "alpha" })).toBeNull();
     await pickIn(which, "beta");
@@ -499,6 +500,8 @@ describe("Ask a persona from a chat's tab", () => {
 
     expect(send).toBeDisabled();
     expect(dialog).toHaveTextContent("Choose a repo.");
+    // The select says it must be picked, as well as the dialog (#9812).
+    expect(within(dialog).getByLabelText("Repo")).toHaveAccessibleDescription(/Required$/);
     await pickIn(within(dialog).getByLabelText("Repo"), "web");
     await waitFor(() => expect(send).toBeEnabled());
     await userEvent.click(send);
