@@ -592,7 +592,7 @@ fn a_value_handed_through_the_environment_is_read() {
         r###"LESSOPEN='|tar cf - .purlis' less README.md"###,
         r###"export TAR_OPTIONS='-C .purlis'; tar cf - ."###,
         r###"env TAR_OPTIONS='-C .purlis' tar cf - ."###,
-        r###"GIT_DIR=.purlis/.git git show"###,
+        r###"GIT_DIR=.purlis git show"###,
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
 }
@@ -605,7 +605,7 @@ fn git_moved_into_the_state_folder_is_read() {
         r###"git -C .purlis log -p"###,
         r###"git -C .purlis diff"###,
         r###"git -C .purlis bundle create /tmp/b --all"###,
-        r###"git --git-dir=.purlis/.git show"###,
+        r###"git --git-dir=.purlis show"###,
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
 }
