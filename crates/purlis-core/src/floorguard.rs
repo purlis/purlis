@@ -4517,4 +4517,45 @@ mod tests {
             assert_eq!(release_floor_reason(&read, true), None, "{read:?}");
         }
     }
+
+    /// #9791: a merge past a `#` that goes on with a word is on the floor unattended, and
+    /// attended nothing is said. One in a comment, and a read, are no merge.
+    #[test]
+    fn a_merge_past_a_hash_that_goes_on_with_a_word_is_on_the_floor() {
+        for shape in [
+            "echo $(true)#x; {}",
+            "echo $(true)#x && {}",
+            "echo $(true)#x | {}",
+            "echo `true`#x; {}",
+            "cat <(true)#x; {}",
+            "echo $((1))#x; {}",
+            "x=$(true)#x; {}",
+            "x=(a)#x; {}",
+            "echo $(true)#$({})",
+            "echo $(echo $(true)#x; {})",
+            "sh -c 'echo $(true)#x; {}'",
+            "echo $(case x in x) true;; esac)#x; {}",
+        ] {
+            for merge in [
+                "gh pr merge 5",
+                "glab mr merge 5",
+                "gh api -X PUT repos/o/r/pulls/5/merge",
+            ] {
+                let cmd = shape.replace("{}", merge);
+                assert!(release_floor_reason(&cmd, true).is_some(), "{cmd:?}");
+                assert!(merge_reason(&cmd).is_some(), "{cmd:?}");
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+            }
+            // The floor refuses these two whole, whatever they run: a `#` inside a substitution
+            // leaves its end unread, and so does a `case` there, with a `#` after it or not.
+            if shape.contains("$(echo $(") || shape.contains("case") {
+                continue;
+            }
+            let read = shape.replace("{}", "gh pr view 5");
+            assert_eq!(release_floor_reason(&read, true), None, "{read:?}");
+        }
+        for comment in ["(true)#x; gh pr merge 5", "echo $(true) #x; gh pr merge 5"] {
+            assert_eq!(release_floor_reason(comment, true), None, "{comment:?}");
+        }
+    }
 }
