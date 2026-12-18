@@ -3363,8 +3363,11 @@ const HELD_TAIL: usize = 256;
 /// The variables `segments` give a protected path or the state folder to (#8627, #9753): by an
 /// assignment, one value added to another (`+=`), a default that assigns (`${d:=…}`),
 /// `printf -v` or `read`. Where any word names one, the last word (`$_`) and the positional
-/// parameters may carry it too.
-fn holders_of(segments: &[Vec<String>]) -> std::collections::HashSet<String> {
+/// parameters may carry it too. Beside them, the value each variable the text assigns was last
+/// given (its end, [`HELD_TAIL`]), so a word can be spelt with it ([`spelt_with`]).
+fn holders_of(
+    segments: &[Vec<String>],
+) -> (std::collections::HashSet<String>, HashMap<String, String>) {
     static DEFAULTS: OnceLock<Regex> = OnceLock::new();
     let defaults = DEFAULTS.get_or_init(|| {
         Regex::new(r"\$\{([A-Za-z_]\w*):?=([^}]*)\}").expect("the default pattern compiles")
@@ -3436,7 +3439,47 @@ fn holders_of(segments: &[Vec<String>]) -> std::collections::HashSet<String> {
             .map(str::to_owned),
         );
     }
-    holders
+    let values = values
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    (holders, values)
+}
+
+/// `word` with each `$name` and `${name}` whose value `values` holds put in its place, the rest
+/// left as written; at most a few times the word's length, so a word that reads a long value
+/// many times is spelt in linear time.
+fn spelt_with(word: &str, values: &HashMap<String, String>) -> String {
+    let budget = word.len().saturating_mul(4).saturating_add(4 * HELD_TAIL);
+    let mut out = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (braced, inner) = match after.strip_prefix('{') {
+            Some(inner) => (true, inner),
+            None => (false, after),
+        };
+        let end = inner
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(inner.len());
+        let closes = !braced || inner[end..].starts_with('}');
+        match values
+            .get(&inner[..end])
+            .filter(|_| end > 0 && closes && out.len() < budget)
+        {
+            Some(value) => {
+                out.push_str(value);
+                rest = &inner[end + usize::from(braced)..];
+            }
+            None => {
+                out.push('$');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether the segment `seg` puts one of `holders` in the environment of the programs after it:
@@ -3786,7 +3829,7 @@ fn reason_in(
     heres: &mut Vec<String>,
 ) -> Option<String> {
     // The variables this text gives a protected path or the state folder to (#8627).
-    let holders = if line.near {
+    let (holders, values) = if line.near {
         holders_of(segments)
     } else {
         Default::default()
@@ -4197,6 +4240,10 @@ fn reason_in(
                         holds_the_state_folder(w)
                             || may_complete_to_the_state_folder(w)
                             || reads_a_holder(w, &holders)
+                            // A word spelt with what the line assigns (`d=.; … ${d}purlis`).
+                            || (w.contains('$')
+                                && !values.is_empty()
+                                && names_one(&spelt_with(w, &values)))
                     })
                 {
                     return Some(HANDED_REASON.to_owned());
