@@ -32,7 +32,8 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 
 /// The version this build speaks, as its major and minor. 1.0 (#9758): follow, act, the chats
 /// and the asks. 1.1 (#9764): a chat a phone's start made names that action
-/// ([`ChatShown::action`]), so a client that sent the start again finds the one chat it made.
+/// ([`ChatShown::action`]), so a client that sent the start again finds the one chat it made,
+/// and each chat names the last turn it began ([`ChatShown::turn`]), which a message names.
 pub const VERSION: (u16, u16) = (1, 1);
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
@@ -113,6 +114,11 @@ pub struct ChatShown {
     pub run: Option<String>,
     /// `running` or `ended`.
     pub state: String,
+    /// The last turn it began, as the home names it (1.1): a message names it as the last turn
+    /// it saw ([`Doing::Send`]). None where the home counts none of its turns, and such a chat
+    /// takes no message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
     /// The id of the action that started it, where a client's start did (1.1, ADR 0135 §2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,

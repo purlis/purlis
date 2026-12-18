@@ -40,6 +40,11 @@ impl Default for View {
 }
 
 impl View {
+    /// The life of the host this view was made in.
+    pub(crate) fn epoch(&self) -> &str {
+        &self.epoch
+    }
+
     /// **Brings the view to what the host holds now**, `answered` saying who answered an ask that
     /// waits no more, where anyone did.
     pub(crate) fn refreshed(

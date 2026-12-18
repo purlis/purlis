@@ -3475,6 +3475,20 @@ pub fn settle_above(held: &Held, chat: u32) {
 /// on ([`settle_above`]): where no line was typed, a held end of turn is the person's once
 /// nothing will prompt the chat. Where one was, the chat is about to work, and a clock looks
 /// again if its harness never takes the line ([`line_typed_into`]).
+/// **Keeps a message the person sent chat `chat` from their paired phone** (#9764): handed to
+/// its next turn by its own hook, as the person's words in the window are, quoted as data
+/// inside purlis's own words. A chat that waits with nothing on its screen is typed purlis's
+/// own line to take it; nothing of the message is ever typed, and a chat showing a prompt is
+/// typed nothing.
+pub fn from_a_phone(held: &Held, chat: u32, text: String) {
+    {
+        let mut ledger = held.tasks().ledger();
+        ledger.talk.from_a_phone(chat, text);
+        ledger.landed(chat, purlis_core::dispatched::Landed::FromAPhone);
+    }
+    tell_the_chat(held, chat);
+}
+
 pub fn told_or_settled(held: &Held, chat: u32) {
     tell_the_chat(held, chat);
     settle_above(held, chat);

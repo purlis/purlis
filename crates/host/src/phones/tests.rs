@@ -6,6 +6,7 @@
 //! (#9759): here a phone is admitted as that handshake admits it, by its link key and its device
 //! key's signature.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use purlis_client_protocol::{
 use purlis_session_protocol::asks::{AskChoice, AskOutcome, AskShown};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
+use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver};
 use purlis_session_protocol::session::{self, Client, Events, Pushed, Since, StartProgram, Told};
 use purlis_session_protocol::version::{self, Negotiated, Speaks, Version};
 use purlis_terminal::session::Spec;
@@ -185,6 +187,43 @@ impl Compose for Composed {
     }
 }
 
+/// Hears a project's hooks by a channel that says each chat has begun as many turns as it holds.
+struct CountsTurns(Arc<AtomicU64>);
+
+impl crate::Hear for CountsTurns {
+    fn open(
+        &self,
+        _project: &str,
+        _path: &std::path::Path,
+        _hand_on: crate::HandOn,
+    ) -> Result<Option<Arc<dyn crate::Channel>>, String> {
+        Ok(Some(Arc::new(TurnsOf(Arc::clone(&self.0)))))
+    }
+}
+
+struct TurnsOf(Arc<AtomicU64>);
+
+impl crate::Channel for TurnsOf {
+    fn report_to(&self, number: u32) -> Result<session::Reporting, String> {
+        Ok(session::Reporting {
+            socket: "/the/project/hooks.sock".into(),
+            token: format!("token-{number}"),
+        })
+    }
+
+    fn bind(&self, _number: u32, _pid: u32) {}
+
+    fn ended(&self, _number: u32, _pid: u32) {}
+
+    fn forget(&self, _number: u32) {}
+
+    fn replied(&self, _id: u64, _reply: serde_json::Value) {}
+
+    fn turns_begun(&self, _number: u32) -> Option<u64> {
+        Some(self.0.load(Ordering::SeqCst))
+    }
+}
+
 /// A host with its phones, one of them paired, and a window that gave it the asks of a project.
 struct Home {
     folder: tempfile::TempDir,
@@ -242,8 +281,26 @@ impl Home {
     /// A home whose binary composes each start with `compose`.
     async fn composing(asks: Vec<AskShown>, compose: impl Compose) -> Home {
         let folder = tempfile::tempdir().unwrap();
+        let host = Hosting::running_with_its_switch_in(folder.path(), compose, StandIns::default());
+        Self::of(folder, host, asks).await
+    }
+
+    /// A home whose held project's channel says its chats have each begun `turns` turns.
+    async fn hearing(asks: Vec<AskShown>, turns: Arc<AtomicU64>) -> Home {
+        let folder = tempfile::tempdir().unwrap();
+        let host = Hosting::kept(
+            folder.path(),
+            Echoes,
+            StandIns::default(),
+            CountsTurns(turns),
+            crate::ConfinesNothing,
+        );
+        Self::of(folder, host, asks).await
+    }
+
+    async fn of(folder: tempfile::TempDir, host: Hosting, asks: Vec<AskShown>) -> Home {
         let log = Log::default();
-        let host = Hosting::running_with_its_switch_in(folder.path(), compose, StandIns::default())
+        let host = host
             .recording_with(log.clone())
             .keeping_phones_in(folder.path(), HOME);
         host.phones().unwrap().add(phone().record()).unwrap();
@@ -963,6 +1020,141 @@ async fn a_stop_ends_the_run_the_phone_saw_and_never_a_later_one() {
     assert_eq!(late, Outcome::Gone {});
 
     assert_eq!(on.does(act(&snapshot, stop(RUN))).await, Outcome::Done {});
+}
+
+/// A chat of the project's, numbered as the asks are, in the run [`RUN`].
+async fn a_chat_runs(home: &Home) {
+    let start = StartProgram {
+        run: Some(RUN.into()),
+        number: Some(CHAT),
+        ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+    };
+    home.window.start_program(start).await.unwrap();
+}
+
+/// The phone's message `words` to the chat `snapshot` shows, at the last turn it shows.
+fn a_message(snapshot: &Snapshot, words: &str) -> Doing {
+    let chat = &snapshot.chats[0];
+    Doing::Send {
+        chat: chat.chat.clone(),
+        run: chat.run.clone().expect("the chat runs"),
+        last_turn: chat.turn.clone().expect("the home counts its turns"),
+        words: words.into(),
+    }
+}
+
+impl Home {
+    /// Waits for the message the host hands the window, and says it was kept.
+    async fn delivers(&mut self) -> MessageToDeliver {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::DeliverMessage(message)))) = told {
+                self.window
+                    .message_delivered(message.question, AskOutcome::Done {})
+                    .await
+                    .unwrap();
+                return message;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no message was handed over");
+        }
+    }
+
+    /// Whether the window was handed any message within a moment.
+    async fn was_handed_a_message(&mut self) -> bool {
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.told.recv()).await {
+                Ok(Some(Told::Pushed(Pushed::DeliverMessage(_)))) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_message_is_handed_to_the_window_as_the_phones_once() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(2))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_message(&snapshot, "Carry on.\nThen stop.")));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let message = home.delivers().await;
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(message.project, PROJECT);
+    assert_eq!(message.chat, CHAT);
+    assert_eq!(message.program, snapshot.chats[0].chat);
+    assert_eq!(message.run, RUN);
+    assert_eq!(message.by, format!("phone:{PHONE}"));
+    assert_eq!(message.words, "Carry on.\nThen stop.");
+
+    // The same action again comes to what it came to, and hands nothing more over.
+    assert_eq!(on.does(sent).await, Outcome::Done {});
+    assert!(!home.was_handed_a_message().await);
+    // Recorded once, with the phone and the chat, and never with the words.
+    let chat = &snapshot.chats[0].chat;
+    assert_eq!(
+        home.log.said(),
+        [
+            format!("linked {PHONE}"),
+            format!("{PHONE} send - {chat} Done")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_message_written_before_the_chats_last_turn_is_changed_and_not_handed_over() {
+    let turns = Arc::new(AtomicU64::new(2));
+    let mut home = Home::hearing(Vec::new(), Arc::clone(&turns)).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    turns.store(3, Ordering::SeqCst);
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_message(&snapshot, "Carry on."))))
+        .await;
+
+    assert_eq!(outcome, Outcome::Changed { ask: None });
+    assert!(!home.was_handed_a_message().await);
+}
+
+#[tokio::test]
+async fn a_message_to_a_chat_that_waits_on_an_ask_is_refused_and_answers_nothing() {
+    let mut home = Home::hearing(vec![an_ask("A")], Arc::new(AtomicU64::new(1))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_message(&snapshot, "yes"))))
+        .await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("question"), "{why}");
+    assert!(!home.was_handed_a_message().await);
+}
+
+#[tokio::test]
+async fn a_message_that_is_empty_too_long_or_holds_a_control_character_is_refused() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(0))).await;
+    a_chat_runs(&home).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let too_long = "a".repeat(MOST_MESSAGE_BYTES + 1);
+
+    for words in [" \n", too_long.as_str(), "ok\u{1b}[2J", "ok\r"] {
+        let outcome = on
+            .does(phone().unlocked(act(&snapshot, a_message(&snapshot, words))))
+            .await;
+
+        assert!(is_refused(&outcome), "{words:?}: {outcome:?}");
+    }
+    assert!(!home.was_handed_a_message().await);
 }
 
 #[tokio::test]

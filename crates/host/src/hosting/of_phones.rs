@@ -7,16 +7,17 @@
 //! Every rule a phone is held to is held here and in the book of asks, from the keys its link
 //! proved and from what the host holds, never from what the phone says of itself.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
 
 use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
-use purlis_session_protocol::phones::PairingText;
+use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver, PairingText};
 use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal, StartProgram};
 
-use super::{AtWork, Hosting, StartedFrom, a_ulid, no_longer_paired, stopping_by};
+use super::{AtWork, HeldAt, Hosting, StartedFrom, a_ulid, no_longer_paired, stopping_by};
 use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
 use crate::phones::route::Route;
@@ -244,6 +245,14 @@ impl Hosting {
     pub(crate) fn phones_view<T>(&self, phones: &Phones, read: impl FnOnce(&View) -> T) -> T {
         let mut view = phones.view.lock().unwrap_or_else(PoisonError::into_inner);
         let listed = self.list(session::VERSION);
+        // Where each chat is held, read before its channel is: that takes the host's state too.
+        let places: HashMap<String, (HeldAt, u32)> = self
+            .state()
+            .programs
+            .iter()
+            .map(|(id, hosted)| (id.clone(), (hosted.at.clone(), hosted.number)))
+            .collect();
+        let epoch = view.epoch().to_owned();
         let chats = {
             let mut started = phones
                 .started
@@ -255,6 +264,10 @@ impl Hosting {
                 .into_iter()
                 .filter(|chat| chat.kind != Some(ProgramKind::Browser))
                 .map(|chat| client::ChatShown {
+                    turn: places
+                        .get(&chat.chat)
+                        .and_then(|(at, number)| self.turns_begun(at, *number))
+                        .map(|turns| turn_word(&epoch, turns)),
                     action: started.get(&chat.chat).cloned(),
                     chat: chat.chat,
                     project: chat.project,
@@ -421,6 +434,113 @@ impl Hosting {
         }
     }
 
+    /// How many turns chat `number` of the project held `at` has begun, by its own hooks: none
+    /// where its channel counts none.
+    fn turns_begun(&self, at: &HeldAt, number: u32) -> Option<u64> {
+        self.channel(at)?.turns_begun(number)
+    }
+
+    /// **Hands a message the phone `device` sent chat `chat` to the window that holds it**
+    /// (#9764, ADR 0135 §4): only to the run the phone saw, only where the chat has begun no turn
+    /// since `last_turn`, and never where the chat waits on an ask, which a message never
+    /// answers. Done once the window keeps it for the chat's next turn: the chat is handed it, as
+    /// data from the person, by its own hook. Nothing of it is typed.
+    async fn sent_by_a_phone(
+        &self,
+        device: &str,
+        chat: &str,
+        run: &str,
+        last_turn: &str,
+        words: &str,
+    ) -> AskOutcome {
+        let refused = |why: &str| AskOutcome::Refused {
+            why: why.to_owned(),
+        };
+        if let Err(why) = a_message_that_fits(words) {
+            return refused(why);
+        }
+        let place = self
+            .state()
+            .programs
+            .get(chat)
+            .filter(|hosted| !hosted.ended && hosted.run.as_deref() == Some(run))
+            .map(|hosted| (hosted.at.clone(), hosted.number, hosted.kind));
+        let Some((at, number, kind)) = place else {
+            return AskOutcome::Gone {};
+        };
+        if kind != ProgramKind::Harness {
+            return refused("only a chat takes a message, and this is no chat");
+        }
+        let (Some(turns), Some(phones)) = (self.turns_begun(&at, number), self.phones()) else {
+            return refused(
+                "purlis hears no turns of this chat, so it takes no message from a phone. Send \
+                 it on your computer",
+            );
+        };
+        let epoch = phones
+            .view
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .epoch()
+            .to_owned();
+        if turn_word(&epoch, turns) != last_turn {
+            return AskOutcome::Changed { ask: None };
+        }
+        let handed = self.while_paired(device, || {
+            let mut state = self.state();
+            let state = &mut *state;
+            if state.asks.waits_on(&at.project, number) {
+                return Err(refused(
+                    "this chat waits on a question, and a message never answers one. Answer it \
+                     first",
+                ));
+            }
+            let holders: Vec<u64> = state
+                .projects
+                .get(&at)
+                .map(|held| held.links.keys().copied().collect())
+                .unwrap_or_default();
+            let windows: Vec<(u64, tokio::sync::mpsc::Sender<Pushed>)> = state
+                .subscribers
+                .iter()
+                .filter(|one| one.delivers && holders.contains(&one.link))
+                .map(|one| (one.link, one.told.clone()))
+                .collect();
+            for (link, told) in windows {
+                let (question, ended) = state.deliveries.ask(link);
+                let pushed = Pushed::DeliverMessage(MessageToDeliver {
+                    question,
+                    project: at.project.clone(),
+                    chat: number,
+                    program: chat.to_owned(),
+                    run: run.to_owned(),
+                    by: format!("{}:{device}", Scope::Phone.word()),
+                    words: words.to_owned(),
+                });
+                if told.try_send(pushed).is_ok() {
+                    return Ok((question, ended));
+                }
+                state.deliveries.forget(question);
+            }
+            Err(refused(
+                "no purlis window that holds this chat's project could be reached, so nothing \
+                 was sent. Open the project on your computer",
+            ))
+        });
+        let (question, ended) = match handed {
+            None => return no_longer_paired(),
+            Some(Err(outcome)) => return outcome,
+            Some(Ok(handed)) => handed,
+        };
+        match tokio::time::timeout(crate::asks::CARRIED_WITHIN, ended).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) | Err(_) => {
+                self.state().deliveries.forget(question);
+                AskOutcome::NotKnown {}
+            }
+        }
+    }
+
     /// **Starts a chat as `persona` in `workspace` of `project`**, as the action `action` of the
     /// phone `device` asks (#9764, ADR 0135 §4): composed here from those names alone, on the
     /// persona's own profile, and never from any program, launch or environment a phone names.
@@ -550,6 +670,16 @@ impl AtWork {
                             .started_by_a_phone(device, &act.action, project, workspace, persona)
                             .await
                     }
+                    Doing::Send {
+                        chat,
+                        run,
+                        last_turn,
+                        words,
+                    } => {
+                        hosting
+                            .sent_by_a_phone(device, chat, run, last_turn, words)
+                            .await
+                    }
                     Doing::RemoveThisPhone {} => {
                         match hosting
                             .removed(device.to_owned(), RemovedBy::ThePhone)
@@ -629,14 +759,76 @@ impl Hosting {
             Doing::Start { .. } | Doing::StartAgain { .. } if self.is_stopped() => refused(
                 "every chat is stopped, so none starts. Start them again on your computer first",
             ),
-            Doing::Start { .. } => Ok(()),
+            Doing::Start { .. } | Doing::Send { .. } => Ok(()),
             Doing::StartAgain { .. }
-            | Doing::Send { .. }
             | Doing::Reply { .. }
             | Doing::Mark { .. }
             | Doing::Answer { .. } => Err(not_from_a_phone_yet()),
         }
     }
+}
+
+/// **The messages from phones handed to a window and not yet said of** (#9764): each by the
+/// question it was pushed as, with the window's link it went to, which alone says its end.
+#[derive(Default)]
+pub(super) struct Deliveries {
+    asked: u64,
+    waiting: HashMap<u64, (u64, tokio::sync::oneshot::Sender<AskOutcome>)>,
+}
+
+impl Deliveries {
+    /// A new question for a message handed to the window's link `link`, and what its end is told
+    /// on.
+    fn ask(&mut self, link: u64) -> (u64, tokio::sync::oneshot::Receiver<AskOutcome>) {
+        self.asked += 1;
+        let (tell, told) = tokio::sync::oneshot::channel();
+        self.waiting.insert(self.asked, (link, tell));
+        (self.asked, told)
+    }
+
+    /// The window's link `link` said `question` came to `outcome`. A link that was not handed
+    /// it says nothing of it.
+    pub(super) fn said(&mut self, link: u64, question: u64, outcome: AskOutcome) {
+        if self
+            .waiting
+            .get(&question)
+            .is_some_and(|(to, _)| *to == link)
+            && let Some((_, tell)) = self.waiting.remove(&question)
+        {
+            let _ = tell.send(outcome);
+        }
+    }
+
+    /// Nobody waits for `question` any more.
+    fn forget(&mut self, question: u64) {
+        self.waiting.remove(&question);
+    }
+
+    /// The link `link` ended: what it was handed and did not say the end of is not known.
+    pub(super) fn link_gone(&mut self, link: u64) {
+        self.waiting.retain(|_, (to, _)| *to != link);
+    }
+}
+
+/// How a phone is shown the turns chat has begun in the life `epoch` of the host: a host started
+/// again counts from none, and no turn of one life is ever taken for a turn of another.
+fn turn_word(epoch: &str, turns: u64) -> String {
+    format!("{epoch}.{turns}")
+}
+
+/// `words`, where a phone may send them as a message, or why not: some words, at most
+/// [`MOST_MESSAGE_BYTES`], and no control character but a line's end.
+fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
+    if words.trim().is_empty() {
+        return Err("the message is empty, so nothing was sent");
+    }
+    if words.len() > MOST_MESSAGE_BYTES {
+        return Err("the message is longer than a chat is sent at once, so nothing was sent");
+    }
+    if words.chars().any(|c| c.is_control() && c != '\n') {
+        return Err("the message holds a character a chat is not sent, so nothing was sent");
+    }
+    Ok(())
 }
 
 /// What an action comes to that this version of the host does not carry out.

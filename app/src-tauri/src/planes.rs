@@ -4464,6 +4464,36 @@ impl crate::hostedasks::AsksHere for AsksOf {
             Err(why) => AskOutcome::Refused { why },
         }
     }
+
+    fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        use purlis_session_protocol::asks::AskOutcome;
+        let Some(held) = self.0.upgrade() else {
+            return AskOutcome::Gone {};
+        };
+        // The chat the phone saw, by its own id, and no other that has its number since.
+        if held.chats.id_of(message.chat).as_deref() != Some(message.program.as_str()) {
+            return AskOutcome::Gone {};
+        }
+        // A message never answers an ask: one the chat waits on now is answered first.
+        let waits = held
+            .hooks
+            .asks()
+            .pending(std::time::Instant::now())
+            .iter()
+            .any(|raised| raised.chat == message.chat.to_string());
+        if waits {
+            return AskOutcome::Refused {
+                why: "this chat waits on a question, and a message never answers one. Answer it \
+                      first"
+                    .to_owned(),
+            };
+        }
+        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone());
+        AskOutcome::Done {}
+    }
 }
 
 impl Planes {

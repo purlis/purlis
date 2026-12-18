@@ -898,6 +898,8 @@ pub enum Landed {
     ReportOwed,
     /// purlis's note that this task, which the chat dispatched, has gone quiet (#1981).
     Quiet(u32),
+    /// A message the person sent this chat from their paired phone (#9764).
+    FromAPhone,
 }
 
 /// What the app does as a task's turn ends while it still owes its report (#1981,
@@ -1302,6 +1304,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         .filter(|one| matches!(one, Landed::FollowUp | Landed::Answer))
         .count();
     let person_answered = landed.contains(&Landed::PersonAnswered);
+    let from_a_phone = landed.contains(&Landed::FromAPhone);
     let answered_for = chats(|one| match one {
         Landed::PersonAnsweredFor(chat) => Some(*chat),
         _ => None,
@@ -1353,6 +1356,9 @@ pub fn nudge(landed: &[Landed]) -> String {
     if person_answered {
         said.push("the person has answered this chat's question".to_owned());
     }
+    if from_a_phone {
+        said.push("the person has sent this chat a message from their phone".to_owned());
+    }
     match answered_for.as_slice() {
         [] => {}
         [one] => said.push(format!(
@@ -1380,6 +1386,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         + questions.len()
         + from_above
         + usize::from(person_answered)
+        + usize::from(from_a_phone)
         + answered_for.len()
         + quiet.len()
         == 1;
@@ -1390,6 +1397,7 @@ pub fn nudge(landed: &[Landed]) -> String {
         && questions.is_empty()
         && from_above == 0
         && !person_answered
+        && !from_a_phone
         && answered_for.is_empty();
     let attached = match (one, only_quiet) {
         (true, true) => "It is attached to this turn as context.",
@@ -1545,7 +1553,8 @@ impl Ledger {
                 | Landed::Answer
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
-                | Landed::ReportOwed => true,
+                | Landed::ReportOwed
+                | Landed::FromAPhone => true,
                 Landed::Quiet(of) => *of != chat,
             });
         }
@@ -2187,7 +2196,8 @@ impl Ledger {
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
                 | Landed::ReportOwed
-                | Landed::Quiet(_) => true,
+                | Landed::Quiet(_)
+                | Landed::FromAPhone => true,
             });
         }
         report.into_iter().chain(question).collect()
