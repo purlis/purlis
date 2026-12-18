@@ -45,6 +45,11 @@ export function RestartWithoutSandbox({
   const [trouble, setTrouble] = useState<string>();
   // Not while its own press is restarting it: that takes its place, and closes the dialog.
   const left = gone && !busy;
+  /** What stops it, said where the person is: its chat gone, else the core's refusal. One live
+   *  region, so the person hears whichever is so. */
+  const said = left
+    ? `${name} restarted or closed since this was opened, so there is nothing to restart here. Cancel, and choose Restart without the sandbox on the chat as it is now.`
+    : trouble;
   const restart = () => {
     if (busy || left) return;
     setBusy(true);
@@ -103,15 +108,9 @@ export function RestartWithoutSandbox({
         isDisabled={busy}
         help="Kept on this machine with the record that this chat ran without the sandbox. Return here does nothing."
       />
-      {left && (
+      {said !== undefined && (
         <p className="trouble" role="alert">
-          {name} restarted or closed since this was opened, so there is nothing to restart here.
-          Cancel, and choose Restart without the sandbox on the chat as it is now.
-        </p>
-      )}
-      {trouble !== undefined && (
-        <p className="trouble" role="alert">
-          {trouble}
+          {said}
         </p>
       )}
     </AlertDialog>

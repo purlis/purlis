@@ -469,7 +469,7 @@ pub fn parse(persona: &str, id: &str, text: &str) -> Parsed {
                 crate::names::own_id(builtin.id)
             ),
         );
-    } else if first_word_reads_as(label, "explain")
+    } else if first_word_reads_as(&label, "explain")
         && on
             .as_ref()
             .is_some_and(|kinds| kinds.contains(&Kind::Workspace))
