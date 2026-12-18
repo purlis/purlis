@@ -3258,6 +3258,93 @@ fn a_chat_the_person_ended_resumes_on_its_conversation_once() {
     assert_eq!(chats.record().chats.len(), 1, "nothing more started");
 }
 
+/// **Resume and Reopen on a chat that ran on a pool start it there** (#9798), though its start
+/// chose no place and its workspace's may have changed since; where the pool can't have it
+/// resumed, nothing starts.
+#[test]
+fn a_chat_that_ended_on_a_pool_resumes_on_that_pool_or_not_at_all() {
+    use purlis_core::machine::StartChoice;
+    let plane = a_sandboxed_plane();
+    let alpha = plane.path().join("workspaces/alpha");
+    std::fs::create_dir_all(&alpha).expect("a workspace");
+    let host = Pretend::default();
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    let ran = Chat {
+        cwd: Some(alpha),
+        ..a_resumable_chat_in(plane.path())
+    };
+    let session = chats.start(&ran, SIZE).expect("starts");
+    host.runs_on_pool(session, "builds");
+    chats.close(session).expect("End… ends it");
+    let record = purlis_core::chatrecords::of_number(
+        &purlis_core::chatrecords::every(plane.path()),
+        session,
+    )
+    .cloned()
+    .expect("its record was kept");
+    let started = host.openings().len();
+
+    host.refuses_resume("pool builds's runner could not be reached: it is off");
+    for why in [
+        chats.resume_ended(session, SIZE).expect_err("refused"),
+        chats.reopen_closed(&record, SIZE).expect_err("refused"),
+    ] {
+        assert!(why.contains("pool builds's runner"), "{why}");
+    }
+    assert_eq!(host.openings().len(), started, "nothing started");
+    let asked = host.resumes();
+    assert!(!asked.is_empty(), "its pool was asked");
+    assert!(
+        asked
+            .iter()
+            .all(|(pool, chat)| pool == "builds" && chat.number == session),
+        "{asked:?}"
+    );
+
+    host.resumes_again();
+    let again = chats.resume_ended(session, SIZE).expect("resumes");
+    assert_eq!(
+        chats.recorded_chat(again).expect("open").runs_on,
+        Some(StartChoice::Pool("builds".into()))
+    );
+}
+
+/// **Nor does Resume or Reopen take Your level to the pool** (#9794, #9798): the chat starts in
+/// its runner's sandbox where Your level here is no sandbox.
+#[test]
+fn a_chat_resumed_or_reopened_on_a_pool_stays_in_its_runners_sandbox_at_level_off() {
+    let plane = a_plane_at_level_off();
+    for closed in [false, true] {
+        let host = Pretend::default();
+        host.on_pool("builds");
+        let chats = restartable_chats_of(plane.path(), host.clone());
+        let session = chats
+            .start(&a_resumable_chat_in(plane.path()), SIZE)
+            .expect("it starts on the pool");
+        host.runs_on_pool(session, "builds");
+        chats.close(session).expect("End… ends it");
+
+        let again = if closed {
+            let record = purlis_core::chatrecords::of_number(
+                &purlis_core::chatrecords::every(plane.path()),
+                session,
+            )
+            .cloned()
+            .expect("its record was kept");
+            chats.reopen_closed(&record, SIZE).expect("reopens")
+        } else {
+            chats.resume_ended(session, SIZE).expect("resumes")
+        };
+
+        let (number, named, _) = host.named().pop().expect("started on the runner");
+        assert_eq!(number, again);
+        assert!(!named.without_sandbox, "closed: {closed}");
+        let chat = chats.recorded_chat(again).expect("open");
+        assert!(!chat.unsandboxed, "closed: {closed}");
+        chats.close(again).expect("closes");
+    }
+}
+
 /// #6485: **Reopen on a closed chat's card** starts the chat its record kept again on its
 /// conversation, as the same chat under a new number, from a later window too: nothing but the
 /// record is needed.

@@ -40,11 +40,26 @@ pub const OLD_IN_CONFIG: [&str; 3] = [
 /// The set's name, in each seal and in the keyring account of its anchor.
 const STORE: &str = "pool-allows";
 
+/// **The kind of the keyring account its live list is anchored under**
+/// ([`sealed_set::anchor_kind`] of the set): what a new seal key lists as replaced
+/// ([`crate::sandbox::local::renew_seal_key`]), so a kept answer it broke says why (#9741).
+pub const ANCHOR_KIND: &str = "pool-allows-live";
+
 /// The entry kind of a browser login's opt-in.
 const LOGIN: &str = "login";
 
 /// The entry kind of a tool's standing Allow.
 const TOOL: &str = "tool";
+
+/// An entry's kind: a tool's standing Allow that stopped counting because purlis made a new seal
+/// key, carried over the set's first rewrite since (#9741), so its Ask still says why. Never an
+/// Allow: only the Ask's words rest on it.
+const TOOL_BEFORE_A_NEW_KEY: &str = "tool-before-a-new-key";
+
+/// Whether an entry of `kind` is about one tool's Allow: one kept, or one a new key broke.
+fn of_a_tool(kind: &str) -> bool {
+    kind == TOOL || kind == TOOL_BEFORE_A_NEW_KEY
+}
 
 /// The most bytes read of the file: far past [`MOST_KEPT`] entries.
 const MOST_FILE_BYTES: u64 = 8 * 1024 * 1024;
@@ -128,6 +143,9 @@ pub struct ToolGranted {
     pub bound: Bound,
     pub vault: String,
     pub declared: String,
+    /// Kept on this machine. `false` for one the store could not take, held in memory for this
+    /// run of the app only, which the Allowed list says (#9740).
+    pub lasting: bool,
 }
 
 /// **A thing an answer is bound to, that can change.**
@@ -140,6 +158,8 @@ pub enum Thing {
     Mark,
     Declaration,
     Vault,
+    /// purlis made a new seal key on this machine, so no answer sealed before counts (#9741).
+    SealKey,
 }
 
 impl Thing {
@@ -153,6 +173,7 @@ impl Thing {
             Thing::Mark => "your This is my own mark",
             Thing::Declaration => "the tool's declaration",
             Thing::Vault => "the tool's vault",
+            Thing::SealKey => "purlis's seal key",
         }
     }
 }
@@ -271,8 +292,9 @@ pub(super) struct Stored {
 }
 
 impl Stored {
-    fn tool_granted(self) -> ToolGranted {
+    fn tool_granted(self, lasting: bool) -> ToolGranted {
         ToolGranted {
+            lasting,
             persona: self.persona,
             tool: self.id,
             pool: self.bound.pool.clone(),
@@ -466,8 +488,28 @@ impl OptIns {
         };
         let added = add.map(|(kind, _)| kind).zip(text.as_deref());
         let mut set = self.load();
+        // The first rewrite since purlis made a new seal key keeps each tool's Allow the key
+        // broke as a sealed note of that, so every Ask it touches says why, not only the first
+        // (#9741). After it the set is anchored again, and nothing on disk is vouched for.
+        let replaced = self.key_replaced();
         if sealed_set::decides() {
-            let adds: Vec<(&str, &str)> = added.into_iter().collect();
+            let before: Vec<String> = if replaced {
+                set.entries
+                    .iter()
+                    .filter(|one| of_a_tool(&one.kind) && kept(TOOL_BEFORE_A_NEW_KEY, &one.text))
+                    .map(|one| one.text.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let adds: Vec<(&str, &str)> = added
+                .into_iter()
+                .chain(
+                    before
+                        .iter()
+                        .map(|text| (TOOL_BEFORE_A_NEW_KEY, text.as_str())),
+                )
+                .collect();
             set.rewrite(STORE, &self.anchor(), kept, &adds)?;
         } else {
             set.entries.retain(|one| kept(&one.kind, &one.text));
@@ -485,7 +527,13 @@ impl OptIns {
             &file,
             format!("{text}\n").as_bytes(),
             crate::rewrite::Mode::Private,
-        )
+        )?;
+        if replaced
+            && let Err(why) = crate::secrets::seal::unlist_replaced(&[ANCHOR_KIND], &self.anchor())
+        {
+            tracing::debug!("purlis: the kept pool answers stay on the new key's list ({why})");
+        }
+        Ok(())
     }
 
     /// Keeps `one`, of `kind`, in place of every entry `replaces` names. Whether it was kept.
@@ -637,6 +685,24 @@ impl OptIns {
         self.take_out(wait, |_, one| one.bound.pool == pool)
     }
 
+    /// **Every standing Allow of a tool kept for the project at `project`**: the project was
+    /// forgotten on this machine (#9739), so the Allowed list and the kept set hold only what is
+    /// still there. A login's opt-in is every project's, and stays. **A removal the store could
+    /// not take is answered, and they no longer apply.**
+    pub fn forget_project(&self, project: &Path) -> Result<(), NotTaken> {
+        self.forget_project_within(WAIT, project)
+    }
+
+    pub(super) fn forget_project_within(
+        &self,
+        wait: Duration,
+        project: &Path,
+    ) -> Result<(), NotTaken> {
+        let project = crate::sandbox::local::anchor_key(project);
+        lock(&self.held_tools).retain(|(of, _, _, _), _| *of != project);
+        self.take_out(wait, |kind, one| of_a_tool(kind) && one.project == project)
+    }
+
     /// **The person removes the opt-in** of `persona`'s login `login` on pool `pool`: the next
     /// login asks. Whether one was there, or why it could not be taken out of the store: then it
     /// is held removed all the same and no longer applies.
@@ -718,8 +784,11 @@ impl OptIns {
     }
 
     /// **The person allows `used` without an Ask**, on the pool as `bound` says, at `at`: in
-    /// place of any standing Allow kept for that persona's tool on that pool.
-    pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) {
+    /// place of any standing Allow kept for that persona's tool on that pool. Whether it was kept
+    /// on this machine: where the store could not take it, it is held for this run of the app
+    /// only, and the person is told so (#9740).
+    #[must_use = "an Allow held for this run only is said to the person"]
+    pub fn allow_tool(&self, used: &ToolUse<'_>, bound: Bound, at: u64) -> bool {
         let project = crate::sandbox::local::anchor_key(used.project);
         let key = Self::tool_key(&project, used.persona, used.tool, &bound.pool);
         let stored = Stored {
@@ -735,15 +804,17 @@ impl OptIns {
         };
         lock(&self.held_tools).remove(&key);
         let replaces = |kind: &str, one: &Stored| {
-            kind == TOOL
+            of_a_tool(kind)
                 && one.project == key.0
                 && one.persona == key.1
                 && one.id == key.2
                 && one.bound.pool == key.3
         };
-        if !self.keep(TOOL, &stored, replaces) {
+        let kept = self.keep(TOOL, &stored, replaces);
+        if !kept {
             lock(&self.held_tools).insert(key.clone(), stored);
         }
+        kept
     }
 
     /// Where `used` stands on the pool as `now` says it is.
@@ -762,35 +833,77 @@ impl OptIns {
         if let Some(allowed @ ToolStanding::Allowed { .. }) = held {
             return allowed;
         }
-        if let Some((_, one)) = self.counting().into_iter().find(|(kind, one)| {
-            kind == TOOL
+        let this = |kind: &str, one: &Stored| {
+            of_a_tool(kind)
                 && one.project == project
                 && one.persona == used.persona
                 && one.id == used.tool
                 && one.bound.pool == now.pool
-        }) {
-            return one.tool_standing(used, now);
+        };
+        let counted = self
+            .counting()
+            .into_iter()
+            .filter(|(kind, one)| this(kind, one))
+            .min_by_key(|(kind, _)| kind != TOOL);
+        match counted {
+            Some((kind, one)) if kind == TOOL => return one.tool_standing(used, now),
+            // purlis's own sealed note that a new key broke it: sealed by the app, so it still
+            // holds once the vouch for the set as a whole has ended.
+            Some((_, one)) if held.is_none() => {
+                return ToolStanding::Changed {
+                    at: one.at,
+                    changed: vec![Thing::SealKey],
+                };
+            }
+            _ => {}
         }
-        held.unwrap_or(ToolStanding::Unasked)
+        if let Some(held) = held {
+            return held;
+        }
+        // Kept, and no longer counted because purlis made a new seal key: the Ask says so.
+        // Only words: nothing is allowed on what an unverified entry says.
+        match self
+            .written()
+            .into_iter()
+            .find(|(kind, one)| this(kind, one))
+        {
+            Some((_, one)) if self.key_replaced() => ToolStanding::Changed {
+                at: one.at,
+                changed: vec![Thing::SealKey],
+            },
+            _ => ToolStanding::Unasked,
+        }
+    }
+
+    /// Whether purlis vouches that this set's seals broke because it made a new seal key, never
+    /// because something edited it (#9741), as for a project's policy
+    /// ([`crate::sandbox::local::broken_by_a_new_key`]). Only until the set is anchored again:
+    /// its first rewrite since the new key carries what the key broke over as sealed notes, and
+    /// an entry written after that is no Allow of the person's.
+    fn key_replaced(&self) -> bool {
+        self.stored.is_some()
+            && sealed_set::decides()
+            && !crate::secrets::seal::key_is_foreign()
+            && !sealed_set::Set::anchored(STORE, &self.anchor())
+            && crate::secrets::seal::replaced().vouches(&[ANCHOR_KIND], &self.anchor())
     }
 
     /// **The standing Allows of the project at `project`**, for the Allowed list.
     pub fn tool_grants(&self, project: &Path) -> Vec<ToolGranted> {
         let project = crate::sandbox::local::anchor_key(project);
+        // This run's first: an Allow held in memory is newer than any the store has for it.
+        let held: Vec<ToolGranted> = lock(&self.held_tools)
+            .values()
+            .filter(|one| one.project == project)
+            .cloned()
+            .map(|one| one.tool_granted(false))
+            .collect();
         let kept = self
             .counting()
             .into_iter()
             .filter(|(kind, one)| kind == TOOL && one.project == project)
-            .map(|(_, one)| one);
-        let mut all: Vec<ToolGranted> = kept
-            .chain(
-                lock(&self.held_tools)
-                    .values()
-                    .filter(|one| one.project == project)
-                    .cloned(),
-            )
-            .map(Stored::tool_granted)
-            .collect();
+            .map(|(_, one)| one.tool_granted(true));
+        let mut all: Vec<ToolGranted> = held.into_iter().chain(kept).collect();
         all.sort_by(|a, b| (&a.pool, &a.persona, &a.tool).cmp(&(&b.pool, &b.persona, &b.tool)));
         all.dedup_by(|a, b| (&a.pool, &a.persona, &a.tool) == (&b.pool, &b.persona, &b.tool));
         all
@@ -812,7 +925,7 @@ impl OptIns {
         let project = crate::sandbox::local::anchor_key(project);
         lock(&self.held_tools).remove(&Self::tool_key(&project, persona, tool, pool));
         self.take_out(WAIT, |kind, one| {
-            kind == TOOL
+            of_a_tool(kind)
                 && one.project == project
                 && one.persona == persona
                 && one.id == tool

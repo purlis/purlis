@@ -220,7 +220,7 @@ pub(super) fn public_half(private: &[u8; 32]) -> Result<PublicKey, String> {
 
 /// Noise `XX` through `snow`: its handshake state, then its transport state, which seals and
 /// opens every frame after.
-mod noise {
+pub(super) mod noise {
     use std::sync::{Arc, Mutex};
 
     use super::{Exchange, Open, PublicKey, Seal, Sealing};
@@ -255,16 +255,19 @@ mod noise {
         }
 
         fn into_transport(self: Box<Self>) -> Result<Sealing, String> {
-            let transport = Arc::new(Mutex::new(
-                self.0
-                    .into_transport_mode()
-                    .map_err(|why| why.to_string())?,
-            ));
-            Ok((
-                Box::new(Transport(Arc::clone(&transport))),
-                Box::new(Transport(transport)),
-            ))
+            transport(self.0)
         }
+    }
+
+    /// The two ends of the transport `state` completed with.
+    pub(in crate::hostlink) fn transport(state: snow::HandshakeState) -> Result<Sealing, String> {
+        let transport = Arc::new(Mutex::new(
+            state.into_transport_mode().map_err(|why| why.to_string())?,
+        ));
+        Ok((
+            Box::new(Transport(Arc::clone(&transport))),
+            Box::new(Transport(transport)),
+        ))
     }
 
     /// One link's transport state: a writer seals with it and a reader opens with it, each its

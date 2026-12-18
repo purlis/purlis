@@ -85,10 +85,11 @@ pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
-    Decision, DispatchRef, DispatchableWorkflows, GITLAB_COM, GithubAlias, HeldHeads, HeldNames,
-    MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef, RecordedBranches,
-    Refusal, RetryRef, SearchRef, TipSource, TouchedRepo, Unanswered, WaitingMerges,
-    follows_gitlab_ci_storage, is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
+    Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeldHeads,
+    HeldNames, MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef,
+    RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo, Unanswered,
+    WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
+    is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -167,6 +168,14 @@ pub trait CredentialSource: Send + Sync {
     /// the proxy sends nothing more and the chat is refused as with no sign-in.
     fn refused(&self, _request: &CredentialRequest, _refused: &[u8]) -> CredentialRefused {
         CredentialRefused::SignInAgain
+    }
+
+    /// **Why this source last had no credential for `host`**, as a sentence for the chat refused
+    /// with [`Refusal::NoCredential`] (#9729): a sign-in that is missing, ended, not confirmed for
+    /// the repo, or a forge it could not reach. `None` where it knows no more than that it has
+    /// none; the chat is then told the refusal's general advice. A wrapper passes it on.
+    fn none_said(&self, _host: &str) -> Option<String> {
+        None
     }
 }
 
@@ -431,6 +440,7 @@ pub struct ForgeProxy {
     /// folder of its own (#8356).
     held_heads: Option<HeldHeads>,
     held_names: Option<HeldNames>,
+    forge_rules: Option<ForgeRules>,
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
@@ -485,6 +495,7 @@ impl ForgeProxy {
             held_heads: None,
             waiting_merges: None,
             held_names: None,
+            forge_rules: None,
             dispatchable: None,
             ci_storage: None,
             refusals: None,
@@ -509,7 +520,10 @@ impl ForgeProxy {
     /// with the act, the repo and why. `None` for any other refusal, which says what it always did.
     ///
     /// **Only a caller whose `headers` prove it is `chat` is told where the request went** and how
-    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone.
+    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone. For
+    /// [`Refusal::NoCredential`], a proven chat is told its source's sentence
+    /// ([`CredentialSource::none_said`]); any other caller, or a source with none, the refusal's
+    /// general advice.
     pub fn refused_said(
         &self,
         chat: &ChatId,
@@ -519,6 +533,14 @@ impl ForgeProxy {
     ) -> Option<String> {
         if refusal == Refusal::CredentialRenewing {
             return Some(self.renewing_said(chat));
+        }
+        // Why there was no sign-in is the source's to say, and only to the chat itself (#9729).
+        if refusal == Refusal::NoCredential {
+            return self
+                .sentinels
+                .proves(chat, headers)
+                .then(|| self.credentials.none_said(&head.host))
+                .flatten();
         }
         if !said::is_said(refusal) {
             return None;
@@ -670,6 +692,15 @@ impl ForgeProxy {
         self
     }
 
+    /// Where each chat's policy reads whether the forge's own rules protect a branch, before a
+    /// push makes or moves it and before a pull request's head is written to ([`ForgeRules`],
+    /// #9296). A read that fails refuses the write.
+    #[must_use]
+    pub fn with_forge_rules(mut self, rules: ForgeRules) -> Self {
+        self.forge_rules = Some(rules);
+        self
+    }
+
     /// Where each chat's policy reads the workflows it may dispatch in a repo
     /// ([`DispatchableWorkflows`], #8381): asked at every dispatch, so a workflow the project
     /// drops is refused at once, for chats already running too. Without it, nothing is
@@ -791,6 +822,9 @@ impl ForgeProxy {
         }
         if let Some(held) = &self.held_heads {
             policy = policy.with_held_heads(held.clone());
+        }
+        if let Some(rules) = &self.forge_rules {
+            policy = policy.with_forge_rules(rules.clone());
         }
         if let Some(held) = &self.held_names {
             policy = policy.with_held_names(held.clone());

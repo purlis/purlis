@@ -1082,6 +1082,19 @@ fn clones_of(root: &Path, workspace: &str) -> Vec<String> {
     clones
 }
 
+/// **Each clone of `workspace` here that is on a branch**, with that branch: what a chat that
+/// works in the workspace's clones is sent on (#9798).
+pub(crate) fn branches_here(root: &Path, workspace: &str) -> Vec<(std::path::PathBuf, String)> {
+    clones_of(root, workspace)
+        .into_iter()
+        .filter_map(|rel| {
+            let repo = folder_of(root, &rel).ok()?;
+            let branch = codelink::current_branch(&repo)?;
+            Some((repo, branch))
+        })
+        .collect()
+}
+
 /// **The folder of the repository at `rel`** in the project at `root`: the project's own for an
 /// empty `rel`, else, for `workspaces/<workspace>/<repo>`, where that repo is in either layout
 /// ([`purlis_core::repofolder::folder`]), refused where that is refused (a workspace reached

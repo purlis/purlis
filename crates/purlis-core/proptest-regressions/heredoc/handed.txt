@@ -10,3 +10,8 @@ cc b8a82fda5b27f2080d12876ddf2c97321093337b35ede5351081515cb6207d24 # shrinks to
 cc 5c735fc5f71ff0e7ef0238a1aa3e903d4c10778ae4e007b055193bb95b633d75 # shrinks to "purlis secret exec v watch -- -c " from 0 to 32 (CI job 152059701032)
 cc 4b9eaef93bc305147ed0c561d9d884af850c2df57d180c52158cac02966011a1 # shrinks to "purlis secret exec v flock -- env " from 0 to 31 (CI job 152093034314)
 cc 05b49267f02afdf33a40309d4214f6d5cd38168d596b7a0c9fc795f4b4dbef38 # shrinks to front = 33, pieces = [(83, 0), (100, 5), (111, 0)], blanks = 1, from = None, own_word = false, steps = [1, 1]
+cc 1ac8820dcf1405110ddd0a7007d6ebc52254051e59b752976a446861a13b2df1 # shrinks to front = 36, pieces = [(68, 0), (80, 3), (100, 3), (57, 0)], blanks = 1, from = None, own_word = false, steps = [1]
+cc d95503f4047ffd9a91ef0936c2291ec8bf3465dbc4ef9b4c3f4736d31461c473 # shrinks to front = 5, pieces = [(93, 5), (103, 0)], blanks = 0, from = Some(Index(7378697629483820647)), own_word = false, steps = [1, 2]
+cc fd556cb06d83663349cd6a16aceff434f93ea0cc59d212c00ca5344094ebbd6a # shrinks to front = 25, pieces = [(166, 0), (64, 0), (1, 0), (29, 0), (135, 0), (142, 0), (65, 0), (37, 0), (37, 0)], blanks = 0, from = None, own_word = false, steps = [2]
+cc 08040bccaf356c0bb5aa526cbe1be98385af7bad848a2a261581543cc27caa63 # shrinks to front = 28, pieces = [(62, 0), (43, 0), (0, 0), (80, 0), (151, 0)], blanks = 1, from = None, own_word = false, steps = [1]
+cc 7a8b1f74f704d4dca19dafb4aa0c2fd16dd728a2b48361c4109d7efa9e37d250 # shrinks to front = 17, pieces = [(154, 0), (154, 0)], blanks = 1, from = None, own_word = false, steps = [1]

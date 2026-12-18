@@ -86,6 +86,12 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::AnothersBranchName => {
             "purlis: another chat's record holds this branch name; push under another name, or ask the person to make this one"
         }
+        Refusal::ForgeProtected => {
+            "purlis: the forge's own rules protect this branch, so a chat does not make or move it; push under another name, or ask the person to push it"
+        }
+        Refusal::ForgeRulesUnread(_) => {
+            "purlis: whether the forge protects this branch could not be read, so nothing was sent; try again in a minute. For a new branch on GitLab, a sign-in below Maintainer can't read the rules: ask the person to make the branch and let this chat push it, or to push it"
+        }
         Refusal::NameRecordUnread => {
             "purlis: it could not read its record of which chat made which branch, so it makes no new branch under any name; ask the person to check purlis's machine config folder"
         }

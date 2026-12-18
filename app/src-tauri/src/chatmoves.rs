@@ -1172,6 +1172,7 @@ impl crate::planes::Held {
                         self.chats().note_on_its_tab(new, said.clone());
                     }
                     self.in_its_place_after_a_move(was, new);
+                    crate::dispatches::moved(self, new);
                     moved.push((was, new));
                 }
                 Err(why) => tracing::warn!("purlis: chat {was} did not take its move ({why})"),

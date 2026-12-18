@@ -1214,7 +1214,7 @@ impl<'a> CouldRun<'a> {
         if let Some(words) = words.as_deref()
             && (SOURCING.contains(&prog.as_str()) || prog.contains(['$', '`']))
         {
-            let it = shellwrap::split_env_chdir(words);
+            let it = walked(words);
             if (SOURCING.contains(&prog.as_str())
                 && shellwrap::takes_its_script_from_stdin(&it.prog, &it.argv))
                 || shellwrap::built_program_takes_its_script_from_stdin(&it.prog, &it.argv)
@@ -1255,7 +1255,72 @@ pub fn opener_program(words: Option<&[String]>) -> Option<String> {
     if words.is_empty() {
         return None;
     }
-    program_named(&shellwrap::split_env_chdir(words))
+    program_named(&walked(words))
+}
+
+/// [`shellwrap::split_env_chdir`] of `words`, split from a line on blanks alone, each read as
+/// [`as_the_shell_hands_it`], with the program as it is written ([`program_as_written`], #9663).
+fn walked(words: &[String]) -> shellwrap::Invocation {
+    let handed = as_handed(words);
+    let mut it = shellwrap::split_env_chdir(&handed);
+    program_as_written(words, &handed, &mut it);
+    it
+}
+
+/// [`walked`], where the walk may run out among a wrapper's options
+/// ([`shellwrap::split_env_chdir_open`]). `written` holds each of `words` as it is written,
+/// where a word in `words` is already read as the shell hands it on ([`as_the_shell_hands_it`]
+/// reads such a word as it stands).
+fn walked_open(
+    words: &[String],
+    written: &[String],
+) -> (shellwrap::Invocation, Option<shellwrap::Open>) {
+    let handed = as_handed(words);
+    let (mut it, open) = shellwrap::split_env_chdir_open(&handed);
+    program_as_written(written, &handed, &mut it);
+    (it, open)
+}
+
+/// `words`, each as [`as_the_shell_hands_it`]: the words a heredoc's reading hands
+/// [`shellwrap`] to name a program from (#9663).
+fn as_handed(words: &[String]) -> Vec<String> {
+    words
+        .iter()
+        .map(|w| as_the_shell_hands_it(w).into_owned())
+        .collect()
+}
+
+/// `it`'s program as it is written in `written`, where the shell's reading changed that word.
+///
+/// A word is read as the shell hands it on so that an option is read as the option it is, and
+/// the program after it is found. The program word itself is named as it is written: one the
+/// shell would unquote to a name (`-c/fo\o`, `--en''v`) names none, and a body it opens is
+/// read as one it may run, as before (#9663).
+///
+/// The program and its arguments ([`shellwrap::Invocation::argv`]) are the words the line ends
+/// in, so the program stands that far from the end. Not where the words the walk took off the
+/// front end ([`shellwrap::Invocation::taken`]): `env -S` takes the pieces it splits its string
+/// into as well. The walk only takes words off the front and puts those pieces back there, so
+/// where the program and its arguments are not all words the line ends in, the program is a
+/// piece of such a string, which is never read bare, and is named as it is.
+fn program_as_written(written: &[String], handed: &[String], it: &mut shellwrap::Invocation) {
+    let ends_in = it
+        .argv
+        .iter()
+        .rev()
+        .zip(handed.iter().rev())
+        .take_while(|(a, h)| a == h)
+        .count();
+    if ends_in < it.argv.len() {
+        return;
+    }
+    let at = handed.len() - ends_in;
+    if let (Some(written), Some(handed)) = (written.get(at), handed.get(at))
+        && *handed == it.prog
+        && written != handed
+    {
+        it.prog.clone_from(written);
+    }
 }
 
 /// [`opener_program`] of words already placed.
@@ -1465,12 +1530,23 @@ const RUNS_ITS_ARGUMENTS: [&str; 6] = ["su", "runuser", "script", "watch", "floc
 /// [`shellwrap::split_env`] strips a redirection that is a token of its own, as the lexer hands
 /// it one. These words are split on whitespace alone, so `2>/dev/null` arrives as one word, and
 /// read as a program it would name `null`.
+#[cfg(test)]
 fn without_leading_redirections(words: &[String]) -> Vec<String> {
+    words
+        .get(leading_redirections(words)..)
+        .unwrap_or_default()
+        .to_vec()
+}
+
+/// How many of `words` the redirections in front of the program take, target and all: these
+/// words are split on whitespace alone, so `2>/dev/null` arrives as one word, and read as a
+/// program it would name `null`. It may be more than there are.
+fn leading_redirections(words: &[String]) -> usize {
     let mut i = 0usize;
     while let Some(taken) = words.get(i).and_then(|w| redirection_takes(w)) {
         i += taken;
     }
-    words.get(i..).unwrap_or_default().to_vec()
+    i
 }
 
 /// How many words a redirection that `word` begins takes, itself among them, or `None` when
@@ -3879,6 +3955,55 @@ fn spell(source: &str) -> SpelledWord {
     }
     word.one_variable = word.built && variables == 1 && others == 0 && literals == 0;
     word
+}
+
+/// The words a reading of the CLI's `secret exec` compares whole: its verb, and the `--` after
+/// which the CLI runs what follows (`shellwrap::secret_exec_command`).
+const COMPARED_WHOLE: [&str; 4] = ["--", "secret", "exec", "persona"];
+
+/// `word`, split from a line on blanks alone, as the shell hands it on where it unquotes to one
+/// of [`COMPARED_WHOLE`] or to an option: `'--'`, `"--"`, `\--`, `$'--'` and `ex''ec` reach the
+/// CLI as `--` and `exec`, and `--en''v`, `-\-env=A=b` and `-"u"` reach the CLI or a wrapper as
+/// `--env`, `--env=A=b` and `-u`. A reading that compares them as written would take another
+/// word for the command it runs, or an option's value for the program (#9663). The word is read
+/// as the lexer reads a string a shell is handed ([`shellseg::shell_split`]), and any other word
+/// is left as it is written: one that is not one word to the shell, holds a part the shell
+/// builds (`$D`, `$( … )`, which stay in the lexer's text), leaves a quotation open, or is
+/// handed on holding a blank, a control character, a quote, a backslash, a `$`, a backtick or
+/// a `(`. So a word read bare is read the same again: what it is handed on as holds nothing
+/// this would take off. Linear in the word.
+pub(crate) fn as_the_shell_hands_it(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains(['\'', '"', '\\']) || builds_a_part(word) {
+        return word.into();
+    }
+    match shellseg::shell_split(word).as_deref() {
+        Ok([one])
+            if COMPARED_WHOLE.contains(&one.as_str())
+                || (one.starts_with('-')
+                    && !one.chars().any(|c| {
+                        c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '\'' | '"' | '\\' | '$' | '`' | '(')
+                    })) =>
+        {
+            one.clone().into()
+        }
+        _ => word.into(),
+    }
+}
+
+/// Whether `word` holds a `(`, a backtick, or a `$` that opens no quotation (`$'…'`, `$"…"`):
+/// a part the shell builds, or hands on in the word. Such a word is never read bare by
+/// [`as_the_shell_hands_it`]. `handed::Word` keeps the same answer a character at a time.
+fn builds_a_part(word: &str) -> bool {
+    let mut after_dollar = false;
+    for c in word.chars() {
+        if matches!(c, '(' | '`') || (after_dollar && !matches!(c, '\'' | '"')) {
+            return true;
+        }
+        after_dollar = c == '$' && !after_dollar;
+    }
+    false
 }
 
 /// A segment's program, where the shell builds it.

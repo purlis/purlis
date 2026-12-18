@@ -74,6 +74,8 @@ import { ReportConsentDialog, WhatReportsSend } from "../ReportConsent";
 import { SentReports } from "../settings/SentReports";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
+import { PairPhone } from "../settings/PairPhone";
+import { RemovePhone } from "../settings/phones";
 import { DiscardHeldRunner, RemovePool } from "../settings/pools";
 import { ForgetPoolDialog } from "../poolsetup/ForgetPool";
 import { LetRunnerGo } from "../KeptRunnerNotice";
@@ -1340,6 +1342,43 @@ const DIALOGS: Opened[] = [
     file: "settings/taskScreens.tsx",
     open: async () =>
       render(<StopKeepingTaskScreens kept={3} onDelete={nothing} onCancel={nothing} />),
+  },
+  {
+    name: "removing a paired phone (#9759)",
+    file: "settings/phones.tsx",
+    open: async () =>
+      render(
+        <RemovePhone
+          phone={{
+            device: "01JB2Z3V5K7M9P1R3T5W7Y9A2A",
+            name: "Sam's iPhone",
+            paired_at: 1_797_000_000,
+            last_seen: null,
+            linked: false,
+          }}
+          onCancel={nothing}
+          onRemove={nothing}
+        />,
+      ),
+  },
+  {
+    name: "pairing a phone, at its code (#9760)",
+    file: "settings/PairPhone.tsx",
+    open: async () => {
+      mockIPC((cmd) =>
+        cmd === "pair_phone"
+          ? "PURLIS-PAIR-1:a code no computer made"
+          : cmd === "phones_shown"
+            ? {
+                phones: [],
+                route: null,
+                pairing: { seconds_left: 120, used: false, waiting: null, tried: 0, ended: null },
+              }
+            : null,
+      );
+      render(<PairPhone onClose={nothing} />);
+      await screen.findByRole("img", { name: "Pairing code to scan with your phone" });
+    },
   },
   {
     name: "removing a Docker pool",
