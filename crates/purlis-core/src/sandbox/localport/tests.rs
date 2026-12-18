@@ -192,6 +192,23 @@ fn go_and_node_refusals_of_this_machine_name_the_port() {
     }
 }
 
+#[test]
+fn go_and_node_refusals_name_the_address_whatever_machine_it_is_on() {
+    for (line, address) in [
+        (
+            "dial tcp [2001:db8::1]:443: connect: operation not permitted",
+            Some("[2001:db8::1]:443"),
+        ),
+        (
+            "Error: connect EPERM 192.168.1.7:5432 - Local (0.0.0.0:0)",
+            Some("192.168.1.7:5432"),
+        ),
+        ("dial tcp 10.1.2.3:443: connect: connection refused", None),
+    ] {
+        assert_eq!(refused_address_in(line), address, "{line}");
+    }
+}
+
 /// Review of #1966: a port purlis holds cannot take your service until purlis lets it go, so
 /// the sentence says to free it first, then start the service, then restart this chat.
 #[test]

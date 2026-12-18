@@ -281,10 +281,27 @@ fn a_host_that_is_one_of_this_machine_s_addresses_is_dropped() {
             &[],
             &Locks::none(),
         ),
-        &own,
+        Some(&own),
     );
-    let kept: Vec<String> = kept.iter().map(|one| one.host.to_string()).collect();
+    assert!(kept.not_given.is_empty());
+    let kept: Vec<String> = kept.given.iter().map(|one| one.host.to_string()).collect();
     assert_eq!(kept, ["10.0.0.6", "a.example"]);
+}
+
+#[test]
+fn a_host_given_as_an_address_needs_the_address_list_and_is_named_without_it() {
+    let kept = super::off_this_machine(
+        in_force(
+            &hosts(&["10.0.0.5:22", "[fd00::7]:443", "a.example"]),
+            &[],
+            &[],
+            &Locks::none(),
+        ),
+        None,
+    );
+    let given: Vec<String> = kept.given.iter().map(|one| one.host.to_string()).collect();
+    assert_eq!(given, ["a.example"]);
+    assert_eq!(kept.not_given, ["10.0.0.5:22", "[fd00::7]:443"]);
 }
 
 /// Review of #1341, round 3: an IPv6 address that carries an IPv4 one is judged as it, as a

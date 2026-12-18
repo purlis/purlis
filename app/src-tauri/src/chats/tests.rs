@@ -520,6 +520,27 @@ fn a_local_address_the_proxy_refused_is_a_block_naming_no_host() {
     );
 }
 
+/// This machine's addresses, where they could not be read, are the chat's Block saying so, which
+/// names no host.
+#[test]
+fn an_address_list_the_proxy_could_not_read_is_a_block_that_says_so() {
+    use purlis_core::sandboxblock::{Kind, Operation};
+    let hear: Arc<Mutex<Option<crate::hooks::Blocks>>> = Arc::new(Mutex::new(None));
+    let whose = Arc::new(std::sync::atomic::AtomicU32::new(7));
+    let refusals =
+        super::refused_by_the_proxy(Arc::clone(&hear), Arc::clone(&whose), Some(Harness::Codex));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    *lock(&hear) = Some(Arc::new(move |block| lock(&tx).send(block).unwrap()));
+    refusals.heard_local(purlis_core::sandbox::egress::UNREAD_HOST, 0);
+    let told = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("told");
+    assert_eq!(told.sandbox_blocked.operation, Operation::Connect);
+    assert_eq!(told.sandbox_blocked.kind, Kind::UnreadAddresses);
+    assert_eq!(told.target, None);
+}
+
 /// qw384: this machine's loopback at a port, refused by the proxy, is the chat's Block of a
 /// service on this Mac, naming the port its Notice offers to allow.
 #[test]
@@ -2548,7 +2569,7 @@ fn restartable_chats_on(
             .map_err(|not| not.to_string())?;
             Ok(match decided {
                 Some(Decided::Sandboxed(applied)) => {
-                    (Some((applied, chat.program.clone())), None, None)
+                    (Some((*applied, chat.program.clone())), None, None)
                 }
                 Some(Decided::Unsandboxed(lifted)) => (None, Some(lifted), None),
                 Some(Decided::Floorless(why)) => (None, None, Some(why)),
