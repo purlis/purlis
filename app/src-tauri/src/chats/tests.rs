@@ -3252,12 +3252,6 @@ fn a_chat_that_ended_on_a_pool_resumes_on_that_pool_or_not_at_all() {
     };
     let session = chats.start(&ran, SIZE).expect("starts");
     host.runs_on_pool(session, "builds");
-    let open = chats.recorded_chat(session).map(|one| {
-        format!(
-            "[DEBUG-9809] open: runs_on {:?}, cwd {:?}, profile {:?}, resume {:?}, id {:?}",
-            one.runs_on, one.cwd, one.profile, one.resume, one.identity.id
-        )
-    });
     chats.close(session).expect("End… ends it");
     let record = purlis_core::chatrecords::of_number(
         &purlis_core::chatrecords::every(plane.path()),
@@ -3268,27 +3262,15 @@ fn a_chat_that_ended_on_a_pool_resumes_on_that_pool_or_not_at_all() {
     let started = host.openings().len();
 
     host.refuses_resume("pool builds's runner could not be reached: it is off");
-    let kept = record.chat.clone().expect("kept for its Reopen");
-    let shown = format!(
-        "[DEBUG-9809] record: runs_on {:?}, cwd {:?}, profile {:?}, resume {:?}, id {:?}",
-        kept.runs_on, kept.cwd, kept.profile, kept.resume, record.id
-    );
     for why in [
         chats.resume_ended(session, SIZE).expect_err("refused"),
-        chats.reopen_closed(&record, SIZE).map_or_else(
-            |why| why,
-            |again| {
-                panic!(
-                    "reopened as {again}; {open:?}; {shown}; asked {:?}",
-                    host.resumes()
-                )
-            },
-        ),
+        chats.reopen_closed(&record, SIZE).expect_err("refused"),
     ] {
         assert!(why.contains("pool builds's runner"), "{why}");
     }
     assert_eq!(host.openings().len(), started, "nothing started");
     let asked = host.resumes();
+    assert!(!asked.is_empty(), "its pool was asked");
     assert!(
         asked
             .iter()
