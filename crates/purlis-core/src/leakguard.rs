@@ -3595,6 +3595,18 @@ fn writes_out(seg: &[String]) -> bool {
     })
 }
 
+/// Whether the sed script `script` holds a command, or a substitution's flag, that reads or
+/// writes a file or runs a command: `r`, `R`, `w`, `W` or `e`, where a command or a flag
+/// begins.
+fn sed_reaches(script: &str) -> bool {
+    static REACHES: OnceLock<Regex> = OnceLock::new();
+    REACHES
+        .get_or_init(|| {
+            Regex::new(r"(?:^|[\s;{}!,$0-9/])[rRwWe](?:\s|$)").expect("the sed pattern compiles")
+        })
+        .is_match(script)
+}
+
 /// Whether the sed script `script` is nothing but substitutions (`s|a|b|g`, behind an
 /// address), none of which writes a file or runs its result: such a script opens nothing, so
 /// a path in it is only text it rewrites.
@@ -4113,7 +4125,7 @@ fn reason_in(
                 let runs = args.iter().any(|w| {
                     names_one(w)
                         && if base == "sed" {
-                            !w.starts_with('-') && !only_substitutes(w)
+                            !w.starts_with('-') && !only_substitutes(w) && sed_reaches(w)
                         } else {
                             AWK_REACHES.iter().any(|reach| w.contains(reach))
                         }
