@@ -42,9 +42,6 @@ struct Inner {
     held: HashMap<u32, Wanted>,
     /// The tasks whose root ended while they waited: decided again at the next settle.
     orphans: Vec<Wanted>,
-    /// **The tasks let go by a lapse**, by asking chat and name: each starts sandboxed whatever
-    /// is answered before it is decided, as the Ask said it would.
-    lapsed: Vec<(u32, String)>,
     /// The number the next waiting task is given.
     next: u32,
 }
@@ -155,7 +152,7 @@ impl PassOn {
 
     /// **`wanted`, called `name`, waits on root `root`'s question**, asked now where it was not
     /// yet. True where it waits, already did (the same chat asking again for the same task, by
-    /// its start token or else its name), and false where it is not held: the root's run has
+    /// its start token, or else its name and brief alike), and false where it is not held: the root's run has
     /// ended meanwhile, or its question holds [`passon::MOST_WAITING`] tasks, and it then starts
     /// sandboxed.
     pub fn wait(&self, root: u32, wanted: &Wanted, name: &str, now: i64) -> bool {
@@ -168,7 +165,9 @@ impl PassOn {
                 held.chat == wanted.chat
                     && match (&held.start, &wanted.start) {
                         (Some(was), Some(asked)) => was == asked,
-                        _ => held.name == wanted.name,
+                        // Without a token both ways, only the same task word for word: a task of
+                        // the same name with another brief waits as a task of its own.
+                        _ => held.name == wanted.name && held.brief == wanted.brief,
                     }
             })
         });
@@ -196,20 +195,6 @@ impl PassOn {
             .roots
             .get(&root)
             .map(|one| one.persona.clone())
-    }
-
-    /// **Whether `wanted` was let go by a lapse**, taken once: it starts sandboxed, whatever was
-    /// answered since.
-    pub fn lapsed_take(&self, wanted: &Wanted) -> bool {
-        let mut inner = crate::mainwatch::lock(&self.inner);
-        let key = (wanted.chat, wanted.name.clone());
-        match inner.lapsed.iter().position(|one| *one == key) {
-            Some(at) => {
-                inner.lapsed.remove(at);
-                true
-            }
-            None => false,
-        }
     }
 
     /// Now, in seconds: the clock, or the time a test stands in for it.
@@ -273,12 +258,16 @@ impl PassOn {
         }
         let mut due = std::mem::take(&mut inner.orphans);
         due.extend(ids.into_iter().filter_map(|id| inner.held.remove(&id)));
-        for id in lapsed {
-            if let Some(wanted) = inner.held.remove(&id) {
-                inner.lapsed.push((wanted.chat, wanted.name.clone()));
-                due.push(wanted);
-            }
-        }
+        // Each carries its lapse, so it starts sandboxed through any wait on the way.
+        due.extend(
+            lapsed
+                .into_iter()
+                .filter_map(|id| inner.held.remove(&id))
+                .map(|wanted| Wanted {
+                    lapsed: true,
+                    ..wanted
+                }),
+        );
         due
     }
 

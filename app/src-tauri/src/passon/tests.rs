@@ -22,6 +22,7 @@ fn a_task(name: &str) -> Wanted {
         long: false,
         runs_on: None,
         start: None,
+        lapsed: false,
     }
 }
 
@@ -217,19 +218,29 @@ fn a_task_asked_for_again_waits_once_and_a_question_holds_at_most_its_bound() {
 }
 
 #[test]
-fn a_task_let_go_by_a_lapse_starts_sandboxed_whatever_is_answered_before_it_starts() {
+fn a_task_let_go_by_a_lapse_carries_it_and_a_task_let_go_by_an_answer_does_not() {
     let pass_on = a_root();
-    let one = a_task("one");
-    assert!(pass_on.wait(3, &one, "one", NOW));
+    assert!(pass_on.wait(3, &a_task("one"), "one", NOW));
     let due = pass_on.due(NOW + TEN);
     assert_eq!(due.len(), 1);
-    // Run, pressed while the lapsed tasks are still being started.
+    assert!(
+        due[0].lapsed,
+        "it starts sandboxed, whatever is answered before it starts"
+    );
+
+    // Run, pressed while it is still being started: the next task is let go by the answer.
     pass_on
         .answered(3, Answer::Run, &[], NOW + TEN + 1)
         .expect("answered");
-    assert!(pass_on.lapsed_take(&due[0]), "it starts sandboxed");
-    assert!(!pass_on.lapsed_take(&due[0]), "once");
-    assert!(!pass_on.lapsed_take(&a_task("two")));
+    let other = PassOn::default();
+    other.person_started(3, Some("steward"));
+    assert!(other.wait(3, &a_task("two"), "two", NOW));
+    other
+        .answered(3, Answer::Run, &["two".to_owned()], NOW + 1)
+        .expect("answered");
+    let due = other.due(NOW + 2);
+    assert_eq!(due.len(), 1);
+    assert!(!due[0].lapsed);
 }
 
 #[test]
@@ -248,4 +259,32 @@ fn a_test_stands_in_for_the_clock() {
     assert_eq!(pass_on.now(), NOW);
     pass_on.clock_at(None);
     assert!(pass_on.now() > NOW);
+}
+
+#[test]
+fn a_task_of_the_same_name_with_another_brief_waits_as_a_task_of_its_own() {
+    let pass_on = a_root();
+    assert!(pass_on.wait(3, &a_task("tidy up"), "tidy up", NOW));
+    let mut other = a_task("tidy up");
+    other.brief = "# tidy up the docs, not the code".to_owned();
+    assert!(pass_on.wait(3, &other, "tidy up", NOW + 1));
+    assert_eq!(
+        pass_on.shown(None, NOW + 1)[0].waiting,
+        vec!["tidy up".to_owned(), "tidy up".to_owned()],
+        "both listed, neither dropped"
+    );
+    pass_on
+        .answered(
+            3,
+            Answer::Keep,
+            &["tidy up".to_owned(), "tidy up".to_owned()],
+            NOW + 2,
+        )
+        .expect("answered");
+    let briefs: Vec<String> = pass_on
+        .due(NOW + 3)
+        .into_iter()
+        .map(|one| one.brief)
+        .collect();
+    assert_eq!(briefs, ["# tidy up", "# tidy up the docs, not the code"]);
 }

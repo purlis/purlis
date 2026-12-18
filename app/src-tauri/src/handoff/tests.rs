@@ -4748,6 +4748,7 @@ fn many_dispatches_at_once_from_one_chat_start_no_more_than_its_limit() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {
@@ -13644,6 +13645,7 @@ fn many_dispatches_at_once_under_one_name_start_one_task() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {

@@ -2350,6 +2350,10 @@ pub struct Wanted {
     /// a try asked again is not held twice (#8339). `None` for a handoff, a person's ask and
     /// a command older than it.
     pub start: Option<String>,
+    /// **Let go by a lapse** (#7612 part 2): it waited on a root's question that nobody answered
+    /// within ten minutes, so it starts sandboxed, as its Ask said, whatever is answered before it
+    /// starts, through every wait on the way (memory, a grant). False for every other ask.
+    pub lapsed: bool,
 }
 
 impl Wanted {
@@ -2381,6 +2385,7 @@ impl Wanted {
                 .start
                 .clone()
                 .filter(|token| purlis_core::dispatchstart::well_formed(token)),
+            lapsed: false,
         })
     }
 
@@ -2410,6 +2415,7 @@ impl Wanted {
             runs_on: None,
             // A handoff carries no start token.
             start: None,
+            lapsed: false,
         }
     }
 
@@ -3432,7 +3438,7 @@ fn dispatch_noting(
             let root_persona = root_of.and_then(|root| pass_on.root_persona(root));
             // Let go by a lapse: it starts sandboxed, as its Ask said, whatever was answered
             // since.
-            let lapsed = pass_on.lapsed_take(wanted);
+            let lapsed = wanted.lapsed;
             let verdict = passon::verdict(
                 &passon::Dispatch {
                     asker: from,
@@ -5048,6 +5054,7 @@ pub fn ask_persona(
         runs_on: asked.runs_on.clone(),
         // The person's ask is answered in the window, never asked again by a command.
         start: None,
+        lapsed: false,
     };
     crate::askplaces::can_run_there(held, &wanted)?;
     crate::askplaces::default_as_shown(held, &wanted, asked.default_shown.as_deref())?;
