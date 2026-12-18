@@ -118,7 +118,12 @@ fn run(args: Vec<String>) -> Result<Vec<PathBuf>, String> {
 
     let pubkey = pubkey_in(&config)?;
     let runner_image = runner_image.as_deref().map(image_in).transpose()?;
-    let dev_lane_image = dev_lane_image.as_deref().map(image_in).transpose()?;
+    // A dev-lane image whose line or `.sig` cannot be read is left out, never a failed manifest:
+    // it never holds the release back (#9610).
+    let (dev_lane_image, unread) = dev_lane_in(dev_lane_image.as_deref());
+    if let Some(why) = unread {
+        eprintln!("::warning title=No dev-lane image::this release names no dev-lane image: {why}");
+    }
     let images = Images {
         runner: runner_image.as_ref(),
         dev_lane: dev_lane_image.as_ref(),
@@ -158,6 +163,16 @@ fn image_in(path: &Path) -> Result<RunnerImage, String> {
     })
 }
 
+/// The dev-lane image whose line is in the file at `path`, if one is named, or why it is left
+/// out: a line or `.sig` that cannot be read leaves it out rather than failing the manifest.
+fn dev_lane_in(path: Option<&Path>) -> (Option<RunnerImage>, Option<String>) {
+    match path.map(image_in) {
+        None => (None, None),
+        Some(Ok(image)) => (Some(image), None),
+        Some(Err(why)) => (None, Some(why)),
+    }
+}
+
 /// `plugins.updater.pubkey` out of `tauri.conf.json` — the key the shipped app verifies with.
 ///
 /// Read from the file the build read, not passed on the command line, so the key a release is
@@ -192,4 +207,41 @@ fn signature_beside(dir: &Path, file: &str) -> Result<String, String> {
             path.display()
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for one test, under the system's temporary folder.
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("release-manifest-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// **A dev-lane image that cannot be read never fails the manifest** (#9610): a missing
+    /// line, or a line with no `.sig` beside it, leaves the image out, with the reason.
+    #[test]
+    fn a_dev_lane_line_or_signature_that_cannot_be_read_leaves_the_image_out() {
+        let dir = folder("dev-lane-unread");
+        let line = dir.join("dev-lane-image.txt");
+        let (image, why) = dev_lane_in(Some(&line));
+        assert!(image.is_none());
+        assert!(why.is_some_and(|why| why.contains("dev-lane-image.txt")));
+
+        std::fs::write(&line, "ghcr.io/purlis/purlis-runner@sha256:0\n").unwrap();
+        let (image, why) = dev_lane_in(Some(&line));
+        assert!(image.is_none());
+        assert!(why.is_some(), "a line with no .sig beside it");
+
+        std::fs::write(dir.join("dev-lane-image.txt.sig"), "c2ln").unwrap();
+        let (image, why) = dev_lane_in(Some(&line));
+        assert_eq!(why, None);
+        assert_eq!(image.unwrap().signature, "c2ln");
+        assert_eq!(dev_lane_in(None), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -128,7 +128,9 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # The dev-lane layer on a pulled runner image: its apt packages, Node and the toolchain, then
+    # the contract and the dev check's two small builds.
+    timeout-minutes: 20
     # `attestations: read` is for checking the runner image's provenance before anything is built
     # on it.
     permissions:

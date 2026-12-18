@@ -431,10 +431,11 @@ test("every job has a deadline, so a hung one cannot hold the dev builds' group 
   // The longest a run can hold the group: the slowest chain of jobs, each waiting on those it
   // needs, every one at its deadline. Since #9610 that is the dev-lane image's chain: built on
   // the runner image, then signed, before the manifest names both, so it adds its own call and
-  // its signature to the runner image's (480). Each of those jobs is held to its own deadline,
-  // and a dev-lane image that fails ends that chain early without holding anything back.
+  // its signature to the runner image's (440, where main's longest was 390). Each of those jobs
+  // is held to its own deadline, and a dev-lane image that fails ends that chain early without
+  // holding anything back.
   const longest = chain(names, minutesOf, (name) => needsOf(job(name)));
-  assert.ok(longest <= 480, `a run may hold the group for ${longest} minutes`);
+  assert.ok(longest <= 440, `a run may hold the group for ${longest} minutes`);
 });
 
 /** The jobs `body` waits on. */
