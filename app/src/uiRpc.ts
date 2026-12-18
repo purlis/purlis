@@ -11460,11 +11460,8 @@ export type PassOnShown = {
 	/**  The persona its tasks would run as. */
 	persona: string,
 	state: PassOnState,
-	/**
-	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
-	 *  own name, drawn as text.
-	 */
-	waiting: string[],
+	/**  The tasks waiting on its question, in the order they asked: what an answer names back. */
+	waiting: WaitingShown[],
 	/**
 	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
 	 *  nothing is offered. Null where none does.
@@ -20380,6 +20377,19 @@ export type WaitingProject = {
 	plane: string,
 	chats: number,
 	views: number,
+};
+
+/**  **One task waiting on a root's question** (#9842), as the window lists it. */
+export type WaitingShown = {
+	/**  Its number in the question: what an answer names, and what marks it new in the list. */
+	id: number,
+	/**  The task's own name. A chat's words, drawn as text. */
+	name: string,
+	/**
+	 *  The start of its brief, as one line, so two tasks of one name are told apart. A chat's
+	 *  words, drawn as text.
+	 */
+	brief: string,
 };
 
 /**  A task waiting for disk (design §5.5). */

@@ -179,6 +179,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: false,
         liveness: None,
     };
@@ -1206,6 +1207,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
             finished: false,
             liveness: None,
         },
@@ -1223,6 +1225,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
             finished: false,
             liveness: None,
         },
@@ -1261,6 +1264,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: false,
         liveness: None,
     };
@@ -1357,6 +1361,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         long,
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
+        waits_to_start: false,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
             running: true,
@@ -2105,6 +2110,7 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
         finished: true,
         liveness: None,
     };

@@ -3232,6 +3232,10 @@ fn dispatch_noting(
             &purlis_core::sandbox::policy::Locks::of(root),
         )
         .is_some();
+    // A policy seen forgets every answer, so lifting it asks again (#9842).
+    if held_by_policy {
+        pass_on.policy_holds();
+    }
     let on_a_pool = may_pass_on && runs_on_a_pool(held, wanted, works_in.as_deref());
     // The root whose answer starts it without the sandbox, where one does.
     let mut passed: Option<u32> = None;
@@ -3646,9 +3650,7 @@ fn dispatch_noting(
         held.chats().pass_on().inherits(number, root);
     }
     let passed_on = passed.map(|root| purlis_core::sandbox::OptOut {
-        reason: Some(format!(
-            "passed on from chat {root} by your answer to its question"
-        )),
+        reason: Some(crate::passon::passed_on_reason(root, from)),
     });
     let started = start_on(
         held,

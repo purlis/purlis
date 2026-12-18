@@ -36,6 +36,24 @@ fn shown_of(held: &Held, root: u32) -> crate::passon::PassOnShown {
         .expect("a root")
 }
 
+/// The names of the tasks waiting on root `root`'s question.
+fn names_of(held: &Held, root: u32) -> Vec<String> {
+    shown_of(held, root)
+        .waiting
+        .into_iter()
+        .map(|one| one.name)
+        .collect()
+}
+
+/// The numbers of the tasks waiting on root `root`'s question: what an answer names back.
+fn ids_of(held: &Held, root: u32) -> Vec<u32> {
+    shown_of(held, root)
+        .waiting
+        .into_iter()
+        .map(|one| one.id)
+        .collect()
+}
+
 /// **Whether task `task` was passed nothing**: no root's answer started it without the sandbox.
 /// Read from the pass-on's own record, not from how the run started, which on a system with no
 /// sandbox backend is without the sandbox for every chat.
@@ -70,7 +88,7 @@ fn a_roots_own_persona_task_is_held_for_the_person_and_nothing_starts() {
     assert_eq!(held.chats().open_now().len(), before, "nothing started");
     let shown = shown_of(&held, root);
     assert_eq!(shown.state, crate::passon::PassOnState::Asked);
-    assert_eq!(shown.waiting, vec!["tidy up".to_owned()]);
+    assert_eq!(names_of(&held, root), vec!["tidy up".to_owned()]);
 }
 
 #[test]
@@ -89,7 +107,7 @@ fn a_task_that_joins_is_named_in_the_same_question() {
         "one question"
     );
     assert_eq!(
-        shown_of(&held, root).waiting,
+        names_of(&held, root),
         vec!["measure the fetch".to_owned(), "read the CI log".to_owned()]
     );
 }
@@ -100,7 +118,7 @@ fn run_starts_the_waiting_task_without_the_sandbox_and_it_passes_it_on_in_turn()
     let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
     assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
 
-    let answered = crate::passon::answer(&held, root, true, &["tidy up".to_owned()]);
+    let answered = crate::passon::answer(&held, root, true, &ids_of(&held, root));
     assert!(answered.is_ok(), "{answered:?}");
     let started = settled(&held, &id);
 
@@ -136,7 +154,7 @@ fn keep_starts_the_waiting_task_sandboxed() {
     let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
     assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
 
-    crate::passon::answer(&held, root, false, &["tidy up".to_owned()]).expect("kept");
+    crate::passon::answer(&held, root, false, &ids_of(&held, root)).expect("kept");
     let started = settled(&held, &id);
 
     assert_eq!(started.len(), 1, "{started:?}");
@@ -154,7 +172,8 @@ fn an_answer_to_tasks_the_person_did_not_read_answers_nothing() {
         let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, name);
         assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
     }
-    let refused = crate::passon::answer(&held, root, true, &["one".to_owned()]);
+    let first = ids_of(&held, root)[..1].to_vec();
+    let refused = crate::passon::answer(&held, root, true, &first);
     assert!(refused.is_err(), "{refused:?}");
     assert!(settled(&held, &id).is_empty(), "nothing started");
     assert_eq!(
@@ -409,7 +428,7 @@ fn a_task_started_sandboxed_before_a_run_passes_nothing_on_after_it() {
     let (_plane, _host, _planes, id, held, root) = a_root();
     let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
     assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
-    crate::passon::answer(&held, root, false, &["tidy up".to_owned()]).expect("kept");
+    crate::passon::answer(&held, root, false, &ids_of(&held, root)).expect("kept");
     let kept = settled(&held, &id);
     assert_eq!(kept.len(), 1, "{kept:?}");
     let kept = kept[0];
@@ -572,7 +591,7 @@ fn an_answer_the_audit_log_refuses_changes_nothing() {
     assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
 
     refusing.store(true, std::sync::atomic::Ordering::SeqCst);
-    let refused = crate::passon::answer(&held, root, true, &["tidy up".to_owned()]);
+    let refused = crate::passon::answer(&held, root, true, &ids_of(&held, root));
 
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(
@@ -612,5 +631,134 @@ fn under_a_policy_that_keeps_every_chat_sandboxed_an_answer_is_refused_and_nothi
     assert!(
         !matches!(said, Answer::HeldForTheSandbox { .. }),
         "never asked about: {said:?}"
+    );
+}
+
+// ---- #9842 ------------------------------------------------------------------------------------
+
+/// What chat `asking`'s own list says of its tasks.
+fn listed_for(held: &Held, id: &PlaneId, asking: u32) -> Vec<purlis_core::dispatched::Row> {
+    let Answer::Task(listed) = asks(held, id, asking, What::List) else {
+        panic!("a list")
+    };
+    let Answered::Listed { rows, .. } = *listed else {
+        panic!("a list, not {listed:?}")
+    };
+    rows
+}
+
+#[test]
+fn a_task_waiting_on_the_question_is_in_its_asking_chats_list_with_no_number() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    let rows = listed_for(&held, &id, root);
+
+    let waiting: Vec<_> = rows.iter().filter(|row| row.waits_to_start).collect();
+    assert_eq!(waiting.len(), 1, "{rows:?}");
+    assert_eq!((waiting[0].chat, waiting[0].name.as_str()), (0, "tidy up"));
+    assert_eq!(
+        waiting[0].state,
+        crate::dispatched::waiting_on_the_sandbox(root)
+    );
+    assert!(
+        purlis_core::dispatched::list_text(&rows).contains("no chat yet"),
+        "never said to have a number it does not have"
+    );
+}
+
+#[test]
+fn a_task_let_go_by_a_lapse_that_then_waits_on_memory_still_starts_sandboxed() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let start = 1_000_000;
+    held.chats().pass_on().clock_at(Some(start));
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    // The question lapses while memory is short: it is let go, and waits on memory.
+    held.held_dispatches()
+        .memory()
+        .stand_in(Some(purlis_core::memorypressure::Memory::Short));
+    held.chats().pass_on().clock_at(Some(start + 600));
+    assert!(settled(&held, &id).is_empty(), "it waits on memory now");
+    // Run, answered while it waits there.
+    crate::passon::answer(&held, root, true, &[]).expect("run");
+    held.held_dispatches()
+        .memory()
+        .stand_in(Some(purlis_core::memorypressure::Memory::Enough));
+    let started = Mutex::new(Vec::new());
+    crate::handoff::memory_freed(&held, &id, std::time::Instant::now(), &|arrived| {
+        started.lock().unwrap().push(arrived.session);
+    });
+
+    let started = started.into_inner().unwrap();
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert!(
+        not_passed_on(&held, started[0]),
+        "its lapse holds through the wait"
+    );
+}
+
+#[test]
+fn a_root_restarted_under_a_policy_that_keeps_every_chat_sandboxed_asks_nothing_and_passes_nothing()
+{
+    let (plane, _host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    let manifest = plane.root.join(purlis_core::plane::MANIFEST);
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    std::fs::write(
+        &manifest,
+        format!("{text}[sandbox]\nmode = \"on\"\npolicy = \"never\"\n"),
+    )
+    .expect("the policy");
+    held.chats().ask_restart(root).expect("the person asks");
+
+    // Refused to start at all is an answer too: then nothing runs to be offered anything.
+    let Ok(crate::planes::Restarted::Started(again)) =
+        held.restart_chat(root, STARTING, crate::planes::When::Now)
+    else {
+        return;
+    };
+    assert!(
+        crate::passon::shown(&held)
+            .iter()
+            .all(|one| one.state == crate::passon::PassOnState::NotAsked),
+        "no answer carried into its new run"
+    );
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), again, None, "tidy up");
+    assert!(
+        !matches!(said, Answer::HeldForTheSandbox { .. }),
+        "never asked about: {said:?}"
+    );
+    if let Answer::Dispatched { chat, .. } = said {
+        assert!(not_passed_on(&held, chat), "sandboxed");
+    }
+}
+
+#[test]
+fn a_policy_seen_forgets_the_answer_so_lifting_it_asks_again() {
+    let (plane, _host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    let manifest = plane.root.join(purlis_core::plane::MANIFEST);
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    std::fs::write(
+        &manifest,
+        format!("{text}[sandbox]\nmode = \"on\"\npolicy = \"never\"\n"),
+    )
+    .expect("the policy");
+    let held_task = a_task_of(&held, &id, root, "while held");
+    assert!(
+        not_passed_on(&held, held_task),
+        "precondition: the policy wins"
+    );
+
+    // Lifted.
+    std::fs::write(&manifest, text).expect("the policy lifted");
+
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "after");
+    assert!(
+        matches!(said, Answer::HeldForTheSandbox { .. }),
+        "asked again, not run on the old answer: {said:?}"
     );
 }

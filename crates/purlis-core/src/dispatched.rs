@@ -394,6 +394,10 @@ pub struct Row {
     /// How long ago that note was sent, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noted_secs: Option<u64>,
+    /// **No chat has started for it yet** (#9842): it waits on the person's answer about the
+    /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_to_start: bool,
     /// **Whether it is alive** (#3900): its program running, when it last ran a command or
     /// sent a note, and how it stands across the app's restart, or that it is orphaned by one.
     /// None for a finished task, whose program has ended and is said to have, and on a row
@@ -2579,6 +2583,7 @@ pub fn list_text(rows: &[Row]) -> String {
         };
         let age = match row.age_secs {
             Some(secs) => format!("started {} ago", age_word(Duration::from_secs(secs))),
+            None if row.waits_to_start => "not started yet".to_owned(),
             None => "started before this app did".to_owned(),
         };
         // Where it works in a worktree of its own: the branch purlis cut, and how it stands.
@@ -2596,6 +2601,8 @@ pub fn list_text(rows: &[Row]) -> String {
         // A finished task's program has ended, and that is said: nothing can be sent to it.
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
+            // No chat has started for it yet, so it has no number (#9842).
+            (false, _) if row.waits_to_start => "no chat yet".to_owned(),
             (true, NO_NUMBER_KNOWN) => {
                 "finished earlier, under a chat number no longer known".to_owned()
             }

@@ -23,7 +23,7 @@ describe("a root's row in its chat's menu", () => {
   });
 
   it("offers nothing while tasks wait, so only the Notice that lists them answers", () => {
-    expect(passOnRow(root({ state: "asked", waiting: ["tidy up"] }))).toBeUndefined();
+    expect(passOnRow(root({ state: "asked", waiting: [{ id: 0, name: "tidy up", brief: "" }] }))).toBeUndefined();
   });
 
   it("offers nothing under a policy that keeps every task sandboxed, nor for no root", () => {

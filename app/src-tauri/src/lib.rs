@@ -3375,8 +3375,8 @@ async fn chats_pass_on(
 
 /// **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
 /// of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
-/// waiting on it. Their press in the window alone, audited before anything changes; the tasks
-/// waiting then start, and the asking chats are told.
+/// waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+/// is accepted; the tasks waiting then start, and the asking chats are told.
 #[tauri::command]
 #[specta::specta]
 async fn answer_pass_on(
@@ -3384,7 +3384,7 @@ async fn answer_pass_on(
     plane: PlaneId,
     root: u32,
     run: bool,
-    seen: Vec<String>,
+    seen: Vec<u32>,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
     crate::answer("answer_pass_on", "answering about the sandbox", move || {

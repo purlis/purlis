@@ -88,19 +88,21 @@ export function PassOnNotice({
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
   const confirmButton = useRef<HTMLButtonElement>(null);
-  const listing = root.waiting.join("\n");
+  // The tasks by their numbers (#9842): a task joining under a name already listed is new too.
+  const ids = root.waiting.map((one) => one.id);
+  const listing = ids.join(",");
   const [drawn, setDrawn] = useState(() => ({
     listing,
     at: drawnAt(),
-    names: root.waiting,
-    joined: [] as string[],
+    ids,
+    joined: [] as number[],
   }));
   if (drawn.listing !== listing) {
     setDrawn({
       listing,
       at: drawnAt(),
-      names: root.waiting,
-      joined: root.waiting.filter((name) => !drawn.names.includes(name)),
+      ids,
+      joined: ids.filter((one) => !drawn.ids.includes(one)),
     });
     setSaid(undefined);
   }
@@ -120,7 +122,7 @@ export function PassOnNotice({
     setBusy(true);
     setSaid(undefined);
     void commands
-      .answerPassOn(plane, root.session, run, [...root.waiting])
+      .answerPassOn(plane, root.session, run, ids)
       .then((done) => {
         if (done.status === "error") setSaid(done.error);
         else {
@@ -133,8 +135,7 @@ export function PassOnNotice({
   };
   const name = inertly(root.name);
   const persona = inertly(root.persona);
-  const names = root.waiting.map(inertly);
-  const count = names.length;
+  const count = root.waiting.length;
   const joined = drawn.joined.length;
   const confirmId = `${id}-confirm`;
   const under = (
@@ -173,11 +174,12 @@ export function PassOnNotice({
       )}
       {count > 0 && (
         <ul aria-label="Tasks this answers">
-          {root.waiting.map((one, at) => (
-            // A chat may name two tasks alike: each row is its place in the list.
-            <li key={at}>
-              {names[at]}
-              {drawn.joined.includes(one) && " (new)"}
+          {root.waiting.map((one) => (
+            // A chat may name two tasks alike: the start of each brief tells them apart.
+            <li key={one.id}>
+              {inertly(one.name)}
+              {one.brief !== "" && ` (${inertly(one.brief)})`}
+              {drawn.joined.includes(one.id) && " (new)"}
             </li>
           ))}
         </ul>

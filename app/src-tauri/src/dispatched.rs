@@ -2927,6 +2927,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 long: from.long,
                 last_note: last_note.and_then(|note| note.text.clone()),
                 noted_secs: last_note.map(|note| note.ago(now).as_secs()),
+                waits_to_start: false,
                 liveness: Some(ledger.liveness(listed.session, running, now)),
             })
         })
@@ -2948,6 +2949,9 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
     // **And the ones whose start is under way** (#8371): what a dispatch of the same name
     // is refused for, so listed by the number a cancel takes, never hidden.
     rows.extend(starting_rows(held, asker));
+    // **And the ones waiting on the person's answer about the sandbox** (#9842): no chat yet,
+    // so no number, but never hidden from the chat that asked for them.
+    rows.extend(waiting_on_the_sandbox_rows(held, asker));
     // And the ones nothing brought back at all, orphaned by a restart (#3900), marked so.
     let orphaning = std::time::Instant::now();
     rows.extend(crate::finished::orphans_listed_for(held, asker));
@@ -2984,6 +2988,45 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
+            liveness: None,
+        })
+        .collect()
+}
+
+/// What a task waiting on the person's answer about the sandbox is said to be doing (#9842).
+pub(crate) fn waiting_on_the_sandbox(root: u32) -> String {
+    format!(
+        "waiting on the person's answer about the sandbox, asked on chat {root}'s pane: it has \
+         no chat yet, so no number, and starts on their answer, or sandboxed once nobody has \
+         answered for {} minutes",
+        purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60
+    )
+}
+
+/// **The rows of chat `asker`'s tasks waiting on a question about the sandbox** (#9842), each
+/// under chat 0: no chat has started for it, so a wait or a cancel has no number to take.
+fn waiting_on_the_sandbox_rows(held: &Held, asker: u32) -> Vec<Row> {
+    held.chats()
+        .pass_on()
+        .waiting_of(asker)
+        .into_iter()
+        .map(|waiting| Row {
+            chat: 0,
+            name: waiting.name,
+            persona: waiting.persona,
+            place: Place::PlaneRoot.word().to_owned(),
+            state: waiting_on_the_sandbox(waiting.root),
+            age_secs: None,
+            by_person: false,
+            branch: None,
+            branch_stands: None,
+            notes_waiting: None,
+            finished: false,
+            long: false,
+            last_note: None,
+            noted_secs: None,
+            waits_to_start: true,
             liveness: None,
         })
         .collect()
