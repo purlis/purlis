@@ -136,8 +136,12 @@ export function WorkspaceWriteDialog({
             children: asking.busy ? "Deleting…" : "Move to Trash",
             reserve: ["Move to Trash", "Deleting…"],
             variant: "danger",
-            isDisabled: asking.busy,
-            onPress: onTrash,
+            // Unavailable while it works, never disabled: the keyboard stays on it.
+            "aria-disabled": asking.busy || undefined,
+            "aria-busy": asking.busy,
+            onPress: () => {
+              if (!asking.busy) onTrash();
+            },
           }}
         />
       );

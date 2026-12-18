@@ -135,8 +135,13 @@ export function TaskEndAsk({
   const closeNow = {
     children: "Close now",
     variant: "danger" as const,
-    isDisabled: asked.busy,
-    onPress: () => onAnswer("now"),
+    // Unavailable while it is answered, never disabled: the keyboard stays on the answer
+    // pressed, for a refusal.
+    "aria-disabled": asked.busy || undefined,
+    "aria-busy": asked.busy,
+    onPress: () => {
+      if (!asked.busy) onAnswer("now");
+    },
   };
   return (
     <AlertDialog
@@ -153,8 +158,11 @@ export function TaskEndAsk({
             alternative: closeNow,
             main: {
               children: "Stop and get its report",
-              isDisabled: asked.busy,
-              onPress: () => onAnswer("report"),
+              "aria-disabled": asked.busy || undefined,
+              "aria-busy": asked.busy,
+              onPress: () => {
+                if (!asked.busy) onAnswer("report");
+              },
               className: "default-answer",
             },
           }

@@ -112,7 +112,11 @@ export function AnswerPanel({
         answers
           ? {
               children: "Send",
-              isDisabled: sending || shut !== undefined,
+              // Unavailable while it sends, never disabled: the keyboard stays on it, for a
+              // refusal. `send` itself refuses a second press.
+              isDisabled: shut !== undefined,
+              "aria-disabled": sending || undefined,
+              "aria-busy": sending,
               onPress: () => void send(),
             }
           : undefined

@@ -555,8 +555,12 @@ export function DeleteDialog({
         children: busy ? "Deleting…" : "Delete",
         reserve: ["Delete", "Deleting…"],
         variant: "danger",
-        isDisabled: busy,
-        onPress: onDelete,
+        // Unavailable while it deletes, never disabled: the keyboard stays on it, for a refusal.
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (!busy) onDelete();
+        },
       }}
       data-testid="skill-delete"
     >

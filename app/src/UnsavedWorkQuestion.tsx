@@ -61,13 +61,22 @@ export function LeaveQuestion({
       alternative={{
         children: "Discard and leave",
         variant: "danger",
-        isDisabled: busy,
-        onPress: onDiscard,
+        // Unavailable while either answer works, never disabled: the keyboard stays on the one
+        // pressed, for a refusal.
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (!busy) onDiscard();
+        },
       }}
       main={{
         children: "Save and leave",
-        isDisabled: busy || blocked || checking,
-        onPress: onSave,
+        isDisabled: blocked || checking,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (!busy) onSave();
+        },
       }}
     >
       {refused !== undefined && (

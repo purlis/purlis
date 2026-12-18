@@ -97,6 +97,7 @@ export function ArtifactLinkDialog({
   }
   const host = link.host;
   const open = (always: boolean) => {
+    if (busy) return;
     setBusy(true);
     setFailed(null);
     commands.artifactLinkOpen(link.label, always).then(
@@ -115,11 +116,19 @@ export function ArtifactLinkDialog({
     <Dialog
       title={`Open a link to ${host}?`}
       description={`This artifact links to a page on ${host}, outside purlis. It opens in your browser.`}
-      main={{ children: "Open", isDisabled: busy, onPress: () => open(false) }}
+      // Unavailable while it opens, never disabled: the keyboard stays on the one pressed, for a
+      // refusal.
+      main={{
+        children: "Open",
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => open(false),
+      }}
       alternative={{
         children: `Always open ${host}`,
         variant: "grants",
-        isDisabled: busy,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => open(true),
       }}
       initialFocus="cancel"

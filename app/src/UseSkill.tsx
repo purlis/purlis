@@ -166,8 +166,12 @@ export function UseSkill({
             main: {
               children: busy ? "Typing…" : "Type it",
               reserve: ["Type it", "Typing…"],
-              isDisabled: busy,
-              onPress: () => onUse(picked.name, values),
+              // Unavailable while it types, never disabled: the keyboard stays on it.
+              "aria-disabled": busy || undefined,
+              "aria-busy": busy,
+              onPress: () => {
+                if (!busy) onUse(picked.name, values);
+              },
             },
           })}
     >

@@ -888,8 +888,12 @@ export function Health({
         main={{
           children: "Check again",
           variant: "secondary",
-          isDisabled: running,
-          onPress: () => run(true),
+          // Unavailable while it checks, never disabled: the keyboard stays on it.
+          "aria-disabled": running || undefined,
+          "aria-busy": running,
+          onPress: () => {
+            if (!running) run(true);
+          },
         }}
       >
         <p className="honest" id="doctor-depth">

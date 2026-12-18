@@ -442,6 +442,7 @@ export function ExportDialog({
   const [refused, setRefused] = useState<string>();
   const stops = read?.data?.stops ?? [];
   const save = async () => {
+    if (saving) return;
     setSaving(true);
     setRefused(undefined);
     try {
@@ -462,7 +463,10 @@ export function ExportDialog({
       description={writes(name, read?.data)}
       main={{
         children: "Choose where to save…",
-        isDisabled: saving || read === undefined || stops.length > 0,
+        // Unavailable while it saves, never disabled: the keyboard stays on it, for a refusal.
+        isDisabled: read === undefined || stops.length > 0,
+        "aria-disabled": saving || undefined,
+        "aria-busy": saving,
         tooltip: stops.length > 0 ? "Fix what stops it first." : undefined,
         onPress: () => void save(),
       }}

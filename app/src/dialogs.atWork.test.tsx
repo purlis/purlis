@@ -3,7 +3,7 @@
 
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { DeleteVault } from "./DeleteVault";
 import { DeleteWorkspace } from "./DeleteWorkspace";
@@ -91,10 +91,37 @@ describe("Remove from workspace (#630)", () => {
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Remove from workspace" }));
-    expect(await screen.findByRole("button", { name: "Removing…" })).toBeDisabled();
+    const removing = await screen.findByRole("button", { name: "Removing…" });
+    expect(removing).toHaveAttribute("aria-disabled", "true");
+    expect(removing).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await userEvent.keyboard("{Escape}");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the keyboard on its act through a refusal, and is pressed once (#9835)", async () => {
+    let refuse: (why: unknown) => void = none;
+    const asked: string[] = [];
+    mockIPC((cmd) => {
+      asked.push(cmd);
+      return new Promise((_, no) => (refuse = no));
+    });
+    render(
+      <RemoveFromWorkspace plane="ops" workspace="alpha" repo="svc" onClose={none} onDone={none} />,
+    );
+    // It opens on Cancel, the safe answer; the person moves to the act and presses Return.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+    const remove = screen.getByRole("button", { name: "Remove from workspace" });
+    act(() => remove.focus());
+    await userEvent.keyboard("{Enter}");
+    const removing = await screen.findByRole("button", { name: "Removing…" });
+    expect(removing).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(asked.filter((cmd) => cmd === "drop_repo_membership")).toHaveLength(1);
+
+    act(() => refuse("the workspace is not yours"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the workspace is not yours");
+    expect(screen.getByRole("button", { name: "Remove from workspace" })).toHaveFocus();
   });
 });
 
