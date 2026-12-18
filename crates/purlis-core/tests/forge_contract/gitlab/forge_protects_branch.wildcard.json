@@ -1,0 +1,21 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, for hotfix/1, not made yet, which the wildcard rule hotfix/* covers",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 1, \"name\": \"main\", \"push_access_levels\": [{\"id\": 10, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 11, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"allow_force_push\": false, \"code_owner_approval_required\": false}, {\"id\": 2, \"name\": \"hotfix/*\", \"push_access_levels\": [{\"id\": 20, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 21, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"allow_force_push\": false, \"code_owner_approval_required\": false, \"inherited\": true}]",
+        "err": ""
+      }
+    }
+  ]
+}
