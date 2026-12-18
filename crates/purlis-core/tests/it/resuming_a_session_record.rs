@@ -687,3 +687,21 @@ fn beside() -> &'static std::path::Path {
     ONE.get_or_init(|| tempfile::tempdir().expect("a folder for the stand-ins"))
         .path()
 }
+
+/// #9794: a Resume is readied as its caller readies a start, so the window readies one that goes
+/// to a pool for the pool's runner.
+#[test]
+fn a_resume_is_readied_for_where_the_window_says_it_starts() {
+    purlis_core::unsteered!();
+    let plane = Plane::new();
+    plane.declares("claude");
+    let shown = plane.record(Some("claude"), Some(ID), Some("steward"));
+
+    let there = sessionresume::ready_by(plane.root(), &shown, "steward 9", false, &|start| {
+        purlis_core::start::ready_for_a_runner(start, plane.root())
+    })
+    .expect("it starts");
+
+    assert!(there.ready.for_a_runner);
+    assert_eq!(there.ready.args, ["--resume", ID, "--name", "steward 9"]);
+}
