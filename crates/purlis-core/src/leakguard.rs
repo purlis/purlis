@@ -1685,7 +1685,84 @@ fn spells_the_state_folder(text: &str) -> bool {
         ))
         .expect("the state name's tails compile")
     });
-    head.is_match(&unquoted) && tail.is_match(&unquoted)
+    if head.is_match(&unquoted) && tail.is_match(&unquoted) {
+        return true;
+    }
+    // A name spelt from the values the text sets, the positionals `set --` gives too
+    // (`a=.; b=…; $a$b`, `${x/q/p}`).
+    if unquoted.contains('$') && unquoted.contains(['=', '-']) {
+        let spelt = spelt_with(&unquoted, &values_set_in(&unquoted));
+        if spelt != unquoted && spelt.contains('.') && spelt_regex_matches(&spelt) {
+            return true;
+        }
+    }
+    // A glob that may match a dot folder, followed by the rest of the name (`?…` where the line
+    // lets a glob match a dot).
+    static DOTTED: OnceLock<Regex> = OnceLock::new();
+    lets_a_glob_match_a_dot_folder(&unquoted)
+        && DOTTED
+            .get_or_init(|| {
+                let tails = state_name_pieces(|name| {
+                    (0..name.len() - 1).map(|n| name[n..].to_owned()).collect()
+                });
+                Regex::new(&format!(r"(?i)[*?\]](?:{tails})(?:$|[^\w.])"))
+                    .expect("the state name's dotted tails compile")
+            })
+            .is_match(&unquoted)
+}
+
+/// Whether `text`, a name already spelt, holds the state folder's name after a dot.
+fn spelt_regex_matches(text: &str) -> bool {
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    NAMED
+        .get_or_init(|| {
+            let states = crate::names::state_alternation();
+            Regex::new(&format!(r"(?i)\.(?:{states}|edm)")).expect("the state names compile")
+        })
+        .is_match(text)
+}
+
+/// The values the text `text` gives its variables, as written (`name=value`, `name+=value`, the
+/// end of each, [`HELD_TAIL`]), and the positionals `set --` gives: read once, in its length.
+fn values_set_in(text: &str) -> HashMap<String, String> {
+    static ASSIGNED: OnceLock<Regex> = OnceLock::new();
+    static POSITIONALS: OnceLock<Regex> = OnceLock::new();
+    let assigned = ASSIGNED.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])([A-Za-z_]\w*)(\+?)=([^\s;&|()]*)")
+            .expect("the assignment pattern compiles")
+    });
+    let positionals = POSITIONALS.get_or_init(|| {
+        Regex::new(r"(?:^|[\s;&|(])set\s+--((?:[ \t]+[^\s;&|()]+)*)")
+            .expect("the positionals pattern compiles")
+    });
+    let mut values: HashMap<String, String> = HashMap::new();
+    for found in assigned.captures_iter(text) {
+        let held = values.entry(found[1].to_owned()).or_default();
+        if found[2].is_empty() {
+            held.clear();
+        }
+        held.push_str(&found[3]);
+        keep_the_tail(held);
+    }
+    for found in positionals.captures_iter(text) {
+        for (k, word) in found[1].split_whitespace().enumerate() {
+            let mut held = word.to_owned();
+            keep_the_tail(&mut held);
+            values.insert((k + 1).to_string(), held);
+        }
+    }
+    values
+}
+
+/// `held` cut to its last [`HELD_TAIL`] bytes.
+fn keep_the_tail(held: &mut String) {
+    if held.len() > HELD_TAIL {
+        let mut cut = held.len() - HELD_TAIL;
+        while !held.is_char_boundary(cut) {
+            cut += 1;
+        }
+        held.replace_range(..cut, "");
+    }
 }
 
 /// An alternation of `pieces` of each spelling of the state folder's name without its dot, and
@@ -3185,6 +3262,15 @@ impl Inward<'_> {
         } else {
             Vec::new()
         };
+        // How deep in groups and subshells each segment stands (#9753).
+        let mut depths: Vec<usize> = if parsed {
+            joined
+                .iter()
+                .map(|seg| seg.subshells + seg.groups)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut piped: Vec<bool> = if parsed {
             joined
                 .iter()
@@ -3222,6 +3308,7 @@ impl Inward<'_> {
                 runs.clear();
                 compounds.clear();
                 subshells.clear();
+                depths.clear();
                 piped.clear();
             }
         }
@@ -3266,16 +3353,18 @@ impl Inward<'_> {
         line.redefines |= !self.functions.is_empty()
             || line.doubts.not_builtin
             || segments.iter().flatten().any(|w| renames_programs(w));
-        // Which segments hand their output on to a program that may open the names in it.
-        let mut fed_on = vec![false; segments.len()];
-        if line.near {
-            for k in (0..segments.len().saturating_sub(1)).rev() {
-                // The list is of what only filters the names, so a program nobody has thought
-                // of takes them (#9753).
-                let filters = !line.redefines && plain_filter(&segments[k + 1]);
-                fed_on[k] = piped.get(k) == Some(&true) && (!filters || fed_on[k + 1]);
-            }
+        // A text that holds, in quotes, a substitution naming a protected path or the state
+        // folder: a builtin's own expansion may run it (`${x@P}`, a subscript), and no
+        // program's word shows it (#9753).
+        if line.near && quoted_substitution_names_one(&stripped) {
+            return Some(HANDED_REASON.to_owned());
         }
+        // Which segments hand their output on to a program that may open the names in it.
+        let fed_on = if line.near {
+            handed_on(&segments, &piped, &depths, line.redefines)
+        } else {
+            vec![false; segments.len()]
+        };
         // Where the shell may stand when a substitution runs: every directory a segment starts
         // in.
         let mut heres: Vec<String> = Vec::new();
@@ -3374,6 +3463,7 @@ fn holders_of(
     });
     let mut holders = std::collections::HashSet::new();
     let mut values: HashMap<&str, String> = HashMap::new();
+    let mut positionals: Vec<(String, String)> = Vec::new();
     let mut named = false;
     for seg in segments {
         for word in seg {
@@ -3382,19 +3472,19 @@ fn holders_of(
                     Some(name) => (name, true),
                     None => (left, false),
                 };
+                // An element of an array is its array (`a[0]=…`), and a list is its values
+                // (`a=(…)`).
+                let name = name.split('[').next().unwrap_or(name);
+                let value = value
+                    .strip_prefix('(')
+                    .map_or(value, |inner| inner.strip_suffix(')').unwrap_or(inner));
                 if is_a_name(name) {
                     let held = values.entry(name).or_default();
                     if !adds {
                         held.clear();
                     }
                     held.push_str(value);
-                    if held.len() > HELD_TAIL {
-                        let mut cut = held.len() - HELD_TAIL;
-                        while !held.is_char_boundary(cut) {
-                            cut += 1;
-                        }
-                        held.replace_range(..cut, "");
-                    }
+                    keep_the_tail(held);
                     if names_one(value) || names_one(held) {
                         holders.insert(name.to_owned());
                     }
@@ -3407,11 +3497,22 @@ fn holders_of(
             }
             named |= names_one(word);
         }
+        let it = shellwrap::split_env_chdir(seg);
+        let rest = it.argv.get(1..).unwrap_or_default();
+        // `set --` gives the positionals their values.
+        if base_lower(&it.prog) == "set" && rest.first().is_some_and(|w| w == "--") {
+            positionals.clear();
+            for (k, word) in rest[1..].iter().enumerate() {
+                let mut held = word.clone();
+                keep_the_tail(&mut held);
+                positionals.push(((k + 1).to_string(), held));
+            }
+        }
         if !seg.iter().any(|w| names_one(w)) {
             continue;
         }
-        let it = shellwrap::split_env_chdir(seg);
-        let rest = it.argv.get(1..).unwrap_or_default();
+        // An element of an array is its array.
+        let array = |name: &str| name.split('[').next().unwrap_or(name).to_owned();
         match base_lower(&it.prog).as_str() {
             "printf" => {
                 for (k, word) in rest.iter().enumerate() {
@@ -3420,13 +3521,18 @@ fn holders_of(
                     } else {
                         word.strip_prefix("-v")
                     };
-                    if let Some(name) = name.filter(|name| is_a_name(name)) {
-                        holders.insert(name.to_owned());
+                    if let Some(name) = name.map(array).filter(|name| is_a_name(name)) {
+                        holders.insert(name);
                     }
                 }
             }
             "read" => {
-                holders.extend(rest.iter().filter(|w| is_a_name(w)).map(String::to_owned));
+                holders.extend(
+                    rest.iter()
+                        .map(String::as_str)
+                        .map(array)
+                        .filter(|w| is_a_name(w)),
+                );
             }
             _ => {}
         }
@@ -3439,10 +3545,11 @@ fn holders_of(
             .map(str::to_owned),
         );
     }
-    let values = values
+    let mut values: HashMap<String, String> = values
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
+    values.extend(positionals);
     (holders, values)
 }
 
@@ -3460,17 +3567,28 @@ fn spelt_with(word: &str, values: &HashMap<String, String>) -> String {
             Some(inner) => (true, inner),
             None => (false, after),
         };
-        let end = inner
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .unwrap_or(inner.len());
-        let closes = !braced || inner[end..].starts_with('}');
-        match values
+        // `$10` is `$1` and a `0`; `${10}` is the tenth.
+        let end = if !braced && inner.starts_with(|c: char| c.is_ascii_digit()) {
+            1
+        } else {
+            inner
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(inner.len())
+        };
+        let spelt = values
             .get(&inner[..end])
-            .filter(|_| end > 0 && closes && out.len() < budget)
-        {
-            Some(value) => {
-                out.push_str(value);
-                rest = &inner[end + usize::from(braced)..];
+            .filter(|_| end > 0 && out.len() < budget)
+            .and_then(|value| {
+                if !braced {
+                    return Some((value.clone(), end));
+                }
+                let (operated, close) = operated_on(value, &inner[end..])?;
+                Some((operated, end + close + 1))
+            });
+        match spelt {
+            Some((value, used)) => {
+                out.push_str(&value);
+                rest = &inner[used..];
             }
             None => {
                 out.push('$');
@@ -3480,6 +3598,52 @@ fn spelt_with(word: &str, values: &HashMap<String, String>) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `value` as `${name<op>}` gives it, where `op` (the text after the name, to the brace that
+/// closes it) is nothing, or a replacement (`/a/b`, `//a/b`) or a trim (`#a`, `%a`) of a plain
+/// pattern; and where that brace stands in `op`. `None` for anything else.
+fn operated_on(value: &str, op: &str) -> Option<(String, usize)> {
+    // Looked for over a bounded stretch, so a word of many open braces is read in its length.
+    let close = op
+        .char_indices()
+        .take(HELD_TAIL)
+        .find(|(_, c)| *c == '}')?
+        .0;
+    let op = &op[..close];
+    let plain = |pattern: &str| !pattern.contains(['*', '?', '[', '\\', '$', '`', '{']);
+    let operated = if op.is_empty() {
+        value.to_owned()
+    } else if let Some(rest) = op.strip_prefix('/') {
+        let (all, rest) = match rest.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let (pattern, with) = rest.split_once('/').unwrap_or((rest, ""));
+        if pattern.is_empty() || !plain(pattern) || !plain(with) {
+            return None;
+        }
+        if all {
+            value.replace(pattern, with)
+        } else {
+            value.replacen(pattern, with, 1)
+        }
+    } else if let Some(pattern) = op.strip_prefix('#') {
+        let pattern = pattern.strip_prefix('#').unwrap_or(pattern);
+        if !plain(pattern) {
+            return None;
+        }
+        value.strip_prefix(pattern).unwrap_or(value).to_owned()
+    } else if let Some(pattern) = op.strip_prefix('%') {
+        let pattern = pattern.strip_prefix('%').unwrap_or(pattern);
+        if !plain(pattern) {
+            return None;
+        }
+        value.strip_suffix(pattern).unwrap_or(value).to_owned()
+    } else {
+        return None;
+    };
+    (operated.len() <= 4 * HELD_TAIL).then_some((operated, close))
 }
 
 /// Whether the segment `seg` puts one of `holders` in the environment of the programs after it:
@@ -3499,7 +3663,17 @@ fn exports_one(seg: &[String], holders: &std::collections::HashSet<String>) -> b
     match base_lower(&it.prog).as_str() {
         "export" => names_a_holder(),
         "declare" | "typeset" | "local" | "readonly" => flagged('x') && names_a_holder(),
-        "set" => flagged('a') || args.iter().any(|w| w == "allexport"),
+        // `set -a`, and the option by its name in any spelling (`set -o allexport`, zsh's
+        // `setopt ALL_EXPORT`, `shopt -so allexport`).
+        "set" | "setopt" | "shopt" => {
+            (base_lower(&it.prog) == "set" && flagged('a'))
+                || args.iter().any(|w| {
+                    w.chars()
+                        .filter(|c| *c != '_')
+                        .collect::<String>()
+                        .eq_ignore_ascii_case("allexport")
+                })
+        }
         _ => false,
     }
 }
@@ -3524,7 +3698,12 @@ fn reads_a_holder(word: &str, holders: &std::collections::HashSet<String>) -> bo
                     .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                     .unwrap_or(after.len())
             };
-            holders.contains(&after[..end])
+            let name = &after[..end];
+            // Every positional is one where the first is (`${10}`).
+            holders.contains(name)
+                || (!name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_digit())
+                    && holders.contains("1"))
         })
 }
 
@@ -3576,58 +3755,594 @@ fn can_be_spelt(word: &str, assigned: &std::collections::HashSet<&str>) -> bool 
     })
 }
 
-/// Programs that, taking names on their input, only filter, count or show them, and open
-/// none: [`plain_filter`].
-const PLAIN_FILTERS: [&str; 16] = [
-    "head", "tail", "sort", "uniq", "wc", "cut", "tr", "grep", "cat", "less", "more", "column",
-    "nl", "jq", "sed", "awk",
+/// Which of `segments` hand their output on to a program that may open the names in it
+/// (#9753): piped into anything but a plain filter, or into one that hands it on; written to a
+/// file where a later segment of the same text may open that; and every segment of a group, a
+/// subshell or a loop whose output is handed on so. `depths` says how deep in groups and
+/// subshells each stands.
+fn handed_on(
+    segments: &[Vec<String>],
+    piped: &[bool],
+    depths: &[usize],
+    redefines: bool,
+) -> Vec<bool> {
+    let count = segments.len();
+    let mut fed = vec![false; count];
+    // The variables the text sets, whose values a filter's word may read.
+    let mut assigned: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for seg in segments {
+        assigned.extend(seg.iter().filter_map(|w| {
+            let (left, _) = w.split_once('=')?;
+            let name = left.strip_suffix('+').unwrap_or(left);
+            let name = name.split('[').next().unwrap_or(name);
+            is_a_name(name).then(|| name.to_owned())
+        }));
+        let it = shellwrap::split_env_chdir(seg);
+        let rest = it.argv.get(1..).unwrap_or_default();
+        match base_lower(&it.prog).as_str() {
+            "read" | "readarray" | "mapfile" => assigned.extend(
+                rest.iter()
+                    .filter(|w| !w.starts_with('-') && is_a_name(w))
+                    .cloned(),
+            ),
+            "printf" => assigned.extend(
+                rest.iter()
+                    .zip(rest.iter().skip(1))
+                    .filter(|(flag, _)| *flag == "-v")
+                    .map(|(_, name)| name.split('[').next().unwrap_or(name).to_owned()),
+            ),
+            _ => {}
+        }
+    }
+    for k in (0..count.saturating_sub(1)).rev() {
+        // The list is of what only filters the names, so a program nobody has thought of
+        // takes them.
+        let filters = !redefines && plain_filter(&segments[k + 1], &assigned);
+        fed[k] = piped.get(k) == Some(&true) && (!filters || fed[k + 1]);
+    }
+    // Names written to a file are handed on where a later segment may open it; with none, the
+    // file is the next call's, and that is the sandbox's.
+    let mut opens_later = false;
+    for k in (0..count).rev() {
+        if opens_later && writes_out(&segments[k]) {
+            fed[k] = true;
+        }
+        opens_later |= may_open(&segments[k]);
+    }
+    // A group's or a subshell's output is that of each segment in it: the pipe or the
+    // redirection after its close belongs to the segment the close ends.
+    let depth = |k: usize| depths.get(k).copied().unwrap_or(0);
+    let mut over: Option<usize> = None;
+    for k in (0..count).rev() {
+        if let Some(outer) = over {
+            if depth(k) > outer {
+                fed[k] = true;
+            } else {
+                over = None;
+            }
+        }
+        if fed[k] && k > 0 && depth(k - 1) > depth(k) {
+            over = Some(over.map_or(depth(k), |outer| outer.min(depth(k))));
+        }
+    }
+    // A loop's or a conditional's output is that of every command in it.
+    let closes = |seg: &Vec<String>| {
+        seg.first()
+            .is_some_and(|w| matches!(w.as_str(), "done" | "fi" | "esac"))
+    };
+    if let Some(last) = (0..count).rev().find(|k| fed[*k] && closes(&segments[*k])) {
+        fed[..last].fill(true);
+    }
+    fed
+}
+
+/// Whether `text` holds, in single quotes, a command substitution that names a protected path
+/// or the state folder (#9753): text a builtin's own expansion may run (`${x@P}`, `(e)`, an
+/// arithmetic subscript), which no program's word shows. Read once, in its length.
+fn quoted_substitution_names_one(text: &str) -> bool {
+    if !text.contains('\'') || !(text.contains("$(") || text.contains('`')) {
+        return false;
+    }
+    let runs_a_named = |quoted: &str| {
+        (quoted.contains("$(") || quoted.contains('`'))
+            && (names_one(quoted)
+                || quoted
+                    .split(|c: char| c.is_whitespace() || "\"'|;&()<>[]=`$".contains(c))
+                    .any(names_one))
+    };
+    let (mut single, mut double, mut escaped) = (false, false, false);
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        if single {
+            if c == '\'' {
+                if runs_a_named(&text[start..at]) {
+                    return true;
+                }
+                single = false;
+            }
+            continue;
+        }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match c {
+            '\\' => escaped = true,
+            '"' => double = !double,
+            '\'' if !double => {
+                single = true;
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    single && runs_a_named(&text[start..])
+}
+
+/// Whether `word` holds a segment that a glob at its start lets match a dot folder that is the
+/// state folder (`?…`, `*…`, `[.]…`, a zsh qualifier after it): read where the line lets a glob
+/// match a dot (#9753).
+fn dotted_by_a_glob(word: &str) -> bool {
+    word.split('/').any(|segment| {
+        let rest = if let Some(rest) = segment.strip_prefix(['?', '*']) {
+            rest
+        } else if segment.starts_with('[') {
+            match segment.find(']') {
+                Some(close) => &segment[close + 1..],
+                None => return false,
+            }
+        } else {
+            return false;
+        };
+        let rest = match rest.rfind('(') {
+            Some(open) if rest.ends_with(')') => &rest[..open],
+            _ => rest,
+        };
+        !rest.is_empty() && names_one(&format!(".{rest}"))
+    })
+}
+
+/// A program that, taking names on its input, only filters, counts or shows them, and opens
+/// none ([`plain_filter`]): the words it is known to take. Any other word makes it something
+/// else.
+struct Filter {
+    /// Its names.
+    names: &'static [&'static str],
+    /// Its one-letter options that take no value.
+    flags: &'static str,
+    /// Its one-letter options that take a value, glued or the next word.
+    valued: &'static str,
+    /// Its long options; one that takes a value ends in `=`, and takes it glued or as the next
+    /// word.
+    long: &'static [&'static str],
+    /// How many operands it takes: a pattern, a script or the sets of `tr`. Never a file.
+    operands: usize,
+}
+
+/// The plain filters (#9753). None takes a file to read or write, a program to run, or a list
+/// of files.
+const FILTERS: &[Filter] = &[
+    Filter {
+        names: &["head", "tail"],
+        flags: "qvfF",
+        valued: "nc",
+        long: &[
+            "--lines=",
+            "--bytes=",
+            "--quiet",
+            "--silent",
+            "--verbose",
+            "--follow",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["sort"],
+        flags: "bdfgiMhnRrcCsuVz",
+        valued: "ktS",
+        long: &[
+            "--reverse",
+            "--numeric-sort",
+            "--unique",
+            "--key=",
+            "--field-separator=",
+            "--human-numeric-sort",
+            "--version-sort",
+            "--ignore-case",
+            "--stable",
+            "--general-numeric-sort",
+            "--zero-terminated",
+            "--dictionary-order",
+            "--month-sort",
+            "--ignore-leading-blanks",
+            "--check",
+            "--buffer-size=",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["uniq"],
+        flags: "cdDiuz",
+        valued: "fsw",
+        long: &[
+            "--count",
+            "--repeated",
+            "--unique",
+            "--ignore-case",
+            "--zero-terminated",
+            "--skip-fields=",
+            "--skip-chars=",
+            "--check-chars=",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["wc"],
+        flags: "lwcmL",
+        valued: "",
+        long: &[
+            "--lines",
+            "--words",
+            "--bytes",
+            "--chars",
+            "--max-line-length",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["cut"],
+        flags: "snz",
+        valued: "dfcb",
+        long: &[
+            "--delimiter=",
+            "--fields=",
+            "--characters=",
+            "--bytes=",
+            "--only-delimited",
+            "--complement",
+            "--output-delimiter=",
+            "--zero-terminated",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["tr"],
+        flags: "cdsCt",
+        valued: "",
+        long: &[
+            "--delete",
+            "--squeeze-repeats",
+            "--complement",
+            "--truncate-set1",
+        ],
+        operands: 2,
+    },
+    Filter {
+        names: &["grep", "egrep", "fgrep"],
+        flags: "iyvwxcnhHloqsEFGPzZaUbT",
+        valued: "eABCm",
+        long: &[
+            "--ignore-case",
+            "--invert-match",
+            "--word-regexp",
+            "--line-regexp",
+            "--count",
+            "--line-number",
+            "--only-matching",
+            "--quiet",
+            "--silent",
+            "--extended-regexp",
+            "--fixed-strings",
+            "--perl-regexp",
+            "--null-data",
+            "--regexp=",
+            "--max-count=",
+            "--after-context=",
+            "--before-context=",
+            "--context=",
+            "--color",
+            "--colour",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["rg"],
+        flags: "iIvwxcnNloqsSFPzaUH",
+        valued: "eABCm",
+        long: &[
+            "--ignore-case",
+            "--smart-case",
+            "--case-sensitive",
+            "--invert-match",
+            "--word-regexp",
+            "--line-regexp",
+            "--count",
+            "--line-number",
+            "--no-line-number",
+            "--only-matching",
+            "--quiet",
+            "--fixed-strings",
+            "--regexp=",
+            "--max-count=",
+            "--after-context=",
+            "--before-context=",
+            "--context=",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["cat"],
+        flags: "nbsetvAETu",
+        valued: "",
+        long: &[
+            "--number",
+            "--number-nonblank",
+            "--squeeze-blank",
+            "--show-all",
+            "--show-ends",
+            "--show-tabs",
+            "--show-nonprinting",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["tac"],
+        flags: "br",
+        valued: "s",
+        long: &["--before", "--regex", "--separator="],
+        operands: 0,
+    },
+    Filter {
+        names: &["column"],
+        flags: "tx",
+        valued: "cs",
+        long: &[],
+        operands: 0,
+    },
+    Filter {
+        names: &["nl"],
+        flags: "p",
+        valued: "bdfhilnsvw",
+        long: &[],
+        operands: 0,
+    },
+    Filter {
+        names: &["jq"],
+        flags: "rcsRnejaSC",
+        valued: "",
+        long: &[
+            "--raw-output",
+            "--compact-output",
+            "--slurp",
+            "--raw-input",
+            "--null-input",
+            "--exit-status",
+            "--join-output",
+            "--ascii-output",
+            "--sort-keys",
+            "--tab",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["fzf"],
+        flags: "ei",
+        valued: "fq",
+        long: &[
+            "--filter=",
+            "--query=",
+            "--exact",
+            "--no-sort",
+            "--ignore-case",
+        ],
+        operands: 0,
+    },
+    Filter {
+        names: &["sed", "gsed"],
+        flags: "nEruzs",
+        valued: "el",
+        long: &[
+            "--quiet",
+            "--silent",
+            "--regexp-extended",
+            "--null-data",
+            "--separate",
+            "--posix",
+            "--sandbox",
+            "--debug",
+            "--expression=",
+            "--line-length=",
+        ],
+        operands: 1,
+    },
+    Filter {
+        names: &["awk", "gawk", "mawk", "nawk"],
+        flags: "",
+        valued: "Fv",
+        long: &[],
+        operands: 1,
+    },
 ];
 
-/// What in an awk script may run a command, open a file or take more files to read.
+/// What in an awk script may run a command, open a file or take more files to read, read
+/// strictly: a comparison's `>` and a logical `|` count.
 const AWK_REACHES: [&str; 10] = [
     "system", "getline", "|", ">", "ARGV", "ARGC", "@", "close", "fflush", "ENVIRON",
 ];
 
+/// Whether the awk script `script` may run a command, open a file or take more files to read:
+/// one of [`AWK_REACHES`], where a `>` or a `|` counts after a `print` only, which is where it
+/// sends the output on (`$5 > 100` compares).
+fn awk_reaches(script: &str) -> bool {
+    AWK_REACHES
+        .iter()
+        .filter(|reach| !matches!(**reach, "|" | ">"))
+        .any(|reach| script.contains(reach))
+        || script
+            .find("print")
+            .is_some_and(|at| script[at..].contains(['>', '|']))
+}
+
+/// Whether `word` reads a variable whose name is in `names` (`$o`, `${s}`, `"$s|a|b|"`).
+fn reads_one_of(word: &str, names: &std::collections::HashSet<String>) -> bool {
+    !names.is_empty()
+        && word.split('$').skip(1).any(|after| {
+            let after = after.strip_prefix('{').unwrap_or(after);
+            let end = after
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(after.len());
+            names.contains(&after[..end])
+        })
+}
+
+/// Whether `word` is a redirection, and whether its target is the next word.
+fn redirection(word: &str) -> Option<bool> {
+    let ops = word.trim_start_matches(|c: char| c.is_ascii_digit());
+    let ops = ops.strip_prefix('&').unwrap_or(ops);
+    let target = ops.trim_start_matches(['<', '>', '&', '|']);
+    (target.len() < ops.len()).then_some(target.is_empty())
+}
+
 /// Whether the segment `seg`, taking names on its input, only filters them (#9753): one of
-/// [`PLAIN_FILTERS`] named as itself, writing no file, told to read no list of files, and, for
-/// `sed` and `awk`, with a script that can open or run nothing.
-fn plain_filter(seg: &[String]) -> bool {
+/// [`FILTERS`] named as itself and run by nothing in front of it, writing no file, and given
+/// only words its grammar knows, plain: options, and at most its pattern or its script, which
+/// for `sed` and `awk` can open or run nothing. No word is a substitution or reads a variable
+/// the text sets (`assigned`), which may hold anything.
+fn plain_filter(seg: &[String], assigned: &std::collections::HashSet<String>) -> bool {
     let it = shellwrap::split_env_chdir(seg);
     let base = base_lower(&it.prog);
-    let args = it.argv.get(1..).unwrap_or_default();
-    let scripted = matches!(
-        base.as_str(),
-        "sed" | "gsed" | "awk" | "gawk" | "mawk" | "nawk"
-    );
+    let Some(filter) = FILTERS.iter().find(|f| f.names.contains(&base.as_str())) else {
+        return false;
+    };
     // Run by nothing in front of it but assignments: `xargs cat` runs `cat` on the names.
-    PLAIN_FILTERS.contains(&base.as_str())
-        && it.taken.iter().all(|word| assigns(word).is_some())
+    if !(it.taken.iter().all(|word| assigns(word).is_some())
         && is_that_program(&it.prog)
-        && !writes_out(seg)
-        && !args.iter().any(|w| {
-            w.starts_with("--f") || w.contains("/dev/stdin") || (scripted && w.starts_with("-f"))
-        })
-        && match base.as_str() {
-            "sed" => args
+        && !writes_out(seg))
+    {
+        return false;
+    }
+    let sed = filter.names[0] == "sed";
+    let awk = filter.names[0] == "awk";
+    let args = it.argv.get(1..).unwrap_or_default();
+    let mut scripts: Vec<&str> = Vec::new();
+    let mut operands = 0;
+    let mut given_a_script = false;
+    let mut only_operands = false;
+    // A substitution's words, a process substitution, or a variable the text sets.
+    let unplain = |word: &str| {
+        word.contains("$(")
+            || word.contains('`')
+            || word.ends_with('$')
+            || word.contains("<(")
+            || word.contains(">(")
+            || reads_one_of(word, assigned)
+            || word.contains("/dev/stdin")
+    };
+    if args.iter().any(|word| unplain(word)) {
+        return false;
+    }
+    let mut k = 0;
+    while let Some(word) = args.get(k) {
+        k += 1;
+        let word = word.as_str();
+        if !only_operands && let Some(takes_next) = redirection(word) {
+            k += usize::from(takes_next);
+            continue;
+        }
+        if only_operands || word == "-" || !word.starts_with('-') {
+            operands += 1;
+            if sed || awk {
+                scripts.push(word);
+            }
+            continue;
+        }
+        if word == "--" {
+            only_operands = true;
+            continue;
+        }
+        if let Some(long) = word.strip_prefix("--") {
+            let (name, glued) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let Some(spec) = filter
+                .long
                 .iter()
-                .filter(|w| !w.starts_with('-'))
-                .all(|w| only_substitutes(w)),
-            "awk" => !args
-                .iter()
-                .any(|w| AWK_REACHES.iter().any(|reach| w.contains(reach))),
-            _ => true,
+                .find(|spec| spec.trim_start_matches('-').trim_end_matches('=') == name)
+            else {
+                return false;
+            };
+            if spec.ends_with('=') {
+                let value = match glued {
+                    Some(value) => value,
+                    None => {
+                        let Some(value) = args.get(k) else {
+                            return false;
+                        };
+                        k += 1;
+                        value.as_str()
+                    }
+                };
+                if name == "expression" {
+                    scripts.push(value);
+                    given_a_script = true;
+                }
+            } else if glued.is_some() {
+                return false;
+            }
+            continue;
+        }
+        let cluster = &word[1..];
+        if filter.names[0] == "head" && cluster.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        for (at, letter) in cluster.char_indices() {
+            if filter.flags.contains(letter) {
+                continue;
+            }
+            if !filter.valued.contains(letter) {
+                return false;
+            }
+            let rest = &cluster[at + letter.len_utf8()..];
+            let value = if rest.is_empty() {
+                let Some(value) = args.get(k) else {
+                    return false;
+                };
+                k += 1;
+                value.as_str()
+            } else {
+                rest
+            };
+            if sed && letter == 'e' {
+                scripts.push(value);
+                given_a_script = true;
+            }
+            break;
+        }
+    }
+    let allowed = if sed && given_a_script {
+        0
+    } else {
+        filter.operands
+    };
+    operands <= allowed
+        && if sed {
+            scripts.iter().all(|script| opens_nothing(script))
+        } else if awk {
+            !scripts.iter().any(|script| awk_reaches(script))
+        } else {
+            true
         }
 }
 
-/// Whether `seg` sends its output to a file: a redirection of the standard output to anything
-/// but `/dev/null`, the terminal or another descriptor.
+/// Whether `seg` sends output to a file: a redirection of any descriptor to anything but
+/// `/dev/null`, the terminal, or the standard output or error (`3>/tmp/l`, `>&3`, where the
+/// descriptor is a file).
 fn writes_out(seg: &[String]) -> bool {
     seg.iter().enumerate().any(|(k, word)| {
-        let bare = word
-            .strip_prefix('1')
-            .or_else(|| word.strip_prefix('&'))
-            .unwrap_or(word);
-        let Some(after) = bare.strip_prefix('>') else {
+        let ops = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        let ops = ops.strip_prefix('&').unwrap_or(ops);
+        let Some(after) = ops.strip_prefix('>') else {
             return false;
         };
         let glued = after.trim_start_matches(['>', '|']);
@@ -3636,32 +4351,102 @@ fn writes_out(seg: &[String]) -> bool {
         } else {
             glued
         };
-        !(target.starts_with('&') || matches!(target, "/dev/null" | "/dev/stderr" | "/dev/tty"))
+        match target.strip_prefix('&') {
+            Some(descriptor) => !matches!(descriptor, "1" | "2" | "-" | ""),
+            None => !matches!(
+                target,
+                "/dev/null" | "/dev/stderr" | "/dev/stdout" | "/dev/tty"
+            ),
+        }
     })
 }
 
-/// Whether the sed script `script` holds a command, or a substitution's flag, that reads or
-/// writes a file or runs a command: `r`, `R`, `w`, `W` or `e`, where a command or a flag
-/// begins.
-fn sed_reaches(script: &str) -> bool {
-    static REACHES: OnceLock<Regex> = OnceLock::new();
-    REACHES
-        .get_or_init(|| {
-            Regex::new(r"(?:^|[\s;{}!,$0-9/])[rRwWe](?:\s|$)").expect("the sed pattern compiles")
-        })
-        .is_match(script)
+/// The scripts a `sed` is given among `args` (#9753): the value of each `-e` and `-f`, glued
+/// (in a cluster too) or the next word, and of `--expression` and `--file`; where it is given
+/// none so, its first word that is not an option. An in-place suffix is never a script: glued
+/// to `-i`, or the next word where it is empty or starts with a dot (BSD's `-i ''`, `-i .bak`).
+fn sed_scripts(args: &[String]) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut given = false;
+    let mut first: Option<&str> = None;
+    let mut k = 0;
+    while let Some(word) = args.get(k) {
+        k += 1;
+        if let Some(script) = word
+            .strip_prefix("--expression=")
+            .or_else(|| word.strip_prefix("--file="))
+        {
+            out.push(script);
+            given = true;
+            continue;
+        }
+        if word == "--expression" || word == "--file" {
+            if let Some(script) = args.get(k) {
+                out.push(script.as_str());
+                k += 1;
+            }
+            given = true;
+            continue;
+        }
+        if word.starts_with("--") {
+            continue;
+        }
+        let Some(cluster) = word.strip_prefix('-').filter(|c| !c.is_empty()) else {
+            if !word.is_empty() && first.is_none() {
+                first = Some(word.as_str());
+            }
+            continue;
+        };
+        for (at, letter) in cluster.char_indices() {
+            let rest = &cluster[at + letter.len_utf8()..];
+            match letter {
+                'e' | 'f' => {
+                    if rest.is_empty() {
+                        if let Some(script) = args.get(k) {
+                            out.push(script.as_str());
+                            k += 1;
+                        }
+                    } else {
+                        out.push(rest);
+                    }
+                    given = true;
+                    break;
+                }
+                'l' => {
+                    k += usize::from(rest.is_empty());
+                    break;
+                }
+                'i' => {
+                    if rest.is_empty()
+                        && args
+                            .get(k)
+                            .is_some_and(|next| next.is_empty() || next.starts_with('.'))
+                    {
+                        k += 1;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    if !given {
+        out.extend(first);
+    }
+    out
 }
 
-/// Whether the sed script `script` is nothing but substitutions (`s|a|b|g`, behind an
-/// address), none of which writes a file or runs its result: such a script opens nothing, so
-/// a path in it is only text it rewrites.
-fn only_substitutes(script: &str) -> bool {
+/// Whether the sed script `script` opens nothing and runs nothing: substitutions (`s|a|b|g`)
+/// whose flags neither write nor run, transliterations, and the commands that only print,
+/// delete, quit or move lines in memory (`p`, `d`, `q`, `N`, `h`, `b`, …), each behind an
+/// address. A path in such a script is only text it rewrites.
+fn opens_nothing(script: &str) -> bool {
     let chars: Vec<char> = script.chars().collect();
     let mut at = 0;
     let skip_blanks = |at: &mut usize| {
         while chars
             .get(*at)
-            .is_some_and(|c| c.is_whitespace() || *c == ';')
+            .is_some_and(|c| c.is_whitespace() || matches!(*c, ';' | '{' | '}'))
         {
             *at += 1;
         }
@@ -3717,28 +4502,60 @@ fn only_substitutes(script: &str) -> bool {
         while chars.get(at).is_some_and(|c| *c == ' ' || *c == '!') {
             at += 1;
         }
-        if chars.get(at) != Some(&'s') {
-            return false;
-        }
-        let Some(&delim) = chars.get(at + 1) else {
+        let Some(&command) = chars.get(at) else {
             return false;
         };
-        if delim == '\\' || delim == '\n' || delim.is_alphanumeric() {
-            return false;
-        }
-        let Some(next) = past(at + 2, delim).and_then(|k| past(k, delim)) else {
-            return false;
-        };
-        at = next;
-        while chars
-            .get(at)
-            .is_some_and(|c| c.is_ascii_digit() || matches!(*c, 'g' | 'p' | 'i' | 'I' | 'm' | 'M'))
-        {
-            at += 1;
+        match command {
+            's' | 'y' => {
+                let Some(&delim) = chars.get(at + 1) else {
+                    return false;
+                };
+                if delim == '\\' || delim == '\n' || delim.is_alphanumeric() {
+                    return false;
+                }
+                let Some(next) = past(at + 2, delim).and_then(|k| past(k, delim)) else {
+                    return false;
+                };
+                at = next;
+                if command == 's' {
+                    while chars.get(at).is_some_and(|c| {
+                        c.is_ascii_digit() || matches!(*c, 'g' | 'p' | 'i' | 'I' | 'm' | 'M')
+                    }) {
+                        at += 1;
+                    }
+                }
+            }
+            // Print, delete, quit, or move lines in memory; `q`, `Q` and `l` may take a number.
+            'p' | 'P' | 'd' | 'D' | 'q' | 'Q' | 'l' | '=' | 'n' | 'N' | 'h' | 'H' | 'g' | 'G'
+            | 'x' | 'z' => {
+                at += 1;
+                while chars
+                    .get(at)
+                    .is_some_and(|c| *c == ' ' || c.is_ascii_digit())
+                {
+                    at += 1;
+                }
+            }
+            // A block's commands follow, each read as one.
+            '{' => {
+                at += 1;
+                continue;
+            }
+            // A label, and a branch to one: its name runs to the end of the command.
+            ':' | 'b' | 't' | 'T' => {
+                at += 1;
+                while chars
+                    .get(at)
+                    .is_some_and(|c| !matches!(*c, ';' | '\n' | '}'))
+                {
+                    at += 1;
+                }
+            }
+            _ => return false,
         }
         match chars.get(at) {
             None => return true,
-            Some(c) if c.is_whitespace() || *c == ';' => {}
+            Some(c) if c.is_whitespace() || matches!(*c, ';' | '}') => {}
             Some(_) => return false,
         }
     }
@@ -4141,7 +4958,20 @@ fn reason_in(
             // spelt. A place the line leaves unknown is no reason here: every program takes
             // words, and only those that name a secret are refused.
             let genuine = !line.redefines && is_that_program(&it.prog);
+            // A program `xargs` runs with a replace string is handed words put together from its
+            // input, which no reading of its own sees (#9753).
+            let replaced = it
+                .taken
+                .iter()
+                .skip_while(|w| !matches!(base_lower(w).as_str(), "xargs" | "parallel"))
+                .skip(1)
+                .any(|w| {
+                    ["-I", "-J", "-i", "--replace"]
+                        .iter()
+                        .any(|option| w.starts_with(option))
+                });
             let read_its_own_way = genuine
+                && !replaced
                 && (READERS.contains(&base.as_str())
                     || matches!(base.as_str(), "gh" | "glab")
                     || CHARTER_PROGS.contains(&base.as_str()));
@@ -4154,7 +4984,14 @@ fn reason_in(
                 let from_the_environment = exported
                     || it.env.iter().any(|assignment| {
                         let value = assignment.split_once('=').map_or("", |(_, value)| value);
-                        names_one(value)
+                        // Spelt with what the line sets, and in its words (`-C …`).
+                        let spelt = if value.contains('$') && !values.is_empty() {
+                            spelt_with(value, &values)
+                        } else {
+                            value.to_owned()
+                        };
+                        names_one(&spelt)
+                            || spelt.split_whitespace().any(names_one)
                             || may_complete_to_the_state_folder(value)
                             || reads_a_holder(value, &holders)
                     });
@@ -4163,25 +5000,61 @@ fn reason_in(
                 }
             }
             // `awk` and `sed` read their own way, but a script may run a command, or read or
-            // write a file, of its own (#9753): one that names a secret path or the state
-            // folder is read, where it can open or run anything.
-            if line.near && genuine && matches!(base.as_str(), "awk" | "sed") {
+            // write a file, of its own (#9753). A `sed` script that names a secret path or the
+            // state folder is read where it can open or run anything; one that is only a path
+            // (it starts with a dot, which no command does) runs nothing. An `awk` is read over
+            // its whole segment: a name in one word (`-v d=…`) and a reach in another.
+            let scripted = matches!(
+                base.as_str(),
+                "awk" | "gawk" | "mawk" | "nawk" | "sed" | "gsed"
+            );
+            if line.near && genuine && scripted {
                 let args = it.argv.get(1..).unwrap_or_default();
-                let runs = args.iter().any(|w| {
-                    names_one(w)
-                        && if base == "sed" {
-                            !w.starts_with('-') && !only_substitutes(w) && sed_reaches(w)
-                        } else {
-                            AWK_REACHES.iter().any(|reach| w.contains(reach))
-                        }
+                let runs = if base.ends_with("sed") {
+                    sed_scripts(args).iter().any(|script| {
+                        names_one(script)
+                            && !opens_nothing(script)
+                            && !script.trim_start().starts_with('.')
+                    })
+                } else {
+                    args.iter().any(|w| {
+                        names_one(w) || w.split_once('=').is_some_and(|(_, value)| names_one(value))
+                    }) && args
+                        .iter()
+                        .any(|w| AWK_REACHES.iter().any(|reach| w.contains(reach)))
+                };
+                if runs {
+                    return Some(HANDED_REASON.to_owned());
+                }
+            }
+            // A reader's option may run a program it is given (`--pager='sh -c …'`): an
+            // option's value that holds a blank is read in its words (#9753).
+            if line.near && genuine && READERS.contains(&base.as_str()) && !scripted {
+                let args = it.argv.get(1..).unwrap_or_default();
+                let runs = args.iter().enumerate().any(|(at, w)| {
+                    let an_option_s = w.starts_with('-')
+                        || at
+                            .checked_sub(1)
+                            .and_then(|before| args.get(before))
+                            .is_some_and(|before| {
+                                before.starts_with("--") && !before.contains('=')
+                            });
+                    an_option_s
+                        && w.contains(char::is_whitespace)
+                        && w.split(|c: char| c.is_whitespace() || "=\"'|;&()`".contains(c))
+                            .any(names_one)
                 });
                 if runs {
                     return Some(HANDED_REASON.to_owned());
                 }
             }
             if line.near && !matches!(base.as_str(), "ln" | "link") && !read_its_own_way {
-                // A listing written to a file is handed on as much as one piped on (#9753).
-                let fed = line.fed || fed_on.get(k) == Some(&true) || writes_out(toks);
+                // A listing written to a file is handed on as much as one piped on, where a
+                // later segment may open the file ([`handed_on`]); a function's body, read with
+                // no such reading, counts any such write (#9753).
+                let fed = line.fed
+                    || fed_on.get(k) == Some(&true)
+                    || (fed_on.is_empty() && writes_out(toks));
                 let mut handed = handed_operands(if genuine { &base } else { "" }, &it.argv, fed);
                 // A word that joins paths (`src:dst`, `--opt=path`, `a,b`) is read in its pieces
                 // too, each with its dot segments taken out as one path's are (#9753).
@@ -4205,15 +5078,15 @@ fn reason_in(
                             || names_a_vault_path(w)
                             || holds_the_state_folder(w))
                 });
-                // Names fed on from inside the folder, with no path written, are of where the
-                // shell stands.
+                // Names fed on with no path written are of where the shell stands, wherever
+                // that is: `opens` reads `.` from each place the line moved to (#9753).
                 let no_path = if base == "find" {
                     it.argv.get(1).is_none_or(|w| w.starts_with('-'))
                 } else {
                     it.argv.iter().skip(1).all(|w| w.starts_with('-'))
                 };
-                if fed && line.cwd_in_state.is_some() && LISTERS.contains(&base.as_str()) && no_path
-                {
+                let lists = LISTERS.contains(&base.as_str()) || NAMES_ONLY.contains(&base.as_str());
+                if fed && genuine && lists && no_path {
                     handed.push(".".to_owned());
                 }
                 let guessed = dirs.guess;
@@ -4237,13 +5110,19 @@ fn reason_in(
                     .filter(|w| !LEAVES_OUT.iter().any(|option| w.starts_with(option)))
                     .chain(std::iter::once(&it.prog))
                     .any(|w| {
+                        // A word written in single quotes only reads no variable (`'print $_'`),
+                        // but for a shell that runs it as text.
+                        let expands = w.contains('$')
+                            && (runs_text || base == "trap" || !sources.never_completes(w));
                         holds_the_state_folder(w)
                             || may_complete_to_the_state_folder(w)
-                            || reads_a_holder(w, &holders)
+                            || (expands && reads_a_holder(w, &holders))
                             // A word spelt with what the line assigns (`d=.; … ${d}purlis`).
-                            || (w.contains('$')
+                            || (expands
                                 && !values.is_empty()
                                 && names_one(&spelt_with(w, &values)))
+                            // A glob that may match the state folder's dot (#9753).
+                            || (line.doubts.dotglob && dotted_by_a_glob(w))
                     })
                 {
                     return Some(HANDED_REASON.to_owned());
@@ -4667,7 +5546,9 @@ const LEAVES_OUT: [&str; 4] = [
 /// not among them.
 fn handed_operands(base: &str, argv: &[String], fed: bool) -> Vec<String> {
     let args = argv.get(1..).unwrap_or_default();
-    if fed && LISTERS.contains(&base) {
+    // Fed on, a program that prints a name it is given (`basename`, `dirname`) hands it on as a
+    // lister does (#9753).
+    if fed && (LISTERS.contains(&base) || NAMES_ONLY.contains(&base)) {
         return args.to_vec();
     }
     // `du --files0-from=<file>` (GNU takes any prefix of it) and `tree --fromfile <file>` read
@@ -6844,6 +7725,20 @@ impl Sources {
                         .is_none_or(crate::plainlead::written_to_be_completed)
                 })
             })
+    }
+
+    /// Whether the shell never completes the word whose text is `text`: every place it stands
+    /// is known, and none of them is written to be completed (a word in single quotes, #9753).
+    /// A word not known is not.
+    fn never_completes(&self, text: &str) -> bool {
+        self.by_text.get(text).is_some_and(|sources| {
+            !sources.is_empty()
+                && sources.iter().all(|source| {
+                    source
+                        .as_deref()
+                        .is_some_and(|source| !crate::plainlead::written_to_be_completed(source))
+                })
+        })
     }
 
     /// Every source of each word in `other`, here too.

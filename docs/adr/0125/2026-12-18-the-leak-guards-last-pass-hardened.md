@@ -10,22 +10,37 @@ The last pass reads more of what reaches a program, on a line near the state fol
 
 - **A name the shell puts together.** The line counts as near where it holds a dot, alone or
   with the first letters of the state folder's name, and the rest of the name right after an
-  expansion, a brace's close or a `+=`; and where a dot and letters end at a brace's comma or
-  close.
+  expansion, a brace's close or a `+=`; where a dot and letters end at a brace's comma or
+  close; where its words, spelt with the values the line sets (the positionals `set --` gives
+  too, and a plain replacement or trim of one), name it; and where the line lets a glob match a
+  dot folder and a glob stands before the rest of the name. Past the gate, a word is spelt the
+  same way.
 - **What carries a name.** A variable holds the state folder or a secret path where an
   assignment, a value added with `+=`, a default that assigns (`${name:=…}`), `printf -v` or
-  `read` gives it one. Where any word of the line names one, the last word (`$_`) and the
-  positional parameters may carry it too.
+  `read` gives it one, an element of an array giving it to the array. Where any word of the
+  line names one, the last word (`$_`) and every positional parameter may carry it too. A word
+  written in single quotes only reads none of them, but where a shell runs it as text (`eval`,
+  `trap`, `sh -c`). A text that holds, in single quotes, a command substitution naming the
+  state folder or a secret path is refused: a builtin's own expansion may run it.
 - **Names handed on.** A listing's names are handed on unless every program it is piped to is
-  a plain filter (`head`, `sort`, `grep`, `wc` and their like, named as themselves, writing no
-  file and told to read no list of files; `sed` and `awk` only with a script that can open or
-  run nothing). A listing written to a file is handed on too. The list is of what only filters,
-  so a program nobody has thought of takes the names.
+  a plain filter (`head`, `sort`, `grep`, `wc` and their like, named as themselves and run by
+  nothing in front of them, writing no file, and given only the plain words their grammar
+  knows: options, and at most a pattern or a script, never a substitution or a value the line
+  sets; `sed` and `awk` only with a script that can open or run nothing). A listing written to
+  a file, through any descriptor, is handed on where a later command of the same text may open
+  the file. What a group, a subshell or a loop hands on, each command in it hands on. A program
+  that prints a name it is given hands it on as a listing does, and a listing with no path
+  written is of where the shell stands, wherever the line moved it. The list is of what only
+  filters, so a program nobody has thought of takes the names.
 - **A script `awk` or `sed` runs.** They keep their reading as readers, but a script that names
   the state folder or a secret path is refused where it can run a command or open a file: an
-  `awk` script that runs, reads or writes, a `sed` script that is not substitutions alone.
-- **The environment.** A value in front of a program, or one the line exports, is a word handed
-  to it. Programs that take a path by its name, and purlis, keep their own reading.
+  `awk` that runs, reads or writes, read over all its words; a `sed` script that does more than
+  substitute, print, delete or move lines in memory, however it is handed. A reader's option
+  value that holds a blank is read in its words, and a reader `xargs` runs with a replace string
+  is read as any program is.
+- **The environment.** A value in front of a program, spelt with the values the line sets, or
+  one the line exports (`export`, `set -a`, the all-export option by any of its names), is a
+  word handed to it. Programs that take a path by its name, and purlis, keep their own reading.
 - **Words that join paths.** A word holding `:`, `=` or `,` is read in its pieces too, each with
   its dot segments taken out as one path's are.
 - **`find`.** A wildcard in a test's value is read as a pattern only where `find` reads the test
@@ -37,12 +52,15 @@ character, never the state folder.
 
 ## The cost
 
-More ordinary lines near the state folder are refused: a listing of it written to a file or
-piped to a program that is not a plain filter, a value naming it in front of a program or
-exported, and an `awk` script that names it and can run or open anything. Each refusal says
-how to go on: leave the folder out, or ask the person to run it in their own terminal.
+More ordinary lines near the state folder are refused: a listing of it written to a file that
+a later command reads, or piped to a program that is not a plain filter or that is given more
+than plain words, a value naming it in front of a program or exported, an `awk` that names it
+and can run or open anything, and a single-quoted substitution naming it. A listing written to
+a file with nothing after it to read the file, such as a line added to `.gitignore`, runs.
+Each refusal says how to go on: leave the folder out, or ask the person to run it in their own
+terminal.
 
 ## What stays the sandbox's
 
-As before: a path the line never spells, and text a program builds and runs itself. A name put
-together by a program's own formatting (`printf` joining pieces) is text a program builds.
+As before: a path the line never spells, and text a program builds and runs itself. A name a
+program puts together itself is text a program builds.
