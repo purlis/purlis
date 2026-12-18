@@ -44,10 +44,13 @@ mkdir -p "$out"
 trap tidy EXIT
 trap 'exit 1' INT TERM
 
-# The newest iPhone this Xcode offers, as `simctl list -j` names its device types.
-device="${DEVICE:-$(xcrun simctl list devicetypes -j |
-  node -e 'const all = JSON.parse(require("fs").readFileSync(0, "utf8")).devicetypes;
-    const phones = all.filter((one) => one.productFamily === "iPhone");
+# The newest iPhone that the newest installed iOS runtime runs, as `simctl list -j` names it.
+# An iPod touch is in the iPhone family there, so a device is picked by its name.
+device="${DEVICE:-$(xcrun simctl list runtimes -j |
+  node -e 'const all = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes;
+    const ios = all.filter((one) => one.platform === "iOS" && one.isAvailable);
+    const phones = (ios.at(-1)?.supportedDeviceTypes ?? []).filter((one) =>
+      one.name.startsWith("iPhone"));
     process.stdout.write(phones.at(-1)?.name ?? "")')}"
 [ -n "$device" ] || stop "this Xcode offers no iPhone simulator. See Xcode > Settings > Components."
 udid=$(xcrun simctl create "purlis tests" "$device") || stop "no $device simulator could be made."
