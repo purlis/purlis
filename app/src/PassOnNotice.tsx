@@ -6,7 +6,6 @@ import { commands, type PassOnShown, type PlaneId } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { inertly } from "./sandboxBlocks";
 import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
-import { listed } from "./taskAsks";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { READS, useHeld } from "./reads";
 
@@ -33,6 +32,19 @@ export function passOnSaid(one: PassOnShown | undefined): string | undefined {
   if (one.state === "run") return `its ${persona} tasks run without the sandbox too`;
   if (one.state === "kept") return "its tasks run sandboxed";
   return undefined;
+}
+
+/**
+ * **What root `one`'s row in a chat's menu offers** (#7612 part 2): the answer to change, while
+ * no task waits on its question. While one does, the row offers nothing: the question's Notice,
+ * which lists the tasks and answers for those it showed, is the one place to answer, so no press
+ * answers for a task the person was never shown.
+ */
+export function passOnRow(
+  one: PassOnShown | undefined,
+): { persona: string; runs: boolean } | undefined {
+  if (one === undefined || one.held !== null || one.waiting.length > 0) return undefined;
+  return { persona: one.persona, runs: one.state === "run" };
 }
 
 /** **Every root of the project, by session** (#7612 part 2), as the core says them. */
@@ -123,6 +135,7 @@ export function PassOnNotice({
   const persona = inertly(root.persona);
   const names = root.waiting.map(inertly);
   const count = names.length;
+  const joined = drawn.joined.length;
   const confirmId = `${id}-confirm`;
   const under = (
     <div className="pass-on" id={id}>
@@ -160,8 +173,12 @@ export function PassOnNotice({
       )}
       {count > 0 && (
         <ul aria-label="Tasks this answers">
-          {names.map((one) => (
-            <li key={one}>{one}</li>
+          {root.waiting.map((one, at) => (
+            // A chat may name two tasks alike: each row is its place in the list.
+            <li key={at}>
+              {names[at]}
+              {drawn.joined.includes(one) && " (new)"}
+            </li>
           ))}
         </ul>
       )}
@@ -199,8 +216,9 @@ export function PassOnNotice({
           then {count === 1 ? "starts" : "start"} sandboxed.
         </>
       )}
-      {drawn.joined.length > 0 &&
-        ` ${listed(drawn.joined.map(inertly))} joined this question after it was first shown.`}
+      {/* A task's name is a chat's words: never part of this sentence, only of the list. */}
+      {joined > 0 &&
+        ` ${joined} ${joined === 1 ? "task" : "tasks"} joined this question after it was first shown, marked new in the list.`}
       {said !== undefined && ` ${said}`}
     </Notice>
   );

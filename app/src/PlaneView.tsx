@@ -271,7 +271,7 @@ import { FinishRowWays } from "./BlockWaysOut";
 import { openTheChatLogOf } from "./chatLog";
 import { taskBlockGroups, whoseOf, withoutGrouped, type TaskBlockGroup } from "./taskAsks";
 import { TaskBlocksAnswered, TaskBlocksNotice } from "./TaskBlocksNotice";
-import { asksThePerson, PassOnNotice, passOnSaid, usePassOn } from "./PassOnNotice";
+import { asksThePerson, PassOnNotice, passOnRow, passOnSaid, usePassOn } from "./PassOnNotice";
 import {
   chatArrived,
   clonesRefused,
@@ -8398,15 +8398,9 @@ export const PlaneView = memo(function PlaneView({
     [],
   );
   /** **What a chat the person runs without the sandbox passes on to its tasks** (#7612 part 2),
-   *  as its list's row offers it: nothing under a policy that keeps every task sandboxed. */
-  const passOnOf = useCallback(
-    (session: number) => {
-      const root = passOn.get(session);
-      if (root === undefined || root.held !== null) return undefined;
-      return { persona: root.persona, runs: root.state === "run" };
-    },
-    [passOn],
-  );
+   *  as its list's row offers it ({@link passOnRow}): nothing while tasks wait on its question,
+   *  whose Notice answers for them, nor under a policy that keeps every task sandboxed. */
+  const passOnOf = useCallback((session: number) => passOnRow(passOn.get(session)), [passOn]);
   /** The chat whose tasks the person is asked to run without the sandbox, from its row: one
    *  question before the answer, as the Notice's own second press is. */
   const [passingOn, setPassingOn] = useState<number>();
@@ -8414,12 +8408,12 @@ export const PlaneView = memo(function PlaneView({
   const [passOnBusy, setPassOnBusy] = useState(false);
   const answerPassOn = useCallback(
     (session: number, run: boolean) => {
-      const root = passOn.get(session);
-      if (root === undefined) return;
       setPassOnBusy(true);
       setPassOnTrouble(undefined);
       void commands
-        .answerPassOn(plane, session, run, [...root.waiting])
+        // The row is offered only while no task waits: it answers for none, and the core
+        // refuses it where one has joined since.
+        .answerPassOn(plane, session, run, [])
         .then((done) => {
           if (done.status === "error") setPassOnTrouble(done.error);
           else setPassingOn(undefined);
@@ -8427,7 +8421,7 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => setPassOnTrouble(`purlis could not answer it: ${String(err)}`))
         .finally(() => setPassOnBusy(false));
     },
-    [passOn, plane],
+    [plane],
   );
   /** Its row's press: running them without the sandbox asks first, keeping them does not. */
   const pressPassOn = useCallback(

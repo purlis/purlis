@@ -97,16 +97,20 @@ export const Confirming: Story = {
   },
 };
 
-/** A task joins: the question names it, and says it joined. */
+/** A task joins: the list names it as new, and the sentence counts it. */
 export const AChangedList: Story = {
   args: { joins: true },
   play: async ({ canvasElement }) => {
     await userEvent.click(
       within(canvasElement).getByRole("button", { name: "Dispatch check the queue too" }),
     );
-    await expect(within(canvasElement).getByRole("list")).toHaveTextContent("check the queue");
-    await expect(within(canvasElement).getByRole("status")).toHaveTextContent(
-      "check the queue joined this question",
+    const list = within(canvasElement).getByRole("list");
+    await expect(list).toHaveTextContent("check the queue (new)");
+    const status = within(canvasElement).getByRole("status");
+    await expect(status).toHaveTextContent("1 task joined this question");
+    // A task's name is never part of the Ask's own sentence, only of its list.
+    await expect(status.textContent?.replace(list.textContent ?? "", "")).not.toContain(
+      "check the queue",
     );
   },
 };
