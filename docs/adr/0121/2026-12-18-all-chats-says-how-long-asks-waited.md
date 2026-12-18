@@ -11,5 +11,9 @@ not know adds no wait, and none is guessed for it.
 **Counted on this machine and sent nowhere.** It is read from the answers this machine keeps
 already (`<data>/inbox/rules.json`), and nothing new is kept for it. No telemetry carries it.
 
+**An answer given from a phone counts too.** The window carries out an answer another client gave
+through the session host, and notes it there as Asks notes its own, so the week counts every
+answer, wherever it was given.
+
 **Why the sum.** The median says how quickly the person usually answers; the sum says how much time
 chats spent held on them, which is what answering away from the computer is meant to shorten.

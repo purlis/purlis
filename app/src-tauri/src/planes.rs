@@ -4458,7 +4458,29 @@ impl crate::hostedasks::AsksHere for AsksOf {
         if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
             return outcome;
         }
-        match held.answer_here(answer.chat, &answer.ask, &answer.answer, by) {
+        // **Noted as the window notes its own answer** (#9766): another client's, a phone's, is
+        // never drawn here, so Asks notes nothing of it. The window's own it notes itself.
+        let now_secs = crate::sandboxing::now_secs();
+        let carried = (answer.by != purlis_session_protocol::auth::Scope::LocalUi.word())
+            .then(|| {
+                crate::askrules::Carried::of(
+                    held.hooks.asks(),
+                    held.root(),
+                    answer.chat,
+                    &answer.ask,
+                    &answer.answer,
+                    now,
+                    now_secs,
+                )
+            })
+            .flatten();
+        let outcome = held.answer_here(answer.chat, &answer.ask, &answer.answer, by);
+        if outcome.is_ok()
+            && let Some(carried) = carried
+        {
+            carried.note_here(now_secs);
+        }
+        match outcome {
             Ok(false) => AskOutcome::Done {},
             Ok(true) => AskOutcome::KeptForTheRetry {},
             Err(why) => AskOutcome::Refused { why },
