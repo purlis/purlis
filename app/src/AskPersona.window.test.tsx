@@ -472,7 +472,7 @@ describe("Ask a persona from a chat's tab", () => {
     // The pick has a second half, and nothing is sent without it.
     expect(send).toBeDisabled();
     const which = within(dialog).getByLabelText("Workspace");
-    expect(which).toHaveAccessibleDescription(/Required$/);
+    expect(which).toHaveAccessibleDescription("Required");
     // The workspace this chat works in is not offered: there, this chat's folder is the pick.
     expect(within(which).queryByRole("option", { name: "alpha" })).toBeNull();
     await pickIn(which, "beta");
@@ -501,7 +501,10 @@ describe("Ask a persona from a chat's tab", () => {
     expect(send).toBeDisabled();
     expect(dialog).toHaveTextContent("Choose a repo.");
     // The select says it must be picked, as well as the dialog (#9812).
-    expect(within(dialog).getByLabelText("Repo")).toHaveAccessibleDescription(/Required$/);
+    // Said once: the select's, after its row's help.
+    expect(within(dialog).getByLabelText("Repo")).toHaveAccessibleDescription(
+      "Cut from the branch its remote names as the default. Required",
+    );
     await pickIn(within(dialog).getByLabelText("Repo"), "web");
     await waitFor(() => expect(send).toBeEnabled());
     await userEvent.click(send);
@@ -531,6 +534,9 @@ describe("Ask a persona from a chat's tab", () => {
     await userEvent.click(tick);
 
     expect(send).toBeDisabled();
+    expect(within(dialog).getByLabelText("Repo in that workspace")).toHaveAccessibleDescription(
+      "Required",
+    );
     await pickIn(within(dialog).getByLabelText("Repo in that workspace"), "db");
     // A branch is a folder of its own there: nobody else's is asked about.
     expect(asked("task_folder_shared").map((args) => args.place)).not.toContain(
@@ -728,6 +734,13 @@ describe("Ask a persona from a chat's tab", () => {
     expect(send).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(asked("ask_persona_chat")).toHaveLength(1);
+    // Return in a box submits the dialog's form, which reaches Ask's press too: it sends nothing.
+    const box = within(dialog).getByLabelText("Task name");
+    box.focus();
+    await userEvent.keyboard("{Enter}");
+    await settled();
+    expect(asked("ask_persona_chat")).toHaveLength(1);
+    send.focus();
 
     await act(async () => refuse(new Error(why)));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);

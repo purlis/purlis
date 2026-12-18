@@ -295,8 +295,8 @@ export function AskPersona({
           label="Repo"
           help={
             repo !== "" && repo === places.here.branch.stands_in
-              ? "Required. Cut from where this chat works in it."
-              : "Required. Cut from the branch its remote names as the default."
+              ? "Cut from where this chat works in it."
+              : "Cut from the branch its remote names as the default."
           }
           control={(ids) => (
             <Choice
@@ -314,7 +314,6 @@ export function AskPersona({
       {where === "workspace" && (
         <SettingRow
           label="Workspace"
-          help={there === undefined ? "Required." : undefined}
           control={(ids) => (
             <Choice
               ids={ids}
@@ -359,7 +358,6 @@ export function AskPersona({
       {where === "workspace" && onBranchThere && asksRepo(there) && (
         <SettingRow
           label="Repo in that workspace"
-          help="Required."
           control={(ids) => (
             <Choice
               ids={ids}
