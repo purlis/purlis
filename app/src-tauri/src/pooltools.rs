@@ -1331,10 +1331,11 @@ pub fn pool_tool_always_allowed(
         waits.bound.runner,
         waits.declared.chars().take(12).collect::<String>()
     );
-    let audited = |granted| purlis_core::sandbox::grant::Audited {
+    let target = target.as_str();
+    let audited = move |granted| purlis_core::sandbox::grant::Audited {
         granted,
         what: crate::sandboxing::POOL_TOOL,
-        target: &target,
+        target,
         level: purlis_core::sandbox::grant::Level::Machine,
     };
     audit(Some(session), &audited(true))?;
