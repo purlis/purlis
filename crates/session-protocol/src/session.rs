@@ -794,10 +794,28 @@ use crate::view::{Limits, Views};
 /// code made ([`Command::PairPhone`], answered [`Answer::PairingCode`], #9760), confirms the phone
 /// that used it by the number the phone shows ([`Command::ConfirmPhone`]) and cancels it
 /// ([`Command::CancelPairing`]). None of it is relayed, since a runner has no phones.
+///
+/// 1.118 has a first send of code be the tips alone (#9929, ADR 0078 as amended 2026-12-19).
+/// `take_code` may name `shallow`, the commits its bundle carries without their parents, cut by
+/// git at depth 1 on the client; the host records each it does not hold in the repository's
+/// `shallow` file before it takes the bundle, and puts the file back where git refuses the take.
+/// A host before 1.118 ignores the field and git refuses such a bundle there, so a window sends
+/// one the history whole ([`CUTS_SHALLOW`]). 1.117 is the phone's (#9764).
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 116,
+    minor: 118,
 };
+
+/// The version whose host records a send's cut commits, so a first send may be the tips alone
+/// (#9929).
+pub const CUTS_SHALLOW: Version = Version {
+    major: 1,
+    minor: 118,
+};
+
+/// **The most commits one `take_code` may name as cut** (1.118, #9929): each is a line the host
+/// writes into a repository's `shallow` file.
+pub const MOST_SHALLOW: usize = 64;
 
 /// The version whose host first pairs phones (M82, ADR 0136).
 pub const PAIRS_PHONES: Version = Version {
@@ -1866,6 +1884,13 @@ pub enum Command {
         /// repository it is refused at once rather than queued for its turn.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
+        /// **The commits the bundle carries without their parents** (1.118, #9929): a send that
+        /// stands on nothing the host holds is the tips alone, and the host records these in the
+        /// repository's `shallow` file before it takes the bundle. At most
+        /// [`crate::session::MOST_SHALLOW`]. A host before 1.118 does not read it, so a window
+        /// sends one the history whole ([`CUTS_SHALLOW`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shallow: Vec<String>,
     },
     /// The host writes a git bundle of `repo`'s branches back to the client (1.34, #2046): on a
     /// code stream named `transfer`, leaving out every commit `have` reaches, and shuts it once
@@ -6096,6 +6121,7 @@ impl Client {
             moving: false,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6119,6 +6145,34 @@ impl Client {
             moving: false,
             held,
             waits: false,
+            shallow: Vec::new(),
+        })
+        .await
+    }
+
+    /// [`Client::take_code_held`], naming `shallow`, the commits the bundle carries without their
+    /// parents, for the host to record first (1.118, #9929).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn take_code_cut(
+        &self,
+        project: &str,
+        repo: &str,
+        transfer: u64,
+        refs: Vec<CodeRef>,
+        checkout: Option<String>,
+        held: Option<CodeHeld>,
+        shallow: Vec<String>,
+    ) -> Result<Vec<CodeRef>, CallError> {
+        self.code(Command::TakeCode {
+            project: project.to_owned(),
+            repo: repo.to_owned(),
+            transfer,
+            refs,
+            checkout,
+            moving: false,
+            held,
+            waits: false,
+            shallow,
         })
         .await
     }
@@ -6142,6 +6196,7 @@ impl Client {
             moving: true,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }
@@ -6165,6 +6220,7 @@ impl Client {
             moving: true,
             held,
             waits: false,
+            shallow: Vec::new(),
         })
         .await
     }

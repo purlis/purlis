@@ -82,6 +82,8 @@
 //! 257), and the route they come in on, turned on, read and turned off (#9759, ids 258 to 260);
 //! and one paired by a code and a number, each way a pairing ends among them (#9760, ids 261 to
 //! 265).
+//! 1.118's send that names the commits its bundle carries without their parents, for the host to
+//! record as cut (#9929, id 266).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

@@ -75,6 +75,8 @@ struct Recorded {
     fetch_answers: Arc<Mutex<Option<Vec<session::ForgeWant>>>>,
     /// Whether its forge fetch runs until it is dropped or out of time.
     fetch_runs_on: Arc<std::sync::atomic::AtomicBool>,
+    /// What each take was told to record as cut first (1.118, #9929).
+    cuts: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 /// One forge fetch the runner's binary was asked for.
@@ -203,6 +205,19 @@ impl Code for Recorded {
             refs.to_vec(),
         ));
         Ok(refs.to_vec())
+    }
+
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        self.cuts.lock().unwrap().push(shallow.to_vec());
+        self.take(project, repo, bundle, refs, checkout)
     }
 
     fn give(
@@ -485,6 +500,27 @@ async fn take(
         .await
         .expect("the take was answered");
     answered
+}
+
+/// #9929: a first send is the tips alone, and the runner is told which commits it cut.
+#[tokio::test]
+async fn a_take_hands_the_code_the_commits_its_send_names_as_cut() {
+    let runner = a_runner();
+    let (client, mut streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+    let cut = vec![fix().oid];
+    let asked = client.take_code_cut(PROJECT, REPO, 7, vec![fix()], None, None, cut.clone());
+    let writing = async {
+        let mut stream = code_stream(&mut streams, 7).await;
+        let _ = stream.write_all(b"the tips").await;
+        let _ = stream.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("the take was answered");
+
+    assert_eq!(answered.unwrap(), vec![fix()]);
+    assert_eq!(*runner.recorded.cuts.lock().unwrap(), vec![cut]);
 }
 
 #[tokio::test]
@@ -1532,6 +1568,7 @@ impl Window {
                 from: None,
             }),
             waits: how.waits,
+            shallow: Vec::new(),
         });
         tokio::pin!(asked);
         tokio::select! {
@@ -1640,6 +1677,7 @@ async fn a_second_take_while_the_first_still_sends_gets_busy() {
         moving: false,
         held: None,
         waits: false,
+        shallow: Vec::new(),
     });
     tokio::pin!(asked);
     // The stream is open and nothing is written on it yet.

@@ -117,6 +117,28 @@ pub trait Code: Send + Sync + 'static {
         checkout: Option<&str>,
     ) -> Result<Vec<CodeRef>, Refusal>;
 
+    /// [`Code::take`], first recording `shallow`, the commits the bundle carries without their
+    /// parents, in the repository's `shallow` file (1.118, #9929). A binary that records none
+    /// takes only a send that names none.
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        if !shallow.is_empty() {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "this session host keeps no shallow history, so the send was not taken".into(),
+                data: None,
+            });
+        }
+        self.take(project, repo, bundle, refs, checkout)
+    }
+
     /// Bundle the branches of the repository at `repo` in the project at `project` into `into`,
     /// leaving out what `have` reaches. Answers the branches, and whether it wrote a bundle.
     fn give(

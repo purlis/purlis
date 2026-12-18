@@ -27,8 +27,8 @@ use crate::worktree::git;
 
 /// **The most commits one send may name as cut**: each is a line the runner's host writes into
 /// the repository's `shallow` file. A send names one for each tip it carries, a branch and its
-/// snapshot.
-pub const MOST_SHALLOW: usize = 64;
+/// snapshot. The session protocol's number.
+pub use purlis_host::protocol::session::MOST_SHALLOW;
 
 /// The file a repository records its cut commits in, and git's lock of it.
 const SHALLOW: &str = "shallow";

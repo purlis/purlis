@@ -5027,6 +5027,7 @@ impl session::Host for Hosting {
                 moving,
                 held,
                 waits,
+                shallow: _,
             } => {
                 let way = crate::code::Way::In {
                     refs,
