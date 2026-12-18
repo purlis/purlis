@@ -3598,6 +3598,30 @@ fn contains_funsub(text: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// #9810: a quote in a comment joins no line to the next one, in a text whose quotes do not
+    /// balance, and what a comment says is still no command.
+    #[test]
+    fn the_line_after_a_comment_that_holds_a_quote_is_read_where_a_quote_is_left_open() {
+        for cmd in [
+            "echo a # it's\ngh pr merge 5\necho '",
+            "echo a #x \"y\ngh pr merge 5\n\"",
+            "echo a \\\n# it's\ngh pr merge 5\necho '",
+            "echo a # it's\ngh pr \\\nmerge 5\necho '",
+            "echo a # it's\nglab mr merge 5\necho '",
+            "echo a # it's\ngit push origin v1.2.3\necho '",
+        ] {
+            assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
+            assert_eq!(release_floor_reason(cmd, false), None, "{cmd:?}");
+        }
+        for cmd in [
+            "echo a # it's gh pr merge 5\necho '",
+            "echo a # it's\n# gh pr merge 5\necho '",
+            "echo a # it's\ngh pr view 5\necho '",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
     /// #7245: the floor's reading of a large commit body is linear in the body. The body is timed
     /// at its size and at four times it, each run on text the others did not see (so no kept
     /// reading answers), the least of three runs each; a reading that grows with the square of

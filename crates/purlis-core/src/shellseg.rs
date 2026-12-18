@@ -1397,6 +1397,13 @@ std::thread_local! {
     /// Whether a walk has read a `case` as the shell does since the innermost
     /// [`on_either_reading`] began ([`met_a_case`]).
     static READ_A_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a text that does not lex is split into lines with its comments read
+    /// ([`line_split`]): the further reading of [`on_either_reading`] for one whose split they
+    /// change (#9810).
+    static COMMENTS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a comment has changed how a text that does not lex is split into lines since the
+    /// innermost [`on_either_reading`] began.
+    static A_COMMENT_MOVED_A_LINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether the line being judged may define a function anywhere
     /// ([`reading_as_before_where_a_function_may_be_defined`]): every text of it is read as
     /// before O5 (round 5).
@@ -1449,6 +1456,11 @@ pub(crate) fn reading_as_before() -> bool {
 /// read** (#9273 round 2): as every guard read the line before #9267, so that reading the
 /// `case` only ever adds to what is refused. A `case` misread, one in a heredoc body or one
 /// never closed, can hide no command that reading finds.
+///
+/// **And where a comment changes how a text that does not lex is split into lines, `judge` once
+/// more with the comments read** (#9810): a quote in a comment opens nothing, so the line after
+/// it is a command of its own. The split that knows no comment is judged first, as it always
+/// was, so this too only ever adds to what is refused.
 pub fn on_either_reading<T>(judge: impl FnMut() -> Option<T>) -> Option<T> {
     read_twice(judge, Option::is_some, Option::or)
 }
@@ -1462,25 +1474,49 @@ pub fn on_both_readings<T>(judge: impl FnMut() -> T, both: impl Fn(T, T) -> T) -
     read_twice(judge, |_| false, both)
 }
 
-/// `judge`, and again with no `case` read where a walk read one ([`CasesOff`]) and the first
-/// answer is not `settled`, each reading in turn [`read_twice_braces`], the answers put together
-/// by `both`.
+/// `judge`, and again with the comments read ([`CommentsRead`]) where one changed how a text was
+/// split into lines and the first answer is not `settled`, each reading in turn
+/// [`read_twice_cases`], the answers put together by `both`. Inside another's further reading the
+/// report is left to the outer one, which makes this reading itself.
 fn read_twice<T>(
     mut judge: impl FnMut() -> T,
     settled: impl Fn(&T) -> bool,
     both: impl Fn(T, T) -> T,
 ) -> T {
+    if COMMENTS_READ.get() || BRACES_OFF.get() || CASES_OFF.get() {
+        return read_twice_cases(judge, &settled, &both);
+    }
+    let _restore = KeepsOuter::new(&A_COMMENT_MOVED_A_LINE);
+    let first = read_twice_cases(&mut judge, &settled, &both);
+    if !A_COMMENT_MOVED_A_LINE.get() || settled(&first) {
+        return first;
+    }
+    let second = {
+        let _comments = CommentsRead::on();
+        read_twice_cases(&mut judge, &settled, &both)
+    };
+    both(first, second)
+}
+
+/// `judge`, and again with no `case` read where a walk read one ([`CasesOff`]) and the first
+/// answer is not `settled`, each reading in turn [`read_twice_braces`], the answers put together
+/// by `both`.
+fn read_twice_cases<T>(
+    mut judge: impl FnMut() -> T,
+    settled: &impl Fn(&T) -> bool,
+    both: &impl Fn(T, T) -> T,
+) -> T {
     if BRACES_OFF.get() || CASES_OFF.get() {
-        return read_twice_braces(judge, &settled, &both);
+        return read_twice_braces(judge, settled, both);
     }
     let _restore = KeepsOuter::new(&READ_A_CASE);
-    let first = read_twice_braces(&mut judge, &settled, &both);
+    let first = read_twice_braces(&mut judge, settled, both);
     if !READ_A_CASE.get() || settled(&first) {
         return first;
     }
     let second = {
         let _no_case = CasesOff::on();
-        read_twice_braces(&mut judge, &settled, &both)
+        read_twice_braces(&mut judge, settled, both)
     };
     both(first, second)
 }
@@ -1509,24 +1545,61 @@ fn read_twice_braces<T>(
 }
 
 /// Which of [`on_either_reading`]'s readings is read now: whether [`lex`] reads every `${` the
-/// old way, and whether [`walk_segments`] reads no `case`. A cache of what a text reads as keys
-/// on it, since the text alone no longer says.
-pub(crate) fn reading_now() -> (bool, bool, bool) {
-    (BRACES_OFF.get(), CASES_OFF.get(), AS_BEFORE.get())
+/// old way, whether [`walk_segments`] reads no `case`, whether a line is read as before O5, and
+/// whether comments are read where a text that does not lex is split. A cache of what a text
+/// reads as keys on it, since the text alone no longer says.
+pub(crate) fn reading_now() -> ReadingNow {
+    (
+        BRACES_OFF.get(),
+        CASES_OFF.get(),
+        AS_BEFORE.get(),
+        COMMENTS_READ.get(),
+    )
 }
+
+/// [`reading_now`]'s answer.
+pub(crate) type ReadingNow = (bool, bool, bool, bool);
 
 /// Reports to the innermost [`on_either_reading`] that a walk read a `case` as the shell does
 /// ([`walk_segments`]), as a reading kept from before does again on a hit.
-pub(crate) fn met_a_case() {
+fn met_a_case() {
     READ_A_CASE.set(true);
 }
 
-/// `read`, and whether a walk inside it read a `case` as the shell does ([`met_a_case`]): what
-/// a cache keeps with a reading, to report it again on a hit.
-pub(crate) fn case_read_within<T>(read: impl FnOnce() -> T) -> (T, bool) {
-    let _restore = KeepsOuter::new(&READ_A_CASE);
+/// What a reading met that [`on_either_reading`] judges the line again for: what a cache keeps
+/// with the reading, to report it again on a hit ([`Met::again`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Met {
+    /// A walk read a `case` as the shell does ([`met_a_case`]).
+    case: bool,
+    /// A comment changed how a text that does not lex is split into lines (#9810).
+    comment: bool,
+}
+
+impl Met {
+    /// Reports it to the innermost [`on_either_reading`] again.
+    pub(crate) fn again(self) {
+        if self.case {
+            met_a_case();
+        }
+        if self.comment {
+            A_COMMENT_MOVED_A_LINE.set(true);
+        }
+    }
+}
+
+/// `read`, and what it met that asks for a further reading ([`Met`]).
+pub(crate) fn met_within<T>(read: impl FnOnce() -> T) -> (T, Met) {
+    let _restore = (
+        KeepsOuter::new(&READ_A_CASE),
+        KeepsOuter::new(&A_COMMENT_MOVED_A_LINE),
+    );
     let answer = read();
-    (answer, READ_A_CASE.get())
+    let met = Met {
+        case: READ_A_CASE.get(),
+        comment: A_COMMENT_MOVED_A_LINE.get(),
+    };
+    (answer, met)
 }
 
 /// `read`, and whether [`lex`] split a word inside a `${…}` while it ran: what
@@ -1553,6 +1626,24 @@ impl CasesOff {
 impl Drop for CasesOff {
     fn drop(&mut self) {
         CASES_OFF.set(false);
+    }
+}
+
+/// **A text that does not lex is split into lines with its comments read while this lives**
+/// ([`on_either_reading`], #9810), and as before once it is dropped, a panic's unwinding
+/// included.
+struct CommentsRead;
+
+impl CommentsRead {
+    fn on() -> Self {
+        COMMENTS_READ.set(true);
+        Self
+    }
+}
+
+impl Drop for CommentsRead {
+    fn drop(&mut self) {
+        COMMENTS_READ.set(false);
     }
 }
 
@@ -1731,25 +1822,23 @@ pub fn segment_readings(cmd: &str) -> Vec<Reading> {
     // function of the text, so the last few large ones are kept; the one effect it has, the
     // report of a reading nested too deep, is made again on a hit.
     let reading = reading_now();
-    if let Some((unread, cased, readings)) = LARGE_READINGS.with(|kept| {
+    if let Some((unread, met, readings)) = LARGE_READINGS.with(|kept| {
         kept.borrow()
             .iter()
             .find(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, unread, cased, readings)| (*unread, *cased, readings.clone()))
+            .map(|(_, _, unread, met, readings)| (*unread, *met, readings.clone()))
     }) {
         report(unread);
-        if cased {
-            met_a_case();
-        }
+        met.again();
         return readings;
     }
-    let ((readings, unread), cased) = case_read_within(|| unread_within(|| read_segments(cmd)));
+    let ((readings, unread), met) = met_within(|| unread_within(|| read_segments(cmd)));
     LARGE_READINGS.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.len() >= LARGE_READINGS_KEPT {
             kept.remove(0);
         }
-        kept.push((cmd.to_owned(), reading, unread, cased, readings.clone()));
+        kept.push((cmd.to_owned(), reading, unread, met, readings.clone()));
     });
     readings
 }
@@ -1760,16 +1849,10 @@ const LARGE_READING: usize = 4096;
 /// body, with room for the merge reading's.
 const LARGE_READINGS_KEPT: usize = 4;
 
-/// A large text [`segment_readings`] kept: the text, whether every `${` in it was read the old
-/// way and whether no `case` was read ([`reading_now`]), whether its walk met a nesting past
-/// [`MAX_NESTING`], whether it read a `case` ([`met_a_case`]), and its readings.
-type KeptReading = (
-    String,
-    (bool, bool, bool),
-    Option<Unread>,
-    bool,
-    Vec<Reading>,
-);
+/// A large text [`segment_readings`] kept: the text, the reading it was read on
+/// ([`reading_now`]), whether its walk met a nesting past [`MAX_NESTING`], what it met that asks
+/// for a further reading ([`Met`]), and its readings.
+type KeptReading = (String, ReadingNow, Option<Unread>, Met, Vec<Reading>);
 
 std::thread_local! {
     /// The large texts [`segment_readings`] has read on this thread, each with whether it was
@@ -2366,7 +2449,61 @@ pub fn dollar_opens_quote(chars: &[char], i: usize) -> bool {
 /// The returned vector has one more entry than `line` has characters: the last is the state at
 /// end of input.
 pub fn quote_map(line: &str) -> Vec<bool> {
-    scan(line).0
+    scan(line, Hash::Text).flags
+}
+
+/// What [`scan`] finds in a text.
+struct Scanned {
+    /// [`quote_map`]'s answer.
+    flags: Vec<bool>,
+    /// [`backticks`]' answer.
+    ticks: Vec<(usize, Backtick)>,
+    /// Where each comment stands, its newline not in it; none where [`Hash::Text`] was read.
+    comments: Vec<std::ops::Range<usize>>,
+}
+
+/// What [`scan`] takes a `#` for.
+#[derive(Clone, Copy)]
+enum Hash<'a> {
+    /// An ordinary character, wherever it stands.
+    Text,
+    /// What begins a comment where a word begins ([`BEFORE_COMMENT`]): the rest of its line opens
+    /// and closes nothing. One that may be text all the same ([`begins_a_comment`]) begins one only
+    /// where `doubtful` says so, and one in `data`, the heredoc bodies no shell runs
+    /// ([`bodies_of_data`]), in order, begins none.
+    Comment {
+        doubtful: bool,
+        data: &'a [std::ops::Range<usize>],
+    },
+}
+
+/// What stands before `i` once each continuation between them is spliced, and whether it is
+/// escaped; `None` at the start of the text.
+fn spliced_before(chars: &[char], i: usize) -> Option<(char, bool)> {
+    let escaped = |at: usize| {
+        let run = chars[..at].iter().rev().take_while(|&&c| c == '\\');
+        run.count() % 2 == 1
+    };
+    let mut at = i.checked_sub(1)?;
+    while chars[at] == '\n' && escaped(at) {
+        at = at.checked_sub(2)?;
+    }
+    Some((chars[at], escaped(at)))
+}
+
+/// Whether the `#` at `i`, unquoted with `top` the innermost context open there, begins a
+/// comment: `Some(true)` where it does, `Some(false)` in the middle of a word, and `None` where it
+/// may be text to the shell all the same. That is one after a `)`, which ends a word as well as a
+/// command, one after an escaped blank or operator, and one inside a `${…}`, the parentheses of a
+/// pattern (`a(b #c)`, `@(b #c)`, as [`scan`] finds them) or an open `[[` (`in_test`).
+fn begins_a_comment(chars: &[char], i: usize, top: &str, in_test: bool) -> Option<bool> {
+    let in_a_pattern = in_test || top == "{" || top == "a(";
+    match spliced_before(chars, i) {
+        Some((before, _)) if !BEFORE_COMMENT.contains(before) => Some(false),
+        Some((')', _) | (_, true)) => None,
+        _ if in_a_pattern => None,
+        _ => Some(true),
+    }
 }
 
 /// Where a backtick stands, as the shell reads it (#7423).
@@ -2384,11 +2521,15 @@ pub enum Backtick {
 /// quoting of [`quote_map`], so a quoted backtick opens nothing and `\\` before one is an escaped
 /// backslash. A backtick the shell escapes (`\``) is none of them and is not listed.
 pub fn backticks(line: &str) -> Vec<(usize, Backtick)> {
-    scan(line).1
+    scan(line, Hash::Text).ticks
 }
 
 /// [`quote_map`]'s one pass, and the backticks it walks past.
-fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
+///
+/// Where `hash` reads comments, the `${` and the pattern parenthesis [`begins_a_comment`] asks
+/// about are contexts too. Neither is quoted, so they change no flag of a text with no comment.
+fn scan(line: &str, hash: Hash<'_>) -> Scanned {
+    let mut comments: Vec<std::ops::Range<usize>> = Vec::new();
     let mut ticks: Vec<(usize, Backtick)> = Vec::new();
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
@@ -2398,11 +2539,55 @@ fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
         stack.last().is_some_and(|t| QUOTED_CONTEXTS.contains(t))
     }
     let mut i = 0usize;
+    // Whether a `[[` stands open where the walk is: its pattern's `#` may be text.
+    let mut in_test = false;
+    // A word's group (`a(b #c)`) is a pattern zsh reads, and bash too behind extglob's `@?*+!`.
+    // Anywhere else bash stops at it, and zsh, which reads a text it is handed whole, refuses
+    // one whose quotes do not balance: so a text that names no zsh is read as bash reads it.
+    let zsh = matches!(hash, Hash::Comment { .. }) && line.contains("zsh");
     while i < n {
         let here = quoted_now(&stack);
         flags[i] = here;
         let c = chars[i];
         let top = stack.last().copied().unwrap_or("");
+        if let Hash::Comment { doubtful, data } = hash
+            && !here
+            && !within(data, i)
+        {
+            match c {
+                '[' if chars.get(i + 1) == Some(&'[') => in_test = true,
+                ']' if chars.get(i + 1) == Some(&']') => in_test = false,
+                '$' if chars.get(i + 1) == Some(&'{') => {
+                    stack.push("{");
+                    i += 2;
+                    continue;
+                }
+                '}' if top == "{" => {
+                    stack.pop();
+                }
+                '(' if i > 0
+                    && !BEFORE_COMMENT.contains(chars[i - 1])
+                    && !matches!(chars[i - 1], '=' | '$')
+                    && (zsh || matches!(chars[i - 1], '@' | '?' | '*' | '+' | '!')) =>
+                {
+                    stack.push("a(");
+                }
+                ')' if top == "a(" => {
+                    stack.pop();
+                    i += 1;
+                    continue;
+                }
+                '#' if begins_a_comment(&chars, i, top, in_test).unwrap_or(doubtful) => {
+                    let start = i;
+                    while i < n && chars[i] != '\n' {
+                        i += 1;
+                    }
+                    comments.push(start..i);
+                    continue;
+                }
+                _ => {}
+            }
+        }
         if top != "'" && c == '\\' {
             if i + 1 < n {
                 flags[i + 1] = here;
@@ -2468,7 +2653,11 @@ fn scan(line: &str) -> (Vec<bool>, Vec<(usize, Backtick)>) {
         i += 1;
     }
     flags[n] = quoted_now(&stack);
-    (flags, ticks)
+    Scanned {
+        flags,
+        ticks,
+        comments,
+    }
 }
 
 /// `cmd` with each ACTIVE backslash-newline removed — bash's first transformation, before tokens
@@ -2510,6 +2699,110 @@ pub fn splice_continuations(cmd: &str) -> String {
     out
 }
 
+/// Whether `at` stands in one of `ranges`, which are in order and apart.
+fn within(ranges: &[std::ops::Range<usize>], at: usize) -> bool {
+    let next = ranges.partition_point(|range| range.end <= at);
+    ranges.get(next).is_some_and(|range| range.contains(&at))
+}
+
+/// Where the lines of `cmd`'s heredoc bodies stand that no shell runs as commands, or runs only
+/// as a hedge ([`crate::heredoc::LayoutLine::hedge`]): a `#` there is the body's own, and no
+/// comment. The reading that knows no comment still reads every body as it always did.
+fn bodies_of_data(cmd: &str) -> Vec<std::ops::Range<usize>> {
+    if !cmd.contains("<<") {
+        return Vec::new();
+    }
+    let mut data = Vec::new();
+    let mut start = 0usize;
+    for line in crate::heredoc::heredoc_layout(cmd) {
+        let end = start + line.text.chars().count();
+        if line.body && (line.foreign || line.hedge || !line.executed) {
+            data.push(start..end);
+        }
+        start = end + 1;
+    }
+    data
+}
+
+/// `cmd` cut at each newline that ends a line, each continuation a shell splices taken out, with
+/// its comments read: those [`scan`] finds, reading `hash`.
+fn lines_around_comments(cmd: &str, hash: Hash<'_>) -> Vec<String> {
+    let Scanned {
+        flags, comments, ..
+    } = scan(cmd, hash);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut chars = cmd.chars().enumerate();
+    while let Some((i, c)) = chars.next() {
+        if c == '\n' && !flags[i] {
+            lines.push(std::mem::take(&mut line));
+        } else if c == '\\' && !flags[i] && !within(&comments, i) {
+            match chars.next() {
+                Some((_, '\n')) => {}
+                escaped => {
+                    line.push(c);
+                    line.extend(escaped.map(|(_, e)| e));
+                }
+            }
+        } else {
+            line.push(c);
+        }
+    }
+    lines.push(line);
+    lines
+}
+
+/// `cmd` cut at each newline that ends a line, its continuations spliced, as a reader that knows
+/// no comment finds them.
+fn lines_around_quotes(cmd: &str) -> Vec<String> {
+    let spliced = splice_continuations(cmd);
+    let quoted = quote_map(&spliced);
+    let mut lines = vec![String::new()];
+    for (i, c) in spliced.chars().enumerate() {
+        if c == '\n' && !quoted[i] {
+            lines.push(String::new());
+        } else if let Some(line) = lines.last_mut() {
+            line.push(c);
+        }
+    }
+    lines
+}
+
+/// The lines of `cmd`, a text that does not lex, as the reading now split them (#9810).
+///
+/// A quote in a comment opens nothing. A split that does not know it joins the comment's line to
+/// the next one, and the command on that line is read by no guard. So where the comments change
+/// the split, that is reported, and [`on_either_reading`] judges the text again on the split that
+/// reads them.
+///
+/// **Fails closed where it cannot place a `#`** ([`begins_a_comment`]): where the lines differ
+/// with such a one read as a comment and as text, the line is reported as unreadable
+/// ([`met_an_unreadable_line`]), and the call is refused.
+fn line_split(cmd: &str) -> Vec<String> {
+    let plain = lines_around_quotes(cmd);
+    if !cmd.contains('#') {
+        return plain;
+    }
+    let data = bodies_of_data(cmd);
+    let around = |doubtful| {
+        let data = &data;
+        lines_around_comments(cmd, Hash::Comment { doubtful, data })
+    };
+    let commented = around(true);
+    if commented != around(false) {
+        met_an_unreadable_line();
+    }
+    if commented == plain {
+        return plain;
+    }
+    A_COMMENT_MOVED_A_LINE.set(true);
+    if COMMENTS_READ.get() {
+        commented
+    } else {
+        plain
+    }
+}
+
 /// Segment an unparseable `cmd` keeping bash's LINE structure.
 ///
 /// The old fallback was `_resegment(cmd.split())`, and `str.split` erases newlines. On the
@@ -2536,27 +2829,12 @@ fn fallback_walk(cmd: &str) -> (Vec<Walked>, usize) {
 
 /// [`fallback_walk`], reading a `case` only where `cases` says so ([`walk_segments_reading`]).
 fn fallback_walk_reading(cmd: &str, cases: bool) -> (Vec<Walked>, usize) {
-    let spliced = splice_continuations(cmd);
-    let chars: Vec<char> = spliced.chars().collect();
-    let q = quote_map(&spliced);
     let mut out: Vec<Walked> = Vec::new();
     let mut deepest = 0usize;
-    let mut bounds: Vec<usize> = (0..chars.len())
-        .filter(|&i| chars[i] == '\n' && !q[i])
-        .collect();
-    bounds.push(chars.len());
     // A heredoc body is a line of its own here: no `case` is read anywhere on a text that holds
     // a `<<` ([`walk_segments`]). Asked of the text once, not once a line (#9282).
     let cases = cases && !cmd.contains("<<");
-    let mut start = 0usize;
-    for cut in bounds {
-        // `start` can pass `cut` only for an empty trailing slice; Python's slice clamps.
-        let line: String = if start <= cut {
-            chars[start..cut].iter().collect()
-        } else {
-            String::new()
-        };
-        start = cut + 1;
+    for line in line_split(cmd) {
         // Python's `str.strip()`, which counts U+001C–U+001F as blank where Rust's does not.
         if line.chars().all(is_python_space) {
             continue;

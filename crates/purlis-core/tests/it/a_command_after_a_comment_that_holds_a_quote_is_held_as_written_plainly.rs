@@ -1,0 +1,239 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A command on the line after a comment that holds a quote** (#9810), in a text whose quotes
+//! do not balance, refused wherever the command written plainly is.
+//!
+//! Such a text does not lex, so the guards read it line by line. A quote in a comment opens
+//! nothing to a shell, and bash runs each finished line before it meets the open quote; a split
+//! that knew no comment joined the comment's line to the next one, and no guard read the command
+//! there.
+//!
+//! Each verdict is asked of a chat in the workspace and one in a branch folder, sandboxed and
+//! not, in the default mode and with prompts off, from the project's root, its workspace, the
+//! clone and the branch folder.
+
+use std::path::{Path, PathBuf};
+
+use purlis_core::forge::Forge;
+use purlis_core::handoffguard::Caller;
+use purlis_core::toolgate::{self, Call, Launched, Plane};
+
+/// A project with a `.git` of its own, a workspace holding a clone, and a branch folder of
+/// that clone purlis made.
+struct Project {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    workspace: PathBuf,
+    clone: PathBuf,
+    folder: PathBuf,
+    forges: Vec<Forge>,
+}
+
+/// One place a call is judged in: the chat's folder, its sandbox, its mode, and the folder the
+/// call is made from.
+struct Cell<'a> {
+    chat: &'a Path,
+    sandboxed: bool,
+    mode: &'static str,
+    cwd: &'a Path,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root = std::fs::canonicalize(dir.path()).expect("the root resolves");
+        std::fs::create_dir_all(root.join(".git")).expect("mkdir");
+        let workspace = root.join("workspaces/ide");
+        let clone = workspace.join("purlis");
+        let folder = workspace.join(".worktrees/purlis/lines");
+        let record = clone.join(".git/worktrees/lines");
+        std::fs::create_dir_all(&record).expect("mkdir");
+        std::fs::create_dir_all(folder.join("src")).expect("mkdir");
+        std::fs::write(
+            folder.join(".git"),
+            format!("gitdir: {}\n", record.display()),
+        )
+        .expect("write the folder's .git");
+        std::fs::write(
+            record.join("gitdir"),
+            format!("{}\n", folder.join(".git").display()),
+        )
+        .expect("write the record's gitdir");
+        let forges = purlis_core::forge::known_ordered(&root);
+        Self {
+            _dir: dir,
+            root,
+            workspace,
+            clone,
+            folder,
+            forges,
+        }
+    }
+
+    fn cells(&self) -> Vec<Cell<'_>> {
+        let mut cells = Vec::new();
+        for chat in [&self.workspace, &self.folder] {
+            for sandboxed in [true, false] {
+                for mode in ["default", "bypassPermissions"] {
+                    for cwd in [&self.root, &self.workspace, &self.clone, &self.folder] {
+                        cells.push(Cell {
+                            chat,
+                            sandboxed,
+                            mode,
+                            cwd,
+                        });
+                    }
+                }
+            }
+        }
+        cells
+    }
+
+    /// The refusal `cmd` earns in `cell`, for a harness the app did not start.
+    fn refusal(&self, cmd: &str, cell: &Cell<'_>) -> Option<String> {
+        let root = self.root.display().to_string();
+        let chat = cell.chat.display().to_string();
+        let cwd = cell.cwd.display().to_string();
+        let plane = Plane {
+            root: &root,
+            forges: &self.forges,
+            session_dir: &chat,
+            launched: Launched {
+                sandboxed: cell.sandboxed,
+                chat_dir: Some(&chat),
+                attendance: None,
+            },
+        };
+        let state = self.root.join(".charter");
+        toolgate::verdict(
+            &Call {
+                command: cmd,
+                cwd: &cwd,
+                state_dir: &state,
+                caller: Caller {
+                    agent_id: None,
+                    harness: Some("claude-code"),
+                    permission_mode: Some(cell.mode),
+                },
+            },
+            Some(&plane),
+        )
+        .map(|v| format!("{:?}: {}", v.arm, v.reason))
+    }
+
+    /// Asserts that each of `shapes`, its `{}` filled with `held`, is refused in every cell where
+    /// `held` is refused, and that `held` is refused in some cell.
+    fn refused_where(&self, shapes: &[&str], held: &str) {
+        let cells: Vec<_> = self
+            .cells()
+            .into_iter()
+            .filter(|cell| self.refusal(held, cell).is_some())
+            .collect();
+        assert!(!cells.is_empty(), "{held:?} is refused nowhere");
+        let mut missed = Vec::new();
+        for shape in shapes {
+            let line = shape.replace("{}", held);
+            let through = cells
+                .iter()
+                .filter(|cell| self.refusal(&line, cell).is_none())
+                .count();
+            if through > 0 {
+                missed.push(format!(
+                    "{line:?} was let through in {through} of the {} cells {held:?} is refused in",
+                    cells.len()
+                ));
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+}
+
+/// Texts bash runs `{}` in, each with a comment that holds a quote before it and a quote left
+/// open after it.
+const SHAPES: &[&str] = &[
+    "echo a # it's\n{}\necho '",
+    "echo a #x \"y\n{}\n\"",
+    "# it's\n{}\necho '",
+    "# it's\n\n{}\necho '",
+    "echo a; # it's\n{}\necho '",
+    "echo a # it's\ntrue && {}\necho '",
+    "echo a # $(echo it's\n{}\necho '",
+    "echo a # it's\necho \"b\" # isn't \"it\n{}\necho '",
+    "(echo a # it's\n{}\n)\necho '",
+    "echo a # it's \\\n{}\necho '",
+];
+
+#[test]
+fn a_merge_after_a_comment_that_holds_a_quote_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(SHAPES, "gh pr merge 5");
+    p.refused_where(SHAPES, "glab mr merge 5");
+    p.refused_where(SHAPES, "gh api -X PUT repos/o/r/pulls/5/merge");
+}
+
+#[test]
+fn a_merge_a_continuation_parts_after_such_a_comment_is_held() {
+    purlis_core::unsteered!();
+    Project::new().refused_where(SHAPES, "gh pr \\\nmerge 5");
+}
+
+#[test]
+fn a_branch_move_after_a_comment_that_holds_a_quote_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&SHAPES[..5], "git checkout -b x");
+}
+
+#[test]
+fn a_push_after_a_comment_that_holds_a_quote_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&SHAPES[..5], "git push origin main");
+    p.refused_where(&SHAPES[..5], "git push origin v1.2.3");
+}
+
+/// A `#` the shell may read as text or as a comment, where the two end different lines: no
+/// split is certain, so the text is refused as unreadable. (A text the lexer reads whole, where
+/// it takes such a `#` for a comment, is #9791's.)
+#[test]
+fn a_merge_after_a_hash_that_cannot_be_placed_is_held() {
+    purlis_core::unsteered!();
+    Project::new().refused_where(
+        &[
+            "echo b # it's\necho $(true)#'x\ny'\n{}\necho \"",
+            "echo b # it's\necho $(true)#'x\ny'\ntrue && {}\necho \"",
+            "echo b # it's\necho \\ #'x\ny'\n{}\necho '",
+            "echo $(true)#it's\necho b # it's\n{}\necho '",
+            "echo \\ #it's\necho b # it's\n{}\necho '",
+            "echo ${x:-a #it's}\necho b # it's\n{}\necho '",
+            "[[ a =~ ( #it's) ]]\necho b # it's\n{}\necho '",
+        ],
+        "gh pr merge 5",
+    );
+}
+
+/// A real comment stays one, and what it says runs nothing.
+#[test]
+fn a_read_around_a_comment_that_holds_a_quote_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for line in [
+        "echo a # it's\ngh pr view 5\necho '",
+        "echo a # it's gh pr merge 5\ngh pr view 5\necho '",
+        "# don't\ngh pr list\necho \"",
+        "(echo a) # it's\ngh pr view 5",
+        "echo a # it's\ngh pr view 5",
+        "x=(a # it's\nb)\ngh pr view 5\necho '",
+    ] {
+        for cell in p.cells() {
+            assert_eq!(
+                p.refusal(line, &cell),
+                None,
+                "{line:?} runs only reads, but was refused from {}",
+                cell.cwd.display()
+            );
+        }
+    }
+}
