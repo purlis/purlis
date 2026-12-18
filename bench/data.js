@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797629997282,
+  "lastUpdate": 1797636132340,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80220,6 +80220,48 @@ window.BENCHMARK_DATA = {
             "value": 100.80072000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.319, 100.738, 100.801, 100.997, 101.226 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "add1c106e733f539ee4f79ca756e50302642b21a",
+          "message": "Busy main actions keep the keyboard, the stress run ends green, and ci-health says what it could not propose (#9835, #9805, #9895) (#9848)\n\n* Dialog: tests that a main action made unavailable by hand is pressed by no key (#9835)\n\nReturn in a field, a submit of the dialog's form, answers drawn from inside\nthe body, and ⌘⏎ each still call main.onPress while the main action is\naria-disabled (a busy answer). These fail on main.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* Dialog: a main action made unavailable by hand is pressed by no key (#9835)\n\nReturn in a field, a submit of the dialog's form, answers drawn from inside\nthe body (setSubmit) and ⌘⏎ now refuse a main action that is aria-disabled,\nas they refused one that is disabled: the new pressesNow says both. The\nreview page's bar shares the rule and takes it too. A dialog converted to\naria-disabled while busy can no longer be pressed twice from the keyboard.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* Main actions at work are unavailable, never disabled, and keep the keyboard on a refusal (#9835)\n\nEvery main action #9835 lists moves from isDisabled on its busy flag to\naria-disabled with aria-busy while it works, keeping isDisabled only for what\nthe act needs and lacks, and each press refuses a second one while busy:\nGradeResume, PersonaProfile, RemoveFromWorkspace, SkillLibraryGrade,\nLiveDialog, ArtifactLinks (Open and Always open), AnswerPanel, UseSkill,\nWorkspaceWrites, ExtensionAction, SkillChangeDialogs' Delete,\nUnsavedWorkQuestion (both answers), SkillPublish, TaskEnd (both answers),\nAddDockerPool, ChatAsk, ChangeActions, Doctor and SkillStudioDrafts.\nSkillSources' Review and Remove source are left: they are disabled with a\ntooltip, which keeps the focus already (#3116).\n\nRemove from workspace gets a test that presses it from the keyboard, has\nthe core refuse, and finds the focus still on it, pressed once; Open a link\ngets the same as a story. busyMains.guard.test.ts refuses a new main action\ndisabled by its busy flag, and names the ten found beyond the ticket's list\nas debt, filed as #9850.\n\nCloses #9835\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* Skill drafts: the busy-guarded discard press no longer clashes with the Discard sentence (#9835)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* Dialog tests without non-null assertions; the busy-main guard; Open refused's baselines (#9835)\n\nbusyMains.guard.test.ts was left out of 8e111ab7ef (a new file). The\nbaselines are the PR's own stories run's (run 50276262514), pulled with\ntools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* ci-health: a quarantine proposal Actions may not open is a notice, and its branch is reused\n\nThe scheduled run ended red on main for 8 days (run 50284027501): POST\n/pulls answers 403 'GitHub Actions is not permitted to create or approve\npull requests', a repository setting, and the next day the branch it left\nanswered 422 on git/refs and the proposal was dropped.\n\nproposeQuarantine now reuses a branch that exists, adds the entry there\nonly if it is missing, and returns not-permitted on that 403: a notice in\nthe log and a list in the run's summary of each test and its branch, not a\nfailure. Any other refusal still fails the run. call() asks again on a 403\nonly when it is a rate limit, so a permission refusal no longer waits 30 s.\n\nCloses #9895\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* ci-health: a quarantine a person closed is never proposed again, and any other 403 still fails\n\nReview of #9848. A branch left by an earlier proposal is reused only if no\npull request from it was closed: a closed one is a person's decision, so\nnothing is committed there and no pull request is asked for again\n(closed-by-person, a notice). A test now pins that a 403 on opening the\npull request for any reason but the exact not-permitted one, such as a\ntoken that lost its scope, still fails the run; loosening the match to any\n403 turns it red.\n\nRefs #9895\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* AnswerPanel's comment says where the keyboard goes on a refusal; the changelog fragment for busy main buttons (#9835)\n\nOn a refusal the keyboard goes to the answer's box, which keeps what was\ntyped (useAnswerQuestion's refocus), not to Send as the comment said.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n* stress: macOS search at scale runs nightly, and T1 is measured on the runner's local disk (ADR 0086 amended)\n\nThe stress run never ended green on main. macOS search at scale was\ncancelled at 40 minutes on nearly every push (no cache, and a release\nbuild from 10 to over 38 minutes on runners of one image), so it now runs\nnightly and on dispatch with 90 minutes; Ubuntu still measures each merge.\nT1's p95 stalls in 96 of 586 runs came from the network-attached OS disk\nthat had just taken the build: the test is now built and synced first and\nits logs go to /mnt. No budget changed. The workflow change itself landed\nin b21a60b66b, the squash of the held push; this records it in ADR 0086.\n\nCloses #9805\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA480DCCTDWBQ7KSZB970K8G\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T22:40:55Z",
+          "tree_id": "9a3a2fe726cea0b4d034c889672d5a05a7e5f4f7",
+          "url": "https://github.com/purlis/purlis/commit/add1c106e733f539ee4f79ca756e50302642b21a"
+        },
+        "date": 1797636112806,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33436,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.328, 0.332, 0.334, 0.336, 0.352 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.143677,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.130, 16.133, 16.144, 16.190, 16.239 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3956865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.062, 101.137, 101.396, 102.161, 102.673 ms"
           }
         ]
       }
