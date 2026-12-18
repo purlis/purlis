@@ -127,15 +127,53 @@ fn stopped_having(plane: &Path, rel: &str) -> bool {
         || crate::worktree::listing::exists(&plane.join(rel)) == Some(false)
 }
 
+/// How long the project's [`SETTINGS`] must stay gone, with git at rest, before a checkout's
+/// copy is withdrawn: longer than git takes to write one file back.
+const SETTLED_FOR: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Whether the plane at `plane` stopped generating the [`SETTINGS`] a checkout gets: its own
-/// file is proved gone, or it is read and holds nothing that travels. A file it cannot read or
-/// parse is one somebody is holding ([`layer::held`]), never one the project stopped having.
+/// file is proved gone on a settled tree, or it is read and holds nothing that travels. A file it
+/// cannot read or parse is one somebody is holding ([`layer::held`]), never one the project
+/// stopped having.
 fn stopped_generating(plane: &Path) -> bool {
+    stopped_generating_after(plane, || std::thread::sleep(SETTLED_FOR))
+}
+
+/// [`stopped_generating`], with `settle` what passes between the two reads of a file that is
+/// gone. **Gone only on a settled tree**: a pull, merge or rebase may take the file away to write
+/// it back, so it counts as gone only while git is writing nothing, before and after the settle,
+/// and only where it is still gone after it.
+fn stopped_generating_after(plane: &Path, settle: impl FnOnce()) -> bool {
+    let gone = || crate::worktree::listing::exists(&plane.join(SETTINGS)) == Some(false);
     match crate::worktree::listing::exists(&plane.join(SETTINGS)) {
-        Some(false) => true,
+        Some(false) => {
+            if git_is_rewriting(plane) {
+                return false;
+            }
+            settle();
+            !git_is_rewriting(plane) && gone()
+        }
         Some(true) => !layer::held(plane) && layer::settings_document(plane).is_none(),
         None => false,
     }
+}
+
+/// Whether git is part way through writing the tree at `root`: its index is locked, or a merge,
+/// rebase, cherry-pick or revert is under way. False where `root` is no checkout.
+fn git_is_rewriting(root: &Path) -> bool {
+    let Some(dir) = git_dir(root) else {
+        return false;
+    };
+    [
+        "index.lock",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    ]
+    .iter()
+    .any(|name| dir.join(name).exists())
 }
 
 /// The delimiters of charter's managed block in a checkout's `info/exclude`.
