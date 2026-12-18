@@ -1939,13 +1939,14 @@ jobs:
             node tools/deny-annotations.mjs deny.jsonl
           fi
           exit "$status"
-      # The iPhone app's own Cargo workspace (#9910), against the same rules: its lockfile is
-      # not the workspace's, so the check above never reads it.
+      # The iPhone app's own Cargo workspace (#9910), against the same rules (cargo-deny finds
+      # the root's deny.toml above ios/): its lockfile is not the workspace's, so the check above
+      # never reads it.
       - name: cargo deny check, the iPhone app's crates
         if: needs.changes.outputs.ios != 'false'
         run: |
           status=0
-          cargo deny --manifest-path ios/Cargo.toml --format json --log-level warn --all-features check --config deny.toml 2> deny-ios.jsonl || status=$?
+          cargo deny --manifest-path ios/Cargo.toml --format json --log-level warn --all-features check 2> deny-ios.jsonl || status=$?
           cat deny-ios.jsonl >&2
           if [ "$status" -ne 0 ]; then
             node tools/deny-annotations.mjs deny-ios.jsonl
