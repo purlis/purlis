@@ -62,6 +62,10 @@
 //! | `cancel_engine_download`, and the pushed `engine_download`: a browser engine's first download (1.37) | yes | | | | | |
 //! | `log_end`, and the host's own event log pushed from a cursor for its device (1.41) | yes | | | | | relayed |
 //! | `inspect`, `inspector_input`, `attach_view` of kind `inspector`: the person's DevTools of a browser they drive (1.45) | yes | | | | | |
+//! | `hold_asks`, `answer_carried`, and the pushed `carry_answer`: a project's asks given to the host, and an accepted answer carried out (1.115) | yes | | | | | |
+//! | `follow_asks`, and the pushed `asks` and `ask_changed`: the asks a host holds (1.115) | yes | | | yes | | |
+//! | `phones`, `remove_phone`, and the pushed `phones_changed`: the phones paired with this host (1.116) | yes | yes | | | | |
+//! | `set_route`, `pair_phone`, `confirm_phone`, `cancel_pairing`: the route phones come in on, and pairing one (1.116) | yes | | | | | |
 //! | `ask_grade`, a grade of a skill asked for from a terminal, and the pushed `grade_step` of it (1.63) | | yes | | | | |
 //! | `answer_grade`, `grade_step`, and the pushed `grade_asked` and `stop_grade`: running a grade a terminal asked for (1.63) | yes | | | | | |
 //! | `audit_skill_change`, a skill change at a terminal on an org's project, which the host writes in the event log (1.82) | | yes | | | | |
@@ -180,6 +184,22 @@
 //!   `local-ui` and `approval`. Whether an ask elicits a secret is the host's to say
 //!   ([`crate::session::Host::elicits_a_secret`]), and a host that does not say is taken to
 //!   hold one, so `approval` is refused rather than let through.
+//! - **The asks are the window's to give its own host, and a human scope's to read** (1.115,
+//!   #9756, ADR 0135). The window alone knows what an ask's text is masked of, so it alone says
+//!   what one shows, and it alone carries an accepted answer out on the chat's hook. A scope that
+//!   may answer an ask reads them, `local-ui` and `approval`, and is offered what it may answer:
+//!   a choice only the window may give is left out for any other. Neither is relayed: a runner
+//!   chat's ask is held by the desktop's own host, where the window gave it, and the runner's
+//!   host is asked nothing.
+//! - **Phones are the person's, at their own computer** (1.116, #9758, ADR 0136 §7 and §8). The
+//!   window and a terminal list them and take one out, which only removes power. Neither is
+//!   relayed: a runner has no phones. No agent's scope hears of them.
+//! - **Only the window lets phones in** (1.116, #9759, ADR 0136 §5 and §7): turning the route on
+//!   opens this machine to a network, and pairing a phone (#9760) gives it the
+//!   person's answers, so no terminal, agent or runner may do either, and neither is relayed.
+//! - **`phone` is granted nothing here** (1.116, ADR 0136 §2), and so has no column: a paired
+//!   phone speaks the client protocol alone, whose own table says what it may do, and no link of
+//!   this protocol is ever admitted as it.
 //! - **A stop needs no human** (ADR 0078 §4, ADR 0071): it only removes power. Every scope may
 //!   send one but `editor`, which can make no agent act or stop (ADR 0081). `stop_all`, the
 //!   kill switch, is a stop like any other, and its state a read like `list`.
@@ -300,6 +320,17 @@ pub enum Power {
     Answer,
     /// `answer` an ask that elicits a secret.
     AnswerASecret,
+    /// `hold_asks` and `answer_carried` (1.115, #9756), and hearing the pushed `carry_answer`:
+    /// the window giving its host a project's asks, and carrying an accepted answer out.
+    HoldAsks,
+    /// `follow_asks` (1.115, #9756), and hearing the pushed `asks` and `ask_changed`: reading the
+    /// asks a host holds.
+    FollowAsks,
+    /// `phones` and `remove_phone` (1.116, #9758), and hearing the pushed `phones_changed`.
+    Phones,
+    /// `set_route` (1.116, #9759), and `pair_phone`, `confirm_phone` and `cancel_pairing` (#9760):
+    /// the route phones come in on, and pairing one.
+    LetPhonesIn,
     /// `stop`.
     Stop,
     /// `start_program` (and 1.0's `start`): a hosted program of any kind.
@@ -432,6 +463,7 @@ impl Scope {
                     | P::Subscribe
                     | P::AskGrade
                     | P::AuditSkillChange
+                    | P::Phones
             ),
             // Only the window names itself: every other scope is refused it below, as none of
             // their rows lists it.
@@ -460,8 +492,12 @@ impl Scope {
                     | P::ProgramsOf
             ),
             S::FleetMcp => matches!(power, P::List | P::Stop | P::Subscribe),
-            S::Approval => matches!(power, P::List | P::Answer | P::Stop | P::Subscribe),
-            S::Editor => false,
+            S::Approval => matches!(
+                power,
+                P::List | P::Answer | P::FollowAsks | P::Stop | P::Subscribe
+            ),
+            // A phone speaks the client protocol alone (ADR 0136 §2).
+            S::Editor | S::Phone => false,
         }
     }
 }

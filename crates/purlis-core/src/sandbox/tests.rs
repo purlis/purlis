@@ -788,6 +788,17 @@ fn the_runners_code_store_never_reaches_a_chat() {
     }
 }
 
+/// #9356 (ADR 0067, as amended 2026-12-16), R-077: the bundles the desktop keeps are held from
+/// every chat, reading and writing, before the folder is made.
+#[test]
+fn the_desktops_kept_bundles_never_reach_a_chat() {
+    every_harness_denies_reading_and_writing(crate::codelink::kept::root);
+    for os in [Os::MacOs, Os::Linux] {
+        let kept = crate::codelink::kept::root(&machine(os)).expect("a data folder");
+        assert!(!kept.exists(), "held before it is made");
+    }
+}
+
 /// The folder `root_on` names on a machine is held from every chat, reading and writing: in the
 /// list, in each harness's settings and the file tools' own denial, and in the seatbelt profile.
 fn every_harness_denies_reading_and_writing(
@@ -2033,6 +2044,25 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
     }
 }
 
+/// The phone records say who is a paired phone, and the route's setting what listens for one (ADR
+/// 0136 §7): a chat neither reads, writes nor replaces them, under every name the config home has.
+#[test]
+fn a_chat_cannot_read_or_write_the_phone_records_or_the_route_setting() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        let folders = paths(&denied, Class::HumanPowers, Access::Write);
+        for config in ["purlis", "charter"] {
+            let home = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"));
+            for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
+                let file = home.join(file);
+                assert!(held.contains(&file), "{os:?}: {}", file.display());
+            }
+            assert!(folders.contains(&home), "{os:?}: {}", home.display());
+        }
+    }
+}
+
 /// A pool's code settings (D3, R-015) are the person's alone to set: a chat neither reads,
 /// writes nor replaces `pool-code.json`, under every name the config home has. The file is denied
 /// reading and writing, and the folder that holds it is denied writing, so no rename over it
@@ -2074,8 +2104,18 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/charterd"),
             // A runner's one peer (ADR 0078 §8, #2044).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/peers.json"),
+            // The phones paired with this machine (#9758).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/phones.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/route.json"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
+            // The kept answers about pools (#3409), and their lock.
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/purlis/sandbox-grants/pool-allows.json"
+            ),
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/purlis/sandbox-grants/pool-allows.json.lock"
+            ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
@@ -2091,7 +2131,16 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/purlisd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/phones.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/route.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
+            // The kept answers about pools (#3409), and their lock.
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/charter/sandbox-grants/pool-allows.json"
+            ),
+            std::path::PathBuf::from(
+                "/nonexistent-home/op/.config/charter/sandbox-grants/pool-allows.json.lock"
+            ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
@@ -2472,15 +2521,18 @@ fn each_preset_has_the_name_settings_shows_it_by() {
 #[test]
 fn settings_counts_the_hosts_a_chat_is_granted_besides_its_presets() {
     let host = |written: &str| hosts::Host::parse(written).expect("a host");
-    let counted = counted_hosts(&hosts::off_this_machine(
-        hosts::in_force(
-            &[host("api.example.com"), host("10.0.0.5")],
-            &[host("api.example.com"), host("tools.example.org")],
-            &[],
-            &hosts::Locks::default(),
-        ),
-        &["10.0.0.5".parse().expect("an address")],
-    ));
+    let counted = counted_hosts(
+        &hosts::off_this_machine(
+            hosts::in_force(
+                &[host("api.example.com"), host("10.0.0.5")],
+                &[host("api.example.com"), host("tools.example.org")],
+                &[],
+                &hosts::Locks::default(),
+            ),
+            Some(&["10.0.0.5".parse().expect("an address")]),
+        )
+        .given,
+    );
     // This machine's own address reaches nothing, and a host yours repeats is the project's.
     assert_eq!(
         counted,
@@ -2691,6 +2743,7 @@ fn compiled(denied: Denied, os: Os) -> Compiled {
         homes: Homes::default(),
         widened: Widened::default(),
         own_temp_only: false,
+        hosts_not_given: Vec::new(),
     }
 }
 
@@ -4488,6 +4541,37 @@ fn a_system_with_no_backend_that_is_not_windows_still_fails_closed() {
             Os::Other
         )))
     );
+}
+
+#[test]
+fn a_typed_reason_is_kept_whole_up_to_four_hundred_characters() {
+    // The window's Why box takes as many (#7612), so what fits there is recorded as typed.
+    let typed = "y".repeat(400);
+    let plane = plane_saying(ON);
+    let Ok(Some(Decided::Unsandboxed(lifted))) = decide(
+        Harness::ClaudeCode,
+        plane.path(),
+        &machine(Os::MacOs),
+        &|_| true,
+        Some(&off(Some(&typed))),
+        None,
+    ) else {
+        panic!("unsandboxed");
+    };
+    assert_eq!(lifted.reason, Some(typed));
+}
+
+/// #7612: the record keeps the reason, so a secret typed into it is never kept.
+#[test]
+fn a_secret_in_a_typed_reason_is_found_and_never_kept() {
+    // Built here from its parts, so no line of this file holds one.
+    let token = format!("{}{}", "ghp_", "0123456789abcdefghijABCDEFGHIJ012345");
+    let opt_out = off(Some(&format!("it needs {token} today")));
+
+    assert!(opt_out.holds_a_secret());
+    assert_eq!(opt_out.kept_reason().as_deref(), Some("it needs *** today"));
+    assert!(!off(Some("it needs the simulator")).holds_a_secret());
+    assert!(!off(None).holds_a_secret());
 }
 
 #[test]
@@ -9509,7 +9593,7 @@ fn a_chat_at_every_level_starts_with_its_harness_own_check() {
             };
             let decided = decide(harness, &root, &on, &|_| true, None, None);
             let mut applied = match decided {
-                Ok(Some(Decided::Sandboxed(applied))) => Some(applied),
+                Ok(Some(Decided::Sandboxed(applied))) => Some(*applied),
                 Ok(Some(Decided::Unsandboxed(_))) if level == "off" => None,
                 other => panic!("{harness:?} at {level}: {other:?}"),
             };
@@ -11209,5 +11293,31 @@ fn a_sandbox_mode_taken_out_keeps_the_full_sandbox_until_the_press() {
     pressed(plane.path());
     for decided in window_and_unnamed(plane.path()) {
         assert_eq!(level_of(&decided), Some(Level::Floor), "{decided:?}");
+    }
+}
+
+/// #3409: the kept answers about pools, and their lock, are neither read nor written by a chat.
+#[cfg(unix)]
+#[test]
+fn the_kept_answers_about_pools_are_denied_to_a_chat_reading_and_writing() {
+    let config = tempfile::tempdir().expect("a config folder");
+    let plane = tempfile::tempdir().expect("a plane");
+    let machine = Machine {
+        env: crate::secrets::Env::of(&[("XDG_CONFIG_HOME", &config.path().display().to_string())]),
+        ..machine(Os::Linux)
+    };
+    let denied = Denied::of(plane.path(), &machine);
+    let file = crate::machine::dir(config.path()).join(crate::poollogins::IN_CONFIG);
+    let lock = file.with_file_name("pool-allows.json.lock");
+
+    for path in [file, lock] {
+        assert!(
+            denied
+                .paths
+                .iter()
+                .any(|it| it.path == path && it.access == Access::ReadWrite),
+            "{path:?}: {:?}",
+            denied.paths
+        );
     }
 }

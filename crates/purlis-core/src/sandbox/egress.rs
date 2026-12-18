@@ -217,6 +217,9 @@ pub struct Refusals {
     /// Told each host and port refused by the local-address check (#1664), once each and at
     /// most [`REFUSALS_KEPT`]: never one a person could allow, so never kept in [`Self::refused`].
     local: Option<(Told, Kept)>,
+    /// Whether [`UNREAD_HOST`] was told since this machine's addresses were last read, shared by
+    /// its clones ([`Self::heard_unread`]).
+    unread_told: Arc<Mutex<bool>>,
     /// Each host and port refused past the kept ones, as a digest, at most
     /// [`MORE_COUNTED_AT_MOST`], shared by its clones (#1353).
     more: Arc<Mutex<std::collections::HashSet<u64>>>,
@@ -224,6 +227,12 @@ pub struct Refusals {
     /// by its clones: what lets a Notice already up say "and N more".
     more_told: Option<(MoreTold, Arc<std::sync::atomic::AtomicUsize>)>,
 }
+
+/// **What stands for the host where a proxy refused because this machine's own addresses could not
+/// be read** ([`Refused::ThisMachineUnknown`]), told beside the local addresses on port 0, once
+/// until they are read again.
+/// No host has a space in its name, so no request names it.
+pub const UNREAD_HOST: &str = "this machine's addresses could not be read";
 
 /// Told how many hosts and ports past the kept ones a [`Refusals`] has counted, each time that
 /// grows (#1353).
@@ -259,6 +268,7 @@ impl Refusals {
             told: Some(told),
             untold: Arc::default(),
             local: None,
+            unread_told: Arc::default(),
             more: Arc::default(),
             more_told: None,
         }
@@ -309,7 +319,8 @@ impl Refusals {
     }
 
     /// Tells `host` on `port` as refused by the local-address check, unless it was told already
-    /// or [`REFUSALS_KEPT`] were.
+    /// or [`REFUSALS_KEPT`] were. [`UNREAD_HOST`] is told each time: the proxy that names it, on
+    /// a runner, tells it once for each time the addresses went unread.
     pub fn heard_local(&self, host: &str, port: u16) {
         if self.keep_local(host, port) {
             self.tell_local(host, port);
@@ -317,11 +328,36 @@ impl Refusals {
     }
 
     /// Whether `host` on `port`, refused by the local-address check, is to be told: not told
-    /// already, and fewer than [`REFUSALS_KEPT`] were.
+    /// already, and fewer than [`REFUSALS_KEPT`] were; [`UNREAD_HOST`] always is.
     fn keep_local(&self, host: &str, port: u16) -> bool {
         self.local
             .as_ref()
-            .is_some_and(|(_, seen)| once(seen, host, port))
+            .is_some_and(|(_, seen)| host == UNREAD_HOST || once(seen, host, port))
+    }
+
+    /// This machine's addresses could not be read: has `hand` hand over the telling of it
+    /// ([`Self::tell_local`] of [`UNREAD_HOST`]), once until they are read again
+    /// ([`Self::addresses_read`]). It counts as told only once handed over.
+    fn heard_unread(&self, hand: impl FnOnce()) {
+        if self.local.is_none() {
+            return;
+        }
+        let mut told = self
+            .unread_told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !*told {
+            hand();
+            *told = true;
+        }
+    }
+
+    /// This machine's addresses were read: the next time they cannot be is told again.
+    fn addresses_read(&self) {
+        *self
+            .unread_told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
     }
 
     /// Tells `host` on `port` as refused by the local-address check.
@@ -1183,8 +1219,12 @@ impl Allowed {
     }
 
     /// Whether `host`, reached at `at`, is carried past what its runner's policy lists, for a
-    /// chat planned on another machine (#2445): always, for any other.
+    /// chat planned on another machine (#2445): always, for any other. Where this machine's
+    /// networks could not be read, only its loopback is.
     fn carries(&self, host: &str, at: SocketAddr, own: Option<&[super::hosts::Network]>) -> bool {
+        if own.is_none() && !at.ip().is_loopback() {
+            return false;
+        }
         // Whatever name was asked, never at an address the forge is at (ADR 0128 D3g): a name a
         // layer lists that resolves to one, or an address literal, is refused here.
         if let Some(forge) = &self.forge
@@ -1251,8 +1291,15 @@ impl Allowed {
         Decision::Refused(Refused::LocalAddress)
     }
 
-    /// The decision for a connection to `host` on `port`, a tunnel or not.
-    fn decide(&self, host: &str, port: u16, tunnel: bool, own: &[std::net::IpAddr]) -> Decision {
+    /// The decision for a connection to `host` on `port`, a tunnel or not, with `own` this
+    /// machine's addresses as they were read ([`Reach::decide_here`]).
+    fn decide(
+        &self,
+        host: &str,
+        port: u16,
+        tunnel: bool,
+        own: Option<&[std::net::IpAddr]>,
+    ) -> Decision {
         // A forge host is reached only through the forge route (ADR 0128 D3g), never as a tunnel
         // or a plain request, whatever a layer lists: asked first, so nothing can allow it.
         if self
@@ -1270,7 +1317,7 @@ impl Allowed {
         } else {
             &self.plain_ports
         };
-        let decision = self.reach.decide_by_name(host, port, ports, own);
+        let decision = self.reach.decide_here(host, port, ports, own);
         // A service left out of this chat's plan (#2510): asked about, never refused as this
         // machine or as a name of it that is never a host, where the proxy asks live.
         let refused_here = matches!(
@@ -1345,9 +1392,11 @@ impl Allowed {
         &self,
         host: &str,
         port: u16,
-        own: &[std::net::IpAddr],
+        own: Option<&[std::net::IpAddr]>,
         read: Option<&[super::hosts::Network]>,
     ) -> Connected {
+        // Where they could not be read, [`Self::carries`] keeps only this machine's loopback.
+        let own = own.unwrap_or_default();
         let forge_held = std::cell::Cell::new(false);
         if self.confined
             && let Some(providers) = &self.providers
@@ -1368,6 +1417,7 @@ impl Allowed {
             };
         }
         match self.pinned(host, port) {
+            Some(at) if crate::phoneroute::refuses(at) => Connected::OnlyLocal,
             Some(at) => {
                 TcpStream::connect_timeout(&at, PATIENCE).map_or(Connected::Not, Connected::To)
             }
@@ -1472,7 +1522,26 @@ impl Allowed {
     /// Kept in the proxy's record here, and told by the teller ([`Teller`], #1353): called
     /// before the client is answered, so the answer waits on no listener, and whoever reads the
     /// record after the answer finds the refusal in it.
+    ///
+    /// One refused because this machine's addresses could not be read is counted and logged, and
+    /// raises one Block that names no host, since allowing it would not carry it
+    /// ([`UNREAD_HOST`]); another only where they were read in between.
     fn refused(self: &Arc<Self>, host: &str, port: u16, decision: &Decision) {
+        if matches!(decision, Decision::Refused(Refused::ThisMachineUnknown)) {
+            tracing::warn!("purlis: a chat's proxy refused a connection: {UNREAD}");
+            let target = host_and_port(host, port);
+            let (allowed, by) = (Arc::clone(self), decision.word());
+            self.later(Box::new(move || {
+                allowed.tell(|tally| tally.heard(&target, by, Instant::now()));
+            }));
+            self.refusals.heard_unread(|| {
+                let allowed = Arc::clone(self);
+                self.later(Box::new(move || {
+                    allowed.refusals.tell_local(UNREAD_HOST, 0);
+                }));
+            });
+            return;
+        }
         let local = matches!(decision, Decision::Refused(Refused::LocalAddress));
         let new = if local {
             self.refusals.keep_local(host, port)
@@ -1490,6 +1559,16 @@ impl Allowed {
                 (true, false) => allowed.refusals.tell(&host, port),
             }
         }));
+    }
+
+    /// This machine's networks as the system lists them now ([`super::hosts::own_networks_read`]),
+    /// noting where they were read ([`Refusals::addresses_read`]).
+    fn own_networks(&self) -> Option<Vec<super::hosts::Network>> {
+        let read = super::hosts::own_networks_read();
+        if read.is_some() {
+            self.refusals.addresses_read();
+        }
+        read
     }
 
     /// Runs `job` on the teller's thread, or here where there is none.
@@ -1523,6 +1602,9 @@ fn held_said(host: &str, port: u16, held: GaveUp) -> String {
     }
 }
 
+/// What a refusal says where this machine's addresses could not be read.
+const UNREAD: &str = "this machine's own addresses cannot be read, so no other address is carried";
+
 /// Why a decision refused, as the client is told.
 fn refusal_said(host: &str, port: u16, decision: &Decision) -> String {
     match decision {
@@ -1541,6 +1623,9 @@ fn refusal_said(host: &str, port: u16, decision: &Decision) -> String {
              address, a cloud metadata service, or, for a chat on a runner, an internal address \
              the runner's policy does not list"
         ),
+        Decision::Refused(Refused::ThisMachineUnknown) => {
+            format!("purlis's sandbox does not allow {host}:{port}: {UNREAD}")
+        }
         _ => format!(
             "purlis's sandbox does not allow {host}:{port}: no egress preset or host of this \
              project lists it"
@@ -1617,10 +1702,12 @@ fn serve(mut client: TcpStream, allowed: &Arc<Allowed>) {
         return;
     }
     // This machine's networks, read once for the decision and the connect.
-    let read = super::hosts::own_networks_read();
-    let own: Vec<std::net::IpAddr> = read.iter().flatten().map(|one| one.address).collect();
+    let read = allowed.own_networks();
+    let own: Option<Vec<std::net::IpAddr>> = read
+        .as_ref()
+        .map(|read| read.iter().map(|one| one.address).collect());
     let tunnel = request.forward.is_none();
-    let decision = allowed.decide(&request.host, request.port, tunnel, &own);
+    let decision = allowed.decide(&request.host, request.port, tunnel, own.as_deref());
     let decision = match allowed.asked(&request.host, request.port, tunnel, decision) {
         Ok(decision) => decision,
         Err(held) => {
@@ -1642,7 +1729,8 @@ fn serve(mut client: TcpStream, allowed: &Arc<Allowed>) {
         return;
     }
     let _ = client.set_write_timeout(Some(allowed.idle));
-    let mut upstream = match allowed.connect(&request.host, request.port, &own, read.as_deref()) {
+    let connected = allowed.connect(&request.host, request.port, own.as_deref(), read.as_deref());
+    let mut upstream = match connected {
         Connected::To(upstream) => upstream,
         Connected::AtAModel => {
             allowed.refused(&request.host, request.port, &at_a_model(&request.host));
@@ -1947,9 +2035,12 @@ fn serve_socks(mut client: TcpStream, allowed: &Arc<Allowed>) {
         Ok(target) => target,
         Err(code) => return socks_reply(&mut client, code),
     };
-    let read = super::hosts::own_networks_read();
-    let own: Vec<std::net::IpAddr> = read.iter().flatten().map(|one| one.address).collect();
-    let decision = match allowed.asked(&host, port, true, allowed.decide(&host, port, true, &own)) {
+    let read = allowed.own_networks();
+    let own: Option<Vec<std::net::IpAddr>> = read
+        .as_ref()
+        .map(|read| read.iter().map(|one| one.address).collect());
+    let decision = allowed.decide(&host, port, true, own.as_deref());
+    let decision = match allowed.asked(&host, port, true, decision) {
         Ok(decision) => decision,
         Err(_) => return socks_reply(&mut client, reply::NOT_ALLOWED),
     };
@@ -1958,7 +2049,7 @@ fn serve_socks(mut client: TcpStream, allowed: &Arc<Allowed>) {
         return socks_reply(&mut client, reply::NOT_ALLOWED);
     }
     let _ = client.set_write_timeout(Some(allowed.idle));
-    let mut upstream = match allowed.connect(&host, port, &own, read.as_deref()) {
+    let mut upstream = match allowed.connect(&host, port, own.as_deref(), read.as_deref()) {
         Connected::To(upstream) => upstream,
         one @ (Connected::OnlyLocal | Connected::OnlyForge) => {
             allowed.refused(
@@ -2275,9 +2366,17 @@ impl Connected {
 /// Connects to `host` on `port`, only at the addresses it resolves to now that a chat may reach
 /// ([`reachable`]), checked at every connect so a name rebound to this machine or a metadata
 /// service reaches nothing. An address literal was decided as itself
-/// ([`super::reach::Reach::decide`]) and is held to the same check here.
-pub(crate) fn connect(host: &str, port: u16, reach: &Reach, own: &[std::net::IpAddr]) -> Connected {
-    connect_held(host, port, reach, own, &|_| true)
+/// ([`super::reach::Reach::decide`]) and is held to the same check here. Where this machine's
+/// addresses could not be read (`own` is `None`), only at its loopback.
+pub(crate) fn connect(
+    host: &str,
+    port: u16,
+    reach: &Reach,
+    own: Option<&[std::net::IpAddr]>,
+) -> Connected {
+    connect_held(host, port, reach, own.unwrap_or_default(), &|at| {
+        own.is_some() || at.ip().is_loopback()
+    })
 }
 
 /// [`connect`], only at the addresses `carries` keeps besides (#2445): what a chat planned on
@@ -2346,7 +2445,8 @@ fn held_addresses(
         found
     };
     let mut reached = addresses(host, port, reach, own, &once);
-    reached.retain(|at| carries(*at));
+    // Nor the route the person's phones come in on, whatever this chat was allowed (ADR 0136 §7).
+    reached.retain(|at| carries(*at) && !crate::phoneroute::refuses(*at));
     if reached.is_empty() {
         return Err(if answered.get() {
             Connected::OnlyLocal

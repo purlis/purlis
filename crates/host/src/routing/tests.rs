@@ -230,11 +230,11 @@ async fn a_link_that_sends_anything_first_is_the_desktops_own_and_never_relayed(
 #[tokio::test]
 async fn relay_to_is_refused_to_every_scope_but_the_windows() {
     let (a, b) = a_desktop(Kept::pinned);
-    // `remote-link` is admitted only by a link between hosts' handshake, and is refused it by
-    // the grants table (`grants::tests`).
-    for scope in Scope::ALL
+    // Every scope this link admits. `remote-link` is admitted only by a link between hosts'
+    // handshake, and is refused it by the grants table (`grants::tests`); `phone` by no link.
+    for scope in Scope::WITH_A_CREDENTIAL
         .into_iter()
-        .filter(|scope| !matches!(scope, Scope::LocalUi | Scope::RemoteLink))
+        .filter(|scope| *scope != Scope::LocalUi)
     {
         let client = routed(scope, a.clone()).await;
         let refused = client.relay_to("builds").await.unwrap_err();

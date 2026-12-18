@@ -26,8 +26,7 @@
 //!
 //! Each key arrives with its behaviour, the first `codeTries` ([`CODE_TRIES`]), and a key with a
 //! control ([`KEYS`]) is set with [`set`] and returned to its default with [`reset_key`] (#9346).
-//! **Some keys are read with no control** ([`READ`], #9361): `codeSource` ([`CODE_SOURCE`]) until
-//! its control arrives with the forge fetch it chooses, and `forgeFloor` and `forgeMargin`
+//! **Some keys are read with no control** ([`READ`], #9361): `forgeFloor` and `forgeMargin`
 //! ([`FORGE_FLOOR`], [`FORGE_MARGIN`]), values with measured records that never get one. An
 //! unreadable bound makes `codeSource` act as `link` ([`PoolCodes::code_source`]).
 
@@ -70,7 +69,7 @@ pub struct Key {
 
 /// **Every key the person sets**, each with its control on the Pool page's Code group and in
 /// `purlis pool code`, and each shipped with its behaviour.
-pub const KEYS: &[Key] = &[CODE_TRIES];
+pub const KEYS: &[Key] = &[CODE_TRIES, CODE_SOURCE];
 
 /// **Every key this build reads** (#9361): those of [`KEYS`], and those read with no control.
 pub const READ: &[Key] = &[CODE_TRIES, CODE_SOURCE, FORGE_FLOOR, FORGE_MARGIN];
@@ -100,9 +99,8 @@ pub const CODE_TRIES: Key = Key {
 
 /// **`codeSource`: where a pool's runners take a clone's history from** (D4 of the
 /// code-to-runners design, #9361): `link`, over the link, or `auto`, from the forge where that is
-/// faster and allowed. Read with no control: its control arrives with the forge fetch it chooses
-/// (G3b), and until then `auto` changes nothing. Its default is `link` until a release has run the
-/// forge fetch (H1), and its safe value is `link`, since the link is how code has always gone.
+/// faster and allowed (#9364). Its default is `link` until a release has run the forge fetch
+/// (H1), and its safe value is `link`, since the link is how code has always gone.
 pub const CODE_SOURCE: Key = Key {
     name: "codeSource",
     plain: "Where history comes from",
@@ -114,15 +112,31 @@ pub const CODE_SOURCE: Key = Key {
     accepts: |value| CodeSource::of(value).is_some(),
     choices: || vec![Value::from("auto"), Value::from("link")],
     measured: crate::poollimits::Measurement {
-        on: "not measured: no runner fetches from a forge yet, so there is nothing to time",
-        found: "every code send goes over the link today, so `link` changes nothing",
-        chosen_because: "stated, not measured: `link` until a release has run the forge fetch, \
-                         when `auto` becomes the default where the link leaves this machine (D11)",
+        on: "one forge fetch of this project's repository by exact oid in a runner container, \
+             2026-12-16 (#9341, Actions run 49773484891); purlis itself fetches from no forge \
+             yet",
+        found: "105.3 s for 2770 MiB; every code send still goes over the link, so `link` \
+                changes nothing",
+        chosen_because: "`link` until a release has run the forge fetch, when `auto` becomes the \
+                         default where the link leaves this machine (D11): one measured fetch \
+                         is not that release",
     },
 };
 
+/// **The words a code setting's value is picked by**, where its own word does not say enough:
+/// `codeSource`'s two. Every other value is its own words.
+#[must_use]
+pub fn worded(key: &str, value: &str) -> String {
+    match (key, value) {
+        ("codeSource", "auto") => "From the forge when it's faster",
+        ("codeSource", "link") => "Always over the link",
+        _ => value,
+    }
+    .to_owned()
+}
+
 /// **The default of [`FORGE_FLOOR`]**, in MiB.
-const FORGE_FLOOR_MIB: u64 = 8;
+const FORGE_FLOOR_MIB: u64 = 64;
 
 /// **The default of [`FORGE_MARGIN`]**: how many times over what the link would carry the forge
 /// may download and still be chosen.
@@ -143,12 +157,14 @@ pub const FORGE_FLOOR: Key = Key {
     // No control offers it: its default alone.
     choices: || vec![Value::from(FORGE_FLOOR_MIB)],
     measured: crate::poollimits::Measurement {
-        on: "B2's sends of 256 MiB through a pool's link on CI runners, 2026-12-14 (#9340, PR \
-             #9525); no forge fetch measured yet",
-        found: "about 0.22 s a MiB on local Docker and 0.46 s a MiB over SSH",
-        chosen_because: "provisional, until a forge fetch is measured from the same runner \
-                         (#9341): 8 MiB is under 4 s over SSH, about what a forge fetch is \
-                         stated to spend connecting and negotiating before its first byte",
+        on: "one forge fetch of this project's repository by exact oid into an empty \
+             repository, 2026-12-16 (#9341, Actions run 49773484891), beside B2's sends \
+             through a pool's link (#9340, PR #9525)",
+        found: "the forge: 27 s before its pack's first byte (18.7 s connecting and \
+                negotiating, 8.5 s counting), then 2770 MiB kept, 105.3 s in all, 0.04 s a \
+                MiB; the link: about 0.22 s a MiB on local Docker, 0.46 over SSH",
+        chosen_because: "64 MiB is about what an SSH link carries in the forge's 27 s before its \
+                         first byte; a small fetch onto history already held was not measured",
     },
 };
 
@@ -169,13 +185,13 @@ pub const FORGE_MARGIN: Key = Key {
     // No control offers it: its default alone.
     choices: || vec![Value::from(FORGE_MARGIN_TIMES)],
     measured: crate::poollimits::Measurement {
-        on: "B2's sends of 256 MiB through a pool's link on CI runners, 2026-12-14 (#9340, PR \
-             #9525); no forge fetch measured yet",
-        found: "about 0.22 s a MiB on local Docker and 0.46 s a MiB over SSH",
-        chosen_because: "provisional, until a forge fetch is measured from the same runner \
-                         (#9341): at 0.46 s a MiB the link is slow beside a forge's download, so \
-                         half as much again still comes sooner from the forge, and no more keeps \
-                         a large download from being chosen over a small send",
+        on: "one forge fetch of this project's repository by exact oid into an empty \
+             repository, 2026-12-16 (#9341, Actions run 49773484891), beside B2's sends \
+             through a pool's link (#9340, PR #9525)",
+        found: "the forge brings a MiB in 0.04 s (26.3 MiB/s); the link in about 0.22 s on \
+                local Docker, 0.46 over SSH",
+        chosen_because: "kept at 1.5: a large download would allow far more, but at the floor \
+                         the forge only draws level with an SSH link, so more would lose there",
     },
 };
 

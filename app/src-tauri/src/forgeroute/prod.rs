@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_core::forge::accounts;
 use purlis_core::forge::confirmed::{self, Admission, AsThePerson, ConfirmedRepo, Serving};
-use purlis_core::forge::createdbranches::CreatedBranch;
+use purlis_core::forge::createdbranches::{CreatedBranch, NameHold};
 use purlis_core::forge::credential::chatroute::ChatRoute;
 use purlis_core::forge::proxy::listener::PushGate;
 use purlis_core::forge::proxy::{
@@ -465,19 +465,19 @@ impl Recorded for ConfirmedRecorded {
         )
     }
 
-    fn name_held_by_another(
+    fn name_hold(
         &self,
         project: &Path,
         chat: &str,
         host: &str,
         repo_id: u64,
         branch: &str,
-    ) -> bool {
+    ) -> Option<NameHold> {
         // No project id is no way to tell whose the record is: the name is not made.
         let Ok(project_id) = purlis_core::scaffold::planefile::id_to_hold_by(project) else {
-            return true;
+            return Some(NameHold::ProjectIdUnread);
         };
-        purlis_core::forge::createdbranches::held_by_another(
+        purlis_core::forge::createdbranches::name_hold(
             &self.config_root,
             &project_id,
             chat,
@@ -683,13 +683,26 @@ mod tests {
         }];
         recorded.record_created(project.path(), "chat-1", &branch);
         let held = |chat: &str, project: &Path| {
-            recorded.name_held_by_another(project, chat, "github.com", 7, "mine")
+            recorded
+                .name_hold(project, chat, "github.com", 7, "mine")
+                .is_some()
         };
         let owner = || recorded.branch_owner("github.com", 7, "mine");
 
         assert!(!held("chat-1", project.path()));
         assert!(held("chat-2", project.path()));
         assert!(held("chat-1", other.path()));
+        // A project whose id can't be read holds every name, and says that is why (#9217).
+        assert_eq!(
+            recorded.name_hold(
+                &project.path().join("gone"),
+                "chat-1",
+                "github.com",
+                7,
+                "free"
+            ),
+            Some(NameHold::ProjectIdUnread)
+        );
         recorded.forget_created(project.path(), "chat-2", &branch);
         recorded.forget_created(other.path(), "chat-1", &branch);
         assert_eq!(owner().as_deref(), Some("chat-1"));
@@ -715,7 +728,9 @@ mod tests {
 
     /// Whether another chat of `project` is refused the name `branch`.
     fn held(recorded: &ConfirmedRecorded, project: &Path, branch: &str) -> bool {
-        recorded.name_held_by_another(project, "chat-9", "github.com", 7, branch)
+        recorded
+            .name_hold(project, "chat-9", "github.com", 7, branch)
+            .is_some()
     }
 
     #[test]

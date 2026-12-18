@@ -2049,6 +2049,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The reason box of a question for several tasks (#9770): the part it stands in scrolls, and would
+   cut its focus ring at the edges, so it keeps the ring's own room on every side. */
+.block-allow-why {
+  padding: calc(var(--focus-ring-width) + var(--focus-ring-offset));
+}
+
 /* A browser login a chat suggests (#4595): the site is what's being confirmed, so it's the
    largest thing here and is never cut short. */
 .login-site {
@@ -7327,6 +7333,14 @@ nav.piece-files-head {
   min-block-size: 0;
 }
 
+/* A pairing code (#9760): large enough for a phone held at arm's length. */
+.qr-code {
+  display: block;
+  inline-size: 16rem;
+  max-inline-size: 100%;
+  margin-inline: auto;
+}
+
 .ui-setting-page {
   display: flex;
   flex: 1 1 auto;
@@ -8163,6 +8177,17 @@ nav.piece-files-head {
 }
 
 /* The set-up of a 1Password vault's sign-in (#1527): its lines sit apart from the rows. */
+/* A vault read through several variables: a row each (#1528). */
+.vault-variables {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.vault-variable {
+  margin: 0 0 var(--space-4);
+}
+
 .vault-identity-change,
 .vault-signin-given,
 .vault-signin-passed {

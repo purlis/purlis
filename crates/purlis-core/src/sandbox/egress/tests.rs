@@ -2702,3 +2702,221 @@ fn a_pin_on_a_forge_covers_every_name_the_route_serves_for_it_and_its_door_is_ne
         );
     }
 }
+
+/// The route the person's phones come in on is reached by no chat (#9759, ADR 0136 §7): its own
+/// port listed for the chat in every spelling of this machine, each way out of the chat's network
+/// refuses it, and says so, where a port nobody listens on would be told as not answering.
+#[cfg(unix)]
+#[test]
+fn a_chat_cannot_reach_the_route_through_its_proxy_tunnels_socks_or_browser() {
+    use crate::sandbox::{browser_reach, localport, tunnel};
+    let route = purlis_host::phones::route::DEFAULT_PORT;
+    let listed = || {
+        Reach::of(
+            localport::reach_entries(route)
+                .into_iter()
+                .map(|entry| (entry, By::Chat))
+                .collect(),
+        )
+    };
+    let at = exactly(route);
+
+    let heard = Heard::default();
+    let proxy = Proxy::serving(heard_on(&heard, listed(), route)).expect("a proxy");
+    for request in [
+        format!("CONNECT {at} HTTP/1.1\r\nHost: {at}\r\n\r\n"),
+        format!("GET http://{at}/ HTTP/1.1\r\nHost: {at}\r\n\r\n"),
+    ] {
+        assert_eq!(
+            status(&mut to(&proxy), &request),
+            "HTTP/1.1 403 Forbidden",
+            "{request}"
+        );
+    }
+    assert_eq!(
+        socks_connect(&mut to_socks(&proxy), LOOPBACK, route),
+        super::reply::NOT_ALLOWED
+    );
+
+    let carried = Heard::default();
+    let tunnel = tunnel::Tunnel::open(
+        &tunnel::pointed(&at).expect("a target"),
+        &crate::sandbox::reach::Decision::Allowed(By::Chat),
+        listed(),
+        carried.serving(none()).reached,
+    )
+    .expect("a tunnel");
+    let mut client = TcpStream::connect((LOOPBACK, tunnel.port())).expect("the tunnel");
+    let mut back = Vec::new();
+    let _ = client.read_to_end(&mut back);
+    assert!(back.is_empty());
+    drop(tunnel);
+    assert_eq!(carried.reached(), [(Some(at.clone()), "refused", 1)]);
+
+    let browser = browser_reach::ReachProxy::start(
+        browser_reach::Lane::of(listed()),
+        browser_reach::NewSites::refusing(),
+    )
+    .expect("a browser's proxy");
+    let mut client = TcpStream::connect(browser.address()).expect("the browser's proxy");
+    client
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .expect("a timeout");
+    assert_eq!(
+        status(
+            &mut client,
+            &format!("CONNECT {at} HTTP/1.1\r\nHost: {at}\r\n\r\n")
+        ),
+        "HTTP/1.1 403 Forbidden"
+    );
+}
+
+/// Nor where the person gave the chat services of this machine (by this Mac's name, or one left
+/// out of its plan, which is asked about on any other port), nor where a range it may reach holds
+/// this machine.
+#[cfg(unix)]
+#[test]
+fn a_chat_with_the_localhost_preset_or_an_allowed_private_range_cannot_reach_the_route() {
+    let route = purlis_host::phones::route::DEFAULT_PORT;
+    let heard = Heard::default();
+    let proxy = holding(&heard, route);
+    let name = format!("{}:{route}", crate::sandbox::localport::THIS_MAC);
+    assert_eq!(
+        status(&mut to(&proxy), &format!("CONNECT {name} HTTP/1.1\r\n\r\n")),
+        "HTTP/1.1 403 Forbidden"
+    );
+
+    let (proxy, asks, _heard) = leaving_out(vec![route], route);
+    // Refused at once, never held to be asked about, and no less once something allowed it.
+    for allowed in [false, true] {
+        if allowed {
+            asks.allow_left_out(route);
+        }
+        let (_client, answered) = tunnel_to_localhost(&proxy, route);
+        assert_eq!(
+            answered.join().unwrap(),
+            "HTTP/1.1 403 Forbidden",
+            "allowed: {allowed}"
+        );
+        assert!(asks.asked().is_empty(), "allowed: {allowed}");
+    }
+
+    let own = crate::sandbox::hosts::own_addresses_read().expect("this machine's addresses");
+    assert!(!own.is_empty());
+    for address in own {
+        for (port, refused) in [(route, true), (5432, false)] {
+            let at = SocketAddr::new(address, port);
+            let reach = Reach::of(vec![(at.to_string(), By::You)]);
+            // `carries` is what a range the chat may reach answers for each address in it.
+            let reached = super::held_addresses(
+                &address.to_string(),
+                port,
+                &reach,
+                &[],
+                &|_| true,
+                &|_, _| vec![at],
+            );
+            assert_eq!(
+                matches!(reached, Err(super::Connected::OnlyLocal)),
+                refused,
+                "{at}"
+            );
+        }
+    }
+}
+
+/// Nor by a name that resolves to it, over IPv6, or at an IPv4 address inside an IPv6 one.
+#[cfg(unix)]
+#[test]
+fn a_chat_cannot_reach_the_route_by_a_name_ipv6_or_a_mapped_address() {
+    let route = purlis_host::phones::route::DEFAULT_PORT;
+    for (listed, answers) in [
+        (format!("127.0.0.1:{route}"), "127.0.0.1"),
+        (format!("[::1]:{route}"), "::1"),
+        (format!("localhost:{route}"), "127.0.0.1"),
+        (format!("localhost:{route}"), "::ffff:127.0.0.1"),
+        (format!("[::ffff:127.0.0.1]:{route}"), "::ffff:127.0.0.1"),
+        (format!("[64:ff9b::7f00:1]:{route}"), "64:ff9b::7f00:1"),
+    ] {
+        let host = listed
+            .rsplit_once(':')
+            .map(|(host, _)| host.trim_matches(['[', ']']).to_owned())
+            .unwrap();
+        let reach = Reach::of(vec![(listed.clone(), By::You)]);
+        let at = SocketAddr::new(answers.parse().unwrap(), route);
+        let reached = super::held_addresses(&host, route, &reach, &[], &|_| true, &|_, _| vec![at]);
+        assert!(
+            matches!(reached, Err(super::Connected::OnlyLocal)),
+            "{listed} as {answers}"
+        );
+    }
+    // The same entry on another port of this machine is carried: it is the route that is held.
+    let reach = Reach::of(vec![("127.0.0.1:5432".to_owned(), By::You)]);
+    let at = SocketAddr::new("127.0.0.1".parse().unwrap(), 5432);
+    let reached =
+        super::held_addresses("127.0.0.1", 5432, &reach, &[], &|_| true, &|_, _| vec![at]);
+    assert!(matches!(reached, Ok(found) if found == [at]));
+}
+
+#[test]
+fn the_address_list_is_required_before_any_connect() {
+    let (_listener, port) = an_echo_server();
+    let reach = Reach::open(vec![exactly(port), format!("192.0.2.1:{port}")]);
+    assert!(matches!(
+        super::connect(LOOPBACK, port, &reach, None),
+        super::Connected::To(_)
+    ));
+    assert!(matches!(
+        super::connect("192.0.2.1", port, &reach, None),
+        super::Connected::OnlyLocal
+    ));
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_is_told_once_until_it_is_read_again() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for port in 1..20 {
+        refusals.heard_local("169.254.169.254", port);
+    }
+    let before = heard.local().len();
+    let refused = || {
+        let one = refusals.clone();
+        one.heard_unread(|| one.tell_local(super::UNREAD_HOST, 0));
+    };
+    let unread = format!("{}:0", super::UNREAD_HOST);
+    for _ in 0..3 {
+        refused();
+    }
+    assert_eq!(&heard.local()[before..], std::slice::from_ref(&unread));
+    refusals.addresses_read();
+    for _ in 0..3 {
+        refused();
+    }
+    assert_eq!(heard.local()[before..], [unread.clone(), unread]);
+    assert!(heard.refused().is_empty(), "never kept as a host to allow");
+}
+
+#[test]
+fn an_address_list_that_could_not_be_read_counts_as_told_only_once_its_telling_is_handed_over() {
+    let refusals = Heard::default().serving(Reach::open(Vec::new())).refusals;
+    refusals.heard_unread(|| {
+        assert!(refusals.unread_told.try_lock().is_err(), "held until then");
+    });
+    assert!(*refusals.unread_told.lock().expect("a lock"));
+    // With nobody to tell there is nothing to hand over, and nothing counts as told.
+    let nobody = Refusals::default();
+    nobody.heard_unread(|| panic!("handed to nobody"));
+    assert!(!*nobody.unread_told.lock().expect("a lock"));
+}
+
+/// What a proxy on a runner told of it is told here each time, since it told it once itself.
+#[test]
+fn an_unread_address_list_a_runner_s_proxy_tells_again_is_told_again() {
+    let heard = Heard::default();
+    let refusals = heard.serving(Reach::open(Vec::new())).refusals;
+    for _ in 0..2 {
+        refusals.heard_local(super::UNREAD_HOST, 0);
+    }
+    assert_eq!(heard.local().len(), 2);
+}

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use purlis_session_protocol::auth::{Credentials, Scope};
+use purlis_session_protocol::code::SendId;
 use purlis_session_protocol::hostlink::{self, Handshake, Identity, LinkKey, Liveness, Pinned};
 use purlis_session_protocol::link::{self, Acceptor, Link};
 use purlis_session_protocol::session::{CallError, Client, CodeRef};
@@ -21,6 +22,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use super::*;
 use crate::standin::StandIns;
 use crate::{Compose, Dial, Relay, ToCompose};
+
+mod resume;
 
 const PROJECT: &str = "01J9PRJCT00000000000000000";
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -374,6 +377,7 @@ fn a_runner() -> Runner {
     let recorded = Recorded::default();
     let host = Hosting::running_with(Echo, StandIns::default())
         .keeping_projects_in(projects.clone())
+        .keeping_partials_in(projects.with_file_name("code-store").join("partials"))
         .moving_code_with(recorded.clone());
     Runner {
         _home: home,
@@ -585,6 +589,8 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
             within_secs: 60,
             bytes: None,
             send_id: None,
+            sha256: None,
+            from: None,
         })
     };
     let way = |held| Way::In {
@@ -604,6 +610,8 @@ async fn a_send_is_held_to_what_its_client_gives_it_and_no_other_way_is() {
         within_secs: u64::MAX,
         bytes: None,
         send_id: None,
+        sha256: None,
+        from: None,
     }));
     assert_eq!(
         long.held_to(8).1,
@@ -636,6 +644,8 @@ async fn a_send_past_what_its_client_gave_is_refused_too_large_over_the_link() {
             within_secs: 60,
             bytes: None,
             send_id: None,
+            sha256: None,
+            from: None,
         }),
     );
     let writing = async {
@@ -671,6 +681,8 @@ async fn a_send_that_comes_short_of_the_length_its_client_named_takes_nothing() 
             within_secs: 60,
             bytes: Some(9),
             send_id: None,
+            sha256: None,
+            from: None,
         }),
     );
     let writing = async {
@@ -706,6 +718,8 @@ async fn a_send_that_brings_the_length_its_client_named_is_taken() {
             within_secs: 60,
             bytes: Some(4),
             send_id: None,
+            sha256: None,
+            from: None,
         }),
     );
     let writing = async {
@@ -740,6 +754,8 @@ async fn a_send_out_of_the_time_its_client_gave_takes_nothing() {
                 within_secs: 0,
                 bytes: None,
                 send_id: None,
+                sha256: None,
+                from: None,
             }),
         ),
     )
@@ -778,6 +794,8 @@ async fn a_runner_short_of_room_for_a_send_refuses_it_no_room_with_what_it_needs
                 within_secs: 60,
                 bytes: Some(9),
                 send_id: None,
+                sha256: None,
+                from: None,
             }),
         ),
     )
@@ -814,6 +832,8 @@ async fn a_send_the_runner_has_room_for_is_taken() {
             within_secs: 60,
             bytes: Some(4),
             send_id: None,
+            sha256: None,
+            from: None,
         }),
     );
     let writing = async {
@@ -894,6 +914,8 @@ async fn a_runner_says_todays_not_started_and_no_abilities_to_an_older_peer() {
             within_secs: 60,
             bytes: Some(9),
             send_id: None,
+            sha256: None,
+            from: None,
         }),
     );
     let writing = async {
@@ -1206,10 +1228,35 @@ async fn heads_held_answers_the_runners_abilities() {
         held.abilities,
         vec![
             session::Ability::TypedRefusals,
-            session::Ability::FetchForge
+            session::Ability::FetchForge,
+            session::Ability::Resumes
         ]
     );
     assert_eq!(held.abilities, session::ABILITIES);
+}
+
+/// **A host that keeps no partial sends does not say it resumes** (#9353).
+#[tokio::test]
+async fn a_host_that_keeps_no_partials_does_not_say_it_resumes() {
+    let mut runner = a_runner();
+    runner.host = Hosting::running_with(Echo, StandIns::default())
+        .keeping_projects_in(runner.projects.clone())
+        .moving_code_with(runner.recorded.clone());
+    let (client, _streams) = through_the_relay(Scope::LocalUi, &runner).await;
+    client.hold_project(PROJECT, "").await.unwrap();
+
+    let held = tokio::time::timeout(PATIENCE, client.heads_held(PROJECT, REPO))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        held.abilities,
+        vec![
+            session::Ability::TypedRefusals,
+            session::Ability::FetchForge
+        ]
+    );
 }
 
 /// **A program its host can't mark the start of is not started** (#4933): the start is refused
@@ -1441,7 +1488,7 @@ async fn a_window_speaking(runner: &Runner, version: Version) -> Window {
 #[derive(Clone, Copy)]
 struct Sending {
     repo: &'static str,
-    send_id: Option<u64>,
+    send_id: Option<SendId>,
     waits: bool,
     within_secs: u64,
 }
@@ -1481,6 +1528,8 @@ impl Window {
                 within_secs: how.within_secs,
                 bytes: Some(8),
                 send_id: how.send_id,
+                sha256: None,
+                from: None,
             }),
             waits: how.waits,
         });
@@ -1617,7 +1666,7 @@ async fn a_second_sender_of_a_running_send_id_gets_busy_with_it() {
     let mut second = a_window(&runner).await;
     runner.recorded.gate.shut();
     let named = |send_id| Sending {
-        send_id: Some(send_id),
+        send_id: Some(SendId(send_id)),
         ..WAITS
     };
     let running = first.has_sent(1, named(41)).await;
@@ -1625,7 +1674,7 @@ async fn a_second_sender_of_a_running_send_id_gets_busy_with_it() {
 
     for send_id in [41, 42] {
         let refusal = busy(second.is_answered(2, named(send_id)).await);
-        assert_eq!(refusal.data().send_id, Some(41), "{refusal:?}");
+        assert_eq!(refusal.data().send_id, Some(SendId(41)), "{refusal:?}");
     }
 
     runner.recorded.gate.open();
@@ -1886,7 +1935,7 @@ async fn the_window_fetches_from_a_forge_through_a_runner_and_no_other_client_ma
             session::NOT_ALLOWED,
             "{scope:?}"
         );
-        let refused = tokio::time::timeout(PATIENCE, client.code_drop(70))
+        let refused = tokio::time::timeout(PATIENCE, client.code_drop(SendId(70)))
             .await
             .unwrap()
             .unwrap_err();
@@ -1982,10 +2031,14 @@ async fn a_code_drop_of_a_fetchs_send_ends_it() {
 
     dropping
         .client
-        .code_drop(99)
+        .code_drop(SendId(99))
         .await
         .expect("a drop of nothing is answered");
-    dropping.client.code_drop(FETCHES.send_id).await.unwrap();
+    dropping
+        .client
+        .code_drop(SendId(FETCHES.send_id.into()))
+        .await
+        .unwrap();
 
     let refused = answered(fetching).await.expect_err("ended");
     assert_eq!(
@@ -2109,5 +2162,8 @@ async fn a_window_before_1_113_is_told_of_no_forge_fetch() {
 
     let held = window.client.heads_held(PROJECT, REPO).await.unwrap();
 
-    assert_eq!(held.abilities, vec![session::Ability::TypedRefusals]);
+    assert_eq!(
+        held.abilities,
+        vec![session::Ability::TypedRefusals, session::Ability::Resumes]
+    );
 }

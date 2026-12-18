@@ -46,6 +46,10 @@ const HELPED: Record<string, { grounds: string[]; where: string }> = {
     grounds: ["surface.raised"],
     where: "RaiseLimit: a limit's new value, on its own ground (as refusingFields.guard says)",
   },
+  "RestartWithoutSandbox.tsx": {
+    grounds: ["surface.overlay"],
+    where: "Restart without the sandbox's dialog (#7612): where the reason typed is kept",
+  },
   "SecretAskNotice.tsx": {
     grounds: ["surface.raised"],
     where:

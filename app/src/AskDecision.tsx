@@ -24,6 +24,8 @@ import { MessageForm, MessageLinks } from "./ui/message/Message";
  * **A high-risk ask needs a deliberate press** (ADR 0121 decision 8, #6011): its grants ask once
  * more under the line ("Allow a push to main?"), and only the Allow there answers, held by the
  * settle guard as every grant is, since what it stands in was just drawn. Cancel takes it back.
+ * **An answer that says what it covers** (`Offered.confirm`, #3409: Always allow of a pool's
+ * tool) asks once more in the same place, in its own words.
  */
 
 /** What the disclosure of the wider grants says, on a pane's band and a row in Asks alike. */
@@ -124,6 +126,8 @@ export function AskDecision({
     underIs(scopesOpen, why !== undefined, option !== undefined);
   };
   const keepsWithReason = (option: Offered) => reason && option.id === "keep";
+  /** What `option` asks once more before it acts: its own words, or a high-risk ask's. */
+  const confirmOf = (option: Offered) => option.confirm ?? (option.allows ? confirm : undefined);
   /** Its look: an Allow of a grant's (ADR 0097 §6), the answer its source suggests (#2241), or
    *  plain. */
   const variantOf = (one: NoticeAction): ButtonVariant =>
@@ -134,7 +138,7 @@ export function AskDecision({
     primary: option.preselected === true,
     busy,
     onPress: () => {
-      if (confirm !== undefined && option.allows) {
+      if (confirmOf(option) !== undefined) {
         askAgain(asking === option ? undefined : option);
         return;
       }
@@ -146,7 +150,7 @@ export function AskDecision({
       onAnswer(option, keepsWithReason(option) ? why : undefined);
     },
     opens:
-      confirm !== undefined && option.allows
+      confirmOf(option) !== undefined
         ? { id, open: asking === option }
         : keepsWithReason(option)
           ? { id, open: why !== undefined }
@@ -166,6 +170,7 @@ export function AskDecision({
     ...rest.map(way),
   ];
   const under = scopesOpen || why !== undefined || asking !== undefined;
+  const sure = asking === undefined ? undefined : confirmOf(asking);
   return (
     <>
       <MessageLinks>
@@ -192,9 +197,9 @@ export function AskDecision({
               ))}
             </ButtonRow>
           )}
-          {confirm !== undefined && asking !== undefined && (
-            <ButtonRow size="sm" role="group" aria-label={confirm}>
-              <span className="ask-confirm ui-text-strong">{confirm}</span>
+          {sure !== undefined && asking !== undefined && (
+            <ButtonRow size="sm" role="group" aria-label={sure}>
+              <span className="ask-confirm ui-text-strong">{sure}</span>
               <FixWay
                 fix={{
                   label: asking.label,
@@ -231,5 +236,6 @@ export function AskDecision({
 /** What a way that grants nothing asks of the settle guard: nothing. */
 const always = () => true;
 
-/** The most characters the reason box takes; the chat is told at most 200 of them. */
-export const REASON_TYPED_MOST = 400;
+/** The most characters a reason box takes: what the chat is told (`askoutcome::MOST_REASON`),
+ *  so no sentence is cut without the person seeing it (#2088). */
+export const REASON_TYPED_MOST = 200;

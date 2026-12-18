@@ -587,6 +587,107 @@ fn a_chat_does_not_make_again_a_name_another_chats_record_holds() {
     );
 }
 
+/// A push of two new branches, one under a name another chat's record holds: the push is one
+/// act, so none of it is sent, and git is told why for each ref.
+#[test]
+fn a_push_that_mixes_a_held_name_with_a_good_ref_is_refused_whole_and_says_why() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    createdbranches::record_via(
+        config.path(),
+        PROJECT,
+        OTHER,
+        &[made("theirs")],
+        Some(createdbranches::Via::Route),
+    )
+    .unwrap();
+    let w = World::recording_to(config.path().to_owned());
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+    let requests = w.fake.requests().len();
+
+    // The good ref first, so a check that stops short of the whole push is caught.
+    let reply = push_of_new_branches(&w, &["mine", "theirs"]);
+
+    assert_eq!(reply.status, 200, "git reads a report-status, not an error");
+    let text = reply.text();
+    for branch in ["mine", "theirs"] {
+        assert!(
+            text.contains(&format!(
+                "ng refs/heads/{branch} purlis: another chat's record holds this branch name; \
+                 push under another name, or ask the person to make this one\n"
+            )),
+            "{branch}: {text}"
+        );
+    }
+    assert_eq!(w.fake.requests().len(), requests, "never sent");
+    assert_eq!(own(config.path(), OTHER), ["theirs"]);
+    assert!(own(config.path(), "chat-listener").is_empty());
+}
+
+/// A record that is there and does not read holds every name, so "push under another name"
+/// would be no way out: the refusal says the record was not read.
+#[test]
+fn a_record_that_does_not_read_is_what_the_refusal_says_not_another_chats_name() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    // A folder where the record file goes: there, and not readable as a file.
+    std::fs::create_dir_all(createdbranches::file_in(config.path())).unwrap();
+    let w = World::recording_to(config.path().to_owned());
+    w.proxy
+        .note_advertised(&w.chat, HOST, REPO, vec!["main".into()]);
+    let requests = w.fake.requests().len();
+
+    let reply = push_of_new_branches(&w, &["mine"]);
+
+    let text = reply.text();
+    assert!(
+        text.contains("ng refs/heads/mine purlis: it could not read its record"),
+        "{text}"
+    );
+    assert!(!text.contains("push under another name"), "{text}");
+    assert!(!text.contains(config.path().to_str().unwrap()), "{text}");
+    assert_eq!(w.fake.requests().len(), requests, "never sent");
+}
+
+/// The ask that lets a chat push a branch is answered by the person, never by the chat.
+#[test]
+fn the_advice_for_a_held_name_says_the_allow_is_the_persons_press() {
+    purlis_core::unsteered!();
+    let advice = purlis_core::forge::proxy::Refusal::AnothersBranchName
+        .advice()
+        .expect("a way round");
+    assert!(
+        advice.contains("Allow is the person's press, not this chat's"),
+        "{advice}"
+    );
+}
+
+/// One push, through the route, that makes each of `branches`.
+fn push_of_new_branches(w: &World, branches: &[&str]) -> support::forge_listener::Reply {
+    let (zero, new) = ("0".repeat(40), "2".repeat(40));
+    let mut body = String::new();
+    for (at, branch) in branches.iter().enumerate() {
+        // The first command line carries the client's capabilities.
+        let caps = if at == 0 {
+            "\0 report-status side-band-64k agent=git/2"
+        } else {
+            ""
+        };
+        body.push_str(&pkt(&format!("{zero} {new} refs/heads/{branch}{caps}")));
+    }
+    body.push_str("0000PACK....");
+    let request = format!(
+        "POST /{REPO}.git/git-receive-pack HTTP/1.1\r\nHost: {HOST}\r\nAuthorization: {}\r\nContent-Type: application/x-git-receive-pack-request\r\nContent-Length: {}\r\n\r\n{body}",
+        basic("x-access-token", w.sentinel.expose()),
+        body.len()
+    );
+    let ca = purlis_core::forge::proxy::listener::ChatCa::new(&w.proxy.terminable_hosts(&w.chat))
+        .unwrap();
+    w.fake.answer(accepted(branches[0]));
+    support::forge_listener::tls(w, &ca, HOST, 443, HOST, request.as_bytes()).expect("a handshake")
+}
+
 /// The chat's own name, deleted by a merge, is its to make again; so is one the person's press
 /// or the owner's own route has ended.
 #[test]

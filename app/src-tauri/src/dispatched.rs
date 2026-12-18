@@ -638,7 +638,8 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }),
         // The reports this chat's turn read, in its own folder or its place's, and no other:
         // taken off disk here, where the folder is the app's to write (#3718's first slice).
-        What::TookHandbacks { folder, names } => {
+        What::OwnHandbacks { folder, names } | What::TookHandbacks { folder, names } => {
+            let take = matches!(asked.what, What::TookHandbacks { .. });
             let place = held
                 .chats()
                 .chat_at(asker)
@@ -658,17 +659,29 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             if !its_own.iter().flatten().any(|own| own == folder) {
                 return no("those reports are not this chat's to take".to_owned());
             }
-            task(Answered::Took {
-                taken: purlis_core::handback::took_waiting(held.root(), folder, names),
-            })
+            if !take {
+                return task(Answered::Took {
+                    taken: purlis_core::handback::own_waiting(held.root(), folder, names),
+                });
+            }
+            let taken = purlis_core::handback::took_waiting(held.root(), folder, names);
+            let own = purlis_core::handback::For::Chat(asker);
+            ledger(held).handed_reports(asker, || {
+                purlis_core::handback::waiting(held.root(), own).is_empty()
+            });
+            task(Answered::Took { taken })
         }
         // The messages waiting for this chat that its turn read, and no other chat's.
         What::TookMessages { names } => {
             let taken = purlis_core::dispatchtalk::took(held.root(), asker, names);
             // A question among them has been seen by its asking chat: its time starts (#4556).
-            ledger(held)
-                .talk
-                .handed(&taken, now_secs(SystemTime::now()));
+            {
+                let mut ledger = ledger(held);
+                ledger.talk.handed(&taken, now_secs(SystemTime::now()));
+                ledger.handed_messages(asker, || {
+                    purlis_core::dispatchtalk::waiting(held.root(), asker).is_empty()
+                });
+            }
             written_trail(held);
             task(Answered::TookMessages { taken })
         }
@@ -2095,9 +2108,29 @@ fn pass_on(held: &Held, asker: u32, to: u32, note: Option<&str>) -> Result<Answe
         if !talks(held, to, &from) {
             return Err(ledger.talk.nothing_to_answer(&name, to));
         }
-        ledger
-            .talk
-            .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+        // **One passed on already is answered as passed on** (#8368): the ask is made again
+        // where the app answered the first too late, and it did reach the person. One with
+        // another note is no such retry (#9770): the person has the first, and is sent no
+        // second, so it is refused and never answered as done.
+        let passed_on_with = match ledger.talk.standing(to) {
+            Some(dispatchtalk::Standing::ReachedPerson {
+                why: dispatchtalk::Reached::PassedOn,
+                note,
+                ..
+            }) => Some(note.clone()),
+            _ => None,
+        };
+        match passed_on_with {
+            Some(first) if note.is_some() && note != first => {
+                return Err(dispatchtalk::passed_on_already(&name, to));
+            }
+            Some(_) => {}
+            None => {
+                ledger
+                    .talk
+                    .pass_on(to, asker, &name, note, now_secs(SystemTime::now()))?;
+            }
+        }
     }
     written_trail(held);
     held.rows_changed();

@@ -1679,7 +1679,8 @@ fn fetch_back_pool(
             .filter_map(|host| host.programs_have_ended().err()),
     );
     // The pool's runner last: where both have a branch, its commit is the one kept.
-    for host in draining.into_iter().chain(host) {
+    let asked: Vec<Arc<dyn SessionHost>> = draining.into_iter().chain(host).collect();
+    for host in &asked {
         let said = if left {
             host.fetch_back_left(workspace, pool)
         } else {
@@ -1689,6 +1690,14 @@ fn fetch_back_pool(
             said.into_iter()
                 .filter(|why| !why.contains(purlis_core::codelink::NO_REPOSITORY_THERE)),
         );
+    }
+    if let Some(root) = shared.root.get() {
+        crate::runnercode::asked_every_runner(root, workspace, pool, |runner| {
+            asked
+                .iter()
+                .chain(&still_asked)
+                .any(|host| host.reaches_runner(runner))
+        });
     }
     // Every runner answered and each branch has had its look: what was owed is spent (#9608).
     if failed.is_empty() {
@@ -2244,6 +2253,19 @@ impl SessionHost for RoutedSessions {
             pool.hear_through(relayed.for_a_pool(&name, routes_of_host(&self.shared, &name, made)));
         }
         self.here.hear_through(relayed);
+    }
+
+    /// This machine's host holds the asks of every chat, those on a runner included (#9756).
+    fn keeps_asks_of(&self, here: Arc<dyn crate::hostedasks::AsksHere>) {
+        self.here.keeps_asks_of(here);
+    }
+
+    fn asks_moved(&self) {
+        self.here.asks_moved();
+    }
+
+    fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
+        self.here.answer_an_ask(session, ask, option)
     }
 
     fn hold_here(&self) {

@@ -68,6 +68,36 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how long a send that names no bounds of its own holds a runner's transfer; a pool's codeSendTime is given with each send (1.65), up to LONGEST_TRANSFER_SECS",
     ),
     (
+        "crates/host/src/code/partials.rs",
+        "KEPT_FOR",
+        Internal,
+        "how long a runner keeps a cut-off send's bytes after its last one: all of them can be sent again (#9353)",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "SWEPT_EVERY",
+        Internal,
+        "how purlis waits or looks",
+    ),
+    (
+        "crates/host/src/code/partials.rs",
+        "MOST_OF_A_REPOSITORY",
+        Security,
+        "bounds what a peer can make a runner's disk hold of one repository: two partial sends, each held to the send's own size limit",
+    ),
+    (
+        "crates/purlis-core/src/codelink/kept.rs",
+        "KEPT_FOR",
+        Internal,
+        "how long the desktop keeps a send's bundle: all of it can be made again (#9356)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/kept.rs",
+        "MOST_BYTES",
+        Internal,
+        "what the desktop's kept bundles take on disk, the oldest going first (#9356)",
+    ),
+    (
         "crates/purlis-core/src/codelink.rs",
         "BASES_NAMED",
         Internal,
@@ -90,6 +120,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "ATTR_SOURCE_SINCE",
         Internal,
         "what the format or a tool holds: the first git with --attr-source",
+    ),
+    (
+        "crates/purlis-core/src/codelink/moving.rs",
+        "MOST_NOTED",
+        Internal,
+        "how many branch tips one send notes as a fetch's base: past it, a fetch back only carries more (#9793)",
     ),
     (
         "crates/purlis-core/src/codelink/seed.rs",
@@ -132,6 +168,18 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_PARTS",
         Security,
         "bounds what a window's address can make a runner's host name and make: the most parts of a repository's path",
+    ),
+    (
+        "crates/purlis-core/src/codelink/choice.rs",
+        "MIB",
+        Internal,
+        "what a format or tool holds: the bytes of a MiB, to read a floor given in MiB (#9364)",
+    ),
+    (
+        "crates/purlis-core/src/codelink/wants.rs",
+        "PROOF_WITHIN",
+        Internal,
+        "how purlis waits or looks: how long git may take to read one want's history whole in the desktop's own clone (#9363)",
     ),
     (
         "crates/purlis-core/src/codelink/held.rs",

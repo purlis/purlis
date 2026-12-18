@@ -325,7 +325,7 @@ which runs as a persona for its whole life.
 
 ```bash
 purlis dispatch --name "<short task>" [--to <persona>] [--profile <profile>] \
-                [--in workspace:<name> | --in worktree | --in worktree:<repo>] <<'BRIEF'
+                [--in here | --in worktree[:<repo>] | --in workspace:<name>[:worktree[:<repo>]]] <<'BRIEF'
 <the brief>
 BRIEF
 ```
@@ -410,7 +410,7 @@ that says what to do:
 | past a limit: how deep a chain may go (3), how many tasks one chat is still waiting on (6), how many chats one lineage holds that still owe work (16) | a runaway stops |
 | past a persona's own two limits, where the project sets them: how many tasks the chats running as it wait on between them, and how many chats run as it at once | the project said how much of that persona it wants at once |
 | where a limit is set to 0 | dispatch is off at the level that set it, and the refusal says where |
-| `--in` that is neither `worktree`, `worktree:<repo>` nor `workspace:<name>`, or a name that cannot be a workspace's or a repo's | `--in` holds one of three words, never a folder or a branch |
+| `--in` that is none of `here`, `worktree`, `worktree:<repo>` and `workspace:<name>`, or a name that cannot be a workspace's or a repo's | `--in` holds one of those words, never a folder or a branch |
 | `--in workspace:<name>` for a workspace the project does not have, or one reached through a link | a chat starts only in a workspace's own folder, inside the project |
 | `--in worktree` from a chat that works in no repo (the project's root, a workspace's own folder that holds no clone) | a worktree is cut from the repo the asking chat works in, and there is none |
 | `--in worktree` from a workspace's own folder that holds more than one clone, or `--in worktree:<repo>` for a clone the workspace does not hold | the refusal names the workspace's clones, and `--in worktree:<repo>` picks one |
@@ -435,8 +435,12 @@ spend your answer.
 
 ### Where it works
 
-The new chat works in the asking chat's folder unless the dispatch says one word about where:
+The new chat works in the asking chat's folder, or on a branch of its own where that is its
+persona's default, unless the dispatch says one word about where:
 
+- **`--in here`** (#9733) is the asking chat's folder, said rather than left out. It is
+  honoured for a persona whose definition says `dispatch-isolation: worktree` too: what the
+  dispatch says wins, and the persona's default only fills its silence.
 - **`--in workspace:<name>`** starts it in another workspace of the project, in that
   workspace's own folder, with that workspace's todos, memory and session records. The
   workspace must be one the project has, reached through no link. The chat is listed under
@@ -476,12 +480,48 @@ The new chat works in the asking chat's folder unless the dispatch says one word
   like any other, claimed by the task, so the task commits, updates and pushes it with
   `purlis worktree commit`, `update` and `push`.
 - **A persona whose definition says `dispatch-isolation: worktree`** gets a worktree by
-  default, when the dispatch names no place. Where the asking chat works in no repo, that
-  default gives way to the asking chat's folder and the command says so. `--in` wins over it.
+  default, when the dispatch names no place. Where the asking chat works in no repo, or in a
+  workspace's own folder that holds several, that default gives way to the asking chat's folder
+  and the command says which of the two it was, and for several that `--in worktree:<repo>`
+  names one. `--in` wins over it,
+  `--in here` too. **Ask a persona…** in the window picks the branch as it opens for such a
+  persona and says so, or this chat's folder and why where none can be cut, and always sends
+  the word you picked.
+- **`--in workspace:<name>:worktree`** (#1472) gives it a branch of its own in another
+  workspace: a worktree of that workspace's one clone, or with
+  `--in workspace:<name>:worktree:<repo>` of the clone named. A workspace that holds no clone,
+  or several with none named, is refused in a sentence that names them. Everything said above
+  of both words holds: the limits of both workspaces, the rule for a chat nobody is at, and
+  who merges the branch. Where the asking chat itself stands in a clone of that workspace, the
+  branch is cut from where it stands.
+
+**Ask a persona… in the window offers every one of these**, with the repo to cut from where a
+workspace holds several, and **Runs on** where this machine keeps a pool. Runs on starts as the
+workspace you picked has it, and says what that comes to. A pool you pick there starts with no
+further question about where it runs; everything else the task does is asked about as ever.
+Left on the default, a task runs only where the dialog said it would: where the setting has
+changed since, nothing starts, and the dialog says so and shows the new one. A branch's word
+always names its repo, so a clone that has taken another's place is refused, not used.
+What the core would refuse is off before you press, with its sentence:
+
+| Where it works | On this machine | On a pool |
+|---|---|---|
+| This chat's folder (`here`) | in the same files | a copy of this workspace's code, uncommitted work included: its files are not the files here |
+| …asked at the project's root | offered | off: a chat at the project's root runs on this machine |
+| A branch of its own (`worktree[:<repo>]`) | offered; off where the chat works in no repo | offered: the branch is checked out on the runner, and its commits come back to the branch here |
+| Another workspace (`workspace:<name>`) | offered | offered: a copy of that workspace's code |
+| …on a branch there (`workspace:<name>:worktree[:<repo>]`) | offered; off where that workspace holds no repo | as a branch of its own |
+| Asked from a chat that is itself on a pool | the workspace's folder on this machine, not the files on that chat's runner, and the dialog says so | a copy made from this machine's folder, not from that chat's runner |
+
+One thing is known only at the start: a runner too old to take a branch folder refuses it then,
+and says to update the runner.
 
 **A handoff says where its work goes itself**, by the workspace its command names, and takes
-no `--in`: its chat stands in that workspace from the start, and a persona's
-`dispatch-isolation: worktree` cuts nothing for it. It is decided as a dispatch is, and
+no `--in`. **Its persona's `dispatch-isolation: worktree` is read there** (#1472): such a
+handoff's chat gets a branch of its own of that workspace's repo, the asking chat is told its
+name, and you merge or discard it from the handoff's row. Where the workspace does not say
+which repo (it holds no clone, several, or `--create` is only now making it), the chat works
+in the workspace's folder and the asking chat is told. A handoff is decided as a dispatch is, and
 **the limits of both workspaces hold for it too**: the asking chat's, and then the one it
 moves into, where a limit set to 0 switches it off whatever a persona's own limits say.
 **A chat nobody is at crosses into another workspace as another persona under a task's rule**:

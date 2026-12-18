@@ -419,12 +419,27 @@ pub fn compose(
         .set
         .iter()
         .any(|(name, _)| name == crate::forgelock::MARKER);
+    // So is the one that asks for what makes a program connect over IPv4.
+    let over_ipv4 = chat
+        .set
+        .iter()
+        .any(|(name, _)| name == crate::sandbox::ipv4::MARKER);
     env.extend(
         chat.set
             .iter()
-            .filter(|(name, _)| !strip(OsStr::new(name)) && name != crate::forgelock::MARKER)
+            .filter(|(name, _)| {
+                !strip(OsStr::new(name))
+                    && name != crate::forgelock::MARKER
+                    && name != crate::sandbox::ipv4::MARKER
+            })
             .map(|(name, value)| (name.into(), value.into())),
     );
+    // After the app's and the profile's, so what the person set is there to keep.
+    let env = if over_ipv4 {
+        crate::sandbox::ipv4::arm(env)
+    } else {
+        env
+    };
     // Every product variable under both its names while the rename's window is open (V93k).
     let env = crate::envvar::twinned(env);
     // No automatic gc in a chat's git (#7531), after the chat's own pairs so it wins over them.

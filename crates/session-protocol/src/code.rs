@@ -43,6 +43,113 @@ pub const HIGHEST_BUNDLE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// day, so a client that asks more has a host give up all the same.
 pub const LONGEST_TRANSFER_SECS: u64 = 12 * 60 * 60;
 
+/// **The client's name for one send of code** (1.114, #9353): 128 bits drawn at random by the
+/// client, the same however often the send is tried again. A runner keeps what an ended send
+/// brought under it, so it is what a resume and a drop name.
+///
+/// On the wire it is 32 lowercase hex digits and nothing else, so it is safe as a file's name. A
+/// string, not a number: a tagged command is read through a buffer that holds no 128-bit number.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SendId(pub u128);
+
+impl SendId {
+    /// A new one, drawn from the system's randomness.
+    pub fn random() -> std::io::Result<SendId> {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+        Ok(SendId(u128::from_be_bytes(bytes)))
+    }
+}
+
+impl std::fmt::Display for SendId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:032x}", self.0)
+    }
+}
+
+impl std::fmt::Debug for SendId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SendId({self})")
+    }
+}
+
+/// **A number up to 64 bits is written as a number**, the form of 1.110 to 1.112, whose recorded
+/// frames this build still reads and writes; every other is 32 lowercase hex digits.
+impl serde::Serialize for SendId {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match u64::try_from(self.0) {
+            Ok(small) => to.serialize_u64(small),
+            Err(_) => to.collect_str(self),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SendId {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<SendId, D::Error> {
+        from.deserialize_any(SendIdRead)
+    }
+}
+
+struct SendIdRead;
+
+impl serde::de::Visitor<'_> for SendIdRead {
+    type Value = SendId;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a send's id: 32 lowercase hex digits, or a number")
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, id: u64) -> Result<SendId, E> {
+        Ok(SendId(id.into()))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<SendId, E> {
+        let hex = text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        hex.then(|| u128::from_str_radix(text, 16).ok().map(SendId))
+            .flatten()
+            .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(text), &self))
+    }
+}
+
+/// **A bundle's SHA-256, or a part of one's** (1.114, #9353): 64 lowercase hex digits on the
+/// wire and nothing else.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BundleSha256(pub [u8; 32]);
+
+impl std::fmt::Display for BundleSha256 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl std::fmt::Debug for BundleSha256 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BundleSha256({self})")
+    }
+}
+
+impl serde::Serialize for BundleSha256 {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for BundleSha256 {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<BundleSha256, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(from)?;
+        let not = || serde::de::Error::custom("a SHA-256 is 64 lowercase hex digits");
+        if text.len() != 64 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(not());
+        }
+        let mut bytes = [0u8; 32];
+        for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
+            let pair = std::str::from_utf8(pair).map_err(|_| not())?;
+            *byte = u8::from_str_radix(pair, 16).map_err(|_| not())?;
+        }
+        Ok(BundleSha256(bytes))
+    }
+}
+
 /// What a code stream opens with: [`CODE`], then the client's number for the transfer, a
 /// big-endian `u64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

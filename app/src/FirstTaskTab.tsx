@@ -41,9 +41,22 @@ export interface FirstTaskDoes {
   /** Show a run's diff: a shell tab in its branch's folder with its diff command run. A run
    *  this launch started, or one read back from the clone (#945). */
   showDiff: (run: Pick<FirstTaskRun, "folder" | "workspace" | "diff">) => void;
+  /** The press that opens a tour of `repo` in `workspace` (#616), where one is offered. */
+  explains?: (workspace: string, repo: string) => (() => void) | undefined;
   /** The runs started so far, by clone and then by number. The plane's, not the tab's: a run's
    *  chat opens in front, and the tab is drawn again when the operator comes back to it. */
   runs: Readonly<Record<string, Readonly<Partial<Record<number, FirstTaskRun>>>>>;
+}
+
+/**
+ * The repo and the workspace a clone's folder is of: `workspaces/<workspace>/repos/<repo>` in the
+ * project's layout, or `workspaces/<workspace>/<repo>` for a clone made before it. A workspace may
+ * itself be named `repos`, so the folder over it says which.
+ */
+function placeOf(clone: string): { repo?: string; workspace?: string } {
+  const [repo, parent, above] = clone.split(/[\\/]/).filter(Boolean).reverse();
+  const inRepos = parent === "repos" && above !== undefined && above !== "workspaces";
+  return { repo, workspace: inRepos ? above : parent };
 }
 
 /**
@@ -143,11 +156,10 @@ export function FirstTaskTab({
   }, [again]);
 
   // Which runs started before this launch: their branches are in the clone, whatever the window
-  // remembers, each with the command that shows its diff (#945). The clone is
-  // `<workspace>/<repo>` in the project's layout.
+  // remembers, each with the command that shows its diff (#945).
   useEffect(() => {
     let gone = false;
-    const [repo, workspace] = clone.split(/[\\/]/).filter(Boolean).reverse();
+    const { repo, workspace } = placeOf(clone);
     if (!repo || !workspace) return;
     void commands
       .firstTaskStarted(plane, workspace, repo)
@@ -171,6 +183,8 @@ export function FirstTaskTab({
   }, [plane, clone, again]);
 
   const runs = does?.runs[clone] ?? {};
+  const { repo: repoName, workspace: inWorkspace } = placeOf(clone);
+  const explain = repoName && inWorkspace ? does?.explains?.(inWorkspace, repoName) : undefined;
   const profiles = options?.profiles ?? [];
   const chosen = (run: number): ProfileRow | undefined => {
     const first = run === 1 ? undefined : chosen(1);
@@ -380,6 +394,13 @@ export function FirstTaskTab({
           </section>
         );
       })}
+      {/* A quiet way to a tour of the repo (#616), there from the start and never primary. */}
+      {explain && (
+        <p className="came-back ui-text-secondary">
+          {`New to ${repoName}? A chat reads it and gives you a short tour.`}{" "}
+          <Button size="sm" onPress={explain}>{`Explain ${repoName}`}</Button>
+        </p>
+      )}
       {trouble && (
         <p className="trouble said-in-full" role="alert">
           {trouble}

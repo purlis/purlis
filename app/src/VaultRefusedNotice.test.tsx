@@ -699,7 +699,7 @@ describe("the refused vault, between the Notices centre and the pane (#5160)", (
       onDismissStartNote={() => {}}
       onRestart={() => {}}
       onDismissBlock={() => {}}
-      onRestarted={() => {}}
+      onWithoutSandbox={() => {}}
       onAllowed={() => {}}
       onRestartAnswer={() => {}}
       asks={[]}

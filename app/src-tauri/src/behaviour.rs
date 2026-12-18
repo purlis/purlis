@@ -2954,7 +2954,7 @@ fn answers_its_ask(target: &Target, id: u32, harness: &str, option: &str) {
     };
     target
         .hooks
-        .answer(id, &ask.id.to_string(), option)
+        .answer(id, &ask.id.to_string(), option, crate::asking::the_window())
         .expect("answered in the window");
 }
 

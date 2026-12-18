@@ -149,6 +149,18 @@ pub struct DoctorRow {
     /// by the id `charter doctor --fix <id>` takes: the dialog draws a Fix button for it, which
     /// calls [`plane_doctor_fix`]. `None` for a row charter cannot fix, and for the app's own.
     pub fix: Option<DoctorFix>,
+    /// The vaults whose tab has something to do about a token, on the `vault tokens` row
+    /// alone (#1528): the dialog draws an **Open** button for each.
+    #[specta(optional)]
+    pub vaults: Option<Vec<String>>,
+}
+
+/// `row`, naming the vaults to open where it is the `vault tokens` row (#1528).
+fn with_vaults(doctor: &Doctor, mut row: DoctorRow) -> DoctorRow {
+    if row.name == purlis_core::doctor::VAULT_TOKENS && row.status != DoctorStatus::Ok {
+        row.vaults = Some(doctor.token_tabs());
+    }
+    row
 }
 
 impl From<Row> for DoctorRow {
@@ -161,6 +173,7 @@ impl From<Row> for DoctorRow {
             detail: row.detail,
             hint: row.hint,
             settings: row.settings.map(|group| group.id().to_owned()),
+            vaults: None,
         }
     }
 }
@@ -599,7 +612,11 @@ fn report_in(
         doctor
     };
     DoctorReport {
-        rows: doctor.run().into_iter().map(DoctorRow::from).collect(),
+        rows: doctor
+            .run()
+            .into_iter()
+            .map(|row| with_vaults(&doctor, DoctorRow::from(row)))
+            .collect(),
         app_rows: [
             chat_footer(root),
             event_log(crate::EVENT_LOG.get()),
@@ -650,6 +667,7 @@ fn forge_route(root: &std::path::Path) -> Option<DoctorRow> {
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     })
 }
 
@@ -672,6 +690,7 @@ fn forge_refusals(root: &std::path::Path) -> Option<DoctorRow> {
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     })
 }
 
@@ -706,6 +725,7 @@ fn unconfirmed_clones(root: &std::path::Path, config_root: &std::path::Path) -> 
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     })
 }
 
@@ -736,6 +756,7 @@ fn chat_footer(root: &std::path::Path) -> DoctorRow {
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     };
     let where_it_looked = format!(
         "This is the answer for {}; a chat started somewhere else reads that directory's \
@@ -824,6 +845,7 @@ fn event_log(opened: Option<&Result<std::path::PathBuf, crate::EventLogRefused>>
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     };
     match opened {
         Some(Ok(dir)) => row(
@@ -881,6 +903,7 @@ fn file_events(missed: Option<crate::planewatch::Missed>, now: std::time::Instan
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     };
     let looks = format!(
         "While a window is shown, purlis looks every {} seconds, and each time you come back to \
@@ -966,6 +989,7 @@ fn local_project(root: &std::path::Path, config_root: &std::path::Path) -> Optio
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     })
 }
 
@@ -980,6 +1004,7 @@ fn runner_to_be_deleted(pool: &str, said: String) -> DoctorRow {
         checked: true,
         settings: None,
         fix: None,
+        vaults: None,
     }
 }
 

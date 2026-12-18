@@ -801,6 +801,11 @@ export async function answerTaken(
         // One run of a runner chat's declared tool (#2047): Allow this run has this desktop send
         // the tool its vault values on the pool's runner for that run alone; Keep off refuses it.
         // The command that waits goes on, or is refused, at once.
+        // Always allow hands back what it was shown to cover, which the core holds it to.
+        if (option === "always") {
+          const shown = ask.options.find((one) => one.id === option)?.confirm ?? "";
+          return commands.alwaysAllowPoolTool(plane, ask.session, path.run, shown);
+        }
         if (option === "allow") return commands.answerPoolTool(plane, ask.session, path.run, true);
         if (option === "keep") return commands.answerPoolTool(plane, ask.session, path.run, false);
         break;

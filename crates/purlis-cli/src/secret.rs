@@ -640,12 +640,11 @@ mod tests {
     fn the_command_a_missing_token_names_is_accepted_as_printed() {
         // #1527: the sentence and the doctor print it; it must parse, and ask for exactly the
         // token of the vault as it is (the core's own test runs that request).
-        use clap::Parser as _;
         let printed = purlis_core::secrets::setup::token_again("team");
         let words: Vec<&str> = std::iter::once("purlis")
             .chain(printed.split_whitespace().skip(1))
             .collect();
-        let cli = crate::Cli::try_parse_from(&words).expect("the printed command parses");
+        let cli = crate::parsing::parsed(&words).expect("the printed command parses");
         let crate::Command::Vault(VaultCommand::Add(asked)) = cli.command else {
             panic!("not `vault add`");
         };

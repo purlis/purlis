@@ -1337,10 +1337,14 @@ pub struct PoolCodeSettingRow {
     pub help: String,
     /// The value in force, as its choices say it.
     pub value: String,
-    /// purlis's default, as its choices say it.
+    /// The value in force, in the words it is picked by.
+    pub value_said: String,
+    /// purlis's default, in the words it is picked by.
     pub default_said: String,
     /// Every value it takes, in order.
     pub choices: Vec<String>,
+    /// The words each of `choices` is picked by, in the same order.
+    pub choices_said: Vec<String>,
     /// Where its value comes from: the window words it, and Reset has something to forget only
     /// where the person set it or it could not be read.
     pub origin: PoolCodeOrigin,
@@ -1361,13 +1365,17 @@ pub enum PoolCodeOrigin {
     FileUnreadable,
 }
 
-/// Each of pool `pool`'s code settings as the Code group draws it, from `codes`.
+/// Each of pool `pool`'s code settings as the Code group draws it, from `codes`. Where the
+/// pool is on this machine (`local`), where history comes from is not shown: both its values do
+/// the same there (D4 of #9337).
 fn code_settings_shown(
     codes: &purlis_core::poolcode::PoolCodes,
     pool: &str,
+    local: bool,
 ) -> Vec<PoolCodeSettingRow> {
-    use purlis_core::poolcode::{KEYS, Source, said};
+    use purlis_core::poolcode::{CODE_SOURCE, KEYS, Source, said, worded};
     KEYS.iter()
+        .filter(|key| !(local && key.name == CODE_SOURCE.name))
         .filter_map(|key| {
             let in_force = codes.in_force(pool, key.name)?;
             Some(PoolCodeSettingRow {
@@ -1375,8 +1383,13 @@ fn code_settings_shown(
                 plain: key.plain.to_owned(),
                 help: key.help.to_owned(),
                 value: said(&in_force.value),
-                default_said: said(&(key.default)()),
+                value_said: worded(key.name, &said(&in_force.value)),
+                default_said: worded(key.name, &said(&(key.default)())),
                 choices: (key.choices)().iter().map(said).collect(),
+                choices_said: (key.choices)()
+                    .iter()
+                    .map(|choice| worded(key.name, &said(choice)))
+                    .collect(),
                 origin: match in_force.from {
                     Source::Default => PoolCodeOrigin::Default,
                     Source::Person => PoolCodeOrigin::You,
@@ -1521,13 +1534,15 @@ fn pool_limits_on(config: &std::path::Path, pool: &str) -> Result<PoolLimitsPage
     let held = purlis_core::runners::limits_held_of(config, pool).map_err(said)?;
     let waiting = purlis_core::runners::changes_waiting(config, pool).map_err(said)?;
     let codes = purlis_core::poolcode::read(config);
+    let local = purlis_core::runners::bearing(config, pool, pool)
+        .is_ok_and(|bearing| bearing.pool == "docker");
     Ok(limits_shown(
         &held.chosen,
         &held.refused,
         held.docker,
         &waiting,
         code_file_said(&codes.file).as_ref(),
-        &code_settings_shown(&codes, pool),
+        &code_settings_shown(&codes, pool, local),
     ))
 }
 

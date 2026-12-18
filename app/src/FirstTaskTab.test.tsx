@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FirstTaskRun } from "./bindings";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -418,5 +418,64 @@ describe("the First task tab's one-time note on a harness that lacks something (
     const again = await screen.findByRole("region", { name: "Second chat" });
     await within(again).findByRole("radio", { name: "codex" });
     expect(screen.queryByRole("note")).toBeNull();
+  });
+});
+
+describe("the First task tab's pointer to a tour of the repo (#616)", () => {
+  it("offers it from the start, under the two chats, and never as the primary button", async () => {
+    machine();
+    const explain = vi.fn();
+    const asked = vi.fn(() => explain);
+    render(<FirstTaskTab plane={PLANE} clone={CLONE} does={{ ...DOES, explains: asked }} />);
+
+    const press = await screen.findByRole("button", { name: "Explain widget" });
+    expect(asked).toHaveBeenCalledWith("widget", "widget");
+    expect(press).not.toHaveAttribute("data-variant", "primary");
+    await userEvent.click(press);
+    expect(explain).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the pointer and the runs read back for a clone under repos/ (#9770)", async () => {
+    const { calls } = machine();
+    const asked = vi.fn(() => vi.fn());
+    render(
+      <FirstTaskTab
+        plane={PLANE}
+        clone={`${PLANE}/workspaces/shop/repos/widget`}
+        does={{ ...DOES, explains: asked }}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Explain widget" })).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith("shop", "widget");
+    expect(calls("first_task_started")[0].args).toMatchObject({
+      workspace: "shop",
+      repo: "widget",
+    });
+  });
+
+  it("reads a clone at the top of a workspace named repos (#9770)", async () => {
+    machine();
+    const asked = vi.fn(() => vi.fn());
+    render(
+      <FirstTaskTab
+        plane={PLANE}
+        clone={`${PLANE}/workspaces/repos/widget`}
+        does={{ ...DOES, explains: asked }}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Explain widget" })).toBeInTheDocument();
+    expect(asked).toHaveBeenCalledWith("repos", "widget");
+  });
+
+  it("draws nothing where no tour is offered", async () => {
+    machine();
+    render(
+      <FirstTaskTab plane={PLANE} clone={CLONE} does={{ ...DOES, explains: () => undefined }} />,
+    );
+
+    await screen.findByRole("radiogroup", { name: "First chat" });
+    expect(screen.queryByText(/short tour/)).not.toBeInTheDocument();
   });
 });
