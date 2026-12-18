@@ -762,3 +762,74 @@ fn a_policy_seen_forgets_the_answer_so_lifting_it_asks_again() {
         "asked again, not run on the old answer: {said:?}"
     );
 }
+
+// ---- #9839 ------------------------------------------------------------------------------------
+
+/// The asks registry's question about root `root`'s tasks' sandbox, where it lists one.
+fn its_ask(held: &Held, root: u32) -> Option<crate::asking::Shown> {
+    crate::asking::every_ask(held)
+        .asks
+        .into_iter()
+        .find(|ask| ask.source == crate::asking::AskSource::PassOn && ask.session == root)
+}
+
+#[test]
+fn the_question_is_an_ask_in_the_registry_with_its_two_answers_and_the_tasks_it_answers_for() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    assert!(its_ask(&held, root).is_none(), "nothing asked yet");
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    let ask = its_ask(&held, root).expect("Asks counts it");
+
+    assert_eq!(
+        ask.answer,
+        crate::asking::AnswerPath::PassOn {
+            root,
+            seen: ids_of(&held, root),
+        }
+    );
+    let options: Vec<(&str, bool, bool)> = ask
+        .options
+        .iter()
+        .map(|one| (one.id.as_str(), one.allows, one.confirm.is_some()))
+        .collect();
+    assert_eq!(
+        options,
+        [("run", true, true), ("keep", false, false)],
+        "Run asks a second time first, Keep is one press"
+    );
+    assert!(
+        ask.says.contains("tidy up"),
+        "it names the task: {}",
+        ask.says
+    );
+    assert!(ask.since.is_some());
+}
+
+#[test]
+fn an_answered_question_leaves_the_registry() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    crate::passon::answer(&held, root, false, &ids_of(&held, root)).expect("kept");
+
+    assert!(its_ask(&held, root).is_none());
+}
+
+#[test]
+fn under_a_policy_that_keeps_every_chat_sandboxed_the_registry_asks_nothing() {
+    let (plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    let manifest = plane.root.join(purlis_core::plane::MANIFEST);
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    std::fs::write(
+        &manifest,
+        format!("{text}[sandbox]\nmode = \"on\"\npolicy = \"never\"\n"),
+    )
+    .expect("the policy");
+
+    assert!(its_ask(&held, root).is_none(), "nothing is offered");
+}

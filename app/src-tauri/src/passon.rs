@@ -287,6 +287,11 @@ impl PassOn {
         }
     }
 
+    /// **When root `root`'s question was first asked**, in seconds, none where it has none.
+    pub fn asked_since(&self, root: u32) -> Option<i64> {
+        self.question(root).map(|question| question.asked_at)
+    }
+
     /// Whether no chat is a root now, so there is nothing to read for the window.
     pub fn no_roots(&self) -> bool {
         crate::mainwatch::lock(&self.inner).roots.is_empty()
@@ -491,6 +496,8 @@ pub fn answer(held: &Held, root: u32, run: bool, seen: &[u32]) -> Result<String,
         )
     })?;
     held.rows_changed();
+    // The question left Asks (#9839).
+    held.chats().asks_may_have_moved();
     pass_on.settle_now();
     let one = purlis_core::personas::one_line(&persona);
     Ok(match (answer, waiting) {
@@ -526,6 +533,7 @@ pub fn settle(held: &Held, plane: &PlaneId, now: i64, arrived: &(dyn Fn(Arrived)
         crate::handoff::decided_again(held, plane, wanted, arrived);
     }
     held.rows_changed();
+    held.chats().asks_may_have_moved();
 }
 
 #[cfg(test)]

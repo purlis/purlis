@@ -3473,6 +3473,8 @@ fn dispatch_noting(
                     // starts sandboxed.
                     if pass_on.wait(root, wanted, name, now) {
                         held.rows_changed();
+                        // Asks counts it (#9839).
+                        held.chats().asks_may_have_moved();
                         return Ok(Dispatched::WaitsOnThePerson {
                             to: asked.to.clone().unwrap_or_default(),
                         });

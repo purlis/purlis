@@ -2692,8 +2692,6 @@ export const PlaneView = memo(function PlaneView({
   const levelWhys = useLevelWhys(plane);
   /** What each chat the person runs without the sandbox passes on to its tasks (#7612). */
   const passOn = usePassOn(plane);
-  /** The same, as Asks draws them: kept while the answer is, so Asks draws nothing again. */
-  const passOnRoots = useMemo(() => [...passOn.values()], [passOn]);
   const sandboxOf = useCallback(
     (session: number | undefined): SandboxSaid | null => {
       const found = listedChatOf(session);
@@ -12852,7 +12850,6 @@ export const PlaneView = memo(function PlaneView({
                     <Inbox
                       part="asks"
                       plane={plane}
-                      passOn={passOnRoots}
                       seen={seenRows}
                       asks={waiting}
                       onGo={goToAsking}

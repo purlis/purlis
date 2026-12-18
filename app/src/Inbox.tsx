@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { LoaderCircle } from "lucide-react";
-import { type Offered, type PassOnShown, type PlaneId, type Shown } from "./bindings";
+import { type Offered, type PlaneId, type Shown } from "./bindings";
 import { QuietNotices, type Elsewhere } from "./InboxElsewhere";
 import { useNow } from "./InboxRow";
 import {
@@ -77,7 +77,6 @@ import { List, ListRowSection } from "./ui/list/List";
 import { chatsOf, SnoozeAll, type Snoozing } from "./AsksSnooze";
 import { CoolingLine, RulesIMade } from "./AskRules";
 import { HeldActAsks } from "./HeldActAsks";
-import { PassOnAsks } from "./PassOnNotice";
 import { ChatMenuButton } from "./Menus";
 import type { Catalogued, Offer } from "./actions";
 
@@ -289,11 +288,7 @@ export const Inbox = memo(function Inbox({
   askedBy,
   oneWorkspace,
   shown: asksOpen,
-  passOn,
 }: {
-  /** **What chats without the sandbox ask about their tasks** (#7612 part 2), each a root still
-   *  waiting on the person: handed down, so Asks reads nothing of its own for it. */
-  passOn?: readonly PassOnShown[];
   /**
    * **Which view of the right bar this draws** (ADR 0119, #5644, #5645): `asks`, the asks
    * grouped by chat with the scope switch and what waits in other windows; `updates`, the
@@ -877,8 +872,6 @@ export const Inbox = memo(function Inbox({
       )}
       {/* **Held forge acts** (one login F2): a tag, release, CI-file push or fork a chat asked for. */}
       {drawsAsks && <HeldActAsks plane={plane} listed={heldActsListed} />}
-      {/* What a chat without the sandbox asks about its tasks (#7612): its pane has it too. */}
-      {drawsAsks && passOn !== undefined && <PassOnAsks plane={plane} roots={passOn} />}
       {drawsAsks && <DismissUndo hold={ignoring} cause="ask-ignored" said={ignoredSaid} />}
       {/* What was just dismissed, while its Undo stands (#5650). */}
       {(part === "updates" || part === "notices") && <DismissUndo hold={hold} />}

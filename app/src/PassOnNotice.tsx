@@ -225,21 +225,3 @@ export function PassOnNotice({
     </Notice>
   );
 }
-
-/** **Each question a chat of the project asks about its tasks' sandbox, in Asks** (#7612). */
-export function PassOnAsks({
-  plane,
-  roots,
-}: {
-  plane: PlaneId;
-  /** The roots of the project, as {@link usePassOn} reads them. */
-  roots: readonly PassOnShown[];
-}) {
-  return (
-    <>
-      {roots.filter(asksThePerson).map((root) => (
-        <PassOnNotice key={root.session} plane={plane} root={root} at="inbox" />
-      ))}
-    </>
-  );
-}
