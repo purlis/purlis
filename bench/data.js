@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797609374538,
+  "lastUpdate": 1797616792556,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80052,6 +80052,48 @@ window.BENCHMARK_DATA = {
             "value": 101.30857449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.169, 101.306, 101.309, 102.288, 102.720 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4bf98db43cf79f4ad0d551342aa1d944261bc834",
+          "message": "A heredoc's reading reads a quoted option as the shell hands it on: secret exec's and a wrapper's (#9663) (#9900)\n\n* Guard: a heredoc's reading of a secret exec reads its verb and its -- as the shell hands them on (#9663)\n\nThe shell takes the quotes off a word before the CLI sees it, so a quoted,\nescaped or ANSI-C spelling of secret, exec, persona or -- reaches the CLI as\nthe bare word. The reading that decides whether a command runs the text a\nheredoc hands it compared those words as written, both read whole and a\nprefix at a time. Each word is now read as the lexer reads a string a shell\nis handed, once, so the reading stays linear.\n\nA test asks sh, bash and zsh what they hand on, with only logging stand-ins\non PATH, and the gate holds each spelling where it holds the plain one.\n\nThe marker tools/guard-oracle/whole-list.toml runs the oracle's whole list\non this commit; the next commit removes only it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YC2ZB2KQBG7NHE0ZPH8MKS\nPurlis-Persona: steward\n\n* Test: ask $'…' and $\"…\" only of the shells that have them (#9663)\n\nLinux's /bin/sh is dash, which hands $'--' on with its $, where bash and\nzsh decode it; the lexer every guard reads through takes bash's reading.\nQuoted and escaped spellings are still asked of sh, bash and zsh.\n\nThe marker tools/guard-oracle/whole-list.toml stays for this commit's run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YC2ZB2KQBG7NHE0ZPH8MKS\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9663)\n\nThe marker's run on 775923f117 drew the whole public list: four clean\nlines, runs summing to 680, seeds=4, floors pinned=46.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M9YC2ZB2KQBG7NHE0ZPH8MKS\nPurlis-Persona: steward\n\n* Read a quoted option as the shell hands it on in a heredoc's reading, secret exec's and a wrapper's (#9663)\n\nA heredoc's reading compared secret exec's option names, and a wrapper's options,\nas written, so a quoted or escaped option word was taken for the command the line\nruns. The shell hands the program the bare option. Any word the lexer reads as one\ndash-led word, with nothing left to unquote or build, is now read bare, whole and\nat every prefix alike.\n\nMarker commit: adds tools/guard-oracle/whole-list.toml for the oracle's whole run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0C4NG2GCSZWJDFJSZRCQ15\nPurlis-Persona: steward\n\n* Name a heredoc's program word as written, and key the prefix answers on the bare reading (#9663)\n\nA dash-led word the shell unquotes is handed on bare to the wrapper\nreading, but the word in program position is named as it is written,\nso a quoted spelling there never reads as a plain program name. The\nprefix reader keeps the written words beside the handed ones, and its\nanswer cache keys on whether a word was read bare.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0C4NG2GCSZWJDFJSZRCQ15\nPurlis-Persona: steward\n\n* Find a heredoc's program word from the end, and key bare answers on the written word (#9663)\n\nThe program and its arguments are the words a line ends in; the words\ntaken off the front also hold the pieces env -S splits its string into,\nso their count does not point at the program. A program that is such a\npiece is named as it is. The prefix reader's answers for a word read\nbare are kept apart by its written length: a prefix that leaves a\nquotation open unquotes as the word that closes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0C4NG2GCSZWJDFJSZRCQ15\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#9663)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA0C4NG2GCSZWJDFJSZRCQ15\nPurlis-Persona: steward\n\n* Heredoc reading: a $ that opens a quotation opens no run, so a short word keeps its mark (#9663)\n\nThe #9784 review's find: behind watch or parallel and an assignment, an\noption holding an empty $'' or $\"\" and a later ( or backtick was read\nbare at a prefix and as written whole. Word::read_run opened a run at\nthat $, and without_runs left the later mark out of the run's middle,\nso as_handed inside placed unquoted the short stand-in. A $ that opens\na quotation is no mark: it no longer opens a run.\n\nNine unit rows (red on the previous head) and six proptest pieces plus\none front for the shape.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF59Z2GPDD60W7PA6D1T1\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9663)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF59Z2GPDD60W7PA6D1T1\nPurlis-Persona: steward\n\n* Guard oracle: take the marker off before main comes in (#9663)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF59Z2GPDD60W7PA6D1T1\nPurlis-Persona: steward\n\n* Guard oracle: the marker, so this run draws the whole public list (#9663)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF59Z2GPDD60W7PA6D1T1\nPurlis-Persona: steward\n\n* Guard oracle: the marker run drew the whole list clean; take the marker off (#9663)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF59Z2GPDD60W7PA6D1T1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T17:04:45Z",
+          "tree_id": "cf36b8afe7ec99746dec81dd37d917f00b56f3de",
+          "url": "https://github.com/purlis/purlis/commit/4bf98db43cf79f4ad0d551342aa1d944261bc834"
+        },
+        "date": 1797616776020,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5820215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.574, 0.575, 0.582, 0.590, 0.628 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2964455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.223, 16.247, 16.296, 16.388, 16.416 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2221385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.829, 100.941, 101.222, 101.333, 101.652 ms"
           }
         ]
       }
