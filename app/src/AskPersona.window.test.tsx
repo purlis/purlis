@@ -748,6 +748,36 @@ describe("Ask a persona from a chat's tab", () => {
     expect(send).toHaveFocus();
   });
 
+  it("keeps the keyboard on Ask, unavailable with why, when the places cannot be read again after a refusal (#9841)", async () => {
+    const why = "Persona 'devops' is still a draft, and a draft persona runs no chat.";
+    const unread = "purlis could not read the workspaces.";
+    let refusedYet = false;
+    let readsSince = 0;
+    await aStewardChat({
+      answer: () => {
+        refusedYet = true;
+        return Promise.reject(new Error(why));
+      },
+      places: () => {
+        if (!refusedYet) return IN_A_REPO;
+        readsSince += 1;
+        throw new Error(unread);
+      },
+    });
+    const { dialog, send } = await askedDevops();
+    send.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(why);
+    await waitFor(() => expect(readsSince).toBeGreaterThan(0));
+    await settled();
+    // The place it needs is no longer known: Ask cannot be pressed, and still holds the focus.
+    await waitFor(() => expect(send).toHaveAttribute("aria-disabled", "true"));
+    expect(send).not.toBeDisabled();
+    expect(send).toHaveFocus();
+    expect(dialog).toHaveTextContent(unread);
+  });
+
   it("starts nothing on Cancel", async () => {
     const { asked } = await aStewardChat();
     await chatMenu();

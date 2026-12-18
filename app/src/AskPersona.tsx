@@ -143,11 +143,13 @@ export function AskPersona({
   const summary =
     said && "missing" in said
       ? said.missing
-      : stuck
-        ? "Choose where it runs."
-        : pool === undefined
-          ? undefined
-          : `Runs on pool ${pool}.`;
+      : places === undefined && unread !== undefined && trouble !== undefined
+        ? unread
+        : stuck
+          ? "Choose where it runs."
+          : pool === undefined
+            ? undefined
+            : `Runs on pool ${pool}.`;
 
   /** Who already works where it would, for the place it is said of. */
   const [shared, setShared] = useState<{ place: string; says: string }>();
@@ -195,10 +197,13 @@ export function AskPersona({
       main={{
         children: asking ? `Asking ${persona}…` : `Ask ${persona}${onItsPool}`,
         reserve: [`Ask ${persona}${onItsPool}`, `Asking ${persona}…`],
-        isDisabled: !filled,
+        // Once a refusal has come, never disabled again (#9841): the places are read again, and
+        // a read that fails or loses the place picked would disable Ask under the focus a
+        // refusal leaves on it. It stays unavailable instead, with why in the summary.
+        isDisabled: !filled && trouble === undefined,
         // Unavailable while it asks, never disabled: the keyboard stays on it, for a refusal
         // (#9822), as on Restart without the sandbox's answer.
-        "aria-disabled": asking || undefined,
+        "aria-disabled": asking || (!filled && trouble !== undefined) || undefined,
         "aria-busy": asking,
         onPress: send,
       }}
