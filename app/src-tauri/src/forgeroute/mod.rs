@@ -622,7 +622,9 @@ pub enum RunnerForward {
 
 // ---- the credential lookup ----------------------------------------------------------------
 
-/// What one run's proxy asked of the sign-ins, kept for the words of its refusals.
+/// What one run's proxy last failed to have of the sign-ins, kept for the words of its refusals
+/// ([`CredentialSource::none_said`], #9729): the host, and why. A credential had for the host
+/// clears it, so a later refusal is never told an old reason.
 #[derive(Default)]
 struct SignInTrouble {
     last: Mutex<Option<(String, SignInFailure)>>,
@@ -636,7 +638,7 @@ pub struct ProjectCredentials {
     sessions: Arc<dyn SessionOfRun>,
     project: PathBuf,
     seams: Seams,
-    trouble: Arc<SignInTrouble>,
+    trouble: SignInTrouble,
     /// What is already told, mirroring what the pane shows: per open chat session and host, the
     /// state told. So a restarted chat's new session, a second host, and a state that changes
     /// (missing, ended, missing again) are each told.
@@ -649,6 +651,16 @@ type Told = HashMap<(u32, String), SignInState>;
 impl ProjectCredentials {
     /// A credential was given for `host`: a Notice told to this chat for it is taken down.
     fn signed_in(&self, host: &str) {
+        {
+            let mut last = self
+                .trouble
+                .last
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if last.as_ref().is_some_and(|(of, _)| of == host) {
+                *last = None;
+            }
+        }
         let Some(session) = self.sessions.session(&self.run) else {
             return;
         };
@@ -760,6 +772,19 @@ impl CredentialSource for ProjectCredentials {
             None => purlis_core::forge::proxy::CredentialRefused::SignInAgain,
         }
     }
+
+    /// The sentence of the last failure on `host`'s forge: a missing or ended sign-in names its
+    /// step, a forge that could not be reached says so (#9729).
+    fn none_said(&self, host: &str) -> Option<String> {
+        let host = forge_host(host);
+        self.trouble
+            .last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(of, _)| *of == host)
+            .map(|(_, failure)| failure.said.clone())
+    }
 }
 
 // ---- the lifecycle ------------------------------------------------------------------------
@@ -793,7 +818,6 @@ struct Live {
     chat: String,
     proxy: Arc<ForgeProxy>,
     project: PathBuf,
-    trouble: Arc<SignInTrouble>,
     dir: PathBuf,
     /// The paired runner, by its device and its key, for a run forwarded from one: a runner
     /// paired again under the same device with another key is another runner (#8734).
@@ -986,7 +1010,6 @@ impl ForgeRoutes {
         }
         ensure_root(&self.root)?;
         let run_dir = make_run_dir(&self.root)?;
-        let trouble = Arc::new(SignInTrouble::default());
         let credentials = Arc::new(ProjectCredentials {
             chat: chat.to_owned(),
             run: run.to_owned(),
@@ -995,7 +1018,7 @@ impl ForgeRoutes {
             }),
             project: project.to_owned(),
             seams: self.seams.clone(),
-            trouble: trouble.clone(),
+            trouble: SignInTrouble::default(),
             told: self.told.clone(),
         });
         // A GraphQL mutation that names a pull request by node id is tied to its repo by asking
@@ -1199,7 +1222,6 @@ impl ForgeRoutes {
                 chat: chat.to_owned(),
                 proxy,
                 project: project.to_owned(),
-                trouble,
                 dir: run_dir,
                 peer,
                 bound: Some(bound),
@@ -1547,28 +1569,6 @@ impl ForgeRoutes {
         match proxy {
             Some(proxy) => proxy.handle(&ChatId::new(run), inbound),
             None => Outcome::Refused(Refusal::UnknownChat),
-        }
-    }
-
-    /// What to tell the chat for `refusal`. A missing or ended sign-in names the step.
-    pub fn refusal_message(&self, run: &str, refusal: Refusal) -> String {
-        match refusal {
-            Refusal::NoCredential => {
-                let last = self.live().get(run).and_then(|live| {
-                    live.trouble
-                        .last
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone()
-                });
-                match last {
-                    Some((_, failure)) => failure.said,
-                    None => "There is no sign-in for this forge. Sign in under Accounts in \
-                         Settings, then try again."
-                        .to_owned(),
-                }
-            }
-            _ => "purlis does not let a chat do that on this forge.".to_owned(),
         }
     }
 
