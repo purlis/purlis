@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797595135135,
+  "lastUpdate": 1797601166715,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -39038,6 +39038,126 @@ window.BENCHMARK_DATA = {
             "value": 133,
             "unit": "ms",
             "extra": "median of 10 switches: 138, 125, 140, 136, 130, 117, 138, 120, 136, 129 ms; worst 140 ms; commit 06ff447c6be54bc394be9ae4f0f23fccc5b6eac6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b672dd8ea0fe1011b92e764c6662850cad3ff942",
+          "message": "Show how long asks waited for you in All chats' week (#9766) (#9852)\n\n* Spec: the phone inbox, and ADR 0134: a project has one home (#9754)\n\nThe phone inbox spec (docs/phone-inbox.md), the words home, client and relay in\nCONTEXT.md beside runner, ADR 0134, and ADR 0068 amended for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA097S34J5KA664TJFS01A7Y\nPurlis-Persona: steward\n\n* ADR 0135 (proposed): a client reads a snapshot, follows changes from a cursor, and acts once (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home's time on a quiet stream; a reused id with other words is refused (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: a client may reply to a chat's question it was sent whole (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home enforces the client's limits, and late or repeated actions are bounded (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Spec, ADR 0134 and its terms: marks, offline answers, the phone's key and wording (#9754)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0135 accepted: an Allow is never queued, quiet is per client, and a phone unlocks before acting (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0136 (proposed): a phone is paired once by a code and reaches its home only by its own key (#9758, #9759, #9760)\n\nThreat model, what the home enforces, pairing by QR and a number typed on the computer,\nthe phone's three keys and removal, what listens and when, how a sandboxed chat is kept\nout, and the tests that would prove each rule. Revised after an adversarial review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA0ANS6EVS4YVYSEHC78TQ9H\nPurlis-Persona: steward\n\n* ADR 0136 accepted (#9758, #9759, #9760)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Show how long asks waited for you in All chats' week (#9766)\n\nEach project's line for the week adds the time its answered asks waited\nfor the person in all, beside the median, read from the answers this\nmachine already keeps (<data>/inbox/rules.json). Nothing new is stored\nand nothing leaves the machine. ADR 0121 decision 18 amended.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA47T0BW0AS3S7VNABED7KSR\nPurlis-Persona: steward\n\n* Note answers given through the session host, so a phone's count in the week (#9766)\n\nAn answer another client gives through the session host is carried out by\nthe window on the chat's hook and never drawn in Asks, so nothing noted it in\n<data>/inbox/rules.json. The window now notes it there as Asks notes its own:\nthe request, whether it allows, and when the ask was raised.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4AJQ7Z8MTTAK9ASXATV7MQ\nPurlis-Persona: steward\n\n* WeekOfAsking's pictures, drawn by #9852's stories run (#9766)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4AJQ7Z8MTTAK9ASXATV7MQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T12:35:17Z",
+          "tree_id": "91af90eb98218d76bc9c49b45be37fa607c3aa6c",
+          "url": "https://github.com/purlis/purlis/commit/b672dd8ea0fe1011b92e764c6662850cad3ff942"
+        },
+        "date": 1797601148762,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 41, 40, 40, 39, 41, 41, 42, 42 ms; worst 46 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 44, 44, 43, 44, 48, 42, 45, 46 ms; worst 55 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 51, 51, 50, 50, 51, 59, 52, 52, 51 ms; worst 59 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 46, 50, 48, 46, 51, 61, 51, 47, 51 ms; worst 61 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 43, 44, 44, 37, 46, 41, 41, 40 ms; worst 47 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 319.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 316, 317, 325, 314, 342, 328, 321, 302, 318, 323 ms; worst 342 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 48, 40, 53, 42, 43, 38, 40, 59, 50 ms; worst 66 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 139,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 142, 133, 146, 152, 141, 136, 141, 130, 136 ms; worst 152 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 41, 40, 37, 39, 43, 39, 37, 42 ms; worst 46 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 40, 40, 38, 39, 39, 39, 40, 38, 54 ms; worst 54 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 43, 44, 42, 43, 42, 43, 44, 41, 43 ms; worst 44 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 41, 39, 40, 42, 43, 39, 42, 44, 40 ms; worst 59 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 37, 44, 47, 42, 40, 50, 37, 50, 36 ms; worst 50 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 266, 257, 264, 262, 275, 254, 264, 264, 257, 251 ms; worst 275 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 47, 39, 45, 52, 66, 39, 64, 50, 56 ms; worst 66 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 120, 111, 117, 131, 127, 139, 144, 134, 130 ms; worst 144 ms; commit b672dd8ea0fe1011b92e764c6662850cad3ff942, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
