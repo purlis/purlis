@@ -16,6 +16,11 @@ import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 const PLANE = "/stories/asks-pool-move";
 
+const BRIEF =
+  "Look at the cluster's nodes and say which ones are short of memory.\n" +
+  "Check each deployment's limits against what it used this week.\n" +
+  "Report the three that need a change first, with the numbers.";
+
 const poolMove: Shown = {
   session: 8,
   ask: "runner-dispatch:3",
@@ -34,12 +39,7 @@ const poolMove: Shown = {
   chain: ["steward 8"],
   answer: { via: "runner-dispatch", id: 3 },
   since: Math.floor(Date.now() / 1000) - 60,
-  dispatch: {
-    brief:
-      "Look at the cluster's nodes and say which ones are short of memory.\n" +
-      "Check each deployment's limits against what it used this week.\n" +
-      "Report the three that need a change first, with the numbers.",
-  },
+  dispatch: { brief: BRIEF },
 };
 
 /** **A dispatch a chat on a pool's runner asked for** (#9922): Approve and Refuse, no keep. */
@@ -62,7 +62,7 @@ const fromARunner: Shown = {
 const starting: Shown = {
   ...poolMove,
   options: [],
-  dispatch: { ...poolMove.dispatch!, pool: "builds", starting: "01STORYSTART" },
+  dispatch: { brief: BRIEF, pool: "builds", starting: "01STORYSTART" },
 };
 
 function Card({ ask = poolMove }: { ask?: Shown }) {
