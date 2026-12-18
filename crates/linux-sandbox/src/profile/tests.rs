@@ -34,11 +34,21 @@ fn reads(path: &str) -> Op<'_> {
     }
 }
 
-fn tcp(ip: &str, port: u16) -> Op<'static> {
+/// A connection to `ip` on `port`, from a machine whose interfaces are at `own`.
+fn tcp_from(own: Option<&[&str]>, ip: &str, port: u16) -> Op<'static> {
+    let at = |ip: &str| ip.parse::<IpAddr>().expect("an address");
+    let own: Option<Vec<IpAddr>> = own.map(|own| own.iter().map(|one| at(one)).collect());
     Op::Connect(Remote::Ip {
-        ip: ip.parse::<IpAddr>().expect("an address"),
+        ip: at(ip),
         port,
+        here: on_this_machine(at(ip), own.as_deref()),
     })
+}
+
+const OWN: &[&str] = &["127.0.0.1", "192.168.1.7", "2001:db8::7"];
+
+fn tcp(ip: &str, port: u16) -> Op<'static> {
+    tcp_from(Some(OWN), ip, port)
 }
 
 const FULL: &str = r#"(version 1)
@@ -152,6 +162,73 @@ fn the_floor_reaches_other_machines_but_no_port_or_socket_of_this_one() {
     assert!(!profile.allows(&Op::Connect(Remote::Unix(Some(Path::new("/x"))))));
     assert!(profile.allows(&write("/etc/x")));
     assert!(!profile.allows(&create("/srv/r/.git/hooks/post-merge", Kind::Regular)));
+}
+
+const FLOOR: &str = r#"(version 1)
+(allow default)
+(deny network-outbound (remote ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:4100"))
+"#;
+
+#[test]
+fn the_floor_reaches_this_machine_only_on_a_given_port() {
+    let profile = read(FLOOR);
+    for ip in [
+        "127.0.0.1",
+        "127.8.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "0.0.0.0",
+        "::",
+        "::ffff:0.0.0.0",
+        "192.168.1.7",
+        "::ffff:192.168.1.7",
+        "2001:db8::7",
+    ] {
+        assert!(!profile.allows(&tcp(ip, 22)), "{ip}");
+    }
+    for ip in ["192.168.1.8", "::ffff:93.184.216.34", "2001:db8::8"] {
+        assert!(profile.allows(&tcp(ip, 22)), "{ip} is another machine");
+    }
+}
+
+#[test]
+fn a_port_given_to_a_chat_is_given_on_the_loopback_interface_alone() {
+    let profile = read(FLOOR);
+    for ip in ["127.0.0.1", "::1", "0.0.0.0", "::"] {
+        assert!(profile.allows(&tcp(ip, 4100)), "{ip}");
+    }
+    for ip in ["192.168.1.7", "::ffff:192.168.1.7", "2001:db8::7"] {
+        assert!(!profile.allows(&tcp(ip, 4100)), "{ip}");
+    }
+}
+
+#[test]
+fn the_address_list_is_required_before_any_connect() {
+    let profile = read(FLOOR);
+    for own in [None, Some(&[][..])] {
+        assert!(profile.allows(&tcp_from(own, "127.0.0.1", 4100)));
+        for ip in ["93.184.216.34", "192.168.1.7", "2001:db8::8"] {
+            assert!(!profile.allows(&tcp_from(own, ip, 443)), "{ip}");
+        }
+    }
+}
+
+/// The rule the floor's profile holds IPv6 by on macOS, read here as Seatbelt applies it.
+#[test]
+fn a_profile_that_denies_ipv6_still_gives_back_a_port_on_loopback() {
+    let profile = read(
+        r#"(version 1)
+(allow default)
+(deny network-outbound (remote ip "localhost:*"))
+(deny network-outbound (require-all (socket-domain AF_INET6) (remote ip "*:*")))
+(allow network-outbound (remote ip "localhost:4100"))
+"#,
+    );
+    assert!(profile.allows(&tcp("93.184.216.34", 443)));
+    assert!(!profile.allows(&tcp("2001:db8::8", 443)));
+    assert!(profile.allows(&tcp("::1", 4100)));
+    assert!(!profile.allows(&tcp("::1", 4101)));
 }
 
 #[test]
@@ -379,6 +456,7 @@ fn with_ports_off_a_chat_reads_the_profile_and_reaches_other_sockets_but_not_pur
         assert!(!profile.allows(&unix(Some(held))), "{held}");
     }
     assert!(!profile.allows(&tcp("127.0.0.1", 4100)));
+    assert!(!profile.allows(&tcp("192.168.1.7", 4100)));
     // A name that only looks like one is not held.
     assert!(profile.allows(&unix(Some("/run/user/1000/purlisd-7.sock.bak"))));
 }

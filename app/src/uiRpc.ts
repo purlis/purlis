@@ -3851,6 +3851,11 @@ export type AskMeasure = {
 	 *  raising is known.
 	 */
 	median_secs: number | null,
+	/**
+	 *  How long those asks waited for the person in all, in seconds, over those whose raising is
+	 *  known (#9766). Counted on this machine and sent nowhere.
+	 */
+	waited_secs: number | null,
 	/**  The asks its rules saved in the last seven days. */
 	saved: number,
 };
@@ -15590,6 +15595,11 @@ export type RunnerBranch = {
 	 *  checkout is on where there is none.
 	 */
 	ahead: number,
+	/**
+	 *  The forget that kept it, where its pool was forgotten since and it was kept apart (#9793).
+	 *  Null for a pool kept here.
+	 */
+	forgotten?: string | null,
 };
 
 /**

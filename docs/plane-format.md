@@ -256,6 +256,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
   - [`refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner](#refspurlisat-runnerpoolbranch--a-branch-that-runs-on-a-runner)
   - [`refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent](#refspurlissent-topoolcommit--what-a-pool-was-sent)
+  - [`refs/purlis/left/<pool>/<forget>/<branch>` — what came back from a pool forgotten since](#refspurlisleftpoolforgetbranch--what-came-back-from-a-pool-forgotten-since)
   - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
@@ -3524,7 +3525,8 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
   has undone the turn. A runner before 1.78 names none, and none is fetched.
 - **Read by** the file diff: a turn here is compared as it ended on the runner, never with this
   machine's folder, which never had its files. Undo is the runner's to carry out.
-- **Removed** when the chat is removed, with its own refs: `turns::forget`.
+- **Removed** when the chat is removed, with its own refs: `turns::forget`. And all of a pool's
+  as the pool is removed or forgotten, in each project open then (`codelink::forget_pool`).
 
 ### `refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner
 
@@ -3542,7 +3544,8 @@ may move the branch once more, and removes it either way.
   staged or changed here since, and only where the commits change no file that runs here and add none where a file already is. A branch
   with no such ref is never moved by a fetch.
 - **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
-  branch is started on a pool again.
+  branch is started on a pool again, and as the pool is removed or forgotten, in each project open
+  then (`codelink::forget_pool`).
 
 ### `refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent
 
@@ -3560,7 +3563,28 @@ runner would send its whole history. A fetch from a pool offers only what was se
   `refs/purlis/removed/`.
 - **Removed** by a later send whose commit reaches it; by the next fetch that every runner of the
   pool answers, since `refs/remotes/<pool>/` holds the base from then on; and as the pool is
-  removed or forgotten, in each project open then (`codelink::forget_sent`).
+  removed or forgotten, in each project open then (`codelink::forget_pool`).
+
+### `refs/purlis/left/<pool>/<forget>/<branch>` — what came back from a pool forgotten since
+
+A branch that came back from a pool (`refs/remotes/<pool>/<branch>`) at a commit no local branch
+reaches, kept as the pool was removed or forgotten, so the commits made there are not lost with
+it. `<forget>` is a ULID minted for that forget, so a pool added again under the name, and
+forgotten again, keeps its own beside the first.
+
+- **Tier:** Clone state — in the desktop's clone's own git, never pushed by anything purlis runs.
+  Not rebuildable: it may be the one ref that holds those commits here.
+- **Written by** the app as a pool is removed or forgotten, in each project open then
+  (`codelink::forget_pool`), from the pool's own `refs/remotes/<pool>/` alone. In the same step
+  that pool's `refs/remotes/<pool>/` and its `refs/purlis/at-runner/`, `refs/purlis/ran-at-runner/`,
+  `refs/purlis/sent-to/` and `refs/purlis/runners/<pool>/turns/` refs go, each branch a local
+  branch or an earlier forget of the pool's name already reaches with no copy.
+  Where the clone has a remote of the pool's own name, whose branches are the remote's, nothing
+  under `refs/remotes/<pool>/` is touched.
+- **Read by** Changes, which lists each one with the pool it came from, as forgotten
+  (`codelink::left_by_pools_forgotten`). No fetch offers it to any pool, so a pool added again
+  under the name is offered none of it, and no fetch writes it.
+- **Removed** only by the person.
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 
@@ -4231,7 +4255,7 @@ is a string; "type" below is how purlis interprets it.
 | `dispatch-isolation` | `worktree` | absent | It emitted `isolation: worktree` into the generated sub-agent, which purlis no longer generates (#1451). **In purlis** (#1453): the persona's default place to work when a dispatch to it names none — its chat gets a worktree of its own, cut by the app off the repo the asking chat works in, and works in the asking chat's folder where that chat works in no repo. Read with the persona's chain applied. A dispatch's own `--in` wins over it. A handoff to the persona reads it in the workspace it moves into (#1472) | stable | `charter/commands_persona.py:802`, `:916`; `crates/purlis-core/src/dispatchplace.rs` `isolates` |
 | `wants` | CSV of persona names, the brackets optional (`wants: [devops, qa]`) | absent = nothing offered | **purlis only** (#1502, spec #1483; V100-20, V100-21; ADR 0090 as amended 2026-10-08). **The personas this one usually works with. It grants nothing, ever**: who may dispatch to whom stays in `[dispatch.grants]` and this machine's record, and nothing that decides a dispatch reads this key, so a persona that wants another is asked exactly as one that does not, and a chat nobody is at is refused as before. **A chat can write persona definitions** (its own persona's, and at the project's root any persona's, new ones included), so the line is treated as an offer a chat may have written, and gives no reach. It is read for the dispatch question alone: under its answers the Notice offers one box per wanted persona that nothing answers for yet ("Also let steward dispatch to:"), **unticked**, in alphabetical order, each with what that persona works with; an Allow keeps the asked pair and each ticked one for the same people as the answer pressed, each as its own audited grant. Offered: a persona's name as purlis mints one, of at most 40 characters, that is a persona of this project whose definition loads, not a `draft`, not a name purlis keeps for itself, and not the persona itself. **Ignored, and said by `purlis persona lint` (so counted by `purlis doctor`)**: a name no persona has, one whose definition does not load, a draft, a reserved name, the persona itself, `*` ("any persona" is granted in Settings only), anything that is not a persona's name or is too long, and every entry past the first 6 offered. Not offered either: a pair a grant covers, one you said never to, one policy locks, one you kept blocked in that chat, one with a question of its own waiting, and any at all while this machine's list of nevers does not read. Inherited along `extends`, the child's line replacing its parent's whole; lint says whose line it is. The definition is read when the question is raised and again when it is answered: only a name still offered then is granted, and an answer to a question that reads differently than it was shown grants nothing | stable | `crates/purlis-core/src/dispatchwants.rs` |
 | `profile` | the name of a harness profile, or the reserved `none` | absent = a chat dispatched to this persona starts on the asking chat's profile | **purlis only** (#1445). The profile this persona's chats start on: what the new-chat picker starts on when the persona is picked, and what a chat handed to it starts on, on whatever harness that profile runs. A name, never a command: it is only looked up among the profiles the project offers on this machine. **Only a built-in's name (`claude`, `codex`, `opencode`) or a declared harness's travels with the project**; a local profile's name is one machine's. Where the name is not offered on a machine, a chat handed to the persona starts on the asking chat's profile there, and the dispatch's answer, the new chat's stamp and the persona view say so. A profile that is offered and whose command has not been approved on that machine starts nothing. `none` names no profile, for a persona that would otherwise inherit one, so no profile called `none` can be named. Inherited along `extends`. Claude Code, Codex and opencode profiles are tested | stable | `crates/purlis-core/src/personaprofile.rs` `named_by`, `for_dispatch` |
-| `model` | string | absent | **purlis:** where `profile` is absent and the project offers a profile of exactly this name, it names that profile; any other value is read by nothing (#1451: it was passed verbatim into the generated agent's frontmatter). The `persona-agents` fix rewrites the line to `profile:` where it is read as one and the profile travels with the project (a built-in or a declared harness the project offers on that machine, and no definition of the `extends` chain has a `profile:` line). A value no profile is called, on this machine or among those that travel, the fix removes (one only a teammate's machine has cannot be seen, and goes too), unless the persona has no `profile:` in its chain and an ancestor's `model:` names a profile, which removing it would move its chats onto. `persona lint` reports it, with what follows: **a chat as that persona runs on the asking chat's profile and model** (D-1451-20) | retired, but for the profile it may name | `charter/persona.py:305`, `charter/commands_persona.py:953` |
+| `model` | string | absent | **purlis:** where `profile` is absent and the project offers a profile of exactly this name, it names that profile; any other value is read by nothing (#1451: it was passed verbatim into the generated agent's frontmatter). The `persona-agents` fix rewrites the line to `profile:` where it is read as one and the profile travels with the project (a built-in or a declared harness the project offers on that machine, and no definition of the `extends` chain has a `profile:` line, and no persona that extends it answers with another `model:` and no `profile:`, whose chats the new line would move, #9731). A value no profile is called, on this machine or among those that travel, the fix removes (one only a teammate's machine has cannot be seen, and goes too), unless the persona has no `profile:` in its chain and an ancestor's `model:` names a profile, which removing it would move its chats onto. `persona lint` reports it, with what follows: **a chat as that persona runs on the asking chat's profile and model** (D-1451-20) | retired, but for the profile it may name | `charter/persona.py:305`, `charter/commands_persona.py:953` |
 | `color` | a palette name (`red`, `orange`, `yellow`, `green`, `teal`, `blue`, `purple`, `pink`) or `#rrggbb` | absent = a colour of the palette picked by the persona's name | **The persona's colour**, which its mark is drawn on wherever the persona appears in the app (#1449): a workspace's vocabulary (`settings.theme.colour`), and a hue of the theme drawn. Inherited along `extends`, child wins. A value that is neither is not drawn, and the persona's view and `persona lint` say so. No longer copied anywhere: the generated agent is retired (#1451). The `persona-agents` fix rewrites the two names Claude Code used that this palette spells otherwise (`cyan` to `teal`, `magenta` to `pink`) | stable | `crates/purlis-core/src/personamark.rs` (`mark`); `charter/persona.py:305` |
 | `icon` | one of purlis's persona icons, by name | absent = the persona's initials | **The persona's icon** (#1449): `anchor`, `book`, `bot`, `briefcase`, `bug`, `chart`, `clipboard`, `cloud`, `code`, `compass`, `cpu`, `database`, `eye`, `flask`, `git-branch`, `globe`, `graduation-cap`, `hammer`, `heart`, `key`, `leaf`, `lightbulb`, `lock`, `mail`, `map`, `megaphone`, `package`, `palette`, `pen`, `rocket`, `scale`, `search`, `server`, `shield`, `star`, `terminal`, `user`, `users`, `wrench`, `zap`. A name, never a path. Inherited along `extends`, child wins. Another value is not drawn, and the persona's view says so. A custom image in the folder is drawn instead (`icon.png` below) | stable | `crates/purlis-core/src/personamark.rs` (`ICONS`, `mark`) |
 | `memory` | string (truthy) | absent | **Retired in purlis (#1451): read by nothing.** It chose the harness's own memory store for the generated sub-agent and added a note to its body. A persona chat has the persona's memory in `personas/<name>/memory/`. `persona lint` says so, and the `persona-agents` fix removes the line (#1460) | retired | `charter/commands_persona.py:962` |
