@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797600441345,
+  "lastUpdate": 1797608779717,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79968,6 +79968,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5318805,
             "unit": "ms",
             "extra": "median of 5 runs: 99.975, 101.005, 101.532, 101.913, 103.490 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5ef95623d0612bd18559498166db8157359166a0",
+          "message": "T18: vault reads in a chat name the sandbox, persona create, persona-agents leftovers (#8788, #7614, #9841) (#9896)\n\n* A 1Password read in a sandboxed chat names the sandbox, not a sign-in\n\nRoot cause of #8788: every sandboxed chat's sandbox denies op's\nconfiguration folder (~/.config/op, ~/.op; sandbox.rs, the Vaults class).\nA vault read the app does not take runs in the chat's own process\n(secret list and vault verify always, secret exec when no app answers the\nhook line), so op there finds no account however signed in the person is,\nand its 'no accounts configured' was told as 'sign in (op signin)'.\nVaults whose service-account token the keyring keeps need no\nconfiguration folder, which is why they still read in the same chat. The\nreport's restart fits: once the restarted app took secret exec's line,\nthe read ran in the app's process. The app log has no line because the\nfailure never reached the app.\n\n- In a sandboxed chat (PURLIS_SANDBOXED=1) the diagnosis says the sandbox\n  hides the sign-in, that signing in changes nothing, and what to do.\n- An op read that fails with a diagnosed cause (no sign-in, rate limit,\n  no network) is that failure, never 'no secret'. An undiagnosed failure\n  is still 'no secret', as recorded.\n\nCloses #8788\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* persona-agents settles in one run and names whose line it is; Ask keeps the keyboard\n\nThe leftovers of the T15 review (#9836):\n\n- A persona called readme: personaverbs::names() leaves a flat README\n  out, but load() reads personas/readme.md as a persona a chat can be\n  dispatched to. hidden_by now walks every persona load() reads, so a\n  readme that extends a parent with its own model: holds the parent's\n  line too.\n- The note named the first descendant by name, which can be a grandchild\n  that only inherits the line. It names the persona whose own model: line\n  it is.\n- A run decides a persona after every one that extends it, so a child\n  whose model: names another profile is carried over first and its parent\n  in the same run, wherever the two sort. No second run.\n- Four cases: a grandchild inheriting a middle persona's model:, a child\n  that sorts before its parent, a child with profile: none, a child whose\n  own model: is its parent's.\n- Ask a persona: once a refusal has come, Ask is never disabled again.\n  If the places cannot be read again, or the place picked is gone, it is\n  unavailable (aria-disabled) and keeps the focus, and the summary says\n  why.\n\nCloses #9841\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* The no-account test asks that a chat is never told to sign in\n\nIts first assertion refused any mention of op signin, and the sentence\nsays that signing in changes nothing. It now refuses the instruction\nto sign in, which is what #8788 is about.\n\nRefs #8788\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* A 1Password read refused as unauthorised says so for a read\n\nReview of #9896 (F3, F6): since a diagnosed read failure is no longer\n'no secret', a read refused as unauthorised was told the write sentence\n('no WRITE access ... the same token reads perfectly well'). A read now\nhas its own words. Tests: that sentence on a read and the write one on a\nwrite; an undiagnosed read failure is still NotFound, in a chat and out;\na rate-limited read in a chat is unknown.\n\nRefs #8788\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n* persona-agents walks a README in capitals; Ask says why after a refusal\n\nReview of #9896 (F1, F6):\n- On a disk that does not tell case apart, personas/README.md loads as\n  the persona readme. loadable() now tries each file stem and folder\n  name in lowercase, so hidden_by sees it. The test checks the rewrite\n  is held back where the disk reads it as readme, and goes ahead where\n  it does not.\n- Ask a persona: a test for the picked workspace being gone after a\n  refusal (Ask stays focused, unavailable, and the summary says why).\n  After a refusal, an emptied name or question now says so in the\n  summary.\n\nRefs #9841\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4HXCB7PJ86NN920AF8GC62\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T14:56:50Z",
+          "tree_id": "3c939e7dc30347466dd6647f30f9e0c2fee48944",
+          "url": "https://github.com/purlis/purlis/commit/5ef95623d0612bd18559498166db8157359166a0"
+        },
+        "date": 1797608762820,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.551471,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.540, 0.547, 0.551, 0.553, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.146364999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.110, 16.113, 16.146, 16.271, 16.275 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.02079750000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.162, 100.271, 101.021, 102.092, 102.475 ms"
           }
         ]
       }
