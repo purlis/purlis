@@ -4103,6 +4103,13 @@ fn a_chat_as(held: &Held, root: &Path, persona: Option<&str>, cwd: &Path) -> u32
         .expect("it runs")
 }
 
+/// **The person keeps chat `root`'s tasks sandboxed** (#7612 part 2): a chat started without the
+/// sandbox asks them before its own persona's first task, and these tests are about what comes
+/// after that answer.
+fn keeps_its_tasks_sandboxed(held: &Held, root: u32) {
+    crate::passon::answer(held, root, false, &[]).expect("kept sandboxed");
+}
+
 /// [`a_chat_as`], started without the sandbox by a person's choice: a chat of a project
 /// that has not turned the sandbox on runs at the floor (#2071), so a chat with no sandbox
 /// is one a person started without it.
@@ -4741,6 +4748,7 @@ fn many_dispatches_at_once_from_one_chat_start_no_more_than_its_limit() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {
@@ -6173,6 +6181,7 @@ fn a_chat_nobody_is_at_starts_no_chat_in_another_workspace_without_a_standing_gr
     let alpha = held.root().join("workspaces").join("alpha");
     // Started without the sandbox, as a chat of a project with none ran before the floor.
     let asking = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
+    keeps_its_tasks_sandboxed(&held, asking);
     let before = held.chats().open_now().len();
     // Its harness reported its permission prompts off.
     its_harness_reports(&held, asking, true);
@@ -7010,6 +7019,7 @@ fn a_chat_nobody_is_at_is_refused_what_no_standing_grant_covers_and_nothing_is_h
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     let asking = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &plane.root);
+    keeps_its_tasks_sandboxed(&held, asking);
     let before = held.chats().open_now().len();
     // Its harness reported its permission prompts off, on a report the board took.
     its_harness_reports(&held, asking, false);
@@ -13447,6 +13457,10 @@ mod older_reporting_handoff;
 /// A dispatch waits while the machine is short on memory (#1467).
 mod waits_on_memory;
 
+/// A chat the person started without the sandbox passes it on to its own persona's tasks only by
+/// their answer (#7612 part 2).
+mod passes_its_start_on;
+
 /// A dispatch whose chat has not started is listed, cancelled and named alike (#8371).
 mod never_started;
 
@@ -13758,6 +13772,7 @@ fn many_dispatches_at_once_under_one_name_start_one_task() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {

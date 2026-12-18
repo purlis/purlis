@@ -410,6 +410,7 @@ fn a_wait_on_memory_of_a_start_token_already_waiting_is_not_added_twice() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     for _try in 0..2 {

@@ -3232,6 +3232,25 @@ impl Hooks {
             .map_err(|why| format!("the event log refused it ({why}), so nothing was {done}"))
     }
 
+    /// **Audits the person's answer to root chat `root`'s question** (#7612 part 2): whether its
+    /// tasks of its persona run without the sandbox too, `body` saying which, as
+    /// [`crate::passon::AUDITED`] under that chat's run. Refused where this machine has no event
+    /// log open, or the log refused it: then nothing was answered.
+    pub fn audit_pass_on(
+        &self,
+        root: &Path,
+        chat: u32,
+        body: serde_json::Value,
+    ) -> Result<(), String> {
+        self.audit(
+            root,
+            Some(chat),
+            crate::passon::AUDITED,
+            body,
+            ("answered", "answer about the sandbox"),
+        )
+    }
+
     /// **Audits a connection chat `chat`'s server dialled in to be reached on `port`** (#3316):
     /// parked, or `refused` and why, as [`SERVE_AUDITED`] with `what = "listen"`. Refused where
     /// this machine has no event log open, or the log refused it.
