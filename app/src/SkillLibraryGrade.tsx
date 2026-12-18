@@ -175,7 +175,7 @@ export function GradeSetReview({
             ? "Set a spending limit."
             : undefined));
   const start = () => {
-    if (plan === undefined || limit === undefined) return;
+    if (plan === undefined || limit === undefined || busy) return;
     setBusy(true);
     setRefused(undefined);
     void commands
@@ -225,7 +225,10 @@ export function GradeSetReview({
       onCancel={onCancel}
       main={{
         children: press,
-        isDisabled: busy || unready !== undefined,
+        // Unavailable while it starts, never disabled: the keyboard stays on it, for a refusal.
+        isDisabled: unready !== undefined,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         tooltip: unready,
         onPress: start,
       }}
