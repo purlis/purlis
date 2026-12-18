@@ -232,9 +232,6 @@ enum Again {
     Asked,
     /// Its task, which the person asked for with Ask from a tab, finished and is reopened.
     ReopenedAsked,
-    /// A new chat the person starts from a paired phone (#9764): nobody stands in front of its
-    /// start on the computer, as nobody does a dispatched chat's.
-    FromAPhone,
 }
 
 /// [`started_again_refusal`], said for `how` it is being started.
@@ -284,12 +281,6 @@ fn refusal_on(
                  List '{shown}' for {persona} under [dispatch.profiles] in the project's file \
                  and reopen it, or ask again. Its report is still here to read."
             ),
-            Again::FromAPhone => format!(
-                "Persona '{persona}' starts on profile '{shown}', and the project lists \
-                 {lists} for that persona, so no chat was started. List '{shown}' for \
-                 {persona} under [dispatch.profiles] in the project's file, or start it on \
-                 your computer."
-            ),
         });
     }
     let found = crate::dispatchunattended::bypass_found(command?)?;
@@ -324,19 +315,7 @@ fn refusal_on(
              in Settings › Harness and reopen it, or ask again on a profile that asks. Its \
              report is still here to read."
         ),
-        Again::FromAPhone => format!(
-            "This persona's profile '{shown}' starts its harness with {clause} ({flag}), which \
-             a chat started from a phone never runs with, so no chat was started. Start it on \
-             your computer, or give the persona a profile that asks."
-        ),
     })
-}
-
-/// **Why a chat the person starts from a paired phone as `persona` may not start on its
-/// profile `profile`**, in the project at `root`, or `None` where it may (#9764): the two rules
-/// a dispatched chat is held to, since nobody on the computer sees it start either.
-pub fn from_a_phone_refusal(root: &Path, persona: &str, profile: &str) -> Option<String> {
-    task_refusal_on(Again::FromAPhone, root, Some(persona), profile)
 }
 
 /// **Why the task recorded as running as `persona` on `profile` may not start on that profile

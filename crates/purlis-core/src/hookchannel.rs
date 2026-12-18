@@ -734,35 +734,64 @@ struct HookChannel {
     reading: Mutex<Option<crate::hookwire::Reading>>,
 }
 
-/// **How many turns each chat of a channel has begun**, by its own `UserPromptSubmit` hook, a
-/// sub-agent's left out (#9764): what a message from a phone names as the last turn it saw, so
-/// a message written to one turn is never handed to the next. In memory alone, from the
-/// channel's opening: a host started again counts from none, and says so by a view of its own.
+/// **How many turns each chat of a channel has begun**, by its own `UserPromptSubmit` hook
+/// (#9764): what a message from a phone names as the last turn it saw, so a message written to
+/// one turn is never handed to the next. In memory alone, from the channel's opening: a host
+/// started again counts from none, and says so by a view of its own.
+///
+/// A chat is counted only once its harness has been heard from, so a harness with no hooks is
+/// counted not at all. A sub-agent's turn is left out, and so is one a harness nested in the
+/// chat reports: the chat is its first harness, by its pid where it names one, else by its
+/// conversation.
 #[derive(Default)]
-struct TurnsBegun(Mutex<std::collections::HashMap<u32, u64>>);
+struct TurnsBegun(Mutex<std::collections::HashMap<u32, Begun>>);
+
+/// One chat's count, and the harness it is the count of.
+struct Begun {
+    pid: Option<u32>,
+    conversation: crate::hookwire::Conversation,
+    turns: u64,
+}
 
 impl TurnsBegun {
     fn heard(&self, chat: u32, heard: &crate::hookwire::relay::Heard) {
         let crate::hookwire::relay::Heard::Report(report) = heard else {
             return;
         };
-        if report.event == crate::state::Event::UserPromptSubmit && report.agent.is_none() {
-            *self
-                .0
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .entry(chat)
-                .or_default() += 1;
+        if report.agent.is_some() {
+            return;
+        }
+        let mut chats = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let begun = chats.entry(chat).or_insert_with(|| Begun {
+            pid: report.pid,
+            conversation: report.conversation.clone(),
+            turns: 0,
+        });
+        let its_own = match (begun.pid, report.pid) {
+            // The same harness, which may have cleared its conversation since.
+            (Some(was), Some(is)) => was == is,
+            (None, Some(is)) if begun.conversation == report.conversation => {
+                begun.pid = Some(is);
+                true
+            }
+            _ => begun.conversation == report.conversation,
+        };
+        if !its_own {
+            return;
+        }
+        begun.conversation = report.conversation.clone();
+        if report.event == crate::state::Event::UserPromptSubmit {
+            begun.turns += 1;
         }
     }
 
-    fn of(&self, chat: u32) -> u64 {
+    /// Chat `chat`'s count, where its harness has been heard from.
+    fn of(&self, chat: u32) -> Option<u64> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&chat)
-            .copied()
-            .unwrap_or_default()
+            .map(|begun| begun.turns)
     }
 
     fn forget(&self, chat: u32) {
@@ -837,7 +866,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn turns_begun(&self, number: u32) -> Option<u64> {
-        Some(self.begun.of(number))
+        self.begun.of(number)
     }
 
     fn replied(&self, id: u64, reply: serde_json::Value) {

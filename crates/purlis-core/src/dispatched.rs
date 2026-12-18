@@ -1639,6 +1639,29 @@ impl Ledger {
         }
     }
 
+    /// **Keeps a message the person sent chat `chat` from their paired phone** for its next
+    /// turn (#9764), and says the number it is kept under.
+    pub fn from_a_phone(&mut self, chat: u32, text: String) -> u32 {
+        let number = self.talk.from_a_phone(chat, text);
+        self.landed(chat, Landed::FromAPhone);
+        number
+    }
+
+    /// **Takes back the message from a phone kept for chat `chat` as `number`**, where the chat
+    /// has not been handed it (#9764): true where it was taken back, false where the chat has
+    /// it. purlis's line for it goes with the last such message.
+    pub fn phone_message_taken_back(&mut self, chat: u32, number: u32) -> bool {
+        if !self.talk.take_back(chat, number) {
+            return false;
+        }
+        if !self.talk.holds_from_a_phone(chat)
+            && let Some(told) = self.landed.get_mut(&chat)
+        {
+            told.retain(|one| *one != Landed::FromAPhone);
+        }
+        true
+    }
+
     /// Chat `chat`'s harness said its turn ended on `text` (#1981), masked by the app already.
     /// The latest is kept for every chat (#4550), and a task's last few for the chat that asked.
     pub fn said_last(&mut self, chat: u32, text: String) {

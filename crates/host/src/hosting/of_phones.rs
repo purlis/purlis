@@ -15,9 +15,9 @@ use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{MOST_MESSAGE_BYTES, MessageToDeliver, PairingText};
-use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal, StartProgram};
+use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
 
-use super::{AtWork, HeldAt, Hosting, StartedFrom, a_ulid, no_longer_paired, stopping_by};
+use super::{AtWork, HeldAt, Hosting, a_ulid, no_longer_paired, stopping_by};
 use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
 use crate::phones::route::Route;
@@ -253,30 +253,21 @@ impl Hosting {
             .map(|(id, hosted)| (id.clone(), (hosted.at.clone(), hosted.number)))
             .collect();
         let epoch = view.epoch().to_owned();
-        let chats = {
-            let mut started = phones
-                .started
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            // A chat no longer listed is never listed again under its id.
-            started.retain(|chat, _| listed.iter().any(|one| one.chat == *chat));
-            listed
-                .into_iter()
-                .filter(|chat| chat.kind != Some(ProgramKind::Browser))
-                .map(|chat| client::ChatShown {
-                    turn: places
-                        .get(&chat.chat)
-                        .and_then(|(at, number)| self.turns_begun(at, *number))
-                        .map(|turns| turn_word(&epoch, turns)),
-                    action: started.get(&chat.chat).cloned(),
-                    chat: chat.chat,
-                    project: chat.project,
-                    number: chat.number,
-                    run: chat.run,
-                    state: chat.state,
-                })
-                .collect()
-        };
+        let chats = listed
+            .into_iter()
+            .filter(|chat| chat.kind != Some(ProgramKind::Browser))
+            .map(|chat| client::ChatShown {
+                turn: places
+                    .get(&chat.chat)
+                    .and_then(|(at, number)| self.turns_begun(at, *number))
+                    .map(|turns| turn_word(&epoch, turns)),
+                chat: chat.chat,
+                project: chat.project,
+                number: chat.number,
+                run: chat.run,
+                state: chat.state,
+            })
+            .collect();
         {
             let state = self.state();
             let asks = state
@@ -500,10 +491,13 @@ impl Hosting {
                 .get(&at)
                 .map(|held| held.links.keys().copied().collect())
                 .unwrap_or_default();
+            // The newest subscription first: a window that linked again since holds the chat now,
+            // and a subscription whose link has gone is never handed it.
             let windows: Vec<(u64, tokio::sync::mpsc::Sender<Pushed>)> = state
                 .subscribers
                 .iter()
-                .filter(|one| one.delivers && holders.contains(&one.link))
+                .rev()
+                .filter(|one| one.delivers && holders.contains(&one.link) && !one.told.is_closed())
                 .map(|one| (one.link, one.told.clone()))
                 .collect();
             for (link, told) in windows {
@@ -538,44 +532,6 @@ impl Hosting {
                 self.state().deliveries.forget(question);
                 AskOutcome::NotKnown {}
             }
-        }
-    }
-
-    /// **Starts a chat as `persona` in `workspace` of `project`**, as the action `action` of the
-    /// phone `device` asks (#9764, ADR 0135 §4): composed here from those names alone, on the
-    /// persona's own profile, and never from any program, launch or environment a phone names.
-    /// Begun only while the phone is paired. Once begun the chat is the person's, and a removal
-    /// of the phone leaves it running (ADR 0136 §8).
-    async fn started_by_a_phone(
-        &self,
-        device: &str,
-        action: &str,
-        project: &str,
-        workspace: &str,
-        persona: &str,
-    ) -> AskOutcome {
-        if self.while_paired(device, || ()).is_none() {
-            return no_longer_paired();
-        }
-        let start = StartProgram {
-            workspace: Some(workspace.to_owned()),
-            persona: Some(persona.to_owned()),
-            ..StartProgram::of(project, ProgramKind::Harness)
-        };
-        match self.start(start, StartedFrom::Phone).await {
-            Ok(Answer::ProgramStarted { program, .. }) => {
-                if let Some(phones) = self.phones() {
-                    phones
-                        .started
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(program, action.to_owned());
-                }
-                AskOutcome::Done {}
-            }
-            // A start answers nothing else; it started all the same.
-            Ok(_) => AskOutcome::Done {},
-            Err(refusal) => AskOutcome::Refused { why: refusal.why },
         }
     }
 }
@@ -660,15 +616,6 @@ impl AtWork {
                 match &act.doing {
                     Doing::Stop { chat, run } => {
                         hosting.stopped_by_a_phone(device, chat, run).await
-                    }
-                    Doing::Start {
-                        project,
-                        workspace,
-                        persona,
-                    } => {
-                        hosting
-                            .started_by_a_phone(device, &act.action, project, workspace, persona)
-                            .await
                     }
                     Doing::Send {
                         chat,
@@ -759,8 +706,9 @@ impl Hosting {
             Doing::Start { .. } | Doing::StartAgain { .. } if self.is_stopped() => refused(
                 "every chat is stopped, so none starts. Start them again on your computer first",
             ),
-            Doing::Start { .. } | Doing::Send { .. } => Ok(()),
-            Doing::StartAgain { .. }
+            Doing::Send { .. } => Ok(()),
+            Doing::Start { .. }
+            | Doing::StartAgain { .. }
             | Doing::Reply { .. }
             | Doing::Mark { .. }
             | Doing::Answer { .. } => Err(not_from_a_phone_yet()),
@@ -825,10 +773,29 @@ fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
     if words.len() > MOST_MESSAGE_BYTES {
         return Err("the message is longer than a chat is sent at once, so nothing was sent");
     }
-    if words.chars().any(|c| c.is_control() && c != '\n') {
+    if words
+        .chars()
+        .any(|c| (c.is_control() && c != '\n') || reorders_or_breaks(c))
+    {
         return Err("the message holds a character a chat is not sent, so nothing was sent");
     }
     Ok(())
+}
+
+/// **Whether `c` changes how the words around it are shown without being one**: a mark that
+/// sets or ends a direction of text, which can show words in another order than the chat reads
+/// them, or a line or paragraph separator, which breaks a line where no line's end is.
+fn reorders_or_breaks(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{2028}'
+            | '\u{2029}'
+    )
 }
 
 /// What an action comes to that this version of the host does not carry out.

@@ -134,9 +134,6 @@ pub(crate) struct Phones {
     refusals: Mutex<HashMap<String, Refusals>>,
     /// What every phone is shown, and its revisions.
     pub(crate) view: Mutex<view::View>,
-    /// **Each chat a phone's start made, by its id, and that action's** (#9764): what the view
-    /// names it by. In memory only: a host started again shows the chat without it.
-    pub(crate) started: Mutex<HashMap<String, String>>,
 }
 
 /// One phone's refusals since `began`.
@@ -206,7 +203,6 @@ impl Phones {
             }),
             refusals: Mutex::default(),
             view: Mutex::default(),
-            started: Mutex::default(),
         }
     }
 

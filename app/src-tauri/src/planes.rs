@@ -4525,8 +4525,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
                     .to_owned(),
             };
         }
-        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone());
-        AskOutcome::Done {}
+        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
     }
 }
 

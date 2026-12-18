@@ -50,9 +50,9 @@ pub(crate) trait AsksHere: Send + Sync {
     /// Carries out the answer the host took, on the chat's own hook.
     fn carry(&self, answer: &AnswerToCarry) -> AskOutcome;
 
-    /// **Keeps a message the person sent a chat from their phone** for its next turn (#9764),
-    /// where that chat is still the one the phone saw and waits on no ask. A side that delivers
-    /// none says the chat is gone.
+    /// **Hands a chat a message the person sent it from their phone** (#9764), where that chat
+    /// is still the one the phone saw, waits on no ask and is not at work: done once the chat
+    /// has it. A side that delivers none says the chat is gone.
     fn deliver(&self, _message: &purlis_session_protocol::phones::MessageToDeliver) -> AskOutcome {
         AskOutcome::Gone {}
     }
@@ -231,11 +231,8 @@ impl AsksInTheHost {
         }
     }
 
-    /// **Carries out `answer`, which the host took**, on the chat's own hook, where the ask still
-    /// shows what the host was given when it wrote the digest the answer names. The host is given
-    /// the asks again where it does not.
-    /// **Keeps the message from a phone the host handed this window** (#9764), on the project's
-    /// own side ([`AsksHere::deliver`]).
+    /// **Hands on the message from a phone the host handed this window** (#9764), on the
+    /// project's own side ([`AsksHere::deliver`]).
     pub(crate) fn deliver(
         &self,
         message: &purlis_session_protocol::phones::MessageToDeliver,
@@ -246,6 +243,9 @@ impl AsksInTheHost {
         }
     }
 
+    /// **Carries out `answer`, which the host took**, on the chat's own hook, where the ask still
+    /// shows what the host was given when it wrote the digest the answer names. The host is given
+    /// the asks again where it does not.
     pub(crate) fn carry(&self, answer: &AnswerToCarry) -> AskOutcome {
         let Some(here) = self.here() else {
             return AskOutcome::Gone {};

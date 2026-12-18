@@ -1075,50 +1075,6 @@ fn link_of(peer: &Peer) -> u64 {
     peer.link()
 }
 
-/// **Who a start comes from**: a link of the session protocol, or a paired phone (#9764), which
-/// speaks the client protocol and has no such link.
-#[derive(Clone, Copy)]
-pub(crate) enum StartedFrom<'a> {
-    Link(&'a Peer),
-    /// A paired phone. It holds no project and no confinement, and is relayed for no window, so
-    /// what it starts is this host's window's.
-    Phone,
-}
-
-impl<'a> StartedFrom<'a> {
-    fn scope(self) -> Scope {
-        match self {
-            Self::Link(peer) => peer.scope(),
-            Self::Phone => Scope::Phone,
-        }
-    }
-
-    /// Its link's number. A phone has none, and no link is numbered 0, so a project it names
-    /// is found at the one place that holds it.
-    fn link(self) -> u64 {
-        match self {
-            Self::Link(peer) => link_of(peer),
-            Self::Phone => 0,
-        }
-    }
-
-    fn peer(self) -> Option<&'a Peer> {
-        match self {
-            Self::Link(peer) => Some(peer),
-            Self::Phone => None,
-        }
-    }
-
-    fn relayed_for(self, state: &State) -> Option<String> {
-        self.peer().and_then(|peer| relayed_for(state, peer))
-    }
-
-    fn opened_by(self, state: &State) -> OpenedBy {
-        self.peer()
-            .map_or(OpenedBy::ThisHost, |peer| opened_by(state, peer))
-    }
-}
-
 struct Hosted {
     kind: ProgramKind,
     /// The project it is in, at the place it was started there.
@@ -2795,8 +2751,9 @@ impl Hosting {
 
     /// Whether `start`, from `peer`, is let through the kill switch: nothing is while it is
     /// thrown, but a shell the window opens.
-    fn let_through(&self, start: &StartProgram, scope: Scope) -> Result<(), Refusal> {
-        let the_operators_shell = start.kind == ProgramKind::Shell && scope == Scope::LocalUi;
+    fn let_through(&self, start: &StartProgram, peer: &Peer) -> Result<(), Refusal> {
+        let the_operators_shell =
+            start.kind == ProgramKind::Shell && peer.scope() == Scope::LocalUi;
         if self.inner.switch.is_stopped() && !the_operators_shell {
             return Err(Refusal {
                 code: session::STOPPED.into(),
@@ -2838,10 +2795,10 @@ impl Hosting {
         })
     }
 
-    async fn start(&self, start: StartProgram, from: StartedFrom<'_>) -> Result<Answer, Refusal> {
+    async fn start(&self, start: StartProgram, peer: &Peer) -> Result<Answer, Refusal> {
         // A stop written elsewhere since the last look is heard before anything starts (#2190).
         self.heed_a_stop_written_elsewhere().await;
-        self.let_through(&start, from.scope())?;
+        self.let_through(&start, peer)?;
         a_note_that_fits(start.note.as_ref())?;
         let _starting = self.starting(&start)?;
         // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
@@ -2856,7 +2813,7 @@ impl Hosting {
                 .and_then(purlis_session_protocol::steps::StartId::parse)
                 .as_ref(),
         );
-        let start = ids_of(start, from.scope());
+        let start = ids_of(start, peer.scope());
         let size = Size {
             columns: start.cols.unwrap_or(80),
             rows: start.rows.unwrap_or(24),
@@ -2865,7 +2822,7 @@ impl Hosting {
         // The number and the id are taken under one hold, so two starts never share either.
         let (program, number, at) = {
             let mut state = self.state();
-            let at = held_at(&state, &start.project, from.link())?;
+            let at = held_at(&state, &start.project, link_of(peer))?;
             let program = match &start.program {
                 Some(id) if state.programs.contains_key(id) => {
                     return Err(Refusal {
@@ -2913,8 +2870,8 @@ impl Hosting {
             // programs run in one. Only one this link made for this project, and nothing runs in
             // yet.
             if let Some(confinement) = start.launch.as_ref().and_then(|l| l.confinement.as_ref()) {
-                let links = links_of_window(&state, from.relayed_for(&state).as_deref());
-                let link = from.link();
+                let links = links_of_window(&state, relayed_for(&state, peer).as_deref());
+                let link = link_of(peer);
                 match state.confinements.get_mut(confinement) {
                     // Made by this link, or by another link of its window (#2624).
                     Some(held)
@@ -2963,7 +2920,7 @@ impl Hosting {
         let named = start.program.is_some();
         // The id it runs under, as its composition names it.
         start.program = Some(program.clone());
-        let started_by = from.scope();
+        let started_by = peer.scope();
         let reporting = match channel.as_ref().map(|channel| channel.report_to(number)) {
             Some(Ok(reporting)) => Some(reporting),
             Some(Err(why)) => {
@@ -3006,24 +2963,24 @@ impl Hosting {
         };
         // Answered only to a link that may compose a start or take one back: the window's, or
         // its host's relaying it (#3369).
-        let answers_a_launch = from.scope().may(Power::Launch);
+        let answers_a_launch = peer.scope().may(Power::Launch);
         // Read now: the link may end while the program starts, and the chat stays its window's.
-        let started_for = from.opened_by(&self.state());
+        let started_for = opened_by(&self.state(), peer);
         // Composed off the runtime: a start the host composes itself reads the project's files
         // and starts its confinement (#2171).
         let composed = {
             let hosting = self.clone();
             let start = start.clone();
-            let link = from.link();
-            let window = from.relayed_for(&self.state());
+            let link = link_of(peer);
+            let window = relayed_for(&self.state(), peer);
             let at = at.clone();
             let program = program.clone();
             let prompt_key = prompt_key.clone();
             // A start that carried a forge route, from a link that may compose one: its streams
             // go back to that link's window, under its run (#8734, #9702).
             #[cfg(unix)]
-            let forge = match (&start.forge, &start.run, from.peer()) {
-                (Some(_), Some(run), Some(peer)) if answers_a_launch => Some(forge_opens(
+            let forge = match (&start.forge, &start.run) {
+                (Some(_), Some(run)) if answers_a_launch => Some(forge_opens(
                     self.links_to_the_window_of(peer),
                     run.clone(),
                     tokio::runtime::Handle::current(),
@@ -3088,7 +3045,7 @@ impl Hosting {
         // Its link ended while it was being composed: the name it gave the confinement composed
         // for it goes with the link, as the link's end took every other (#2407). Checked after
         // that confinement is kept, so either this or the link's end finds it.
-        if let Some(peer) = from.peer().filter(|peer| peer.has_ended()) {
+        if peer.has_ended() {
             let unheld = unname(&mut self.state(), peer, |owner| {
                 *owner == Owner::Program(program.clone())
             });
@@ -3141,7 +3098,7 @@ impl Hosting {
         }
         let stopping: Arc<Mutex<Option<Stopped>>> = Arc::default();
         let end_kept = Arc::new(AtomicBool::new(false));
-        let ends_with_its_window = start.ends_with_its_window && from.scope() == Scope::LocalUi;
+        let ends_with_its_window = start.ends_with_its_window && peer.scope() == Scope::LocalUi;
         let listed = 'listed: {
             let mut state = self.state();
             // The host is ending every program as it stops (#6700): this one, started as it
@@ -3218,7 +3175,7 @@ impl Hosting {
         }
         // A stop thrown while this one was being started: it is listed by now, so either the
         // stop's sweep reached it or this check sees the switch thrown.
-        if self.let_through(&start, from.scope()).is_err() {
+        if self.let_through(&start, peer).is_err() {
             stopping_by(&stopping, Stopped::Killed);
             let ending = Arc::clone(&running);
             let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
@@ -3322,7 +3279,7 @@ impl Hosting {
     async fn start_browser(&self, start: StartProgram, peer: &Peer) -> Result<Answer, Refusal> {
         // Nothing starts while the kill switch is thrown (ADR 0071), a browser included.
         self.heed_a_stop_written_elsewhere().await;
-        self.let_through(&start, peer.scope())?;
+        self.let_through(&start, peer)?;
         a_note_that_fits(start.note.as_ref())?;
         // Its views over a link between hosts: its pool's own limits, each within its bounds, or
         // the defaults (#3297).
@@ -5202,7 +5159,7 @@ impl session::Host for Hosting {
                 }
                 match start.kind {
                     ProgramKind::Harness | ProgramKind::Shell | ProgramKind::Probe => {
-                        self.start(*start, StartedFrom::Link(peer)).await
+                        self.start(*start, peer).await
                     }
                     ProgramKind::Browser => self.start_browser(*start, peer).await,
                 }
