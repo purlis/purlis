@@ -1434,7 +1434,7 @@ impl MergeForge for ByForge<'_> {
             .map_err(|why| NotMerged::Forge(why.to_string()))?
         {
             crate::forge::pr::MergedAt::Now => Ok(self.merged_into(key)),
-            crate::forge::pr::MergedAt::Later(why) => Err(NotMerged::Forge(format!(
+            crate::forge::pr::MergedAt::Later(why) => Err(NotMerged::SetToMergeLater(format!(
                 "{why}. It will merge whatever head the branch has when a pipeline passes, not \
                  the one you were asked about. Cancel its auto-merge on the forge."
             ))),
@@ -1446,7 +1446,10 @@ impl MergeForge for ByForge<'_> {
 /// request whose mergeability it had not worked out when the press read it, in its own words
 /// ("Pull request is not mergeable"). Where a read after the refusal says the request, into the
 /// ask's base, conflicts with it, the refusal is [`NotMerged::Conflicts`]; otherwise it is the
-/// forge's, as it was. Only a refusal of the forge's own is read again: nothing is landed here.
+/// forge's, as it was. Only a refusal of the forge's own that leaves nothing pending at the
+/// forge ([`NotMerged::Forge`]) is read again: one that left a merge set to happen later
+/// ([`NotMerged::SetToMergeLater`]) keeps its own words, which say the forge may still merge it.
+/// Nothing is landed here.
 fn conflicted(forge: &dyn MergeForge, key: &MergeKey, act: LandAs, why: NotMerged) -> NotMerged {
     if !matches!(why, NotMerged::Forge(_)) {
         return why;
@@ -1464,7 +1467,7 @@ fn conflicted(forge: &dyn MergeForge, key: &MergeKey, act: LandAs, why: NotMerge
 /// the forge's.
 fn forge_words(why: NotMerged) -> String {
     match why {
-        NotMerged::Forge(words) => words,
+        NotMerged::Forge(words) | NotMerged::SetToMergeLater(words) => words,
         other => other.to_string(),
     }
 }
@@ -1673,9 +1676,16 @@ pub enum NotMerged {
         .0.button()
     )]
     PerformingNotPutAway(LandAs),
-    /// The forge refused it, in its words. The ask still waits.
+    /// The forge refused it, in its words, and nothing is pending at the forge: it was not set
+    /// to merge later. The ask still waits.
     #[error("the forge did not merge it: {0}")]
     Forge(String),
+    /// **The forge set the request to merge later instead, and purlis could not cancel that or
+    /// confirm it was cancelled** (#9845), in words that say so: the forge may still merge it,
+    /// at whatever head its branch then has. Never read as a conflict, never put away: the ask
+    /// still waits, and the person is told to cancel the auto-merge on the forge.
+    #[error("the forge did not merge it: {0}")]
+    SetToMergeLater(String),
     /// **The forge says the request conflicts with its base** (#9845): it refuses to merge or
     /// queue it until its branch takes the base, so no press of this ask can land it. The ask
     /// is put away, as a pinned ask a push moved is (#9070), and nothing is offered again at

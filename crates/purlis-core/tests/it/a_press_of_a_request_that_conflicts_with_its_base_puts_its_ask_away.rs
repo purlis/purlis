@@ -50,18 +50,34 @@ fn the_window() -> Answerer {
     Answerer::admitted(Admitted::LocalUi).expect("the window answers")
 }
 
-/// A forge whose reads say, in turn, whether the request conflicts (the last answer repeats),
-/// and which refuses every land in `refusal`'s words, or lands it where there is none.
+/// What one read of the forge says of the request.
+#[derive(Clone, Copy)]
+enum Read {
+    /// It merges into `main`, and conflicts with it or not.
+    Conflicts(bool),
+    /// It merges into this other base now, and conflicts with it.
+    ConflictsWith(&'static str),
+    /// The forge could not say.
+    Fails,
+}
+
+/// A forge whose reads say, in turn, what [`Read`] says (the last answer repeats), and which
+/// refuses every land in `refusal`'s words, or lands it where there is none.
 struct Forge {
-    conflicts: Mutex<Vec<bool>>,
+    reads: Mutex<Vec<Read>>,
     refusal: Option<&'static str>,
     asked: Mutex<Vec<LandAs>>,
 }
 
 impl Forge {
     fn new(conflicts: &[bool], refusal: Option<&'static str>) -> Self {
+        let reads: Vec<Read> = conflicts.iter().copied().map(Read::Conflicts).collect();
+        Self::reading(&reads, refusal)
+    }
+
+    fn reading(reads: &[Read], refusal: Option<&'static str>) -> Self {
         Self {
-            conflicts: Mutex::new(conflicts.to_vec()),
+            reads: Mutex::new(reads.to_vec()),
             refusal,
             asked: Mutex::default(),
         }
@@ -83,14 +99,19 @@ impl Forge {
 
 impl MergeForge for Forge {
     fn at(&self, _key: &MergeKey) -> Result<At, String> {
-        let mut said = self.conflicts.lock().unwrap();
-        let conflicts = if said.len() > 1 {
+        let mut said = self.reads.lock().unwrap();
+        let read = if said.len() > 1 {
             said.remove(0)
         } else {
             said[0]
         };
+        let (base, conflicts) = match read {
+            Read::Conflicts(conflicts) => ("main", conflicts),
+            Read::ConflictsWith(base) => (base, true),
+            Read::Fails => return Err("the forge did not answer".to_owned()),
+        };
         Ok(At {
-            base: "main".try_into().unwrap(),
+            base: base.try_into().unwrap(),
             squash: false,
             conflicts,
         })
@@ -186,6 +207,49 @@ fn a_press_the_forge_refuses_for_another_cause_keeps_its_ask_waiting() {
         refused,
         Err(NotMerged::Forge("Pull request is closed".to_owned()))
     );
+    assert_eq!(holds.every().len(), 1, "the ask still waits");
+}
+
+/// A refusal whose read after it fails is the forge's, in its words: nothing says it conflicts,
+/// so the ask still waits.
+#[test]
+fn a_refusal_whose_read_after_it_fails_keeps_the_forges_words() {
+    purlis_core::unsteered!();
+    let holds = asked(LandAs::Merge);
+    let forge = Forge::reading(
+        &[Read::Conflicts(false), Read::Fails],
+        Some("Pull request is not mergeable"),
+    );
+
+    let refused = holds.press(4, &key(), Seen::None, the_window(), &forge);
+
+    assert_eq!(
+        refused,
+        Err(NotMerged::Forge("Pull request is not mergeable".to_owned()))
+    );
+    assert_eq!(forge.asked(), vec![LandAs::Merge], "asked once, refused");
+    assert_eq!(holds.every().len(), 1, "the ask still waits");
+}
+
+/// A refusal whose read after it says the request now merges into another base, and conflicts
+/// with that one, is the forge's, in its words: the conflict is not with the base the person was
+/// asked about, so the ask is not put away for it.
+#[test]
+fn a_refusal_whose_read_after_it_shows_a_moved_base_keeps_the_forges_words() {
+    purlis_core::unsteered!();
+    let holds = asked(LandAs::Merge);
+    let forge = Forge::reading(
+        &[Read::Conflicts(false), Read::ConflictsWith("release")],
+        Some("Pull request is not mergeable"),
+    );
+
+    let refused = holds.press(4, &key(), Seen::None, the_window(), &forge);
+
+    assert_eq!(
+        refused,
+        Err(NotMerged::Forge("Pull request is not mergeable".to_owned()))
+    );
+    assert_eq!(forge.asked(), vec![LandAs::Merge], "asked once, refused");
     assert_eq!(holds.every().len(), 1, "the ask still waits");
 }
 

@@ -220,7 +220,7 @@ fn a_forge_that_sets_the_request_to_merge_later_is_an_error_and_the_ask_waits() 
         "reply": {"code": 1, "out": "", "err": "HTTP 403"}}));
     let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
     match merged {
-        Err(NotMerged::Forge(why)) => assert!(
+        Err(NotMerged::SetToMergeLater(why)) => assert!(
             why.contains("set !12 to merge later") && why.contains("Cancel its auto-merge"),
             "{why}"
         ),
@@ -228,6 +228,57 @@ fn a_forge_that_sets_the_request_to_merge_later_is_an_error_and_the_ask_waits() 
     }
     assert_eq!(holds.every().len(), 1, "the ask waits again");
     assert_eq!(unspent, Vec::<String>::new());
+}
+
+/// **A merge left set to happen later keeps its own words, even where the request now
+/// conflicts** (#9845): the forge may still merge it, so the person is never told "nothing was
+/// done" and the ask is never put away. Its mergeability is not read again.
+#[test]
+fn a_merge_left_set_for_later_keeps_its_warning_when_the_request_then_conflicts() {
+    purlis_core::unsteered!();
+    let mut probe = recorded("gitlab", "lands_through_queue");
+    probe[0]["reply"]["out"] = json!(json!({"id": 3, "merge_trains_enabled": false}).to_string());
+    let mut exchanges = vec![gitlab_request(false)];
+    exchanges.extend(probe);
+    exchanges.push(gitlab_request(false));
+    exchanges.push(rest(
+        Some("PUT"),
+        "projects/acme%2Fapi/merge_requests/12/merge",
+        json!([{"typed": ["squash", "false"]}, {"text": ["sha", HEAD]}]),
+        json!({"iid": 12, "state": "opened", "merge_when_pipeline_succeeds": true}),
+    ));
+    exchanges.push(json!({"call": {"endpoint": {"rest": {"method": "POST",
+            "path": "projects/acme%2Fapi/merge_requests/12/cancel_merge_when_pipeline_succeeds"}},
+            "fields": []},
+        "reply": {"code": 1, "out": "", "err": "HTTP 403"}}));
+    // What a read after the refusal would say: the request now conflicts with its base.
+    let conflicting = rest(
+        None,
+        "projects/acme%2Fapi/merge_requests/12",
+        json!([]),
+        json!({"iid": 12, "sha": HEAD, "target_branch": "main", "squash_on_merge": false,
+               "has_conflicts": true, "detailed_merge_status": "conflict",
+               "title": "Add the parser", "author": {"username": "octo"}}),
+    );
+    exchanges.push(conflicting.clone());
+    let (merged, holds, unspent) = pressed(Kind::GitLab, exchanges);
+    match merged {
+        Err(NotMerged::SetToMergeLater(ref why)) => assert!(
+            why.contains("set !12 to merge later") && why.contains("Cancel its auto-merge"),
+            "{why}"
+        ),
+        other => panic!("a merge left set for later keeps its words: {other:?}"),
+    }
+    assert_eq!(
+        holds.every().len(),
+        1,
+        "the ask waits again, never put away"
+    );
+    assert_eq!(
+        unspent,
+        vec![serde_json::to_string(&conflicting["call"]).unwrap()],
+        "its mergeability is not read again"
+    );
 }
 
 #[test]

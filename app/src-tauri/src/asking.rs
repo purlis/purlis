@@ -5125,7 +5125,8 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             (waits, holds)
         })
         .collect();
-    let merges = held.merge_holds().every();
+    // Read as each row says it now: an ask held by an unaccepted policy is asked again (#9845).
+    let merges = crate::mergeholds::waiting_now(held);
     for one in &merges {
         since.insert(merge_key(one.session, &one.key), one.since);
     }

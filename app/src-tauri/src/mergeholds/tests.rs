@@ -415,6 +415,28 @@ fn a_merge_held_only_by_an_unaccepted_policy_says_so_on_its_row() {
     assert!(row(&project), "the ask at the moved head says it too");
 }
 
+/// #9845: once the person presses Accept, a merge held only by the unaccepted policy no longer
+/// says on its row that the policy is not accepted, though the ask still waits for its press.
+#[test]
+fn a_merges_row_stops_saying_the_policy_is_unaccepted_once_it_is_accepted() {
+    let mut project = Fake::new();
+    project.unaccepted = true;
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let row =
+        |project: &Fake| match crate::asking::merge_hold(&super::waiting_now(project)[0]).answer {
+            crate::asking::AnswerPath::MergeHold { facts, .. } => facts.unaccepted,
+            other => panic!("{other:?}"),
+        };
+    assert!(row(&project), "not accepted yet: said on its row");
+
+    project.unaccepted = false;
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
+    assert!(!row(&project), "accepted: its row no longer says so");
+}
+
 #[test]
 fn a_held_merge_is_asked_once_and_a_try_again_at_a_moved_head_is_a_new_ask() {
     let project = Fake::new();

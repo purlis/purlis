@@ -552,6 +552,22 @@ pub(crate) fn waits_in(
     waits
 }
 
+/// **Every merge ask of `project` that waits, oldest first, as its row says it now** (#9845):
+/// an ask raised while this machine had not accepted the project's policy is asked again
+/// whether it still has not ([`Project::merges_unaccepted`]), so its row stops saying so once
+/// the person presses Accept.
+pub(crate) fn waiting_now(project: &dyn Project) -> Vec<mergehold::Waits> {
+    project
+        .holds()
+        .every()
+        .into_iter()
+        .map(|mut one| {
+            one.unaccepted = one.unaccepted && project.merges_unaccepted(one.session);
+            one
+        })
+        .collect()
+}
+
 /// **What a held merge's answer needs of its project**: the seam it is tested at, where a test
 /// stands in for the app's project and the forge.
 pub(crate) trait Project {
@@ -1333,9 +1349,7 @@ fn reread_shown(
     if refreshed == Refreshed::Retired {
         return Err(RETIRED.to_owned());
     }
-    let shown = project
-        .holds()
-        .every()
+    let shown = waiting_now(project)
         .into_iter()
         .find(|one| one.session == session && one.key == now)
         .map_or_else(
