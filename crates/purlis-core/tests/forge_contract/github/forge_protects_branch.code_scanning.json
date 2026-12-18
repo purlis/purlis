@@ -1,0 +1,21 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, repos/rules: Get rules for a branch (a ruleset requires code scanning results before merging)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/main?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"type\": \"code_scanning\", \"parameters\": {\"code_scanning_tools\": [{\"tool\": \"CodeQL\", \"security_alerts_threshold\": \"high_or_higher\", \"alerts_threshold\": \"errors\"}]}, \"ruleset_source_type\": \"Repository\", \"ruleset_source\": \"acme/api\", \"ruleset_id\": 44}]",
+        "err": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "source": "GitHub REST API version 2022-11-28, docs.github.com/en/rest, repos/rules: Get rules for a branch (none, for a name not made yet), and branches: Get branch protection (404 Branch not found)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/rules/branches/task?per_page=100"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[]",
+        "err": ""
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "repos/acme/api/branches/task/protection"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 1,
+        "out": "{\"message\": \"Branch not found\", \"documentation_url\": \"https://docs.github.com/rest/branches/branch-protection#get-branch-protection\", \"status\": \"404\"}",
+        "err": "gh: Branch not found (HTTP 404)",
+        "status": 404
+      }
+    }
+  ]
+}
