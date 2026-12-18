@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797587629931,
+  "lastUpdate": 1797593609773,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -38798,6 +38798,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 138, 149, 125, 125, 120, 125, 144, 123, 119, 121 ms; worst 149 ms; commit a5efa16bc7f2f610e79aaabca0a907b105f1a878, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6b5332799e659976f8abe7e321335487944d27cf",
+          "message": "T15: persona-agents keeps a hidden model:, Ask a persona keeps the keyboard, a select says it is required (#9731, #9822, #9812) (#9836)\n\n* persona-agents: leave a parent's model: while a child's own model: hides it\n\nA profile: line in the parent would be inherited by a child that answers\nwith another model: and no profile:, and move that child's chats. The fix\nnow leaves the parent's line, and says which child holds it.\n\nCloses #9731\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Ask a persona keeps the keyboard on Ask while it asks and once refused\n\nAsk was disabled while the core worked, and a disabled button lets go of\nthe focus. It is unavailable instead (aria-disabled, aria-busy), as the\nanswer of Restart without the sandbox is since #9808, and stays disabled\nwhile a name, a question or a place is missing. Other main actions that\nare disabled while busy are listed in #9835.\n\nCloses #9822\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* A select can say it is required, and Ask a persona's do\n\nSelect takes isRequired. Its button can't carry aria-required, and React\nAria marks only its hidden native select, so the button says \"Required\"\nin its description, after its own words. Choice kind=\"select\" passes\nrequired on, and Ask a persona's Repo, Workspace and Repo in that\nworkspace use it. A story walks a required select by keyboard.\n\nCloses #9812\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Story pictures of Ask a persona while it asks and of a required select, as CI drew them (#9822, #9812)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Review fixes: Required said once, Return while asking, stories walked by keyboard (#9812, #9822)\n\nAsk a persona's rows no longer write \"Required.\" in their help: the\nselect says it in its description, so it was heard twice. The window\ntest pins each select's whole description, Repo in that workspace's too.\nReturn in a box while it asks sends nothing. WhileItAsks waits for the\nplaces and reaches Ask by Tab; Select/Required picks with the arrows.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n* Story pictures without the rows' Required, and a required select picked by keyboard; WhileItAsks formatted (#9812, #9822)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X21TSPSNRZB7X8ZQRM69B\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T09:30:23Z",
+          "tree_id": "52ae76ed097aea610c133f6d597fe7348861e3fc",
+          "url": "https://github.com/purlis/purlis/commit/6b5332799e659976f8abe7e321335487944d27cf"
+        },
+        "date": 1797593592896,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 45, 40, 42, 42, 42, 40, 41 ms; worst 46 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 44, 43, 43, 45, 43, 43, 43, 43, 45 ms; worst 55 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 50, 52, 49, 52, 51, 51, 50, 53, 55 ms; worst 55 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 35, 47, 50, 45, 51, 49, 48, 46, 51, 64 ms; worst 64 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 44, 52, 41, 36, 40, 44, 44, 41 ms; worst 52 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 315,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 305, 321, 316, 311, 324, 313, 327, 314, 327 ms; worst 327 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 40, 48, 37, 47, 40, 49, 52, 42, 41 ms; worst 52 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 141, 131, 115, 135, 130, 125, 145, 120, 124, 121 ms; worst 145 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 39, 57, 42, 41, 40, 39, 39, 43 ms; worst 57 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 40, 35, 40, 38, 39, 40, 38, 42 ms; worst 42 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 43, 40, 41, 47, 42, 43, 43, 44 ms; worst 47 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 61, 42, 42, 44, 38, 43, 42, 43, 40, 43 ms; worst 61 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 47, 45, 45, 41, 44, 46, 51, 42 ms; worst 51 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 261,
+            "unit": "ms",
+            "extra": "median of 10 switches: 280, 266, 262, 258, 261, 261, 272, 260, 259, 261 ms; worst 280 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 47, 54, 45, 51, 45, 45, 45, 44, 53 ms; worst 54 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 131, 128, 133, 127, 128, 132, 119, 131, 122 ms; worst 143 ms; commit 6b5332799e659976f8abe7e321335487944d27cf, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
