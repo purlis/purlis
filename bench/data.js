@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797608779717,
+  "lastUpdate": 1797609374538,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80010,6 +80010,48 @@ window.BENCHMARK_DATA = {
             "value": 101.02079750000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.162, 100.271, 101.021, 102.092, 102.475 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c44138cfae2d99510e67eac9bc6c0237c8645113",
+          "message": "Speed: chats_plane_updated reads once per burst and the skill levels once; forge reads take one limit per host and a retry before a refusal (#8320, #8432) (#9902)\n\n* Speed: chats_plane_updated reads once per burst and the skill levels once; forge reads take one limit per host and a retry before a refusal (#8320, #8432)\n\nRe-ships #8490 and #8481 against today's main, with their unpushed review\nrounds. chats_plane_updated asks through a Burst; stamps_of reads the skill\nlevels once for every chat that reads them the same way. HostReads holds\none process-wide limit of reads in flight per forge host, a 429 or a\ntimeout is asked once more after the burst, a host that answers nothing\nfails its waiters at once, and the doctor's forge route row names any repo\nleft out of a run's route.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3B80K3R2V7Z64D0QAJFK3N\nPurlis-Persona: steward\n\n* Forge reads: one reset no longer fails the reads waiting behind it, and a read never sent marks no host (#9832 review)\n\n- HostReads::turn: a waiter that sees the host marked holds while the host has reads in\n  flight, and fails only once each has ended with nothing answered since; a read that\n  answers clears the mark and the waiters take their turns. A waiter failed so is asked\n  once more after the burst unless the host is still marked.\n- NoAnswer::Unsent: Http says a failure before the request reached the network (the\n  token, a header, the body) as Unsent, which marks no host; every other match treats it\n  as Missing, as before.\n- skills router test: the route is asserted on the Levels key and on the set read for it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3W3JPVNX9KR43JE764DBQ7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T15:09:35Z",
+          "tree_id": "2ee49e7ab7dd22299508d9addb33736961c8eb26",
+          "url": "https://github.com/purlis/purlis/commit/c44138cfae2d99510e67eac9bc6c0237c8645113"
+        },
+        "date": 1797609357685,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7119880000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.708, 0.712, 0.715, 0.727 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.28367,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.263, 16.277, 16.284, 16.729, 17.126 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.30857449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.169, 101.306, 101.309, 102.288, 102.720 ms"
           }
         ]
       }
