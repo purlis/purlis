@@ -162,7 +162,7 @@ impl AccountCredentials {
 
 impl Credentials for AccountCredentials {
     fn credential(&self, host: &str, account: &str) -> Result<Credential, SignInFailure> {
-        use purlis_core::forge::credential::{CredentialError as Why, TokenKind as Made};
+        use purlis_core::forge::credential::TokenKind as Made;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
