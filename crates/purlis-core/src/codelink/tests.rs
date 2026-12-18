@@ -14,26 +14,39 @@ fn git(dir: &Path, args: &[&str]) -> String {
     done.out.trim().to_string()
 }
 
+/// A test's own identity, as git is given it, signing nothing.
+const AS_THE_TEST: [&str; 8] = [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "tag.gpgsign=false",
+];
+
+/// `git <args>` in `dir`, by a test's own identity.
+fn as_the_test(dir: &Path, args: &[&str]) -> String {
+    let mut all = AS_THE_TEST.to_vec();
+    all.extend(args);
+    git(dir, &all)
+}
+
 /// A commit in `dir` with `file` holding `text`, by a test's own identity, never signed.
 fn commit(dir: &Path, file: &str, text: &str) -> String {
     std::fs::write(dir.join(file), text).unwrap();
     git(dir, &["add", file]);
-    git(
-        dir,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-q",
-            "-m",
-            text,
-        ],
-    );
+    as_the_test(dir, &["commit", "-q", "-m", text]);
     git(dir, &["rev-parse", "HEAD"])
+}
+
+/// An annotated tag object in `dir` of the commit `at`, which no ref of `dir` names.
+fn a_tag_object(dir: &Path, at: &str) -> String {
+    as_the_test(dir, &["tag", "-a", "-m", "a note", "noted", at]);
+    let tag = git(dir, &["rev-parse", "refs/tags/noted"]);
+    git(dir, &["tag", "-d", "noted"]);
+    tag
 }
 
 struct World {
@@ -1700,6 +1713,27 @@ fn a_bundle_made_by_hand(
     args: &[&str],
     listed: &str,
 ) {
+    a_bundle_by_hand(
+        runner,
+        into,
+        &[base],
+        &[(head, "refs/heads/other")],
+        args,
+        listed,
+    );
+}
+
+/// A bundle at `into`, as git's format writes one, whose header names `bases` as prerequisites
+/// and `heads` (each a commit and a ref's name) as what it carries, whatever the pack holds: the
+/// pack `pack-objects` makes in `runner` of `listed` with `args`.
+fn a_bundle_by_hand(
+    runner: &Path,
+    into: &Path,
+    bases: &[&str],
+    heads: &[(&str, &str)],
+    args: &[&str],
+    listed: &str,
+) {
     let mut asked = vec!["pack-objects", "--quiet", "--stdout"];
     asked.extend(args);
     let packed = crate::worktree::git::run_with_input(
@@ -1710,9 +1744,105 @@ fn a_bundle_made_by_hand(
     )
     .unwrap();
     assert_eq!(packed.code, Some(0), "{packed:?}");
-    let mut bytes = format!("# v2 git bundle\n-{base}\n{head} refs/heads/other\n\n").into_bytes();
+    let mut header = String::from("# v2 git bundle\n");
+    for base in bases {
+        header.push_str(&format!("-{base}\n"));
+    }
+    for (oid, name) in heads {
+        header.push_str(&format!("{oid} {name}\n"));
+    }
+    header.push('\n');
+    let mut bytes = header.into_bytes();
     bytes.extend(packed.out);
     std::fs::write(into, bytes).unwrap();
+}
+
+/// What a fetch keeps is held to what was offered: a bundle whose prerequisite is a tree, a
+/// commit's files and no commit, is refused, in the same words whether or not this machine holds
+/// that tree.
+#[test]
+fn a_bundle_cut_against_a_tree_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (since, runner) = sent_and_moved_on(&world);
+        let made = if held_here {
+            // The runner came by the desktop's commit some other way.
+            git(
+                &runner,
+                &["fetch", "-q", &world.desktop.to_string_lossy(), &since],
+            );
+            since
+        } else {
+            git(&runner, &["checkout", "-q", "fix"]);
+            commit(&runner, "elsewhere.txt", "made on the runner alone\n")
+        };
+        let tree = git(&runner, &["rev-parse", &format!("{made}^{{tree}}")]);
+        // A commit of that tree with no parent: all the pack holds.
+        let other = as_the_test(&runner, &["commit-tree", "-m", "other", &tree]);
+        let bundle = world.top.join("other.bundle");
+        a_bundle_made_by_hand(&runner, &bundle, &tree, &other, &[], &format!("{other}\n"));
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("cut against a tree").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// What a fetch keeps is held to what was offered: a bundle whose prerequisite is a tag, though
+/// of a commit the pool was offered, is refused, in the same words whether or not this machine
+/// holds that tag.
+#[test]
+fn a_bundle_cut_against_a_tag_of_what_was_offered_is_refused_whether_or_not_it_is_held_here() {
+    let refused = |held_here: bool| {
+        let world = World::new();
+        let (_, runner) = sent_and_moved_on(&world);
+        let sent = git(&world.desktop, &["rev-parse", "fix"]);
+        let tag = a_tag_object(if held_here { &world.desktop } else { &runner }, &sent);
+        git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
+        let other = commit(&runner, "other.txt", "made on the runner\n");
+        let bundle = world.top.join("other.bundle");
+        a_bundle_made_by_hand(
+            &runner,
+            &bundle,
+            &tag,
+            &other,
+            &["--revs"],
+            &format!("{other}\n^{sent}\n"),
+        );
+
+        let answer = left_fetch_given(&world, &bundle, vec![branch_at("other", &other)]);
+
+        assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
+        answer.expect_err("cut against a tag").to_string()
+    };
+
+    assert_eq!(refused(true), refused(false));
+}
+
+/// What a fetch keeps is held to what was offered: a branch the runner names at a tag, though of
+/// a commit the pool was offered, is no commit, and refuses the fetch, from a pool left or one
+/// run on, in the same words whether or not this machine holds that tag.
+#[test]
+fn a_branch_named_at_a_tag_of_what_was_offered_is_refused_whether_or_not_it_is_held_here() {
+    let world = World::new();
+    sent_and_moved_on(&world);
+    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let tag = a_tag_object(&world.desktop, &sent);
+    let said = |oid: &str| -> [String; 2] {
+        let heads = || Ok((vec![branch_at("other", oid)], false));
+        let scratch = world.scratch();
+        [
+            fetch_back_left(&world.desktop, "builds", false, &scratch, |_, _| heads()),
+            fetch_back(&world.desktop, "builds", &scratch, |_, _| heads()),
+        ]
+        .map(|answer| answer.expect_err("a tag is no commit").to_string())
+    };
+
+    assert_eq!(said(&tag), said(&"1".repeat(40)));
+    assert_eq!(on_a_runner(&world.desktop, "builds"), Vec::new());
 }
 
 /// What a fetch keeps is held to what was offered: a bundle that leaves out a file its branch
