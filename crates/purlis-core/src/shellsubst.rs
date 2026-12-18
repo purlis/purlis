@@ -497,7 +497,12 @@ const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 /// comment may follow it, only where its `(` stood where a command starts, as a subshell's
 /// does, or where it is a `case` pattern's or a function's `()`. And in the parentheses of a
 /// pattern, a word's (`a(b|c #d)`), a `case`'s or one `[[ … ]]` matches against, zsh reads on
-/// past a blank, so no comment begins there. bash and zsh part on an array's and a pattern's: each is taken
+/// past a blank, so no comment begins there. A `(` holds a pattern wherever a word or a test is
+/// open and it is not plainly something else: every plain `(` in a `[[ … ]]`, an `=(` that makes
+/// no array (only one right after a name standing where a command starts does), a `<(` or `>(`
+/// whose `<` or `>` does not start its word unescaped, and a `( )` after no name standing so
+/// (#9806). Taking a group for a pattern's only adds a reading, and the second reading keeps the
+/// old one. bash and zsh part on an array's and a pattern's: each is taken
 /// for word text here, and [`shellseg::on_either_hash_reading`] judges the line again with the
 /// `#` as a comment.
 #[derive(Debug, Default)]
@@ -676,7 +681,8 @@ enum Ctx {
 enum Holds {
     /// Commands: a subshell's, or a process substitution's.
     Commands,
-    /// An array's values, or what an `=(` at a word's start holds. A `(` in it opens a pattern.
+    /// An array's values: what an `=(` holds right after a name standing where a command
+    /// starts. A `(` in it opens a pattern.
     Values,
     /// A pattern, which zsh reads on past a blank, so no comment begins in it.
     Pattern,
@@ -749,9 +755,18 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
     let mut case_pattern_open = false;
     // Every such `#` was a comment's here too before #9791, and is on the second reading.
     let as_before = shellseg::hashes_read_as_before();
+    // Where the word the pass is in (or met last) began, and whether a command may start
+    // there: only a name standing so makes an `=(` an array's or a `( )` a function's.
+    let mut word_began = 0;
+    let mut word_at_command = false;
+    // The stack's depth at each `[[` still open: every plain `(` in a test holds a pattern.
+    let mut tests: Vec<usize> = Vec::new();
     out.gone = vec![false; chars.len()];
     let mut k = 0;
     while k < chars.len() {
+        while tests.last().is_some_and(|&depth| depth > stack.len()) {
+            tests.pop(); // its context closed with the test left open
+        }
         if chars[k] == '\\' && chars.get(k + 1) == Some(&'\n') && splices(stack.last()) {
             out.gone[k] = true;
             out.gone[k + 1] = true;
@@ -918,6 +933,30 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                 if word_start {
                     not_bare = false;
                 }
+                // Whether the word before this one began where a command may: a `( )` standing
+                // apart from it is that name's function's.
+                let named_at_command = word_at_command;
+                if word_start && !matches!(c, ' ' | '\t' | '\n') {
+                    word_began = k;
+                    word_at_command = command_position;
+                }
+                let after_next = || {
+                    let after = past_continuations(chars, nj + 1);
+                    chars.get(after).copied()
+                };
+                if word_start && command_position && c == '[' && next == Some('[') {
+                    if after_next().is_none_or(|e| matches!(e, ' ' | '\t' | '\n')) {
+                        tests.push(stack.len());
+                    }
+                } else if word_start
+                    && c == ']'
+                    && next == Some(']')
+                    && tests.last() == Some(&stack.len())
+                    && after_next().is_none_or(|e| " \t\n;&|)<>".contains(e))
+                {
+                    tests.pop();
+                }
+                let in_test = tests.last() == Some(&stack.len());
                 let part = match stack.last() {
                     Some(Ctx::Case(part)) => Some(*part),
                     _ => None,
@@ -1099,10 +1138,14 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                         case_pattern_open = true;
                     }
                     '(' => {
-                        // A function's `()` ends a command's head, as a subshell's `)` does.
+                        // A function's `()` ends a command's head, as a subshell's `)` does. It
+                        // stands where a command starts, or after a name that does, in no test.
                         let empty =
                             chars[k + 1..].iter().find(|c| !matches!(c, ' ' | '\t')) == Some(&')');
-                        let defines = empty && before.is_none_or(|j| !"=<>".contains(chars[j]));
+                        let defines = empty
+                            && !in_test
+                            && before.is_none_or(|j| !"=<>".contains(chars[j]))
+                            && (command_position || named_at_command);
                         let in_word = !command_position && !defines;
                         let inside_words = matches!(
                             stack.last(),
@@ -1111,10 +1154,25 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
                                 ..
                             })
                         );
+                        // Anything that only looks like an array's, a process substitution's or
+                        // a function's holds a pattern (#9806): taking one for a pattern's adds
+                        // a reading, and the second reading keeps the old one.
                         let holds = match before.map(|j| chars[j]) {
-                            _ if inside_words => Holds::Pattern,
-                            Some('=') => Holds::Values,
-                            Some('<' | '>') => Holds::Commands,
+                            _ if inside_words || in_test => Holds::Pattern,
+                            Some('=')
+                                if named_at_command
+                                    && names_an_array(chars, &out.gone, word_began, before) =>
+                            {
+                                Holds::Values
+                            }
+                            Some('<' | '>')
+                                if before.is_some_and(|j| {
+                                    starts_a_word(chars, &out.gone, j, escaped_at)
+                                }) =>
+                            {
+                                Holds::Commands
+                            }
+                            Some('=' | '<' | '>') => Holds::Pattern,
                             _ if in_word => Holds::Pattern,
                             _ => Holds::Commands,
                         };
@@ -1171,6 +1229,34 @@ fn closes_past(chars: &[char], comments: &[usize]) -> Closes {
         }
     }
     out
+}
+
+/// Whether the word from `from` up to the `=` at `equals` (`before`'s index) is an array's
+/// name: `x=(` or `x+=(`, line continuations taken out.
+fn names_an_array(chars: &[char], gone: &[bool], from: usize, equals: Option<usize>) -> bool {
+    let Some(equals) = equals.filter(|&e| e >= from) else {
+        return false;
+    };
+    let word: String = (from..equals)
+        .filter(|&j| !gone[j])
+        .map(|j| chars[j])
+        .collect();
+    let name = word.strip_suffix('+').unwrap_or(&word);
+    let mut letters = name.chars();
+    letters
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && letters.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether the `<` or `>` at `j` starts its word, unescaped, as one that opens a process
+/// substitution does: `a<(` and `\<(` open none in zsh, and `<1-5>(` is a pattern.
+fn starts_a_word(chars: &[char], gone: &[bool], j: usize, escaped_at: usize) -> bool {
+    j != escaped_at
+        && (0..j)
+            .rev()
+            .find(|&i| !gone[i])
+            .is_none_or(|i| i != escaped_at && " \t\n;&|()<>".contains(chars[i]))
 }
 
 /// Whether the substitution opening at `k`, in a command context, stands right after a quote
@@ -1615,6 +1701,7 @@ mod tests {
             let k = chars.iter().position(|&c| c == '#').expect("a hash");
             !Hashes::of(&chars).begins_a_comment(&chars, k)
         };
+        let mut missed = Vec::new();
         for line in [
             "echo $(a)#b",
             "echo a$(a)#b",
@@ -1673,8 +1760,29 @@ mod tests {
             "cat <<E | /bin/zsh\necho a(b #c)\nE",
             "zsh <<A\nzsh <<'B'\necho a(b #c)\nB\nA",
             "[[ a = (b #c) ]]; d\necho 'e",
+            // A group that only looks like an array's, a process substitution's or a
+            // function's holds a pattern (#9806).
+            "[[ a == b=( #c|a) ]]",
+            "[[ a=b == a=( #c|b) ]]",
+            "[[ a == ~=( #c|a) ]]",
+            "[[ a == (a)=( #c|a) ]]",
+            "[[ a == \\=( #c|a) ]]",
+            "x=y=( #c|a)",
+            ": --x=( #c|a)",
+            ": /=( #c|b)",
+            "[[ a == \\<( #c|a) ]]",
+            "[[ a == <1-5>( #c|a) ]]",
+            ": <1-5>( #c|a)",
+            ": a<->( #c|b)",
+            ": \\<( #c|a)",
+            "[[ a ==\n( #c|a) ]]",
+            "[[ a ==\n(a)( #c|a) ]]",
+            "[[ a == a( )#c ]]",
+            "echo $([[ a == b=( #c|a) ]])",
         ] {
-            assert!(text(line), "{line:?} has no comment");
+            if !text(line) {
+                missed.push(format!("{line:?} has no comment"));
+            }
         }
         for line in [
             "#b",
@@ -1720,8 +1828,16 @@ mod tests {
             "echo a(b #c's)",
             "echo a (b #c, d) it's",
             "echo a(b #c\nd",
+            "x+=(a #b\n)",
+            "a; x=(a #b\n)",
+            "f () (a #b\n)",
+            "echo a >(a #b\n)",
+            "[[ a == a ]] && (a #b\n)",
         ] {
-            assert!(!text(line), "{line:?} has a comment");
+            if text(line) {
+                missed.push(format!("{line:?} has a comment"));
+            }
         }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
     }
 }

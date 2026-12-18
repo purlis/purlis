@@ -154,6 +154,48 @@ fn a_write_after_a_hash_in_an_open_group_is_held_as_written_plainly() {
     ));
 }
 
+/// A merge, a branch move, a write and a handoff, each refused written plainly.
+const HELD: &[&str] = &[
+    "gh pr merge 5",
+    "git checkout -b x",
+    "git add -A",
+    "purlis handoff x",
+];
+
+/// #9806, still: a group that only looks like an array's, a process substitution's or a
+/// function's, in a test or glued to a word, holds a pattern, and zsh reads on past its blank.
+#[test]
+fn a_group_that_only_looks_like_one_holding_commands_or_values_holds_a_pattern() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&filled(
+        &[
+            // After an `=` that makes no array.
+            "[[ a == b=( #|a) ]] ; {}",
+            "[[ a=b == a=( #|b) ]] ; {}",
+            "[[ a == ~=( #|a) ]] ; {}",
+            "[[ a == (a)=( #|a) ]] ; {}",
+            "[[ a == \\=( #|a) ]] ; {}",
+            "[[ a == b=( #|a) ]] || {}",
+            "x=y=( #|a) ; {}",
+            "setopt nonomatch\n: --x=( #|a) ; {}",
+            "setopt nonomatch\n: /=( #|tmp) ; {}",
+            // After a `<` or `>` that starts no process substitution.
+            "[[ a == \\<( #|a) ]] ; {}",
+            "[[ a == <1-5>( #|a) ]] ; {}",
+            "[[ 3 == <1-5>( #|a) ]] ; {}",
+            "[[ a == <1-5>( #|a) ]] || {}",
+            "setopt nonomatch\n: <1-5>( #|a) ; {}",
+            "setopt nonomatch\n: a<->( #|b) ; {}",
+            // On the line after a test's operator.
+            "[[ a ==\n( #|a) ]] ; {}",
+            // A blank-only group that defines no function.
+            "[[ a == a( )#x ]] ; {}",
+        ],
+        HELD,
+    ));
+}
+
 #[test]
 fn a_write_in_a_comment_after_a_group_is_let_through() {
     purlis_core::unsteered!();
