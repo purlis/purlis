@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797616792556,
+  "lastUpdate": 1797623000832,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80094,6 +80094,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2221385,
             "unit": "ms",
             "extra": "median of 5 runs: 100.829, 100.941, 101.222, 101.333, 101.652 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cc3ca6ba14a743876bdf9ba9baccf88bbc62421c",
+          "message": "A GitLab sign-in that can't read the branch rules makes no new branch (#9851) (#9905)\n\nBelow Maintainer, GitLab hides protected_branches, and nothing such a\nsign-in may read says whether a rule covers a name not made yet. A rule\nmay admit the sign-in's role, so letting the push through could make a\nprotected branch. The route now refuses a new name there as unread, with\nadvice to have the person make the branch or sign in as a Maintainer;\nexisting branches are still read by their own protected flag.\n\nGitHub's rule types now fail closed: purlis lists the types that only\nshape a write, so a type GitHub adds later counts until purlis knows it.\nThe GitHub unread advice no longer says a non-admin sign-in is refused.\nThe ADR 0128 amendment, docs/forges.md, the Unreadable doc comment, the\ndoctor hint and the changelog fragment are corrected to match.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA4EXPHZE3GABQ0AXV30TE5Q\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T18:53:32Z",
+          "tree_id": "073478bafbab3c79000f48da460022c073c0e843",
+          "url": "https://github.com/purlis/purlis/commit/cc3ca6ba14a743876bdf9ba9baccf88bbc62421c"
+        },
+        "date": 1797622983471,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.688439,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.682, 0.684, 0.688, 0.701, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5769555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.236, 16.542, 16.577, 16.671, 16.717 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.74390600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.333, 101.603, 101.744, 101.925, 102.543 ms"
           }
         ]
       }
