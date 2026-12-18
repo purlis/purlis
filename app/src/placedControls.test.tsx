@@ -9,7 +9,13 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Said } from "./actions";
 import { ActionResultNotice } from "./ActionResultNotice";
 import type { MachineProfileRow, PlaneSaving, PoolSetupStep } from "./bindings";
-import { PLACED_CONTROLS, goToPlaced, type PlacedControl } from "./placedControls";
+import {
+  PLACED_CONTROLS,
+  goToPlaced,
+  goToPlacedSays,
+  placedWaysIn,
+  type PlacedControl,
+} from "./placedControls";
 import { WATCH } from "./projectPolicy.fixture";
 import { SETTLE_MS } from "./noticeSettle";
 import { SignInsStep } from "./poolsetup/SignInsStep";
@@ -468,5 +474,26 @@ describe("a Settings link that names a row's control", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Remove pool tests" })).toHaveFocus(),
     );
+  });
+});
+
+describe("a Doctor row that names several vaults (#9813)", () => {
+  const several =
+    "Open the tab of each of these vaults: 'forge', 'deploy' in the app and press Remove it again.";
+  const one = "Open the tab of vault 'forge' in the app and press Remove it again.";
+
+  it("offers a Go to for each vault it names, saying which", () => {
+    const ways = placedWaysIn(several);
+    expect(ways.map(({ control, about }) => goToPlacedSays(control, about))).toEqual([
+      "Go to Remove it again in 'forge'",
+      "Go to Remove it again in 'deploy'",
+    ]);
+  });
+
+  it("offers one Go to where it names one vault", () => {
+    const ways = placedWaysIn(one);
+    expect(ways.map(({ control, about }) => goToPlacedSays(control, about))).toEqual([
+      "Go to Remove it again",
+    ]);
   });
 });

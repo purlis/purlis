@@ -469,10 +469,7 @@ pub fn parse(persona: &str, id: &str, text: &str) -> Parsed {
                 crate::names::own_id(builtin.id)
             ),
         );
-    } else if label
-        .split_whitespace()
-        .next()
-        .is_some_and(|first| first.eq_ignore_ascii_case("explain"))
+    } else if first_word_reads_as(label, "explain")
         && on
             .as_ref()
             .is_some_and(|kinds| kinds.contains(&Kind::Workspace))
@@ -957,6 +954,29 @@ fn resolved(offers: &Offers, subject: &Subject) -> Result<Resolution, String> {
         )?);
     }
     Ok(Resolution { actions, warnings })
+}
+
+/// **Whether `label`'s first word reads as `word` to a person** (#9813): what they do not see
+/// left out, case and accents folded, a letter written in another script taken for the one it
+/// looks like, and the marks around the word (`Explain:`, `«Explain»`, `Explain…`) not part of
+/// it. Only the whole word: `Explainer` is a word of its own.
+fn first_word_reads_as(label: &str, word: &str) -> bool {
+    use unicode_normalization::char::is_combining_mark;
+    let seen: String = label
+        .chars()
+        .filter(|c| !purlis_unicode::invisible(*c) && !purlis_unicode::default_ignorable(*c))
+        .collect();
+    let folded: String = crate::casefold::folded(&seen)
+        .chars()
+        .filter(|c| !is_combining_mark(*c))
+        .collect();
+    let first: String = folded
+        .chars()
+        .skip_while(|c| !c.is_alphanumeric())
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    let skeleton = |text: &str| unicode_security::skeleton(text).collect::<String>();
+    !first.is_empty() && skeleton(&first) == skeleton(word)
 }
 
 /// **"Explain this repo"** (#616) for workspace `ws`: none where it holds no clone, one row for

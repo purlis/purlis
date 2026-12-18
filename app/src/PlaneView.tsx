@@ -13730,6 +13730,7 @@ export const PlaneView = memo(function PlaneView({
                     plane={plane}
                     session={switchingSandbox.session}
                     name={nameOf(switchingSandbox.session)}
+                    gone={!chatsByNumber.has(switchingSandbox.session)}
                     onRestarted={(chat) => {
                       setSwitchingSandbox(undefined);
                       chatRestarted(switchingSandbox.session, chat);
