@@ -7538,7 +7538,8 @@ down rather than read off the code.
 - **Written by** the app on the person's press (`purlis_core::poollogins::OptIns`), 0600, through
   a temp file renamed over it, under the lock file `pool-allows.json.lock` beside it. An entry is
   removed by Remove in the Allowed list, when the pool is forgotten or removed, or when its mark
-  is taken back, and a tool's also by Keep off on an Ask raised because something changed. Where
+  is taken back, and a tool's also by Keep off on an Ask raised because something changed, or when
+  its project is forgotten on this machine (#9739). Where
   a removal cannot be written, the entry is held removed for the run and the whole file is
   deleted; where that fails too, the keyring is given an empty live list, so every entry asks
   again; and where that fails, the person is told it lasts until purlis restarts. The app verifies each entry's seal and the live list before it counts one; an entry

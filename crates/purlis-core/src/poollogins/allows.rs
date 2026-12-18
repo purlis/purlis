@@ -637,6 +637,24 @@ impl OptIns {
         self.take_out(wait, |_, one| one.bound.pool == pool)
     }
 
+    /// **Every standing Allow of a tool kept for the project at `project`**: the project was
+    /// forgotten on this machine (#9739), so the Allowed list and the kept set hold only what is
+    /// still there. A login's opt-in is every project's, and stays. **A removal the store could
+    /// not take is answered, and they no longer apply.**
+    pub fn forget_project(&self, project: &Path) -> Result<(), NotTaken> {
+        self.forget_project_within(WAIT, project)
+    }
+
+    pub(super) fn forget_project_within(
+        &self,
+        wait: Duration,
+        project: &Path,
+    ) -> Result<(), NotTaken> {
+        let project = crate::sandbox::local::anchor_key(project);
+        lock(&self.held_tools).retain(|(of, _, _, _), _| *of != project);
+        self.take_out(wait, |kind, one| kind == TOOL && one.project == project)
+    }
+
     /// **The person removes the opt-in** of `persona`'s login `login` on pool `pool`: the next
     /// login asks. Whether one was there, or why it could not be taken out of the store: then it
     /// is held removed all the same and no longer applies.

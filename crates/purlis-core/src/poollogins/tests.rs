@@ -1357,6 +1357,48 @@ fn forgetting_a_pool_takes_its_tools_standing_allows_away() {
     );
 }
 
+#[test]
+fn forgetting_a_project_takes_its_tools_standing_allows_away_and_leaves_the_rest() {
+    let config = tempfile::tempdir().unwrap();
+    let (gone, kept) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let opt_ins = OptIns::stored_in(config.path());
+    let on_gone = used(gone.path(), "cluster", "digest-1");
+    let on_kept = used(kept.path(), "cluster", "digest-1");
+    opt_ins.allow_tool(&on_gone, bound("ci", "d1", "i1"), 1);
+    opt_ins.allow_tool(&on_kept, bound("ci", "d1", "i1"), 2);
+    opt_ins.allow("devops", "id-shop", "shop", bound("ci", "d1", "i1"));
+
+    opt_ins.forget_project(gone.path()).unwrap();
+
+    let restarted = after_a_restart(config.path());
+    assert!(restarted.tool_grants(gone.path()).is_empty());
+    assert_eq!(
+        restarted.tool_grants(kept.path()).len(),
+        1,
+        "another project's stays"
+    );
+    assert_eq!(
+        restarted.granted().len(),
+        1,
+        "a login's opt-in is every project's, and stays"
+    );
+}
+
+#[test]
+fn forgetting_a_project_on_this_machine_takes_its_tools_standing_allows_away() {
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    OptIns::stored_in(config.path()).allow_tool(&kubectl, bound("ci", "d1", "i1"), 1);
+
+    crate::machine::forget_project(config.path(), project.path()).unwrap();
+
+    assert!(
+        after_a_restart(config.path())
+            .tool_grants(project.path())
+            .is_empty()
+    );
+}
+
 // In the app, only what the app sealed counts.
 
 struct InTheApp;

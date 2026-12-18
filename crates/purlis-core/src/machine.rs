@@ -2288,8 +2288,8 @@ impl Store {
 }
 
 /// Forget `plane` on this machine (You › This machine, ST-2): the recent, its approval, its
-/// pins, any tab a window would put back, and the name its window link kept (#2738). Answers
-/// whether it was remembered.
+/// pins, any tab a window would put back, the name its window link kept (#2738), and its tools'
+/// standing Allows on pools (#9739). Answers whether it was remembered.
 ///
 /// One call for the window and the CLI alike. A project that is gone from the disk is
 /// forgotten the same way, which is how a gone recent stops coming back at every launch.
@@ -2303,6 +2303,20 @@ pub fn forget_project(config_root: &Path, plane: &Path) -> io::Result<bool> {
         tracing::warn!(
             "purlis: the window's name for the link of {} is still kept: {why}",
             plane.display()
+        );
+    }
+    // Its tools' standing Allows on pools go with it (#9739). One the store could not take out
+    // no longer applies all the same, and is said in the log.
+    if let Err(why) = crate::poollogins::OptIns::stored_in(config_root).forget_project(plane) {
+        tracing::warn!(
+            "purlis: a pool tool's Allow of {} could not be taken out of the store ({}); {}",
+            plane.display(),
+            why.why,
+            if why.lasting {
+                "every kept pool answer is asked again"
+            } else {
+                "it holds until purlis restarts"
+            }
         );
     }
     Ok(forgot)
