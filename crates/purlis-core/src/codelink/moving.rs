@@ -208,7 +208,10 @@ fn a_branch_reaches(repo: &Path, oid: &str) -> Result<bool, Refused> {
         ],
     )?;
     if !ran.ok() {
-        return Err(git_failed("read which branches reach a pool's branch", &ran));
+        return Err(git_failed(
+            "read which branches reach a pool's branch",
+            &ran,
+        ));
     }
     Ok(!ran.out.trim().is_empty())
 }
