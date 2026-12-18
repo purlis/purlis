@@ -1609,8 +1609,7 @@ fn the_record_hears_what_came_of_an_always_allow_after_its_press_stopped_listeni
             })
         };
         recorded_after_the_grant(audit, 6, "devops: kubectl on builds".to_owned())(kept);
-        let removals = removals.lock().unwrap().clone();
-        removals
+        removals.lock().unwrap().clone()
     };
     assert!(recorded(&Keeping::Kept).is_empty(), "a kept Allow stands");
     assert_eq!(
