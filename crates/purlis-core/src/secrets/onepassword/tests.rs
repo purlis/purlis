@@ -645,7 +645,12 @@ fn in_a_sandboxed_chat_op_finding_no_account_names_the_sandbox_not_a_sign_in() {
         "{}",
         e.message
     );
-    assert!(!e.message.contains("op signin"), "{}", e.message);
+    // It says signing in changes nothing, and never tells the reader to sign in.
+    assert!(
+        !e.message.contains("Sign in (`op signin`)"),
+        "{}",
+        e.message
+    );
 }
 
 #[test]
