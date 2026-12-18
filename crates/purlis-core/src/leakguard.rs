@@ -3262,11 +3262,34 @@ impl Inward<'_> {
         } else {
             Vec::new()
         };
-        // How deep in groups and subshells each segment stands (#9753).
+        // How deep in groups and subshells each segment stands, whether it stands in a
+        // substitution, and whether a pipe follows it: its own, or the one after the close of a
+        // group or a subshell it ends, which the walk hands the next segment as its `before`
+        // (#9753).
         let mut depths: Vec<usize> = if parsed {
             joined
                 .iter()
                 .map(|seg| seg.subshells + seg.groups)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut substituted: Vec<bool> = if parsed {
+            joined.iter().map(|seg| seg.substituted).collect()
+        } else {
+            Vec::new()
+        };
+        let a_pipe = |op: Option<&str>| op.is_some_and(|op| op.starts_with('|') && op != "||");
+        let mut piped_on: Vec<bool> = if parsed {
+            joined
+                .iter()
+                .enumerate()
+                .map(|(k, seg)| {
+                    a_pipe(seg.after.as_deref())
+                        || joined
+                            .get(k + 1)
+                            .is_some_and(|next| a_pipe(next.before.as_deref()))
+                })
                 .collect()
         } else {
             Vec::new()
@@ -3309,6 +3332,8 @@ impl Inward<'_> {
                 compounds.clear();
                 subshells.clear();
                 depths.clear();
+                substituted.clear();
+                piped_on.clear();
                 piped.clear();
             }
         }
@@ -3361,7 +3386,7 @@ impl Inward<'_> {
         }
         // Which segments hand their output on to a program that may open the names in it.
         let fed_on = if line.near {
-            handed_on(&segments, &piped, &depths, line.redefines)
+            handed_on(&segments, &piped_on, &depths, &substituted, line.redefines)
         } else {
             vec![false; segments.len()]
         };
@@ -3757,12 +3782,14 @@ fn can_be_spelt(word: &str, assigned: &std::collections::HashSet<&str>) -> bool 
 /// Which of `segments` hand their output on to a program that may open the names in it
 /// (#9753): piped into anything but a plain filter, or into one that hands it on; written to a
 /// file where a later segment of the same text may open that; and every segment of a group, a
-/// subshell or a loop whose output is handed on so. `depths` says how deep in groups and
-/// subshells each stands.
+/// subshell or a loop whose output is handed on so. `piped` says which a pipe follows, `depths`
+/// how deep in groups and subshells each stands, and `substituted` which stand in a
+/// substitution, whose segments come before the segment whose word they stand in.
 fn handed_on(
     segments: &[Vec<String>],
     piped: &[bool],
     depths: &[usize],
+    substituted: &[bool],
     redefines: bool,
 ) -> Vec<bool> {
     let count = segments.len();
@@ -3793,10 +3820,14 @@ fn handed_on(
             _ => {}
         }
     }
+    let in_a_substitution = |k: usize| substituted.get(k) == Some(&true);
     for k in (0..count.saturating_sub(1)).rev() {
         // The list is of what only filters the names, so a program nobody has thought of
-        // takes them.
-        let filters = !redefines && plain_filter(&segments[k + 1], &assigned);
+        // takes them. Where the next segment stands in a substitution and this one does not,
+        // the program piped to has a substitution among its words, and is no plain filter.
+        let filters = !redefines
+            && !(in_a_substitution(k + 1) && !in_a_substitution(k))
+            && plain_filter(&segments[k + 1], &assigned);
         fed[k] = piped.get(k) == Some(&true) && (!filters || fed[k + 1]);
     }
     // Names written to a file are handed on where a later segment may open it; with none, the
@@ -3808,8 +3839,9 @@ fn handed_on(
         }
         opens_later |= may_open(&segments[k]);
     }
-    // A group's or a subshell's output is that of each segment in it: the pipe or the
-    // redirection after its close belongs to the segment the close ends.
+    // A group's or a subshell's output is that of each segment in it: a redirection after its
+    // close is a segment of its own, outside it; a pipe after it belongs to the last segment
+    // inside, as the next segment's `before`.
     let depth = |k: usize| depths.get(k).copied().unwrap_or(0);
     let mut over: Option<usize> = None;
     for k in (0..count).rev() {
@@ -3820,8 +3852,16 @@ fn handed_on(
                 over = None;
             }
         }
-        if fed[k] && k > 0 && depth(k - 1) > depth(k) {
-            over = Some(over.map_or(depth(k), |outer| outer.min(depth(k))));
+        if fed[k] {
+            // The level the output leaves at: this segment's, or, piped on out of a group, the
+            // next one's.
+            let mut leaves_at = depth(k);
+            if piped.get(k) == Some(&true) && k + 1 < count {
+                leaves_at = leaves_at.min(depth(k + 1));
+            }
+            if k > 0 && depth(k - 1) > leaves_at {
+                over = Some(over.map_or(leaves_at, |outer| outer.min(leaves_at)));
+            }
         }
     }
     // A loop's or a conditional's output is that of every command in it.
@@ -4350,17 +4390,23 @@ fn writes_out(seg: &[String]) -> bool {
             return false;
         };
         let glued = after.trim_start_matches(['>', '|']);
+        // `>&` names a descriptor, glued (`>&3`) or as the next word (`>&` `3`).
+        let (to_a_descriptor, glued) = match glued.strip_prefix('&') {
+            Some(rest) => (true, rest),
+            None => (false, glued),
+        };
         let target = if glued.is_empty() {
             seg.get(k + 1).map(String::as_str).unwrap_or_default()
         } else {
             glued
         };
-        match target.strip_prefix('&') {
-            Some(descriptor) => !matches!(descriptor, "1" | "2" | "-" | ""),
-            None => !matches!(
+        if to_a_descriptor {
+            !matches!(target, "1" | "2" | "-" | "")
+        } else {
+            !matches!(
                 target,
                 "/dev/null" | "/dev/stderr" | "/dev/stdout" | "/dev/tty"
-            ),
+            )
         }
     })
 }
@@ -5109,15 +5155,17 @@ fn reason_in(
                     || heredoc::is_executor(&base)
                     || base == "eval";
                 let words: &[String] = if runs_text { toks } else { &handed };
+                let shell_runs_text =
+                    shellwrap::is_string_shell(&base) || matches!(base.as_str(), "eval" | "trap");
                 if words
                     .iter()
                     .filter(|w| !LEAVES_OUT.iter().any(|option| w.starts_with(option)))
                     .chain(std::iter::once(&it.prog))
                     .any(|w| {
                         // A word written in single quotes only reads no variable (`'print $_'`),
-                        // but for a shell that runs it as text.
-                        let expands = w.contains('$')
-                            && (runs_text || base == "trap" || !sources.never_completes(w));
+                        // but for a shell that runs it as text; an interpreter's `$_` is its own.
+                        let expands =
+                            w.contains('$') && (shell_runs_text || !sources.never_completes(w));
                         holds_the_state_folder(w)
                             || may_complete_to_the_state_folder(w)
                             || (expands && reads_a_holder(w, &holders))
@@ -5553,7 +5601,16 @@ fn handed_operands(base: &str, argv: &[String], fed: bool) -> Vec<String> {
     // Fed on, a program that prints a name it is given (`basename`, `dirname`) hands it on as a
     // lister does (#9753).
     if fed && (LISTERS.contains(&base) || NAMES_ONLY.contains(&base)) {
-        return args.to_vec();
+        let mut out = args.to_vec();
+        // `dirname` prints the folder a name stands in.
+        if base == "dirname" {
+            out.extend(
+                args.iter()
+                    .filter_map(|w| w.trim_end_matches('/').rsplit_once('/'))
+                    .map(|(parent, _)| parent.to_owned()),
+            );
+        }
+        return out;
     }
     // `du --files0-from=<file>` (GNU takes any prefix of it) and `tree --fromfile <file>` read
     // the file and name what it holds.
