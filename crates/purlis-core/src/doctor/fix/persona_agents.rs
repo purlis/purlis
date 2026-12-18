@@ -24,7 +24,9 @@
 //!   profile that travels with the project (a built-in or one the project declares), the
 //!   project offers it on this machine, and no definition of its `extends:` chain carries a
 //!   `profile:` line: the case in which a chat already starts on that profile
-//!   ([`crate::personaprofile`]), so the rewrite changes no chat. A profile that is this
+//!   ([`crate::personaprofile`]), so the rewrite changes no chat. It is left, and said, while a
+//!   persona that extends it answers with another `model:` and no `profile:` (#9731): the
+//!   child would inherit the new line, and its chats would move. A profile that is this
 //!   machine's alone is not written into a committed file.
 //! - **A `model:` that names no profile is removed** (#1460): no profile this machine offers
 //!   and none that travels with the project is called that. One the project carries and this
@@ -131,9 +133,10 @@ pub fn apply_with(root: &Path, facts: &Facts<'_>) -> Fixed {
     let mut work = Work::default();
     let personas = crate::personaverbs::names(root);
     agents(root, &personas, facts, &mut work);
-    for name in &personas {
-        definition(root, name, facts, &mut work);
-        servers(root, name, &mut work);
+    let loadable = loadable(root, &personas);
+    for name in descendants_first(root, &personas) {
+        definition(root, &name, &loadable, facts, &mut work);
+        servers(root, &name, &mut work);
     }
     agent_memory(root, &mut work);
     leftovers(root, &mut work);
@@ -274,7 +277,7 @@ fn agents(root: &Path, personas: &[String], facts: &Facts<'_>, work: &mut Work) 
 }
 
 /// Carry over the keys of `name`'s own definition, and report the ones nothing reads.
-fn definition(root: &Path, name: &str, facts: &Facts<'_>, work: &mut Work) {
+fn definition(root: &Path, name: &str, personas: &[String], facts: &Facts<'_>, work: &mut Work) {
     let file = crate::personas::def_path(root, name);
     let shown = crate::shown::short(&crate::personaverbs::rel(root, &file));
     let Ok(text) = crate::contain::read_text_no_link(root, &file) else {
@@ -351,6 +354,16 @@ fn definition(root: &Path, name: &str, facts: &Facts<'_>, work: &mut Work) {
                 "`model: {said}` names a profile that is this machine's alone, so it is left \
                  as it is: a `profile:` line travels with the project. On this machine its \
                  chats start on `{said}`; elsewhere, on the asking chat's profile."
+            ));
+        } else if let Some(child) = hidden_by(root, name, personas, model) {
+            // A descendant's `model:` hides this one, and no `profile:` line answers for it: a
+            // `profile:` line here would be what its chats start on (#9731). `child` is the
+            // persona whose own line it is (#9841).
+            notes.push(format!(
+                "`model: {said}` names a profile, and it is left as it is: `{}` extends this \
+                 persona and its own `model:` hides this one, so a `profile:` line here would \
+                 move its chats onto `{said}`.",
+                crate::shown::short(&child)
             ));
         } else {
             // It names a profile the project offers, and no `profile:` line of the chain
@@ -447,6 +460,93 @@ fn is_profile(facts: &Facts<'_>, model: &str) -> bool {
         .iter()
         .chain(facts.travels)
         .any(|profile| profile == model)
+}
+
+/// `personas` in the order a run decides them: a persona after every one that extends it, and
+/// otherwise by name (#9841). A descendant's rewrite can be what lets its ancestor's `model:`
+/// be carried over ([`hidden_by`]), so deciding the ancestor last settles both in one run.
+fn descendants_first(root: &Path, personas: &[String]) -> Vec<String> {
+    let mut ordered: Vec<(usize, String)> = personas
+        .iter()
+        .map(|name| (crate::personas::lineage(root, name).len(), name.clone()))
+        .collect();
+    ordered.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    ordered.into_iter().map(|(_, name)| name).collect()
+}
+
+/// Every persona a chat can be dispatched to, by the rule [`crate::personas::load`] reads them
+/// by (#9841): `personas`, and each name `load` finds a definition for under `personas/` that
+/// [`crate::personaverbs::names`] leaves out: a flat README, and on a disk that does not tell
+/// case apart, a file or folder spelled with capitals (`README.md` loads as `readme`). Only
+/// what extends another is read from this list: which chats a rewrite moves.
+fn loadable(root: &Path, personas: &[String]) -> Vec<String> {
+    let mut out: std::collections::BTreeSet<String> = personas.iter().cloned().collect();
+    let entries = std::fs::read_dir(root.join("personas"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    for path in entries {
+        let name = if path.extension().is_some_and(|ext| ext == "md") {
+            path.file_stem()
+        } else {
+            path.file_name()
+        };
+        let Some(name) = name.map(|name| name.to_string_lossy().to_lowercase()) else {
+            continue;
+        };
+        if !out.contains(&name) && crate::personas::load(root, &name).is_some() {
+            out.insert(name);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// The persona of `descendant`'s chain, below `name`, whose own `model:` line its chain answers
+/// with: the one a note names, since a descendant may only inherit the line (#9841).
+fn whose_model(root: &Path, descendant: &str, name: &str) -> String {
+    crate::personas::lineage(root, descendant)
+        .into_iter()
+        .take_while(|who| who != name)
+        .find(|who| {
+            crate::personas::load(root, who).is_some_and(|pairs| {
+                pairs.iter().any(|(key, value)| {
+                    key == crate::personaprofile::MODEL_KEY && !value.trim().is_empty()
+                })
+            })
+        })
+        .unwrap_or_else(|| descendant.to_owned())
+}
+
+/// The persona whose own `model:` hides `name`'s from a persona of `personas` that extends
+/// `name` and whose chats a `profile: {model}` line in `name` would move: no definition of its
+/// chain carries a `profile:` line, and the `model:` its chain answers with is not `model`
+/// (one of its own, or of a persona between, hides `name`'s). Decided from the project as it
+/// is now, so each rewrite of a run keeps every chat where the one before left it.
+fn hidden_by(root: &Path, name: &str, personas: &[String], model: &str) -> Option<String> {
+    personas
+        .iter()
+        .filter(|other| other.as_str() != name)
+        .filter(|other| {
+            crate::personas::lineage(root, other)
+                .iter()
+                .skip(1)
+                .any(|ancestor| ancestor == name)
+        })
+        .find(|other| {
+            !crate::personaprofile::chain_names_one(root, other)
+                && crate::personagrant::resolve(root, other).is_some_and(|resolved| {
+                    resolved
+                        .get(crate::personaprofile::MODEL_KEY)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        != Some(model)
+                })
+        })
+        .map(|descendant| whose_model(root, descendant, name))
 }
 
 /// The ancestor of `name` whose `model:` would name its chats' profile without its own line,

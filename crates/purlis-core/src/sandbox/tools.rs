@@ -1163,8 +1163,8 @@ pub fn keyed(
 /// **A tool's `values`** (T-1): each variable with its key and hand-over, in the order of their
 /// variables, or why they are not taken. Refused: not a table, none or more than
 /// [`MOST_VALUES`], a variable [`refused_var`] refuses or one written twice in any case, a
-/// value that is not a table of key and as, an `as` that is not `env` or `file`, and a key
-/// that is empty or holds a control character.
+/// value that is not a table of key and as, an `as` that is not `env` or `file`, a key
+/// that is empty or holds a control character, and `optional` on the tool's only value.
 fn values_of(values: &toml::Value) -> Result<Vec<Value>, String> {
     let example = "values = { USER = { key = \"…\", as = \"env\" }, PASS = { key = \"…\", as = \
                    \"file\" } }";
@@ -1244,6 +1244,17 @@ fn values_of(values: &toml::Value) -> Result<Vec<Value>, String> {
             handed,
             key: key.to_owned(),
         });
+    }
+    // A run hands at least one value, so the only one is always handed: `optional` on it would
+    // say what never happens (#9747).
+    if let [only] = out.as_slice()
+        && only.optional
+    {
+        return Err(format!(
+            "values.{}.optional is true on the tool's only value, and a run always hands at \
+             least one value, so it would never be left out — leave optional out",
+            only.var
+        ));
     }
     out.sort_by(|a, b| a.var.cmp(&b.var));
     Ok(out)

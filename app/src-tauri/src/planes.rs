@@ -322,6 +322,9 @@ impl Drop for RunAnswering<'_> {
 pub struct ReadBursts {
     pub sandbox_state: purlis_core::burst::Burst<crate::sandboxing::SandboxState>,
     pub asks_waiting: purlis_core::burst::Burst<crate::asking::Asking>,
+    /// `chats_plane_updated` (#8320): one change on disk is an ask from each reader the window
+    /// counts it in, eight to ten at once on a plane of 24 chats.
+    pub plane_updated: purlis_core::burst::Burst<Vec<PlaneUpdated>>,
 }
 
 /// What the app holds for one open plane: its board, its chats, and where it is.
@@ -1645,7 +1648,16 @@ impl Held {
     /// each chat's skills only once the plane's instructions change ([`crate::chats::SkillsNow`],
     /// #4738): the window asks when the plane changes, and a chat started after the change read
     /// the new ones and is not here.
+    ///
+    /// **Read once per burst** (H15, #8320): the asks that come while a read runs share the one
+    /// read that starts after them, so a burst of asks costs at most two reads, and no answer
+    /// predates its ask.
     pub fn plane_updated(&self) -> Vec<PlaneUpdated> {
+        self.bursts.plane_updated.ask(|| self.plane_updated_now())
+    }
+
+    /// [`Self::plane_updated`]'s read.
+    fn plane_updated_now(&self) -> Vec<PlaneUpdated> {
         // Each chat's skill stamp is kept only while the watch tells every change, the sidebar
         // model's rule (#4738); otherwise it is read from disk on each ask.
         let whole = self.watched_model().is_some();
@@ -4458,7 +4470,29 @@ impl crate::hostedasks::AsksHere for AsksOf {
         if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
             return outcome;
         }
-        match held.answer_here(answer.chat, &answer.ask, &answer.answer, by) {
+        // **Noted as the window notes its own answer** (#9766): another client's, a phone's, is
+        // never drawn here, so Asks notes nothing of it. The window's own it notes itself.
+        let now_secs = crate::sandboxing::now_secs();
+        let carried = (answer.by != purlis_session_protocol::auth::Scope::LocalUi.word())
+            .then(|| {
+                crate::askrules::Carried::of(
+                    held.hooks.asks(),
+                    held.root(),
+                    answer.chat,
+                    &answer.ask,
+                    &answer.answer,
+                    now,
+                    now_secs,
+                )
+            })
+            .flatten();
+        let outcome = held.answer_here(answer.chat, &answer.ask, &answer.answer, by);
+        if outcome.is_ok()
+            && let Some(carried) = carried
+        {
+            carried.note_here(now_secs);
+        }
+        match outcome {
             Ok(false) => AskOutcome::Done {},
             Ok(true) => AskOutcome::KeptForTheRetry {},
             Err(why) => AskOutcome::Refused { why },
@@ -5486,6 +5520,33 @@ impl Planes {
                         .map(|one| purlis_core::secrets::mcpstart::masked(one))
                         .collect();
                     held.tasks().ledger().said_again(chat, said);
+                }
+            })
+        });
+        // A commit a runner made for a chat comes home with the chat still open (#9796). Weak
+        // for the handoff's reason. Noted at once, and asked for on a thread of its own: this is
+        // the link's thread, which an open chat's lock may be waiting on.
+        held.hooks.when_committed({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |made| {
+                let Some(now) = held.upgrade() else {
+                    return;
+                };
+                let chat = made.chat;
+                if !now.chats().committed_there(chat) {
+                    return;
+                }
+                let held = held.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("purlis-commit-home".into())
+                    .spawn(move || {
+                        if let Some(held) = held.upgrade() {
+                            held.chats().bring_home_soon(chat);
+                        }
+                    });
+                if let Err(why) = spawned {
+                    now.chats().asks_home_no_more(chat);
+                    tracing::warn!("purlis: a runner's commit waits for the next fetch: {why}");
                 }
             })
         });

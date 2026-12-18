@@ -22,7 +22,7 @@ use purlis_core::toolgate::{self, Call, Launched, Plane};
 
 /// A project with a `.git` of its own, a workspace holding a clone, and a branch folder of
 /// that clone purlis made.
-struct Project {
+pub(crate) struct Project {
     _dir: tempfile::TempDir,
     root: PathBuf,
     workspace: PathBuf,
@@ -33,7 +33,7 @@ struct Project {
 
 /// One place a call is judged in: the chat's folder, its sandbox, its mode, and the folder the
 /// call is made from.
-struct Cell<'a> {
+pub(crate) struct Cell<'a> {
     chat: &'a Path,
     sandboxed: bool,
     mode: &'static str,
@@ -41,7 +41,7 @@ struct Cell<'a> {
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let root = std::fs::canonicalize(dir.path()).expect("the root resolves");
         std::fs::create_dir_all(root.join(".git")).expect("mkdir");
@@ -72,7 +72,7 @@ impl Project {
         }
     }
 
-    fn cells(&self) -> Vec<Cell<'_>> {
+    pub(crate) fn cells(&self) -> Vec<Cell<'_>> {
         let mut cells = Vec::new();
         for chat in [&self.workspace, &self.folder] {
             for sandboxed in [true, false] {
@@ -92,7 +92,7 @@ impl Project {
     }
 
     /// The refusal `cmd` earns in `cell`, for a harness the app did not start.
-    fn refusal(&self, cmd: &str, cell: &Cell<'_>) -> Option<String> {
+    pub(crate) fn refusal(&self, cmd: &str, cell: &Cell<'_>) -> Option<String> {
         let root = self.root.display().to_string();
         let chat = cell.chat.display().to_string();
         let cwd = cell.cwd.display().to_string();
@@ -125,7 +125,7 @@ impl Project {
 
     /// Asserts that each `(line, held)` is refused in every cell where `held` is refused, and
     /// that each `held` is refused in some cell.
-    fn refused_where(&self, pairs: &[(String, String)]) {
+    pub(crate) fn refused_where(&self, pairs: &[(String, String)]) {
         let cells = self.cells();
         let mut missed = Vec::new();
         for (line, held) in pairs {
@@ -153,7 +153,7 @@ impl Project {
 }
 
 /// Each `{}` in `shapes` filled with each of `lines`, held against the line written plainly.
-fn filled(shapes: &[&str], lines: &[&str]) -> Vec<(String, String)> {
+pub(crate) fn filled(shapes: &[&str], lines: &[&str]) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     for shape in shapes {
         for line in lines {
@@ -165,7 +165,7 @@ fn filled(shapes: &[&str], lines: &[&str]) -> Vec<(String, String)> {
 
 /// Commands some arm refuses written plainly: merges, a branch move, git writes, and the
 /// credential arm's shapes.
-const COMMANDS: &[&str] = &[
+pub(crate) const COMMANDS: &[&str] = &[
     "gh pr merge 5",
     "glab mr merge 5",
     "gh api -X PUT repos/o/r/pulls/5/merge",

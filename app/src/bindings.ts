@@ -1162,7 +1162,14 @@ export const commands = {
 	 *  (`trust.sandbox.grant`): a grant that cannot be written down is not made, and the run still
 	 *  waits.
 	 */
-	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
+	alwaysAllowPoolTool: (plane: PlaneId, session: number, run: number, shown: string) => typedError<{
+	said: string,
+	/**
+	 *  Whether [`Self::said`] sends the person to Settings › Sandbox › Network › Allowed, where a row holds
+	 *  the vault for the chat's persona: the Notice that says it then links there (#5939).
+	 */
+	allowed_list: boolean,
+} | null, string>(__TAURI_INVOKE("always_allow_pool_tool", { plane, session, run, shown })),
 	/**
 	 *  **The person fills Secret ask `id`, or with no `value` says Not now** (#5068): a fill is
 	 *  stored in the vault and every command that waits on it runs; Not now tells them it was
@@ -7487,6 +7494,11 @@ export type AskMeasure = {
 	 *  raising is known.
 	 */
 	median_secs: number | null,
+	/**
+	 *  How long those asks waited for the person in all, in seconds, over those whose raising is
+	 *  known (#9766). Counted on this machine and sent nowhere.
+	 */
+	waited_secs: number | null,
 	/**  The asks its rules saved in the last seven days. */
 	saved: number,
 };

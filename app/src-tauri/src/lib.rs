@@ -274,6 +274,7 @@ mod runnerdispatches;
 mod runnerfiles;
 mod runnerlinks;
 mod runnerlog;
+mod runnerresume;
 mod runnerwrites;
 mod sandboxchoose;
 mod sandboxing;

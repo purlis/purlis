@@ -2343,11 +2343,17 @@ fn a_chat_in_a_branch_folder_of_this_host_commits_here_and_no_window_is_asked() 
     let answer = (host.answer)(2, commit(3));
 
     assert!(matches!(answer, Answer::Said { code: 0, .. }), "{answer:?}");
-    assert_eq!(asked.lock().unwrap().len(), 1, "no window was asked");
     assert_eq!(
         git(&tree, &["log", "-1", "--format=%s %an"]),
         "the task Person"
     );
+    // The window is told that there is a commit to fetch, with the chat still open (#9796), and
+    // is asked nothing.
+    assert_eq!(
+        asked.lock().unwrap()[1..],
+        [Heard::Committed(crate::hookwire::CommitMade { chat: 3 })]
+    );
+    asked.lock().unwrap().truncate(1);
 
     // A second chat in the folder is refused while the first still stands in it (#3901).
     relaying.commits_in(5, &tree, None, Some("01J9OTHER0000000000000000A"));

@@ -2531,7 +2531,7 @@ fn a_task_that_ended_with_a_gone_runner_names_it_and_refuses_reopen() {
 
     let mut ended = record_of(&held, task);
     // Named, so what refuses Reopen is the runner and not a conversation it never had.
-    purlis_core::dispatchrecord::ended_in(held.root(), &ended.id, "a-conversation").unwrap();
+    purlis_core::dispatchrecord::ended_in(held.root(), &ended.id, "a-conversation", None).unwrap();
     assert_eq!(
         ended.report.as_ref().map(|report| report.text.as_str()),
         Some(
@@ -5524,6 +5524,131 @@ fn the_worktree(held: &Held, chat: u32) -> purlis_core::dispatchrecord::Worktree
         .expect("the dispatch was given a worktree")
 }
 
+/// **A runner task's report says whether its commit is here, and asks for it** (#9796), with its
+/// chat still open.
+#[test]
+fn a_report_from_a_pools_runner_says_where_its_commit_is_and_asks_for_it() {
+    use purlis_core::runnerhome::At;
+    for at in [At::Here, At::Beside, At::NotFetched, At::NotKnown] {
+        let plane = a_plane_with_personas();
+        let host = Pretend::default();
+        let planes = planes_on(&host);
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let clone = a_clone(held.root());
+        let asking = a_chat_as(&held, &plane.root, Some("steward"), &clone);
+        let tickets = Tickets::default();
+        let (said, _) = dispatch_in(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            (None, "check the queue"),
+            "worktree",
+        );
+        let Answer::Dispatched { chat, .. } = said else {
+            panic!("dispatched, not {said:?}")
+        };
+        host.runs_on_pool(chat, "builds");
+        let tree = the_worktree(&held, chat);
+        let branch = tree.branch.expect("its branch");
+        if at != At::NotKnown {
+            assert!(held.chats().committed_there(chat));
+            // However fast its runner says so, one ask for a fetch is on its way.
+            assert!(!held.chats().committed_there(chat));
+        }
+        if matches!(at, At::Here | At::Beside) {
+            // What the fetch brought: a commit the branch here has, or one it does not.
+            host.has_fetched();
+            let of = format!("refs/heads/{branch}");
+            let tip = if at == At::Here {
+                git(&clone, &["rev-parse", &of])
+            } else {
+                git(
+                    &clone,
+                    &[
+                        "commit-tree",
+                        "-p",
+                        &of,
+                        "-m",
+                        "its work",
+                        &format!("{of}^{{tree}}"),
+                    ],
+                )
+            };
+            git(
+                &clone,
+                &["update-ref", &format!("refs/remotes/builds/{branch}"), &tip],
+            );
+        }
+
+        tasks_report(
+            &held,
+            &id,
+            &tickets,
+            chat,
+            purlis_core::handback::Outcome::Done,
+            None,
+        );
+
+        let waiting =
+            purlis_core::handback::take(held.root(), purlis_core::handback::For::Chat(asking));
+        let home = waiting[0]
+            .task
+            .clone()
+            .and_then(|task| task.branch)
+            .and_then(|branch| branch.home);
+        assert_eq!(
+            home,
+            Some(purlis_core::handback::Home {
+                pool: "builds".to_owned(),
+                at,
+            })
+        );
+        assert_eq!(host.home_asked(), vec![(chat, "alpha".to_owned())]);
+    }
+}
+
+/// **A runner's line that it made a commit asks for a fetch of that chat's workspace** (#9796),
+/// through all the app wires between the two.
+#[test]
+fn a_runners_commit_line_asks_for_a_fetch_of_its_chats_workspace() {
+    use purlis_core::hookwire::{CommitMade, relay::Heard};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let planes = planes_on(&host).hearing_hooks_through_the_host();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let chat = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let builds = held
+        .hooks()
+        .relayed_from_the_host()
+        .expect("the host owns the hook channel")
+        .for_a_pool(
+            "builds",
+            Arc::new(move |one| (one == chat).then(|| "builds".to_owned())),
+        );
+
+    builds.take(
+        1,
+        1,
+        Heard::Committed(CommitMade { chat }),
+        Arc::new(|_| {}),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while host.home_asked().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no fetch was asked for"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(host.home_asked(), vec![(chat, "alpha".to_owned())]);
+    assert_eq!(held.chats().fetched_since_its_commit(chat), Some(false));
+}
+
 #[test]
 fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_branch() {
     let plane = a_plane_with_personas();
@@ -5627,6 +5752,7 @@ fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_br
         Some(purlis_core::handback::Branch {
             name: branch.clone(),
             repo: "api".to_owned(),
+            home: None,
         })
     );
     assert_eq!(
@@ -5645,6 +5771,7 @@ fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_br
         Some(purlis_core::handback::Branch {
             name: branch.clone(),
             repo: "api".to_owned(),
+            home: None,
         })
     );
     // And the asking chat's list of its tasks says the branch and how it stands.

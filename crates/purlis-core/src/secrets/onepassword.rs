@@ -96,14 +96,48 @@ const DIAGNOSES: [(&str, Option<Cause>, &str); 8] = [
     ),
 ];
 
+/// What is said for [`DIAGNOSES`]' "no accounts configured" **inside a sandboxed chat** (#8788).
+/// Every chat's sandbox denies `op`'s configuration folder (`~/.config/op`, `~/.op`), so an `op`
+/// run in the chat's own process finds no account however signed in the person is, and an
+/// `op signin` there changes nothing. Only a read the app makes, or one in the person's own
+/// terminal, sees the sign-in. A vault whose service-account token the keyring keeps needs no
+/// configuration folder, which is why such vaults still read in the same chat.
+const NO_ACCOUNT_IN_A_CHAT: &str = "This runs inside a sandboxed chat, whose sandbox hides \
+     1Password's sign-in from the programs the chat starts, so `op` finds no account here even \
+     when 1Password is signed in, and `op signin` changes nothing. `purlis secret exec` is run by \
+     the app for the chat: if it ran here, the app did not take it, so restart the purlis app and \
+     retry. Any other read: run it in a terminal outside the chat, or keep this vault's \
+     service-account token in the keyring.";
+
+/// What is said for [`DIAGNOSES`]' "you do not have permission" on a READ: its own sentence
+/// there, which is written for a write.
+const UNAUTHORISED_READ: &str = "1Password refused this as unauthorised: the identity this \
+     vault reads as may not read it. Check which 1Password vaults that account or \
+     service-account token can see.";
+
 /// What `op`'s `stderr` is recognised as: the cause, where one is known, and the sentence said
-/// for it.
-fn diagnose(stderr: &str) -> Option<(Option<Cause>, &'static str)> {
+/// for it. `in_a_chat` is whether this process runs in a sandboxed chat
+/// ([`crate::sandbox::chat_is_sandboxed_in`]), which moves what a missing account means, and
+/// `write` whether `op` was asked to write, which moves what a refusal means.
+fn diagnose(stderr: &str, in_a_chat: bool, write: bool) -> Option<(Option<Cause>, &'static str)> {
     let low = stderr.to_lowercase();
     DIAGNOSES
         .iter()
         .find(|(needle, _, _)| low.contains(needle))
-        .map(|(_, cause, hint)| (*cause, *hint))
+        .map(|(needle, cause, hint)| {
+            if in_a_chat && *needle == DIAGNOSES[0].0 {
+                (*cause, NO_ACCOUNT_IN_A_CHAT)
+            } else if !write && *needle == DIAGNOSES[1].0 {
+                (*cause, UNAUTHORISED_READ)
+            } else {
+                (*cause, *hint)
+            }
+        })
+}
+
+/// Whether this process runs in a chat the app sandboxed, as `ctx`'s environment says.
+fn in_a_sandboxed_chat(ctx: &Ctx) -> bool {
+    crate::sandbox::chat_is_sandboxed_in(&|name: &str| ctx.env.get(name))
 }
 
 /// `op_vault`: the 1Password vault the items live in. Not charter's vault name.
@@ -229,13 +263,13 @@ fn op_run(
 }
 
 /// `_fail`: what failed, and a cause only where one was actually recognised.
-fn fail(vault: &Vault, what: &str, ran: &Ran, write: bool) -> VaultError {
+fn fail(ctx: &Ctx, vault: &Vault, what: &str, ran: &Ran, write: bool) -> VaultError {
     let note = format!(
         "{what} failed (op exit {}){}.",
         ran.code,
         super::identity_note(vault)
     );
-    if let Some((cause, hint)) = diagnose(&ran.stderr) {
+    if let Some((cause, hint)) = diagnose(&ran.stderr, in_a_sandboxed_chat(ctx), write) {
         return VaultError {
             cause,
             ..VaultError::new(format!("{note} {hint}"))
@@ -278,6 +312,18 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, Vau
         None,
     )?;
     if ran.code != 0 {
+        // A failure `op` names a cause for (no sign-in, a rate limit, no network) says nothing
+        // about whether the field is there, so it is never reported as a missing secret
+        // (#8788). Anything else is, as it always was.
+        if let Some((Some(_), _)) = diagnose(&ran.stderr, false, false) {
+            return Err(fail(
+                ctx,
+                vault,
+                &format!("reading '{key}' of vault '{}'", vault.name),
+                &ran,
+                false,
+            ));
+        }
         return Err(VaultError::not_found(format!(
             "no secret '{key}' in vault '{}' (field '{key}' of 1Password item '{item}' in '{v}')",
             vault.name
@@ -315,6 +361,7 @@ fn list_items(ctx: &Ctx, vault: &Vault, tagged: bool) -> Result<Vec<String>, Vau
     let ran = op_run(ctx, vault, &op_argv(vault, &args), None)?;
     if ran.code != 0 {
         return Err(fail(
+            ctx,
             vault,
             &format!("listing vault '{}'", vault.name),
             &ran,
@@ -366,6 +413,7 @@ pub fn document(
     if ran.code != 0 {
         if list_items(ctx, vault, false)?.contains(&item) {
             return Err(fail(
+                ctx,
                 vault,
                 &format!("reading vault '{}'", vault.name),
                 &ran,
@@ -514,7 +562,7 @@ fn write(
     };
     let ran = op_run(ctx, vault, &argv, Some(&template))?;
     if ran.code != 0 {
-        return Err(fail(vault, &what, &ran, true));
+        return Err(fail(ctx, vault, &what, &ran, true));
     }
     Ok(())
 }

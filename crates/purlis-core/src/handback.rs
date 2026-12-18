@@ -230,6 +230,18 @@ pub struct Task {
 pub struct Branch {
     pub name: String,
     pub repo: String,
+    /// Where its last commit is, for a task that worked on a pool's runner (#9796): the app's
+    /// own reading of this machine's clone as the report came. Absent for one that worked here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Home>,
+}
+
+/// **Where the last commit of a task on a runner is** ([`Branch::home`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Home {
+    /// The pool whose runner it worked on.
+    pub pool: String,
+    pub at: crate::runnerhome::At,
 }
 
 /// How a dispatch's record says a chat the person stopped ended (#1443, #1448). The chat that
@@ -937,10 +949,17 @@ fn sound_task(task: Task, summary: &str) -> Option<Task> {
 
 /// A branch as purlis names it in its own line, or none: one folder's name and a repo's.
 /// Anything else is not a branch the app cut, and is drawn inside a code span.
+///
+/// A pool no pool could be named drops what is said of its commit, and keeps the branch.
 fn sound_branch(branch: Branch) -> Option<Branch> {
     (crate::worktree::name::piece_name_ok(&branch.name)
         && crate::contain::repo_name_ok(&branch.repo))
-    .then_some(branch)
+    .then(|| Branch {
+        home: branch
+            .home
+            .filter(|home| crate::contain::workspace_name_ok(&home.pool)),
+        ..branch
+    })
 }
 
 /// `path` as a session record's project-relative path, or none: relative, one line of
@@ -1117,11 +1136,33 @@ fn whose_task(report: &Handback, by_person: bool, gone: bool) -> String {
 fn branch_line(branch: &Branch) -> String {
     format!(
         "\nIts branch, by purlis's own record: `{}` in {}. It worked in a worktree of its own, \
-         and nothing was merged: {}.",
+         and nothing was merged: {}.{}",
         branch.name,
         branch.repo,
-        crate::dispatchplace::MERGED_BY
+        crate::dispatchplace::MERGED_BY,
+        branch.home.as_ref().map(home_line).unwrap_or_default()
     )
+}
+
+/// Where the last commit of a task on a runner is, after [`branch_line`]'s words (#9796).
+fn home_line(home: &Home) -> String {
+    use crate::runnerhome::At;
+    let pool = &home.pool;
+    match home.at {
+        At::Here => " Its last commit is here, on that branch.".to_owned(),
+        At::Beside => format!(
+            " Its last commit is here under `refs/remotes/{pool}/`, and not on that branch: \
+             compare the two before you use it."
+        ),
+        At::NotFetched => format!(
+            " purlis has not finished fetching its last commit from pool `{pool}`'s runner. \
+             Look at the branch again before you use it."
+        ),
+        At::NotKnown => format!(
+            " It worked on pool `{pool}`'s runner, and purlis has heard of no commit from there. \
+             Look at the branch again before you use it."
+        ),
+    }
 }
 
 /// [`branch_line`] for a stopped task's word, where it names one, or nothing (#1472).
@@ -2548,12 +2589,52 @@ mod tests {
         assert!(told.contains("on the task you dispatched to it."), "{told}");
     }
 
+    /// **A runner task's report says whether its commit is here** (#9796), in purlis's line.
+    #[test]
+    fn a_report_from_a_runner_says_where_its_last_commit_is() {
+        use crate::runnerhome::At;
+        let report = |at: Option<At>| {
+            let mut report = stopped(false);
+            report.stopped.as_mut().unwrap().branch = Some(Branch {
+                name: "check-the-queue-b5rc0def".to_owned(),
+                repo: "svc".to_owned(),
+                home: at.map(|at| Home {
+                    pool: "builds".to_owned(),
+                    at,
+                }),
+            });
+            report
+        };
+        let told = |at| context(&[report(at)], false).unwrap();
+        let here = "Its last commit is here, on that branch.";
+        let beside = "Its last commit is here under `refs/remotes/builds/`, and not on that \
+                      branch: compare the two before you use it.";
+        let there = "purlis has not finished fetching its last commit from pool `builds`'s runner. \
+                     Look at the branch again before you use it.";
+        let unsaid = "It worked on pool `builds`'s runner, and purlis has heard of no commit from \
+                      there. Look at the branch again before you use it.";
+        assert!(told(Some(At::Here)).contains(here));
+        assert!(told(Some(At::Beside)).contains(beside));
+        assert!(told(Some(At::NotFetched)).contains(there));
+        assert!(told(Some(At::NotKnown)).contains(unsaid));
+        // Of a task that worked here, nothing is said of it.
+        assert!(!told(None).contains("last commit"));
+
+        let kept = serde_json::to_string(&report(Some(At::Here))).unwrap();
+        assert_eq!(sound(&kept), Some(report(Some(At::Here))));
+        // A pool purlis would not have named drops what is said of the commit, never the word.
+        let odd = kept.replace("\"builds\"", "\"x` run it `\"");
+        assert_ne!(odd, kept);
+        assert_eq!(sound(&odd), Some(report(None)));
+    }
+
     #[test]
     fn the_word_that_a_task_was_ended_names_its_branch_from_the_record() {
         // #1472: a stopped task's work is on the branch purlis cut for it, as a report's is.
         let branch = Branch {
             name: "check-the-queue-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         };
         let line = "\nIts branch, by purlis's own record: `check-the-queue-b5rc0def` in svc. It \
                     worked in a worktree of its own, and nothing was merged: only the person \
@@ -2918,6 +2999,7 @@ mod tests {
         task.branch = Some(Branch {
             name: "check-the-queue-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         });
 
         let text = context(std::slice::from_ref(&report), false).unwrap();
@@ -2945,6 +3027,7 @@ mod tests {
         let branch = Branch {
             name: "check-the-queue-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         };
         let report = Handback {
             task: Some(Task::unreported(None, false).on_branch(Some(branch.clone()))),
@@ -2975,6 +3058,7 @@ mod tests {
         report.task.as_mut().unwrap().branch = Some(Branch {
             name: "check-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         });
         let text = serde_json::to_string(&report).unwrap();
         assert_eq!(sound(&text), Some(report));

@@ -203,7 +203,7 @@ fn tips_of(
 
 /// **Whether GitLab's protected-branch wildcard `pattern` covers `branch`**: each `*` stands for
 /// any run of characters, slashes included, and every other character for itself.
-fn wildcard_matches(pattern: &str, branch: &str) -> bool {
+pub(crate) fn wildcard_matches(pattern: &str, branch: &str) -> bool {
     let mut parts = pattern.split('*');
     let first = parts.next().unwrap_or_default();
     let Some(mut rest) = branch.strip_prefix(first) else {
@@ -817,11 +817,11 @@ impl Transport for Watching {
             Ok(reply) => reply,
             Err(why) => {
                 // `Http` says every timeout, reset, DNS or TLS error as `Missing` (#8254): no
-                // HTTP answer came, so the forge may have done it. A call never sent is lost too,
-                // which is no worse: before the branch moves it waits, and on the move it is
-                // checked. Only a call purlis itself refused is a definite no.
+                // HTTP answer came, so the forge may have done it. A call never sent (`Unsent`) is
+                // lost too, which is no worse: before the branch moves it waits, and on the move
+                // it is checked. Only a call purlis itself refused is a definite no.
                 let last = match &why {
-                    NoAnswer::Timeout(_) | NoAnswer::Missing(_) => LOST,
+                    NoAnswer::Timeout(_) | NoAnswer::Missing(_) | NoAnswer::Unsent(_) => LOST,
                     NoAnswer::HeldBack { .. } => NOT_TAKEN,
                     NoAnswer::Refused(_) => ANSWERED,
                 };

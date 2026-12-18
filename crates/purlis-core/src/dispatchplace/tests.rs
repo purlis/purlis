@@ -847,6 +847,7 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
         last_note: None,
         usage: None,
         conversation: None,
+        ran_on: None,
         cleared: false,
         ended_by: None,
         ended_way: None,
