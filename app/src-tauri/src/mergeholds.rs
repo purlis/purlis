@@ -1814,13 +1814,9 @@ fn press(
         queued: &|| holds.queue(&key, &on),
     };
     let _pressing = Pressing::of(holds, &key, &on);
-    let pressed = holds
-        .holds
-        .press(session, &key, seen, the_window()?, &forge);
-    if let Err(mergehold::NotMerged::Conflicts { base, .. }) = &pressed {
-        conflicted(&key, base);
-    }
-    let pressed = pressed.map_err(|why| why.to_string());
+    let by = the_window()?;
+    let pressed = pressed_at_the_forge(holds, session, &key, seen, by, &forge, conflicted)
+        .map_err(|why| why.to_string());
     holds.prune();
     let (_, merged) = pressed?;
     tracing::info!("purlis: chat {session}'s held merge was pressed: {merged:?}");
@@ -1850,6 +1846,24 @@ fn press(
             answer: purlis_core::askoutcome::Answer::MergedUnconfirmed { asked, why },
         })),
     }
+}
+
+/// **The core's press of chat `session`'s ask for `key`**, telling `conflicted` the key and base
+/// of an ask it put away because the forge says its request conflicts with its base (#9845).
+fn pressed_at_the_forge(
+    holds: &MergeHolds,
+    session: u32,
+    key: &MergeKey,
+    seen: Seen,
+    by: Answerer,
+    forge: &dyn mergehold::MergeForge,
+    conflicted: &dyn Fn(&MergeKey, &str),
+) -> Result<(purlis_core::harness::asks::HumanScope, mergehold::Merged), mergehold::NotMerged> {
+    let pressed = holds.holds.press(session, key, seen, by, forge);
+    if let Err(mergehold::NotMerged::Conflicts { base, .. }) = &pressed {
+        conflicted(key, base);
+    }
+    pressed
 }
 
 /// **What the person is told where a press merged into another base than the ask's** (#9444):
