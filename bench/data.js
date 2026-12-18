@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797581675512,
+  "lastUpdate": 1797582295042,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -79758,6 +79758,48 @@ window.BENCHMARK_DATA = {
             "value": 101.739896,
             "unit": "ms",
             "extra": "median of 5 runs: 101.645, 101.722, 101.740, 101.921, 101.994 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bbe0efe440d6c053ece4b6e24e3b991778f73434",
+          "message": "Sandbox: the floor's network rules for this machine's own services (#9799)\n\n* Sandbox: the floor's network rules are stricter about this machine's own services\n\nAt the floor, a chat's direct network access to this machine's own services is\nlimited to the ports it is given, in every form a program can dial them. On\nmacOS direct IPv6 is not available at the floor; purlis sets the IPv4-preferring\nsettings for Java and .NET itself. Where purlis cannot read this machine's\naddresses, its proxies, tunnels and brokered runs refuse instead of carrying on,\nand the person sees a notice. On Linux the supervisor reads the address list at\nmost every two seconds.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n\n* Tests: compare the told address with a borrowed slice\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA2K55C7H7DHJ1ZAZCEPGJ2R\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T07:32:59Z",
+          "tree_id": "35c48c4dd1160072b0e3c46a05ac03c708cfc853",
+          "url": "https://github.com/purlis/purlis/commit/bbe0efe440d6c053ece4b6e24e3b991778f73434"
+        },
+        "date": 1797582278341,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.582483,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.572, 0.582, 0.587, 0.630 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.356499499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.320, 16.356, 16.377, 16.421 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.362508,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.558, 100.902, 101.363, 102.854, 103.408 ms"
           }
         ]
       }
