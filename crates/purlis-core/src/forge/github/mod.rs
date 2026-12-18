@@ -212,7 +212,10 @@ impl GitHub {
                     ))));
                 }
                 Err(
-                    no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. }),
+                    no @ (NoAnswer::Missing(_)
+                    | NoAnswer::Unsent(_)
+                    | NoAnswer::Refused(_)
+                    | NoAnswer::HeldBack { .. }),
                 ) => {
                     return Err(Paged::Failed(no.error(no.said().to_string())));
                 }
@@ -412,7 +415,12 @@ impl Repos for GitHub {
                     "listing tree for {path}@{git_ref} {why}"
                 )));
             }
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
+            Err(
+                no @ (NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. }),
+            ) => {
                 return Err(no.error(no.said().to_string()));
             }
         };

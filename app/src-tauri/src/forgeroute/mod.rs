@@ -196,7 +196,9 @@ impl Credentials for AccountCredentials {
 
 /// **Slice G's** store: a project's recorded repos and the account it is bound to on a host.
 pub trait Recorded: Send + Sync {
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo>;
+    /// The repos a chat of `project` may reach now, and the ones its forge could not be asked
+    /// about.
+    fn repos(&self, project: &Path) -> Repos;
     /// `(host, path)` of each repo [`Self::repos`] would give a chat of `project` were its forge
     /// to answer now: confirmed for a clone of it, under its chosen account, signed in and
     /// serving. Read from the record alone, with no forge asked, so a forge that does not answer
@@ -296,12 +298,31 @@ pub trait Recorded: Send + Sync {
     }
 }
 
+/// One read of a project's recorded repos ([`Recorded::repos`]).
+#[derive(Debug, Default)]
+pub struct Repos {
+    /// The repos a chat's route may reach.
+    pub allowed: Vec<AllowedRepo>,
+    /// The recorded repos left out because their forge could not be read about them (#8432): it
+    /// gave no answer even asked once more, did not show the repo, gave no id for it, or the
+    /// account is signed out. A chat started from this read has no route to them.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A recorded repo its forge could not be read about, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// `host/path`.
+    pub repo: String,
+    pub why: String,
+}
+
 /// The stub until G lands: nothing is recorded, so no chat has a route.
 pub struct NothingRecorded;
 
 impl Recorded for NothingRecorded {
-    fn repos(&self, _: &Path) -> Vec<AllowedRepo> {
-        Vec::new()
+    fn repos(&self, _: &Path) -> Repos {
+        Repos::default()
     }
     fn account(&self, _: &Path, _: &str) -> Option<String> {
         None
@@ -880,6 +901,10 @@ pub struct ForgeRoutes {
     to_free: Mutex<HashMap<PathBuf, HeldChats>>,
     /// Held while a project's names are freed: one sweep reads the forge at a time.
     freeing: Mutex<()>,
+    /// What each run's start left out of its route (#8432), by run, with the run's project:
+    /// a fact of that run, for the doctor's row to say until the run stops or starts again. A
+    /// run whose start left nothing out has no entry. Taken alone.
+    left_out: Mutex<HashMap<String, (PathBuf, Vec<LeftOut>)>>,
 }
 
 /// **Where a Probe pushes from, and to** ([`ForgeRoutes::probe_target`]).
@@ -926,17 +951,14 @@ impl ForgeRoutes {
             told: Arc::new(Mutex::new(Told::new())),
             to_free: Mutex::new(HashMap::new()),
             freeing: Mutex::new(()),
+            left_out: Mutex::new(HashMap::new()),
         }
     }
 
     /// The project's recorded repos that are not on a forge the pin pins.
-    fn unpinned(
-        &self,
-        project: &Path,
-        pin: &dyn purlis_core::forge::pin::Pin,
-    ) -> Vec<purlis_core::forge::proxy::AllowedRepo> {
+    fn unpinned(&self, project: &Path, pin: &dyn purlis_core::forge::pin::Pin) -> Repos {
         let mut repos = self.seams.recorded.repos(project);
-        repos.retain(|repo| {
+        repos.allowed.retain(|repo| {
             purlis_core::forge::pin::pinned_forge(pin, repo.host(), repo.port()).is_none()
         });
         repos
@@ -984,7 +1006,10 @@ impl ForgeRoutes {
         // start lock: it asks the forge about every repo (seconds each), and chats put back after
         // a relaunch must not wait for one another's reads (#8406). It reads only the record and
         // the forge, never `live`, so a start that waits for the lock below loses nothing by it.
-        let mut repos = self.unpinned(project, pin.as_ref());
+        let Repos {
+            allowed: mut repos,
+            left_out,
+        } = self.unpinned(project, pin.as_ref());
         // **A Probe's route serves the one repository it proves** (#8288): no other the project
         // records is reached through it.
         if let Some((host, path)) = only {
@@ -1017,6 +1042,15 @@ impl ForgeRoutes {
         // The same run starting again replaces its route, or ends it where nothing is recorded
         // now: the old sentinel stops working either way.
         self.stop(run);
+        // What this run's start left out is kept for the doctor's row, whether or not a route
+        // is made after: a start whose every repo was left out has none. `stop` forgets it. A
+        // Probe's route serves the one repository it proves, and its own report says why not.
+        if only.is_none() && !left_out.is_empty() {
+            self.left_out
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(run.to_owned(), (project.to_path_buf(), left_out));
+        }
         if repos.is_empty() {
             return Ok(Started::Route(None));
         }
@@ -1449,6 +1483,10 @@ impl ForgeRoutes {
 
     /// A run's route stops: its sentinel, its listener, its folder and its asks.
     pub fn stop(&self, run: &str) {
+        self.left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(run);
         let gone = self.live().remove(run);
         {
             let mut sessions = self.sessions();
@@ -1686,8 +1724,8 @@ impl ForgeRoutes {
             ProjectOf::Start(project) | ProjectOf::Probe(project, _) => project.to_path_buf(),
         };
         let pin = (self.seams.pin)(&project);
-        if !self.seams.recorded.repos(&project).is_empty()
-            && self.unpinned(&project, pin.as_ref()).is_empty()
+        if !self.seams.recorded.repos(&project).allowed.is_empty()
+            && self.unpinned(&project, pin.as_ref()).allowed.is_empty()
         {
             return Err(NotServed::Pinned);
         }
@@ -1988,11 +2026,31 @@ impl ForgeRoutes {
         unread
     }
 
-    /// The doctor's `forge route` row for `project`: the proxy up, a sign-in for every recorded
-    /// host, and any repo whose forge rules a running chat's sign-in could not read.
+    /// The doctor's `forge route` row for `project`: the proxy up, a sign-in for every
+    /// recorded host, every recorded repo read from its forge, now and at the start of each of
+    /// the project's runs (#8432), and any repo whose forge rules a running chat's sign-in could
+    /// not read (#9296).
     pub fn row(&self, project: &Path) -> RouteRow {
-        let repos = self.seams.recorded.repos(project);
-        if repos.is_empty() {
+        let Repos {
+            allowed: repos,
+            mut left_out,
+        } = self.seams.recorded.repos(project);
+        // Every live run of the project's own left-outs, so one chat's clean start never hides
+        // another's.
+        let started: Vec<LeftOut> = self
+            .left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|(of, _)| of == project)
+            .flat_map(|(_, missed)| missed.iter().cloned())
+            .collect();
+        for missed in started {
+            if !left_out.iter().any(|have| have.repo == missed.repo) {
+                left_out.push(missed);
+            }
+        }
+        if repos.is_empty() && left_out.is_empty() {
             return RouteRow::ok("no repo is recorded for this project, so no chat has a route");
         }
         let mut hosts: Vec<String> = repos.iter().map(|r| forge_host(r.host())).collect();
@@ -2014,29 +2072,45 @@ impl ForgeRoutes {
             })
             .cloned()
             .collect();
-        if without.is_empty() {
-            let mut row = RouteRow::ok(&format!(
-                "the proxy is up and signed in on {}",
-                hosts.join(", ")
-            ));
-            let unread = self.forge_rules_unread(project);
-            if !unread.is_empty() {
-                row.detail.push_str(&format!(
-                    "; the sign-in could not read the forge's own branch rules of {}, so only \
-                     purlis's own list holds a chat's new branches there",
-                    unread.join(", ")
-                ));
-                row.hint = "the forge still enforces its rules on a sign-in that cannot read \
-                            them; a Maintainer's sign-in would let purlis read them too"
-                    .to_owned();
-            }
-            row
-        } else {
-            RouteRow::problem(
+        // A sign-in problem is said first: signing in is also the fix for a signed-out
+        // account's repos, which are left out. A left-out repo's host is not checked for a
+        // sign-in here (`hosts` holds the given repos' hosts only), so it shows only below.
+        if !without.is_empty() {
+            return RouteRow::problem(
                 format!("no usable sign-in on {}", without.join(", ")),
                 "sign in under Accounts in Settings".to_owned(),
-            )
+            );
         }
+        if !left_out.is_empty() {
+            // Each `why` is the person's sentences, its own advice last: joined without its
+            // closing stop, so the list reads as one.
+            let said: Vec<String> = left_out
+                .iter()
+                .map(|missed| format!("{}: {}", missed.repo, missed.why.trim_end_matches('.')))
+                .collect();
+            return RouteRow::problem(
+                format!("left out of chats' routes: {}", said.join("; ")),
+                "a chat started then has no route to these repos; do what each says, then start \
+                 the chat again"
+                    .to_owned(),
+            );
+        }
+        let mut row = RouteRow::ok(&format!(
+            "the proxy is up and signed in on {}",
+            hosts.join(", ")
+        ));
+        let unread = self.forge_rules_unread(project);
+        if !unread.is_empty() {
+            row.detail.push_str(&format!(
+                "; the sign-in could not read the forge's own branch rules of {}, so only \
+                 purlis's own list holds a chat's new branches there",
+                unread.join(", ")
+            ));
+            row.hint = "the forge still enforces its rules on a sign-in that cannot read \
+                        them; a Maintainer's sign-in would let purlis read them too"
+                .to_owned();
+        }
+        row
     }
 }
 

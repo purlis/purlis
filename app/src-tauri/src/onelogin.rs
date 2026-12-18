@@ -432,6 +432,7 @@ fn confirm_clone(
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &token_check,
+        reads: confirmed::HostReads::process(),
     };
     let account = match account_id {
         Some(id) => on_host
