@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797626550145,
+  "lastUpdate": 1797630748564,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -39638,6 +39638,126 @@ window.BENCHMARK_DATA = {
             "value": 129.5,
             "unit": "ms",
             "extra": "median of 10 switches: 131, 121, 143, 124, 154, 128, 123, 162, 136, 124 ms; worst 162 ms; commit 5ae0de8b831d8041b44cf975e805d7c2e39edafe, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0bf63713cd2f8f0406c8e0068365f7dcf8f35402",
+          "message": "A task is passed its chat's start without the sandbox only by the person's answer (#7612 part 2) (#9837)\n\n* Tests: a task passed its chat's start without the sandbox, only down an unbroken chain of one persona\n\nA root's own-persona task waits for the person's answer; a yes starts it without the sandbox and\nKeep them sandboxed starts it in it. Unanswered for 10 minutes it starts sandboxed, and an answer\nafter applies to later tasks. The chain breaks at a sandboxed chat, another persona, a handoff or\nthe person's own dispatch, and never resumes. A task on a pool is never asked, and a policy that\nholds the sandbox (locked, never, strict) wins over an answer. One question lists each task once.\nRed until the next commit.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A chat without the sandbox passes it on to its own persona's tasks, down an unbroken chain\n\npurlis_core::sandbox::passon decides what a task starts under: the root's answer, read only where\nthe asking chat runs without the sandbox now as a root or by its root's answer, and the task is a\nchat's task for its own persona. A pool and a policy that holds the sandbox come first and ask\nnothing. The question lapses after 10 minutes.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: a root's own-persona task waits on the person's one answer, and a run's end forgets it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A chat the person started without the sandbox asks once before passing it on to its own persona's tasks\n\nThe tasks wait for the answer, start sandboxed after ten minutes unanswered,\nand forget it when the root's run ends. Under a policy that holds the sandbox,\nor on a pool, nothing is asked.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the question about a chat's tasks' sandbox, its keyboard path and its menu row\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The window asks once, on the chat's pane and in Asks, before a chat's tasks run without the sandbox\n\nThe tab's sandbox mark says which way it went, and the chat's Restart menu\nchanges it. Running them asks twice; keeping them sandboxed is one press.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* ADR 0067 amended: a chat without the sandbox passes it on to its own tasks by one answer\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the generated settings are withdrawn only when the project file is gone on a settled tree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Withdraw the generated settings only when the project file is gone on a settled tree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Asks is handed the chats' questions about their tasks' sandbox, and the read waits for the rows or settings to move\n\nSo a settings change, a focus or time away draws Asks no more than before.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Story baselines for the question about a chat's tasks' sandbox, as the pull request's run drew them\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A task is passed a start without the sandbox only as the persona its root started as, and one question holds at most 16 tasks\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The pass-on holds its root's persona from its start, ends with its program, lets lapsed tasks start sandboxed, reads a pool as the start does, and takes its clock from a test\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The question names its tasks only in its list, and a chat's menu answers it only while no task waits\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Withdraw a workspace folder's generated settings, too, only when the project file is gone on a settled tree\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* ADR 0067 amendment: the persona held from the root's start, a program's end, the lapse and the bound\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* The UI RPC client carries the root's types too\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: a task's start is read by the pass-on's record, which holds where no sandbox backend is\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* A task let go by a lapse carries it through every wait, and a task of the same name with another brief waits as its own\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the pool, persona and chain cases assert their outcome, the answer stays window-only, and a refusing log or a policy answers nothing\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Story baselines for the question's changed list, as the pull request's run drew them\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n* Tests: the root's persona above a task of another persona is refused by the cycle rule, and a sandboxed chat of another persona passes nothing on\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3VF30VX1WWGKDHHFN29ZWN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T20:51:56Z",
+          "tree_id": "df64a92f9c798f78ee424cd608c30623e0d60f6c",
+          "url": "https://github.com/purlis/purlis/commit/0bf63713cd2f8f0406c8e0068365f7dcf8f35402"
+        },
+        "date": 1797630731905,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 42, 40, 42, 42, 40, 38, 42, 43 ms; worst 46 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 47, 42, 45, 43, 44, 46, 42, 42, 44 ms; worst 53 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 49, 49, 50, 51, 59, 50, 51, 51, 49 ms; worst 59 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 34, 49, 51, 47, 51, 66, 49, 45, 50, 50 ms; worst 66 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 40, 46, 39, 35, 44, 42, 38, 43 ms; worst 47 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 310,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 307, 310, 311, 309, 329, 327, 304, 310, 324 ms; worst 329 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 64, 47, 40, 42, 45, 46, 52, 47, 58, 47 ms; worst 64 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 123, 133, 143, 125, 124, 122, 152, 127, 126 ms; worst 152 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 41, 41, 42, 38, 37, 38, 38, 40, 41 ms; worst 43 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 38, 38, 35, 40, 38, 41, 40, 39, 37 ms; worst 41 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 38, 41, 48, 42, 45, 42, 43, 42, 44 ms; worst 48 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 44, 38, 42, 38, 43, 41, 43, 40, 43 ms; worst 58 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 42, 43, 43, 45, 51, 40, 42, 41 ms; worst 51 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 268.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 267, 260, 279, 260, 272, 272, 264, 262, 284 ms; worst 284 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 52, 43, 46, 40, 53, 40, 49, 44, 45 ms; worst 53 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 131,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 130, 128, 129, 129, 134, 132, 146, 154, 127 ms; worst 154 ms; commit 0bf63713cd2f8f0406c8e0068365f7dcf8f35402, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
