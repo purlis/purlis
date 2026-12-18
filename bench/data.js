@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797623000832,
+  "lastUpdate": 1797628064548,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80136,6 +80136,48 @@ window.BENCHMARK_DATA = {
             "value": 101.74390600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.333, 101.603, 101.744, 101.925, 102.543 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5ae0de8b831d8041b44cf975e805d7c2e39edafe",
+          "message": "T14: pool and vault leftovers (#9729, #9747, #9739, #9741, #9740) (#9834)\n\n* Forge route: a chat refused for want of a sign-in is told why (#9729)\n\nThe proxy's credential source now says why it last had no credential\n(CredentialSource::none_said), and ForgeProxy::refused_said tells a proven\nchat that sentence for NoCredential. The app's ProjectCredentials answers it\nfrom its last failure on the host, cleared by a credential had since.\nRoutes::refusal_message had no caller and is gone; its tests now read what\nthe chat is sent.\n\nCloses #9729\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* Changelog: a chat refused for want of a sign-in is told why (#9729)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* A lone optional value is refused, and stdin's value stays wiped (#9747)\n\noptional = true on a tool's only value had no effect, since a run hands at\nleast one value: values_of now refuses it at load with a sentence. The\nplane format and the secrets doc say so.\n\nIo::read_stdin now returns a Zeroizing<String>, and wipe::text_of turns the\nwiped byte buffer into text in the same buffer, so purlis secret set holds\none wiped copy from the read to the store (--from-file too).\n\nCloses #9747\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* A forgotten project's pool tool Allows go with it (#9739)\n\nOptIns::forget_project takes every standing Allow of a tool kept for the\nproject out of the sealed set (and out of this run's memory), and\nmachine::forget_project calls it, so the window's Forget and the CLI's\nalike leave no Allow for a project that is gone. A login's opt-in is every\nproject's and stays.\n\nA workspace is a folder of its project, and an Allow is kept per project,\npersona, tool and pool, so removing a workspace leaves nothing of its own\nin the set.\n\nCloses #9739\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* Kept pool tool Allows say a new seal key broke them (#9741)\n\nThe pool answers' anchor kind (pool-allows-live) is now one of the kinds\nMake a new key lists as replaced, so purlis can vouch that a kept tool\nAllow stopped counting because of the new key. tool_standing then answers\nChanged with Thing::SealKey for a tool that had an Allow kept, and the Ask\nsays purlis made a new seal key on this machine. Only words rest on it:\nnothing is allowed on what an unverified entry says.\n\nA login's opt-in still asks again with no reason: left as a ticket.\n\nCloses #9741\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* Always allow on a pool tool says when it holds for this run only (#9740)\n\nOptIns::allow_tool now answers whether the Allow was kept on this machine,\nand ToolGranted says whether it lasts. The run tells the press what came of\nits Always allow (PoolTools::answer_always_told): kept, held for this run\nof the app only, or not kept because the pool changed or the command went.\nThe press says the last two on the pane, and records a removal after the\ngrant where nothing was kept, so the record matches what was kept. The\nAllowed list's row says when an Allow holds for this run only.\n\nCloses #9740\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* Always allow's audit closure moves its target's borrow (#9740)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* Always allow's outcome is a Keeping, and answer_always is the tests' (#9740)\n\nClippy: a variant may not end with its enum's name, and answer_always has\nno caller outside the tests now that the press uses answer_always_told.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* A chat is told only sentences written for it when it has no sign-in (#9729)\n\nSlice C's own sentence goes to the chat for a sign-in that ended, a forge\nout of reach or a token past its date. For no credential and for one\npurlis cannot use, the chat gets this module's words for the state: C's\nsentence there can name a file of the config folder or quote it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* Every tool Allow a new seal key broke keeps saying so, and only until the set is written (#9741)\n\nThe set's first rewrite since the new key dropped every entry that did not\nverify, so only the first broken Allow kept the new-key words. That rewrite\nnow carries each broken tool Allow over as a sealed tool-before-a-new-key\nentry, which the Ask reads as Changed by the seal key and which goes as the\ntool's Allow would. The vouch for the set as a whole holds only while the\nset is unanchored since the new key, and the replaced-key list drops the set\nafter that write, so an entry put in the file later is never said to be the\nperson's Allow.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* A forgotten project's Allows the store could not take out are said to still stand (#9739)\n\nforget_project reads the store on its own, so a removal it could not write,\nnor drop the file for, nor void in the keyring, holds nowhere. The log said\nit held until a restart; it now says the Allows still stand.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* An Always allow held for this run goes through and says so, and only its own press is told (#9740)\n\nThe press answered an Allow held for this run of the app only as an error,\nthough the run was allowed and sent. It now answers it as one that went\nthrough, with its sentence and the Allowed list named, as Keep blocked does\n(VaultAnswered). The press's hearing is set while the Ask is held, so a\nsecond press, which finds no Ask, no longer takes the first one's answer.\n\nbindings.ts is written to what tauri-specta writes for that type (as for\nkeepVaultBlocked); its out-of-date test checks it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n* The sign-in failure's import moves with it (#9729)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA3X0J0WR2RVEFVTN7JDTHPK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T19:13:23Z",
+          "tree_id": "2182e4e82158d7cb39ff9a626341077b500392ad",
+          "url": "https://github.com/purlis/purlis/commit/5ae0de8b831d8041b44cf975e805d7c2e39edafe"
+        },
+        "date": 1797628052115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6837565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.671, 0.678, 0.684, 0.684, 0.689 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.568734499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.496, 16.568, 16.569, 16.756, 16.964 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.53247250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.446, 101.493, 101.532, 101.941, 102.349 ms"
           }
         ]
       }
