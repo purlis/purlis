@@ -4115,6 +4115,55 @@ mod tests {
         assert!(!mirrored_path(".claude/agentsx/a.md"));
     }
 
+    /// **The project's settings are taken for gone only on a settled tree**: while git is part
+    /// way through a pull, a merge or a rebase it may have taken the file away to write it back,
+    /// so nothing is withdrawn then, nor where the file is back after a short settle.
+    #[test]
+    fn the_generated_settings_are_withdrawn_only_when_the_project_file_is_gone_on_a_settled_tree() {
+        let (_dir, plane, _tree, _record) = mirrored_once(SETTINGS, "{}\n");
+        let git = plane.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+
+        // The control: gone, with git at rest, and still gone after the settle.
+        assert!(stopped_generating_after(&plane, || {}));
+
+        // Git is writing the tree: its index is locked, or a merge or rebase is under way.
+        for busy in ["index.lock", "MERGE_HEAD", "rebase-merge", "rebase-apply"] {
+            let at = git.join(busy);
+            if busy.starts_with("rebase") {
+                std::fs::create_dir_all(&at).unwrap();
+            } else {
+                std::fs::write(&at, "").unwrap();
+            }
+            assert!(git_is_rewriting(&plane), "{busy}");
+            assert!(!stopped_generating_after(&plane, || {}), "{busy}");
+            if busy.starts_with("rebase") {
+                std::fs::remove_dir_all(&at).unwrap();
+            } else {
+                std::fs::remove_file(&at).unwrap();
+            }
+        }
+        assert!(!git_is_rewriting(&plane));
+
+        // Git starts writing during the settle.
+        let lock = git.join("index.lock");
+        assert!(!stopped_generating_after(&plane, || {
+            std::fs::write(&lock, "").unwrap();
+        }));
+        std::fs::remove_file(&lock).unwrap();
+
+        // The file is back after the settle: a pull wrote it again.
+        assert!(!stopped_generating_after(&plane, || {
+            write_into(&plane, SETTINGS, "{}\n").unwrap();
+        }));
+    }
+
+    #[test]
+    fn a_folder_that_is_no_checkout_is_never_taken_for_one_git_is_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!git_is_rewriting(dir.path()));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_mirror_reached_through_a_link_is_never_read_or_removed() {
