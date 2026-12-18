@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797553936346,
+  "lastUpdate": 1797574128648,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -38080,6 +38080,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 147, 108, 131, 133, 126, 123, 119, 128, 124, 123 ms; worst 147 ms; commit 46324daa660967119deb58b56884f74d2276f8ee, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "456c27686b9393ebc1ceb657a1f9c23ffc7194ef",
+          "message": "Train E: where a task works, and restart without the sandbox (#9733, #9734, #3912, #9727, #7612, #9770) (#9808)\n\n* Ask a persona works where you picked, and --in here says this chat's folder\n\nThe core takes the word here for the asking chat's folder, for a persona that isolates too.\nThe dialog always sends a word. One new window command, ask_places, says whether the persona\nisolates and whether a branch can be cut, so the dialog opens on the branch for such a\npersona, or on this chat's folder with why.\n\nA recorded contract moved on purpose: the refusal of an unknown --in now lists here.\n\nCloses #9733\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* A default branch that gives way says why: no repo, or several\n\nWhere the asking chat's workspace holds several clones, the note names them and how to pick\none, where it said the chat works in no repo. The note for no repo is unchanged.\n\nCloses #9734\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Tests: a chat restarts without the sandbox from anywhere it is shown, after one question\n\nOne catalogue action and one dialog (tab menu, Chats row, palette, a dispatch's more menu, a\nsandbox ask's more menu and a block's Notice), the reason kept on the trust event up to 400\ncharacters, the row off with its reason, and the way back into the sandbox from the same place.\nRed until the next commit.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Ask a persona: one control for where it works, the repo it is cut from and where it runs\n\nWhere a workspace holds several repos the dialog asks which one. Another workspace can be\ngiven a branch of its own. Runs on offers the pools this machine keeps, its default says what\nit comes to, and the button names the pool a press would use. One core answer, ask_places,\nsays all of it, so a place the core would refuse is off with the core's sentence. The table\nis in handoff.md.\n\nCloses #3912\nCloses #9727\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* A chat restarts without the sandbox from anywhere it is shown, after one question\n\nOne catalogue row, in the chat's list on every surface and in the palette, opens one dialog; a\nsandbox block's Notice opens the same one in place of restarting on a press. The reason typed\nis on trust.sandbox.off, up to 400 characters. chats_level_why says which way a restart could\nswitch each chat and what holds it, so a held row is off with its reason, and a chat running\nwithout the sandbox is offered the way back in the same place.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Dispatch leftovers: a pass-on with a new note is refused, back-offs are jittered, and two pins are back\n\nA second pass-on with another note was answered as done and the note dropped. The window said\na workspace held several repos or none by that name, whichever it was. Log lines called a\nhandoff a task. A late-answered tell is pinned as asked once, and a sandboxed hook with no app\nas printing nothing and leaving the file.\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Tests: Say why puts the keyboard in a labelled box and never drops what was typed\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Say why puts the keyboard in a labelled box and never drops what was typed\n\nOnly Escape closes the box. Pressed again, Say why goes back to it. The label and the line under it\nstay while the person types, and the box has the focus ring's own room.\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Tests: the Doctor opens a vault's tab once, on the control its row names\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* The Doctor opens a vault's tab once, on the control its row names\n\nAn ask for a vault's tab is shown once, however often the view's way to show a tab changes. The\nkeyboard goes to the empty token box, or to Remove it again where none is empty, and a message\nnaming that press links to it. The row names the vault, the service and the account of a token\nleft behind, and the app reads the row's name and its tabs from the core, through one Ctx.\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Tests: a clone under repos/ keeps its pointer, and no persona's action reads as a repo's tour\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* A clone under repos/ keeps its pointer, and no persona's action reads as a repo's tour\n\nThe First task tab reads a clone's workspace past the repos/ folder it is in. A persona's action\noffered on a workspace is refused where its label starts with Explain, which is purlis's own\nthere (ADR 0061, amended 2026-12-17).\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* A sandboxed chat is told the button's new words, Restart without the sandbox\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Two build errors: a story query takes no type argument, and a pass-on drops the number it is given\n\nRefs #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Ask a persona's stories wait for the dialog's fade before they read its words\n\nIn a slow WebKit cell the line was checked while the dialog was still fading in.\n\nRefs #9727\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Train D2 CI: the tasks' reason box says all in its label, and the tests meet the window as it is\n\nA field's quiet help is under 4.5:1 on a trouble Notice's wash, so Say why's words are its label.\nThe tests: the restart's fourth argument, a core that answers chats_noticed as the real one does,\nthe chat's whole name in the dialog, one task without the sandbox in the menu model's world, the\nmenu's row waited for until it is drawn, and the new dialog in both lists that hold every one.\n\nRefs #7612, #9770\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* A chat's restarts are one row, Restart ▸, so its list stays ten rows at most\n\nRestart chat and the restart that switches its sandbox are folded as the ways to stop are. A chat\nwith one of them alone keeps the plain row, in the same place. The palette keeps the full words,\nand a row that is off still says why inside the submenu.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Ask a persona holds the default it showed, names the repo, and picks nothing before it has read (#9727, #9733)\n\nAn ask left on its place's default is refused where that default has changed since the dialog read it. A branch's word names its repo even where there is one. The places are off until the core has said them. Three sentences say what is known.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Ask a persona's window tests wait for the places before they read a radio (#9727)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Restart without the sandbox: what the dialog promises holds, and a wake says it is sandboxed again\n\nFrom the train's review. The guards sentence is conditional, as Codex runs none until trusted there.\nA chat with no conversation is refused, as any restart of it is, and its row says so and comes on\nonce its first turn names one. A reason that holds a secret is refused, and is masked wherever one\nis kept. Waking a chat that ran without the sandbox says it runs in it again. The refusals under\npolicy and on a pool are driven through the restart itself: the chat stays open as it was. The\ndialog says what is dropped, and the row says policy, whoever set it.\n\nRefs #7612\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27YDAXG5CRJCXYTDK1813D\nPurlis-Persona: steward\n\n* Story pictures of Ask a persona, the restart without the sandbox and the tasks' blocks Notice, as CI drew them (#9727, #7612, #9770)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* The window's generated client has the ask's new type, and the test's pool has a runner to start on (#9727)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* ask_places has its answer class, and the bindings are as generated (#9727)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* The Restart submenu's stories open it once the menu it stands beside has settled (#7612)\n\nIts words were drawn a pixel higher or lower run to run.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Ask a persona's stories press Ask from the keyboard, so no hover is in their pictures (#9727)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* A refused restart without the sandbox leaves the keyboard on its answer (#7612)\n\nThe answer was disabled while it worked, which drops the focus to the page. It is unavailable instead, as a busy answer is, and still runs once.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Story pictures of the Restart submenu once settled, a refused restart that keeps its focus, and Ask pressed from the keyboard (#7612, #9727)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* Main's test of a pool chat's restart without the sandbox gives the reason the restart now takes (#7612)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* The restart story's step says what the keyboard pressed, in the window's words (#7612)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n* ask_places is classed once, as Unmeasured: it goes through the door (#9727)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA27X2TG4WHG6A8B06QMMDJ7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T05:00:42Z",
+          "tree_id": "4070e53219c6a8aee8f5b789c19101c572f41132",
+          "url": "https://github.com/purlis/purlis/commit/456c27686b9393ebc1ceb657a1f9c23ffc7194ef"
+        },
+        "date": 1797574109777,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 40, 37, 43, 41, 39, 43, 44, 43 ms; worst 45 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 45, 42, 46, 45, 42, 42, 44, 43, 43 ms; worst 53 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 74, 52, 50, 51, 66, 52, 46, 51, 50, 50 ms; worst 74 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 54, 50, 49, 50, 58, 47, 50, 50, 49 ms; worst 58 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 57, 42, 37, 49, 34, 41, 38, 41, 38 ms; worst 57 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 313.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 315, 314, 311, 328, 313, 313, 313, 310, 324, 339 ms; worst 339 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 47, 49, 51, 53, 42, 41, 46, 41, 45 ms; worst 53 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 128, 128, 128, 126, 122, 129, 127, 128, 125, 124 ms; worst 129 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 39, 40, 41, 38, 41, 39, 41, 39 ms; worst 46 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 41, 41, 39, 39, 37, 40, 40, 39, 40 ms; worst 41 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 41, 42, 44, 43, 45, 45, 40, 44 ms; worst 45 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 35, 39, 43, 43, 42, 43, 43, 43, 41 ms; worst 57 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 51, 42, 44, 40, 41, 43, 44, 42 ms; worst 51 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 276, 263, 263, 264, 255, 255, 264, 271, 263, 256 ms; worst 276 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 42, 50, 51, 42, 39, 44, 67, 45 ms; worst 67 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 133.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 126, 161, 128, 153, 132, 135, 124, 117, 137 ms; worst 161 ms; commit 456c27686b9393ebc1ceb657a1f9c23ffc7194ef, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
