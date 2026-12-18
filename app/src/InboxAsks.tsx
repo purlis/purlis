@@ -316,6 +316,8 @@ export const DECISIONS: ReadonlySet<Shown["source"]> = new Set<Shown["source"]>(
   "let-chat-push",
   // A dispatch that names a pool, approved on its row once or kept (#9677).
   "pool-move",
+  // A dispatch a chat on a pool's runner asked for, approved or refused on its row (#9922).
+  "runner-dispatch",
 ]);
 
 /** The option id only a block loop's pause offers: its lead, Tell it to stop trying (`pauses.rs`). */
