@@ -3384,10 +3384,9 @@ impl Inward<'_> {
         if line.near && quoted_substitution_names_one(&stripped) {
             return Some(HANDED_REASON.to_owned());
         }
-        // A variable whose value is a substitution kept as text, which takes a backslash or an
-        // apostrophe to write, runs it wherever a builtin's own expansion reads it, however its
-        // quotes were written; a substitution the shell ran left its output, not its text.
-        if line.near && stripped.contains(['\\', '\'']) && runs_a_named_substitution(&segments) {
+        // A variable whose value is a substitution kept as text runs it wherever a builtin's
+        // own expansion reads it; a substitution the shell ran left its output, not its text.
+        if line.near && runs_a_named_substitution(&segments, &stripped) {
             return Some(HANDED_REASON.to_owned());
         }
         // Which segments hand their output on to a program that may open the names in it.
@@ -3974,45 +3973,202 @@ fn quoted_substitution_names_one(text: &str) -> bool {
     single && runs_a_named(&text[start..])
 }
 
-/// Whether the text of `segments` keeps, as text, a command substitution that names a protected
-/// path or the state folder where a builtin's own expansion may run it (#9753): in a variable's
-/// value, where any other word names the variable (`${x@P}`, `${(e)x}`, an arithmetic name), or
-/// in a subscript (`a[…]`), which arithmetic evaluates. Its quotes are gone from the words, so
-/// however it was quoted, it is read the same. Read in the words' length.
-fn runs_a_named_substitution(segments: &[Vec<String>]) -> bool {
-    let runs_a_named = |text: &str| {
-        (text.contains("$(") || text.contains('`'))
-            && (names_one(text)
-                || text
-                    .split(|c: char| c.is_whitespace() || "\"'|;&()<>[]=`$".contains(c))
-                    .any(names_one))
+/// The outermost command substitutions written in `text` (`$(…)`, a backquoted one) that name a
+/// protected path or the state folder, each with its blanks, quotes and backslashes taken out,
+/// so a body is the same however it was quoted. Read once, in the text's length.
+fn named_bodies(text: &str) -> Vec<String> {
+    let squeezed = |body: &str| -> String {
+        body.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '"' | '\\'))
+            .collect()
     };
-    let mut runs: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    let mut assigning: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
-    for (at, seg) in segments.iter().enumerate() {
-        for (k, word) in seg.iter().enumerate() {
-            if word
-                .find('[')
-                .is_some_and(|open| runs_a_named(&word[open..]))
-            {
-                return true;
+    let names = |body: &str| {
+        names_one(body)
+            || body
+                .split(|c: char| c.is_whitespace() || "\"'|;&()<>[]=`$\\".contains(c))
+                .any(names_one)
+    };
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut open_at = 0usize;
+    let mut backquoted: Option<usize> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let (at, c) = chars[i];
+        let next = chars.get(i + 1).map(|(_, c)| *c);
+        if c == '`' && depth == 0 {
+            match backquoted.take() {
+                Some(from) => {
+                    if names(&text[from..at]) {
+                        out.push(squeezed(&text[from..at]));
+                    }
+                }
+                None => backquoted = Some(at + 1),
             }
-            if let Some((left, value)) = word.split_once('=') {
-                let name = left.strip_suffix('+').unwrap_or(left);
-                if is_a_name(name) && runs_a_named(value) {
-                    runs.insert(name);
-                    assigning.insert((at, k));
+        } else if c == '$' && next == Some('(') {
+            if depth == 0 {
+                open_at = at + 2;
+            }
+            depth += 1;
+            i += 1;
+        } else if c == '(' && depth > 0 {
+            depth += 1;
+        } else if c == ')' && depth > 0 {
+            depth -= 1;
+            if depth == 0 && names(&text[open_at..at]) {
+                out.push(squeezed(&text[open_at..at]));
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Whether the text keeps, as text, a command substitution that names a protected path or the
+/// state folder where a builtin's own expansion may run it (#9753): in a variable another word
+/// reads (`${x@P}`, `${(e)x}`, an arithmetic name), or in a subscript (`a[…]`), which arithmetic
+/// evaluates. A substitution is kept as text where the shell does not run it, which the walk of
+/// `stripped`'s substitutions says, never its quotes. A variable takes the text however the
+/// shell sets it: an assignment in any builtin's words, an array, `+=`, `printf -v`, `read`,
+/// `mapfile` or `readarray` on a line that keeps it, and a name or a nameref set to such a
+/// variable's name.
+fn runs_a_named_substitution(segments: &[Vec<String>], stripped: &str) -> bool {
+    use std::collections::{HashMap, HashSet};
+    let written = named_bodies(stripped);
+    if written.is_empty() {
+        return false;
+    }
+    let mut left: HashMap<String, usize> = HashMap::new();
+    for body in written {
+        *left.entry(body).or_default() += 1;
+    }
+    let inward = crate::shellsubst::every_substitution(stripped);
+    if !inward.too_big {
+        for ran in &inward.texts {
+            for body in named_bodies(&format!("$({ran})")) {
+                if let Some(count) = left.get_mut(&body) {
+                    *count = count.saturating_sub(1);
                 }
             }
         }
     }
-    !runs.is_empty()
+    if left.values().all(|count| *count == 0) {
+        return false;
+    }
+    let carries = |word: &str| !named_bodies(word).is_empty();
+    let mut holders: HashSet<String> = HashSet::new();
+    let mut defining: HashSet<(usize, usize)> = HashSet::new();
+    let mut links: Vec<(String, String)> = Vec::new();
+    for (at, seg) in segments.iter().enumerate() {
+        let it = shellwrap::split_env_chdir(seg);
+        let base = base_lower(&it.prog);
+        let offset = seg.len().saturating_sub(it.argv.len());
+        let mut array: Option<String> = None;
+        for (k, word) in seg.iter().enumerate() {
+            if let Some(name) = &array {
+                if carries(word) {
+                    holders.insert(name.clone());
+                }
+                if word.ends_with(')') {
+                    array = None;
+                }
+                continue;
+            }
+            if word.find('[').is_some_and(|open| {
+                word[..open]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && carries(&word[open..])
+            }) {
+                return true;
+            }
+            let Some((name, value)) = word.split_once('=') else {
+                continue;
+            };
+            let name = name.strip_suffix('+').unwrap_or(name);
+            let name = name.split('[').next().unwrap_or(name);
+            if !is_a_name(name) {
+                continue;
+            }
+            defining.insert((at, k));
+            if carries(value) {
+                holders.insert(name.to_owned());
+            }
+            if value.starts_with('(') && !value.ends_with(')') {
+                array = Some(name.to_owned());
+            } else if is_a_name(value) {
+                links.push((name.to_owned(), value.to_owned()));
+            }
+        }
+        // The names `printf -v`, `read`, `mapfile` and `readarray` set.
+        let args = it.argv.get(1..).unwrap_or_default();
+        let mut named: Vec<(usize, String)> = Vec::new();
+        match base.as_str() {
+            "printf" => {
+                for (k, w) in args.iter().enumerate() {
+                    if let Some(name) = w.strip_prefix("-v").filter(|name| !name.is_empty()) {
+                        named.push((k, name.to_owned()));
+                    } else if w == "-v"
+                        && let Some(name) = args.get(k + 1)
+                    {
+                        named.push((k + 1, name.clone()));
+                    }
+                }
+                if !args.iter().any(|w| carries(w)) {
+                    named.clear();
+                }
+            }
+            "read" | "mapfile" | "readarray" => {
+                // Options that take a value as the next word, for each.
+                let valued: &[&str] = if base == "read" {
+                    &["-d", "-p", "-u", "-n", "-N", "-t", "-i"]
+                } else {
+                    &["-d", "-u", "-n", "-O", "-s", "-c", "-C"]
+                };
+                let mut skip = false;
+                for (k, w) in args.iter().enumerate() {
+                    if skip {
+                        skip = false;
+                    } else if w.starts_with('-') {
+                        skip = valued.contains(&w.as_str());
+                    } else {
+                        named.push((k, w.clone()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (k, name) in named {
+            let name = name.split('[').next().unwrap_or(&name);
+            if is_a_name(name) {
+                defining.insert((at, offset + 1 + k));
+                holders.insert(name.to_owned());
+            }
+        }
+    }
+    // A name set to a holder's name reads it, indirectly (`${!r}`) or as a nameref.
+    // Walked once over the links, so a line of many is read in its length.
+    let mut by_target: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (name, target) in &links {
+        by_target.entry(target).or_default().push(name);
+    }
+    let mut todo: Vec<String> = holders.iter().cloned().collect();
+    while let Some(target) = todo.pop() {
+        for name in by_target.remove(target.as_str()).unwrap_or_default() {
+            if holders.insert(name.to_owned()) {
+                todo.push(name.to_owned());
+            }
+        }
+    }
+    !holders.is_empty()
         && segments.iter().enumerate().any(|(at, seg)| {
             seg.iter().enumerate().any(|(k, word)| {
-                !assigning.contains(&(at, k))
+                !defining.contains(&(at, k))
                     && word
                         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                        .any(|name| runs.contains(name))
+                        .any(|name| holders.contains(name))
             })
         })
 }
