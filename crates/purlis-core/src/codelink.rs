@@ -1935,6 +1935,16 @@ fn held_to_offer(
         Some(bundle) => heads_of(repo, bundle).map_err(|why| why.to_string())?,
         None => Vec::new(),
     };
+    // Each name the header gives is one a fetch may keep, before git is given it in a refspec.
+    if let Some(one) = carries
+        .iter()
+        .find(|one| carried(&one.name).is_err() && !crate::files::turns::a_turn_ref(&one.name))
+    {
+        return Err(format!(
+            "the runner sent `{}`, which is not a branch, so nothing was fetched",
+            one.name
+        ));
+    }
     none_unoffered(repo, heads, &carries, offered)?;
     if let Some(bundle) = bundle
         && !carries.is_empty()

@@ -136,8 +136,9 @@ pub struct LeftBehind {
 }
 
 /// **Pool `pool` is forgotten in the clone at `repo`**: its notes ([`SENT_TO`]), its marks
-/// ([`AT_RUNNER`], [`RAN_AT_RUNNER`]) and the branches that came back from it go, and each branch
-/// whose commit no local branch reaches is kept under [`LEFT`]. Answers those kept.
+/// ([`AT_RUNNER`], [`RAN_AT_RUNNER`]), its runner's turns and the branches that came back from it
+/// go, and each branch whose commit neither a local branch nor an earlier forget of the name
+/// reaches is kept under [`LEFT`]. Answers those kept.
 ///
 /// Where the clone has a remote of the pool's own name, `refs/remotes/<pool>/` is the remote's,
 /// and nothing of it is touched. All of it is one git transaction: a branch a fetch moved since
@@ -154,6 +155,7 @@ pub fn forget_pool(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
             &format!("{AT_RUNNER}{pool}/"),
             &format!("{RAN_AT_RUNNER}{pool}/"),
             &format!("{SENT_TO}{pool}/"),
+            &crate::files::turns::copies_of(pool),
         ],
     )? {
         updates.push_str(&format!("delete {} {}\n", mark.name, mark.oid));
@@ -166,7 +168,7 @@ pub fn forget_pool(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
             let Some(branch) = one.name.strip_prefix(&came) else {
                 continue;
             };
-            if !a_branch_reaches(repo, &one.oid)? {
+            if !already_kept(repo, pool, &one.oid)? {
                 updates.push_str(&format!(
                     "create {LEFT}{pool}/{forget}/{branch} {}\n",
                     one.oid
@@ -195,8 +197,9 @@ pub fn forget_pool(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
     Ok(kept)
 }
 
-/// Whether a local branch of `repo` reaches commit `oid`.
-fn a_branch_reaches(repo: &Path, oid: &str) -> Result<bool, Refused> {
+/// Whether commit `oid` is kept in `repo` with no copy: a local branch reaches it, or what an
+/// earlier forget of `pool`'s name kept does.
+fn already_kept(repo: &Path, pool: &str, oid: &str) -> Result<bool, Refused> {
     let ran = run(
         repo,
         &[
@@ -205,6 +208,7 @@ fn a_branch_reaches(repo: &Path, oid: &str) -> Result<bool, Refused> {
             "--format=%(refname)",
             &format!("--contains={oid}"),
             HEADS,
+            &format!("{LEFT}{pool}/"),
         ],
     )?;
     if !ran.ok() {
