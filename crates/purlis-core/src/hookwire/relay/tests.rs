@@ -2388,7 +2388,7 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
     }
     fn identity(dir: &std::path::Path) {
         git(dir, &["config", "user.name", "Person"]);
-        git(dir, &["config", "user.email", "person@example.invalid"]);
+        git(dir, &["config", "user.email", "person"]);
         git(dir, &["config", "commit.gpgsign", "false"]);
     }
     let dir = tempfile::tempdir().unwrap();
