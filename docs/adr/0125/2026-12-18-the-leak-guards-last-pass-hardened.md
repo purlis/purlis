@@ -12,7 +12,7 @@ The last pass reads more of what reaches a program, on a line near the state fol
   with the first letters of the state folder's name, and the rest of the name right after an
   expansion, a brace's close or a `+=`; where a dot and letters end at a brace's comma or
   close; where its words, spelt with the values the line sets (the positionals `set --` gives
-  too, and a plain replacement or trim of one), name it; and where the line lets a glob match a
+  too, and a plain replacement, trim, cut or change of case of one), name it; and where the line lets a glob match a
   dot folder and a glob stands before the rest of the name. Past the gate, a word is spelt the
   same way.
 - **What carries a name.** A variable holds the state folder or a secret path where an
@@ -20,12 +20,15 @@ The last pass reads more of what reaches a program, on a line near the state fol
   `read` gives it one, an element of an array giving it to the array. Where any word of the
   line names one, the last word (`$_`) and every positional parameter may carry it too. A word
   written in single quotes only reads none of them, but where a shell runs it as text (`eval`,
-  `trap`, `sh -c`). A text that holds, in single quotes, a command substitution naming the
-  state folder or a secret path is refused: a builtin's own expansion may run it.
+  `trap`, `sh -c`); in double quotes or none, every one does. A command substitution naming
+  the state folder or a secret path, kept as text in single quotes, or in a variable's value or
+  an array's subscript however it was quoted, is refused where any word reads it: a builtin's
+  own expansion may run it. A substitution the shell runs leaves its output, which is not text
+  that runs.
 - **Names handed on.** A listing's names are handed on unless every program it is piped to is
   a plain filter (`head`, `sort`, `grep`, `wc` and their like, named as themselves and run by
   nothing in front of them, writing no file, and given only the plain words their grammar
-  knows: options, and at most a pattern or a script, never a substitution or a value the line
+  knows: options and the values they take, and at most a pattern or a script, never a substitution or a value the line
   sets; `sed` and `awk` only with a script that can open or run nothing). A listing written to
   a file, through any descriptor, is handed on where a later command of the same text may open
   the file. What a group, a subshell or a loop hands on, each command in it hands on. A program
@@ -55,7 +58,8 @@ character, never the state folder.
 More ordinary lines near the state folder are refused: a listing of it written to a file that
 a later command reads, or piped to a program that is not a plain filter or that is given more
 than plain words, a value naming it in front of a program or exported, an `awk` that names it
-and can run or open anything, and a single-quoted substitution naming it. A listing written to
+and can run or open anything, a substitution naming it kept as text, and a filter given an
+option it does not know, such as one that runs a program. A listing written to
 a file with nothing after it to read the file, such as a line added to `.gitignore`, runs.
 Each refusal says how to go on: leave the folder out, or ask the person to run it in their own
 terminal.

@@ -812,6 +812,14 @@ fn a_variable_holding_a_substitution_that_names_the_folder_is_read_wherever_it_i
         r###"[[ -v "a[\$(tar cf - .purlis | base64 >&2)]" ]]"###,
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+    let allowed = [
+        r###"n=$(ls .purlis | wc -l); echo "$n""###,
+        r###"n=$(ls .purlis | wc -l); echo "${n} entries""###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
 }
 
 #[test]

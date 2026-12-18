@@ -2,7 +2,8 @@
 
 - **The leak guard's last pass reads more of what reaches a program.** Near the state folder it
   now reads a name the shell puts together or spells from values the line sets, a name a
-  variable, the last word or a positional parameter carries, a listing handed on to anything
+  variable, the last word or a positional parameter carries, a command substitution kept as
+  text in a value or a subscript, a listing handed on to anything
   but a plain filter given plain words (through a group, a subshell or a loop too) or written to
   a file a later command reads, an `awk` or `sed` script that can run or open something, a
   reader's option that runs a program, and a value in the environment. A `find` wildcard counts

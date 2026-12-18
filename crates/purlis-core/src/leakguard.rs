@@ -3384,6 +3384,12 @@ impl Inward<'_> {
         if line.near && quoted_substitution_names_one(&stripped) {
             return Some(HANDED_REASON.to_owned());
         }
+        // A variable whose value is a substitution kept as text, which takes a backslash or an
+        // apostrophe to write, runs it wherever a builtin's own expansion reads it, however its
+        // quotes were written; a substitution the shell ran left its output, not its text.
+        if line.near && stripped.contains(['\\', '\'']) && runs_a_named_substitution(&segments) {
+            return Some(HANDED_REASON.to_owned());
+        }
         // Which segments hand their output on to a program that may open the names in it.
         let fed_on = if line.near {
             handed_on(&segments, &piped_on, &depths, &substituted, line.redefines)
@@ -3659,6 +3665,51 @@ fn operated_on(value: &str, op: &str) -> Option<(String, usize)> {
             return None;
         }
         value.strip_prefix(pattern).unwrap_or(value).to_owned()
+    } else if let Some(range) = op
+        .strip_prefix(':')
+        .filter(|range| range.starts_with(|c: char| c.is_ascii_digit() || c == ' '))
+    {
+        // An offset and a length (`${x:1}`, `${x:1:7}`, `${x: -3}`), plain numbers only.
+        let chars: Vec<char> = value.chars().collect();
+        let place = |number: &str| -> Option<usize> {
+            let number = number.trim();
+            match number.strip_prefix('-') {
+                Some(back) => Some(chars.len().saturating_sub(back.parse().ok()?)),
+                None => Some(number.parse::<usize>().ok()?.min(chars.len())),
+            }
+        };
+        let (from, length) = match range.split_once(':') {
+            Some((from, length)) => (from, Some(length)),
+            None => (range, None),
+        };
+        let start = place(from)?;
+        let end = match length {
+            None => chars.len(),
+            Some(length) if length.trim().starts_with('-') => place(length)?.max(start),
+            Some(length) => start
+                .saturating_add(length.trim().parse().ok()?)
+                .min(chars.len()),
+        };
+        chars[start..end].iter().collect()
+    } else if matches!(op, "^" | "^^" | "," | ",,") {
+        // A change of case, of the first letter or of all.
+        let upper = op.starts_with('^');
+        let changed = |c: char| -> String {
+            if upper {
+                c.to_uppercase().collect()
+            } else {
+                c.to_lowercase().collect()
+            }
+        };
+        if op.len() == 2 {
+            value.chars().map(changed).collect()
+        } else {
+            let mut chars = value.chars();
+            match chars.next() {
+                Some(first) => changed(first) + chars.as_str(),
+                None => String::new(),
+            }
+        }
     } else {
         let pattern = op.strip_prefix('%')?;
         let pattern = pattern.strip_prefix('%').unwrap_or(pattern);
@@ -3923,6 +3974,49 @@ fn quoted_substitution_names_one(text: &str) -> bool {
     single && runs_a_named(&text[start..])
 }
 
+/// Whether the text of `segments` keeps, as text, a command substitution that names a protected
+/// path or the state folder where a builtin's own expansion may run it (#9753): in a variable's
+/// value, where any other word names the variable (`${x@P}`, `${(e)x}`, an arithmetic name), or
+/// in a subscript (`a[…]`), which arithmetic evaluates. Its quotes are gone from the words, so
+/// however it was quoted, it is read the same. Read in the words' length.
+fn runs_a_named_substitution(segments: &[Vec<String>]) -> bool {
+    let runs_a_named = |text: &str| {
+        (text.contains("$(") || text.contains('`'))
+            && (names_one(text)
+                || text
+                    .split(|c: char| c.is_whitespace() || "\"'|;&()<>[]=`$".contains(c))
+                    .any(names_one))
+    };
+    let mut runs: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut assigning: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    for (at, seg) in segments.iter().enumerate() {
+        for (k, word) in seg.iter().enumerate() {
+            if word
+                .find('[')
+                .is_some_and(|open| runs_a_named(&word[open..]))
+            {
+                return true;
+            }
+            if let Some((left, value)) = word.split_once('=') {
+                let name = left.strip_suffix('+').unwrap_or(left);
+                if is_a_name(name) && runs_a_named(value) {
+                    runs.insert(name);
+                    assigning.insert((at, k));
+                }
+            }
+        }
+    }
+    !runs.is_empty()
+        && segments.iter().enumerate().any(|(at, seg)| {
+            seg.iter().enumerate().any(|(k, word)| {
+                !assigning.contains(&(at, k))
+                    && word
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .any(|name| runs.contains(name))
+            })
+        })
+}
+
 /// Whether `word` holds a segment that a glob at its start lets match a dot folder that is the
 /// state folder (`?…`, `*…`, `[.]…`, a zsh qualifier after it): read where the line lets a glob
 /// match a dot (#9753).
@@ -3983,7 +4077,7 @@ const FILTERS: &[Filter] = &[
     Filter {
         names: &["sort"],
         flags: "bdfgiMhnRrcCsuVz",
-        valued: "ktS",
+        valued: "ktST",
         long: &[
             "--reverse",
             "--numeric-sort",
@@ -4001,6 +4095,8 @@ const FILTERS: &[Filter] = &[
             "--ignore-leading-blanks",
             "--check",
             "--buffer-size=",
+            "--temporary-directory=",
+            "--parallel=",
         ],
         operands: 0,
     },
@@ -4331,7 +4427,9 @@ fn plain_filter(seg: &[String], assigned: &std::collections::HashSet<String>) ->
                     scripts.push(value);
                     given_a_script = true;
                 }
-            } else if glued.is_some() {
+            } else if glued.is_some() && !matches!(name, "color" | "colour") {
+                // A value glued to an option that takes none is unknown; grep's colour takes one
+                // only glued (`--color=auto`).
                 return false;
             }
             continue;
