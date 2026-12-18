@@ -1,0 +1,616 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! A chat the person started without the sandbox passes it on to its own persona's tasks only by
+//! their answer, asked once, and only down an unbroken chain (#7612 part 2; ADR 0067 §7 as
+//! amended 2026-12-18).
+//!
+//! Against the app's own records on a pretend session host. A test settles what an answer let go
+//! itself, at the moment it names ([`crate::passon::settle`]).
+
+use super::*;
+
+/// A project with personas on a pretend session host, recording events, and a steward chat in
+/// `alpha` the person started without the sandbox: a root.
+fn a_root() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let planes = planes_on(&host).recording_events(Some(crate::hooks::Events::here(
+        purlis_core::eventlog::Recorder::new(
+            purlis_core::eventlog::Log::open(&plane.root.join("events"), "DEVICE").expect("a log"),
+            purlis_core::eventlog::ArgsKey::open(&plane.root.join("events")).expect("a key"),
+        ),
+    )));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let root = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
+    (plane, host, planes, id, held, root)
+}
+
+/// What the window draws of root `root`: which way it went, and the tasks waiting on it.
+fn shown_of(held: &Held, root: u32) -> crate::passon::PassOnShown {
+    crate::passon::shown(held)
+        .into_iter()
+        .find(|one| one.session == root)
+        .expect("a root")
+}
+
+/// **Whether task `task` was passed nothing**: no root's answer started it without the sandbox.
+/// Read from the pass-on's own record, not from how the run started, which on a system with no
+/// sandbox backend is without the sandbox for every chat.
+fn not_passed_on(held: &Held, task: u32) -> bool {
+    held.chats().pass_on().standing(task) == purlis_core::sandbox::passon::Standing::Neither
+}
+
+/// Settles what an answer let go now, telling the window of each chat that started: their
+/// sessions.
+fn settled(held: &Held, id: &PlaneId) -> Vec<u32> {
+    let started = Mutex::new(Vec::new());
+    crate::passon::settle(held, id, held.chats().pass_on().now(), &|arrived| {
+        started.lock().unwrap().push(arrived.session);
+    });
+    started.into_inner().unwrap()
+}
+
+#[test]
+fn a_roots_own_persona_task_is_held_for_the_person_and_nothing_starts() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let before = held.chats().open_now().len();
+
+    let (said, told) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+
+    assert_eq!(
+        said,
+        Answer::HeldForTheSandbox {
+            to: "steward".to_owned()
+        }
+    );
+    assert!(told.is_none());
+    assert_eq!(held.chats().open_now().len(), before, "nothing started");
+    let shown = shown_of(&held, root);
+    assert_eq!(shown.state, crate::passon::PassOnState::Asked);
+    assert_eq!(shown.waiting, vec!["tidy up".to_owned()]);
+}
+
+#[test]
+fn a_task_that_joins_is_named_in_the_same_question() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    for name in ["measure the fetch", "read the CI log"] {
+        let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, name);
+        assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    }
+    assert_eq!(
+        crate::passon::shown(&held)
+            .iter()
+            .filter(|one| one.session == root)
+            .count(),
+        1,
+        "one question"
+    );
+    assert_eq!(
+        shown_of(&held, root).waiting,
+        vec!["measure the fetch".to_owned(), "read the CI log".to_owned()]
+    );
+}
+
+#[test]
+fn run_starts_the_waiting_task_without_the_sandbox_and_it_passes_it_on_in_turn() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    let answered = crate::passon::answer(&held, root, true, &["tidy up".to_owned()]);
+    assert!(answered.is_ok(), "{answered:?}");
+    let started = settled(&held, &id);
+
+    assert_eq!(started.len(), 1, "{started:?}");
+    let task = started[0];
+    assert!(held.chats().started_unsandboxed(task), "passed on");
+    assert_eq!(
+        held.chats().pass_on().standing(task),
+        purlis_core::sandbox::passon::Standing::Inherited { root }
+    );
+    assert_eq!(shown_of(&held, root).state, crate::passon::PassOnState::Run);
+    assert!(
+        crate::passon::shown(&held)
+            .iter()
+            .all(|one| one.session != task),
+        "a task that inherited it is never a root of its own"
+    );
+    // Its next task follows the answer at once, asking nobody.
+    let (next, _) = dispatch(&held, &id, &Tickets::default(), task, None, "and the docs");
+    let Answer::Dispatched {
+        chat: grandchild, ..
+    } = next
+    else {
+        panic!("dispatched, not {next:?}");
+    };
+    assert!(held.chats().started_unsandboxed(grandchild));
+    assert!(!not_passed_on(&held, grandchild), "passed on");
+}
+
+#[test]
+fn keep_starts_the_waiting_task_sandboxed() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    crate::passon::answer(&held, root, false, &["tidy up".to_owned()]).expect("kept");
+    let started = settled(&held, &id);
+
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert!(not_passed_on(&held, started[0]));
+    assert_eq!(
+        held.chats().pass_on().standing(started[0]),
+        purlis_core::sandbox::passon::Standing::Neither
+    );
+}
+
+#[test]
+fn an_answer_to_tasks_the_person_did_not_read_answers_nothing() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    for name in ["one", "two"] {
+        let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, name);
+        assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    }
+    let refused = crate::passon::answer(&held, root, true, &["one".to_owned()]);
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(settled(&held, &id).is_empty(), "nothing started");
+    assert_eq!(
+        shown_of(&held, root).state,
+        crate::passon::PassOnState::Asked
+    );
+}
+
+#[test]
+fn a_task_to_another_persona_is_never_held_on_the_question() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(
+        &held,
+        &id,
+        &Tickets::default(),
+        root,
+        Some("devops"),
+        "check the queue",
+    );
+    assert!(
+        !matches!(said, Answer::HeldForTheSandbox { .. }),
+        "another persona breaks the chain: {said:?}"
+    );
+    assert_eq!(
+        shown_of(&held, root).state,
+        crate::passon::PassOnState::NotAsked
+    );
+}
+
+#[test]
+fn closing_the_root_ends_its_answer_and_its_tasks_after_start_sandboxed() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    let task = a_task_of(&held, &id, root, "tidy up");
+    assert!(held.chats().started_unsandboxed(task));
+    assert!(!not_passed_on(&held, task), "passed on");
+
+    let _ = held.close_chat(root);
+
+    assert!(crate::passon::shown(&held).is_empty(), "no root now");
+    assert_eq!(
+        held.chats().pass_on().standing(task),
+        purlis_core::sandbox::passon::Standing::Neither,
+        "its task's chain is broken"
+    );
+    let after = a_task_of(&held, &id, task, "and the docs");
+    assert!(not_passed_on(&held, after), "sandboxed");
+}
+
+#[test]
+fn a_root_closed_while_its_tasks_wait_lets_them_start_sandboxed() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    let open_before = held.chats().open_now().len();
+    let _ = held.close_chat(root);
+    let started = settled(&held, &id);
+
+    // Its asking chat is gone, so it is refused as any dispatch of a closed chat is, or
+    // starts sandboxed: never without the sandbox. Either way it no longer waits.
+    assert!(
+        started.iter().all(|task| not_passed_on(&held, *task)),
+        "{started:?}"
+    );
+    assert_eq!(
+        held.chats().open_now().len(),
+        open_before - 1 + started.len(),
+        "the root closed, and only what was decided again opened"
+    );
+    assert!(
+        crate::passon::shown(&held).is_empty(),
+        "nothing waits on a question"
+    );
+    assert!(settled(&held, &id).is_empty(), "decided once");
+}
+
+/// Root `root` has answered Run from its menu, and a task of its own persona started without
+/// the sandbox by it: that task.
+fn a_passed_on_task(held: &Held, id: &PlaneId, root: u32) -> u32 {
+    crate::passon::answer(held, root, true, &[]).expect("answered from its menu");
+    let task = a_task_of(held, id, root, "tidy up");
+    assert!(!not_passed_on(held, task), "precondition");
+    task
+}
+
+/// Its task's chain is broken, and the next task it asks for starts sandboxed.
+fn its_chain_is_broken(held: &Held, id: &PlaneId, task: u32, after: &str) {
+    assert_eq!(
+        held.chats().pass_on().standing(task),
+        purlis_core::sandbox::passon::Standing::Neither,
+        "{after}: its task's chain is broken"
+    );
+    let next = a_task_of(held, id, task, "and the docs");
+    assert!(
+        not_passed_on(held, next),
+        "{after}: its task's next task starts sandboxed"
+    );
+}
+
+#[test]
+fn a_root_restarted_in_its_place_ends_its_answer() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let task = a_passed_on_task(&held, &id, root);
+    held.chats().ask_restart(root).expect("the person asks");
+
+    let again = held
+        .restart_chat(root, STARTING, crate::planes::When::Now)
+        .expect("it restarts");
+
+    let crate::planes::Restarted::Started(again) = again else {
+        panic!("at once, not {again:?}");
+    };
+    assert!(crate::passon::shown(&held).is_empty(), "no root now");
+    assert_eq!(
+        held.chats().pass_on().question(again),
+        None,
+        "its new run holds no answer"
+    );
+    its_chain_is_broken(&held, &id, task, "restart");
+}
+
+#[test]
+fn a_root_restarted_without_the_sandbox_is_a_root_again_with_no_answer() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let task = a_passed_on_task(&held, &id, root);
+    held.chats().ask_restart(root).expect("the person asks");
+
+    let again = held
+        .restart_chat_without_sandbox(root, None, STARTING)
+        .expect("it restarts");
+
+    assert_ne!(again, root);
+    assert_eq!(
+        held.chats().pass_on().standing(again),
+        purlis_core::sandbox::passon::Standing::Root
+    );
+    assert_eq!(held.chats().pass_on().question(again), None, "asked again");
+    its_chain_is_broken(&held, &id, task, "restart without the sandbox");
+}
+
+#[test]
+fn a_root_whose_program_ends_loses_its_answer() {
+    let (_plane, host, _planes, id, held, root) = a_root();
+    let task = a_passed_on_task(&held, &id, root);
+
+    host.program_exits(root, purlis_core::session::Exit::Code(0));
+
+    assert!(crate::passon::shown(&held).is_empty(), "no root now");
+    its_chain_is_broken(&held, &id, task, "its program's end");
+}
+
+#[test]
+fn a_hibernated_root_loses_its_answer() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let task = a_passed_on_task(&held, &id, root);
+    assert!(
+        held.hibernated()
+            .latch_and_intend(root, crate::hibernation::By::Operator)
+    );
+
+    // The hibernation's mark, recorded with its intent before the program is ended.
+    held.chats().mark_hibernated(
+        root,
+        Some(crate::hibernation::mark_of(
+            crate::hibernation::By::Operator,
+        )),
+    );
+
+    assert!(crate::passon::shown(&held).is_empty(), "no root now");
+    its_chain_is_broken(&held, &id, task, "hibernation");
+}
+
+#[test]
+fn a_task_of_another_persona_is_refused_a_task_of_the_roots_persona_above_it() {
+    // steward (the root) → devops → steward: the cycle rule refuses it before the pass-on is
+    // read, which is stricter than starting it sandboxed.
+    let (plane, _host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    for (from, to) in [("steward", "devops"), ("devops", "steward")] {
+        purlis_core::sandbox::local::grant_dispatch(&plane.root, from, to)
+            .expect("the person allowed it on this machine");
+    }
+    let (said, _) = dispatch(
+        &held,
+        &id,
+        &Tickets::default(),
+        root,
+        Some("devops"),
+        "check the queue",
+    );
+    let Answer::Dispatched { chat: devops, .. } = said else {
+        panic!("dispatched, not {said:?}");
+    };
+    assert!(not_passed_on(&held, devops), "sandboxed");
+
+    let (said, _) = dispatch(
+        &held,
+        &id,
+        &Tickets::default(),
+        devops,
+        Some("steward"),
+        "tidy up",
+    );
+
+    let Answer::No { why } = said else {
+        panic!("refused by the cycle rule, not {said:?}");
+    };
+    assert!(
+        why.contains("already in this chat's own chain of dispatches"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_sandboxed_chat_of_another_persona_starts_its_task_of_the_roots_persona_sandboxed_unasked() {
+    // A steward root elsewhere holds Run; a devops chat the person started sandboxed dispatches
+    // a steward task. Its chain holds no root, so nothing is passed and nobody is asked.
+    let (plane, _host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    purlis_core::sandbox::local::grant_dispatch(&plane.root, "devops", "steward")
+        .expect("the person allowed it on this machine");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let devops = a_chat_as(&held, &plane.root, Some("devops"), &alpha);
+    assert_eq!(
+        held.chats().pass_on().standing(devops),
+        purlis_core::sandbox::passon::Standing::Neither,
+        "precondition: no root"
+    );
+
+    let (said, _) = dispatch(
+        &held,
+        &id,
+        &Tickets::default(),
+        devops,
+        Some("steward"),
+        "tidy up",
+    );
+
+    let Answer::Dispatched { chat, .. } = said else {
+        panic!("dispatched, never asked about: {said:?}");
+    };
+    assert!(not_passed_on(&held, chat), "sandboxed");
+    assert!(
+        shown_of(&held, root).waiting.is_empty(),
+        "nothing waits on the root's question"
+    );
+}
+
+#[test]
+fn a_task_started_sandboxed_before_a_run_passes_nothing_on_after_it() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+    crate::passon::answer(&held, root, false, &["tidy up".to_owned()]).expect("kept");
+    let kept = settled(&held, &id);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let kept = kept[0];
+    assert!(not_passed_on(&held, kept), "precondition");
+
+    // The person changes the answer to Run.
+    crate::passon::answer(&held, root, true, &[]).expect("answered again");
+
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), kept, None, "and the docs");
+    assert!(
+        !matches!(said, Answer::HeldForTheSandbox { .. }),
+        "never asked about: {said:?}"
+    );
+    let Answer::Dispatched { chat, .. } = said else {
+        panic!("dispatched, not {said:?}");
+    };
+    assert!(
+        not_passed_on(&held, chat),
+        "the chain broke at the sandboxed task and never resumes below it"
+    );
+}
+
+#[test]
+fn a_task_that_would_start_on_a_pool_is_never_asked_about_and_never_unsandboxed() {
+    let (_plane, host, _planes, id, held, root) = a_root();
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+    host.on_pool("builders");
+
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+
+    // Whatever the pool answers, the dispatch never asked it for a start without the sandbox,
+    // which its runner refuses: it was never passed one.
+    let words = format!("{said:?}");
+    assert!(
+        !words.contains("starts in its sandbox, so this one"),
+        "passed a start the pool refuses: {words}"
+    );
+    let Answer::Dispatched { chat, .. } = said else {
+        panic!("dispatched, never asked about: {said:?}");
+    };
+    assert!(not_passed_on(&held, chat), "sandboxed");
+}
+
+#[test]
+fn each_answer_is_written_to_the_audit_log() {
+    let (plane, _host, _planes, _id, held, root) = a_root();
+
+    crate::passon::answer(&held, root, true, &[]).expect("run");
+    crate::passon::answer(&held, root, false, &[]).expect("keep");
+
+    let events = purlis_core::eventlog::read(&plane.root.join("events")).expect("the log");
+    let answers: Vec<&str> = events
+        .iter()
+        .filter(|one| one.kind == crate::passon::AUDITED)
+        .filter_map(|one| one.body.get("answer").and_then(|word| word.as_str()))
+        .collect();
+    assert_eq!(answers, ["run-without-the-sandbox", "keep-sandboxed"]);
+}
+
+#[test]
+fn unanswered_for_ten_minutes_the_task_starts_sandboxed_and_a_later_run_moves_only_later_ones() {
+    let (_plane, _host, _planes, id, held, root) = a_root();
+    let start = 1_000_000;
+    held.chats().pass_on().clock_at(Some(start));
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    held.chats().pass_on().clock_at(Some(start + 599));
+    assert!(settled(&held, &id).is_empty(), "it still waits");
+    held.chats().pass_on().clock_at(Some(start + 600));
+    let started = settled(&held, &id);
+
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert!(not_passed_on(&held, started[0]), "sandboxed");
+    assert_eq!(
+        shown_of(&held, root).state,
+        crate::passon::PassOnState::Lapsed
+    );
+    // A task after the lapse does not wait.
+    let after = a_task_of(&held, &id, root, "and the docs");
+    assert!(not_passed_on(&held, after));
+    // Run, answered after it, moves only the tasks after the answer.
+    crate::passon::answer(&held, root, true, &[]).expect("run");
+    assert!(not_passed_on(&held, started[0]));
+    let later = a_task_of(&held, &id, root, "and the tests");
+    assert!(held.chats().started_unsandboxed(later));
+    assert!(!not_passed_on(&held, later), "passed on");
+}
+
+#[test]
+fn the_persona_passed_on_is_the_one_the_root_started_as() {
+    // A root that names no persona runs as the project's default at its start.
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let root = a_chat_without_sandbox_as(&held, &plane.root, None, &alpha);
+    assert_eq!(
+        held.chats().pass_on().root_persona(root).as_deref(),
+        Some("steward"),
+        "precondition: a root, as the default at its start"
+    );
+    crate::passon::answer(&held, root, true, &[]).expect("answered from its menu");
+
+    // The project's default moves after the answer: the chat and its task now both read as
+    // devops.
+    std::fs::write(
+        plane.root.join(purlis_core::plane::MANIFEST),
+        "[persona]\ndefault = \"devops\"\n",
+    )
+    .expect("the default moves");
+    let (said, _) = dispatch(
+        &held,
+        &id,
+        &Tickets::default(),
+        root,
+        None,
+        "check the queue",
+    );
+
+    let Answer::Dispatched { chat, .. } = said else {
+        panic!("dispatched, never asked about: {said:?}");
+    };
+    assert!(
+        not_passed_on(&held, chat),
+        "passed on only as the persona the root started as"
+    );
+}
+
+#[test]
+fn a_question_is_answered_only_by_the_window() {
+    // The command is the window's alone: no chat, command line or hook reaches it.
+    assert!(
+        purlis_session_protocol::ui::WINDOW_ONLY.contains(&"answer_pass_on"),
+        "answer_pass_on is window-only"
+    );
+}
+
+#[test]
+fn an_answer_the_audit_log_refuses_changes_nothing() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let refusing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let refuses = Arc::clone(&refusing);
+    let planes =
+        planes_on(&host).recording_events(Some(crate::hooks::Events::in_the_host(move |_| {
+            if refuses.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("the log is full".to_owned())
+            } else {
+                Ok(())
+            }
+        })));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let root = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(matches!(said, Answer::HeldForTheSandbox { .. }), "{said:?}");
+
+    refusing.store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = crate::passon::answer(&held, root, true, &["tidy up".to_owned()]);
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        held.chats()
+            .pass_on()
+            .question(root)
+            .and_then(|one| one.answer),
+        None,
+        "unanswered"
+    );
+    assert!(settled(&held, &id).is_empty(), "nothing started");
+}
+
+#[test]
+fn under_a_policy_that_keeps_every_chat_sandboxed_an_answer_is_refused_and_nothing_waits() {
+    let (plane, _host, _planes, id, held, root) = a_root();
+    let manifest = plane.root.join(purlis_core::plane::MANIFEST);
+    let text = std::fs::read_to_string(&manifest).expect("the manifest");
+    std::fs::write(
+        &manifest,
+        format!("{text}[sandbox]\nmode = \"on\"\npolicy = \"never\"\n"),
+    )
+    .expect("the policy");
+
+    let refused = crate::passon::answer(&held, root, true, &[]);
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(
+        held.chats()
+            .pass_on()
+            .question(root)
+            .and_then(|one| one.answer),
+        None
+    );
+    assert!(shown_of(&held, root).held.is_some(), "it says why");
+
+    let (said, _) = dispatch(&held, &id, &Tickets::default(), root, None, "tidy up");
+    assert!(
+        !matches!(said, Answer::HeldForTheSandbox { .. }),
+        "never asked about: {said:?}"
+    );
+}

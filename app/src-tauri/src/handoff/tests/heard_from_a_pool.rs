@@ -404,6 +404,7 @@ fn a_chat_on_a_runner_never_uses_what_was_let_for_chats_of_this_machine() {
         long: false,
         runs_on: Some(purlis_core::machine::StartChoice::Pool(POOL.to_owned())),
         start: None,
+        lapsed: false,
     };
 
     assert!(

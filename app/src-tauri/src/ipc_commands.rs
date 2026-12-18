@@ -367,6 +367,8 @@ macro_rules! app_commands {
                 chats_on_older_sandbox,
                 chats_level_why,
                 restart_chat_without_sandbox,
+                chats_pass_on,
+                answer_pass_on,
                 move_chat,
                 move_chat_now,
                 chat_moves,

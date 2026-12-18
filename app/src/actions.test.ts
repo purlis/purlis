@@ -3923,10 +3923,12 @@ describe("Restart chat on a chat (#1428)", () => {
   });
 
   it("is below the line in the chat's list, first, above Start fresh, Hibernate and End…", () => {
-    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 6)).toEqual([
+    expect(menuOn({ on: "chat", session: 7 }).below.slice(0, 7)).toEqual([
       "chat.restart:7",
       "chat.unsandbox:7",
       "chat.sandbox:7",
+      // What a chat without the sandbox passes on to its tasks (#7612 part 2), beside it.
+      "chat.passon:7",
       "chat.fresh:7",
       // The first of the ways to stop it, which `menuModel` folds under Stop ▸ (#7877).
       "chat.hibernate:7",

@@ -1,0 +1,243 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { useContext, useId, useMemo, useRef, useState } from "react";
+import { commands, type PassOnShown, type PlaneId } from "./bindings";
+import { Notice, type NoticeAction } from "./Notice";
+import { inertly } from "./sandboxBlocks";
+import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
+import { Button, ButtonRow } from "./ui/button/Button";
+import { READS, useHeld } from "./reads";
+
+/** How long a waiting task waits for the person, in minutes (`sandbox::passon::WAITS_FOR`). */
+export const WAITS_MINUTES = 10;
+
+/** The time a list is drawn at, read in the render that draws a changed list. */
+const drawnAt = () => performance.now();
+/** The time a press lands at. */
+const pressedAt = () => performance.now();
+
+/** Whether root `one` has a question for the person to answer: asked, or asked and lapsed. */
+export function asksThePerson(one: PassOnShown): boolean {
+  return one.held === null && (one.state === "asked" || one.state === "lapsed");
+}
+
+/**
+ * **What root `one`'s tab says of what it passes on** (#7612 part 2), after its level: nothing
+ * until it is answered, and nothing under a policy that keeps every task sandboxed.
+ */
+export function passOnSaid(one: PassOnShown | undefined): string | undefined {
+  if (one === undefined || one.held !== null) return undefined;
+  const persona = inertly(one.persona);
+  if (one.state === "run") return `its ${persona} tasks run without the sandbox too`;
+  if (one.state === "kept") return "its tasks run sandboxed";
+  return undefined;
+}
+
+/**
+ * **What root `one`'s row in a chat's menu offers** (#7612 part 2): the answer to change, while
+ * no task waits on its question. While one does, the row offers nothing: the question's Notice,
+ * which lists the tasks and answers for those it showed, is the one place to answer, so no press
+ * answers for a task the person was never shown.
+ */
+export function passOnRow(
+  one: PassOnShown | undefined,
+): { persona: string; runs: boolean } | undefined {
+  if (one === undefined || one.held !== null || one.waiting.length > 0) return undefined;
+  return { persona: one.persona, runs: one.state === "run" };
+}
+
+/** **Every root of the project, by session** (#7612 part 2), as the core says them. */
+export function usePassOn(plane: PlaneId): ReadonlyMap<number, PassOnShown> {
+  const said = useHeld(READS.chatsPassOn(plane));
+  // Kept while the answer is: a read that answers the same draws nothing again.
+  return useMemo(() => new Map((said ?? []).map((one) => [one.session, one])), [said]);
+}
+
+/**
+ * **One question for the tasks a chat started without the sandbox asks for, as its own persona**
+ * (#7612 part 2; ADR 0067 §7 as amended 2026-12-18), on that chat's pane and in Asks:
+ * "steward 3 runs without the sandbox and started 3 tasks as steward. Run its steward tasks
+ * without the sandbox too, until steward 3 restarts or closes?", each waiting task named.
+ *
+ * - **Run asks twice.** Its first press opens a confirm under the answers, which says what the
+ *   tasks can then do; only the confirm's press answers. **Keep them sandboxed** is one press.
+ * - **An answer is to what was shown.** Each press sends the tasks it listed, and the core refuses
+ *   it unless those are the tasks waiting now. A task that joins redraws the list, says so, and
+ *   a press does nothing for {@link SETTLE_MS} after.
+ * - **Unanswered for ten minutes**, its tasks start sandboxed and the question stays, for the
+ *   tasks started after an answer.
+ * - **Task names are a chat's words**, drawn inertly.
+ */
+export function PassOnNotice({
+  plane,
+  root,
+  at = "pane",
+  onAnswered,
+}: {
+  plane: PlaneId;
+  root: PassOnShown;
+  /** Where it stands: the root's own pane, or Asks. */
+  at?: "pane" | "inbox";
+  /** The core took the answer, and said `said`. */
+  onAnswered?: (said: string) => void;
+}) {
+  const id = useId();
+  const mayAct = useContext(NoticeWayGuard);
+  const [confirming, setConfirming] = useState(false);
+  const [said, setSaid] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const listing = root.waiting.join("\n");
+  const [drawn, setDrawn] = useState(() => ({
+    listing,
+    at: drawnAt(),
+    names: root.waiting,
+    joined: [] as string[],
+  }));
+  if (drawn.listing !== listing) {
+    setDrawn({
+      listing,
+      at: drawnAt(),
+      names: root.waiting,
+      joined: root.waiting.filter((name) => !drawn.names.includes(name)),
+    });
+    setSaid(undefined);
+  }
+  if (!asksThePerson(root)) return null;
+  const tooSoon = () => {
+    if (pressedAt() - drawn.at < SETTLE_MS) {
+      setSaid(
+        "This question was drawn or changed just now, so nothing was answered. Read the tasks " +
+          "it lists and answer again.",
+      );
+      return true;
+    }
+    return false;
+  };
+  const answer = (run: boolean) => {
+    if (busy || tooSoon()) return;
+    setBusy(true);
+    setSaid(undefined);
+    void commands
+      .answerPassOn(plane, root.session, run, [...root.waiting])
+      .then((done) => {
+        if (done.status === "error") setSaid(done.error);
+        else {
+          setConfirming(false);
+          onAnswered?.(done.data);
+        }
+      })
+      .catch((err: unknown) => setSaid(`purlis could not answer it: ${String(err)}`))
+      .finally(() => setBusy(false));
+  };
+  const name = inertly(root.name);
+  const persona = inertly(root.persona);
+  const names = root.waiting.map(inertly);
+  const count = names.length;
+  const joined = drawn.joined.length;
+  const confirmId = `${id}-confirm`;
+  const under = (
+    <div className="pass-on" id={id}>
+      {confirming && (
+        <div id={confirmId} className="pass-on-confirm">
+          <p>
+            Run them without the sandbox? Each can read and write what you can, and so can the{" "}
+            {persona} tasks they start.
+          </p>
+          <ButtonRow size="sm">
+            <Button
+              size="sm"
+              variant="grants"
+              isDisabled={busy}
+              onPress={(press) => {
+                if (mayAct(press.target)) answer(true);
+              }}
+            >
+              Run them without the sandbox
+            </Button>
+            {/* The keyboard starts on the safe answer (#2980): Run is pressed on purpose. */}
+            <Button
+              size="sm"
+              autoFocus
+              isDisabled={busy}
+              onPress={() => {
+                setConfirming(false);
+                confirmButton.current?.focus();
+              }}
+            >
+              Cancel
+            </Button>
+          </ButtonRow>
+        </div>
+      )}
+      {count > 0 && (
+        <ul aria-label="Tasks this answers">
+          {root.waiting.map((one, at) => (
+            // A chat may name two tasks alike: each row is its place in the list.
+            <li key={at}>
+              {names[at]}
+              {drawn.joined.includes(one) && " (new)"}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+  const run: NoticeAction = {
+    label: `Run its ${persona} tasks without it…`,
+    onPress: () => setConfirming((was) => !was),
+    opens: { id: confirmId, open: confirming },
+    button: confirmButton,
+    allows: true,
+  };
+  const keep: NoticeAction = { label: "Keep them sandboxed", onPress: () => answer(false) };
+  return (
+    <Notice
+      cause={`pass-on:${root.session}`}
+      at={at}
+      tone="attention"
+      label={`Sandbox for ${name}'s tasks`}
+      fixes={[run, keep]}
+      under={under}
+    >
+      {root.state === "lapsed" ? (
+        <>
+          {name} runs without the sandbox. Nobody answered within {WAITS_MINUTES} minutes, so its{" "}
+          {persona} tasks started sandboxed. Run its {persona} tasks started from now without the
+          sandbox too, until {name} restarts or closes?
+        </>
+      ) : (
+        <>
+          {name} runs without the sandbox and started {count} {count === 1 ? "task" : "tasks"} as{" "}
+          {persona}. Run its {persona} tasks without the sandbox too, until {name} restarts or
+          closes? Tasks as other personas, and tasks on a pool, stay sandboxed.
+          {count === 1 ? " It waits" : " They wait"} for your answer for {WAITS_MINUTES} minutes,
+          then {count === 1 ? "starts" : "start"} sandboxed.
+        </>
+      )}
+      {/* A task's name is a chat's words: never part of this sentence, only of the list. */}
+      {joined > 0 &&
+        ` ${joined} ${joined === 1 ? "task" : "tasks"} joined this question after it was first shown, marked new in the list.`}
+      {said !== undefined && ` ${said}`}
+    </Notice>
+  );
+}
+
+/** **Each question a chat of the project asks about its tasks' sandbox, in Asks** (#7612). */
+export function PassOnAsks({
+  plane,
+  roots,
+}: {
+  plane: PlaneId;
+  /** The roots of the project, as {@link usePassOn} reads them. */
+  roots: readonly PassOnShown[];
+}) {
+  return (
+    <>
+      {roots.filter(asksThePerson).map((root) => (
+        <PassOnNotice key={root.session} plane={plane} root={root} at="inbox" />
+      ))}
+    </>
+  );
+}
