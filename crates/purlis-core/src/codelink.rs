@@ -1906,34 +1906,44 @@ pub fn fetch_back_left(
     let offered = have.clone();
     let through = |have: Vec<String>, into: &Path| {
         let (heads, wrote) = through(have, into)?;
-        let needs = if wrote {
-            prerequisite_lines(into).map_err(|why| why.to_string())?
-        } else {
-            Vec::new()
-        };
-        if !needs.is_empty() && !all_reached_from(repo, &needs, &offered) {
-            return Err(CUT_AGAINST_MORE.to_owned());
-        }
-        let carries = carried_by(repo, into, wrote)?;
-        none_unoffered(repo, &heads, &carries, &offered)?;
-        if !carries.is_empty()
-            && !carries_all_it_needs(repo, into, &needs, &carries, scratch)
-                .map_err(|why| why.to_string())?
-        {
-            return Err(CARRIES_TOO_LITTLE.to_owned());
-        }
+        held_to_offer(repo, &heads, wrote.then_some(into), &offered, scratch)?;
         Ok((heads, wrote))
     };
     fetch_back_having(repo, pool, Taking::beside(beside), have, scratch, through)
 }
 
-/// The refs the bundle at `into` carries, where the runner `wrote` one.
-fn carried_by(repo: &Path, into: &Path, wrote: bool) -> Result<Vec<Ref>, String> {
-    if wrote {
-        heads_of(repo, into).map_err(|why| why.to_string())
-    } else {
-        Ok(Vec::new())
+/// **What a fetch keeps is held to what was offered**: before anything of it is kept, the bundle
+/// at `bundle`, where the runner wrote one, is cut against commits `offered` reaches alone, its
+/// pack carries all that the refs it names need beyond them, and each head the runner named and
+/// the bundle did not carry is a commit `offered` reaches. Each refusal is in the same words
+/// whether or not this machine holds what it was about.
+fn held_to_offer(
+    repo: &Path,
+    heads: &[Ref],
+    bundle: Option<&Path>,
+    offered: &[String],
+    scratch: &Path,
+) -> Result<(), String> {
+    let needs = match bundle {
+        Some(bundle) => prerequisite_lines(bundle).map_err(|why| why.to_string())?,
+        None => Vec::new(),
+    };
+    if !needs.is_empty() && !all_reached_from(repo, &needs, offered) {
+        return Err(CUT_AGAINST_MORE.to_owned());
     }
+    let carries = match bundle {
+        Some(bundle) => heads_of(repo, bundle).map_err(|why| why.to_string())?,
+        None => Vec::new(),
+    };
+    none_unoffered(repo, heads, &carries, offered)?;
+    if let Some(bundle) = bundle
+        && !carries.is_empty()
+        && !carries_all_it_needs(repo, bundle, &needs, &carries, scratch)
+            .map_err(|why| why.to_string())?
+    {
+        return Err(CARRIES_TOO_LITTLE.to_owned());
+    }
+    Ok(())
 }
 
 /// **No head the runner named is at a commit it neither carried nor was offered**: of `heads`,
@@ -2114,12 +2124,11 @@ fn fetch_back_as(
     }
     kept_under(repo, pool)?;
     let have = oids_under(repo, &[held_here, &format!("refs/remotes/{pool}/")])?;
-    // What a fetch keeps is held to what was offered here too: a branch the runner did not carry
-    // is kept only where what it was told reaches it.
+    // What a fetch keeps is held to what was offered here too, as from a pool left.
     let offered = have.clone();
     let through = |have: Vec<String>, into: &Path| {
         let (heads, wrote) = through(have, into)?;
-        none_unoffered(repo, &heads, &carried_by(repo, into, wrote)?, &offered)?;
+        held_to_offer(repo, &heads, wrote.then_some(into), &offered, scratch)?;
         Ok((heads, wrote))
     };
     fetch_back_having(repo, pool, taking, have, scratch, through)
