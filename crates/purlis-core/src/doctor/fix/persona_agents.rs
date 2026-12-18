@@ -475,28 +475,34 @@ fn descendants_first(root: &Path, personas: &[String]) -> Vec<String> {
 }
 
 /// Every persona a chat can be dispatched to, by the rule [`crate::personas::load`] reads them
-/// by (#9841): `personas`, and a flat `personas/<stem>.md` that [`crate::personaverbs::names`]
-/// leaves out as a README but that still loads as a persona. Only what extends another is
-/// read from this list: which chats a rewrite moves.
+/// by (#9841): `personas`, and each name `load` finds a definition for under `personas/` that
+/// [`crate::personaverbs::names`] leaves out: a flat README, and on a disk that does not tell
+/// case apart, a file or folder spelled with capitals (`README.md` loads as `readme`). Only
+/// what extends another is read from this list: which chats a rewrite moves.
 fn loadable(root: &Path, personas: &[String]) -> Vec<String> {
-    let mut out = personas.to_vec();
-    let flat = std::fs::read_dir(root.join("personas"))
+    let mut out: std::collections::BTreeSet<String> = personas.iter().cloned().collect();
+    let entries = std::fs::read_dir(root.join("personas"))
         .map(|entries| {
             entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
-                .filter_map(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    for stem in flat {
-        if !out.contains(&stem) && crate::personas::load(root, &stem).is_some() {
-            out.push(stem);
+    for path in entries {
+        let name = if path.extension().is_some_and(|ext| ext == "md") {
+            path.file_stem()
+        } else {
+            path.file_name()
+        };
+        let Some(name) = name.map(|name| name.to_string_lossy().to_lowercase()) else {
+            continue;
+        };
+        if !out.contains(&name) && crate::personas::load(root, &name).is_some() {
+            out.insert(name);
         }
     }
-    out.sort();
-    out
+    out.into_iter().collect()
 }
 
 /// The persona of `descendant`'s chain, below `name`, whose own `model:` line its chain answers

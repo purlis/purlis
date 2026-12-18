@@ -828,3 +828,29 @@ fn a_child_whose_own_model_is_its_parent_s_does_not_hold_the_parent_s_line() {
         Some("work")
     );
 }
+
+#[test]
+fn a_readme_spelled_in_capitals_is_a_descendant_where_the_disk_reads_it_as_readme() {
+    // #9841. On a disk that does not tell case apart, `personas/README.md` loads as `readme`,
+    // a persona a chat can be dispatched to. Elsewhere it is no persona, and holds nothing.
+    let p = project();
+    p.write("personas/base/persona.md", BASE);
+    p.write(
+        "personas/README.md",
+        "---\nextends: base\nmodel: opus\n---\n",
+    );
+    let case_blind = p.has("personas/readme.md");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    if case_blind {
+        assert_eq!(p.read("personas/base/persona.md"), BASE);
+        assert!(
+            said.iter()
+                .any(|line| line.contains("`readme` extends this persona")),
+            "{said:#?}"
+        );
+    } else {
+        assert_eq!(p.read("personas/base/persona.md"), BASE_CARRIED);
+    }
+}

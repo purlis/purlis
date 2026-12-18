@@ -145,11 +145,15 @@ export function AskPersona({
       ? said.missing
       : places === undefined && unread !== undefined && trouble !== undefined
         ? unread
-        : stuck
-          ? "Choose where it runs."
-          : pool === undefined
-            ? undefined
-            : `Runs on pool ${pool}.`;
+        : trouble !== undefined && name.trim() === ""
+          ? "Give the task a name."
+          : trouble !== undefined && ask.trim() === ""
+            ? "Write what to ask."
+            : stuck
+              ? "Choose where it runs."
+              : pool === undefined
+                ? undefined
+                : `Runs on pool ${pool}.`;
 
   /** Who already works where it would, for the place it is said of. */
   const [shared, setShared] = useState<{ place: string; says: string }>();
