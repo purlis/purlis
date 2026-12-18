@@ -7765,7 +7765,7 @@ export type AskSource =
 /**
  *  **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
  *  runs without the sandbox asks once whether its own persona's tasks run without it too.
- *  Run asks a second time first; Keep them sandboxed is one press.
+ *  Run asks a second time first, and Keep them sandboxed is one press.
  */
 "pass-on";
 

@@ -1158,6 +1158,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         last_note: last_note.map(str::to_owned),
         noted_secs,
         liveness: None,
+        waits_to_start: false,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
     assert!(
