@@ -226,6 +226,7 @@ mod opener;
 mod overlimit;
 mod panels;
 mod panics;
+mod passon;
 mod pasteread;
 mod pausing;
 mod personas;
@@ -3349,6 +3350,45 @@ async fn chats_level_why(
     let held = planes.held(&plane)?;
     crate::answer("chats_level_why", "reading the chats' levels", move || {
         Ok(held.chats().level_whys())
+    })
+    .await
+}
+
+/// **What each chat the person runs without the sandbox passes on to its own persona's tasks**
+/// (#7612 part 2): which way its question went, the tasks waiting on it, and a policy that keeps
+/// every task sandboxed. A read of this app's memory, and of the project's policy, on a blocking
+/// thread.
+#[tauri::command]
+#[specta::specta]
+async fn chats_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<Vec<passon::PassOnShown>, String> {
+    let held = planes.held(&plane)?;
+    crate::answer(
+        "chats_pass_on",
+        "reading what the chats pass on",
+        move || Ok(passon::shown(&held)),
+    )
+    .await
+}
+
+/// **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
+/// of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
+/// waiting on it. Their press in the window alone, audited before anything changes; the tasks
+/// waiting then start, and the asking chats are told.
+#[tauri::command]
+#[specta::specta]
+async fn answer_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    run: bool,
+    seen: Vec<String>,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("answer_pass_on", "answering about the sandbox", move || {
+        passon::answer(&held, root, run, &seen)
     })
     .await
 }

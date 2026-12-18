@@ -1,0 +1,135 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **The one question before a chat's tasks are passed its start without the sandbox** (#7612
+ * part 2): asked, with its confirm open, after a task joined, unanswered for ten minutes, and a
+ * task named with a chat's own marks, drawn inertly.
+ */
+import { useState } from "react";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { expect, userEvent, waitFor, within } from "storybook/test";
+import type { PassOnShown } from "./bindings";
+import { PassOnNotice } from "./PassOnNotice";
+import { Button } from "./ui/button/Button";
+import { expectFocusInSight, untilFocused } from "./stories.testkit";
+
+const PLANE = "/plane";
+
+const root = (waiting: string[], state: PassOnShown["state"] = "asked"): PassOnShown => ({
+  session: 3,
+  name: "steward 3",
+  persona: "steward",
+  state,
+  waiting,
+  held: null,
+});
+
+function Question({
+  joins = false,
+  lapsed = false,
+  waiting = ["measure the fetch", "read the CI log", "tidy the docs"],
+}: {
+  joins?: boolean;
+  lapsed?: boolean;
+  waiting?: string[];
+}) {
+  const [tasks, setTasks] = useState(lapsed ? [] : waiting);
+  return (
+    <div style={{ inlineSize: 560 }}>
+      <PassOnNotice plane={PLANE} root={root(tasks, lapsed ? "lapsed" : "asked")} />
+      {joins && (
+        <Button size="sm" onPress={() => setTasks((was) => [...was, "check the queue"])}>
+          Dispatch check the queue too
+        </Button>
+      )}
+    </div>
+  );
+}
+
+const meta = {
+  component: Question,
+  beforeEach: () => {
+    mockIPC((cmd) => (cmd === "answer_pass_on" ? "3 tasks start without the sandbox." : null));
+    return () => clearMocks();
+  },
+} satisfies Meta<typeof Question>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+const runIn = (canvas: HTMLElement) =>
+  within(canvas).getByRole("button", { name: "Run its steward tasks without it…" });
+
+/** Tabs until `target` holds the keyboard. */
+const tabTo = async (target: HTMLElement) => {
+  for (let step = 0; step < 8 && document.activeElement !== target; step++) await userEvent.tab();
+  await untilFocused(() => target, `Tab reaches ${target.textContent}`);
+  expectFocusInSight();
+};
+
+/** Asked: its two answers, and the tasks waiting on it. */
+export const Asked: Story = {};
+
+/** **Run asks twice**: its first press opens the confirm under the answers, which starts on
+ *  Cancel; the grant is a Shift+Tab away, pressed on purpose. Cancel gives the keyboard back to
+ *  Run. */
+export const Confirming: Story = {
+  play: async ({ canvasElement }) => {
+    const run = runIn(canvasElement);
+    await tabTo(run);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(run).toHaveAttribute("aria-expanded", "true"));
+    const cancel = within(canvasElement).getByRole("button", { name: "Cancel" });
+    await untilFocused(() => cancel, "the confirm starts on Cancel");
+    expectFocusInSight();
+    await userEvent.tab({ shift: true });
+    await untilFocused(
+      () => within(canvasElement).getByRole("button", { name: "Run them without the sandbox" }),
+      "Shift+Tab reaches the grant",
+    );
+    await userEvent.tab();
+    await untilFocused(() => cancel, "Tab comes back to Cancel");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(() => run, "Cancel gives the keyboard back to Run");
+    await expect(run).toHaveAttribute("aria-expanded", "false");
+  },
+};
+
+/** A task joins: the list names it as new, and the sentence counts it. */
+export const AChangedList: Story = {
+  args: { joins: true },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      within(canvasElement).getByRole("button", { name: "Dispatch check the queue too" }),
+    );
+    const list = within(canvasElement).getByRole("list");
+    await expect(list).toHaveTextContent("check the queue (new)");
+    const status = within(canvasElement).getByRole("status");
+    await expect(status).toHaveTextContent("1 task joined this question");
+    // A task's name is never part of the Ask's own sentence, only of its list.
+    await expect(status.textContent?.replace(list.textContent ?? "", "")).not.toContain(
+      "check the queue",
+    );
+  },
+};
+
+/** Nobody answered within ten minutes: its tasks started sandboxed, and it is still asked. */
+export const Lapsed: Story = {
+  args: { lapsed: true },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole("status")).toHaveTextContent(
+      "Nobody answered within 10 minutes",
+    );
+    await tabTo(runIn(canvasElement));
+  },
+};
+
+/** A task's name is a chat's words: drawn as they are, never as markup. */
+export const ANameWithMarks: Story = {
+  args: { waiting: ["<b>tidy</b> ⟦up⟧"] },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole("list").querySelector("b")).toBeNull();
+  },
+};

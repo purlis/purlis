@@ -695,6 +695,8 @@ fn ending_a_chat_is_the_window_s_alone_and_never_in_the_link_s_client() {
         "theme_chat",
         "relaunch",
         "restart_chat_without_sandbox",
+        // It starts the tasks that waited on it (#7612 part 2).
+        "answer_pass_on",
         "restart_chat",
         "start_chat_fresh",
         "ask_chat_restart",
