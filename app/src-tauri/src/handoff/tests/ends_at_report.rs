@@ -1452,7 +1452,14 @@ fn reopen_starts_a_pools_task_on_that_pool_on_its_conversation() {
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert_eq!(asked[0].0, "builds");
     assert_eq!(asked[0].1.number, task, "the run that must have ended");
-    assert_eq!(asked[0].1.chat.conversation, conversation);
+    assert_eq!(
+        asked[0]
+            .1
+            .looked_for
+            .as_ref()
+            .map(|chat| chat.conversation.as_str()),
+        Some(conversation.as_str())
+    );
     let chat = held.chats().recorded_chat(reopened).expect("open");
     assert_eq!(chat.runs_on, Some(StartChoice::Pool("builds".into())));
     let (number, named, _) = host.named().pop().expect("started on the runner");

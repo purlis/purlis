@@ -2470,20 +2470,22 @@ impl SessionHost for RoutedSessions {
         if lock(&self.shared.chats).contains_key(&chat.number) {
             return Err(resume::still_runs(pool));
         }
-        if !chat.can_be_carried {
+        // One no runner can be looked in for, by its harness or for want of a profile or a
+        // workspace, starts where the pool runs it now, while the pool moves off no other runner.
+        let Some(moving) = chat.looked_for.as_ref().filter(|_| chat.can_be_carried) else {
             return if self.moving_off(pool).is_empty() {
                 resume::runs_no_more(now.as_ref(), pool, chat)
             } else {
                 Err(resume::cannot_be_carried(pool))
             };
-        }
+        };
         let scratch = tempfile::Builder::new()
             .prefix("purlis-resume-")
             .tempdir()
             .map_err(|why| format!("there is no room on this machine to look for it: {why}"))?;
         let (seen, was) = (scratch.path().join("now"), scratch.path().join("older"));
         let on_now = now
-            .conversation_there(&chat.chat, &seen)
+            .conversation_there(moving, &seen)
             .map_err(|why| resume::did_not_say(pool, "runner", &why))?
             .is_some();
         for older in self.moving_off(pool) {
@@ -2492,7 +2494,7 @@ impl SessionHost for RoutedSessions {
             let silent = |why: String| resume::did_not_say(pool, "older runner", &why);
             let older = older.map_err(silent)?;
             if older
-                .conversation_there(&chat.chat, &was)
+                .conversation_there(moving, &was)
                 .map_err(silent)?
                 .is_none()
             {
@@ -2514,7 +2516,7 @@ impl SessionHost for RoutedSessions {
                 (older.as_ref(), now.as_ref()),
                 pool,
                 chat,
-                || self.fetches_from(&older, pool, &chat.chat.workspace),
+                || self.fetches_from(&older, pool, &moving.workspace),
             );
         }
         if on_now {

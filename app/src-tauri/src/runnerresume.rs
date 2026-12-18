@@ -28,9 +28,12 @@ use crate::host::SessionHost;
 pub struct Resuming {
     /// The number it last ran under in this project.
     pub number: u32,
-    pub chat: Moving,
+    /// Its conversation as a runner is asked for it, by its workspace and profile: `None` for a
+    /// chat that has no profile, or works in no workspace, which no runner can look for. It is
+    /// still started only on its pool, once its runner is reached and runs it no more.
+    pub looked_for: Option<Moving>,
     /// Whether its harness keeps a conversation in a way purlis can look for and carry
-    /// ([`purlis_core::conversationmove::moves`]).
+    /// ([`purlis_core::conversationmove::moves`]). Never, where it can't be `looked_for`.
     pub can_be_carried: bool,
     /// The branch folder it works in, where it has one.
     pub folder: Option<InAFolder>,
@@ -70,12 +73,16 @@ pub fn uncommitted(
     project: &str,
     chat: &Resuming,
 ) -> Uncommitted {
-    let workspace = format!("workspaces/{}/", chat.chat.workspace);
-    let its = |path: &str| match &chat.folder {
-        Some(folder) => path == folder.path,
-        None => path
-            .strip_prefix(&workspace)
+    let workspace = chat
+        .looked_for
+        .as_ref()
+        .map(|moving| format!("workspaces/{}/", moving.workspace));
+    let its = |path: &str| match (&chat.folder, &workspace) {
+        (Some(folder), _) => path == folder.path,
+        (None, Some(workspace)) => path
+            .strip_prefix(workspace)
             .is_some_and(|rest| !rest.starts_with(".worktrees/")),
+        (None, None) => false,
     };
     let mut listed = false;
     for one in held.iter().filter(|one| one.project == project) {
@@ -119,14 +126,15 @@ pub(crate) fn still_runs(pool: &str) -> String {
     )
 }
 
-/// What a runner that keeps its conversations where purlis cannot look is told of while the pool
-/// is moving off another: which of the two has it can't be known.
+/// What a chat whose conversation purlis cannot look for is told of while the pool is moving off
+/// another: its harness keeps it where purlis cannot look, or it has no profile or workspace to
+/// look by. Which of the two runners has it can't be known.
 #[cfg(unix)]
 pub(crate) fn cannot_be_carried(pool: &str) -> String {
     format!(
-        "pool {pool} is moving to a new runner, and purlis can't carry this harness's \
-         conversations from the older one. Try again once the older runner is gone, if the \
-         conversation was on the new one."
+        "pool {pool} is moving to a new runner, and purlis can't carry this chat's conversation \
+         from the older one. Try again once the older runner is gone, if the conversation was on \
+         the new one."
     )
 }
 
@@ -161,6 +169,9 @@ pub(crate) fn carry(
     chat: &Resuming,
     fetch: impl FnOnce() -> Vec<String>,
 ) -> Result<(), String> {
+    let Some(moving) = chat.looked_for.as_ref().filter(|_| chat.can_be_carried) else {
+        return Err(cannot_be_carried(pool));
+    };
     runs_no_more(old, pool, chat)?;
     // No fetch brings work no commit has, so the chat would go on without it. It is not lost: a
     // draining runner stays while it holds work that is not here ([`crate::poolfollow`]).
@@ -193,7 +204,7 @@ pub(crate) fn carry(
              would go on from an older one, so it was not started."
         ));
     }
-    its_commits_are_here(root, pool, chat)?;
+    its_commits_are_here(root, pool, &moving.workspace, chat)?;
 
     let scratch = tempfile::Builder::new()
         .prefix("purlis-resume-")
@@ -209,12 +220,12 @@ pub(crate) fn carry(
     };
     let gone = || failed("the older runner no longer has it".to_owned());
     let shape = old
-        .conversation_there(&chat.chat, &out)
+        .conversation_there(moving, &out)
         .map_err(failed)?
         .ok_or_else(gone)?;
-    now.keeps_conversation(&chat.chat, &shape, &out)
+    now.keeps_conversation(moving, &shape, &out)
         .map_err(failed)?;
-    now.conversation_there(&chat.chat, &back)
+    now.conversation_there(moving, &back)
         .map_err(failed)?
         .ok_or_else(|| failed("the new runner does not have what it was sent".to_owned()))?;
     let whole = std::fs::metadata(&out)
@@ -233,9 +244,13 @@ pub(crate) fn carry(
 /// **Refuses where a commit fetched from pool `pool`'s runner is not on the branch here that the
 /// chat's folder is sent from**: the chat would start on an older one.
 #[cfg(unix)]
-fn its_commits_are_here(root: &Path, pool: &str, chat: &Resuming) -> Result<(), String> {
+fn its_commits_are_here(
+    root: &Path,
+    pool: &str,
+    workspace: &str,
+    chat: &Resuming,
+) -> Result<(), String> {
     use purlis_core::runnerhome::{At, fetched};
-    let workspace = &chat.chat.workspace;
     let (branches, all_must_come) = match &chat.folder {
         Some(folder) => {
             let repo = purlis_core::repofolder::folder(root, workspace, &folder.repo)

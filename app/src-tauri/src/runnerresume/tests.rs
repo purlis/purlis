@@ -11,11 +11,11 @@ use super::*;
 fn a_chat(folder: Option<InAFolder>) -> Resuming {
     Resuming {
         number: 7,
-        chat: Moving {
+        looked_for: Some(Moving {
             workspace: "app".into(),
             profile: "claude".into(),
             conversation: "0d6f3c1e".into(),
-        },
+        }),
         can_be_carried: true,
         folder,
     }
@@ -138,7 +138,7 @@ fn a_branch_here_without_the_chats_last_commit_starts_nothing() {
     git(&["init", "-q", "-b", "fix", "."]);
     let cut = commit("cut");
     let its_last = commit("the chat's");
-    let here = || its_commits_are_here(project.path(), "builds", &a_chat(in_fix()));
+    let here = || its_commits_are_here(project.path(), "builds", "app", &a_chat(in_fix()));
 
     assert!(here().is_err_and(|why| why.contains("fix did not come back")));
     git(&["update-ref", "refs/remotes/builds/fix", &its_last]);

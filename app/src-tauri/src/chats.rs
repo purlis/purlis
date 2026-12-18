@@ -4934,9 +4934,11 @@ impl Chats {
 
     /// **Readies the pool `chat` ran on, as chat `number`, for it to start there again on its
     /// conversation** (#9798, [`crate::runnerresume`]): its profile kept there, and its
-    /// conversation on the pool's runner now. Nothing for a chat that ran on this machine, or
-    /// has a runner of its own, which holds its conversation. Refused, in a sentence that names
-    /// the pool, where that can't be shown, and then nothing is to be started.
+    /// conversation on the pool's runner now. Nothing for a chat that ran on this machine, has a
+    /// runner of its own, which holds its conversation, or has no conversation to start on. A
+    /// chat with no profile or workspace is still asked of its pool, which no runner can look
+    /// for its conversation by: it starts where the pool runs it now. Refused, in a sentence that
+    /// names the pool, where that can't be shown, and then nothing is to be started.
     pub(crate) fn ready_where_it_ran(&self, chat: &Chat, number: u32) -> Result<(), String> {
         let Some(purlis_core::machine::StartChoice::Pool(pool)) = &chat.runs_on else {
             return Ok(());
@@ -4946,46 +4948,52 @@ impl Chats {
         {
             return Ok(());
         }
-        let workspace = workspace_at_start(Some(&self.project), chat.cwd.as_deref());
-        let (Some(workspace), Some(profile), Some(conversation)) =
-            (workspace, chat.profile.clone(), chat.resume.as_ref())
-        else {
+        let Some(conversation) = chat.resume.as_ref() else {
             return Ok(());
         };
-        self.ready_profile_on(pool, &profile).map_err(|not_yet| {
-            use purlis_core::profilestore::onrunner::NotYet;
-            match not_yet {
-                NotYet::SignIn(_) => format!(
-                    "its profile '{profile}' is not signed in on pool {pool}. Sign it in there, \
-                     then try again."
-                ),
-                NotYet::Refused(why) => {
-                    format!("its profile '{profile}' is not ready on pool {pool}: {why}")
+        if let Some(profile) = &chat.profile {
+            self.ready_profile_on(pool, profile).map_err(|not_yet| {
+                use purlis_core::profilestore::onrunner::NotYet;
+                match not_yet {
+                    NotYet::SignIn(_) => format!(
+                        "its profile '{profile}' is not signed in on pool {pool}. Sign it in \
+                         there, then try again."
+                    ),
+                    NotYet::Refused(why) => {
+                        format!("its profile '{profile}' is not ready on pool {pool}: {why}")
+                    }
                 }
-            }
-        })?;
-        let folder = chat
-            .cwd
-            .as_deref()
-            .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.project, cwd))
-            .map(|(_, folder)| crate::runnerresume::InAFolder {
-                path: format!(
-                    "workspaces/{workspace}/.worktrees/{}/{}",
-                    folder.repo, folder.piece
-                ),
-                repo: folder.repo,
-                branch: folder.branch,
+            })?;
+        }
+        let workspace = workspace_at_start(Some(&self.project), chat.cwd.as_deref());
+        let folder = workspace.as_deref().and_then(|workspace| {
+            chat.cwd
+                .as_deref()
+                .and_then(|cwd| purlis_core::codelink::branch_folder_of(&self.project, cwd))
+                .map(|(_, folder)| crate::runnerresume::InAFolder {
+                    path: format!(
+                        "workspaces/{workspace}/.worktrees/{}/{}",
+                        folder.repo, folder.piece
+                    ),
+                    repo: folder.repo,
+                    branch: folder.branch,
+                })
+        });
+        let looked_for = workspace
+            .zip(chat.profile.clone())
+            .map(|(workspace, profile)| crate::host::Moving {
+                workspace,
+                profile,
+                conversation: conversation.as_str().to_owned(),
             });
-        let can_be_carried = purlis_core::conversationmove::moves(&self.project, &profile);
+        let can_be_carried = looked_for.as_ref().is_some_and(|moving| {
+            purlis_core::conversationmove::moves(&self.project, &moving.profile)
+        });
         self.sessions.ready_to_resume(
             pool,
             &crate::runnerresume::Resuming {
                 number,
-                chat: crate::host::Moving {
-                    workspace,
-                    profile,
-                    conversation: conversation.as_str().to_owned(),
-                },
+                looked_for,
                 can_be_carried,
                 folder,
             },

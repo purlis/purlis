@@ -2134,11 +2134,11 @@ fn an_owed_move_is_spent_only_by_a_fetch_that_every_runner_answered() {
 fn a_resuming_chat() -> crate::runnerresume::Resuming {
     crate::runnerresume::Resuming {
         number: 7,
-        chat: crate::host::Moving {
+        looked_for: Some(crate::host::Moving {
             workspace: "app".into(),
             profile: "claude".into(),
             conversation: "0d6f3c1e".into(),
-        },
+        }),
         can_be_carried: true,
         folder: None,
     }
