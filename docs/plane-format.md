@@ -3525,7 +3525,8 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
   has undone the turn. A runner before 1.78 names none, and none is fetched.
 - **Read by** the file diff: a turn here is compared as it ended on the runner, never with this
   machine's folder, which never had its files. Undo is the runner's to carry out.
-- **Removed** when the chat is removed, with its own refs: `turns::forget`.
+- **Removed** when the chat is removed, with its own refs: `turns::forget`. And all of a pool's
+  as the pool is removed or forgotten, in each project open then (`codelink::forget_pool`).
 
 ### `refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner
 
@@ -3575,8 +3576,9 @@ forgotten again, keeps its own beside the first.
   Not rebuildable: it may be the one ref that holds those commits here.
 - **Written by** the app as a pool is removed or forgotten, in each project open then
   (`codelink::forget_pool`), from the pool's own `refs/remotes/<pool>/` alone. In the same step
-  that pool's `refs/remotes/<pool>/` and its `refs/purlis/at-runner/`, `refs/purlis/ran-at-runner/`
-  and `refs/purlis/sent-to/` refs go, each branch a local branch already reaches with no copy.
+  that pool's `refs/remotes/<pool>/` and its `refs/purlis/at-runner/`, `refs/purlis/ran-at-runner/`,
+  `refs/purlis/sent-to/` and `refs/purlis/runners/<pool>/turns/` refs go, each branch a local
+  branch or an earlier forget of the pool's name already reaches with no copy.
   Where the clone has a remote of the pool's own name, whose branches are the remote's, nothing
   under `refs/remotes/<pool>/` is touched.
 - **Read by** Changes, which lists each one with the pool it came from, as forgotten
