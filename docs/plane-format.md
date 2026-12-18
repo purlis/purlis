@@ -5267,7 +5267,8 @@ write into this folder cannot make its own text arrive as the person's.
   **The planes a replaced key anchored** (#7714) are at the accounts `seal-key-replaced` and
   `seal-key-replaced-next`: each the seal, in hex, of the lines that follow (kind
   `seal-key-replaced`, no clone), then one entry a line, sorted: the account an anchor was kept
-  at, `<kind>:<anchor>` (kind `policy-accepted`, `dispatch-nevers-live` or `dispatch-nevers`),
+  at, `<kind>:<anchor>` (kind `policy-accepted`, `dispatch-nevers-live`, `dispatch-nevers` or
+  `pool-allows-live`, whose kept tool Allows then ask again saying purlis made a new key, #9741),
   with `?` before it where purlis does not vouch for it. A list is always written at the account
   that holds none, and the other deleted after, so there is always one; a reader takes both.
   Kept by Make a new key and accept, sealed with the new key **before any anchor is deleted**,

@@ -1420,6 +1420,62 @@ impl Drop for InTheApp {
 }
 
 #[test]
+fn the_sets_anchor_kind_is_the_one_its_live_list_is_kept_under() {
+    assert_eq!(
+        crate::poollogins::ANCHOR_KIND,
+        crate::secrets::sealed_set::anchor_kind("pool-allows")
+    );
+}
+
+#[test]
+fn in_the_app_a_tools_allow_a_new_seal_key_broke_asks_again_saying_so() {
+    let _app = InTheApp::new();
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let then = bound("ci", "d1", "i1");
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 1_800_000_000);
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+
+    assert_eq!(
+        OptIns::stored_in(config.path()).tool_standing(&kubectl, &then),
+        ToolStanding::Changed {
+            at: 1_800_000_000,
+            changed: vec![Thing::SealKey]
+        }
+    );
+    assert_eq!(
+        OptIns::stored_in(config.path()).tool_standing(
+            &ToolUse {
+                tool: "helm",
+                ..kubectl
+            },
+            &then
+        ),
+        ToolStanding::Unasked,
+        "only a tool that had an Allow is told one broke"
+    );
+}
+
+#[test]
+fn in_the_app_a_tools_allow_that_stopped_holding_with_no_new_key_asks_again_with_no_reason() {
+    let _app = InTheApp::new();
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let then = bound("ci", "d1", "i1");
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 1);
+
+    crate::secrets::seal::set_for_this_test(Some(vec![9; 32]));
+
+    assert_eq!(
+        OptIns::stored_in(config.path()).tool_standing(&kubectl, &then),
+        ToolStanding::Unasked,
+        "a key that changed by no press of purlis's is not vouched for"
+    );
+}
+
+#[test]
 fn in_the_app_an_edited_or_unsealed_answer_asks_again() {
     let _app = InTheApp::new();
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

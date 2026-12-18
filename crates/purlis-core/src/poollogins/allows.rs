@@ -40,6 +40,11 @@ pub const OLD_IN_CONFIG: [&str; 3] = [
 /// The set's name, in each seal and in the keyring account of its anchor.
 const STORE: &str = "pool-allows";
 
+/// **The kind of the keyring account its live list is anchored under**
+/// ([`sealed_set::anchor_kind`] of the set): what a new seal key lists as replaced
+/// ([`crate::sandbox::local::renew_seal_key`]), so a kept answer it broke says why (#9741).
+pub const ANCHOR_KIND: &str = "pool-allows-live";
+
 /// The entry kind of a browser login's opt-in.
 const LOGIN: &str = "login";
 
@@ -140,6 +145,8 @@ pub enum Thing {
     Mark,
     Declaration,
     Vault,
+    /// purlis made a new seal key on this machine, so no answer sealed before counts (#9741).
+    SealKey,
 }
 
 impl Thing {
@@ -153,6 +160,7 @@ impl Thing {
             Thing::Mark => "your This is my own mark",
             Thing::Declaration => "the tool's declaration",
             Thing::Vault => "the tool's vault",
+            Thing::SealKey => "purlis's seal key",
         }
     }
 }
@@ -780,16 +788,46 @@ impl OptIns {
         if let Some(allowed @ ToolStanding::Allowed { .. }) = held {
             return allowed;
         }
-        if let Some((_, one)) = self.counting().into_iter().find(|(kind, one)| {
+        let this = |kind: &str, one: &Stored| {
             kind == TOOL
                 && one.project == project
                 && one.persona == used.persona
                 && one.id == used.tool
                 && one.bound.pool == now.pool
-        }) {
+        };
+        if let Some((_, one)) = self
+            .counting()
+            .into_iter()
+            .find(|(kind, one)| this(kind, one))
+        {
             return one.tool_standing(used, now);
         }
-        held.unwrap_or(ToolStanding::Unasked)
+        if let Some(held) = held {
+            return held;
+        }
+        // Kept, and no longer counted because purlis made a new seal key: the Ask says so.
+        // Only words: nothing is allowed on what an unverified entry says.
+        match self
+            .written()
+            .into_iter()
+            .find(|(kind, one)| this(kind, one))
+        {
+            Some((_, one)) if self.key_replaced() => ToolStanding::Changed {
+                at: one.at,
+                changed: vec![Thing::SealKey],
+            },
+            _ => ToolStanding::Unasked,
+        }
+    }
+
+    /// Whether purlis vouches that this set's seals broke because it made a new seal key, never
+    /// because something edited it (#9741), as for a project's policy
+    /// ([`crate::sandbox::local::broken_by_a_new_key`]).
+    fn key_replaced(&self) -> bool {
+        self.stored.is_some()
+            && sealed_set::decides()
+            && !crate::secrets::seal::key_is_foreign()
+            && crate::secrets::seal::replaced().vouches(&[ANCHOR_KIND], &self.anchor())
     }
 
     /// **The standing Allows of the project at `project`**, for the Allowed list.
