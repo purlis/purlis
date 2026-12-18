@@ -38,6 +38,87 @@ pub const AT_RUNNER: &str = "refs/purlis/at-runner/";
 /// [`AT_RUNNER`] once the chat that ran there has ended: the branch may be moved once more.
 pub const RAN_AT_RUNNER: &str = "refs/purlis/ran-at-runner/";
 
+/// **What this desktop sent to a pool** (#9793), each commit under its own name: the base a fetch
+/// back from there leaves out, where nothing came back from it yet. It moves no branch, and no
+/// reading of what is safe to delete counts it.
+pub const SENT_TO: &str = "refs/purlis/sent-to/";
+
+/// The most commits one send notes. A send names the branch it is for, and seldom more.
+const MOST_NOTED: usize = 64;
+
+/// **Notes the branches a send to pool `pool` carried**, `refs`, as this desktop named them, once
+/// it landed ([`SENT_TO`]): a fetch from a pool offers only what was sent there. A note an
+/// earlier send left is dropped only where a new one reaches its commit, so no base goes while
+/// work made on it may still be there.
+pub fn note_sent(repo: &Path, pool: &str, refs: &[Ref]) -> Result<(), Refused> {
+    if !super::pool_ok(pool) {
+        return Err(not_allowed(format!("{pool} is no name a pool can have")));
+    }
+    let under = format!("{SENT_TO}{pool}/");
+    let mut oids: Vec<&str> = refs
+        .iter()
+        .filter(|one| one.name.starts_with(HEADS) && an_oid(&one.oid))
+        .map(|one| one.oid.as_str())
+        .collect();
+    oids.sort_unstable();
+    oids.dedup();
+    oids.truncate(MOST_NOTED);
+    if oids.is_empty() {
+        return Ok(());
+    }
+    // Named by commit, so no two names can conflict, as branches `a` and `a/b` would.
+    let updates: String = oids
+        .iter()
+        .map(|oid| format!("update {under}{oid} {oid}\n"))
+        .collect();
+    let ran = super::git::run_with_input(
+        repo,
+        &["update-ref", "--stdin"],
+        updates.into_bytes(),
+        super::git::READ,
+    )
+    .map_err(super::git_missing)?;
+    if ran.code != Some(0) {
+        return Err(Refused::Git(format!(
+            "git could not note what the pool was sent: {}",
+            String::from_utf8_lossy(&ran.err).trim()
+        )));
+    }
+    for oid in oids {
+        let own = format!("{under}{oid}");
+        let merged = run(
+            repo,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("--merged={oid}"),
+                &under,
+            ],
+        )?;
+        let reached: Vec<String> = merged
+            .out
+            .lines()
+            .filter(|name| *name != own)
+            .map(str::to_owned)
+            .collect();
+        retire_runs(repo, &reached);
+    }
+    Ok(())
+}
+
+/// **Pool `pool` is forgotten**: the clone at `repo` keeps no note of what it was sent, so a pool
+/// added again under its name is offered nothing.
+pub fn forget_sent(repo: &Path, pool: &str) -> Result<(), Refused> {
+    if super::pool_ok(pool) {
+        let noted = super::refs_under(repo, &[&format!("{SENT_TO}{pool}/")])?;
+        retire_runs(
+            repo,
+            &noted.into_iter().map(|one| one.name).collect::<Vec<_>>(),
+        );
+    }
+    Ok(())
+}
+
 /// Marks `branch` of the clone at `repo` as sent to run on pool `pool`'s runner
 /// ([`AT_RUNNER`]).
 pub fn sent_to_run(repo: &Path, pool: &str, branch: &str) -> Result<(), Refused> {
@@ -106,15 +187,21 @@ pub fn run_ended(root: &Path, cwd: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
-/// **The moves still owed to ended runs on pool `pool`** in the clone at `repo`, listed before
-/// any of its runners is asked for code: a chat that ends while they answer keeps its own.
+/// **What one fetch every runner of pool `pool` answers spends** in the clone at `repo`: the
+/// moves still owed to ended runs, and what it was sent ([`SENT_TO`]), which what came back
+/// stands for from then on. Listed before any of its runners is asked for code: a chat that ends,
+/// or a send that lands, while they answer keeps its own.
 pub fn ended_runs(repo: &Path, pool: &str) -> Result<Vec<String>, Refused> {
-    Ok(
-        super::refs_under(repo, &[&format!("{RAN_AT_RUNNER}{pool}/")])?
-            .into_iter()
-            .map(|mark| mark.name)
-            .collect(),
-    )
+    Ok(super::refs_under(
+        repo,
+        &[
+            &format!("{RAN_AT_RUNNER}{pool}/"),
+            &format!("{SENT_TO}{pool}/"),
+        ],
+    )?
+    .into_iter()
+    .map(|mark| mark.name)
+    .collect())
 }
 
 /// **What [`ended_runs`] listed is spent**, once every runner of the pool has answered and

@@ -1277,3 +1277,56 @@ fn a_push_of_a_branch_behind_main_asks_nobody_and_says_why_and_the_ways_that_wor
     assert!(held.every().is_empty(), "no ask waits");
     assert!(forge.log().is_empty(), "nothing was pushed");
 }
+
+/// #8377: `feature` is on the forge with main's current workflow, and the push puts main's older one
+/// back, though no commit of the branch's own changes it. Pressing would publish the older workflow,
+/// so nobody is asked, and the chat is told that only main moved and the merge that clears it.
+#[test]
+fn a_push_to_a_branch_on_the_forge_that_only_lacks_mains_newer_workflow_asks_nobody() {
+    purlis_core::unsteered!();
+    let clone = Clone::new();
+    git(&clone.path, &["checkout", "-q", "-b", "older", "main"]);
+    write(&clone.path, "src/older.rs", "// older\n");
+    commit(&clone.path, "work on the older main");
+    let tip = clone.sha("HEAD");
+    git(&clone.path, &["checkout", "-q", "main"]);
+    write(&clone.path, WORKFLOW, "name: ci\non: [push]\njobs: {}\n");
+    commit(&clone.path, "main two");
+    git(&clone.path, &["checkout", "-q", "-b", "feature", "main"]);
+    write(&clone.path, "src/feature.rs", "// feature\n");
+    commit(&clone.path, "feature on the current main");
+    let on_forge = clone.sha("HEAD");
+    git(&clone.path, &["checkout", "-q", "main"]);
+    let (forge, held) = (forge_at(&clone), HeldActs::default());
+    forge.with(|s| {
+        s.branches.insert("feature".into(), on_forge);
+    });
+    let (second, rec) = (Second::there(), Rec::acme());
+    let trees = clone.trees();
+    let world = world(&forge, &trees, &second, &rec);
+    let requested = push("feature", &tip);
+
+    let asked = held.ask(&world, 1, true, &requested, 10);
+
+    let Asked::Refused(why) = asked else {
+        panic!("nobody is asked of main's older workflow: {asked:?}")
+    };
+    assert_eq!(
+        why,
+        Refused::BehindDefault {
+            default: "main".to_owned(),
+            files: vec![WORKFLOW.to_owned()],
+        }
+    );
+    let said = said::not_asked(&requested, &why);
+    assert!(
+        said.contains(
+            "Nobody was asked, so the push will not happen: `main` has newer CI files than this \
+             branch. Run `purlis worktree update --merge --base origin/main`, then push again"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("sign-in"), "{said}");
+    assert!(held.every().is_empty(), "no ask waits");
+    assert!(forge.log().is_empty(), "nothing was pushed");
+}

@@ -27,6 +27,40 @@ fn the_inbox_gets_charters_words_for_each_alert() {
     );
 }
 
+/// #9793: a repository whose work did not come back from a pool is one row, until it can.
+#[cfg(unix)]
+#[test]
+fn the_inbox_says_once_that_work_did_not_come_back_from_a_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("charter.toml"), "schema = 1\n").unwrap();
+    let rel = "workspaces/app/web";
+    std::fs::create_dir_all(root.join(rel).join(".git")).unwrap();
+    let mine = || -> Vec<AlertRow> {
+        let mut all = rows(&root).0;
+        all.retain(|row| row.subject == NOT_FETCHED);
+        all
+    };
+    assert!(mine().is_empty());
+
+    crate::runnercode::refused_for_tests(&root, rel, "inbox-pool", "one");
+
+    let said = mine();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].severity, "warn");
+    assert!(said[0].detail.contains("pool inbox-pool"), "{said:?}");
+    assert_eq!(
+        said[0].way,
+        AlertWay::Settings {
+            group: "project.runs".to_owned(),
+            setting: None,
+        }
+    );
+
+    crate::runnercode::pool_gone(&[&root], "inbox-pool");
+    assert!(mine().is_empty());
+}
+
 fn merge(state: &str) -> crate::saving::SaveMerge {
     crate::saving::SaveMerge {
         state: state.to_owned(),

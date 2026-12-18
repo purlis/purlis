@@ -69,7 +69,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use purlis_core::forge::createdbranches::CreatedBranch;
+use purlis_core::forge::createdbranches::{CreatedBranch, NameHold};
 use purlis_core::forge::proxy::listener::{PushGate, PushRead, PushVerdict};
 use purlis_core::forge::proxy::{
     AllowedRepo, AuditRecord, ChatId, Class, Credential, CredentialError, CredentialRequest,
@@ -255,17 +255,18 @@ pub trait Recorded: Send + Sync {
     /// ended chats as they are when it is asked ([`ended_chats`]). A forge that does not
     /// answer ends nothing.
     fn free_ended(&self, _project: &Path, _ended: &dyn Fn() -> BTreeSet<String>) {}
-    /// Whether the record of the branch name `branch` is another chat's than `chat`, asked at
-    /// each push that makes a branch: making it would end that record (#7848).
-    fn name_held_by_another(
+    /// Whether the branch name `branch` is held from `chat`, and why, asked at each push that
+    /// makes a branch: making it would end another chat's record (#7848). The refusal says which
+    /// it was (#9217).
+    fn name_hold(
         &self,
         _project: &Path,
         _chat: &str,
         _host: &str,
         _repo_id: u64,
         _branch: &str,
-    ) -> bool {
-        false
+    ) -> Option<NameHold> {
+        None
     }
     /// The chat that owns the branch `branch` of the repo with forge id `repo_id` on `host` now,
     /// for the Let this chat push ask to name. Any doubt is none.
@@ -1043,7 +1044,7 @@ impl ForgeRoutes {
                 }))
                 // A name the record holds as another chat's is not made again (#7848).
                 .with_held_names(Arc::new(move |host, repo_id, branch| {
-                    names.name_held_by_another(&name_project, &name_chat, host, repo_id, branch)
+                    names.name_hold(&name_project, &name_chat, host, repo_id, branch)
                 }))
                 // The workflows a chat may dispatch (`[workflow_dispatch]`, #8381), read as
                 // `[policy]` is (from `HEAD`, never more than the person accepted) at each
@@ -2226,6 +2227,12 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::GraphqlParse => "the GraphQL document could not be read as one request",
         Refusal::AnothersBranchName => {
             "the push makes a branch under a name another chat's record holds: push under another name"
+        }
+        Refusal::NameRecordUnread => {
+            "purlis could not read its record of which chat made which branch, so no new branch is made"
+        }
+        Refusal::ProjectIdUnread => {
+            "purlis could not read the project's id, so no new branch is made"
         }
         Refusal::UnownedPullHead => {
             "the pull request's head is a branch this chat does not own (the person can let it push the branch, or open it)"

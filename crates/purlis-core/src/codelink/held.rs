@@ -1846,7 +1846,7 @@ fn reached_here(repo: &Path, oid: &str) -> bool {
     }
     // Not by the hidden refs that keep a removed branch's commits (R-168): they are no home of
     // anyone's work. `--exclude` is read only before the `--all` it narrows.
-    let hidden = crate::worktree::standing::without_hidden_refs();
+    let [removed, sent] = crate::worktree::standing::without_hidden_refs();
     run(
         repo,
         &[
@@ -1854,7 +1854,8 @@ fn reached_here(repo: &Path, oid: &str) -> bool {
             "--max-count=1",
             oid,
             "--not",
-            &hidden,
+            &removed,
+            &sent,
             "--all",
             "HEAD",
         ],

@@ -231,19 +231,20 @@ impl Recorded for FakeRecorded {
             }
         }
     }
-    fn name_held_by_another(
+    fn name_hold(
         &self,
         project: &Path,
         chat: &str,
         _host: &str,
         _repo_id: u64,
         branch: &str,
-    ) -> bool {
+    ) -> Option<purlis_core::forge::createdbranches::NameHold> {
         lock(&self.cut)
             .iter()
             .rev()
             .find(|(_, _, b, _)| b == branch)
             .is_some_and(|(of, by, _, _)| !by.is_empty() && (of != project || by != chat))
+            .then_some(purlis_core::forge::createdbranches::NameHold::AnothersRecord)
     }
     fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
         let slow = *lock(&self.reads_for);
