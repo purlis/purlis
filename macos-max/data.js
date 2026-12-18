@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797575415206,
+  "lastUpdate": 1797582378336,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -38320,6 +38320,126 @@ window.BENCHMARK_DATA = {
             "value": 129.5,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 129, 133, 130, 127, 129, 131, 126, 126, 145 ms; worst 145 ms; commit b020af3c177b6c4204081c792c09be86c4d1a47c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a58359a24d1761becb53fd928d16af6701037c50",
+          "message": "A fetch from a pool keeps to what was offered (#9830)\n\n* Test: a bundle cut against a commit a pool was not offered is refused\n\nA fetch from a pool the workspace does not run on keeps to what it offered.\nThis test is red until the next commit: a bundle whose prerequisite is a\ncommit this machine holds but did not offer is taken today.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* A fetch from a pool refuses a bundle cut against what it was not offered\n\nWhat a fetch from a pool the workspace does not run on keeps is held to what\nwas offered: each commit its bundle names as a prerequisite must be one the\noffer reaches, or nothing is fetched, in the same words whether or not this\nmachine holds that commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a bundle from a pool carries all its branches need beyond the offer\n\nTwo tests are red until the next commit: a bundle that leaves out a file its\nbranch needs, which this machine holds on a commit it never offered, and a\npack thin against such a file, are both taken today. A third guards honest\nbundles: a branch back to an older file, and a runner with nothing new.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* What a fetch from a pool keeps comes in its bundle or from the offer\n\nA bundle fetched from a pool the workspace does not run on is first taken\ninto a repository apart, which holds its prerequisites' commits and files and\nnothing else of this machine, with no history. git there refuses a bundle\nwhose branches need an object it does not carry, or whose pack is thin against\none the offer does not reach; only then is it fetched into the clone. Each\nrefusal has the same words whatever this machine holds.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a pool run on keeps no branch neither carried nor offered\n\nRed until the next commit: on every fetch from a pool the workspace runs on,\na branch the runner names at a commit this machine holds, which its bundle did\nnot carry and what it was told does not reach, is kept today.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* A fetch from a pool run on keeps only what was carried or offered\n\nEach fetch from a pool the workspace runs on now holds what it keeps to what\nit offered, as one from a pool it left does: a branch the runner names that its\nbundle did not carry must be at a commit what it was told reaches, or nothing\nof the fetch is kept or recorded, in the same words whether or not this\nmachine holds that commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Docs: what a fetch from a pool keeps is held to what was offered\n\nADR 0078 is amended with the three rules the last commits built, and a\nchangelog fragment says it in a line.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Plane format: what came back from a pool forgotten since\n\nrefs/purlis/left/<pool>/<forget>/<branch> holds a branch that came back from\na pool, at a commit no local branch reaches, once the pool is removed or\nforgotten. Clone state, not rebuildable. No fetch offers it to any pool. The\npool's own marks and notes go as it is forgotten.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a forgotten pool's branches are kept apart and never offered again\n\nRed until the next commit, against a stub that forgets only a pool's notes:\nforgetting a pool must drop its marks and the branches that came back from it,\nkeep under refs/purlis/left/ each one no local branch reaches, list it, and\noffer none of it to a pool added again under the name. A remote of the pool's\nname keeps its branches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* A forgotten pool's branches are kept apart where nothing here has them\n\nForgetting a pool in a clone now takes its notes, its marks and the\nbranches that came back from it in one git transaction. A branch no local\nbranch reaches is kept under refs/purlis/left/<pool>/<forget>/, which no\nfetch offers, so a pool added again under the name is offered none of it and\nno commit made there is lost. A remote of the pool's name keeps its branches.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: Changes lists what came back from a pool forgotten since\n\nRed until the next commit: a branch kept when its pool was forgotten is\ndrawn as from that pool, forgotten, beside the pool's own of the same name.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Removing a pool keeps what came back from it that is nowhere else here\n\nA pool removed or forgotten now goes from each open project's clones whole,\nits marks and the branches that came back from it with its notes. Each branch\nno local branch reaches is kept apart, and Changes lists it as from that pool,\nforgotten, with how much of it is not on this machine.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Docs: a pool forgotten offers nothing again and loses nothing\n\nADR 0078's amendment of today gains its fourth rule, and the changelog\nfragment a line for removing a pool.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Format the forget of a pool as rustfmt writes it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a tree or a tag the pool was not offered as a commit keeps nothing\n\nA bundle whose prerequisite is a tree or a tag, and a branch named at a tag,\nare refused in the same words whether or not this machine holds them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* What a fetch keeps is held to what was offered: each name must be a commit\n\nA prerequisite of the runner's bundle, and a branch it names but did not carry,\nis reached from the offer only where it is itself a commit this machine holds:\none cat-file batch check, which answers a tree, a blob, a tag or a missing name\nas no commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a bundle naming a branch its pack does not hold keeps nothing on a pool run on\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* What a fetch keeps is held to what was offered on a pool run on too\n\nA fetch from a pool the workspace runs on now makes the same checks as one from\na pool it left: the bundle is cut against commits the offer reaches, and its\npack itself carries what its branches need beyond them, which git checks in a\nrepository holding the offered commits alone. A branch the bundle's header\nnames is no longer kept because this machine happens to hold its commit.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a bundle naming no branch, a forgotten pool's turns, a commit kept once\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Docs: a pool forgotten takes its runner's turns, and keeps a commit once\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* A forgotten pool takes its runner's turns, keeps a commit once, and a bundle names branches\n\nForgetting a pool now also drops the turns that came back from its runner, and\nkeeps no second copy of a commit an earlier forget of the name already keeps. A\nbundle whose header names a ref that is not a branch is refused in those words\nbefore git is asked anything of it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: a runner's merge, a branch forced back and one deleted come home from a pool left\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Docs: what a fetch keeps is held to what was offered on every fetch\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Format Changes as Prettier writes it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* A runner's branch says null where its pool was not forgotten\n\nThe field is always written, as the window's other optional fields are, so\nthe UI RPC's client keeps one shape for it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n* Test: bundles made by hand are cut against the commit the pool was sent\n\nThe desktop moves its branch on after the send, so what was sent is the\ncommit before its tip. Five tests read the tip, which the pool was never sent\nand the runner does not hold.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA30VK336BK49Z2SPC5T05KJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-18T07:13:21Z",
+          "tree_id": "d74e090085666738a15a2285122a4c0cd0bbda21",
+          "url": "https://github.com/purlis/purlis/commit/a58359a24d1761becb53fd928d16af6701037c50"
+        },
+        "date": 1797582357159,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 44, 38, 40, 44, 41, 41, 37, 47 ms; worst 48 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 45, 42, 46, 43, 43, 43, 44, 44, 45 ms; worst 58 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 47, 48, 51, 66, 50, 44, 51, 51, 50 ms; worst 66 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 50, 49, 47, 50, 58, 48, 50, 51, 45 ms; worst 58 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 42, 51, 40, 34, 41, 61, 39, 36 ms; worst 61 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 307,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 303, 307, 300, 328, 322, 303, 302, 307, 322 ms; worst 328 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 41, 39, 45, 67, 49, 39, 46, 59, 47 ms; worst 67 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 145, 128, 141, 121, 130, 123, 124, 127, 152, 134 ms; worst 152 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 42, 42, 41, 41, 44, 40, 39, 42 ms; worst 47 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 39, 38, 40, 38, 38, 36, 40, 40 ms; worst 40 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 42, 43, 42, 44, 43, 43, 43, 44 ms; worst 44 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 37, 39, 42, 40, 44, 40, 44, 40, 44 ms; worst 44 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 38, 53, 52, 37, 52, 41, 42, 50, 43 ms; worst 53 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 267, 261, 276, 257, 257, 268, 260, 262, 281 ms; worst 281 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 50, 41, 45, 49, 41, 40, 53, 44 ms; worst 53 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 131,
+            "unit": "ms",
+            "extra": "median of 10 switches: 144, 128, 135, 150, 140, 121, 129, 127, 128, 133 ms; worst 150 ms; commit a58359a24d1761becb53fd928d16af6701037c50, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
