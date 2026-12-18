@@ -22,8 +22,11 @@ fn a_task(chat: u32, name: &str, brief: &str) -> Wanted {
     }
 }
 
+/// **A dispatch heard from a pool's runner is answered in its card** (#9922): Approve and
+/// Refuse there, with its brief whole in the card, folded, so nothing is read on a page of its
+/// own and no Open is offered.
 #[test]
-fn its_row_names_the_pool_the_persona_and_the_brief_and_offers_open_or_refuse() {
+fn a_dispatch_from_a_pools_runner_is_approved_or_refused_in_its_card_with_its_brief_whole() {
     let held = RunnerDispatches::default();
     let id = held
         .note(
@@ -53,14 +56,81 @@ fn its_row_names_the_pool_the_persona_and_the_brief_and_offers_open_or_refuse() 
         .collect();
     assert_eq!(
         offered,
-        vec![(crate::asking::OPEN, false), (crate::asking::REFUSE, false)],
-        "never Approve on a row that cuts the brief"
+        vec![(crate::asking::APPROVE, true), (crate::asking::REFUSE, false)],
+        "answered in its card, never on a page of its own"
+    );
+    assert_eq!(
+        shown.dispatch.map(|it| it.brief),
+        Some("look at the cluster".to_owned())
     );
     assert_eq!(
         shown.answer,
         crate::asking::AnswerPath::RunnerDispatch { id }
     );
     assert_eq!(shown.session, 4);
+}
+
+/// **A brief longer than the card's line keeps its answers in the card** (#9922): the line is
+/// cut, the brief is whole in the card's fold, and #9680's keeps are all there. It was offered
+/// Open, a page of its own with no keep, as soon as the line was cut, which a real brief always is.
+#[test]
+fn a_move_to_a_pool_with_a_brief_longer_than_its_line_keeps_its_answers_in_its_card() {
+    let held = RunnerDispatches::default();
+    let brief = "Probe the pool's runner end to end.\n".repeat(20);
+    let mut wanted = a_task(4, "Remote probe 4", &brief);
+    wanted.runs_on = Some(StartChoice::Pool("docker-local".to_owned()));
+    let id = held
+        .note(None, Some("steward".to_owned()), wanted, 100)
+        .expect("held");
+    held.describe(
+        id,
+        vec![Keep::Once, Keep::Chat, Keep::Persona],
+        Some("smart-ide".to_owned()),
+        Some("works in smart-ide, on profile work".to_owned()),
+    );
+
+    let shown = crate::asking::runner_dispatch(&held.every()[0]);
+
+    let offered: Vec<&str> = shown.options.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(
+        offered,
+        vec![
+            crate::asking::APPROVE,
+            crate::asking::APPROVE_CHAT,
+            crate::asking::APPROVE_PERSONA,
+            crate::asking::REFUSE,
+        ]
+    );
+    assert!(shown.says.ends_with('…'), "the line is cut: {}", shown.says);
+    assert_eq!(
+        shown.dispatch.map(|it| it.brief),
+        Some(brief),
+        "the brief is whole in the card"
+    );
+}
+
+/// **A brief is masked in the card as a line is** (#9922): a credential's shape is never drawn,
+/// and the brief keeps its line breaks, drawn inertly.
+#[test]
+fn a_brief_in_its_card_is_masked_and_inert_and_keeps_its_lines() {
+    let held = RunnerDispatches::default();
+    let token = format!("{}{}", "ghp_", "0123456789abcdefghijABCDEFGHIJ012345");
+    held.note(
+        Some("builds"),
+        None,
+        a_task(4, "t", &format!("first\u{202e}line\nkey {token}")),
+        100,
+    )
+    .expect("held");
+
+    let brief = crate::asking::runner_dispatch(&held.every()[0])
+        .dispatch
+        .expect("its brief")
+        .brief;
+
+    assert!(!brief.contains('\u{202e}'), "{brief}");
+    assert!(!brief.contains(&token), "{brief}");
+    assert!(brief.contains('\n'), "{brief}");
 }
 
 #[test]
@@ -336,7 +406,7 @@ fn a_move_to_a_pool_offers_approve_at_each_length_offered_and_refuse_in_its_ask(
 }
 
 #[test]
-fn a_move_to_a_pool_whose_answers_were_not_read_offers_open_and_refuse_only() {
+fn a_move_to_a_pool_whose_answers_were_not_read_offers_approve_and_refuse_in_its_card() {
     let held = RunnerDispatches::default();
     let mut wanted = a_task(4, "t", "b");
     wanted.runs_on = Some(StartChoice::Pool("builds".to_owned()));
@@ -345,7 +415,75 @@ fn a_move_to_a_pool_whose_answers_were_not_read_offers_open_and_refuse_only() {
     let shown = crate::asking::runner_dispatch(&held.every()[0]);
 
     let offered: Vec<&str> = shown.options.iter().map(|one| one.id.as_str()).collect();
-    assert_eq!(offered, vec![crate::asking::OPEN, crate::asking::REFUSE]);
+    assert_eq!(
+        offered,
+        vec![crate::asking::APPROVE, crate::asking::REFUSE],
+        "Approve once and Refuse, in its card (#9922)"
+    );
+}
+
+/// **Approve kept for the chat is a rule in Rules I made** (#9922), and its Undo asks again:
+/// the chat's next dispatch to that pool waits on the person once more.
+#[test]
+fn approve_kept_for_the_chat_is_a_rule_whose_undo_asks_again() {
+    let held = RunnerDispatches::default();
+    let mut wanted = a_task(4, "check prod", "look at the cluster");
+    wanted.runs_on = Some(StartChoice::Pool("builds".to_owned()));
+    let id = held
+        .note(None, Some("devops".to_owned()), wanted, 100)
+        .expect("held");
+    held.describe(id, vec![Keep::Once, Keep::Chat], None, None);
+    let one = held.every()[0].clone();
+    held.let_chat_use(4, "builds");
+
+    let rule = kept_rule(std::path::Path::new("/projects/shop"), &one, Keep::Chat, 200)
+        .expect("a kept Approve is a rule");
+
+    assert_eq!(rule.source, "pool-move");
+    assert_eq!(rule.session, 4);
+    assert_eq!(rule.scope, purlis_core::askrules::Scope::Chat);
+    assert_eq!(rule.label, "Approve, and let this chat use pool builds");
+    let grant = rule.grant.expect("its Undo takes something away");
+    assert!(held.forget_kept(&grant), "the chat's keep is this store's");
+    assert!(!held.chat_may_use(4, "builds"), "asked again after Undo");
+    assert!(!held.forget_kept(&crate::dispatchgrants::pool_grant_id(
+        "devops", "w", "builds"
+    )));
+}
+
+/// **Approve kept for the persona is a rule too** (#9922), naming the standing grant Settings
+/// lists, which its Undo revokes; Approve once is no rule.
+#[test]
+fn approve_kept_for_the_persona_is_a_rule_naming_its_grant_and_once_is_none() {
+    let held = RunnerDispatches::default();
+    let mut wanted = a_task(4, "check prod", "look at the cluster");
+    wanted.runs_on = Some(StartChoice::Pool("builds".to_owned()));
+    let id = held
+        .note(None, Some("devops".to_owned()), wanted, 100)
+        .expect("held");
+    held.describe(
+        id,
+        vec![Keep::Once, Keep::Chat, Keep::Persona],
+        Some("runners".to_owned()),
+        None,
+    );
+    let one = held.every()[0].clone();
+    let root = std::path::Path::new("/projects/shop");
+
+    let rule = kept_rule(root, &one, Keep::Persona, 200).expect("a rule");
+
+    assert_eq!(rule.scope, purlis_core::askrules::Scope::Machine);
+    assert_eq!(
+        rule.label,
+        "Approve, and let devops in runners use pool builds"
+    );
+    assert_eq!(
+        rule.grant,
+        Some(crate::dispatchgrants::pool_grant_id(
+            "devops", "runners", "builds"
+        ))
+    );
+    assert_eq!(kept_rule(root, &one, Keep::Once, 200), None);
 }
 
 #[test]
