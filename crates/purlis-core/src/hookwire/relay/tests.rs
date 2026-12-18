@@ -2347,6 +2347,13 @@ fn a_chat_in_a_branch_folder_of_this_host_commits_here_and_no_window_is_asked() 
         git(&tree, &["log", "-1", "--format=%s %an"]),
         "the task Person"
     );
+    // Made unsigned here, and said to be made on the pool's runner, never on the person's own
+    // machine (#9924).
+    let said = format!("{answer:?}");
+    assert!(
+        said.contains("on the pool's runner") && !said.contains("this Mac"),
+        "{said}"
+    );
     // The window is told that there is a commit to fetch, with the chat still open (#9796), and
     // is asked nothing.
     assert_eq!(
@@ -2393,7 +2400,14 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
     let forge = base.join("forge.git");
     git(
         &base,
-        &["init", "-q", "--bare", "-b", "main", forge.to_str().unwrap()],
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            forge.to_str().unwrap(),
+        ],
     );
     let url = format!("file://{}", forge.display());
     let theirs = base.join("theirs");
@@ -2456,7 +2470,10 @@ fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_windo
 
     let fetched = (host.answer)(2, update(3, UpdateStep::FetchOnly));
 
-    assert!(matches!(fetched, Answer::Said { code: 0, .. }), "{fetched:?}");
+    assert!(
+        matches!(fetched, Answer::Said { code: 0, .. }),
+        "{fetched:?}"
+    );
     assert_eq!(git(&tree, &["rev-parse", "origin/main"]), two);
     // Fetching moves no branch, so the window is told nothing.
     assert_eq!(asked.lock().unwrap().len(), 1);
