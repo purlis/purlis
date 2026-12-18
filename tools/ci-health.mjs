@@ -1060,6 +1060,8 @@ async function keepQuarantine({ repo, token, flakes, issues, reportIssue, today 
       try {
         const done = await proposeQuarantine({ call: asking, repo, base, proposal });
         if (done.outcome === "opened") opened += 1;
+        else if (done.outcome === "closed-by-person")
+          console.log(`::notice title=ci-health quarantine::${proposal.id}: not proposed again, a person closed #${done.number}`);
         else {
           unproposed.push({ id: proposal.id, branch: done.branch });
           console.log(`::notice title=ci-health quarantine::${proposal.id}: not proposed, GitHub Actions may not open pull requests; its change is on ${done.branch}`);
@@ -1083,10 +1085,11 @@ const isNotPermitted = (error) =>
 /**
  * One quarantine proposal, made through the API: a branch off `base` with the entry added to
  * `ci/quarantine.toml`, and its pull request. A branch an earlier try left (its ref answers 422)
- * is reused, and gets the entry only if it lacks it. When the repository does not let Actions open
- * pull requests, the change stays on its branch and the outcome says so (`not-permitted`): that
- * setting is the person's, so it is said, not failed on. Any other refusal throws.
- * `call(path, { method, body })` is GitHub's API.
+ * is reused, and gets the entry only if it lacks it, unless a person closed a pull request from
+ * it: that decision stands (`closed-by-person`), and nothing is committed or asked. When the
+ * repository does not let Actions open pull requests, the change stays on its branch and the
+ * outcome says so (`not-permitted`): that setting is the person's, so it is said, not failed on.
+ * Any other refusal throws. `call(path, { method, body })` is GitHub's API.
  */
 export async function proposeQuarantine({ call, repo, base, proposal }) {
   const { object } = await call(`/repos/${repo}/git/ref/heads/${base}`);
@@ -1095,6 +1098,10 @@ export async function proposeQuarantine({ call, repo, base, proposal }) {
     await call(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${proposal.branch}`, sha: object.sha } });
   } catch (error) {
     if (!(error instanceof CallError && error.status === 422)) throw error;
+    // A person who closed this branch's pull request decided: the quarantine is not proposed again.
+    const owner = repo.split("/")[0];
+    const [closed] = await call(`/repos/${repo}/pulls?state=closed&head=${owner}:${proposal.branch}&per_page=1`);
+    if (closed) return { outcome: "closed-by-person", number: closed.number };
     ref = proposal.branch;
   }
   const file = await call(`/repos/${repo}/contents/ci/quarantine.toml?ref=${ref}`);

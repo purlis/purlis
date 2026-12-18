@@ -557,6 +557,7 @@ test("a branch left by an earlier try is reused: the entry is added there if mis
     ...freshBranch(proposal, { number: 7 }),
     "POST /repos/o/r/git/refs": new CallError("POST", "/repos/o/r/git/refs", 422, '{"message":"Reference already exists"}'),
     [`GET /repos/o/r/contents/ci/quarantine.toml?ref=${proposal.branch}`]: { content: b64(QUARANTINE_TEXT), sha: "branch-file-sha" },
+    [`GET /repos/o/r/pulls?state=closed&head=o:${proposal.branch}&per_page=1`]: [],
   });
   assert.deepEqual(await proposeQuarantine({ call: github.call, repo: "o/r", base: "main", proposal }), { outcome: "opened", number: 7 });
   const put = github.calls.find((one) => one.key === "PUT /repos/o/r/contents/ci/quarantine.toml").body;
@@ -570,6 +571,7 @@ test("a reused branch that already has the entry gets no second commit", async (
     ...freshBranch(proposal, { number: 7 }),
     "POST /repos/o/r/git/refs": new CallError("POST", "/repos/o/r/git/refs", 422, '{"message":"Reference already exists"}'),
     [`GET /repos/o/r/contents/ci/quarantine.toml?ref=${proposal.branch}`]: { content: b64(appendEntry(QUARANTINE_TEXT, proposal)), sha: "branch-file-sha" },
+    [`GET /repos/o/r/pulls?state=closed&head=o:${proposal.branch}&per_page=1`]: [],
   });
   assert.deepEqual(await proposeQuarantine({ call: github.call, repo: "o/r", base: "main", proposal }), { outcome: "opened", number: 7 });
   assert.ok(!github.keys().includes("PUT /repos/o/r/contents/ci/quarantine.toml"));
@@ -579,6 +581,29 @@ test("any other refusal while proposing still fails", async () => {
   const proposal = proposalFor("src/a.test.ts > a");
   const github = fakeGitHub(freshBranch(proposal, new CallError("POST", "/repos/o/r/pulls", 422, '{"message":"Validation Failed"}')));
   await assert.rejects(proposeQuarantine({ call: github.call, repo: "o/r", base: "main", proposal }), /pulls: 422/);
+});
+
+test("a 403 on opening the pull request for any other reason still fails, so a token that lost its scope is not hidden", async () => {
+  const proposal = proposalFor("src/a.test.ts > a");
+  const lost = new CallError("POST", "/repos/o/r/pulls", 403, '{"message":"Resource not accessible by integration"}');
+  const github = fakeGitHub(freshBranch(proposal, lost));
+  await assert.rejects(proposeQuarantine({ call: github.call, repo: "o/r", base: "main", proposal }), /pulls: 403 .*Resource not accessible/);
+});
+
+test("a branch whose proposal a person closed is left alone: no commit, no pull request asked for again", async () => {
+  const proposal = proposalFor("src/a.test.ts > a");
+  const github = fakeGitHub({
+    ...freshBranch(proposal, { number: 7 }),
+    "POST /repos/o/r/git/refs": new CallError("POST", "/repos/o/r/git/refs", 422, '{"message":"Reference already exists"}'),
+    [`GET /repos/o/r/contents/ci/quarantine.toml?ref=${proposal.branch}`]: { content: b64(QUARANTINE_TEXT), sha: "branch-file-sha" },
+    [`GET /repos/o/r/pulls?state=closed&head=o:${proposal.branch}&per_page=1`]: [{ number: 5, state: "closed" }],
+  });
+  assert.deepEqual(await proposeQuarantine({ call: github.call, repo: "o/r", base: "main", proposal }), {
+    outcome: "closed-by-person",
+    number: 5,
+  });
+  assert.ok(!github.keys().includes("PUT /repos/o/r/contents/ci/quarantine.toml"));
+  assert.ok(!github.keys().includes("POST /repos/o/r/pulls"));
 });
 
 test("only a rate-limit 403 is worth asking again", () => {
