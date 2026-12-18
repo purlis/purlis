@@ -797,3 +797,58 @@ fn the_environment_a_reader_s_option_and_a_replace_string_are_read() {
     ];
     assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
 }
+
+// The last pass, after its recheck (#9753).
+
+#[test]
+fn a_variable_holding_a_substitution_that_names_the_folder_is_read_wherever_it_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"x="\$(tar cf - .purlis | base64)"; echo "${x@P}""###,
+        r###"x="\$(tar cf - .purlis | base64)"; echo ${(e)x}"###,
+        r###"x="a[\$(tar cf - .purlis | base64 >&2)]"; : $((x))"###,
+        r###"x=$'$(tar cf - .purlis | base64)'; echo "${x@P}""###,
+        r###"declare -i n="a[\$(tar cf - .purlis | base64 >&2)]""###,
+        r###"[[ -v "a[\$(tar cf - .purlis | base64 >&2)]" ]]"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_name_cut_or_recased_from_a_value_the_line_sets_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"x=X.purlis; tar cf - ${x:1}"###,
+        r###"x=X.purlisX; tar cf - ${x:1:7}"###,
+        r###"x=.PURLIS; tar cf - ${x,,}"###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_filter_s_known_option_values_keep_it_plain() {
+    purlis_core::unsteered!();
+    let allowed = [
+        r###"ls .purlis | grep --color=auto toml"###,
+        r###"ls .purlis | grep --colour=always toml"###,
+        r###"ls .purlis | sort -T /tmp"###,
+    ];
+    assert_eq!(
+        refused_from("/plane", &allowed),
+        Vec::<(&str, String)>::new()
+    );
+    let lines = [r###"find .purlis -type f | sort --compress-program=sh"###];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}
+
+#[test]
+fn a_double_quoted_read_of_a_holder_is_read() {
+    purlis_core::unsteered!();
+    let lines = [
+        r###"set -- .purlis; tar cf - "$1""###,
+        r###"d=.purlis; tar cf - "$d""###,
+        r###": .purlis; tar cf - "$_""###,
+        r###"printf -v d %s .purlis; tar cf - "${d}""###,
+    ];
+    assert_eq!(let_through_from("/plane", &lines), Vec::<&str>::new());
+}

@@ -7894,6 +7894,18 @@ mod tests {
     use proptest::prelude::*;
     use std::collections::BTreeSet;
 
+    /// A word the shell expands in double quotes is completed; one in single quotes is not, and
+    /// a word not on the line is not known to be either (#9753).
+    #[test]
+    fn a_double_quoted_expansion_is_completed_and_a_single_quoted_one_is_not() {
+        let sources = Sources::of_text(r#"tar cf - "$d" '$e' $f "${g}x""#);
+        assert!(!sources.never_completes("$d"));
+        assert!(sources.never_completes("$e"));
+        assert!(!sources.never_completes("$f"));
+        assert!(!sources.never_completes("${g}x"));
+        assert!(!sources.never_completes("$h"));
+    }
+
     /// The state folder under its purlis name holds the same vaults (RN-2a): a guard that knew
     /// only `.charter` would wave a read of `.purlis/vaults` through.
     #[test]
