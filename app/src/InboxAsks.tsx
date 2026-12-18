@@ -62,6 +62,7 @@ import { ChatActions } from "./ChatActions";
 import { shownState } from "./shownState";
 import { highRisk } from "./asksSame";
 import { Badge } from "./ui/badge/Badge";
+import { Disclosure } from "./ui/disclosure/Disclosure";
 
 import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
@@ -634,6 +635,8 @@ export function Ask({
   const [busy, setBusy] = useState(false);
   /** Choose…'s boxes are open under the row, on Trust these clones (R-337). */
   const [choosing, setChoosing] = useState(false);
+  /** A held dispatch's brief is open in its card (#9922). */
+  const [briefOpen, setBriefOpen] = useState(false);
   /** Why the person keeps it blocked, if they say: told to the chat with the answer. */
   const [reason, setReason] = useState("");
   /** The site as the person changed it, on a login's ask (#4595). */
@@ -697,6 +700,8 @@ export function Ask({
     asking === undefined ? "" : `confirming ${asking.option.id}`,
     // Choose…'s boxes, just opened, are drawn anew too (R-337).
     choosing ? "choosing" : "",
+    // A dispatch's brief opened or folded moves its answers (#9922): Approve waits to settle.
+    briefOpen ? "brief" : "",
   ].join("\n");
   /** Its watch to be seen, once its row is attached (`useSettledPlace`). */
   const seenAttached = useRef<() => void>(undefined);
@@ -854,6 +859,20 @@ export function Ask({
       });
   };
 
+  /** **A held dispatch's brief, whole, folded in its card** (#9922): read there before Approve,
+   *  never on a page of its own. The chat's words, drawn as text. */
+  const briefFold = ask.dispatch != null && (
+    <Disclosure
+      label="Brief"
+      size="sm"
+      className="inbox-brief"
+      isExpanded={briefOpen}
+      onExpandedChange={setBriefOpen}
+    >
+      <p className="inbox-brief-text">{ask.dispatch.brief}</p>
+    </Disclosure>
+  );
+
   const body =
     ask.source === "dispatch" ? (
       // The dispatch's own Notice, whole: what an Allow is bound to is read before it. Only a
@@ -908,6 +927,7 @@ export function Ask({
             onChange={setReason}
           />
         )}
+        {briefFold}
         {!secretNotice && (
           <ButtonRow className="inbox-answers" role="group" aria-label={`Answers to ${who}`}>
             {shape.offers.map((option) => (
@@ -1152,6 +1172,7 @@ export function Ask({
               </AskWrites>
             </MessageForm>
           )}
+          {briefFold}
           <AskDecision
             id={`${id}-form`}
             who={who}

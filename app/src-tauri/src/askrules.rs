@@ -354,6 +354,14 @@ fn take_away(
     browsers_ended: &crate::chatbrowsers::Teller,
     rule: &Rule,
 ) -> Result<(), String> {
+    // A kept Approve of a dispatch to a pool (#9922): its chat's keep, or its persona's grant.
+    if let Some(done) = rule
+        .grant
+        .as_deref()
+        .and_then(|grant| crate::dispatchgrants::revoke_kept_pool(held, grant))
+    {
+        return done;
+    }
     // Taken away already, from the Granted list or by its chat ending: nothing to undo.
     if let Some(grant) = &rule.grant
         && crate::sandboxing::all_grants_of(held)

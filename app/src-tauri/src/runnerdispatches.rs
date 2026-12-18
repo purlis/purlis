@@ -302,6 +302,19 @@ impl RunnerDispatches {
         }
     }
 
+    /// **Undo of a rule a kept Approve made for its chat** (#9922): the chat's dispatches to that
+    /// pool wait on the person again. Whether `grant` named such a keep; one for a persona is
+    /// Settings' grant, revoked there ([`crate::dispatchgrants::revoke_kept_pool`]).
+    pub fn forget_kept(&self, grant: &str) -> bool {
+        let Some((session, pool)) = chat_keep_of(grant) else {
+            return false;
+        };
+        self.lock()
+            .chat_pools
+            .retain(|(chat, one, _)| !(*chat == session && one == pool));
+        true
+    }
+
     /// Every dispatch held, oldest first.
     pub fn every(&self) -> Vec<HeldDispatch> {
         self.lock().held.clone()
@@ -520,6 +533,87 @@ fn keeps_offered(
         offers.push(Keep::Persona);
     }
     (offers, works_in, Some(about))
+}
+
+/// What a rule made by Approve kept for a chat names as its grant (#9922): the chat and the pool.
+const CHAT_KEEP: &str = "pool-chat";
+
+/// The grant a rule made by Approve kept for chat `session` names.
+fn chat_keep_id(session: u32, pool: &str) -> String {
+    format!("{CHAT_KEEP}\u{1f}{session}\u{1f}{pool}")
+}
+
+/// The chat and pool a [`chat_keep_id`] names, or none for any other grant.
+fn chat_keep_of(grant: &str) -> Option<(u32, &str)> {
+    let mut parts = grant.split('\u{1f}');
+    if parts.next() != Some(CHAT_KEEP) {
+        return None;
+    }
+    let session = parts.next()?.parse().ok()?;
+    let pool = parts.next()?;
+    parts.next().is_none().then_some((session, pool))
+}
+
+/// **What Approve kept as `keep` says on `one`'s card** (#9677), and in Rules I made once kept
+/// (#9922). None where `one` names no pool and `keep` keeps something.
+pub fn keep_label(one: &HeldDispatch, keep: Keep) -> Option<String> {
+    let pool = match &one.wanted.runs_on {
+        Some(StartChoice::Pool(pool)) => Some(pool.as_str()),
+        _ => None,
+    };
+    match (keep, pool) {
+        (Keep::Once, _) => Some("Approve".to_owned()),
+        (Keep::Chat, Some(pool)) => Some(format!("Approve, and let this chat use pool {pool}")),
+        (Keep::Persona, Some(pool)) => Some(format!(
+            "Approve, and let {} in {} use pool {pool}",
+            one.from.as_deref().unwrap_or("this persona"),
+            one.works_in.as_deref().unwrap_or("this workspace"),
+        )),
+        (_, None) => None,
+    }
+}
+
+/// **The rule a kept Approve makes in Rules I made** (#9922), for the project at `root`: what
+/// it lets, for whom, and the grant its Undo takes away (the chat's keep, or the persona's
+/// standing grant Settings lists). None for Approve once, which keeps nothing.
+pub fn kept_rule(
+    root: &std::path::Path,
+    one: &HeldDispatch,
+    keep: Keep,
+    now: u64,
+) -> Option<purlis_core::askrules::Rule> {
+    use purlis_core::askrules::Scope;
+    let Some(StartChoice::Pool(pool)) = &one.wanted.runs_on else {
+        return None;
+    };
+    let (scope, grant, option) = match keep {
+        Keep::Once => return None,
+        Keep::Chat => (
+            Scope::Chat,
+            chat_keep_id(one.session, pool),
+            crate::asking::APPROVE_CHAT,
+        ),
+        Keep::Persona => (
+            Scope::Machine,
+            crate::dispatchgrants::pool_grant_id(one.from.as_deref()?, one.works_in.as_deref()?, pool),
+            crate::asking::APPROVE_PERSONA,
+        ),
+    };
+    Some(purlis_core::askrules::Rule {
+        id: format!("{now}-{}-{option}", one.session),
+        at: now,
+        project: purlis_core::askrules::project_of(root),
+        root: root.to_path_buf(),
+        session: one.session,
+        request: String::new(),
+        source: "pool-move".to_owned(),
+        says: crate::asking::said_inertly(&one.said()),
+        label: keep_label(one, keep)?,
+        option: option.to_owned(),
+        scope,
+        grant: Some(grant),
+        declared: None,
+    })
 }
 
 /// **Whether a dispatch that names a pool is already answered** (#9677): the person let its chat
@@ -831,6 +925,15 @@ pub fn approved_keeping(
                 purlis_core::dispatchpool::grant(held.root(), &grant)
                     .map_err(|why| format!("Nothing was kept or started: {why}"))?;
             }
+        }
+        // Listed in Rules I made, whose Undo takes the keep away (#9922). A machine that keeps
+        // no record of answers keeps the grant all the same: Settings lists the persona's.
+        if let (Some(rule), Some(store)) = (
+            kept_rule(held.root(), &one, keep, crate::sandboxing::now_secs()),
+            purlis_core::askrules::Store::here(),
+        ) && let Err(why) = store.make(rule)
+        {
+            tracing::warn!("purlis could not list the kept Approve in Rules I made: {why}");
         }
     }
     approved(held, plane, id, arrived)

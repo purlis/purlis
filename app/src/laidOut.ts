@@ -165,8 +165,9 @@ export function withShare(tabs: Tabs, id: number, path: string, share: number): 
 export type Reopening = {
   /** Chat `session`'s names, where it came back and is drawn; nothing for one that did not. */
   chat: (session: number) => { name: string; who: string | null; label: string | null } | undefined;
-  /** A recorded view as it is drawn now: renamed, or a studio's put back as the one studio. */
-  view: (view: ViewRef, title: string) => { view: ViewRef; title: string };
+  /** A recorded view as it is drawn now: renamed, or a studio's put back as the one studio;
+   *  nothing for one that is not put back ({@link goneWithItsLaunch}). */
+  view: (view: ViewRef, title: string) => { view: ViewRef; title: string } | undefined;
 };
 
 /** What a launch puts back from the record's tabs. */
@@ -228,6 +229,7 @@ export function tabsOf(laid: LaidOut, tabs: Tabs, reopening: Reopening, window =
         content = { kind: "session", session: node.chat, chat: chat.name };
       } else {
         const now = reopening.view(refOf(node.view), node.view.title);
+        if (now === undefined) return undefined;
         content = { kind: "view", view: now.view, workspace, waits: true, title: now.title };
         titles.set(panes + 1, now.title);
         if (node.view.split !== null && node.view.split !== undefined)

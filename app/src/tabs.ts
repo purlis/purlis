@@ -297,6 +297,15 @@ export function viewNamedNow(view: ViewRef, title: string): { view: ViewRef; tit
   return { view, title };
 }
 
+/**
+ * **A view whose subject ends with its launch** (#9922): a held dispatch's tab, which a launch
+ * before #9922 opened for Approve. A held dispatch is in memory alone and answered in its Asks
+ * card now, so a tab of it the record holds is not put back: it could only say it waits no more.
+ */
+export function goneWithItsLaunch(view: ViewRef): boolean {
+  return view.from === null && view.view === "runner-dispatch";
+}
+
 /** **What a view is called by itself** (#5577): its own title, or its view's word where it was
  *  opened with none. */
 export function viewTitleOf(content: { view: ViewRef; title?: string }): string {

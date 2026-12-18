@@ -81,6 +81,7 @@ fn of_no_chat(
         login: None,
         fill: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,
