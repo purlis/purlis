@@ -226,6 +226,7 @@ impl PoolTools {
     ///
     /// The press that takes the Ask is the one told: its hearing is set while the Ask is held, so
     /// a second press, which finds no Ask, takes nothing from the first.
+    #[cfg(test)]
     pub fn answer_always_told(
         &self,
         session: u32,
