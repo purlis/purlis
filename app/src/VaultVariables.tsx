@@ -214,6 +214,7 @@ export function VaultLeftBehind({
   vault,
   items,
   removing,
+  focusFirst,
   onRemove,
   onCopy,
 }: {
@@ -221,18 +222,32 @@ export function VaultLeftBehind({
   items: VaultLeftItem[];
   /** Whether a removal is on its way: a second press sends nothing. */
   removing: boolean;
+  /** Put the keyboard on the first one's Remove it again (the Doctor's Open, #9770). */
+  focusFirst: boolean;
   onRemove: (item: VaultLeftItem) => void;
   onCopy: (item: VaultLeftItem) => void;
 }) {
+  const first = useRef<HTMLButtonElement>(null);
+  const asked = focusFirst && items.length > 0;
+  useEffect(() => {
+    if (!asked) return;
+    // After whatever closed to get here (the Doctor's dialog) has given the focus back.
+    return focusOnTheSecondFrame(first, boxReached);
+  }, [asked]);
   return (
     <>
-      {items.map((item) => (
+      {items.map((item, at) => (
         <Notice
           key={`${item.service}/${item.account}`}
           cause={`vault-token-left:${vault}:${item.service}`}
           tone="trouble"
           fixes={[
-            { label: "Remove it again", busy: removing, onPress: () => onRemove(item) },
+            {
+              label: "Remove it again",
+              busy: removing,
+              onPress: () => onRemove(item),
+              button: at === 0 ? first : undefined,
+            },
             { label: "Copy service and account", onPress: () => onCopy(item) },
           ]}
         >

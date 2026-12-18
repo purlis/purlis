@@ -1090,8 +1090,7 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 /// of the line and a comparison per reference (#7423).
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
-    /// The line, the reading it was read on, what it met that asks for a further one, and its
-    /// name.
+    /// The line, the reading it was read on, what it met that is read twice, and its name.
     type Kept = (
         String,
         crate::shellseg::ReadingNow,
@@ -1101,8 +1100,8 @@ fn digit_bound_name(cmd: &str) -> Option<String> {
     thread_local! {
         static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }
-    // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and what it met
-    // that asks for a further reading, which a hit reports again ([`crate::shellseg::Met`]).
+    // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and what a walk
+    // met in it that is read twice, which a hit reports again ([`crate::shellseg::Met`]).
     let reading = crate::shellseg::reading_now();
     if let Some((met, name)) = LAST.with(|last| {
         last.borrow()
@@ -1110,7 +1109,7 @@ fn digit_bound_name(cmd: &str) -> Option<String> {
             .filter(|(text, read, ..)| text == cmd && *read == reading)
             .map(|(_, _, met, name)| (*met, name.clone()))
     }) {
-        met.again();
+        met.report();
         return name;
     }
     static ONE: OnceLock<Regex> = OnceLock::new();

@@ -100,6 +100,7 @@ import { RelaunchAsk } from "../RelaunchAsk";
 import { RemoveFromWorkspace } from "../RemoveFromWorkspace";
 import { RemovePersona } from "../RemovePersona";
 import { RenameChat } from "../RenameChat";
+import { RestartWithoutSandbox } from "../RestartWithoutSandbox";
 import { PinToWorkspace, UnpinArtifact } from "../PinToWorkspace";
 import { ProposedPin } from "../ProposedPin";
 import { WorkspaceWriteDialog } from "../WorkspaceWrites";
@@ -981,8 +982,8 @@ const DIALOGS: Opened[] = [
         <AskPersona
           persona="devops"
           chat="claude 4"
-          workspaces={["beta"]}
           trouble="devops could not start: no profile"
+          readPlaces={() => new Promise(() => {})}
           asking={false}
           onAsk={nothing}
           onCancel={nothing}
@@ -1965,6 +1966,20 @@ const DIALOGS: Opened[] = [
           trouble="That name is too long."
           renaming={false}
           onRename={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
+    name: "restarting a chat without the sandbox (#7612)",
+    file: "RestartWithoutSandbox.tsx",
+    open: async () =>
+      render(
+        <RestartWithoutSandbox
+          plane="/home/dev/plane"
+          session={4}
+          name="qa 9"
+          onRestarted={nothing}
           onCancel={nothing}
         />,
       ),

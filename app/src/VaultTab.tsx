@@ -430,6 +430,8 @@ export function VaultTab({
       vault={vault}
       items={contents.left_behind}
       removing={removing}
+      // The Doctor asked for this tab, and it has no box to fill: what is left to do is here.
+      focusFirst={boxAsked && !hasBoxToFill(contents.identity, contents.refused !== null)}
       onRemove={(item) => void removeLeft(item)}
       onCopy={(item) => void copyLeft(item)}
     />
@@ -752,6 +754,14 @@ function byVariable(identity: VaultIdentity[]): VaultIdentity[] {
   );
 }
 
+/** Whether the tab draws a box with a token still to paste: the one variable's while its token is
+ *  not in the keychain or the vault was not read, or a row's whose token is nowhere. */
+function hasBoxToFill(identity: VaultIdentity[], unread: boolean): boolean {
+  if (byVariable(identity).length === 1)
+    return unread || identity.some((one) => one.held !== "keyring");
+  return identity.some((one) => one.held === "unset");
+}
+
 /** What a token is for, where a sentence says "the token for …": the variable, or the vault. */
 function tokenFor(identity: VaultIdentity[]): string {
   return identity.every((one) => one.kept) ? "this vault" : named(identity);
@@ -822,9 +832,7 @@ function IdentityPanel({
 }) {
   const box = useRef<HTMLInputElement>(null);
   const oneEmptyBox =
-    focusBox &&
-    byVariable(identity).length === 1 &&
-    (unread !== undefined || identity.some((one) => one.held !== "keyring"));
+    focusBox && byVariable(identity).length === 1 && hasBoxToFill(identity, unread !== undefined);
   useEffect(() => {
     if (!oneEmptyBox) return;
     // After whatever closed to get here (the Doctor's dialog) has given the focus back.

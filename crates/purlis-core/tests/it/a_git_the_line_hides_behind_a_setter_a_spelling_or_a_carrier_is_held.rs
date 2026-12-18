@@ -468,6 +468,200 @@ fn a_flagged_expansion_zsh_may_run_is_held_as_written_plainly() {
     p.refused_as_written_plainly(&rows);
 }
 
+/// zsh's flagged expansion at a head the first head's reading passed over: after an array or a
+/// redirection's target, in an `always` block, made an array by `set -A`, behind a developer
+/// tool's runner; with flags or a pattern that build the name; an array that splits a printed
+/// write into words, then run; and before a later command with a head of its own (O10).
+const A_FLAGGED_EXPANSION_AT_ANY_HEAD: &[&str] = &[
+    "x=(${(f)\"$(:)\"}) ${(q)f-git} {sub}",
+    "x=(${(f)\"$(git ls-files)\"}) ${(q)f-git} {sub}",
+    "x=(${(f)\"$(:)\"}) nice ${(q)f-git} {sub}",
+    "> ${(q)a-/dev/null} ${(q)f-git} {sub}",
+    "2> ${(q)a-/dev/null} ${(q)f-git} {sub}",
+    "{ : } always { ${(q)f-git} {sub} }",
+    "x=(${(z)\"$(echo git {sub})\"}); nice $x",
+    "x=(${(z)\"$(print git {sub})\"}); set -- $x; \"$@\"",
+    "set -A x ${(q)f-git} {sub}; $x",
+    "${(r:3::t:):-gi} {sub}",
+    "${(l:3::g:):-it} {sub}",
+    "${(%):-g%{%}it} {sub}",
+    "${(q)~f-bin/gi?} {sub}",
+    "ssh host echo x ${(#)a-59} ${(@)f-git} {sub}",
+    "xcrun ${(q)f-git} {sub}",
+    "${(q)f-git} {sub}; echo ${(q)b-x}",
+    "${(j: :)f-git} {sub}; ( x ) :; : ${(q)y}",
+];
+
+#[test]
+fn a_flagged_expansion_at_any_head_zsh_may_run_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES {
+        let sub = &line["git ".len()..];
+        for shape in A_FLAGGED_EXPANSION_AT_ANY_HEAD {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    // An array of a file's words, run: held as the write it may hold.
+    rows.push((
+        "x=(${(z)\"$(<f.txt)\"}); $x".to_owned(),
+        "git add -A".to_owned(),
+    ));
+    p.refused_as_written_plainly(&rows);
+}
+
+/// zsh's flagged expansion whose default the lexer cuts at a separator zsh reads as text, with
+/// or without a later head after the cut; and an argument a glob qualifier turns back into the
+/// writer's name (O10 round 2).
+const A_DEFAULT_CUT_OR_A_QUALIFIED_WORD: &[&str] = &[
+    "${(z)f-env -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u ; -u echo ${(q)g-git} {sub}}",
+    "nice ${(z)f-env -u ; -u echo ${(q)g-git} {sub}}",
+    "x=1 ${(z)f-env -u ; -u echo ${(q)g-git} {sub}}",
+    "${(z)f-env -u && -u echo ${(q)g-git} {sub}}",
+    "${(z)f-env -u | -u echo ${(q)g-git} {sub}}",
+    "${(s: :)f-env -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u ; -u echo git {sub}}",
+    "${(q)f-nice} git.log(:r) {sub}",
+    "${(q)f-nice} .git(:e) {sub}",
+    "${(q)f-nice} git/x(:h) {sub}",
+    "${(q)f-nice} git.sh(:r) {sub}",
+    "${(q)f-nice} bin/git.log(:t:r) {sub}",
+];
+
+#[test]
+fn a_default_cut_at_a_separator_or_a_qualified_word_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_OR_A_QUALIFIED_WORD {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// zsh's flagged expansion whose default the lexer cuts at a separator, where a `}` zsh reads
+/// as text (quoted, escaped, ANSI-quoted), a bare `{…}` or a `#` stands before the cut, so the
+/// braces are still open there (O10 round 3).
+const A_DEFAULT_CUT_PAST_A_BRACE_READ_AS_TEXT: &[&str] = &[
+    "${(z)f-env -u '}' -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}}",
+    "${(z)f-env -u \"}\" -u ; -u echo ${(q)g-git} {sub}}",
+    "${(z)f-env -u '}' -u ; -u cat ${(j::)x} git {sub}}",
+    "${(z)f-env -u '}' -u ; -u echo git {sub}}",
+    "${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "${(z)f-env -u $'}' -u ; -u echo git {sub}}",
+    "nice ${(z)f-env -u '}' -u ; -u echo git {sub}}",
+    "${(z)f-env -u '}' -u && -u echo git {sub}}",
+    "${(z)f-env -u '}' -u | -u echo git {sub}}",
+    "${(z)f-env -u {a} -u ; -u echo git {sub}}",
+    "${(z)f-env -u # -u ; -u echo git {sub}}",
+];
+
+#[test]
+fn a_default_cut_past_a_brace_read_as_text_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_PAST_A_BRACE_READ_AS_TEXT {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// The same default, behind text zsh reads otherwise than a plain reading of quotes would: an
+/// escaped `$` before a quote, a comment in a command substitution or after an operator, and a
+/// `'` in a double-quoted expansion's braces (O10 round 4).
+const A_DEFAULT_CUT_BEHIND_TEXT_ZSH_READS_ITS_OWN_WAY: &[&str] = &[
+    "echo \\$'\\' ; ${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo '\\'",
+    "echo \\$'\\' ; ${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}} ; echo '\\'",
+    "x=$(echo a # it's\n) ; ${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "x=$(echo a # it's\n) ; ${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}} ; echo 'b'",
+    "x=$(echo a;# it's\n) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "x=$(#it's\n) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "echo a;# it's\n${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "echo \"${x-it's}\" ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "echo a\\ #it ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+];
+
+#[test]
+fn a_default_cut_behind_text_zsh_reads_its_own_way_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_BEHIND_TEXT_ZSH_READS_ITS_OWN_WAY {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// The same default, behind text the raw reading does not model exactly: a line continuation
+/// before a `#`, a `#` in arithmetic, a here-document, and a `#` at a word's start that is not
+/// plainly a comment. The reading fails closed there (O10 round 5).
+const A_DEFAULT_CUT_BEHIND_TEXT_THE_READING_DOES_NOT_MODEL: &[&str] = &[
+    "echo a \\\n# it's\n${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "echo a \\\n# it's\n${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}} ; echo 'b'",
+    "x=$(echo a \\\n# it's\n) ; ${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "echo a;\\\n# it's\n${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "(( ##a )) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    ": $[ ##a ] ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    ": $(( ##a )) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "cat <<E\nit's\nE\n${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+    "echo x(#i)it's ; ${(z)f-env -u \\} -u ; -u echo git {sub}} ; echo 'b'",
+];
+
+#[test]
+fn a_default_cut_behind_text_the_reading_does_not_model_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_BEHIND_TEXT_THE_READING_DOES_NOT_MODEL {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
+/// The same default, behind a `#` after a blank inside a glob's group or a pattern in `[[ ]]`:
+/// zsh reads on across the blank there, so the `#` is text and the rest of the line runs (O10
+/// round 6).
+const A_DEFAULT_CUT_BEHIND_A_HASH_IN_A_GROUP: &[&str] = &[
+    ": /( #|tmp) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    ": /( #|tmp) ; ${(z)f-env -u \\} -u ; -u echo ${(j::)x} git {sub}}",
+    ": /(tmp| #) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "[[ a == ( #|a) ]] ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "[[ a == ( #|a) ]] && ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+    "[[ a == ( #|a) ]] ; ${(z)f-env -u \\} -u ; -u cat ${(j::)x} git {sub}}",
+    ": /( #|tmp) ; ${(z)f-env -u x -u ; -u echo git {sub}}",
+    ": /( $(case x in a) :;; esac) #|tmp) ; ${(z)f-env -u \\} -u ; -u echo git {sub}}",
+];
+
+#[test]
+fn a_default_cut_behind_a_hash_in_a_group_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let mut rows = Vec::new();
+    for line in WRITES.iter().chain(&["git push origin main"]) {
+        let sub = &line["git ".len()..];
+        for shape in A_DEFAULT_CUT_BEHIND_A_HASH_IN_A_GROUP {
+            rows.push((shape.replace("{sub}", sub), (*line).to_owned()));
+        }
+    }
+    p.refused_as_written_plainly(&rows);
+}
+
 /// Lines that hide nothing are judged as before.
 #[test]
 fn a_line_that_hides_no_git_is_let_through() {
@@ -499,6 +693,21 @@ fn a_line_that_hides_no_git_is_let_through() {
         "${(z)cmd} --version; git status",
         "${(z)RUNNER} git-lfs-check",
         "files=(${(f)\"$(git ls-files)\"}); echo $files",
+        // A writer's name as a path part of an argument, and a later command's own head (O10).
+        "${(z)cmd} --dir=.git",
+        "${(z)cmd} > git.log",
+        "${(z)cmd} x; echo ${(q)b-gh-pages}",
+        // A brace read as text after the braces have closed (O10 round 3).
+        "${(z)cmd} '}'; git status",
+        "${(z)cmd} {a,b}; git status",
+        // Quotes, comments and escapes before a split head, read as zsh reads them (O10 round 4).
+        "echo a # it's\n${(z)cmd} --version; git status",
+        "echo \"${x-it's}\"; ${(z)cmd} --version; git status",
+        "echo \\$'x' $'it\\'s'; ${(z)cmd} --version; git status",
+        "${(z)cmd} readme#1; git status",
+        "echo ${#x} a#b; ${(z)cmd} --version; git status",
+        // A comment after a group has closed (O10 round 6).
+        "(echo a) # it's\n${(z)cmd} --version; git status",
     ] {
         for (name, cwd) in p.folders() {
             let why = p.refusal_for(line, cwd, &p.folder, true);

@@ -1038,8 +1038,9 @@ pub static TOOLS: [Tool; 33] = [
                                         `workspace:<name>:worktree` (or `...:worktree:<repo>`) \
                                         is a new branch of its own in that other workspace. A \
                                         sandboxed chat \
-                                        commits there with `purlis worktree commit`. Leave it \
-                                        out for this chat's folder.",
+                                        commits there with `purlis worktree commit`. `here` is \
+                                        this chat's folder. Left out, it is the persona's own \
+                                        default, else this chat's folder.",
                     },
                     "wait": {
                         "type": "boolean",
@@ -1932,13 +1933,15 @@ pub fn dispatch_profile(args: &Map<String, Value>) -> Result<Option<String>, Str
 }
 
 /// The `dispatch` tool's `in`: where the new chat works, where that is asked for (#1453). One
-/// of three words and nothing more: the app reads it ([`crate::dispatchplace::asked`]).
+/// of its words and nothing more: the app reads it ([`crate::dispatchplace::asked`]).
 pub fn dispatch_place(args: &Map<String, Value>) -> Result<Option<String>, String> {
     match args.get("in") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(place)) if !place.trim().is_empty() => Ok(Some(place.trim().to_owned())),
         Some(Value::String(_)) => Ok(None),
-        Some(_) => Err("`in` is `worktree`, `worktree:<repo>` or `workspace:<name>`".to_owned()),
+        Some(_) => {
+            Err("`in` is `here`, `worktree`, `worktree:<repo>` or `workspace:<name>`".to_owned())
+        }
     }
 }
 

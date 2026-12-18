@@ -255,6 +255,8 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`refs/purlis/turns/<chat>/<n>/start` and `…/end` — each turn of a chat, in a clone's git](#refspurlisturnschatnstart-and-end--each-turn-of-a-chat-in-a-clones-git)
   - [`refs/purlis/runners/<pool>/turns/…` — a runner's turns, on the desktop](#refspurlisrunnerspoolturns--a-runners-turns-on-the-desktop)
   - [`refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner](#refspurlisat-runnerpoolbranch--a-branch-that-runs-on-a-runner)
+  - [`refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent](#refspurlissent-topoolcommit--what-a-pool-was-sent)
+  - [`refs/purlis/left/<pool>/<forget>/<branch>` — what came back from a pool forgotten since](#refspurlisleftpoolforgetbranch--what-came-back-from-a-pool-forgotten-since)
   - [`refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git](#refspurlisremovedid--a-removed-branchs-commit-in-a-clones-git)
   - [`workspaces/<ws>/themes/` — the workspace's theme folders](#workspaceswsthemes--the-workspaces-theme-folders)
   - [`<clone>/.git/info/exclude` — purlis's managed block](#clonegitinfoexclude--purliss-managed-block)
@@ -3523,7 +3525,8 @@ them (#5427, ADR 0078 §7, session protocol 1.78), which the file diff reads as 
   has undone the turn. A runner before 1.78 names none, and none is fetched.
 - **Read by** the file diff: a turn here is compared as it ended on the runner, never with this
   machine's folder, which never had its files. Undo is the runner's to carry out.
-- **Removed** when the chat is removed, with its own refs: `turns::forget`.
+- **Removed** when the chat is removed, with its own refs: `turns::forget`. And all of a pool's
+  as the pool is removed or forgotten, in each project open then (`codelink::forget_pool`).
 
 ### `refs/purlis/at-runner/<pool>/<branch>` — a branch that runs on a runner
 
@@ -3541,7 +3544,47 @@ may move the branch once more, and removes it either way.
   staged or changed here since, and only where the commits change no file that runs here and add none where a file already is. A branch
   with no such ref is never moved by a fetch.
 - **Removed** by the one fetch owed once its chat has closed, once the branch is gone, or as the
-  branch is started on a pool again.
+  branch is started on a pool again, and as the pool is removed or forgotten, in each project open
+  then (`codelink::forget_pool`).
+
+### `refs/purlis/sent-to/<pool>/<commit>` — what a pool was sent
+
+Each branch tip this desktop sent to a pool in a send that landed (#9793), named by its commit.
+It is the base of the first fetch back from a pool the workspace does not run on: without it the
+runner would send its whole history. A fetch from a pool offers only what was sent there.
+
+- **Tier:** Clone state, rebuildable — in the desktop's clone's own git, never pushed by anything
+  purlis runs. Lost, the next fetch only carries more.
+- **Written by** the app as a send of a workspace's clone lands (`codelink::note_sent`), from what
+  this desktop sent and nothing the runner answers.
+- **Read by** the app's fetch from a pool the workspace does not run on
+  (`codelink::fetch_back_left`), with what came back from it and the marks of branches that run or
+  ran there. It moves no branch, and a reading of what would be lost leaves it out, as it does
+  `refs/purlis/removed/`.
+- **Removed** by a later send whose commit reaches it; by the next fetch that every runner of the
+  pool answers, since `refs/remotes/<pool>/` holds the base from then on; and as the pool is
+  removed or forgotten, in each project open then (`codelink::forget_pool`).
+
+### `refs/purlis/left/<pool>/<forget>/<branch>` — what came back from a pool forgotten since
+
+A branch that came back from a pool (`refs/remotes/<pool>/<branch>`) at a commit no local branch
+reaches, kept as the pool was removed or forgotten, so the commits made there are not lost with
+it. `<forget>` is a ULID minted for that forget, so a pool added again under the name, and
+forgotten again, keeps its own beside the first.
+
+- **Tier:** Clone state — in the desktop's clone's own git, never pushed by anything purlis runs.
+  Not rebuildable: it may be the one ref that holds those commits here.
+- **Written by** the app as a pool is removed or forgotten, in each project open then
+  (`codelink::forget_pool`), from the pool's own `refs/remotes/<pool>/` alone. In the same step
+  that pool's `refs/remotes/<pool>/` and its `refs/purlis/at-runner/`, `refs/purlis/ran-at-runner/`,
+  `refs/purlis/sent-to/` and `refs/purlis/runners/<pool>/turns/` refs go, each branch a local
+  branch or an earlier forget of the pool's name already reaches with no copy.
+  Where the clone has a remote of the pool's own name, whose branches are the remote's, nothing
+  under `refs/remotes/<pool>/` is touched.
+- **Read by** Changes, which lists each one with the pool it came from, as forgotten
+  (`codelink::left_by_pools_forgotten`). No fetch offers it to any pool, so a pool added again
+  under the name is offered none of it, and no fetch writes it.
+- **Removed** only by the person.
 
 ### `refs/purlis/removed/<id>` — a removed branch's commit, in a clone's git
 
@@ -3558,8 +3601,9 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
   was judged at, so the two refs move together or neither does. Restore (R1.1) will also write
   it. A chat's own git writing or deleting anything under `refs/purlis/` is refused.
 - **Read by** no loss reading: `unique_commits` reads `--branches --remotes`, and every
-  `--not --all` reading leaves the namespace out with `--exclude=refs/purlis/removed/*` before its
-  `--all`, so a commit only this ref holds still counts as lost with its folder.
+  `--not --all` reading leaves the namespace out with `--exclude=refs/purlis/removed/*` (and
+  `--exclude=refs/purlis/sent-to/*`) before its `--all`, so a commit only this ref holds still
+  counts as lost with its folder.
 - **Removed** by its own age at 30 days (R1.2), read from the ULID.
 
 ### `workspaces/<ws>/themes/` — the workspace's theme folders
@@ -4529,7 +4573,9 @@ that runs it.
     with a warning naming the file. So is one whose id or label is one of purlis's built-in
     actions' (`charter/safe-remove`, `charter/compact`, `charter/add-curation-action`,
     `charter/create-theme`, `charter/explain-repo`; labels compared case-insensitively): a built-in cannot be
-    overridden or impersonated. Nor is any action of a persona named `charter`, whose ids would
+    overridden or impersonated. Nor is one offered on a workspace whose label starts with the
+    word "Explain", in any case: purlis's own rows there read "Explain this repo" or "Explain
+    <repo>". Nor is any action of a persona named `charter`, whose ids would
     read `charter/<id>`; the name is reserved (see [`personas/`](#personas)).
   - **Keep the prompt to one short line.** It is typed to be read before the operator presses
     Enter, and a harness draws a longer paste as a placeholder nobody can read: Claude Code

@@ -75,7 +75,7 @@ use regex::Regex;
 
 use crate::memstore::is_python_space;
 use crate::shellseg::{self, Quoting, Tok};
-use crate::shellsubst::{Inward, every_substitution};
+use crate::shellsubst::{Hashes, Inward, every_substitution};
 use crate::shellwrap::{self, base_lower};
 
 /// Programs that RUN a heredoc reaching their pipeline as CODE, so its body is never data —
@@ -223,10 +223,6 @@ const COMMAND_STARTS: [&str; 8] = ["&&", "||", ";;", ";", "|&", "|", "&", "\n"];
 /// Separators that END a pipeline — `_PIPELINE_BREAKS`. `|` is deliberately absent: it CONTINUES
 /// one, handing the body onward.
 const PIPELINE_BREAKS: [&str; 6] = ["&&", "||", ";;", ";", "&", "\n"];
-
-/// A `#` may begin a comment only where a word begins — `_BEFORE_COMMENT`. `echo a#b` prints
-/// `a#b`; `echo a #b` has a comment.
-const BEFORE_COMMENT: &str = " \t\n;|&()<>";
 
 /// The `gh` commands whose `--body-file -` reads a body gh posts and never runs.
 ///
@@ -1834,6 +1830,7 @@ pub fn ends_in_line_continuation(line: &str) -> bool {
 /// line as written.
 pub fn as_a_shell_joins(script: &str) -> String {
     let chars: Vec<char> = script.chars().collect();
+    let hashes = Hashes::of(&chars);
     let mut out = String::with_capacity(script.len());
     let mut open: Option<char> = None;
     let mut comment = false;
@@ -1866,7 +1863,7 @@ pub fn as_a_shell_joins(script: &str) -> String {
             }
         } else if c == '\'' || c == '"' {
             open = Some(c);
-        } else if c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1])) {
+        } else if c == '#' && hashes.begins_a_comment(&chars, i) {
             comment = true;
         }
         out.push(c);
@@ -1889,10 +1886,12 @@ fn continues_onto_the_next(line: &str) -> bool {
 /// backslash after this index is inside the comment and splices nothing — the fact
 /// [`heredoc_layout`] needs to stop folding a comment line into the next.
 pub fn comment_index(line: &Line) -> isize {
+    let hashes = Hashes::of(&line.chars);
     for (i, &c) in line.chars.iter().enumerate() {
         if c == '#'
             && !line.quoted(i)
-            && (i == 0 || (BEFORE_COMMENT.contains(line.chars[i - 1]) && !line.quoted(i - 1)))
+            && (i == 0 || !line.quoted(i - 1))
+            && hashes.begins_a_comment(&line.chars, i)
         {
             return i as isize;
         }
@@ -2040,6 +2039,7 @@ impl SubstitutionContext {
         at: &[usize],
     ) -> (Vec<Enclosed>, HashMap<usize, usize>) {
         let chars = &line.chars;
+        let hashes = Hashes::of(chars);
         let n = chars.len();
         // The substitutions open at each asked offset, and where each one closed. An offset the
         // walk steps over takes what is open at the next character it reads.
@@ -2128,8 +2128,7 @@ impl SubstitutionContext {
                     self.push(Frame::SingleQuoted);
                 }
                 i = k;
-            } else if self.comments && c == '#' && (i == 0 || BEFORE_COMMENT.contains(chars[i - 1]))
-            {
+            } else if self.comments && c == '#' && hashes.begins_a_comment(chars, i) {
                 // A comment, to the end of the line.
                 while i + 1 < n && chars[i + 1] != '\n' {
                     i += 1;
@@ -2604,8 +2603,8 @@ pub struct LayoutLine {
 /// A verdict asks every guard for the layout of the same command, each reading it afresh: the
 /// layout is a function of the text alone, so the last few are kept, with whether the walk met a
 /// string nested too deep, which a hit reports again as a fresh walk would.
-/// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with what it met
-/// that asks for a further reading ([`shellseg::Met`]), which a hit reports again too.
+/// Each is kept with the reading it was read on ([`shellseg::reading_now`]), and with what the
+/// walk met that is read twice ([`shellseg::Met`]), which a hit reports again too.
 type Recent = std::collections::VecDeque<(
     String,
     shellseg::ReadingNow,
@@ -2668,7 +2667,7 @@ pub fn heredoc_layout(cmd: &str) -> Vec<LayoutLine> {
         if too_deep {
             shellseg::met_a_string_too_deep();
         }
-        met.again();
+        met.report();
         return layout;
     }
     let ((layout, too_deep), met) =
@@ -3468,6 +3467,7 @@ enum LineStart {
 /// outside single quotes takes the character after it.
 fn quote_left_open(text: &str) -> Option<char> {
     let chars: Vec<char> = text.chars().collect();
+    let hashes = Hashes::of(&chars);
     let mut open: Option<char> = None;
     let mut i = 0;
     while i < chars.len() {
@@ -3486,7 +3486,7 @@ fn quote_left_open(text: &str) -> Option<char> {
             None => match c {
                 '\\' => i += 1,
                 '\'' | '"' => open = Some(c),
-                '#' if i == 0 || BEFORE_COMMENT.contains(chars[i - 1]) => {
+                '#' if hashes.begins_a_comment(&chars, i) => {
                     // A comment, to the end of its line.
                     while i < chars.len() && chars[i] != '\n' {
                         i += 1;
@@ -4213,12 +4213,23 @@ fn shell_runs(cmd: &str, with_body_substitutions: bool, leave_out: LeaveOut) -> 
     // The character offset the line starts at: the layout keeps every line, in order.
     let mut at = 0usize;
     let layout = heredoc_layout(cmd);
+    // The bodies only a program of another language runs are data where a `#` in them is one a
+    // shell would read on past: read as commands, their prose would be words it never was.
+    let foreign: Vec<&str> = layout
+        .iter()
+        .filter(|l| l.body && l.foreign && with_body_substitutions)
+        .map(|l| l.text.as_str())
+        .collect();
+    let foreign_is_data = Hashes::makes_data_of(&foreign.join("\n"));
     // A line left out; the last of a run is its terminator, which stays so the text around the
     // heredoc is read as it stands.
-    let left_out = |l: &LayoutLine| match leave_out {
-        LeaveOut::Nothing => false,
-        LeaveOut::Hedge => l.hedge,
-        LeaveOut::InPlace => runs_in_place(l) || (l.body && l.foreign),
+    let left_out = |l: &LayoutLine| {
+        (foreign_is_data && l.body && l.foreign)
+            || match leave_out {
+                LeaveOut::Nothing => false,
+                LeaveOut::Hedge => l.hedge,
+                LeaveOut::InPlace => runs_in_place(l) || (l.body && l.foreign),
+            }
     };
     let leaves_out: Vec<bool> = layout
         .iter()
@@ -4903,7 +4914,7 @@ mod tests {
             RECENT.with(|recent| {
                 recent.borrow_mut().push_front((
                     text.clone(),
-                    (false, false, false, false),
+                    shellseg::reading_now(),
                     layout_of(&text),
                     true,
                     shellseg::Met::default(),
@@ -4971,16 +4982,11 @@ mod tests {
         /// could not read, a `case` read as the shell reads it, a word split inside a `${…}`.
         fn reported(
             lay: impl FnOnce() -> Vec<LayoutLine>,
-        ) -> (
-            Vec<LayoutLine>,
-            Option<shellseg::Unread>,
-            shellseg::Met,
-            bool,
-        ) {
+        ) -> (Vec<LayoutLine>, Option<shellseg::Unread>, bool, bool) {
             let (((layout, unread), met), split) = shellseg::split_in_braces_within(|| {
                 shellseg::met_within(|| shellseg::unread_within(lay))
             });
-            (layout, unread, met, split)
+            (layout, unread, met.a_case, split)
         }
 
         proptest! {
@@ -5081,5 +5087,19 @@ mod tests {
                 prop_assert_eq!(bodies_line_by_line(&text), as_copied(&text));
             }
         }
+    }
+
+    /// #9791: the readers here take a `#` that goes on with a word as the shell does, so a
+    /// backslash or a quote after it is one.
+    #[test]
+    fn a_hash_that_goes_on_with_a_word_begins_no_comment() {
+        for line in ["echo $(a)#b \\", "echo \\;#b \\"] {
+            assert_eq!(comment_index(&Line::of(line)), -1, "{line:?}");
+            let joined = as_a_shell_joins(&format!("{line}\nc"));
+            assert!(!joined.contains('\n'), "{joined:?}");
+        }
+        assert_eq!(quote_left_open("echo $(a)#b 'c"), Some('\''));
+        assert_eq!(quote_left_open("(a)#b 'c"), None);
+        assert_eq!(comment_index(&Line::of("(a)#b")), 3);
     }
 }

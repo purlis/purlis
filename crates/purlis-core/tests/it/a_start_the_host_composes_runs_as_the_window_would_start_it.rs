@@ -580,6 +580,7 @@ fn a_sandboxed_start_on_a_mac(
         agents_md: Vec::new(),
         sign_in: None,
         first_message: None,
+        for_a_runner: false,
     }
 }
 

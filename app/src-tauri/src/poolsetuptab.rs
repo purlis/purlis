@@ -2933,6 +2933,29 @@ pub struct PoolInPicker {
     pub said: Option<String>,
 }
 
+/// Every pool `config` keeps, as a picker offers it: the chat picker's, and "Ask <persona>…"'s
+/// (#9727).
+#[cfg(unix)]
+pub(crate) fn pools_in_the_picker(config: &std::path::Path) -> Result<Vec<PoolInPicker>, String> {
+    use purlis_core::poolsetup::{InThePicker, in_the_picker};
+    let pools = purlis_core::runners::pool_names(config).map_err(|why| why.to_string())?;
+    Ok(in_the_picker(config, &pools)
+        .into_iter()
+        .map(|(pool, standing)| {
+            let (offered, said) = match standing {
+                InThePicker::Offered => (true, None),
+                InThePicker::NotFinished(said) => (true, Some(said)),
+                InThePicker::NotOffered(said) => (false, Some(said)),
+            };
+            PoolInPicker {
+                pool,
+                offered,
+                said,
+            }
+        })
+        .collect())
+}
+
 /// **How each pool this machine keeps stands in the chat picker of `plane`** (#4484): read from
 /// what this machine keeps and its forge accounts (#8244), with nothing asked of Docker, a runner
 /// or the keychain. A plane that isn't open is refused. It changes nothing.
@@ -2948,27 +2971,7 @@ pub async fn pool_setup_in_the_picker(
         crate::answer(
             "pool_setup_in_the_picker",
             "reading how your pools stand",
-            move || {
-                use purlis_core::poolsetup::{InThePicker, in_the_picker};
-                let config = config_root()?;
-                let pools =
-                    purlis_core::runners::pool_names(&config).map_err(|why| why.to_string())?;
-                Ok(in_the_picker(&config, &pools)
-                    .into_iter()
-                    .map(|(pool, standing)| {
-                        let (offered, said) = match standing {
-                            InThePicker::Offered => (true, None),
-                            InThePicker::NotFinished(said) => (true, Some(said)),
-                            InThePicker::NotOffered(said) => (false, Some(said)),
-                        };
-                        PoolInPicker {
-                            pool,
-                            offered,
-                            said,
-                        }
-                    })
-                    .collect())
-            },
+            move || pools_in_the_picker(&config_root()?),
         )
         .await
     }
