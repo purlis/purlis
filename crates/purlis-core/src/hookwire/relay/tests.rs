@@ -2366,3 +2366,119 @@ fn a_chat_in_a_branch_folder_of_this_host_commits_here_and_no_window_is_asked() 
     (host.answer)(5, commit(3));
     assert_eq!(asked.lock().unwrap().len(), 2);
 }
+
+/// **A chat this host composed in a branch folder brings it up to date here** (#9923): the
+/// runner's own purlis, which holds the folder's git data, fetches and merges for it, as the
+/// app does for a chat on the person's own machine. The window, whose machine holds none of
+/// that folder's work, is never asked, and is told to fetch once the branch has moved.
+#[test]
+fn a_chat_in_a_branch_folder_of_this_host_brings_it_up_to_date_here_and_no_window_is_asked() {
+    use crate::hookwire::{GitAsk, GitWork, UpdateStep};
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let done = crate::testgit::run(dir, args);
+        assert!(done.ok(), "git {args:?} failed: {done:?}");
+        done.out.trim().to_owned()
+    }
+    fn identity(dir: &std::path::Path) {
+        git(dir, &["config", "user.name", "Person"]);
+        git(dir, &["config", "user.email", "person@example.invalid"]);
+        git(dir, &["config", "commit.gpgsign", "false"]);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let root = base.join("plane");
+    std::fs::create_dir_all(root.join("workspaces/app")).unwrap();
+    std::fs::write(root.join("charter.toml"), "").unwrap();
+    // The forge: a bare repository by its file address, and someone else's checkout of it.
+    let forge = base.join("forge.git");
+    git(
+        &base,
+        &["init", "-q", "--bare", "-b", "main", forge.to_str().unwrap()],
+    );
+    let url = format!("file://{}", forge.display());
+    let theirs = base.join("theirs");
+    git(&base, &["clone", "-q", &url, theirs.to_str().unwrap()]);
+    identity(&theirs);
+    git(&theirs, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&theirs, &["push", "-q", "origin", "HEAD:main"]);
+    let clone = root.join("workspaces/app/web");
+    git(&base, &["clone", "-q", &url, clone.to_str().unwrap()]);
+    identity(&clone);
+    let mut cut = Vec::new();
+    let code = crate::worktree::git::isolated(&crate::worktree::git::Isolated::default(), || {
+        crate::piececmd::add(
+            &root,
+            "app",
+            "web",
+            "task-1",
+            None,
+            None,
+            None,
+            None,
+            &crate::pieces::Who::here(None, Some("3".to_owned()), None),
+            jiff::Timestamp::now(),
+            &mut |line| cut.push(line),
+        )
+    });
+    assert_eq!(code, 0, "{cut:?}");
+    let tree = root.join("workspaces/app/.worktrees/web/task-1");
+    // main moves on the forge after the folder was cut.
+    git(&theirs, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    git(&theirs, &["push", "-q", "origin", "HEAD:main"]);
+    let two = git(&theirs, &["rev-parse", "HEAD"]);
+    let asked: Arc<Mutex<Vec<Heard>>> = Arc::default();
+    let relaying = Relaying::new({
+        let asked = Arc::clone(&asked);
+        Box::new(move |_, heard| {
+            asked.lock().unwrap().push(heard.clone());
+            false
+        })
+    });
+    relaying.of_project_at(&root);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let update = |chat, step| {
+        Ask::Git(Box::new(GitAsk {
+            chat,
+            workspace: "app".to_owned(),
+            work: GitWork::WorktreeUpdate {
+                repo: "web".to_owned(),
+                piece: "task-1".to_owned(),
+                step,
+            },
+            alive: false,
+        }))
+    };
+
+    // Another chat's update is the window's to answer.
+    relaying.commits_in(3, &tree, None, Some("01J9CHAT000000000000000000"));
+    (host.answer)(1, update(4, UpdateStep::FetchOnly));
+    assert_eq!(asked.lock().unwrap().len(), 1, "asked of the window");
+
+    let fetched = (host.answer)(2, update(3, UpdateStep::FetchOnly));
+
+    assert!(matches!(fetched, Answer::Said { code: 0, .. }), "{fetched:?}");
+    assert_eq!(git(&tree, &["rev-parse", "origin/main"]), two);
+    // Fetching moves no branch, so the window is told nothing.
+    assert_eq!(asked.lock().unwrap().len(), 1);
+
+    let merged = (host.answer)(
+        3,
+        update(
+            3,
+            UpdateStep::Merge {
+                base: None,
+                take_base_baselines: false,
+            },
+        ),
+    );
+
+    assert!(matches!(merged, Answer::Said { code: 0, .. }), "{merged:?}");
+    assert!(
+        crate::testgit::run(&tree, &["merge-base", "--is-ancestor", &two, "HEAD"]).ok(),
+        "main's newest commit is not in the branch"
+    );
+    assert_eq!(
+        asked.lock().unwrap()[1..],
+        [Heard::Committed(crate::hookwire::CommitMade { chat: 3 })]
+    );
+}
