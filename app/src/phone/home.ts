@@ -9,8 +9,8 @@
  * - **The protocol's shapes are written as the wire writes them** (`crates/client-protocol`,
  *   protocol 1.0), so a snapshot is drawn as it arrives. `home.test.ts` reads the crate's own
  *   recorded frames.
- * - **What protocol 1.0 does not send yet is apart, in {@link NotYetSent}**: names, finished
- *   work and the person's marks. The layout draws each only where the home reports it.
+ * - **What protocol 1.0 does not send yet is apart, in {@link NotYetSent}** (#9913): names,
+ *   finished work and the person's marks. The layout draws each only where the home reports it.
  * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
  *   text the home could not mask, so none has to judge it.
  */
