@@ -127,3 +127,35 @@ fn a_kept_key_is_loaded_only_when_its_halves_match() {
         "{mismatched:?}"
     );
 }
+
+/// A phone's key admits it on the route alone (ADR 0136 §3): a runner answers neither a phone that
+/// dials as a desktop does nor one that dials as a phone.
+#[tokio::test]
+async fn a_phone_key_is_refused_on_a_runners_link() {
+    let phone = || identity("01JF0PHONE0000000000000000", 0xE5);
+    let offered = phone().key.public();
+
+    let (dialed, answered) = link(phone(), b_as_pinned(), host_b(), a_as_pinned()).await;
+
+    assert!(
+        matches!(&answered, Err(LinkRefused::UnknownPeer { offered: fp }) if *fp == offered.fingerprint()),
+        "{answered:?}"
+    );
+    assert!(dialed.is_err());
+
+    let (near, far) = duplex(1 << 16);
+    let (runner, pinned, key) = (host_b(), a_as_pinned(), phone().key);
+    let runners = b_as_pinned();
+    let (answered, dialed) = tokio::join!(
+        hostlink::answer(
+            near,
+            Handshake::THIS_BUILD,
+            &runner,
+            &pinned,
+            Liveness::default(),
+        ),
+        hostlink::phone::dial(far, &key, &runners, None),
+    );
+    assert!(answered.is_err());
+    assert!(dialed.is_err());
+}

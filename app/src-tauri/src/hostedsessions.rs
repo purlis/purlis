@@ -1778,6 +1778,72 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// Sends `command`, which the host answers with nothing to show.
+    fn phones_done(&self, command: Command) -> Result<(), String> {
+        match self.wait(LINK_WITHIN)?.call(command)? {
+            Answer::Done => Ok(()),
+            other => Err(format!(
+                "the session host answered a phone command with {other:?}"
+            )),
+        }
+    }
+
+    /// **The phones paired with this machine, their route and the pairing** (#9759, #9760).
+    pub(crate) fn phones(&self) -> Result<purlis_session_protocol::phones::PhonesNow, String> {
+        match self.wait(LINK_WITHIN)?.call(Command::Phones)? {
+            Answer::Phones(now) => Ok(*now),
+            other => Err(format!(
+                "the session host answered the paired phones with {other:?}"
+            )),
+        }
+    }
+
+    /// Takes the phone `device` out of those paired, and ends its connection.
+    pub(crate) fn remove_phone(&self, device: String) -> Result<(), String> {
+        self.phones_done(Command::RemovePhone { device })
+    }
+
+    /// Turns the route phones come in on on or off. This process plans chats too, so the port is
+    /// kept from them here as the host keeps it there.
+    pub(crate) fn set_phone_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<(), String> {
+        if let (true, Some(port)) = (on, port)
+            && !purlis_core::sandbox::localport::hold_elsewhere(&[port])
+        {
+            return Err(format!(
+                "a running chat may reach port {port}, so phones cannot use it. Choose another port"
+            ));
+        }
+        self.phones_done(Command::SetRoute { on, network, port })
+    }
+
+    /// Makes a pairing code, and answers its QR code's text.
+    pub(crate) fn pair_phone(&self) -> Result<String, String> {
+        match self.wait(LINK_WITHIN)?.call(Command::PairPhone)? {
+            Answer::PairingCode(mut code) => Ok(std::mem::take(&mut code.text)),
+            other => Err(format!(
+                "the session host answered a pairing code with `{}`",
+                other.word()
+            )),
+        }
+    }
+
+    /// Pairs the phone that waits, where it shows `number`.
+    pub(crate) fn confirm_phone(&self, number: String) -> Result<(), String> {
+        self.phones_done(Command::ConfirmPhone { number })
+    }
+
+    /// Ends the live code, or the pairing that waits.
+    pub(crate) fn cancel_phone_pairing(&self) -> Result<(), String> {
+        self.phones_done(Command::CancelPairing)
+    }
+}
+
 /// What a moving chat's conversation is named by on a link (#2048).
 fn carried(chat: &crate::host::Moving, file: &str) -> purlis_host::Carried {
     purlis_host::Carried {
@@ -5212,6 +5278,8 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
+            // The paired phones: the window asks for them where it shows them (#9758).
+            Told::Pushed(Pushed::PhonesChanged {}) => {}
             Told::Pushed(Pushed::StopGrade { grade }) => {
                 crate::skillgrade::stop_for_a_terminal(&grade);
             }

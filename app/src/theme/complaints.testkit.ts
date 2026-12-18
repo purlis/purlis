@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { literalsIn } from "./literal";
 import { MOTION_TOKENS, motionProperty } from "./motion";
+import { QR_INK, QR_PAPER } from "./qr";
 import { TOKENS, inForce, property, tinted, tintVariables } from "./theme";
 
 // ---------------------------------------------------------------------------------------------
@@ -89,6 +90,17 @@ function isTint(element: Element, name: string, value: string): boolean {
 }
 
 /**
+ * Whether `value` is **a QR code's own paper or ink** (`qr.ts`, #9760): the ground and the squares
+ * of a drawing a camera reads, which no theme may change. Only those two fills, each on its own
+ * element directly inside `svg.qr-code`; any other paint there is still a literal.
+ */
+function isQrCode(element: Element, attribute: string, value: string): boolean {
+  if (attribute !== "fill" || !element.parentElement?.matches("svg.qr-code")) return false;
+  const tag = element.tagName.toLowerCase();
+  return (tag === "rect" && value === QR_PAPER) || (tag === "path" && value === QR_INK);
+}
+
+/**
  * Everything about `root`'s drawing that a theme could not change, one sentence each;
  * empty when every colour in it is a token the theme in force sets.
  */
@@ -112,7 +124,7 @@ export function complaints(root: Element): string[] {
     if (element instanceof SVGElement) {
       for (const attribute of PAINT) {
         const value = element.getAttribute(attribute);
-        if (value === null) continue;
+        if (value === null || isQrCode(element, attribute, value)) continue;
         if (!PAINT_OK.test(value.trim()))
           said.push(`${where} ${attribute}="${value}" is not a token`);
         else unread(value, (what) => said.push(`${where} ${attribute}="${value}" ${what}`));

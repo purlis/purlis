@@ -1,0 +1,26 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "purlis-client-protocol"
+version.workspace = true
+description = "purlis's client protocol: what a phone reads of its home, and the closed list of what it may do"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Types, and the one check of a signature. No runtime, no socket and no key of the home's: the
+# host links it, and so may a client.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The text of a pairing QR code (#9760): the version purlis-session-protocol already links.
+base64 = "0.23"
+# An action's signature by the phone's own key (ADR 0136 §6): the crate and version
+# purlis-browser-engine already links.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+
+[lints]
+workspace = true

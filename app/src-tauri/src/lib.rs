@@ -229,6 +229,7 @@ mod panics;
 mod pasteread;
 mod pausing;
 mod personas;
+mod phones;
 mod piecefiles;
 mod pin;
 mod pinproposals;
@@ -4428,7 +4429,7 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
-            Some(config) => hosting
+            Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
                 .relaying_with(runnerlinks::relays_to(config.clone()))
                 // The kill switch reaches every runner this machine keeps (#2051).
@@ -4438,6 +4439,25 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             None => hosting,
         };
         purlis_core::browsers::given_to(hosting)
+    }
+}
+
+/// `hosting`, keeping the phones paired with this machine and the route they come in on (#9758,
+/// #9759, ADR 0136): the person's own host's alone, never a runner's, which `purlis serve` builds.
+/// Where this machine has no id to name itself by, it pairs none.
+#[cfg(unix)]
+fn keeping_phones(hosting: purlis_host::Hosting, config: &std::path::Path) -> purlis_host::Hosting {
+    match purlis_core::machine::device_id(config) {
+        Ok(home) => hosting
+            .keeping_phones_in(&purlis_core::machine::dir(config), &home)
+            // Listens on nothing until the person turns it on (#9759).
+            .routing_phones(phones::Here {
+                config: config.to_path_buf(),
+            }),
+        Err(why) => {
+            tracing::warn!("purlis: no phone is let in, as this machine has no id: {why}");
+            hosting
+        }
     }
 }
 
