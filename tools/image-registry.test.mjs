@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { anonymousPull, mainTag, packageOf, visibility } from "./image-registry.mjs";
+import { LANES, anonymousPull, mainTag, packageOf, visibility } from "./image-registry.mjs";
 
 const PACKAGE = { org: "purlis", name: "purlis-runner" };
 
@@ -172,6 +172,26 @@ test("the order check fails closed when it cannot place the commit", () => {
     () => mainTag({ ...PACKAGE, repo: "purlis/purlis", sha: SHA, api: api([[versions, new Error("gh api: HTTP 403")]]) }),
     /403/,
   );
+});
+
+// The dev-lane image (#9610) is in the same package under tags of its own: its `dev-lane` moves
+// by its own `dev-lane-sha-<commit>` tags, and never by the runner image's, nor theirs by its.
+function devLaneOrder({ published, relation, tip = OLDER }) {
+  return mainTag({ ...PACKAGE, repo: "purlis/purlis", sha: SHA, api: forge({ published, relation, tip }), lane: LANES["dev-lane"] });
+}
+
+test("dev-lane moves by its own tags, as main does by its", () => {
+  assert.equal(devLaneOrder({ published: ["dev-lane", `dev-lane-sha-${OLDER}`], relation: "ahead" }).main, true);
+  assert.equal(devLaneOrder({ published: ["dev-lane", `dev-lane-sha-${SHA}`] }).main, true);
+  const behind = devLaneOrder({ published: ["dev-lane", `dev-lane-sha-${OLDER}`], relation: "behind" });
+  assert.equal(behind.main, false);
+  assert.match(behind.why, /which dev-lane holds/);
+  // The runner image's `main` says nothing of where dev-lane is.
+  assert.match(devLaneOrder({ published: ["main", `sha-${OLDER}`] }).why, /no image is tagged dev-lane yet/);
+  // A dev-lane tag beside a runner image's commit tag names no dev-lane commit.
+  assert.throws(() => devLaneOrder({ published: ["dev-lane", `sha-${OLDER}`] }), /tagged dev-lane names no commit/);
+  // And main is never read off a dev-lane image's commit tag.
+  assert.throws(() => order({ published: ["main", `dev-lane-sha-${OLDER}`] }), /names no commit/);
 });
 
 test("the package is the one the workflow's IMAGE names, under the repository's owner", () => {
