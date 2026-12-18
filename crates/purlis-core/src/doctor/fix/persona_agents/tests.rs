@@ -425,6 +425,43 @@ fn a_model_that_stands_in_front_of_a_parent_s_profile_is_kept_and_said() {
 }
 
 #[test]
+fn a_parent_s_model_is_left_while_a_child_s_own_model_hides_it() {
+    // #9731. The kid's `model: opus` names no profile, so its chats start on the asking chat's
+    // profile. A `profile: work` line in its parent would move them onto `work`.
+    let p = project();
+    let base = "---\nrole: Base\nmodel: work\n---\n";
+    p.write("personas/base/persona.md", base);
+    let kid = "---\nextends: base\nmodel: opus\n---\n";
+    p.write("personas/kid/persona.md", kid);
+    // A child with no `model:` of its own already starts on `work`: no move for it.
+    p.write("personas/heir/persona.md", "---\nextends: base\n---\n");
+
+    let said = p.fix_where(&["work"], &["work"], &|_| true);
+
+    assert_eq!(p.read("personas/base/persona.md"), base);
+    assert_eq!(p.read("personas/kid/persona.md"), kid);
+    assert!(
+        said.iter().any(|line| line
+            == "• personas/base/persona.md: `model: work` names a profile, and it is left as \
+                it is: `kid` extends this persona and its own `model:` hides this one, so a \
+                `profile:` line here would move its chats onto `work`."),
+        "{said:#?}"
+    );
+
+    // Once the child names its profile, nothing hides the parent's line, and it is carried
+    // over.
+    p.write(
+        "personas/kid/persona.md",
+        "---\nextends: base\nprofile: work\n---\n",
+    );
+    p.fix_where(&["work"], &["work"], &|_| true);
+    assert_eq!(
+        p.read("personas/base/persona.md"),
+        "---\nrole: Base\nprofile: work\n---\n"
+    );
+}
+
+#[test]
 fn a_built_in_profile_this_machine_does_not_offer_is_still_a_profile() {
     // A teammate's machine offers it, so the line is not profile-less.
     let p = project();
