@@ -1,11 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **What the iPhone app's Swift calls of the client protocol** (#9761). Pure functions over
+//! **What the iPhone app's Swift calls of the client protocol** (#9910). Pure functions over
 //! `purlis-client-protocol`, the crate the home itself links: no socket, no key and no state.
 //!
 //! The C interface is UniFFI's. Nothing here writes `unsafe`; `#[uniffi::export]`, the derives and
-//! `setup_scaffolding!` expand to it, in this crate alone.
+//! `setup_scaffolding!` expand to it, in this crate alone: the eighth exception to the `unsafe`
+//! rule (CLAUDE.md).
 
 use purlis_client_protocol::{self as protocol, pairing::Scanned, signed};
 

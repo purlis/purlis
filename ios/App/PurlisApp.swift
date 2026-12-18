@@ -3,12 +3,16 @@
 
 import SwiftUI
 
-/// **The trial's shell** (#9761): one web view over the page in this bundle, edge to edge.
+/// **The app's shell** (#9910): one web view over the page in this bundle, edge to edge, on the
+/// theme's ground, which the launch screen is drawn in too (`LaunchGround`, made by
+/// `launch-ground.mjs`), so nothing flashes between the two.
 @main
 struct PurlisApp: App {
-    init() { Measured.shared.mark("app-started") }
-
     var body: some Scene {
-        WindowGroup { Page().ignoresSafeArea() }
+        WindowGroup {
+            Page()
+                .ignoresSafeArea()
+                .background(Color("LaunchGround").ignoresSafeArea())
+        }
     }
 }

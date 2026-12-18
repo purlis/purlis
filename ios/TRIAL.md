@@ -1,5 +1,8 @@
 # What the iPhone trial found (#9761)
 
+A record. The trial's sample inbox, timing probes, Secure Enclave probe and run script were taken
+out when the app became a part of the repository (#9910); what they measured is kept here.
+
 **GO, with changes.** One web interface can run inside a thin iPhone app, show an inbox from sample
 data, and call the client protocol's Rust. The changes are listed under [Before it
 ships](#before-it-ships).

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Copyright 2026 Purlis -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- What Xcode's generated Info.plist does not say: the launch screen is the theme's ground, and
+     the app is drawn dark, as the theme it starts in is, until the phone's layout follows the
+     system's appearance (#9763). -->
+<plist version="1.0">
+<dict>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchGround</string>
+	</dict>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+</dict>
+</plist>

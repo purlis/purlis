@@ -7,26 +7,21 @@ import "./phone.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DEFAULT_THEME, drawIn } from "../../app/src/theme/theme";
-import { inTheApp, probe, tell, type Probe } from "./bridge";
+import { hello, type Hello } from "./bridge";
 import { Inbox } from "./Inbox";
-import { measure } from "./measure";
-import { SAMPLE } from "./sample";
 
-// The theme a window is handed, whole, in the bundle. Its faces are not fetched: the page draws
-// in each family list's fallback, the system's font.
+// The theme a window comes up in, whole, in the bundle: the launch screen is its ground
+// (`launch-ground.mjs`). Its faces are not fetched: the page draws in each family list's
+// fallback, the system's font.
 drawIn(DEFAULT_THEME);
 
 function Phone() {
-  const [found, setFound] = useState<Probe>();
-  const [trouble, setTrouble] = useState<string>();
+  const [said, setSaid] = useState<Hello>();
   useEffect(() => {
-    // Two frames on, the first one has been painted.
-    requestAnimationFrame(() => requestAnimationFrame(() => void tell("drawn")));
-    probe(SAMPLE).then(setFound, (why: unknown) =>
-      setTrouble(why instanceof Error ? why.message : String(why)),
-    );
+    // Outside the app nothing answers, and the line is left out.
+    hello().then(setSaid, () => undefined);
   }, []);
-  return <Inbox snapshot={SAMPLE} found={found} trouble={trouble} />;
+  return <Inbox hello={said} />;
 }
 
 createRoot(document.getElementById("root") as HTMLElement).render(
@@ -34,5 +29,3 @@ createRoot(document.getElementById("root") as HTMLElement).render(
     <Phone />
   </StrictMode>,
 );
-
-if (inTheApp() && location.hash === "#measure") setTimeout(() => void measure(), 1_500);

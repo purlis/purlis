@@ -3,54 +3,42 @@
 
 import XCTest
 
-/// **Real touches on the page, and what a screen reader is told of it.**
+/// **The app as a person meets it**: the page drawn from the bundle, what it says, and what a
+/// screen reader is told of it.
 final class TouchTests: XCTestCase {
-    /// A press on an answer, swipes to the list's end, and a press on its last row.
+    /// The inbox, empty until a computer is paired, and Rust's answer drawn on the page: the
+    /// whole path from the page to Swift to Rust and back.
     @MainActor
-    func testThePageTakesTouches() {
+    func testTheInboxSaysNoComputerIsPairedAndRustAnswers() {
         let page = opened()
+        XCTAssertTrue(page.staticTexts["No computer is paired with this phone"].exists)
+        let version = page.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH 'Client protocol '")
+        ).firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 10), "the page drew no answer from Rust")
         picture("inbox")
-
-        let allow = page.buttons["Allow once"].firstMatch
-        XCTAssertGreaterThanOrEqual(allow.frame.height, 44)
-        allow.tap()
-        XCTAssertTrue(
-            page.staticTexts["You pressed Allow once. This is a demo, so nothing was sent."]
-                .waitForExistence(timeout: 5), "a press on an answer did nothing")
-
-        let heading = page.staticTexts["Waiting on you"]
-        let before = heading.frame.minY
-        page.swipeUp(velocity: .fast)
-        XCTAssertLessThan(heading.frame.minY, before - 100, "a swipe did not scroll the list")
-        picture("scrolled")
-
-        // The line after the list, not a row: how a row is told to a reader is the other test's.
-        let end = page.staticTexts["That is every chat."]
-        XCTAssertTrue(end.exists, "the line after the list is not there")
-        let screen = page.frame
-        for _ in 0..<15 where end.frame.maxY > screen.maxY { page.swipeUp(velocity: .fast) }
-        picture("end")
-        XCTAssertLessThanOrEqual(end.frame.maxY, screen.maxY, "the list's end was not reached")
-
-        // The last row ends where the line starts, so a press just above the line is on it.
-        end.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: 60, dy: -24)).tap()
-        XCTAssertTrue(
-            page.staticTexts["Opened chat 59"].waitForExistence(timeout: 5),
-            "a press on the last row did nothing")
     }
 
-    /// The last row is something a reader can find, by its words.
+    /// The page fits the screen: nothing is drawn past its sides.
     @MainActor
-    func testAReaderFindsTheRows() {
+    func testThePageFitsTheScreensWidth() {
+        let page = opened()
+        let screen = XCUIApplication().windows.firstMatch.frame
+        for text in page.staticTexts.allElementsBoundByIndex where text.exists {
+            XCTAssertGreaterThanOrEqual(text.frame.minX, screen.minX, text.label)
+            XCTAssertLessThanOrEqual(text.frame.maxX, screen.maxX, text.label)
+        }
+    }
+
+    /// The heading is something a reader can find, by its words and as a heading.
+    @MainActor
+    func testAReaderFindsTheHeading() {
         let page = opened()
         let tree = XCTAttachment(string: page.debugDescription)
         tree.name = "tree"
         tree.lifetime = .keepAlways
         add(tree)
-        let row = page.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Chat 60'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "no element says Chat 60")
+        XCTAssertTrue(page.otherElements["Inbox"].exists || page.staticTexts["Inbox"].exists)
     }
 
     @MainActor
@@ -59,8 +47,7 @@ final class TouchTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         let page = app.webViews.firstMatch
-        XCTAssertTrue(page.staticTexts["Inbox"].waitForExistence(timeout: 30))
-        XCTAssertTrue(page.staticTexts["Sample data"].exists)
+        XCTAssertTrue(page.staticTexts["Inbox"].waitForExistence(timeout: 30), "no page was drawn")
         return page
     }
 

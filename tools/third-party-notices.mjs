@@ -4,9 +4,9 @@
 // The third-party notices (#1784): every Rust crate and npm package purlis ships, with the
 // licence text it came with, generated from the locked dependency graph at build time.
 //
-//   node tools/third-party-notices.mjs [--out <file>]
+//   node tools/third-party-notices.mjs [--phone] [--out <file>]
 //       exit 1 naming each shipped package with no licence text; with `--out`, write the
-//       notices file there
+//       notices file there; with `--phone`, the iPhone app's (`PHONE`) in place of the desktop's
 //
 // **When it runs.** `vite build` generates it (`app/vite.config.ts`): the Licences view reads it
 // as a lazy chunk, and the build writes it beside the window as `THIRD-PARTY-NOTICES`, which the
@@ -50,6 +50,17 @@ export const SHIPPED_CRATES = [
   "purlis-cli",
   "persona-statistics",
 ];
+
+/**
+ * **The iPhone app's** (#9910): what its own Cargo workspace, `ios/`, builds into the app for a
+ * phone, and the same npm line as the desktop's, since its page is built from `app/` with
+ * `app/node_modules`. `ios/build.sh` writes the file into the page's folder in the app bundle.
+ */
+export const PHONE = {
+  manifest: "ios/Cargo.toml",
+  crates: ["purlis-phone-bridge"],
+  target: "aarch64-apple-ios",
+};
 
 /** What the notices file is called, in the window's build and in each bundle. */
 export const NOTICES_FILE = "THIRD-PARTY-NOTICES";
@@ -346,10 +357,14 @@ function targetTriple(env) {
   return host;
 }
 
-/** The notices for the repository at `repo`, from `cargo metadata` and the app's lock. */
-export function generate({ repo, env = process.env }) {
-  const target = targetTriple(env);
-  const manifest = join(repo, "Cargo.toml");
+/**
+ * The notices for the repository at `repo`, from `cargo metadata` and the app's lock: the
+ * desktop's, or with `phone`, the iPhone app's (`PHONE`).
+ */
+export function generate({ repo, env = process.env, phone = false }) {
+  const target = phone ? PHONE.target : targetTriple(env);
+  const manifest = join(repo, phone ? PHONE.manifest : "Cargo.toml");
+  const roots = phone ? PHONE.crates : SHIPPED_CRATES;
   const cargo = (args, what) => {
     const ran = spawnSync("cargo", args, {
       encoding: "utf8",
@@ -385,17 +400,13 @@ export function generate({ repo, env = process.env }) {
       "{p}",
       "--manifest-path",
       manifest,
-      ...SHIPPED_CRATES.flatMap((name) => ["--package", name]),
+      ...roots.flatMap((name) => ["--package", name]),
     ],
     "cargo tree",
   );
   const app = join(repo, "app");
   return collect({
-    crates: shippedCrates(
-      JSON.parse(metadata),
-      SHIPPED_CRATES,
-      builtCrates(tree),
-    ),
+    crates: shippedCrates(JSON.parse(metadata), roots, builtCrates(tree)),
     npm: shippedNpm(
       JSON.parse(readFileSync(join(app, "package-lock.json"), "utf8")),
       app,
@@ -418,7 +429,7 @@ function runAsScript() {
 
 if (runAsScript()) {
   const repo = fileURLToPath(new URL("..", import.meta.url));
-  const notices = generate({ repo });
+  const notices = generate({ repo, phone: process.argv.includes("--phone") });
   for (const one of notices.missing) console.error(`error: ${one}`);
   if (notices.missing.length > 0) process.exit(1);
   const out = process.argv.indexOf("--out");

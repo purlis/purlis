@@ -14,7 +14,7 @@ struct Page: UIViewRepresentable {
         configuration.setURLSchemeHandler(BundleFiles(), forURLScheme: BundleFiles.scheme)
         configuration.userContentController.addScriptMessageHandler(
             Bridge(), contentWorld: .page, name: "purlis")
-        // Nothing the page keeps outlives the app's run: the demo has nothing to keep.
+        // Nothing the page keeps outlives the app's run: what lasts is kept by the native half.
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
@@ -22,9 +22,7 @@ struct Page: UIViewRepresentable {
         view.scrollView.isScrollEnabled = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
-        let measures = ProcessInfo.processInfo.arguments.contains("-measure")
-        Measured.shared.mark("page-asked")
-        view.load(URLRequest(url: URL(string: BundleFiles.home + (measures ? "#measure" : ""))!))
+        view.load(URLRequest(url: URL(string: BundleFiles.home)!))
         return view
     }
 
@@ -36,10 +34,6 @@ struct Page: UIViewRepresentable {
             _ webView: WKWebView, decidePolicyFor action: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
             action.request.url?.scheme == BundleFiles.scheme ? .allow : .cancel
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            Measured.shared.mark("page-loaded")
         }
     }
 }
