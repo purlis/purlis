@@ -2678,11 +2678,12 @@ fn a_push_making_a_branch_the_forges_own_rules_protect_is_refused_and_a_failed_r
     );
 }
 
-/// #9296: where the sign-in may not read the forge's rules (GitLab below Maintainer), a new
-/// name purlis's own list leaves open is made, and the repo is marked as one whose forge rules
-/// are unread, for the doctor's `forge route` row.
+/// #9851: where the sign-in may not read the forge's rules (GitLab below Maintainer), a new name
+/// is refused though purlis's own list leaves it open: a rule may cover the name and admit the
+/// sign-in's role, and the push would then make a protected branch. The repo is marked as one
+/// whose forge rules are unread, for the doctor's `forge route` row.
 #[test]
-fn a_push_where_the_sign_in_may_not_read_the_forges_rules_is_made_and_the_repo_marked() {
+fn a_new_name_where_the_sign_in_may_not_read_the_forges_rules_is_refused_and_the_repo_marked() {
     let asked: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
     let rules = asked.clone();
     let scene = Scene::with_protection(Arc::new(move |_| {
@@ -2690,8 +2691,11 @@ fn a_push_where_the_sign_in_may_not_read_the_forges_rules_is_made_and_the_repo_m
     }));
     let params = scene.start("chat-1", "run-1", "/p/one");
 
-    let made = push_create(&scene, "run-1", &params.sentinel, "unread/new");
-    assert!(matches!(made, Outcome::Forward(_)), "{made:?}");
+    let refused = push_create(&scene, "run-1", &params.sentinel, "unread/new");
+    assert!(
+        matches!(refused, Outcome::Refused(Refusal::ForgeRulesUnread(_))),
+        "{refused:?}"
+    );
     assert_eq!(
         scene.routes.forge_rules_unread(Path::new("/p/one")),
         ["github.com/acme/app"]

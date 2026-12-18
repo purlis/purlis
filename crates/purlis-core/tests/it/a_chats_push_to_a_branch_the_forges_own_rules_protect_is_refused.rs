@@ -132,19 +132,22 @@ fn a_branch_whose_forge_rules_could_not_be_read_is_refused() {
         is_refused(&out, Refusal::ForgeRulesUnread(Kind::GitLab)),
         "{out:?}"
     );
-    // The chat is told why, and what to do, in its forge's terms: who reads the rules is a repo
-    // admin on GitHub and a Maintainer on GitLab.
+    // The chat is told why, and what to do, in its forge's terms. On GitHub a sign-in without
+    // admin access reads the branch's own `protected` in place of its classic protection, so it
+    // is not refused for that, and the advice does not say so (#9851).
     let github = Refusal::ForgeRulesUnread(Kind::GitHub).advice().unwrap();
+    assert!(github.contains("try again"), "{github}");
     assert!(
-        github.contains("try again") && github.contains("admin"),
+        !github.contains("admin") && !github.contains("Maintainer"),
         "{github}"
     );
-    assert!(!github.contains("Maintainer"), "{github}");
     let gitlab = Refusal::ForgeRulesUnread(Kind::GitLab).advice().unwrap();
     assert!(
         gitlab.contains("try again") && gitlab.contains("Maintainer"),
         "{gitlab}"
     );
+    // Below Maintainer a new name is refused for good (#9851): the advice says what works.
+    assert!(gitlab.contains("make the branch"), "{gitlab}");
     assert!(!gitlab.contains("admin"), "{gitlab}");
     assert!(
         Refusal::ForgeProtected

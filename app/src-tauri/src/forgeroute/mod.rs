@@ -2022,12 +2022,13 @@ impl ForgeRoutes {
             let unread = self.forge_rules_unread(project);
             if !unread.is_empty() {
                 row.detail.push_str(&format!(
-                    "; the sign-in could not read the forge's own branch rules of {}, so only \
-                     purlis's own list holds a chat's new branches there",
+                    "; the sign-in could not read the forge's own branch rules of {}, so a \
+                     chat makes no new branch there",
                     unread.join(", ")
                 ));
-                row.hint = "the forge still enforces its rules on a sign-in that cannot read \
-                            them; a Maintainer's sign-in would let purlis read them too"
+                row.hint = "a forge rule may let this sign-in's role push a name it covers, so \
+                            purlis can't tell a new branch is safe: sign in as a Maintainer, or \
+                            make the branch and let the chat push it"
                     .to_owned();
             }
             row
