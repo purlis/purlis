@@ -2830,6 +2830,12 @@ pub enum Answer {
     /// put it. Nothing has started; the person approves or refuses it in the window. `to` is the
     /// persona it is for.
     HeldToMove { to: String, runs_on: String },
+    /// **Held for the person's answer on the sandbox** (#7612 part 2; ADR 0067 §7 as amended
+    /// 2026-12-18): the asking chat runs without the sandbox, the person started it so, and the
+    /// task is for its own persona, so the person is asked once whether its tasks of `to` run
+    /// without the sandbox too. Nothing has started. It starts on their answer, or sandboxed once
+    /// nobody has answered for [`crate::sandbox::passon::WAITS_FOR`].
+    HeldForTheSandbox { to: String },
 }
 
 /// How long a ticket lives unspent.
