@@ -3390,7 +3390,7 @@ fn holders_of(segments: &[Vec<String>]) -> std::collections::HashSet<String> {
                         while !held.is_char_boundary(cut) {
                             cut += 1;
                         }
-                        held.drain(..cut);
+                        held.replace_range(..cut, "");
                     }
                     if names_one(value) || names_one(held) {
                         holders.insert(name.to_owned());
@@ -3675,7 +3675,7 @@ fn only_substitutes(script: &str) -> bool {
         at = next;
         while chars
             .get(at)
-            .is_some_and(|c| c.is_ascii_digit() || matches!(c, 'g' | 'p' | 'i' | 'I' | 'm' | 'M'))
+            .is_some_and(|c| c.is_ascii_digit() || matches!(*c, 'g' | 'p' | 'i' | 'I' | 'm' | 'M'))
         {
             at += 1;
         }
