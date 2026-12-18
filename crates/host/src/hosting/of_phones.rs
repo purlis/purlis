@@ -926,7 +926,8 @@ mod deliveries_tests {
             "a turn has begun since"
         );
         assert!(!deliveries.in_doubt("chat-b", "e.3", now));
-        assert!(!deliveries.in_doubt("chat-a", "e.3", now + IN_DOUBT_FOR));
+        let past = Instant::now() + IN_DOUBT_FOR;
+        assert!(!deliveries.in_doubt("chat-a", "e.3", past));
     }
 
     /// One the window said the end of, or that was never handed over, leaves its chat free.

@@ -830,7 +830,7 @@ async fn an_action_of_an_unknown_kind_or_field_is_refused_and_the_link_goes_on()
 }
 
 #[tokio::test]
-async fn a_phone_start_under_the_kill_switch_is_refused() {
+async fn a_phone_start_under_the_kill_switch_is_refused_as_not_done_from_a_phone() {
     let home = Home::with(Vec::new()).await;
     let mut on = home.linked().await;
     let snapshot = on.reads().await;
@@ -849,7 +849,9 @@ async fn a_phone_start_under_the_kill_switch_is_refused() {
         let Outcome::Refused { why } = outcome else {
             panic!("{outcome:?}");
         };
-        assert!(why.contains("stopped"), "{why}");
+        // Never "stopped": that would say a start works once every chat starts again.
+        assert!(why.contains("from a phone"), "{why}");
+        assert!(!why.contains("stopped"), "{why}");
     }
     assert!(on.reads().await.chats.is_empty(), "nothing was started");
 }
