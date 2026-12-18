@@ -708,11 +708,17 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
         );
     }
     not_a_probe_with_a_clone(start)?;
-    let Some(profile) = start.profile.clone() else {
-        return Err(
-            "a start this session host composes names the profile it runs on; none was named"
-                .into(),
-        );
+    let from_a_phone = starting.started_by == purlis_session_protocol::auth::Scope::Phone.word();
+    let profile = match start.profile.clone() {
+        // A phone names none: it is its persona's own (#9764).
+        _ if from_a_phone => a_phones_profile(root, start.persona.as_deref())?,
+        Some(profile) => profile,
+        None => {
+            return Err(
+                "a start this session host composes names the profile it runs on; none was named"
+                    .into(),
+            );
+        }
     };
     // A chat in a branch folder on the desktop stands in the same one here (#9608).
     let cwd = match (&start.workspace, &start.branch_folder) {
@@ -752,6 +758,10 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
     // A Probe with no sandbox is refused in its own words ([`compose_probe`]).
     if ready.sandbox.is_none() && start.kind != ProgramKind::Probe {
         refused_where_a_token_is_near(start.kind)?;
+        // Nobody on the computer sees a phone's start, so it runs only inside the sandbox.
+        if from_a_phone {
+            return Err(NO_SANDBOX_FROM_A_PHONE.into());
+        }
     }
     // Credentials are read where the window starts its program, and never pass in a launch.
     if ready
@@ -762,6 +772,47 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
         return Err(NOT_HANDED.into());
     }
     compose_ready(starting, ready, kit, beside)
+}
+
+/// What a phone's start is told where its chat would run outside the sandbox (#9764).
+pub const NO_SANDBOX_FROM_A_PHONE: &str = "this chat would run outside purlis's sandbox here, and \
+     a chat started from a phone runs only inside it, so nothing was started. Start it on your \
+     computer.";
+
+/// **The profile a chat the person starts from a paired phone runs on** (#9764): its persona's
+/// own, where this machine offers it and the person approved it, held to the project's list and
+/// to a command that asks, as a dispatched chat's is. A phone names no profile, and a persona
+/// with none is not started from one.
+fn a_phones_profile(root: &Path, persona: Option<&str>) -> Result<String, String> {
+    use crate::personaprofile::Own;
+    let Some(persona) = persona else {
+        return Err("a chat started from a phone names its persona; none was named".into());
+    };
+    let shown = crate::shown::short(persona);
+    let named = crate::personaprofile::named_by(root, persona);
+    match crate::personaprofile::own(&named, &crate::personaprofile::offers(root)) {
+        Some(Own::Starts { profile, .. }) => {
+            match crate::dispatchprofiles::from_a_phone_refusal(root, persona, &profile) {
+                Some(why) => Err(why),
+                None => Ok(profile),
+            }
+        }
+        Some(Own::NotApproved { profile, .. }) => Err(format!(
+            "persona '{shown}' starts on profile '{}', which has not been approved on this \
+             computer, so no chat was started. Start one chat on it from the new-chat picker on \
+             your computer first.",
+            crate::shown::short(&profile)
+        )),
+        Some(Own::NotOffered { profile }) => Err(format!(
+            "persona '{shown}' starts on profile '{}', which this computer does not offer, so no \
+             chat was started.",
+            crate::shown::short(&profile)
+        )),
+        None => Err(format!(
+            "persona '{shown}' names no profile, so a phone cannot start it: no chat was \
+             started. Start it on your computer, or give the persona a profile."
+        )),
+    }
 }
 
 /// What a start with no sandbox is told on a runner told of the operator's mint port.

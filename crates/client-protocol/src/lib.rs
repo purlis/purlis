@@ -31,8 +31,9 @@ use serde::{Deserialize, Serialize};
 pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 
 /// The version this build speaks, as its major and minor. 1.0 (#9758): follow, act, the chats
-/// and the asks.
-pub const VERSION: (u16, u16) = (1, 0);
+/// and the asks. 1.1 (#9764): a chat a phone's start made names that action
+/// ([`ChatShown::action`]), so a client that sent the start again finds the one chat it made.
+pub const VERSION: (u16, u16) = (1, 1);
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
 /// link.
@@ -112,6 +113,9 @@ pub struct ChatShown {
     pub run: Option<String>,
     /// `running` or `ended`.
     pub state: String,
+    /// The id of the action that started it, where a client's start did (1.1, ADR 0135 §2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 /// An ask a chat waits on, as this client may be shown it.

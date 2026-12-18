@@ -157,6 +157,34 @@ impl Compose for Echoes {
     }
 }
 
+/// One start as the host handed it to be composed: who started it, its workspace, its persona,
+/// its profile, and whether it came with a launch of its own.
+type Start = (String, Option<String>, Option<String>, Option<String>, bool);
+
+/// What the host handed its binary to compose, start by start.
+#[derive(Clone, Default)]
+struct Composed(Arc<Mutex<Vec<Start>>>);
+
+impl Composed {
+    fn said(&self) -> Vec<Start> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Compose for Composed {
+    fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
+        let start = starting.start;
+        self.0.lock().unwrap().push((
+            starting.started_by.word().to_owned(),
+            start.workspace.clone(),
+            start.persona.clone(),
+            start.profile.clone(),
+            start.launch.is_some(),
+        ));
+        Ok(Spec::new("/bin/echo", starting.size))
+    }
+}
+
 /// A host with its phones, one of them paired, and a window that gave it the asks of a project.
 struct Home {
     folder: tempfile::TempDir,
@@ -208,9 +236,14 @@ async fn linked_to(host: &Hosting, scope: Scope) -> (Client, Events) {
 
 impl Home {
     async fn with(asks: Vec<AskShown>) -> Home {
+        Self::composing(asks, Echoes).await
+    }
+
+    /// A home whose binary composes each start with `compose`.
+    async fn composing(asks: Vec<AskShown>, compose: impl Compose) -> Home {
         let folder = tempfile::tempdir().unwrap();
         let log = Log::default();
-        let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default())
+        let host = Hosting::running_with_its_switch_in(folder.path(), compose, StandIns::default())
             .recording_with(log.clone())
             .keeping_phones_in(folder.path(), HOME);
         host.phones().unwrap().add(phone().record()).unwrap();
@@ -774,25 +807,139 @@ async fn an_action_of_an_unknown_kind_or_field_is_refused_and_the_link_goes_on()
 
 #[tokio::test]
 async fn a_phone_start_under_the_kill_switch_is_refused() {
-    let home = Home::with(Vec::new()).await;
+    let composed = Composed::default();
+    let home = Home::composing(Vec::new(), composed.clone()).await;
     let mut on = home.linked().await;
     let snapshot = on.reads().await;
     home.window.stop_all().await.unwrap();
 
-    let outcome = on
-        .does(phone().unlocked(act(
-            &snapshot,
-            Doing::StartAgain {
-                chat: "C".into(),
-                run: "R".into(),
-            },
-        )))
-        .await;
+    let starts = [
+        Doing::StartAgain {
+            chat: "C".into(),
+            run: "R".into(),
+        },
+        a_start(),
+    ];
+    for start in starts {
+        let outcome = on.does(phone().unlocked(act(&snapshot, start))).await;
 
-    let Outcome::Refused { why } = outcome else {
-        panic!("{outcome:?}");
+        let Outcome::Refused { why } = outcome else {
+            panic!("{outcome:?}");
+        };
+        assert!(why.contains("stopped"), "{why}");
+    }
+    assert!(composed.said().is_empty(), "nothing was composed");
+}
+
+fn a_start() -> Doing {
+    Doing::Start {
+        project: PROJECT.into(),
+        workspace: "app".into(),
+        persona: "steward".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_phone_start_is_composed_by_its_names_as_the_phones_and_names_its_action() {
+    let composed = Composed::default();
+    let home = Home::composing(Vec::new(), composed.clone()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let start = phone().unlocked(act(&snapshot, a_start()));
+
+    assert_eq!(on.does(start.clone()).await, Outcome::Done {});
+
+    assert_eq!(
+        composed.said(),
+        [(
+            "phone".to_owned(),
+            Some("app".to_owned()),
+            Some("steward".to_owned()),
+            None,
+            false
+        )],
+        "composed here from its names, with no profile or launch from the phone"
+    );
+    let chats = on.reads().await.chats;
+    assert_eq!(chats.len(), 1, "{chats:?}");
+    assert_eq!(chats[0].action.as_deref(), Some(start.action.as_str()));
+    assert_eq!(
+        home.log.said(),
+        [format!("linked {PHONE}"), format!("{PHONE} start - - Done")],
+        "the start is recorded once, with its phone"
+    );
+}
+
+#[tokio::test]
+async fn a_retried_start_starts_one_chat() {
+    let composed = Composed::default();
+    let home = Home::composing(Vec::new(), composed.clone()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let start = phone().unlocked(act(&snapshot, a_start()));
+
+    // Sent twice at once, as a phone that lost its link sends it again, then once more after.
+    let first = on.asks_for(serde_json::to_value(&start).unwrap()).await;
+    let again = on.asks_for(serde_json::to_value(&start).unwrap()).await;
+    let outcomes = [on.outcome(first).await, on.outcome(again).await];
+    let later = on.does(start).await;
+
+    assert!(
+        outcomes.contains(&Outcome::Done {}),
+        "the first is carried out: {outcomes:?}"
+    );
+    assert!(
+        outcomes
+            .iter()
+            .all(|outcome| matches!(outcome, Outcome::Done {} | Outcome::NotKnown {})),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        later,
+        Outcome::Done {},
+        "a repeat is told what the first came to"
+    );
+    assert_eq!(composed.said().len(), 1, "one chat was started");
+    assert_eq!(on.reads().await.chats.len(), 1);
+}
+
+#[tokio::test]
+async fn a_start_sent_again_with_other_names_is_refused_and_starts_nothing_more() {
+    let composed = Composed::default();
+    let home = Home::composing(Vec::new(), composed.clone()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let start = phone().unlocked(act(&snapshot, a_start()));
+    let mut other = start.clone();
+    other.doing = Doing::Start {
+        project: PROJECT.into(),
+        workspace: "app".into(),
+        persona: "devops".into(),
     };
-    assert!(why.contains("stopped"), "{why}");
+    let other = phone().unlocked(other);
+
+    assert_eq!(on.does(start).await, Outcome::Done {});
+    assert!(is_refused(&on.does(other).await));
+
+    assert_eq!(composed.said().len(), 1);
+}
+
+#[tokio::test]
+async fn a_phone_start_in_a_project_no_window_holds_starts_nothing() {
+    let composed = Composed::default();
+    let home = Home::composing(Vec::new(), composed.clone()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let elsewhere = Doing::Start {
+        project: "01J9PRJCT00000000000000001".into(),
+        workspace: "app".into(),
+        persona: "steward".into(),
+    };
+
+    let outcome = on.does(phone().unlocked(act(&snapshot, elsewhere))).await;
+
+    assert!(is_refused(&outcome), "{outcome:?}");
+    assert!(composed.said().is_empty());
 }
 
 #[tokio::test]

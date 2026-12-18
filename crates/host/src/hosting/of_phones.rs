@@ -14,9 +14,9 @@ use purlis_client_protocol::{self as client, Act, Doing, Outcome, signed};
 use purlis_session_protocol::asks::{AnswerOnce, AskOutcome, HeldAsk, OutcomeClass};
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::PairingText;
-use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal};
+use purlis_session_protocol::session::{self, Answer, ProgramKind, Pushed, Refusal, StartProgram};
 
-use super::{AtWork, Hosting, a_ulid, no_longer_paired, stopping_by};
+use super::{AtWork, Hosting, StartedFrom, a_ulid, no_longer_paired, stopping_by};
 use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
 use crate::phones::route::Route;
@@ -243,18 +243,27 @@ impl Hosting {
     /// **Reads the phones' view** with `read`, brought to what this host holds now.
     pub(crate) fn phones_view<T>(&self, phones: &Phones, read: impl FnOnce(&View) -> T) -> T {
         let mut view = phones.view.lock().unwrap_or_else(PoisonError::into_inner);
-        let chats = self
-            .list(session::VERSION)
-            .into_iter()
-            .filter(|chat| chat.kind != Some(ProgramKind::Browser))
-            .map(|chat| client::ChatShown {
-                chat: chat.chat,
-                project: chat.project,
-                number: chat.number,
-                run: chat.run,
-                state: chat.state,
-            })
-            .collect();
+        let listed = self.list(session::VERSION);
+        let chats = {
+            let mut started = phones
+                .started
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            // A chat no longer listed is never listed again under its id.
+            started.retain(|chat, _| listed.iter().any(|one| one.chat == *chat));
+            listed
+                .into_iter()
+                .filter(|chat| chat.kind != Some(ProgramKind::Browser))
+                .map(|chat| client::ChatShown {
+                    action: started.get(&chat.chat).cloned(),
+                    chat: chat.chat,
+                    project: chat.project,
+                    number: chat.number,
+                    run: chat.run,
+                    state: chat.state,
+                })
+                .collect()
+        };
         {
             let state = self.state();
             let asks = state
@@ -411,6 +420,44 @@ impl Hosting {
             }
         }
     }
+
+    /// **Starts a chat as `persona` in `workspace` of `project`**, as the action `action` of the
+    /// phone `device` asks (#9764, ADR 0135 §4): composed here from those names alone, on the
+    /// persona's own profile, and never from any program, launch or environment a phone names.
+    /// Begun only while the phone is paired. Once begun the chat is the person's, and a removal
+    /// of the phone leaves it running (ADR 0136 §8).
+    async fn started_by_a_phone(
+        &self,
+        device: &str,
+        action: &str,
+        project: &str,
+        workspace: &str,
+        persona: &str,
+    ) -> AskOutcome {
+        if self.while_paired(device, || ()).is_none() {
+            return no_longer_paired();
+        }
+        let start = StartProgram {
+            workspace: Some(workspace.to_owned()),
+            persona: Some(persona.to_owned()),
+            ..StartProgram::of(project, ProgramKind::Harness)
+        };
+        match self.start(start, StartedFrom::Phone).await {
+            Ok(Answer::ProgramStarted { program, .. }) => {
+                if let Some(phones) = self.phones() {
+                    phones
+                        .started
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(program, action.to_owned());
+                }
+                AskOutcome::Done {}
+            }
+            // A start answers nothing else; it started all the same.
+            Ok(_) => AskOutcome::Done {},
+            Err(refusal) => AskOutcome::Refused { why: refusal.why },
+        }
+    }
 }
 
 impl AtWork {
@@ -494,6 +541,15 @@ impl AtWork {
                     Doing::Stop { chat, run } => {
                         hosting.stopped_by_a_phone(device, chat, run).await
                     }
+                    Doing::Start {
+                        project,
+                        workspace,
+                        persona,
+                    } => {
+                        hosting
+                            .started_by_a_phone(device, &act.action, project, workspace, persona)
+                            .await
+                    }
                     Doing::RemoveThisPhone {} => {
                         match hosting
                             .removed(device.to_owned(), RemovedBy::ThePhone)
@@ -573,8 +629,8 @@ impl Hosting {
             Doing::Start { .. } | Doing::StartAgain { .. } if self.is_stopped() => refused(
                 "every chat is stopped, so none starts. Start them again on your computer first",
             ),
-            Doing::Start { .. }
-            | Doing::StartAgain { .. }
+            Doing::Start { .. } => Ok(()),
+            Doing::StartAgain { .. }
             | Doing::Send { .. }
             | Doing::Reply { .. }
             | Doing::Mark { .. }
