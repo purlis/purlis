@@ -1629,6 +1629,7 @@ fn a_pools_branch_at_an_earlier_commit_than_was_sent_is_kept() {
 
 /// A desktop that sent `fix` to the pool `builds` and has made a commit on it since, which the
 /// pool was never offered, and the runner it sent to: the desktop's commit since, and the runner.
+/// What was sent is the desktop's `fix~1` after it, never its `fix`.
 fn sent_and_moved_on(world: &World) -> (String, PathBuf) {
     let runner = world.runner_repo();
     send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
@@ -1799,7 +1800,7 @@ fn a_bundle_cut_against_a_tag_of_what_was_offered_is_refused_whether_or_not_it_i
     let refused = |held_here: bool| {
         let world = World::new();
         let (_, runner) = sent_and_moved_on(&world);
-        let sent = git(&world.desktop, &["rev-parse", "fix"]);
+        let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
         let tag = a_tag_object(if held_here { &world.desktop } else { &runner }, &sent);
         git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
         let other = commit(&runner, "other.txt", "made on the runner\n");
@@ -1829,7 +1830,7 @@ fn a_bundle_cut_against_a_tag_of_what_was_offered_is_refused_whether_or_not_it_i
 fn a_branch_named_at_a_tag_of_what_was_offered_is_refused_whether_or_not_it_is_held_here() {
     let world = World::new();
     sent_and_moved_on(&world);
-    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
     let tag = a_tag_object(&world.desktop, &sent);
     let said = |oid: &str| -> [String; 2] {
         let heads = || Ok((vec![branch_at("other", oid)], false));
@@ -1852,7 +1853,7 @@ fn a_bundle_that_leaves_out_a_file_its_branch_needs_is_refused_whether_or_not_it
     let refused = |held_here: bool| {
         let world = World::new();
         let (_, runner) = sent_and_moved_on(&world);
-        let sent = git(&world.desktop, &["rev-parse", "fix"]);
+        let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
         git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
         // The desktop made since.txt so, on a commit it never offered.
         let text = if held_here {
@@ -1887,7 +1888,7 @@ fn a_bundle_that_leaves_out_a_file_its_branch_needs_is_refused_whether_or_not_it
 fn a_bundle_thin_against_a_file_not_offered_is_refused() {
     let world = World::new();
     let (_, runner) = sent_and_moved_on(&world);
-    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
     let long: String = (0..400)
         .map(|n| format!("line {n} of a text no other file of the test shares\n"))
         .collect();
@@ -2214,7 +2215,7 @@ fn a_forgotten_pool_named_as_a_remote_leaves_the_remotes_branches_alone() {
 fn a_bundle_naming_no_branch_is_refused_as_one_before_its_pack_is_checked() {
     let world = World::new();
     let (_, runner) = sent_and_moved_on(&world);
-    let sent = git(&world.desktop, &["rev-parse", "fix"]);
+    let sent = git(&world.desktop, &["rev-parse", "fix~1"]);
     git(&runner, &["checkout", "-q", "-b", "other", "fix"]);
     let other = commit(&runner, "other.txt", "made on the runner\n");
     let bundle = world.top.join("other.bundle");
