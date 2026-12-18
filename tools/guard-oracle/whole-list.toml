@@ -1,5 +1,0 @@
-# Copyright 2026 Purlis
-# SPDX-License-Identifier: Apache-2.0
-
-# The marker (plan 2.5): this pull request's run draws the whole public list. The next commit
-# removes this file, and only it (#9845).
