@@ -285,7 +285,8 @@ fn a_failure_charter_recognises_is_explained_and_op_s_words_are_never_repeated()
     let e = keys(&fake.ctx, &eng()).unwrap_err();
     assert!(
         e.message.starts_with(
-            "listing vault 'team' failed (op exit 1). 1Password refused this as unauthorised."
+            "listing vault 'team' failed (op exit 1). 1Password refused this as unauthorised: \
+             the identity this vault reads as may not read it."
         ),
         "{}",
         e.message
@@ -690,6 +691,52 @@ fn a_read_op_could_not_sign_in_for_is_never_reported_as_a_missing_secret() {
 #[test]
 fn a_read_op_was_rate_limited_on_is_unknown_never_a_missing_secret() {
     let fake = Fake::new(&[]);
+    fake.fails("read", 1, "[ERROR] you have been rate-limited");
+    let e = get(&fake.ctx, &eng(), "KEY").unwrap_err();
+    assert_ne!(e.kind, Kind::NotFound, "{}", e.message);
+    assert!(e.message.contains("UNKNOWN"), "{}", e.message);
+}
+
+const UNAUTHORISED: &str = "[ERROR] You do not have permission to perform this action";
+
+#[test]
+fn a_read_op_refuses_as_unauthorised_says_so_in_words_for_a_read() {
+    for env in [vec![], vec![(crate::hookwire::SANDBOXED_ENV, "1")]] {
+        let fake = Fake::new(&env);
+        fake.fails("read", 1, UNAUTHORISED);
+        let e = get(&fake.ctx, &eng(), "KEY").unwrap_err();
+        assert_ne!(e.kind, Kind::NotFound, "{}", e.message);
+        assert!(e.message.contains("may not read it"), "{}", e.message);
+        assert!(!e.message.contains("WRITE"), "{}", e.message);
+    }
+}
+
+#[test]
+fn a_write_op_refuses_as_unauthorised_still_names_write_access() {
+    let fake = Fake::new(&[]);
+    fake.answers("get", ITEM).fails("edit", 1, UNAUTHORISED);
+    let e = set(&fake.ctx, &eng(), "A", "new-ay").unwrap_err();
+    assert!(e.message.contains("no WRITE access"), "{}", e.message);
+}
+
+#[test]
+fn a_read_op_fails_for_a_reason_it_does_not_name_is_still_a_missing_secret() {
+    for env in [vec![], vec![(crate::hookwire::SANDBOXED_ENV, "1")]] {
+        let fake = Fake::new(&env);
+        fake.fails(
+            "read",
+            1,
+            "[ERROR] \"KEY\" isn't a field in the \"charter-team\" item",
+        );
+        let e = get(&fake.ctx, &eng(), "KEY").unwrap_err();
+        assert_eq!(e.kind, Kind::NotFound, "{}", e.message);
+        assert!(e.message.starts_with("no secret 'KEY'"), "{}", e.message);
+    }
+}
+
+#[test]
+fn a_read_rate_limited_in_a_sandboxed_chat_is_unknown_never_a_missing_secret() {
+    let fake = Fake::new(&[(crate::hookwire::SANDBOXED_ENV, "1")]);
     fake.fails("read", 1, "[ERROR] you have been rate-limited");
     let e = get(&fake.ctx, &eng(), "KEY").unwrap_err();
     assert_ne!(e.kind, Kind::NotFound, "{}", e.message);

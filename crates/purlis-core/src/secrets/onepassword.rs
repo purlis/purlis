@@ -109,10 +109,17 @@ const NO_ACCOUNT_IN_A_CHAT: &str = "This runs inside a sandboxed chat, whose san
      retry. Any other read: run it in a terminal outside the chat, or keep this vault's \
      service-account token in the keyring.";
 
+/// What is said for [`DIAGNOSES`]' "you do not have permission" on a READ: its own sentence
+/// there, which is written for a write.
+const UNAUTHORISED_READ: &str = "1Password refused this as unauthorised: the identity this \
+     vault reads as may not read it. Check which 1Password vaults that account or \
+     service-account token can see.";
+
 /// What `op`'s `stderr` is recognised as: the cause, where one is known, and the sentence said
 /// for it. `in_a_chat` is whether this process runs in a sandboxed chat
-/// ([`crate::sandbox::chat_is_sandboxed_in`]), which moves what a missing account means.
-fn diagnose(stderr: &str, in_a_chat: bool) -> Option<(Option<Cause>, &'static str)> {
+/// ([`crate::sandbox::chat_is_sandboxed_in`]), which moves what a missing account means, and
+/// `write` whether `op` was asked to write, which moves what a refusal means.
+fn diagnose(stderr: &str, in_a_chat: bool, write: bool) -> Option<(Option<Cause>, &'static str)> {
     let low = stderr.to_lowercase();
     DIAGNOSES
         .iter()
@@ -120,6 +127,8 @@ fn diagnose(stderr: &str, in_a_chat: bool) -> Option<(Option<Cause>, &'static st
         .map(|(needle, cause, hint)| {
             if in_a_chat && *needle == DIAGNOSES[0].0 {
                 (*cause, NO_ACCOUNT_IN_A_CHAT)
+            } else if !write && *needle == DIAGNOSES[1].0 {
+                (*cause, UNAUTHORISED_READ)
             } else {
                 (*cause, *hint)
             }
@@ -260,7 +269,7 @@ fn fail(ctx: &Ctx, vault: &Vault, what: &str, ran: &Ran, write: bool) -> VaultEr
         ran.code,
         super::identity_note(vault)
     );
-    if let Some((cause, hint)) = diagnose(&ran.stderr, in_a_sandboxed_chat(ctx)) {
+    if let Some((cause, hint)) = diagnose(&ran.stderr, in_a_sandboxed_chat(ctx), write) {
         return VaultError {
             cause,
             ..VaultError::new(format!("{note} {hint}"))
@@ -306,7 +315,7 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, Vau
         // A failure `op` names a cause for (no sign-in, a rate limit, no network) says nothing
         // about whether the field is there, so it is never reported as a missing secret
         // (#8788). Anything else is, as it always was.
-        if let Some((Some(_), _)) = diagnose(&ran.stderr, false) {
+        if let Some((Some(_), _)) = diagnose(&ran.stderr, false, false) {
             return Err(fail(
                 ctx,
                 vault,
