@@ -1818,6 +1818,54 @@ fn a_record_s_view_tabs_are_held_for_the_window_and_not_written_back_while_it_is
     assert!(lock(&wrote).is_empty(), "putting a record back wrote it");
 }
 
+#[test]
+fn a_launch_puts_back_no_settings_tab_and_keeps_the_saving_tab() {
+    // #9996: Settings covers the window and is never a tab, so a record written while it was
+    // one comes back without it, pinned or in a tab window of its own. Saving stays a tab.
+    let settings = purlis_core::reopen::View {
+        view: "settings".into(),
+        key: "you".into(),
+        pinned: true,
+        ..a_view("")
+    };
+    let saving_pane = || {
+        Node::Pane(Pane::View(PaneView {
+            from: None,
+            view: "saving".to_owned(),
+            key: String::new(),
+            title: "Saving".to_owned(),
+            split: None,
+        }))
+    };
+    let settings_pane = Node::Pane(Pane::View(PaneView::of(settings.clone())));
+    let (chats, _) = recorded();
+
+    chats.put_back(
+        &Record {
+            views: vec![a_view("steward"), settings.clone()],
+            layout: Some(on_ops(vec![
+                Tab {
+                    pinned: true,
+                    ..front_tab(settings_pane.clone())
+                },
+                Tab {
+                    front: false,
+                    ..front_tab(saving_pane())
+                },
+                Tab {
+                    window: 1,
+                    ..front_tab(settings_pane)
+                },
+            ])),
+            ..Default::default()
+        },
+        SIZE,
+    );
+
+    assert_eq!(chats.views(), vec![a_view("steward")]);
+    assert_eq!(chats.layout(), Some(on_ops(vec![front_tab(saving_pane())])));
+}
+
 /// The names the record lists its chats under, in the order it lists them.
 fn names_in(record: &Record) -> Vec<String> {
     record.chats.iter().map(|chat| chat.name.clone()).collect()
