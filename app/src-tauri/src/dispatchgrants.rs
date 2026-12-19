@@ -4245,6 +4245,40 @@ pub async fn dispatch_grants(
     .await
 }
 
+/// **What Settings calls a persona's grant for a dispatch to a pool** (#9677): the id its Revoke,
+/// and Undo of the rule a kept Approve made (#9922), name.
+pub(crate) fn pool_grant_id(asking: &str, workspace: &str, pool: &str) -> String {
+    format!("pool{SEP}{asking}{SEP}{workspace}{SEP}{pool}")
+}
+
+/// **Undo of a rule a kept Approve made** (#9922), in project `held`: a chat's keep is let go,
+/// a persona's grant revoked as Revoke on Settings' list revokes it, audited. One gone already is
+/// nothing to undo. None where `grant` is neither, for another source to take away.
+pub(crate) fn revoke_kept_pool(
+    held: &crate::planes::Held,
+    grant: &str,
+) -> Option<Result<(), String>> {
+    if held.runner_dispatches().forget_kept(grant) {
+        return Some(Ok(()));
+    }
+    if !grant.starts_with(&format!("pool{SEP}")) {
+        return None;
+    }
+    let root = held.root();
+    let still = purlis_core::sandbox::local::dispatch_mine_pool(root)
+        .iter()
+        .any(|kept| pool_grant_id(&kept.asking, &kept.workspace, &kept.pool) == grant);
+    if !still {
+        return Some(Ok(()));
+    }
+    Some(revoke(
+        root,
+        held.dispatch_grants(),
+        grant,
+        &|number, audited| held.hooks().record_dispatch_grant(root, number, audited),
+    ))
+}
+
 /// **Revoke** on Settings' list of dispatch grants: the grant called `id` is audited and taken
 /// out, so the next dispatch across its pair asks again. Answers the list as it is now.
 // On a blocking thread ([`READS_HISTORY`]): the list it answers asks git who committed each of
