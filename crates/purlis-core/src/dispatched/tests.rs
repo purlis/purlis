@@ -179,6 +179,8 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -1157,6 +1159,8 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         last_note: last_note.map(str::to_owned),
         noted_secs,
         liveness: None,
+        waits_to_start: false,
+        waiting: None,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
     assert!(
@@ -1206,6 +1210,8 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
+            waiting: None,
             finished: false,
             liveness: None,
         },
@@ -1223,6 +1229,8 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
+            waiting: None,
             finished: false,
             liveness: None,
         },
@@ -1261,6 +1269,8 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -1357,6 +1367,8 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         long,
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
+        waits_to_start: false,
+        waiting: None,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
             running: true,
@@ -2105,6 +2117,8 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
+        waiting: None,
         finished: true,
         liveness: None,
     };
@@ -3372,4 +3386,139 @@ fn what_a_chat_said_masked_again_is_handed_once_to_whoever_keeps_it_past_the_win
         [(OWN_CHAT, vec!["Is *** right?".to_owned()])]
     );
     assert!(ledger.said_masked_again().is_empty());
+}
+
+#[test]
+fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
+    // #9842: a task waiting on its chat's question about the sandbox has no number, and 0 is
+    // no chat's: a reader of the rows as data must not take it for one.
+    let row = Row {
+        chat: NO_NUMBER_KNOWN,
+        name: "tidy up".to_owned(),
+        persona: Some("steward".to_owned()),
+        place: "alpha".to_owned(),
+        // The words a waiting row carries (the app's `waiting_on_the_sandbox`), never a running
+        // task's: this row has not started (#9960).
+        state: "waiting on the person's answer about the sandbox, asked on chat 3's pane: it has \
+                no chat yet, so no chat number, and starts on their answer, or sandboxed once \
+                nobody has answered for 10 minutes"
+            .to_owned(),
+        age_secs: None,
+        by_person: false,
+        branch: None,
+        branch_stands: None,
+        notes_waiting: None,
+        long: false,
+        last_note: None,
+        noted_secs: None,
+        waits_to_start: true,
+        waiting: Some(4),
+        finished: false,
+        liveness: None,
+    };
+
+    let json = serde_json::to_value(&row).expect("it serializes");
+
+    assert_eq!(json.get("chat"), None, "{json}");
+    let back: Row = serde_json::from_value(json).expect("it reads back");
+    assert_eq!(back, row);
+    let numbered = serde_json::to_value(Row { chat: 8, ..row }).expect("it serializes");
+    assert_eq!(numbered.get("chat"), Some(&serde_json::json!(8)));
+}
+
+/// **A phone's message whose line is typed stays for the turn that line starts** (#9764): taken
+/// back, that turn would run on nothing and the phone's next try would find the turn moved.
+#[test]
+fn a_phones_message_is_kept_for_the_turn_purlis_s_typed_line_starts() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::OnItsWay
+    );
+
+    assert!(ledger.talk.holds(5, number), "it stays for that turn");
+    assert_eq!(ledger.talk.from_person(5).len(), 1);
+}
+
+/// **A phone's message no line was typed for is taken back whole**, and one the chat's hook has
+/// read is the chat's.
+#[test]
+fn a_phones_message_no_line_was_typed_for_is_taken_back_and_one_read_is_handed() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::TakenBack
+    );
+    assert!(ledger.talk.from_person(5).is_empty());
+
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+    ledger.talk.read_from_person(5);
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::Handed
+    );
+}
+
+/// **A phone's message that went without its chat's hook reading it was never handed over**
+/// (#9764): its typed line not taken, or its chat closed, says it was taken back, never that the
+/// chat has it.
+#[test]
+fn a_phones_message_gone_unread_is_taken_back_never_handed() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+    assert_eq!(
+        ledger.phone_message_looked_at(5, number),
+        None,
+        "still kept"
+    );
+    ledger.line_not_taken(5);
+    assert_eq!(
+        ledger.phone_message_looked_at(5, number),
+        Some(PhoneMessage::TakenBack)
+    );
+
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.talk.forget(5);
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::TakenBack
+    );
+}
+
+/// **A phone's message the chat's hook read is handed**, even once the chat has said it has it
+/// and nothing of it is kept.
+#[test]
+fn a_phones_message_read_is_handed_even_once_the_chat_said_it_has_it() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.talk.read_from_person(5);
+    ledger.handed_from_person(5, &[number]);
+    assert_eq!(
+        ledger.phone_message_looked_at(5, number),
+        Some(PhoneMessage::Handed)
+    );
+}
+
+/// **A phone's message kept for a typed line that no turn took is taken back** (#9764): the
+/// window holds one no longer than a line is given to start a turn.
+#[test]
+fn a_phones_message_is_taken_back_once_the_line_typed_for_it_is_not_taken() {
+    let mut ledger = Ledger::default();
+    let number = ledger.from_a_phone(5, "Carry on.".to_owned());
+    ledger.line_typed(5);
+    assert_eq!(
+        ledger.phone_message_taken_back(5, number),
+        PhoneMessage::OnItsWay
+    );
+
+    assert!(ledger.line_not_taken(5));
+
+    assert!(!ledger.talk.holds(5, number));
+    assert!(ledger.talk.from_person(5).is_empty());
 }

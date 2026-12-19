@@ -518,6 +518,10 @@ pub fn answer(
         Ask::Keys { chat, vault } => {
             crate::vaults::keys_for_chat(held, plane, &|_| {}, chat, &vault)
         }
+        // A vault read a sandboxed chat made in its own process (#9897): one line in this app's
+        // log, under its own record of the chat whose token the line carries, never a value. No
+        // ticket, for the record's reason: it changes nothing but the log.
+        Ask::VaultReadHere(read) => crate::vaults::read_here_for_chat(held, &read),
         // A chat's Secret ask (#5072, ADR 0109): no ticket, for the listing's reason. It can
         // only ask: the vault is this app's record of the chat's persona unless the line names
         // one, which the broker authorises, and only the person, in the window, fills it.
@@ -3232,6 +3236,10 @@ fn dispatch_noting(
             &purlis_core::sandbox::policy::Locks::of(root),
         )
         .is_some();
+    // A policy seen forgets every answer, so lifting it asks again (#9842).
+    if held_by_policy {
+        pass_on.policy_holds();
+    }
     let on_a_pool = may_pass_on && runs_on_a_pool(held, wanted, works_in.as_deref());
     // The root whose answer starts it without the sandbox, where one does.
     let mut passed: Option<u32> = None;
@@ -3469,6 +3477,8 @@ fn dispatch_noting(
                     // starts sandboxed.
                     if pass_on.wait(root, wanted, name, now) {
                         held.rows_changed();
+                        // Asks counts it (#9839).
+                        held.chats().asks_may_have_moved();
                         return Ok(Dispatched::WaitsOnThePerson {
                             to: asked.to.clone().unwrap_or_default(),
                         });
@@ -3646,9 +3656,7 @@ fn dispatch_noting(
         held.chats().pass_on().inherits(number, root);
     }
     let passed_on = passed.map(|root| purlis_core::sandbox::OptOut {
-        reason: Some(format!(
-            "passed on from chat {root} by your answer to its question"
-        )),
+        reason: Some(crate::passon::passed_on_reason(root, from)),
     });
     let started = start_on(
         held,

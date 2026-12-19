@@ -1166,6 +1166,10 @@ pub struct Chats {
     /// The chats being started again in their place right now (#1342): one restart at a time
     /// per chat, whichever asked for it.
     restarting: Mutex<std::collections::HashSet<u32>>,
+    /// **The chats whose program ended while a restart of them was claimed** (#9842): where that
+    /// restart then fails before it takes the chat's place, the run is over all the same, and
+    /// what it passed on ends with it ([`Self::unclaim`]).
+    ended_in_restart: Mutex<std::collections::HashSet<u32>>,
     /// The chats being started again on their conversation right now, by their ULIDs (#7145): a
     /// closed chat's Reopen (#6485) and a just-ended chat's Resume both hold it here, so one of
     /// either, never both, starts it at a time (#7149's review). Never by number, which two
@@ -1768,6 +1772,13 @@ pub const SANDBOXED_AGAIN: &str = "This chat ran without the sandbox before it s
                                    runs in the sandbox now, because that choice lasts for one \
                                    start.";
 
+/// What a chat that ran without the sandbox is told on its tab when a move takes it to a pool's
+/// runner (#9939), as [`SANDBOXED_AGAIN`] is after a restart or a wake: a run on a runner runs in
+/// the runner's sandbox and never inherits an opt-out (#9794).
+pub const SANDBOXED_ON_ITS_RUNNER: &str = "This chat ran without the sandbox before it moved to a \
+                                           pool. It runs in its runner's sandbox now, because a \
+                                           chat on a runner always does.";
+
 /// What a chat put back after an app restart is told when it is started again on its
 /// conversation to be handed a forge route (#7962): its program's route went with the app that
 /// started it, so its own git and gh were refused until now.
@@ -2096,6 +2107,7 @@ impl Chats {
             stops_below: Mutex::new(std::collections::HashSet::new()),
             owed: Mutex::new(HashMap::new()),
             restarting: Mutex::new(std::collections::HashSet::new()),
+            ended_in_restart: Mutex::new(std::collections::HashSet::new()),
             reopening: Mutex::new(std::collections::HashSet::new()),
             told: Mutex::new(HashMap::new()),
             models: Mutex::new(HashMap::new()),
@@ -3171,6 +3183,35 @@ impl Chats {
         self.floorless_at(session, ready.floorless.clone());
         Ok(session)
     }
+
+    /// **A chat started on a runner counts its pool as tried** (#9925), as Try it's own chat
+    /// does: the pool chat `session` reached keeps the proof, so Pools offers no Finish setup on
+    /// it. Off the start's path, on a thread of its own, so a start never waits on the file or
+    /// the pools' lock; kept only the first time. What can't be kept is logged.
+    #[cfg(unix)]
+    fn its_pool_was_tried(&self, session: u32) {
+        let (Some(config), Some(pool)) = (self.pools_in.clone(), self.sessions.pool_of(session))
+        else {
+            return;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let kept = std::thread::Builder::new()
+            .name("pool tried".to_owned())
+            .spawn(move || {
+                if let Err(why) = purlis_core::poolsetup::chat_started_on(&config, &pool, at) {
+                    tracing::warn!("purlis: pool {pool} was not kept as tried ({why})");
+                }
+            });
+        if let Err(why) = kept {
+            tracing::warn!("purlis: chat {session}'s pool was not kept as tried ({why})");
+        }
+    }
+
+    /// [`Self::its_pool_was_tried`]: pools run on Unix alone.
+    #[cfg(not(unix))]
+    fn its_pool_was_tried(&self, _session: u32) {}
 
     /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
     /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
@@ -4373,8 +4414,13 @@ impl Chats {
     pub fn bring_home_soon(&self, session: u32) {
         // First, so a commit said from here on asks again.
         self.asks_home_no_more(session);
-        if let Some(Some(workspace)) = self.workspace_of(session) {
-            self.sessions.bring_home_soon(session, &workspace);
+        match self.workspace_of(session) {
+            Some(Some(workspace)) => self.sessions.bring_home_soon(session, &workspace),
+            // Each skip says why (#9931).
+            _ => tracing::info!(
+                "purlis: chat {session}'s commit is not fetched yet: it works in no workspace \
+                 this window knows"
+            ),
         }
     }
 
@@ -4640,6 +4686,18 @@ impl Chats {
         }
     }
 
+    /// **Says [`SANDBOXED_ON_ITS_RUNNER`] on the tab of `started`**, which took chat `was`'s place
+    /// on a pool's runner (#9939), where `was` ran without the sandbox. Asked while `was` is still
+    /// open: before the move's caller ends it.
+    pub fn says_sandboxed_on_its_runner(&self, was: u32, started: u32) {
+        let unsandboxed = lock(&self.open)
+            .get(&was)
+            .is_some_and(|running| running.chat.unsandboxed);
+        if unsandboxed {
+            self.note_on_its_tab(started, SANDBOXED_ON_ITS_RUNNER.to_owned());
+        }
+    }
+
     /// **The wake line for chat `session`, started again as `again` on its conversation after its
     /// program ended with its session host** (#5752, spec #5743): what the host's end ended of
     /// it (what it had left running of its own, each piece by name, a turn cut mid-way), as its
@@ -4837,6 +4895,12 @@ impl Chats {
 
     fn unclaim(&self, session: u32) {
         lock(&self.restarting).remove(&session);
+        // Its program ended under the claim (#9842): a restart that took its place ended its
+        // answer already, and one that failed leaves a chat with no run, so it ends here too.
+        let ended = lock(&self.ended_in_restart).remove(&session);
+        if ended {
+            self.pass_on.ended(session);
+        }
     }
 
     /// Marks the chat whose ULID is `id`, numbered `number`, as starting again on its
@@ -5518,6 +5582,9 @@ impl Chats {
             // Its run without the sandbox is over, and what it passed on to its tasks with it
             // (#7612 part 2): a restart's end is its new run's to say.
             self.pass_on.ended(session);
+        } else {
+            // Unless that restart fails: then the claim's end says it (#9842).
+            lock(&self.ended_in_restart).insert(session);
         }
         self.project_settings.forget(session);
         // Its forge route goes with its program, whether or not it was a restart's.
@@ -7294,6 +7361,7 @@ impl Chats {
                             runner_or_its_pool(composed.runner),
                         )
                     });
+                    self.its_pool_was_tried(composed.number);
                     Ok(composed.number)
                 })
                 .map_err(|why| {

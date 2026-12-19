@@ -344,6 +344,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "cancel_engine_download",
             // The phone commands ask the session host, as `build_slots` does (#9759, #9760).
             "cancel_phone_pairing",
+            "cancel_pass_on_task",
             "chat_blocks",
             "chat_branch_folder_skills",
             "chat_by_id",
@@ -492,6 +493,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_setup_choose_owned",
             "pool_setup_choose_remote_docker",
             "pool_setup_cluster_pool",
+            "pool_setup_code_size",
             "pool_setup_connect",
             "pool_setup_create",
             "pool_setup_docker_context",
@@ -514,7 +516,6 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_setup_sizes",
             "pool_setup_skip",
             "pool_setup_ssh_hosts",
-            "pool_setup_start_over",
             "pool_setup_stop_waiting",
             "pool_setup_tls_files",
             "pool_setup_trust",

@@ -21,6 +21,10 @@ use crate::planes::{Held, PlaneId};
 /// What the audit calls one answer.
 pub const AUDITED: &str = "trust.sandbox.pass_on";
 
+/// **How much of a waiting task's brief its question shows**, in characters (#9842): enough to
+/// tell two tasks of the same name apart, as one line.
+pub const BRIEF_SHOWN_AT_MOST: usize = 80;
+
 /// **The pass-on's state for one project**, owned by its [`crate::chats::Chats`].
 #[derive(Default)]
 pub struct PassOn {
@@ -80,12 +84,36 @@ pub struct PassOnShown {
     /// The persona its tasks would run as.
     pub persona: String,
     pub state: PassOnState,
-    /// The tasks waiting on its question, by their names, in the order they asked. Each a task's
-    /// own name, drawn as text.
-    pub waiting: Vec<String>,
+    /// The tasks waiting on its question, in the order they asked: what an answer names back.
+    pub waiting: Vec<WaitingShown>,
     /// Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
     /// nothing is offered. Null where none does.
     pub held: Option<String>,
+}
+
+/// **One task waiting on a root's question** (#9842), as the window lists it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct WaitingShown {
+    /// Its number in the question: what an answer names, and what marks it new in the list.
+    pub id: u32,
+    /// The task's own name. A chat's words, drawn as text.
+    pub name: String,
+    /// The start of its brief, as one line, so two tasks of one name are told apart. A chat's
+    /// words, drawn as text.
+    pub brief: String,
+}
+
+/// **A task waiting on a question, as its asking chat's list has it** (#9842): it has no chat
+/// yet, so no number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskOnTheQuestion {
+    /// Its number in the question: what its asking chat cancels it by (#9940).
+    pub id: u32,
+    pub name: String,
+    /// The persona it is for.
+    pub persona: Option<String>,
+    /// The chat whose question it waits on.
+    pub root: u32,
 }
 
 impl PassOn {
@@ -121,6 +149,9 @@ impl PassOn {
         let mut inner = crate::mainwatch::lock(&self.inner);
         inner.inherited.remove(&session);
         if let Some(mut root) = inner.roots.remove(&session) {
+            // The tasks that inherited from it leave with it (#9842), so no later run under one
+            // of their numbers could ever read it.
+            inner.inherited.retain(|_, of| *of != session);
             for id in root.waiting.take() {
                 if let Some(wanted) = inner.held.remove(&id) {
                     inner.orphans.push(wanted);
@@ -209,17 +240,44 @@ impl PassOn {
     }
 
     /// **The person answered root `root`'s question with `answer`**, having read the tasks
-    /// `seen` waiting on it. Refused, changing nothing, where it is no root now or the tasks
-    /// waiting are not those they read.
-    fn answered(&self, root: u32, answer: Answer, seen: &[String], now: i64) -> Result<(), String> {
+    /// `seen` waiting on it, by their numbers. Refused, changing nothing, where it is no root now
+    /// or the tasks waiting are not those they read.
+    #[cfg(test)]
+    fn answered(&self, root: u32, answer: Answer, seen: &[u32], now: i64) -> Result<(), String> {
+        self.answered_audited(root, answer, seen, now, |_, _| Ok(()))
+    }
+
+    /// [`Self::answered`], with `audit` run once the answer is accepted and before it is kept
+    /// (#9842): told the root's persona and how many tasks wait. An answer refused at the first
+    /// check writes no audit, and an audit refused keeps no answer.
+    ///
+    /// **The audit is written outside the lock**: its write may wait on the disk or on the
+    /// session host, and every dispatch and every read of the question takes this lock. So the
+    /// list is checked under the lock, audited without it, then checked again and kept under it:
+    /// an answer whose list changed meanwhile is refused, and keeps nothing. Its audit line is
+    /// already written then, so the log can show an answer that was refused at the second check
+    /// and kept nothing: it claims more than happened, never less.
+    fn answered_audited(
+        &self,
+        root: u32,
+        answer: Answer,
+        seen: &[u32],
+        now: i64,
+        audit: impl FnOnce(&str, usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let persona = {
+            let inner = crate::mainwatch::lock(&self.inner);
+            let one = inner.roots.get(&root).ok_or_else(|| no_root(root))?;
+            if one.waiting.ids() != seen {
+                return Err(changed());
+            }
+            one.persona.clone()
+        };
+        audit(&persona, seen.len())?;
         let mut inner = crate::mainwatch::lock(&self.inner);
         let one = inner.roots.get_mut(&root).ok_or_else(|| no_root(root))?;
-        if one.waiting.names() != seen {
-            return Err(
-                "The tasks waiting on this question changed, so nothing was answered. Read the \
-                 tasks it lists and answer again."
-                    .to_owned(),
-            );
+        if one.waiting.ids() != seen || one.persona != persona {
+            return Err(changed());
         }
         let asked_at = one.question.map_or(now, |question| question.asked_at);
         one.question = Some(Question {
@@ -229,12 +287,112 @@ impl PassOn {
         Ok(())
     }
 
-    /// The persona root `root` runs as, and the tasks waiting on it, where it is one.
-    fn root_of(&self, root: u32) -> Option<(String, Vec<String>)> {
-        crate::mainwatch::lock(&self.inner)
+    /// **The person cancelled task `id`, waiting on root `root`'s question** (#9842): it leaves
+    /// the question and never starts. Its wanted start is handed back, so its asking chat is
+    /// told. A question nobody answered that holds no task now is asked afresh by the next one.
+    /// Refused, changing nothing, where it is no root or the task no longer waits.
+    pub fn cancelled(&self, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
+        let mut inner = crate::mainwatch::lock(&self.inner);
+        Self::taken_out(&mut inner, root, id, now)
+    }
+
+    /// **Chat `asker`'s own task `id`, waiting on a question** (#9940): the root it waits on, and
+    /// its name. None where no task `asker` asked for waits under that number: one another chat
+    /// asked for is never told apart from one that is gone.
+    pub fn its_own_waiting(&self, asker: u32, id: u32) -> Option<(u32, String)> {
+        let inner = crate::mainwatch::lock(&self.inner);
+        let wanted = inner.held.get(&id).filter(|wanted| wanted.chat == asker)?;
+        let (root, _) = inner
             .roots
-            .get(&root)
-            .map(|one| (one.persona.clone(), one.waiting.names()))
+            .iter()
+            .find(|(_, one)| one.waiting.ids().contains(&id))?;
+        Some((*root, wanted.name.clone()))
+    }
+
+    /// **Chat `asker` cancelled its own task `id`, waiting on root `root`'s question** (#9940),
+    /// as the person's Cancel does ([`Self::cancelled`]): it leaves the question and never
+    /// starts, and nothing else is answered or let go. Refused, changing nothing, where the task
+    /// is not `asker`'s or no longer waits.
+    pub fn cancelled_by_its_chat(
+        &self,
+        asker: u32,
+        root: u32,
+        id: u32,
+        now: i64,
+    ) -> Result<Wanted, String> {
+        let mut inner = crate::mainwatch::lock(&self.inner);
+        if !inner
+            .held
+            .get(&id)
+            .is_some_and(|wanted| wanted.chat == asker)
+        {
+            return Err(not_its_own(id));
+        }
+        Self::taken_out(&mut inner, root, id, now)
+    }
+
+    /// Takes task `id` off root `root`'s question, under the lock: a question nobody answered
+    /// that holds no task now is asked afresh by the next one. Never settles anything.
+    fn taken_out(inner: &mut Inner, root: u32, id: u32, now: i64) -> Result<Wanted, String> {
+        let one = inner.roots.get_mut(&root).ok_or_else(|| no_root(root))?;
+        if !one.waiting.remove(id, now) {
+            return Err(not_waiting());
+        }
+        if one.waiting.is_empty()
+            && one
+                .question
+                .is_some_and(|question| question.answer.is_none())
+        {
+            one.question = None;
+        }
+        inner.held.remove(&id).ok_or_else(not_waiting)
+    }
+
+    /// **A policy keeps every task sandboxed now** (#9842): every root's answer is forgotten, so
+    /// lifting the policy never brings an old answer back without a new question. A question
+    /// tasks still wait on stays asked, from when it was, so they are let go at its lapse.
+    pub fn policy_holds(&self) {
+        let mut inner = crate::mainwatch::lock(&self.inner);
+        for one in inner.roots.values_mut() {
+            one.question = match one.question {
+                Some(question) if !one.waiting.is_empty() => Some(Question {
+                    answer: None,
+                    ..question
+                }),
+                _ => None,
+            };
+        }
+    }
+
+    /// **When root `root`'s question was first asked**, in seconds, none where it has none.
+    pub fn asked_since(&self, root: u32) -> Option<i64> {
+        self.question(root).map(|question| question.asked_at)
+    }
+
+    /// Whether no chat is a root now, so there is nothing to read for the window.
+    pub fn no_roots(&self) -> bool {
+        crate::mainwatch::lock(&self.inner).roots.is_empty()
+    }
+
+    /// **Chat `asker`'s tasks waiting on a question** (#9842), in the order they asked: what its
+    /// list shows of them.
+    pub fn waiting_of(&self, asker: u32) -> Vec<TaskOnTheQuestion> {
+        let inner = crate::mainwatch::lock(&self.inner);
+        let mut roots: Vec<_> = inner.roots.iter().collect();
+        roots.sort_unstable_by_key(|(session, _)| **session);
+        roots
+            .into_iter()
+            .flat_map(|(root, one)| one.waiting.ids().into_iter().map(move |id| (*root, id)))
+            .filter_map(|(root, id)| {
+                let wanted = inner.held.get(&id)?;
+                (wanted.chat == asker).then(|| TaskOnTheQuestion {
+                    id,
+                    name: wanted.name.clone(),
+                    persona: wanted.to.clone(),
+                    root,
+                })
+            })
+            .collect()
     }
 
     /// **The tasks to decide again now**: those whose question is answered or lapsed at `now`,
@@ -295,7 +453,19 @@ impl PassOn {
                     Some(question) if question.lapsed(now) => PassOnState::Lapsed,
                     Some(_) => PassOnState::Asked,
                 },
-                waiting: one.waiting.names(),
+                waiting: one
+                    .waiting
+                    .ids()
+                    .into_iter()
+                    .zip(one.waiting.names())
+                    .map(|(id, name)| WaitingShown {
+                        id,
+                        name,
+                        brief: inner.held.get(&id).map_or_else(String::new, |wanted| {
+                            purlis_core::shown::one_line(wanted.brief.trim(), BRIEF_SHOWN_AT_MOST)
+                        }),
+                    })
+                    .collect(),
                 held: held.map(str::to_owned),
             })
             .collect();
@@ -324,6 +494,45 @@ fn no_root(root: u32) -> String {
     )
 }
 
+/// **Why a task started without the sandbox**, as its opt-out's audit records it: passed on from
+/// root `root` by the person's answer, and asked for by chat `asker`, which is named besides the
+/// root (#9842), since below the root the two differ.
+pub fn passed_on_reason(root: u32, asker: u32) -> String {
+    format!("passed on from chat {root} by your answer to its question, asked for by chat {asker}")
+}
+
+/// What a Cancel of a task that no longer waits is told.
+fn not_waiting() -> String {
+    "That task no longer waits on this question: it started, or was cancelled. Nothing was \
+     changed."
+        .to_owned()
+}
+
+/// **What a chat's cancel of a task that is not its own waiting one is told** (#9940): one another
+/// chat asked for reads the same as one that started or was cancelled.
+fn not_its_own(id: u32) -> String {
+    format!(
+        "No task this chat asked for waits on a question about the sandbox as number {id}: it \
+         started, was cancelled, or never was. Nothing was changed. `purlis dispatch list` gives \
+         each of your waiting tasks its number."
+    )
+}
+
+/// **Why a task the person cancelled did not start**, as its asking chat is told.
+pub fn cancelled_reason(root: u32) -> String {
+    format!(
+        "you cancelled it while it waited on chat {root}'s question about running its tasks \
+         without the sandbox, so it never started"
+    )
+}
+
+/// What an answer to a list that changed is told.
+fn changed() -> String {
+    "The tasks waiting on this question changed, so nothing was answered. Read the tasks it lists \
+     and answer again."
+        .to_owned()
+}
+
 /// Now, in seconds since the epoch.
 pub fn now() -> i64 {
     jiff::Timestamp::now().as_second()
@@ -331,9 +540,16 @@ pub fn now() -> i64 {
 
 /// **Every root of `held`'s project, as the window draws it** (#7612).
 pub fn shown(held: &Held) -> Vec<PassOnShown> {
+    // No root, nothing to say: the policy and the settings are not read (#9842).
+    if held.chats().pass_on().no_roots() {
+        return Vec::new();
+    }
     let root = held.root();
     let locks = purlis_core::sandbox::policy::Locks::of(root);
     let policy = passon::held_by_policy(root, &locks);
+    if policy.is_some() {
+        held.chats().pass_on().policy_holds();
+    }
     let mut shown = held
         .chats()
         .pass_on()
@@ -355,39 +571,41 @@ pub fn shown(held: &Held) -> Vec<PassOnShown> {
 /// cannot take it. Refused too where a policy keeps every task sandboxed now. Its waiting tasks
 /// are then decided again, and the tasks started after it follow it; one already running keeps
 /// what it started with.
-pub fn answer(held: &Held, root: u32, run: bool, seen: &[String]) -> Result<String, String> {
+pub fn answer(held: &Held, root: u32, run: bool, seen: &[u32]) -> Result<String, String> {
     let at = held.root();
     let locks = purlis_core::sandbox::policy::Locks::of(at);
+    let pass_on = held.chats().pass_on();
     if let Some(why) = passon::held_by_policy(at, &locks) {
+        pass_on.policy_holds();
         return Err(format!("{why} Nothing was changed."));
     }
-    let pass_on = held.chats().pass_on();
-    let (persona, waiting) = pass_on.root_of(root).ok_or_else(|| no_root(root))?;
-    if waiting != seen {
-        return Err(
-            "The tasks waiting on this question changed, so nothing was answered. Read the tasks \
-             it lists and answer again."
-                .to_owned(),
-        );
-    }
     let answer = if run { Answer::Run } else { Answer::Keep };
-    held.hooks().audit_pass_on(
-        at,
-        root,
-        serde_json::json!({
-            "actor_kind": "human",
-            "actor": "operator",
-            "scope": "local-ui",
-            "answer": answer.word(),
-            "persona": persona,
-            "waiting": waiting.len(),
-        }),
-    )?;
-    pass_on.answered(root, answer, seen, pass_on.now())?;
+    let mut persona = String::new();
+    let waiting = seen.len();
+    // Audited once the first check accepts it (#9842): an answer refused there for a changed
+    // list writes nothing. One refused at the second check, after the audit, keeps nothing but
+    // leaves its audit line.
+    pass_on.answered_audited(root, answer, seen, pass_on.now(), |runs_as, waiting| {
+        persona = runs_as.to_owned();
+        held.hooks().audit_pass_on(
+            at,
+            root,
+            serde_json::json!({
+                "actor_kind": "human",
+                "actor": "operator",
+                "scope": "local-ui",
+                "answer": answer.word(),
+                "persona": runs_as,
+                "waiting": waiting,
+            }),
+        )
+    })?;
     held.rows_changed();
+    // The question left Asks (#9839).
+    held.chats().asks_may_have_moved();
     pass_on.settle_now();
     let one = purlis_core::personas::one_line(&persona);
-    Ok(match (answer, waiting.len()) {
+    Ok(match (answer, waiting) {
         (Answer::Run, 0) => format!(
             "Its {one} tasks start without the sandbox from now, until the chat restarts or closes."
         ),
@@ -407,6 +625,51 @@ pub fn answer(held: &Held, root: u32, run: bool, seen: &[String]) -> Result<Stri
     })
 }
 
+/// **The person's Cancel of task `id`, waiting on root `root`'s question** (#9842): it never
+/// starts, and the chat that asked for it is told on its next turn. The window's alone, and only
+/// a press. Nothing is audited: a cancel lets nothing run.
+pub fn cancel(held: &Held, root: u32, id: u32) -> Result<String, String> {
+    let pass_on = held.chats().pass_on();
+    let wanted = pass_on.cancelled(root, id, pass_on.now())?;
+    crate::handoff::tell_refused(held, &wanted, &cancelled_reason(root));
+    held.rows_changed();
+    held.chats().asks_may_have_moved();
+    Ok(format!(
+        "'{}' will not start. The chat that asked for it is told on its next turn.",
+        purlis_core::personas::one_line(&wanted.name)
+    ))
+}
+
+/// **Chat `asker`'s cancel of its own task `id`, waiting on a question about the sandbox**
+/// (#9940): it never starts. Only the chat that asked for the task may, by the number its list
+/// gives it, since the task has no chat number yet. Audited before it is kept, as an answer is,
+/// so an audit refused cancels nothing; one refused at the second check, after its audit, keeps
+/// nothing but leaves its line, which records that the chat asked. It never starts, answers or
+/// lets go any task: the question's answer and its lapse are as they were. Answered with the
+/// task's name.
+pub fn cancel_by_its_chat(held: &Held, asker: u32, id: u32) -> Result<String, String> {
+    let pass_on = held.chats().pass_on();
+    let (root, name) = pass_on
+        .its_own_waiting(asker, id)
+        .ok_or_else(|| not_its_own(id))?;
+    held.hooks().audit_pass_on_cancel(
+        held.root(),
+        root,
+        serde_json::json!({
+            "actor_kind": "chat",
+            "actor": format!("chat {asker}"),
+            "scope": "dispatch",
+            "asked": "cancel",
+            "waiting": id,
+            "task": purlis_core::personas::one_line(&name),
+        }),
+    )?;
+    let wanted = pass_on.cancelled_by_its_chat(asker, root, id, pass_on.now())?;
+    held.rows_changed();
+    held.chats().asks_may_have_moved();
+    Ok(wanted.name)
+}
+
 /// **The tasks waiting on a question that is answered or lapsed, or whose root ended, are
 /// decided again** as they were first asked, against the chats, grants and limits as they stand
 /// now: on the person's press, and from the project's own thread at `now` (seconds), where a
@@ -420,6 +683,7 @@ pub fn settle(held: &Held, plane: &PlaneId, now: i64, arrived: &(dyn Fn(Arrived)
         crate::handoff::decided_again(held, plane, wanted, arrived);
     }
     held.rows_changed();
+    held.chats().asks_may_have_moved();
 }
 
 #[cfg(test)]

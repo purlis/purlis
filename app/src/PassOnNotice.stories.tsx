@@ -10,14 +10,18 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import type { PassOnShown } from "./bindings";
+import type { PassOnShown, WaitingShown } from "./bindings";
 import { PassOnNotice } from "./PassOnNotice";
 import { Button } from "./ui/button/Button";
 import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 const PLANE = "/plane";
 
-const root = (waiting: string[], state: PassOnShown["state"] = "asked"): PassOnShown => ({
+/** Tasks by their names, numbered in order, with no brief to tell them apart unless given. */
+const tasksNamed = (names: readonly string[], briefs: readonly string[] = []): WaitingShown[] =>
+  names.map((name, id) => ({ id, name, brief: briefs[id] ?? "" }));
+
+const root = (waiting: WaitingShown[], state: PassOnShown["state"] = "asked"): PassOnShown => ({
   session: 3,
   name: "steward 3",
   persona: "steward",
@@ -30,17 +34,25 @@ function Question({
   joins = false,
   lapsed = false,
   waiting = ["measure the fetch", "read the CI log", "tidy the docs"],
+  briefs = [],
 }: {
   joins?: boolean;
   lapsed?: boolean;
   waiting?: string[];
+  /** The start of each task's brief, in order: none by default. */
+  briefs?: string[];
 }) {
-  const [tasks, setTasks] = useState(lapsed ? [] : waiting);
+  const [tasks, setTasks] = useState(lapsed ? [] : tasksNamed(waiting, briefs));
   return (
     <div style={{ inlineSize: 560 }}>
       <PassOnNotice plane={PLANE} root={root(tasks, lapsed ? "lapsed" : "asked")} />
       {joins && (
-        <Button size="sm" onPress={() => setTasks((was) => [...was, "check the queue"])}>
+        <Button
+          size="sm"
+          onPress={() =>
+            setTasks((was) => [...was, { id: was.length, name: "check the queue", brief: "" }])
+          }
+        >
           Dispatch check the queue too
         </Button>
       )}
@@ -51,7 +63,13 @@ function Question({
 const meta = {
   component: Question,
   beforeEach: () => {
-    mockIPC((cmd) => (cmd === "answer_pass_on" ? "3 tasks start without the sandbox." : null));
+    mockIPC((cmd) =>
+      cmd === "answer_pass_on"
+        ? "3 tasks start without the sandbox."
+        : cmd === "cancel_pass_on_task"
+          ? "'tidy the docs' will not start. The chat that asked for it is told on its next turn."
+          : null,
+    );
     return () => clearMocks();
   },
 } satisfies Meta<typeof Question>;
@@ -131,5 +149,40 @@ export const ANameWithMarks: Story = {
   args: { waiting: ["<b>tidy</b> ⟦up⟧"] },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByRole("list").querySelector("b")).toBeNull();
+  },
+};
+
+/** **Two tasks of one name** (#9842): each says the start of its brief, so the person can tell
+ *  them apart. */
+export const TwoTasksOfOneName: Story = {
+  args: {
+    waiting: ["tidy up", "tidy up"],
+    briefs: ["Tidy the code in the parser.", "Tidy the docs, not the code."],
+  },
+  play: async ({ canvasElement }) => {
+    const items = within(within(canvasElement).getByRole("list")).getAllByRole("listitem");
+    await expect(items.map((one) => one.textContent)).toEqual([
+      "tidy up (Tidy the code in the parser.) Cancel task",
+      "tidy up (Tidy the docs, not the code.) Cancel task",
+    ]);
+  },
+};
+
+/** **One task cancelled** (#9842): each task has its own Cancel task, reached by Tab, which lets
+ *  that one task go unstarted and answers nothing else. The core's word is said in the Notice. */
+export const CancelATask: Story = {
+  play: async ({ canvasElement }) => {
+    const cancel = within(canvasElement).getByRole("button", {
+      name: "Cancel task tidy the docs",
+    });
+    await tabTo(cancel);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(within(canvasElement).getByRole("status")).toHaveTextContent(
+        "'tidy the docs' will not start.",
+      ),
+    );
+    // Run and Keep are still there to answer for the others.
+    await expect(runIn(canvasElement)).toBeVisible();
   },
 };

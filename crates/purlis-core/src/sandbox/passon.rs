@@ -238,6 +238,19 @@ impl Waiting {
             .collect()
     }
 
+    /// **Task `id` leaves**, cancelled by the person (#9842): false where it did not wait. The
+    /// others keep their order, and the list counts as changed at `now`, so an answer to the
+    /// list as it was is refused.
+    pub fn remove(&mut self, id: u32, now: i64) -> bool {
+        let before = self.tasks.len();
+        self.tasks.retain(|(one, _)| *one != id);
+        let left = self.tasks.len() != before;
+        if left {
+            self.changed_at = Some(now);
+        }
+        left
+    }
+
     /// Whether it holds [`MOST_WAITING`] tasks, so no other joins.
     pub fn is_full(&self) -> bool {
         self.tasks.len() >= MOST_WAITING

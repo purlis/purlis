@@ -62,11 +62,17 @@ import { ChatActions } from "./ChatActions";
 import { shownState } from "./shownState";
 import { highRisk } from "./asksSame";
 import { Badge } from "./ui/badge/Badge";
+import { Disclosure } from "./ui/disclosure/Disclosure";
+import { Pending } from "./ui/pending/Pending";
+import { mintStartId } from "./startId";
+import { useStepUnderWay } from "./useStepUnderWay";
+import { sentSaid, stepSaid } from "./poolsetup/stepWords";
 
 import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
 import { useChatsHere, useChatsSelect } from "./chatState";
 import { AskStanding } from "./AskStanding";
+import { PassOnRowTasks } from "./PassOnNotice";
 import type { Standing } from "./asksOrder";
 
 // **The Asks view's rows** (#1692, #5644; moved from `Inbox.tsx`): what one ask offers, and how it
@@ -155,6 +161,8 @@ export const ALLOW_OR_KEEP: ReadonlySet<Shown["source"]> = new Set<Shown["source
   "vault",
   "sandbox-expects",
   "persona-allow",
+  // The question about a chat's tasks' sandbox (#9839): Run them without it, or keep them.
+  "pass-on",
 ]);
 
 /** What one ask's row offers, decided once for its stops and its drawing. */
@@ -311,6 +319,8 @@ export const DECISIONS: ReadonlySet<Shown["source"]> = new Set<Shown["source"]>(
   "let-chat-push",
   // A dispatch that names a pool, approved on its row once or kept (#9677).
   "pool-move",
+  // A dispatch a chat on a pool's runner asked for, approved or refused on its row (#9922).
+  "runner-dispatch",
 ]);
 
 /** The option id only a block loop's pause offers: its lead, Tell it to stop trying (`pauses.rs`). */
@@ -563,6 +573,7 @@ export const SOURCE_SAID: Record<Shown["source"], string> = {
   "trust-clones": "Asks you to trust clones purlis did not clone",
   "let-chat-push": "Asks to push a branch it has no record of",
   "held-act": "Asks you to approve a forge act it was not let do",
+  "pass-on": "Asks whether its tasks run without the sandbox too",
 };
 
 /** Why a task's question reached the person, as its row says it. */
@@ -634,6 +645,13 @@ export function Ask({
   const [busy, setBusy] = useState(false);
   /** Choose…'s boxes are open under the row, on Trust these clones (R-337). */
   const [choosing, setChoosing] = useState(false);
+  /** A held dispatch's brief is open in its card (#9922). */
+  const [briefOpen, setBriefOpen] = useState(false);
+  /** **The Start this card named as Approve was pressed** (#9606), while its answer is out. */
+  const [pressedStart, setPressedStart] = useState<string>();
+  /** **A held dispatch's start under way** (#9606): the core's, whichever window approved it,
+   *  else the one this card's Approve named. */
+  const starting = ask.dispatch?.starting ?? (busy ? pressedStart : undefined);
   /** Why the person keeps it blocked, if they say: told to the chat with the answer. */
   const [reason, setReason] = useState("");
   /** The site as the person changed it, on a login's ask (#4595). */
@@ -697,6 +715,8 @@ export function Ask({
     asking === undefined ? "" : `confirming ${asking.option.id}`,
     // Choose…'s boxes, just opened, are drawn anew too (R-337).
     choosing ? "choosing" : "",
+    // A dispatch's brief opened or folded moves its answers (#9922): Approve waits to settle.
+    briefOpen ? "brief" : "",
   ].join("\n");
   /** Its watch to be seen, once its row is attached (`useSettledPlace`). */
   const seenAttached = useRef<() => void>(undefined);
@@ -802,6 +822,9 @@ export function Ask({
     }
     setBusy(true);
     setSaid(undefined);
+    // A held dispatch's Approve names its Start (#9606): its card says each step by it.
+    const start = ask.answer.via === "runner-dispatch" && option.allows ? mintStartId() : undefined;
+    setPressedStart(start);
     // A secret's values are read from their boxes as the answer is pressed, and the boxes
     // emptied: only now, once the row has settled (#5080).
     const got = given?.();
@@ -821,6 +844,7 @@ export function Ask({
               got?.remember,
               got?.run,
               got?.named,
+              start,
             )
           : {
               refused: waits === false ? SETTLED_ELSEWHERE : NOT_CHECKED_THERE,
@@ -853,6 +877,56 @@ export function Ask({
         asksMoved(plane);
       });
   };
+
+  /** **A held dispatch's brief, whole, folded in its card** (#9922): read there before Approve,
+   *  never on a page of its own. The chat's words, drawn as text. */
+  const briefFold = ask.dispatch != null && (
+    <Disclosure
+      label="Brief"
+      size="sm"
+      className="inbox-brief"
+      isExpanded={briefOpen}
+      onExpandedChange={setBriefOpen}
+    >
+      <p className="inbox-brief-text">{ask.dispatch.brief}</p>
+    </Disclosure>
+  );
+
+  /** **What a held dispatch would start, listed whole** (#9922 review): who it runs as, where it
+   *  works and runs, its profile, and what the chat that asked can do with it once it starts,
+   *  as its own tab listed them. Never cut: its line may be. */
+  const facts = ask.dispatch?.facts;
+  const factsList = facts != null && (
+    <div role="group" aria-label="What it would start" className="inbox-dispatch-facts">
+      <dl className="runner-dispatch-facts">
+        <dt>Runs as</dt>
+        <dd>{facts.persona ?? "no persona"}</dd>
+        {facts.name !== "" && (
+          <>
+            <dt>Task</dt>
+            <dd>{facts.name}</dd>
+          </>
+        )}
+        <dt>Works in</dt>
+        <dd>{facts.works}</dd>
+        <dt>Runs on</dt>
+        <dd>{facts.runs_on}</dd>
+        <dt>Profile</dt>
+        <dd>{facts.profile ?? "none this machine offers"}</dd>
+        {facts.long && (
+          <>
+            <dt>Runs</dt>
+            <dd>long-running</dd>
+          </>
+        )}
+      </dl>
+      <p className="ui-text-secondary">
+        {facts.handoff
+          ? "It hands the chat's work off. Once it starts, the new chat runs with this persona's tools and access here."
+          : "Once it starts, the new chat runs with this persona's tools and access here, and the chat that asked can send it more instructions, read what it says, and get its report."}
+      </p>
+    </div>
+  );
 
   const body =
     ask.source === "dispatch" ? (
@@ -908,6 +982,8 @@ export function Ask({
             onChange={setReason}
           />
         )}
+        {factsList}
+        {briefFold}
         {!secretNotice && (
           <ButtonRow className="inbox-answers" role="group" aria-label={`Answers to ${who}`}>
             {shape.offers.map((option) => (
@@ -1101,6 +1177,11 @@ export function Ask({
         {shape.decision && ask.run != null && <RunFacts run={ask.run} />}
         {/* Each clone it would trust, with its remote and when it was made (R-337). */}
         {ask.answer.via === "trust-clones" && <ClonesToTrust clones={ask.answer.clones} />}
+        {/* The tasks a question about a chat's tasks' sandbox answers for (#9842): a chat's
+              words, listed apart from purlis's question, each with its own Cancel. */}
+        {ask.answer.via === "pass-on" && (
+          <PassOnRowTasks plane={plane} root={ask.answer.root} waiting={ask.answer.waiting} />
+        )}
         {/* Why its Allow is missing: the lines it runs over, which its line put on one
               (#3502), and a character it holds that reads otherwise (SK-51). */}
         {shape.answers && (shape.lines !== undefined || shape.hidden !== undefined) && (
@@ -1140,7 +1221,12 @@ export function Ask({
             #6013): Answer, where it is answered here, which opens its form in the row and reads
             Cancel while it is open (#5651, ADR 0119 decision 7); then, on every ask of a chat,
             Go to chat, Snooze and Stop. A decision's answers are its Answer, on its row. */}
-      {shape.decision && ask.source !== "dispatch" ? (
+      {/* **A held dispatch's start, until the runner answers** (#9606): each step in plain
+            words, in place of its answers. What it started, or why not, is said once it ends. */}
+      {starting !== undefined && (
+        <DispatchStarting start={starting} pool={ask.dispatch?.pool ?? null} />
+      )}
+      {shape.decision && ask.source !== "dispatch" && starting === undefined ? (
         // **A decision's answers, on its row** (#5998): as a chat pane's band draws them, with
         // Go to chat after them. An edit's change is drawn above them, and they wait for it
         // (#1146).
@@ -1152,6 +1238,8 @@ export function Ask({
               </AskWrites>
             </MessageForm>
           )}
+          {factsList}
+          {briefFold}
           <AskDecision
             id={`${id}-form`}
             who={who}
@@ -1628,5 +1716,31 @@ function MergeRowFacts({ plane, ask, facts }: { plane: string; ask: Shown; facts
       </p>
       {changes.dialog}
     </>
+  );
+}
+
+/**
+ * **A held dispatch's start, in its card** (#9606): the step under way for Start `start`, in plain
+ * words, read each second as Start chat reads it (`useStepUnderWay`), with how much of a large
+ * send has gone and the seconds since Approve. The last step said is kept between steps.
+ */
+function DispatchStarting({ start, pool }: { start: string; pool: string | null }) {
+  const readStep = useCallback(() => commands.startChatStep(start), [start]);
+  const { step, seconds } = useStepUnderWay(true, readStep, true);
+  const sent = step === undefined ? undefined : sentSaid(step.sent);
+  const after = [sent, seconds === undefined ? undefined : `${seconds} s`].filter(
+    (one) => one !== undefined,
+  );
+  return (
+    <div className="inbox-starting" role="status">
+      <Pending secondary>
+        {step === undefined
+          ? "Starting the task…"
+          : `${stepSaid(step.name, pool ?? "this machine")}…`}
+      </Pending>
+      {after.length > 0 && (
+        <p className="inbox-starting-time ui-text-secondary">{after.join(" · ")}</p>
+      )}
+    </div>
   );
 }

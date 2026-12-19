@@ -145,6 +145,11 @@ pub struct Asker {
     /// one in a project whose `.git` is not a folder, and one whose start this app did not
     /// compile.
     pub roots_git_held: bool,
+    /// **Whether the host that started the chat confined it** (#9923): a runner's host, whose
+    /// project may name no sandbox while it confines the chat by its start. Such a chat is
+    /// judged as sandboxed ([`commit::sandboxed`]) whatever the project says. False wherever the
+    /// project's own sandbox is what decides, as on the person's machine.
+    pub confined: bool,
     /// The paths the chat's sandbox keeps it from reading ([`crate::sandbox::Access::ReadWrite`]),
     /// as its start compiled them: a save the app makes for it stages nothing below them.
     pub unreadable: Vec<crate::sandbox::Denial>,
@@ -163,6 +168,13 @@ pub struct Asker {
     /// looser (Q308a, Q308b; the review of #7113). `None` for a chat no dispatch started.
     pub policy: Option<String>,
 }
+
+/// **What a chat is told when it has no forge route and git is asked to push or update for it**
+/// (ADR 0128), where why is not known: by the app on the person's machine, and by a runner's
+/// host (#9923). Nothing is sent with any login but the chat's own route.
+pub const NO_ROUTE: &str = "This chat has no forge route, so the app does not push or update \
+    for it with a login of yours. Sign in under Settings › You › Accounts, trust this clone, and \
+    start the chat again. Nothing was sent.";
 
 /// Runs `ask` for `asker` in the project at `root`, every git call reading `isolation`'s
 /// configuration and nothing else, and answers every line it said with its exit status, or

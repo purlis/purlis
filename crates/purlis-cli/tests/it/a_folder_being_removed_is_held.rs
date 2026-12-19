@@ -163,6 +163,7 @@ impl Project {
                         harnessed: true,
                         unsandboxed: true,
                         roots_git_held: false,
+                        confined: false,
                         policy: None,
                         unreadable: Vec::new(),
                         config: None,

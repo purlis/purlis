@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChatLogRow, ChatLogSummary, StartProtection } from "./bindings";
+import { marked } from "./invisible";
 import { HARNESSES } from "./settings/harnesses";
 import { LEVEL_SAID } from "./settings/levels";
 import type { ViewRef } from "./tabs";
@@ -161,7 +162,11 @@ const ACTOR_SAID: Readonly<Record<string, string>> = {
  */
 export function protectionChangeSaid(row: Extract<ChatLogRow, { kind: "protection_changed" }>) {
   const what = row.change === "on" ? "The sandbox is back on" : "No sandbox for this run";
-  return `${what} · ${ACTOR_SAID[row.actor_kind] ?? "who made it is not known"}`;
+  const who = `${what} · ${ACTOR_SAID[row.actor_kind] ?? "who made it is not known"}`;
+  // **The reason the person typed** (#9813), quoted, on one line, its hidden characters shown as
+  // marks: their words, never markup or a line of the log's own.
+  const reason = row.reason?.replace(/\s+/g, " ").trim();
+  return reason === undefined || reason === "" ? who : `${who} · “${marked(reason, "marked")}”`;
 }
 
 /** What an ask of each group asked, as its row says it after "Asked you". */
@@ -189,13 +194,15 @@ const ALLOWED_SAID: Readonly<Record<string, string>> = {
 /**
  * **An ask nobody answered because the forge settled it** (#9038): its request was already in
  * the merge queue, or merged, at the head it asked about, or closed without merging (#8659), or
- * a push moved it past the head the chat pinned (#9070), so the ask was put away.
+ * a push moved it past the head the chat pinned (#9070), or a press found it conflicts with its
+ * base (#9845), so the ask was put away.
  */
 const SETTLED_SAID: Readonly<Record<string, string>> = {
   already_queued: "Put away: the forge already had it in the merge queue",
   already_merged: "Put away: the forge had already merged it",
   already_closed: "Put away: it was closed without merging",
   head_moved: "Put away: a push moved it past the head the chat pinned",
+  conflicts: "Put away: it conflicts with its base, which its branch must take first",
 };
 
 /** Who answered, as an ask's row says it. */

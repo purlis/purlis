@@ -175,6 +175,22 @@ fn a_trusted_machine_is_done_with_its_key_and_pool_makes_its_runner_there() {
 }
 
 #[test]
+fn a_pool_on_another_machine_names_the_host_its_runner_is_on() {
+    let over_ssh = of(
+        Kind::RemoteDocker,
+        &remote_facts(routed("ssh://me@build-box/var/run/docker.sock")),
+        &chosen(),
+    );
+    assert_eq!(over_ssh.machine, "build-box");
+    let over_tls = of(
+        Kind::RemoteDocker,
+        &remote_facts(routed("tcp://build-box:2376")),
+        &chosen(),
+    );
+    assert_eq!(over_tls.machine, "build-box");
+}
+
+#[test]
 fn each_finding_is_said_in_its_own_words_with_its_cause() {
     let cases = [
         (

@@ -123,14 +123,21 @@ fn tried(
 }
 
 /// What makes two sends of a repository the same work: the refs named, the commits left out of
-/// the bundle and the paths left out of the work.
-fn carried_by(refs: &[CodeRef], have: &[String], leave_out: &[String]) -> Vec<String> {
+/// the bundle, the paths left out of the work, and the commits it was cut at (#9929): a cut
+/// bundle is another bundle than the whole history of the same refs.
+fn carried_by(
+    refs: &[CodeRef],
+    have: &[String],
+    leave_out: &[String],
+    shallow: &[String],
+) -> Vec<String> {
     let mut have = have.to_vec();
     have.sort();
     refs.iter()
         .map(|one| format!("ref {} {}", one.name, one.oid))
         .chain(have.iter().map(|oid| format!("have {oid}")))
         .chain(leave_out.iter().map(|path| format!("leave {path}")))
+        .chain(shallow.iter().map(|oid| format!("cut {oid}")))
         .collect()
 }
 
@@ -551,38 +558,54 @@ pub(crate) fn send(
     let mut once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
         let mut not_sent = None;
-        let sent = codelink::send(&repo, &leave_out, have, scratch.path(), |sending| {
-            let refs = code_refs(sending.refs);
-            carried.clone_from(&refs);
-            let (checkout, bundle) = (sending.checkout, sending.bundle);
-            // Kept for a later send of the same work: what it names, what it was cut against
-            // and what it leaves out.
-            let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
-            let (bundle_at, mut naming) = match (&keeping, bundle) {
-                (Some(keeping), Some(bundle)) => {
-                    let (path, naming) =
-                        keeping.bundle(bundle, &carried_by(&refs, have, &leave_out));
-                    (Some(path), naming)
+        let sent = codelink::send(
+            &repo,
+            &leave_out,
+            have,
+            scratch.path(),
+            link.cut(),
+            |sending| {
+                let refs = code_refs(sending.refs);
+                carried.clone_from(&refs);
+                let (checkout, bundle, shallow) =
+                    (sending.checkout, sending.bundle, sending.shallow);
+                // Kept for a later send of the same work: what it names, what it was cut against
+                // and what it leaves out.
+                let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
+                let (bundle_at, mut naming) = match (&keeping, bundle) {
+                    (Some(keeping), Some(bundle)) => {
+                        let (path, naming) =
+                            keeping.bundle(bundle, &carried_by(&refs, have, &leave_out, &shallow));
+                        (Some(path), naming)
+                    }
+                    _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
+                };
+                let bundle = bundle_at.as_deref();
+                let id = naming.as_ref().map(resume::Naming::id);
+                let landed = tried(link, project, rel, &mut budget, &refs, |left| {
+                    let checkout = Some(checkout.clone());
+                    let named = resume::next(&mut naming, link)?;
+                    let this = ThisTry { named, left };
+                    link.send_code_within(
+                        project,
+                        rel,
+                        refs.clone(),
+                        checkout,
+                        bundle,
+                        shallow.clone(),
+                        this,
+                    )
+                });
+                if let Some(keeping) = &keeping {
+                    keeping.ended(id, landed.as_ref().err());
                 }
-                _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
-            };
-            let bundle = bundle_at.as_deref();
-            let id = naming.as_ref().map(resume::Naming::id);
-            let landed = tried(link, project, rel, &mut budget, &refs, |left| {
-                let checkout = Some(checkout.clone());
-                let named = resume::next(&mut naming, link)?;
-                let this = ThisTry { named, left };
-                link.send_code_within(project, rel, refs.clone(), checkout, bundle, this)
-            });
-            if let Some(keeping) = &keeping {
-                keeping.ended(id, landed.as_ref().err());
-            }
-            landed.map(core_refs).map_err(|why| {
-                let said = why.why.clone();
-                not_sent = Some(why);
-                said
-            })
-        });
+                landed.map(core_refs).map_err(|why| {
+                    let said = why.why.clone();
+                    not_sent = Some(why);
+                    said
+                })
+            },
+        );
         // The host's own words, kept as its refusal where it was one: that alone decides a send
         // made again whole. Its cause and a Cancel are said already, on the step's line
         // (`send_in_its_step`) and in its words, so nothing here carries them (#8498), but
@@ -696,18 +719,27 @@ fn send_committed(
     let held = whole_if_refused(&have, |have| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
-        codelink::bundle_branch(repo, None, branch, have, &into, scratch.path())
+        codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), link.cut())
             .map_err(|why| NotSent::from(why.to_string()))
             .and_then(|bundled| {
                 let bundle =
                     (bundled.bundled == codelink::Bundled::Wrote).then_some(into.as_path());
                 let refs = code_refs(bundled.refs);
                 carried.clone_from(&refs);
+                let shallow = bundled.shallow;
                 let mut naming = naming(link, bundle);
                 tried(link, project, &rel, &mut budget, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
                     let this = ThisTry { named, left };
-                    link.send_code_within(project, &rel, refs.clone(), None, bundle, this)
+                    link.send_code_within(
+                        project,
+                        &rel,
+                        refs.clone(),
+                        None,
+                        bundle,
+                        shallow.clone(),
+                        this,
+                    )
                 })
             })
     });
@@ -1267,6 +1299,21 @@ fn fetch_clones(
                         pool,
                     )
                 });
+                // Each fetch that brought something says what, and where it stays (#9931); one
+                // that brought nothing, as most of a pool's every-10-seconds fetches do, is quiet.
+                if !came.is_empty() {
+                    tracing::info!(
+                        "purlis: fetched back {} of {} from pool {pool}{}",
+                        purlis_core::counts::counted(came.len(), "branch", "branches"),
+                        shown(rel),
+                        if own {
+                            ""
+                        } else {
+                            ", kept under its remote refs: only a pool on this machine brings a \
+                             task's commits onto its branch here"
+                        }
+                    );
+                }
                 if own
                     && let Err(why) = folder_of(root, rel).and_then(|repo| {
                         let scratch = scratch()?;

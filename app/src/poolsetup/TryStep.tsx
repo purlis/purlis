@@ -1,9 +1,17 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
-import { commands, type PlaneId, type PoolSetupCheck, type PoolSetupStep } from "../bindings";
+import {
+  commands,
+  type PlaneId,
+  type PoolSetupCheck,
+  type PoolSetupCodeSize,
+  type PoolSetupStep,
+} from "../bindings";
+import { ended } from "../coreSentence";
+import { rereadPools, saveLimits } from "../pools";
 import { Badge } from "../ui/badge/Badge";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { CheckLine, CheckList, type CheckVerdict } from "../ui/checks/Checks";
@@ -18,6 +26,93 @@ type Failed = { why: string; step: string | null };
 
 /** Every word Try it's main button can say, so the button doesn't move as it changes. */
 const START_WORDS = ["Start a test chat", "Starting a test chat"] as const;
+
+/**
+ * **Whether this workspace's code fits the pool** (#9925): measured as Try it opens, and, where its
+ * largest clone is over the pool's Largest code sent to a runner, the limit that holds it offered,
+ * so a large repository isn't refused only once a chat sends it. A send checks each clone on its
+ * own, so the clone is named. Nothing is drawn where it fits, or where it couldn't be measured: a
+ * send still holds itself to the limit. Once raised, the line that says so takes the keyboard, as
+ * the notice and its button go.
+ */
+export function CodeOverTheLimit({
+  plane,
+  pool,
+  workspace,
+}: {
+  plane: PlaneId;
+  pool: string;
+  workspace?: string;
+}) {
+  const [measured, setMeasured] = useState<PoolSetupCodeSize | null>(null);
+  const [raising, setRaising] = useState(false);
+  /** What the last press of Raise came to: the limit it is now, or why it isn't. */
+  const [said, setSaid] = useState<{ text: string; raised: boolean }>();
+  const saying = useRef<HTMLParagraphElement>(null);
+  /** The newest measure asked for: an older one that answers later is dropped. */
+  const newest = useRef(0);
+  const measure = useCallback(() => {
+    const asked = ++newest.current;
+    void commands.poolSetupCodeSize(plane, pool, workspace ?? null).then((read) => {
+      if (asked !== newest.current) return;
+      setMeasured(read.status === "ok" ? read.data : null);
+    });
+  }, [plane, pool, workspace]);
+  useEffect(() => {
+    measure();
+  }, [measure]);
+  useEffect(() => {
+    if (said?.raised) saying.current?.focus();
+  }, [said]);
+  const over = measured?.over;
+  const shown = measured !== null && over !== null && over !== undefined;
+  if (!shown && said === undefined) return null;
+  const raiseTo = shown ? over.raise_to : null;
+  return (
+    <>
+      {shown && (
+        <Say
+          tone="attention"
+          title={`${measured.clone} is over ${pool}'s code limit`}
+          actions={
+            raiseTo !== null && (
+              <Button
+                variant="primary"
+                isDisabled={raising}
+                onPress={() => {
+                  setRaising(true);
+                  void saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
+                    setRaising(false);
+                    setSaid(
+                      why === undefined
+                        ? { text: `${pool}'s code limit is now ${raiseTo} MiB.`, raised: true }
+                        : { text: ended(why), raised: false },
+                    );
+                    measure();
+                  });
+                }}
+              >
+                {`Raise the limit to ${raiseTo} MiB`}
+              </Button>
+            )
+          }
+        >
+          {measured.limit_mib === null
+            ? `${measured.clone} holds ${measured.mib} MiB, over ${pool}'s limit. That counts all of its history.`
+            : `${measured.clone} holds ${measured.mib} MiB, over ${pool}'s limit of ${measured.limit_mib} MiB. That counts all of its history.`}
+          {over.raise_to === null
+            ? ` ${ended(over.said)}`
+            : " Raising the limit only changes this pool, and applies from the next send."}
+        </Say>
+      )}
+      {said !== undefined && (
+        <p ref={saying} role="status" tabIndex={-1} className="ui-setting-help ui-text-secondary">
+          {said.text}
+        </p>
+      )}
+    </>
+  );
+}
 
 /**
  * **Try it, and the last screen** (#4483, Q32, stories 47 to 50): its own start button, a real chat
@@ -61,6 +156,11 @@ export function TryStep({
   const [forge, setForge] = useState<PoolSetupCheck[]>([]);
   const stepChecks = step.checks;
   const passed = step.state === "done";
+  // The proof is kept now, so Pools, open in another tab or not, reads its rows again: the pool's
+  // offers no Finish setup (#9925).
+  useEffect(() => {
+    if (passed) void rereadPools();
+  }, [passed]);
   // Anything that didn't pass, skipped or not done, keeps the end from reading as done. The
   // link's round trip is a measure, said beside them: a chat started over it.
   const except = [...stepChecks, ...forge].some((check) => check.verdict !== "ok");
@@ -121,6 +221,7 @@ export function TryStep({
           }
         />
         {lines("What was checked")}
+        <CodeOverTheLimit plane={plane} pool={pool} workspace={triedIn ?? workspace} />
         <ButtonRow size="lg">
           <Button
             variant="primary"
@@ -152,6 +253,7 @@ export function TryStep({
         }
       />
       {lines(trying ? "The checks" : "What gets checked")}
+      <CodeOverTheLimit plane={plane} pool={pool} workspace={workspace} />
       {trying && (
         <Busy>
           {`Starting a chat on ${pool}. This can take a minute or two the first time, while the runner gets ready.`}

@@ -1738,6 +1738,35 @@ pub enum Ask {
     /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
     /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
     PoolStandings(PoolStandingsAsk),
+    /// **This sandboxed chat's word that it read a vault in its own process** (#9897): a
+    /// `secret exec` that no app took for it, so the chat's own process read the vault, which
+    /// its sandbox may deny. The app writes one line in its log, as the chat's claim, under its
+    /// own record of the chat, naming the vault, those of the key names the vault holds (and how
+    /// many others there were) and whether the chat's persona may use that vault, and nothing
+    /// else. It answers [`Answer::Said`] with no lines.
+    /// No ticket, for a record's reason: it changes nothing but the app's log.
+    VaultReadHere(VaultReadHereAsk),
+}
+
+/// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
+/// with more, so a chat cannot fill its log through one. A boundary, never raised: a `secret
+/// exec` that hands over more keys than this is told in its first ones.
+pub const A_READ_HERE_NAMES_AT_MOST: usize = 64;
+
+/// **A sandboxed chat's word that it read a vault in its own process** ([`Ask::VaultReadHere`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultReadHereAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The vault, as the command named it.
+    pub vault: String,
+    /// The keys the command named, sorted, once each: only names that pass the key-name rule
+    /// (`secrets::needs::is_key`, at most its `MOST_KEY_BYTES`), at most
+    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. What the chat typed for a key, so a value typed
+    /// there can pass that rule: the app names only those the vault holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -3050,6 +3079,7 @@ impl Ask {
             Self::Prerequisites(asked) => asked.chat,
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
+            Self::VaultReadHere(read) => read.chat,
         }
     }
 }

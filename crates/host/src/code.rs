@@ -117,6 +117,35 @@ pub trait Code: Send + Sync + 'static {
         checkout: Option<&str>,
     ) -> Result<Vec<CodeRef>, Refusal>;
 
+    /// [`Code::take`], first recording `shallow`, the commits the bundle carries without their
+    /// parents, in the repository's `shallow` file (1.118, #9929). A binary that records none
+    /// takes only a send that names none.
+    fn take_cut(
+        &self,
+        project: &Path,
+        repo: &str,
+        bundle: Option<&Path>,
+        refs: &[CodeRef],
+        checkout: Option<&str>,
+        shallow: &[String],
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        if !shallow.is_empty() {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: "this session host keeps no shallow history, so the send was not taken".into(),
+                data: None,
+            });
+        }
+        self.take(project, repo, bundle, refs, checkout)
+    }
+
+    /// Whether [`Code::take_cut`] records a cut (#9929): the host says it cuts
+    /// ([`session::Ability::CutsShallow`]) only where it does, so a window sends a binary that
+    /// records none the whole history, as before 1.118.
+    fn records_cuts(&self) -> bool {
+        false
+    }
+
     /// Bundle the branches of the repository at `repo` in the project at `project` into `into`,
     /// leaving out what `have` reaches. Answers the branches, and whether it wrote a bundle.
     fn give(
@@ -716,6 +745,8 @@ pub(crate) enum Way {
         held: Option<CodeHeld>,
         /// Whether its client waits on [`session::BUSY`] itself (1.110, #9352).
         waits: bool,
+        /// The commits the bundle carries without their parents, recorded first (1.118, #9929).
+        shallow: Vec<String>,
     },
     /// The host writes it: `give_code`, with the work tree's work where `with_work`, and the
     /// repository's turns where `with_turns` (1.78, #5427).
@@ -895,6 +926,7 @@ impl Hosting {
                     moving,
                     held,
                     waits: _,
+                    shallow,
                 } => {
                     // The partial the take reads, where this send is resumable.
                     let mut partial: Option<(Arc<Partials>, Arc<Partial>)> = None;
@@ -962,9 +994,14 @@ impl Hosting {
                                 why: "a move names the branch its work tree goes onto".into(),
                                 data: None,
                             }),
-                            (false, checkout) => {
-                                code.take(&at, &repo, came, &refs, checkout.as_deref())
-                            }
+                            (false, checkout) => code.take_cut(
+                                &at,
+                                &repo,
+                                came,
+                                &refs,
+                                checkout.as_deref(),
+                                &shallow,
+                            ),
                         };
                         if let Some((partials, partial)) = &partial
                             && heads.as_ref().err().is_none_or(no_resume_mends)
@@ -1228,9 +1265,11 @@ impl Hosting {
         // What this host can do: a link that does not know the words is told none, where the
         // answer is written to it (`Answer::said_to`, #9345).
         let keeps_partials = self.partials().is_some();
+        let records_cuts = self.code().records_cuts();
         let abilities = session::ABILITIES
             .iter()
             .filter(|ability| keeps_partials || **ability != session::Ability::Resumes)
+            .filter(|ability| records_cuts || **ability != session::Ability::CutsShallow)
             .copied()
             .collect();
         Ok(Answer::Code { heads, abilities })

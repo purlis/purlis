@@ -3800,6 +3800,45 @@ fn asking_about_older_sandboxes_compiles_once_for_chats_that_started_alike() {
 }
 
 #[test]
+fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab() {
+    // #9939: a run on a runner never inherits the opt-out, and the tab of the chat that took its
+    // place says it runs sandboxed again, as a restart's does.
+    let plane = a_sandboxed_plane();
+    let mut chats = restartable_chats_of(plane.path(), Pretend::default());
+    let _said = saying(&mut chats);
+    let opt_out = purlis_core::sandbox::OptOut { reason: None };
+    let unsandboxed = chats
+        .start_as_opted(
+            &a_resumable_chat_in(plane.path()),
+            SIZE,
+            false,
+            Why::New,
+            Some(&opt_out),
+        )
+        .expect("starts");
+    let sandboxed = chats
+        .start_as_opted(
+            &a_chat_in_with(plane.path(), None),
+            SIZE,
+            false,
+            Why::New,
+            None,
+        )
+        .expect("starts");
+    assert!(chats.started_unsandboxed(unsandboxed));
+    assert!(!chats.started_unsandboxed(sandboxed));
+
+    chats.says_sandboxed_on_its_runner(unsandboxed, 901);
+    chats.says_sandboxed_on_its_runner(sandboxed, 902);
+
+    assert_eq!(chats.start_notes(901), [SANDBOXED_ON_ITS_RUNNER]);
+    assert!(
+        chats.start_notes(902).is_empty(),
+        "a sandboxed chat is told nothing"
+    );
+}
+
+#[test]
 fn a_chat_that_ran_without_the_sandbox_restarts_in_it_and_its_tab_says_so() {
     // ADR 0067 §7: a person's opt-out is for one start, and a restart is another.
     let plane = a_sandboxed_plane();
@@ -9446,6 +9485,54 @@ fn a_runner_chat_s_start_names_what_its_readying_said_the_runner_must_hold() {
         .expect("it starts on the runner");
     assert_eq!(host.named().len(), 2);
     assert_eq!(named_held(&host), None, "held to nothing more");
+}
+
+/// **A chat started on a pool's runner proves the pool's setup** (#9925), as Try it's chat does:
+/// a pool people already run chats on is offered no Finish setup in Pools.
+#[cfg(unix)]
+#[test]
+fn a_chat_started_on_a_pool_counts_the_pool_as_tried() {
+    let config = tempfile::tempdir().expect("this machine's config");
+    let unfinished = || purlis_core::poolsetup::unfinished(config.path()).expect("read");
+    // A machine that counts chats already: the pool below is kept since.
+    assert!(unfinished().is_empty());
+    purlis_core::runners::record_pool(
+        config.path(),
+        &purlis_core::runners::Pool::new(
+            "builds",
+            purlis_core::dockerpool::Image::pinned(&format!(
+                "localhost/runner@sha256:{}",
+                "0".repeat(64)
+            ))
+            .expect("an image"),
+            purlis_core::runners::Set::default(),
+        )
+        .expect("a pool"),
+    )
+    .expect("kept");
+    let host = Pretend::default();
+    host.on_pool("builds");
+    // The first chat the host deals reaches the pool's runner.
+    host.runs_on_pool(1, "builds");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    assert!(
+        unfinished().contains("builds"),
+        "no chat has started there yet"
+    );
+
+    let started = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+
+    assert_eq!(started, 1);
+    // Kept off the start's path, so a moment later.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !unfinished().is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(unfinished().is_empty(), "{:?}", unfinished());
 }
 
 /// What a runner's host answers a start with where it finds the profile signed out (#4233).

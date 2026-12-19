@@ -54,8 +54,8 @@ use std::time::{Duration, Instant};
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
     Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
-    HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall,
-    Touching, TurnOutput,
+    GitAsk, GitWork, HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand,
+    ToolCall, Touching, TurnOutput, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -372,6 +372,39 @@ struct InAFolder {
     folder: std::path::PathBuf,
     persona: Option<String>,
     chat: Option<String>,
+    /// How it started, as its start said ([`Relaying::started_as`]).
+    how: HowItStarted,
+}
+
+/// **How a chat this host composed in a branch folder started** (#9923): what the git this host
+/// runs for it takes from its start, rather than from this machine or its project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HowItStarted {
+    /// The chat's own forge route, as its start wired it: what a network git this host runs for
+    /// it goes through (ADR 0128). `None` where its start wired none, which refuses every
+    /// update here for it as the app refuses one on the person's machine; the sentence where
+    /// it wired one git cannot use, which refuses it too.
+    pub route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    /// The person's commit name and email its start carried: what a commit the update writes
+    /// is made as, as the app's git for a chat on the person's machine commits as the operator.
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Whether this host confined it: then it is judged as sandboxed whatever the project says.
+    pub confined: bool,
+}
+
+/// **What a commit made here says of its signing, as made on the pool's runner** (#9924): the
+/// core's line for a commit made unsigned names the person's own machine, where a key may be set
+/// up; a runner never signs, so the line names where the commit was made instead.
+fn made_on_a_runner(lines: &mut [crate::repocmd::Say]) {
+    use crate::gitbroker::commit::{UNSIGNED, UNSIGNED_ON_A_RUNNER};
+    use crate::repocmd::Say;
+    let unsigned = crate::tui::Markup::from(UNSIGNED);
+    for line in lines {
+        if matches!(line, Say::Info(said) if said.as_str() == unsigned.as_str()) {
+            *line = Say::Info(UNSIGNED_ON_A_RUNNER.into());
+        }
+    }
 }
 
 /// **The host's half**: hands every line its hook channel admits on to the window, and gives
@@ -721,11 +754,26 @@ impl Relaying {
             folder: folder.to_path_buf(),
             persona: persona.map(str::to_owned),
             chat: chat.map(str::to_owned),
+            how: HowItStarted::default(),
         };
         self.folders
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(number, stands);
+    }
+
+    /// **How chat `number` started** (#9923), said after [`Self::commits_in`]: its forge route,
+    /// read from the environment its start was composed with, the person its start named, and
+    /// whether this host confined it. A chat composed in no branch folder keeps none of it.
+    pub fn started_as(&self, number: u32, how: HowItStarted) {
+        if let Some(stands) = self
+            .folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&number)
+        {
+            stands.how = how;
+        }
     }
 
     /// Chat `number` has ended: nothing commits for its number until a start says where again.
@@ -740,10 +788,87 @@ impl Relaying {
     /// the app commits with for a chat on its own machine, unsigned: the signing key stays
     /// there. `None` for any other chat, whose ask the window answers.
     fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
+        let (root, asker, _) = self.asker_here(ask.chat)?;
+        let identity = crate::worktree::git::Isolated::default();
+        let (mut answer, refused) =
+            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
+        // The person hears of a commit the scan stopped, as of one on their own machine.
+        if let Some(commit_refused) = refused {
+            let line = Heard::Refused(CommitRefused {
+                chat: ask.chat,
+                commit_refused,
+            });
+            if let Err(why) = self.taken(ask.chat, &line) {
+                tracing::info!("purlis: the window was not told of a refused commit: {why}");
+            }
+        }
+        // The window fetches it with the chat still open (#9796), and the chat's answer waits
+        // for none of that.
+        if let Answer::Said { lines, .. } = &mut answer {
+            made_on_a_runner(lines);
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **`purlis worktree update` of a chat composed here in a branch folder** (#9923): run by
+    /// the same core code the app runs for a chat on its own machine, by this host, which holds
+    /// the folder's git data the chat's sandbox may not write, through the chat's own forge
+    /// route. `None` for any other chat, or any other git work, whose ask the window answers.
+    fn update_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
+        let GitWork::WorktreeUpdate { step, .. } = &ask.work else {
+            return None;
+        };
+        let (root, asker, how) = self.asker_here(ask.chat)?;
+        // Committed as the person its start named, as the app commits as the operator.
+        let identity =
+            crate::worktree::git::Isolated::identity(how.name.as_deref(), how.email.as_deref());
+        // As on the person's machine (ADR 0128), only through the chat's own route.
+        let isolation = match how.route {
+            None => {
+                return Some(Answer::No {
+                    why: crate::gitbroker::NO_ROUTE.to_owned(),
+                });
+            }
+            Some(Ok(route)) => identity.through_route(route),
+            Some(Err(why)) => {
+                return Some(Answer::No {
+                    why: format!(
+                        "purlis could not read this chat's forge route ({why}), so nothing was \
+                         fetched. Start the chat again"
+                    ),
+                });
+            }
+        };
+        let answer = crate::gitbroker::answer_telling(
+            &root,
+            &asker,
+            ask,
+            &isolation,
+            jiff::Timestamp::now(),
+        )
+        .answer;
+        // A step that moved the branch is fetched by the window with the chat still open, as a
+        // commit made here is (#9796).
+        let moved = !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort);
+        if moved && matches!(answer, Answer::Said { code: 0, .. }) {
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **Who chat `chat` is, where this host composed it in a branch folder** (#9608): the
+    /// project here, the asker the core's brokered git judges, judged sandboxed where this host
+    /// confined it, and how it started. `None` for a chat composed elsewhere, or a host with no
+    /// project.
+    fn asker_here(
+        &self,
+        chat: u32,
+    ) -> Option<(std::path::PathBuf, crate::gitbroker::Asker, HowItStarted)> {
         // Every chat composed here and not ended, so one folder has one writer (#3901).
         let (stands, live) = {
             let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
-            let stands = folders.get(&ask.chat)?.clone();
+            let stands = folders.get(&chat)?.clone();
             let live = folders
                 .iter()
                 .filter_map(|(number, one)| {
@@ -759,38 +884,21 @@ impl Relaying {
         };
         let root = self.at()?;
         let asker = crate::gitbroker::Asker {
-            chat: ask.chat,
+            chat,
             cwd: Some(stands.folder),
             persona: stands.persona,
             harnessed: true,
             unsandboxed: false,
             open: crate::gitbroker::Open::FromAsker,
             roots_git_held: false,
+            confined: stands.how.confined,
             unreadable: Vec::new(),
             config: None,
             id: stands.chat,
             live: Some(live),
             policy: None,
         };
-        let identity = crate::worktree::git::Isolated::default();
-        let (answer, refused) =
-            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
-        // The person hears of a commit the scan stopped, as of one on their own machine.
-        if let Some(commit_refused) = refused {
-            let line = Heard::Refused(CommitRefused {
-                chat: ask.chat,
-                commit_refused,
-            });
-            if let Err(why) = self.taken(ask.chat, &line) {
-                tracing::info!("purlis: the window was not told of a refused commit: {why}");
-            }
-        }
-        // The window fetches it with the chat still open (#9796), and the chat's answer waits
-        // for none of that.
-        if let Answer::Said { .. } = &answer {
-            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
-        }
-        Some(answer)
+        Some((root, asker, stands.how))
     }
 
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
@@ -798,6 +906,11 @@ impl Relaying {
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
         if let Ask::Commit(commit) = &ask
             && let Some(answer) = self.commit_here(commit)
+        {
+            return answer;
+        }
+        if let Ask::Git(git) = &ask
+            && let Some(answer) = self.update_here(git)
         {
             return answer;
         }

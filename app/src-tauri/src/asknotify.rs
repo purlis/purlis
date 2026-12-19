@@ -1175,6 +1175,7 @@ fn kind_said(ask: &Shown) -> &'static str {
         AskSource::LetChatPush => "Asks you to let it push a branch it has no record of",
         AskSource::TrustClones => "Asks you to trust clones purlis did not clone",
         AskSource::HeldAct => "Asks you to approve a forge act it was not let do",
+        AskSource::PassOn => "Asks whether its tasks run without the sandbox too",
     }
 }
 

@@ -975,6 +975,7 @@ export const commands = {
 	restartChatWithoutSandbox: __WINDOW_ONLY_RESULT,
 	chatsPassOn: __WINDOW_ONLY_RESULT,
 	answerPassOn: __WINDOW_ONLY_RESULT,
+	cancelPassOnTask: __WINDOW_ONLY_RESULT,
 	moveChat: __WINDOW_ONLY_RESULT,
 	moveChatNow: __WINDOW_ONLY_RESULT,
 	/**  **This project's chat moves** (#2048), as the window draws them when it is drawn anew. */
@@ -2186,13 +2187,13 @@ export const commands = {
 	poolSetupName: __WINDOW_ONLY_RESULT,
 	poolSetupPool: __WINDOW_ONLY_RESULT,
 	poolSetupAdd: __WINDOW_ONLY_RESULT,
-	poolSetupStartOver: __WINDOW_ONLY_RESULT,
 	poolSetupCommand: __WINDOW_ONLY_RESULT,
 	poolSetupCreate: __WINDOW_ONLY_RESULT,
 	poolSetupSignInsByHand: __WINDOW_ONLY_RESULT,
 	poolSetupMoveRunner: __WINDOW_ONLY_RESULT,
 	poolSetupRunnerUpdate: __WINDOW_ONLY_RESULT,
 	poolSetupSizes: __WINDOW_ONLY_RESULT,
+	poolSetupCodeSize: __WINDOW_ONLY_RESULT,
 	poolSetupSkip: __WINDOW_ONLY_RESULT,
 	poolSetupWake: __WINDOW_ONLY_RESULT,
 	poolSetupTry: __WINDOW_ONLY_RESULT,
@@ -3351,8 +3352,8 @@ export type AnswerPath =
  */
 { via: "runner-write"; id: number } | 
 /**
- *  `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`; Open opens its own
- *  tab, which shows it whole with Approve (`approve_runner_dispatch`), and sends nothing.
+ *  `approve_runner_dispatch_keeping` for Approve, kept as its option says, and
+ *  `refuse_runner_dispatch` for Refuse, on held runner dispatch `id`, both in its card (#9922).
  */
 { via: "runner-dispatch"; id: number } | 
 /**
@@ -3495,6 +3496,14 @@ performing: string | null } |
  *  which draws exactly what the core read and hands back its digest (#7685).
  */
 { via: "held-act"; ask: number } | 
+/**
+ *  `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
+ *  sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
+ *  core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+ *  by its name and the start of its brief: a chat's words, which the row draws as a list of
+ *  its own, apart from purlis's question, never spliced into it.
+ */
+{ via: "pass-on"; root: number; seen: number[]; waiting: WaitingShown[] } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
 
@@ -4104,7 +4113,13 @@ export type AskSource =
  *  changes CI files or a fork. The chat did not do it: the person's two presses make it,
  *  with their own sign-in, on its card in Asks (`HeldActAsks`).
  */
-"held-act";
+"held-act" | 
+/**
+ *  **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
+ *  runs without the sandbox asks once whether its own persona's tasks run without it too.
+ *  Run asks a second time first, and Keep them sandboxed is one press.
+ */
+"pass-on";
 
 /**
  *  Every ask a project holds open, as the window lists them: the whole list each time, so the
@@ -5304,13 +5319,18 @@ at: string | null; cause: string; protection: StartProtection | null } |
  *  The chat's sandbox was lifted for a run (`off`) or put back on (`on`), and who did it:
  *  `actor_kind` `human`, `host` or `agent`, and the actor's word.
  */
-{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string } | 
+{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string; 
+/**
+ *  The reason the person typed for a lift (#9813): their words, drawn as inert text.
+ *  None where none was typed.
+ */
+reason: string | null } | 
 /**  The chat raised an ask, by its group's word. */
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
  *  The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
- *  settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
- *  `inbox` or `forge`.
+ *  settled, `already_queued`, `already_merged`, `already_closed`, `head_moved` or
+ *  `conflicts` (#9845); and by whom: `window`, `inbox` or `forge`.
  */
 { kind: "ask_answered"; at: string | null; ask: string; answer: string; by: string } | 
 /**
@@ -6416,6 +6436,27 @@ export type DispatchDormant = {
 	was: string,
 };
 
+/**
+ *  **What a held dispatch would start, as its card lists it, never cut** (#9922 review): what
+ *  its own tab listed before its card took the ask.
+ */
+export type DispatchFacts = {
+	/**  The persona the new chat would run as, none for a chat on no persona. */
+	persona: string | null,
+	/**  The task's name; a handoff's may be empty. */
+	name: string,
+	/**  Where the new chat would work, in words. */
+	works: string,
+	/**  Where it would run, in words. */
+	runs_on: string,
+	/**  The profile it would start on, none where none is offered. */
+	profile: string | null,
+	/**  Whether it asks for a long-running task. */
+	long: boolean,
+	/**  Whether it hands the chat's work off, rather than asking for a task that reports back. */
+	handoff: boolean,
+};
+
 /**  One grant the person had accepted that the project took away, as the Notice says it. */
 export type DispatchGone = {
 	/**  What "told" is sent by. */
@@ -6753,6 +6794,31 @@ export type DispatchRow = {
 	 *  stands. `null` for a dispatch that worked in a folder that was already there.
 	 */
 	worktree: RowWorktree | null,
+};
+
+/**  **A held dispatch, as its card holds it** (#9922). */
+export type DispatchShown = {
+	/**
+	 *  The brief whole, with its line breaks: drawn inertly, every credential shape masked.
+	 *  Data, never markup.
+	 */
+	brief: string,
+	/**
+	 *  The pool it starts on, as the chat asked; none where it starts on this machine. What its
+	 *  start's steps are said of (#9606).
+	 */
+	pool?: string | null,
+	/**
+	 *  **The Start under way since the person's Approve** (#9606): its steps name it, and the
+	 *  card says the step under way in place of its answers until the start answers. None
+	 *  while it waits on the person.
+	 */
+	starting?: string | null,
+	/**
+	 *  **What it would start, listed whole** (#9922 review): who it runs as, where it works and
+	 *  runs, its profile, whatever its line cuts. None where it could not be read when held.
+	 */
+	facts?: DispatchFacts | null,
 };
 
 /**
@@ -10129,6 +10195,12 @@ export type MergeShown = {
 	 *  hands it back, and merges only while the ask shows the same.
 	 */
 	digest: string,
+	/**
+	 *  **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+	 *  the committed policy lets the chat's merges through, and the row says Accept is what lets
+	 *  them through here.
+	 */
+	unaccepted: boolean,
 };
 
 /**  **How the merge watch stands** (design §4.3). */
@@ -11460,11 +11532,8 @@ export type PassOnShown = {
 	/**  The persona its tasks would run as. */
 	persona: string,
 	state: PassOnState,
-	/**
-	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
-	 *  own name, drawn as text.
-	 */
-	waiting: string[],
+	/**  The tasks waiting on its question, in the order they asked: what an answer names back. */
+	waiting: WaitingShown[],
 	/**
 	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
 	 *  nothing is offered. Null where none does.
@@ -12819,6 +12888,11 @@ export type PoolRow = {
 	 *  has it; left out for the rest, which have no forward to open.
 	 */
 	warms_on_open?: boolean | null,
+	/**
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+	 *  Finish setup. Left out once one has.
+	 */
+	unfinished?: boolean | null,
 };
 
 /**  One step's next action. */
@@ -12861,6 +12935,23 @@ export type PoolSetupCheckTook = {
 	cause: string,
 	took_ms: number | null,
 	waiting_on: string | null,
+};
+
+/**
+ *  **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+ *  its own, so the largest is the one named, with the limit it is over, where it is.
+ */
+export type PoolSetupCodeSize = {
+	/**  The workspace measured. */
+	workspace: string,
+	/**  Its largest clone, by name. */
+	clone: string,
+	/**  What that clone's refs reach, in MiB: the most a send of its whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner in force, where `mib` is over it. */
+	limit_mib: number | null,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
 };
 
 /**  The kubeconfig's contexts, by name alone, for Where's Options on a cluster (#4492). */
@@ -12985,7 +13076,7 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
-/**  A limit a profile is over. */
+/**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
 	key: string,
@@ -13081,6 +13172,11 @@ export type PoolSetupShown = {
 	 *  reads this once it is on `main`.
 	 */
 	pool_state?: PoolSetupPoolState | null,
+	/**
+	 *  **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
+	 */
+	machine?: string | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */
@@ -16989,6 +17085,11 @@ export type Shown = {
 	 *  ask that is never offered a rule nor cooled off.
 	 */
 	rule?: RuleShown | null,
+	/**
+	 *  **What a held dispatch would start** (#9922): its brief whole, which its card holds
+	 *  folded, so it is approved there and never on a page of its own. Absent for any other ask.
+	 */
+	dispatch?: DispatchShown | null,
 };
 
 /**
@@ -20380,6 +20481,19 @@ export type WaitingProject = {
 	plane: string,
 	chats: number,
 	views: number,
+};
+
+/**  **One task waiting on a root's question** (#9842), as the window lists it. */
+export type WaitingShown = {
+	/**  Its number in the question: what an answer names, and what marks it new in the list. */
+	id: number,
+	/**  The task's own name. A chat's words, drawn as text. */
+	name: string,
+	/**
+	 *  The start of its brief, as one line, so two tasks of one name are told apart. A chat's
+	 *  words, drawn as text.
+	 */
+	brief: string,
 };
 
 /**  A task waiting for disk (design §5.5). */

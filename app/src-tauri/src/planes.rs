@@ -502,6 +502,8 @@ pub struct Held {
     removal_asks: crate::removalasks::Asked,
     /// The merges its chats' hooks held, each an ask until the person answers (R-114).
     merge_holds: crate::mergeholds::MergeHolds,
+    /// Where the rules the person made from their answers are kept, as [`Planes`] was told.
+    ask_rules: Option<purlis_core::askrules::Store>,
     /// Told the queued requests the forge does not say of, each time they change (#9491).
     queue_unread: crate::mergeholds::UnreadTeller,
     /// The tags, releases, CI-file pushes and forks its chats asked for, each an ask until the
@@ -787,6 +789,14 @@ enum TaskScreens {
 }
 
 impl Held {
+    /// **Whether chat `chat` is still the one a phone saw as `program`** (#9764): the id this
+    /// machine's session host lists it by, which is what a phone is shown. Never the chat's own
+    /// id (ADR 0066): the host mints its own for each program, so the two differ for every chat
+    /// started here, and a chat that has the number since is another program.
+    pub(crate) fn is_the_chat_a_phone_saw(&self, chat: u32, program: &str) -> bool {
+        self.chats.sessions().program_of(chat).as_deref() == Some(program)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -1232,6 +1242,11 @@ impl Held {
     /// The opens and dispatches its runner chats asked for, held for the person.
     pub fn runner_dispatches(&self) -> &crate::runnerdispatches::RunnerDispatches {
         &self.runner_dispatches
+    }
+
+    /// Where the rules the person made from their answers are kept, if anywhere (#9922 review).
+    pub fn ask_rules(&self) -> Option<&purlis_core::askrules::Store> {
+        self.ask_rules.as_ref()
     }
 
     /// The persona MCP servers each chat could not start, for the Notice on its tab (qw381).
@@ -2166,7 +2181,15 @@ impl Held {
         }
         self.proposals.forget(session);
         self.runner_writes.forget(session);
-        self.runner_dispatches.forget(session);
+        // A chat's keep of a pool ends with the last chat carrying it, and its rule in Rules I
+        // made with it (#9922 review).
+        let ended = self.runner_dispatches.forget(session);
+        if !ended.is_empty()
+            && let Some(store) = &self.ask_rules
+            && let Err(why) = store.let_go_granting(&ended)
+        {
+            tracing::warn!("purlis could not let go of a closed chat's rules: {why}");
+        }
         self.mcp_failures.forget(session);
         self.lost_with_the_host.forget(session);
         // **A hibernated chat ended by the person** (#7630, ADR 0076 as amended 2026-11-25):
@@ -3752,10 +3775,18 @@ impl MachineStore {
     }
 
     /// Forgets a project on this machine (ST-2): its recent, approval, pins and tabs. A
-    /// project that is gone from the disk is forgotten the same way.
-    pub fn forget(&self, root: &Path) -> Result<(), String> {
+    /// project that is gone from the disk is forgotten the same way. `open` is the project,
+    /// where this process holds it open: its tools' Allows are taken out through its own holder
+    /// of the answers, so one it holds for this run only goes too (#9840).
+    pub fn forget(&self, root: &Path, open: Option<&Held>) -> Result<(), String> {
         let config = self.store_home("forget a project")?;
-        match machine::forget_project(config, root) {
+        let forgot = match open {
+            Some(held) => {
+                machine::forget_project_with(config, root, held.browsers().pool_opt_ins())
+            }
+            None => machine::forget_project(config, root),
+        };
+        match forgot {
             Ok(true) => {
                 // A forgotten project's mark that a runner would not hold it goes (#2846).
                 crate::notheld::held(root);
@@ -4177,6 +4208,9 @@ pub struct Planes {
     queue_unread: crate::mergeholds::UnreadTeller,
     /// Where each project's requests in a merge queue are kept (#9491); `None` keeps none.
     queued_merges: Option<purlis_core::mergequeued::Store>,
+    /// Where the rules the person made from their answers are kept (#9922 review): none in a
+    /// test that keeps none, so no test touches this machine's own.
+    ask_rules: Option<purlis_core::askrules::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
@@ -4498,6 +4532,34 @@ impl crate::hostedasks::AsksHere for AsksOf {
             Err(why) => AskOutcome::Refused { why },
         }
     }
+
+    fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        use purlis_session_protocol::asks::AskOutcome;
+        let Some(held) = self.0.upgrade() else {
+            return AskOutcome::Gone {};
+        };
+        if !held.is_the_chat_a_phone_saw(message.chat, &message.program) {
+            return AskOutcome::Gone {};
+        }
+        // A message never answers an ask: one the chat waits on now is answered first.
+        let waits = held
+            .hooks
+            .asks()
+            .pending(std::time::Instant::now())
+            .iter()
+            .any(|raised| raised.chat == message.chat.to_string());
+        if waits {
+            return AskOutcome::Refused {
+                why: "this chat waits on a question, and a message never answers one. Answer it \
+                      first"
+                    .to_owned(),
+            };
+        }
+        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
+    }
 }
 
 impl Planes {
@@ -4557,6 +4619,7 @@ impl Planes {
             fresh_kept: Arc::new(|_| {}),
             queue_unread: Arc::new(|_| {}),
             queued_merges: None,
+            ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
@@ -4973,6 +5036,13 @@ impl Planes {
     /// Keeps each project's requests in a merge queue in `store` (#9491), read back as it opens.
     pub fn keeping_queued_merges(mut self, store: Option<purlis_core::mergequeued::Store>) -> Self {
         self.queued_merges = store;
+        self
+    }
+
+    /// Keeps the rules the person made from their answers in `store` (#9922 review), where a
+    /// kept Approve of a dispatch to a pool lists itself and a closed chat's keep lets go.
+    pub fn keeping_ask_rules(mut self, store: Option<purlis_core::askrules::Store>) -> Self {
+        self.ask_rules = store;
         self
     }
 
@@ -6726,10 +6796,11 @@ impl Planes {
         }
     }
 
-    /// [`MachineStore::forget`].
+    /// [`MachineStore::forget`], through the project's own holder where it is open here.
     #[cfg(test)]
     pub fn forget(&self, root: &Path) -> Result<(), String> {
-        self.machine_store().forget(root)
+        self.machine_store()
+            .forget(root, self.held_at(root).as_deref())
     }
 
     /// [`MachineStore::revoke`].
@@ -7601,6 +7672,7 @@ impl Planes {
             secret_fills: crate::secretfills::Fills::default(),
             removal_asks: crate::removalasks::Asked::default(),
             merge_holds,
+            ask_rules: self.ask_rules.clone(),
             queue_unread: Arc::clone(&self.queue_unread),
             held_acts: crate::heldacts::HeldActState::default(),
             browsers: crate::chatbrowsers::ChatBrowsers::default()

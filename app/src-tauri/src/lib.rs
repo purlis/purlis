@@ -3375,8 +3375,8 @@ async fn chats_pass_on(
 
 /// **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
 /// of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
-/// waiting on it. Their press in the window alone, audited before anything changes; the tasks
-/// waiting then start, and the asking chats are told.
+/// waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+/// is accepted; the tasks waiting then start, and the asking chats are told.
 #[tauri::command]
 #[specta::specta]
 async fn answer_pass_on(
@@ -3384,11 +3384,29 @@ async fn answer_pass_on(
     plane: PlaneId,
     root: u32,
     run: bool,
-    seen: Vec<String>,
+    seen: Vec<u32>,
 ) -> Result<String, String> {
     let held = planes.held(&plane)?;
     crate::answer("answer_pass_on", "answering about the sandbox", move || {
         passon::answer(&held, root, run, &seen)
+    })
+    .await
+}
+
+/// **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+/// never starts, and the chat that asked for it is told on its next turn. Their press in the
+/// window alone.
+#[tauri::command]
+#[specta::specta]
+async fn cancel_pass_on_task(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    id: u32,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("cancel_pass_on_task", "cancelling the task", move || {
+        passon::cancel(&held, root, id)
     })
     .await
 }
@@ -5736,6 +5754,8 @@ pub fn run() {
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())
+                // The rules made from the person's answers (#9922 review).
+                .keeping_ask_rules(purlis_core::askrules::Store::here())
                 .telling_queue_unread({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |told: mergeholds::QueuedMergesUnread| {

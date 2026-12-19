@@ -26,6 +26,7 @@ export function RestartWithoutSandbox({
   name,
   onRestarted,
   onCancel,
+  gone = false,
 }: {
   plane: PlaneId;
   session: number;
@@ -34,13 +35,23 @@ export function RestartWithoutSandbox({
   /** The chat started again in its place, without the sandbox. */
   onRestarted: (chat: OpenChat) => void;
   onCancel: () => void;
+  /** **The chat it was opened for is no longer open** (#9813): it restarted or closed under the
+   *  dialog. It says so, and offers only Cancel. */
+  gone?: boolean;
 }) {
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   /** The core's refusal of the last answer, said here, where the person is. */
   const [trouble, setTrouble] = useState<string>();
+  // Not while its own press is restarting it: that takes its place, and closes the dialog.
+  const left = gone && !busy;
+  /** What stops it, said where the person is: its chat gone, else the core's refusal. One live
+   *  region, so the person hears whichever is so. */
+  const said = left
+    ? `${name} restarted or closed since this was opened, so there is nothing to restart here. Cancel, and choose Restart without the sandbox on the chat as it is now.`
+    : trouble;
   const restart = () => {
-    if (busy) return;
+    if (busy || left) return;
     setBusy(true);
     setTrouble(undefined);
     const reason = why.trim();
@@ -82,9 +93,10 @@ export function RestartWithoutSandbox({
       cancel={{ isDisabled: busy }}
       main={{
         children: "Restart without the sandbox",
+        working: "Restarting without the sandbox…",
         variant: "grants",
         // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
-        "aria-disabled": busy || undefined,
+        "aria-disabled": busy || left || undefined,
         "aria-busy": busy,
         onPress: restart,
       }}
@@ -97,9 +109,9 @@ export function RestartWithoutSandbox({
         isDisabled={busy}
         help="Kept on this machine with the record that this chat ran without the sandbox. Return here does nothing."
       />
-      {trouble !== undefined && (
+      {said !== undefined && (
         <p className="trouble" role="alert">
-          {trouble}
+          {said}
         </p>
       )}
     </AlertDialog>

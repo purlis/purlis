@@ -1222,7 +1222,10 @@ fn a_tools_standing_allow_survives_a_restart_for_its_project_persona_tool_and_po
         ToolStanding::Unasked
     );
 
-    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_000));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_000),
+        ToolAllow::Kept
+    );
 
     let restarted = after_a_restart(config.path());
     assert_eq!(
@@ -1263,7 +1266,10 @@ fn every_binding_of_a_standing_allow_asks_again_and_names_what_changed() {
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let then = bound("ci", "d1", "i1");
     let kubectl = used(project.path(), "cluster", "digest-1");
-    assert!(OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 7));
+    assert_eq!(
+        OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 7),
+        ToolAllow::Kept
+    );
     let restarted = after_a_restart(config.path());
     let changed_in = |used: &ToolUse<'_>, now: &Bound| match restarted.tool_standing(used, now) {
         ToolStanding::Changed { at: 7, changed } => changed,
@@ -1325,8 +1331,14 @@ fn allowing_a_changed_tool_again_replaces_the_old_allow_and_remove_takes_it_away
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let opt_ins = OptIns::stored_in(config.path());
     let kubectl = used(project.path(), "cluster", "digest-1");
-    assert!(opt_ins.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1));
-    assert!(opt_ins.allow_tool(&kubectl, bound("ci", "d2", "i2"), 2));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Kept
+    );
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, bound("ci", "d2", "i2"), 2),
+        ToolAllow::Kept
+    );
 
     assert_eq!(opt_ins.tool_grants(project.path()).len(), 1);
     assert!(
@@ -1346,7 +1358,10 @@ fn forgetting_a_pool_takes_its_tools_standing_allows_away() {
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let opt_ins = OptIns::stored_in(config.path());
     let kubectl = used(project.path(), "cluster", "digest-1");
-    assert!(opt_ins.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Kept
+    );
 
     opt_ins.forget_pool("ci").unwrap();
 
@@ -1363,7 +1378,10 @@ fn an_allow_the_store_could_not_take_is_listed_as_held_for_this_run_only() {
     let kubectl = used(project.path(), "cluster", "digest-1");
 
     let nowhere = OptIns::default();
-    assert!(!nowhere.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1));
+    assert_eq!(
+        nowhere.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::ForThisRun
+    );
     let held = nowhere.tool_grants(project.path());
     assert_eq!(held.len(), 1);
     assert!(
@@ -1372,7 +1390,10 @@ fn an_allow_the_store_could_not_take_is_listed_as_held_for_this_run_only() {
     );
 
     let kept = OptIns::stored_in(config.path());
-    assert!(kept.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1));
+    assert_eq!(
+        kept.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Kept
+    );
     assert!(kept.tool_grants(project.path())[0].lasting);
 }
 
@@ -1383,8 +1404,14 @@ fn forgetting_a_project_takes_its_tools_standing_allows_away_and_leaves_the_rest
     let opt_ins = OptIns::stored_in(config.path());
     let on_gone = used(gone.path(), "cluster", "digest-1");
     let on_kept = used(kept.path(), "cluster", "digest-1");
-    assert!(opt_ins.allow_tool(&on_gone, bound("ci", "d1", "i1"), 1));
-    assert!(opt_ins.allow_tool(&on_kept, bound("ci", "d1", "i1"), 2));
+    assert_eq!(
+        opt_ins.allow_tool(&on_gone, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Kept
+    );
+    assert_eq!(
+        opt_ins.allow_tool(&on_kept, bound("ci", "d1", "i1"), 2),
+        ToolAllow::Kept
+    );
     opt_ins.allow("devops", "id-shop", "shop", bound("ci", "d1", "i1"));
 
     opt_ins.forget_project(gone.path()).unwrap();
@@ -1407,7 +1434,10 @@ fn forgetting_a_project_takes_its_tools_standing_allows_away_and_leaves_the_rest
 fn forgetting_a_project_on_this_machine_takes_its_tools_standing_allows_away() {
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let kubectl = used(project.path(), "cluster", "digest-1");
-    assert!(OptIns::stored_in(config.path()).allow_tool(&kubectl, bound("ci", "d1", "i1"), 1));
+    assert_eq!(
+        OptIns::stored_in(config.path()).allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Kept
+    );
 
     crate::machine::forget_project(config.path(), project.path()).unwrap();
 
@@ -1415,6 +1445,137 @@ fn forgetting_a_project_on_this_machine_takes_its_tools_standing_allows_away() {
         after_a_restart(config.path())
             .tool_grants(project.path())
             .is_empty()
+    );
+}
+
+/// #9840: forgetting an open project goes through the app's holder of its answers, so an Allow
+/// it holds for this run only goes with it, as a kept one does.
+#[test]
+fn forgetting_a_project_through_its_holder_takes_an_allow_held_for_this_run_away_too() {
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kubectl = used(project.path(), "cluster", "digest-1");
+    let live = OptIns::default();
+    assert_eq!(
+        live.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::ForThisRun,
+        "nowhere to keep it: held for this run only"
+    );
+    assert_eq!(live.tool_grants(project.path()).len(), 1);
+
+    crate::machine::forget_project_with(config.path(), project.path(), &live).unwrap();
+
+    assert!(live.tool_grants(project.path()).is_empty());
+    assert!(matches!(
+        live.tool_standing(&kubectl, &bound("ci", "d1", "i1")),
+        ToolStanding::Unasked
+    ));
+}
+
+/// #9840: a project re-pointed with Locate leaves no Allow under the path it was at, as its
+/// approval is not carried to the folder found.
+#[cfg(unix)]
+#[test]
+fn a_located_project_leaves_no_tool_allow_under_the_path_it_was_at() {
+    let (config, planes) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let a_plane = |at: &Path| {
+        std::fs::create_dir_all(at.join("workspaces").join("ide")).unwrap();
+        std::fs::write(at.join(crate::plane::MANIFEST), "").unwrap();
+        at.canonicalize().unwrap()
+    };
+    let gone = a_plane(&planes.path().join("was"));
+    crate::machine::update(config.path(), |store| {
+        store.remember(&gone, 1);
+    })
+    .unwrap();
+    let kubectl = used(&gone, "cluster", "digest-1");
+    assert_eq!(
+        OptIns::stored_in(config.path()).allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Kept
+    );
+    let moved = planes.path().join("now");
+    std::fs::rename(&gone, &moved).unwrap();
+    let moved = moved.canonicalize().unwrap();
+
+    crate::machine::locate_project(config.path(), &gone, &moved).unwrap();
+
+    let restarted = after_a_restart(config.path());
+    assert!(restarted.tool_grants(&gone).is_empty(), "the old path's");
+    assert!(restarted.tool_grants(&moved).is_empty(), "nor carried over");
+}
+
+/// #9840: a project that only aged out of this machine's recents was never forgotten, so its
+/// Always allow is kept; one forgotten and then opened again keeps its own too.
+#[test]
+fn an_always_allow_of_a_project_aged_out_of_the_recents_or_opened_again_is_kept() {
+    let config = tempfile::tempdir().unwrap();
+    let (aged, again, other) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (aged, again) = (
+        aged.path().canonicalize().unwrap(),
+        again.path().canonicalize().unwrap(),
+    );
+    // The store names other projects alone: `aged` is in none of its recents.
+    crate::machine::update(config.path(), |store| {
+        store.remember(&other.path().canonicalize().unwrap(), 1);
+        store.remember(&again, 2);
+    })
+    .unwrap();
+    let live = OptIns::stored_in(config.path());
+    assert_eq!(
+        live.allow_tool(
+            &used(&aged, "cluster", "digest-1"),
+            bound("ci", "d1", "i1"),
+            1
+        ),
+        ToolAllow::Kept
+    );
+
+    crate::machine::forget_project_with(config.path(), &again, &live).unwrap();
+    crate::machine::update(config.path(), |store| {
+        store.remember(&again, 3);
+    })
+    .unwrap();
+    assert_eq!(
+        live.allow_tool(
+            &used(&again, "cluster", "digest-1"),
+            bound("ci", "d1", "i1"),
+            4
+        ),
+        ToolAllow::Kept
+    );
+    let restarted = after_a_restart(config.path());
+    assert_eq!(restarted.tool_grants(&aged).len(), 1);
+    assert_eq!(restarted.tool_grants(&again).len(), 1);
+}
+
+/// #9840: an Always allow being kept while its project is forgotten on this machine takes
+/// none, kept or held: the forget is never undone by the press that came before it.
+#[test]
+fn an_always_allow_kept_after_its_project_was_forgotten_takes_none() {
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = project.path().canonicalize().unwrap();
+    crate::machine::update(config.path(), |store| {
+        store.remember(&root, 1);
+    })
+    .unwrap();
+    let live = OptIns::stored_in(config.path());
+    crate::machine::forget_project_with(config.path(), &root, &live).unwrap();
+
+    let kubectl = used(&root, "cluster", "digest-1");
+    assert_eq!(
+        live.allow_tool(&kubectl, bound("ci", "d1", "i1"), 1),
+        ToolAllow::Forgotten
+    );
+    assert!(
+        live.tool_grants(&root).is_empty(),
+        "nothing held for this run"
+    );
+    assert!(
+        after_a_restart(config.path()).tool_grants(&root).is_empty(),
+        "nothing kept"
     );
 }
 
@@ -1452,7 +1613,10 @@ fn in_the_app_a_tools_allow_a_new_seal_key_broke_asks_again_saying_so() {
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let then = bound("ci", "d1", "i1");
     let kubectl = used(project.path(), "cluster", "digest-1");
-    assert!(OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 1_800_000_000));
+    assert_eq!(
+        OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 1_800_000_000),
+        ToolAllow::Kept
+    );
 
     crate::secrets::seal::set_foreign_for_this_test(true);
     assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
@@ -1477,6 +1641,95 @@ fn in_the_app_a_tools_allow_a_new_seal_key_broke_asks_again_saying_so() {
     );
 }
 
+/// #9838: a login's opt-in a new seal key broke asks again saying so, before the set is written
+/// and after, and is never an opt-in; one that stopped counting for any other reason says none.
+#[test]
+fn in_the_app_a_logins_opt_in_a_new_seal_key_broke_asks_again_saying_so() {
+    let _app = InTheApp::new();
+    let config = tempfile::tempdir().unwrap();
+    let then = bound("ci", "d1", "i1");
+    let opt_ins = OptIns::stored_in(config.path());
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+    opt_ins.allow("steward", "id-mail", "mail", then.clone());
+    assert_eq!(
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::Allowed
+    );
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+
+    let opt_ins = after_a_restart(config.path());
+    assert_eq!(
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::NewSealKey
+    );
+    assert_eq!(
+        opt_ins.standing("steward", "id-other", &then),
+        Standing::Unasked,
+        "only a login that was opted in is told one broke"
+    );
+    // The person opts the shop login in again: the set's first write since the new key.
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+
+    let opt_ins = after_a_restart(config.path());
+    assert_eq!(
+        opt_ins.standing("steward", "id-shop", &then),
+        Standing::Allowed
+    );
+    assert_eq!(
+        opt_ins.standing("steward", "id-mail", &then),
+        Standing::NewSealKey,
+        "the second opt-in the key broke still says why after the write"
+    );
+    assert_eq!(
+        opt_ins
+            .granted()
+            .iter()
+            .map(|one| one.login.as_str())
+            .collect::<Vec<_>>(),
+        vec!["id-shop"],
+        "what a new key broke is no opt-in in the list"
+    );
+    assert_eq!(
+        opt_ins.standing("steward", "id-mail", &bound("ci", "d2", "i1")),
+        Standing::NewSealKey,
+        "it asks again whatever the pool is now, and never says the pool changed"
+    );
+    opt_ins
+        .keep_off("steward", "id-mail", "mail", then.clone())
+        .unwrap();
+    assert_eq!(
+        after_a_restart(config.path()).standing("steward", "id-mail", &then),
+        Standing::Unasked,
+        "kept off: its note goes with it"
+    );
+}
+
+/// #9838: after a new key's first write, a login entry put back unsealed is no opt-in the key
+/// broke, and asks again with no reason.
+#[test]
+fn in_the_app_after_a_new_keys_first_write_a_login_put_back_is_never_said_to_be_the_keys() {
+    let _app = InTheApp::new();
+    let config = tempfile::tempdir().unwrap();
+    let then = bound("ci", "d1", "i1");
+    let opt_ins = OptIns::stored_in(config.path());
+    opt_ins.allow("steward", "id-shop", "shop", then.clone());
+    let file = in_config(config.path());
+    let older = std::fs::read(&file).unwrap();
+    opt_ins.remove("steward", "id-shop", "ci").unwrap();
+
+    crate::secrets::seal::set_foreign_for_this_test(true);
+    assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
+    opt_ins.allow("steward", "id-mail", "mail", then.clone());
+    std::fs::write(&file, older).unwrap();
+
+    assert_eq!(
+        after_a_restart(config.path()).standing("steward", "id-shop", &then),
+        Standing::Unasked
+    );
+}
+
 #[test]
 fn in_the_app_every_tool_allow_a_new_seal_key_broke_says_so_after_the_set_is_written_again() {
     let _app = InTheApp::new();
@@ -1488,13 +1741,22 @@ fn in_the_app_every_tool_allow_a_new_seal_key_broke_says_so_after_the_set_is_wri
         ..kubectl
     };
     let opt_ins = OptIns::stored_in(config.path());
-    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_000));
-    assert!(opt_ins.allow_tool(&helm, then.clone(), 1_800_000_100));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_000),
+        ToolAllow::Kept
+    );
+    assert_eq!(
+        opt_ins.allow_tool(&helm, then.clone(), 1_800_000_100),
+        ToolAllow::Kept
+    );
 
     crate::secrets::seal::set_foreign_for_this_test(true);
     assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
     // The person allows kubectl again: the set's first write since the new key.
-    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_200));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_200),
+        ToolAllow::Kept
+    );
 
     let opt_ins = after_a_restart(config.path());
     assert_eq!(
@@ -1542,7 +1804,10 @@ fn in_the_app_after_a_new_keys_first_write_an_answer_put_back_is_never_said_to_b
         ..kubectl
     };
     let opt_ins = OptIns::stored_in(config.path());
-    assert!(opt_ins.allow_tool(&helm, then.clone(), 1_800_000_000));
+    assert_eq!(
+        opt_ins.allow_tool(&helm, then.clone(), 1_800_000_000),
+        ToolAllow::Kept
+    );
     let file = in_config(config.path());
     let copy = std::fs::read(&file).unwrap();
     assert!(
@@ -1553,7 +1818,10 @@ fn in_the_app_after_a_new_keys_first_write_an_answer_put_back_is_never_said_to_b
 
     crate::secrets::seal::set_foreign_for_this_test(true);
     assert!(crate::sandbox::local::renew_seal_key().expect("a new key"));
-    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_100));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, then.clone(), 1_800_000_100),
+        ToolAllow::Kept
+    );
     std::fs::write(&file, copy).unwrap();
 
     assert_eq!(
@@ -1569,7 +1837,10 @@ fn in_the_app_a_tools_allow_that_stopped_holding_with_no_new_key_asks_again_with
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let then = bound("ci", "d1", "i1");
     let kubectl = used(project.path(), "cluster", "digest-1");
-    assert!(OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 1));
+    assert_eq!(
+        OptIns::stored_in(config.path()).allow_tool(&kubectl, then.clone(), 1),
+        ToolAllow::Kept
+    );
 
     crate::secrets::seal::set_for_this_test(Some(vec![9; 32]));
 
@@ -1587,7 +1858,10 @@ fn in_the_app_an_edited_or_unsealed_answer_asks_again() {
     let then = bound("ci", "d1", "i1");
     let kubectl = used(project.path(), "cluster", "digest-1");
     let opt_ins = OptIns::stored_in(config.path());
-    assert!(opt_ins.allow_tool(&kubectl, then.clone(), 1));
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, then.clone(), 1),
+        ToolAllow::Kept
+    );
     opt_ins.allow("devops", "id-shop", "shop", then.clone());
     assert_eq!(
         opt_ins.tool_standing(&kubectl, &then),
@@ -1682,8 +1956,9 @@ fn a_change_to_any_field_of_what_a_tool_was_allowed_for_asks_again() {
     let then = bound("ci", "d1", "i1");
     let kubectl = used(project.path(), "cluster", "digest-1");
     let opt_ins = OptIns::default();
-    assert!(
-        !opt_ins.allow_tool(&kubectl, then.clone(), 7),
+    assert_eq!(
+        opt_ins.allow_tool(&kubectl, then.clone(), 7),
+        ToolAllow::ForThisRun,
         "nowhere to keep it: held for this run"
     );
     // Named one by one, with no `..`: a field added to `Bound` fails to compile here.

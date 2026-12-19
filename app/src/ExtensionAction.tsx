@@ -80,6 +80,7 @@ export function AskFirst({
   const [seen, setSeen] = useState<string>();
   const [running, setRunning] = useState(false);
   const run = () => {
+    if (running) return;
     setRunning(true);
     void onRun().then((ran) => {
       if (ran === undefined) return;
@@ -122,7 +123,10 @@ export function AskFirst({
         children: running ? doing : verb,
         reserve: [verb, doing],
         variant: action.deletes ? "danger" : "secondary",
-        isDisabled: running || seen !== undefined,
+        // Unavailable while it runs, never disabled: the keyboard stays on it, for a refusal.
+        isDisabled: seen !== undefined,
+        "aria-disabled": running || undefined,
+        "aria-busy": running,
         onPress: run,
       }}
     >

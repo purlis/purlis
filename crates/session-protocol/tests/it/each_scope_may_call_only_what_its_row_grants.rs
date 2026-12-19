@@ -482,6 +482,7 @@ fn every_command() -> Vec<Command> {
             moving: false,
             held: None,
             waits: false,
+            shallow: Vec::new(),
         },
         Command::GiveCode {
             project: "01J9PRJCT00000000000000000".into(),
@@ -542,6 +543,11 @@ fn every_command() -> Vec<Command> {
             asks: Vec::new(),
         },
         Command::AnswerCarried {
+            question: 1,
+            outcome: purlis_session_protocol::asks::AskOutcome::Done {},
+        },
+        // A message from a phone, taken by the window (1.117, #9764).
+        Command::MessageDelivered {
             question: 1,
             outcome: purlis_session_protocol::asks::AskOutcome::Done {},
         },
@@ -696,6 +702,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "log_end",
             "hold_asks",
             "answer_carried",
+            "message_delivered",
             "follow_asks",
             "phones",
             "remove_phone",

@@ -53,6 +53,8 @@ struct Fake {
     unread: Mutex<Vec<Vec<super::QueuedUnread>>>,
     /// Every outcome a chat was told (#9463).
     told: Mutex<Vec<(u32, Outcome)>>,
+    /// The commit the forge says the request merged as (#9920).
+    merge_commit: Mutex<Option<String>>,
     /// Which request each telling of the window named as refused, in turn (#9592).
     refused_told: Mutex<Vec<Option<super::QueuedUnread>>>,
     /// How many reads of where a request landed a retarget started (#9592).
@@ -73,6 +75,9 @@ struct Fake {
     waits_at_landed: Mutex<Vec<Option<MergeWaits>>>,
     /// What a retarget of request 12 was answered as each time a stop was recorded (#9592).
     waits_at_record: Mutex<Vec<Option<MergeWaits>>>,
+    /// Whether chat 4's merges are held only because this machine has not accepted the
+    /// project's policy (#9845, #7779).
+    unaccepted: bool,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -145,6 +150,7 @@ impl Fake {
             updates: Mutex::new(Vec::new()),
             unread: Mutex::new(Vec::new()),
             told: Mutex::new(Vec::new()),
+            merge_commit: Mutex::new(None),
             refused_told: Mutex::new(Vec::new()),
             landing_reads: Mutex::new(0),
             landing_gate: Mutex::new(None),
@@ -154,6 +160,7 @@ impl Fake {
             landing_read: Mutex::new(None),
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
+            unaccepted: false,
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -205,6 +212,9 @@ impl Project for Fake {
     fn root(&self) -> &Path {
         &self.root
     }
+    fn merges_unaccepted(&self, chat: u32) -> bool {
+        self.unaccepted && chat == 4
+    }
     fn is_open(&self, chat: u32) -> bool {
         self.open && chat == 4
     }
@@ -223,9 +233,11 @@ impl Project for Fake {
     ) -> Result<mergehold::Read, String> {
         self.waited.lock().unwrap().push(within);
         self.locks.lock().unwrap().push(lock);
-        assert_eq!(
-            (on.path.as_str(), on.forge.host.as_str()),
-            ("o/r", "github.com")
+        // GitHub's, or GitLab's where a test puts the ask there (#9920).
+        assert_eq!(on.path, "o/r");
+        assert!(
+            ["github.com", "gitlab.com"].contains(&on.forge.host.as_str()),
+            "{on:?}"
         );
         assert!(number > 0);
         // As the core's read does: a read that skips the lock says it was not read.
@@ -287,6 +299,11 @@ impl Project for Fake {
         }
         *self.landing.lock().unwrap()
     }
+    fn merge_commit(&self, on: &OnForge, key: &MergeKey) -> Option<String> {
+        assert_eq!(on.path, "o/r");
+        assert_eq!(key.number, 12);
+        self.merge_commit.lock().unwrap().clone()
+    }
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
         assert_eq!(on.path, "o/r");
         assert_eq!(key.head.as_str(), HEAD, "read at the ask's own head");
@@ -324,6 +341,29 @@ fn asked_once_more(project: &Fake) {
 
 /// How a case sets its project up.
 type Setup = Box<dyn Fn(&mut Fake)>;
+
+/// What a press that merged request 12 into main as asked returns, where the forge did not give
+/// its merge commit (#9920).
+fn merged_as_asked() -> Result<super::Pressed, super::Refused> {
+    Ok(super::Pressed {
+        told: Told::Merged {
+            base: "main".to_owned(),
+            commit: None,
+            by_queue: false,
+        },
+        surprise: None,
+    })
+}
+
+/// What a press that put request 12 in main's merge queue returns (#9920).
+fn queued_as_asked() -> Result<super::Pressed, super::Refused> {
+    Ok(super::Pressed {
+        told: Told::Queued {
+            base: "main".to_owned(),
+        },
+        surprise: None,
+    })
+}
 
 /// What the chat is told, where the app raised no ask.
 fn refused(answer: Answer) -> String {
@@ -370,6 +410,64 @@ fn only_a_hooks_merge_is_read_within_the_hooks_wait() {
     assert!(
         mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN >= mergehold::THE_FORGE_IS_READ_WITHIN * 5
     );
+}
+
+/// #9845, #7779: a merge held only because this machine has not accepted the project's policy
+/// says so on its row in Asks, at the head it was raised at and at a head a try again moved it
+/// to; one held by the policy itself says nothing of it.
+#[test]
+fn a_merge_held_only_by_an_unaccepted_policy_says_so_on_its_row() {
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let row = |project: &Fake| match crate::asking::merge_hold(&project.holds.every()[0]).answer {
+        crate::asking::AnswerPath::MergeHold { facts, .. } => facts.unaccepted,
+        other => panic!("{other:?}"),
+    };
+    assert!(!row(&project), "held by the policy itself: nothing said");
+
+    let mut project = Fake::new();
+    project.unaccepted = true;
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert!(
+        row(&project),
+        "held only by the acceptance: said on its row"
+    );
+
+    *project.read.lock().unwrap() = Ok(at(MOVED));
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    assert_eq!(project.holds.every()[0].key.head.as_str(), MOVED);
+    assert!(row(&project), "the ask at the moved head says it too");
+}
+
+/// #9845: once the person presses Accept, a merge held only by the unaccepted policy no longer
+/// says on its row that the policy is not accepted, though the ask still waits for its press.
+#[test]
+fn a_merges_row_stops_saying_the_policy_is_unaccepted_once_it_is_accepted() {
+    let mut project = Fake::new();
+    project.unaccepted = true;
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let row =
+        |project: &Fake| match crate::asking::merge_hold(&super::waiting_now(project)[0]).answer {
+            crate::asking::AnswerPath::MergeHold { facts, .. } => facts.unaccepted,
+            other => panic!("{other:?}"),
+        };
+    assert!(row(&project), "not accepted yet: said on its row");
+
+    project.unaccepted = false;
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
+    assert!(!row(&project), "accepted: its row no longer says so");
 }
 
 #[test]
@@ -638,9 +736,13 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             HEAD,
             Seen::Protects,
             &backend_of,
-            &|| {}
+            &|| {},
+            &|_, _| {},
         ),
-        Err(mergehold::NotMerged::NotHeld.to_string()),
+        Err(super::Refused {
+            said: mergehold::NotMerged::NotHeld.to_string(),
+            told: None
+        }),
         "the ask at the old head is gone"
     );
     assert_eq!(project.holds.every().len(), 1);
@@ -662,9 +764,10 @@ fn a_press_merges_through_the_forge_only_at_the_head_its_ask_is_at() {
             HEAD,
             Seen::Protects,
             &backend_of,
-            &|| {}
+            &|| {},
+            &|_, _| {},
         ),
-        Ok(None)
+        merged_as_asked()
     );
     assert!(project.holds.every().is_empty());
     assert_eq!(transport.unspent().len(), 0, "every recorded call was made");
@@ -709,6 +812,7 @@ fn a_press_reaches_the_forge_its_ask_was_raised_on_by_host_and_path() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     );
     let _ = super::press(
         &holds,
@@ -719,6 +823,7 @@ fn a_press_reaches_the_forge_its_ask_was_raised_on_by_host_and_path() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     );
     assert_eq!(*reached.lock().unwrap(), ["github.com", "ghe.example.com"]);
 }
@@ -823,9 +928,10 @@ fn a_press_on_a_repo_with_a_merge_queue_queues_it_at_the_asks_head_through_the_f
             HEAD,
             Seen::Protects,
             &backend_of,
-            &|| {}
+            &|| {},
+            &|_, _| {},
         ),
-        Ok(None)
+        queued_as_asked()
     );
     assert!(project.holds.every().is_empty());
     assert_eq!(
@@ -1410,8 +1516,10 @@ fn a_press_the_forge_refuses_shows_the_forges_words_and_the_ask_still_waits() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     )
-    .expect_err("the forge refused");
+    .expect_err("the forge refused")
+    .said;
 
     assert!(said.contains("not mergeable"), "{said}");
     assert!(!said.contains("not waiting any more"), "{said}");
@@ -1429,6 +1537,7 @@ impl mergehold::MergeForge for HeldMerge {
         Ok(mergehold::At {
             base: "main".try_into().unwrap(),
             squash: false,
+            conflicts: false,
         })
     }
 
@@ -1584,8 +1693,10 @@ fn a_press_that_merged_into_another_base_says_so() {
         Seen::Protects,
         &backend_of,
         &|| {},
+        &|_, _| {},
     )
     .expect("it merged")
+    .surprise
     .expect("it says where")
     .said;
 
@@ -1774,7 +1885,7 @@ fn a_merge_whose_base_cannot_be_read_after_says_it_could_not_confirm_the_base() 
         "{told:?}"
     );
 
-    // A plain merge, as asked: nothing kept, nothing told.
+    // A plain merge, as asked: nothing kept, and the chat is told it merged as asked (#9920).
     let plain = Fake::new();
     assert!(matches!(
         answer(&plain, &plain.ask(12)),
@@ -1783,7 +1894,14 @@ fn a_merge_whose_base_cannot_be_read_after_says_it_could_not_confirm_the_base() 
     asked_once_more(&plain);
     assert_eq!(pressed_through(&plain, a_github_merge_at_head()), Ok(None));
     assert!(plain.updates.lock().unwrap().is_empty());
-    assert!(plain.told.lock().unwrap().is_empty());
+    assert_eq!(
+        told_to_4(&plain),
+        [Told::Merged {
+            base: "main".to_owned(),
+            commit: None,
+            by_queue: false
+        }]
+    );
 }
 
 /// #9463: once a press puts the request in its merge queue, no ask waits on it, but a chat's
@@ -1817,9 +1935,10 @@ fn a_request_a_press_queued_refuses_a_retarget_until_it_lands_or_leaves() {
                 HEAD,
                 Seen::Protects,
                 &backend_of,
-                &|| {}
+                &|| {},
+                &|_, _| {},
             ),
-            Ok(None)
+            queued_as_asked()
         );
         assert!(project.holds.every().is_empty(), "no ask waits");
         assert_eq!(
@@ -1833,6 +1952,11 @@ fn a_request_a_press_queued_refuses_a_retarget_until_it_lands_or_leaves() {
         assert_eq!(waits(&project), Some(MergeWaits::Queued));
 
         *project.landing.lock().unwrap() = Some(left_as);
+        if left_as == Landing::Open {
+            // One open read may be stale (#9920): it left once the next round reads it so too.
+            assert!(super::watched_once(&project), "{what}: read open once");
+            assert_eq!(waits(&project), Some(MergeWaits::Queued), "{what}: once");
+        }
         assert!(!super::watched_once(&project), "{what}: nothing to watch");
         assert!(
             waits(&project).is_none(),
@@ -2045,7 +2169,7 @@ fn the_watch_reads_again_a_lock_the_forge_failed_to_give_just_now() {
 fn a_queued_request_the_forge_stops_saying_of_is_named_to_the_person_who_can_let_it_go() {
     purlis_core::unsteered!();
     let project = Fake::new();
-    project.holds.queue(&request_at(HEAD), &github());
+    project.holds.queue(&request_at(HEAD), &github(), None);
     let named = super::QueuedUnread {
         host: "github.com".to_owned(),
         repo: "o/r".to_owned(),
@@ -2097,7 +2221,7 @@ fn a_queued_request_is_kept_for_the_next_time_its_project_opens() {
     let opened = || MergeHolds::kept(Some(store.clone()), &root);
     project.holds = opened();
     assert!(!project.holds.watched(), "nothing queued yet");
-    project.holds.queue(&request_at(HEAD), &github());
+    project.holds.queue(&request_at(HEAD), &github(), None);
 
     project.holds = opened();
     assert!(project.holds.watched(), "watched on from its open");
@@ -2123,7 +2247,7 @@ fn a_request_is_kept_as_queued_before_its_ask_goes() {
     exchanges.push(github_pull_into("main"));
     exchanges.extend(github_contract("enqueue_at"));
     let backend = github().forge.backend_over(recorded(exchanges));
-    let queued = || project.holds.queue(&request_at(HEAD), &github());
+    let queued = || project.holds.queue(&request_at(HEAD), &github(), None);
     let forge = super::Marked {
         forge: mergehold::ByForge {
             backend: backend.as_ref(),
@@ -2213,6 +2337,7 @@ fn a_pressed_request_waits_until_its_press_returns_though_its_ask_was_raised_aga
                 *during = Some((project.holds.every().len(), waits(&project)));
             }
         },
+        &|_, _| {},
     );
 
     assert_eq!(
@@ -2220,7 +2345,7 @@ fn a_pressed_request_waits_until_its_press_returns_though_its_ask_was_raised_aga
         Some((0, Some(MergeWaits::Asked))),
         "no ask is left, and the request waits"
     );
-    assert_eq!(pressed, Ok(None));
+    assert_eq!(pressed, merged_as_asked());
     assert_eq!(waits(&project), None, "the press returned");
 }
 
@@ -2261,7 +2386,7 @@ fn a_lock_whose_gaps_changed_while_the_ask_waited_says_so() {
 fn a_request_queued_again_while_the_watch_read_it_open_stays_queued() {
     purlis_core::unsteered!();
     let project = Fake::new();
-    project.holds.queue(&request_at(HEAD), &github());
+    project.holds.queue(&request_at(HEAD), &github(), None);
     *project.landing.lock().unwrap() = Some(Landing::Open);
     let (started, watch_started) = channel();
     let (answer_watch, answer_rx) = channel();
@@ -2271,7 +2396,7 @@ fn a_request_queued_again_while_the_watch_read_it_open_stays_queued() {
         let holds = &project.holds;
         scope.spawn(move || {
             watch_started.recv().expect("the watch is reading");
-            holds.queue(&request_at(HEAD), &github());
+            holds.queue(&request_at(HEAD), &github(), None);
             answer_watch.send(()).unwrap();
         });
         super::watched_once(&project);
@@ -2566,7 +2691,7 @@ fn a_request_queued_on_the_forge_after_its_ask_went_is_refused_a_retarget_at_onc
 fn a_refusal_for_a_request_the_forge_does_not_say_of_names_it_to_the_window_again() {
     purlis_core::unsteered!();
     let project = Fake::new();
-    project.holds.queue(&request_at(HEAD), &github());
+    project.holds.queue(&request_at(HEAD), &github(), None);
     *project.landing.lock().unwrap() = None;
     for _ in 0..super::UNREAD_ROUNDS {
         assert!(super::watched_once(&project));
@@ -2648,4 +2773,481 @@ fn an_ask_that_went_whose_request_the_forge_does_not_say_of_is_let_go_in_the_log
     assert!(!project.holds.watched(), "no longer looked for");
     assert_eq!(said.matches("no longer looks").count(), 1, "{said}");
     assert!(said.contains("#12 of o/r"), "{said}");
+}
+
+/// What chat 4 was told of its held merge of request 12 of `o/r`, in turn (#9920). Anything told
+/// another chat, or of another request, fails the test.
+fn told_to_4(project: &Fake) -> Vec<Told> {
+    project
+        .told
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(chat, outcome)| {
+            assert_eq!(*chat, 4, "told the chat that asked: {outcome:?}");
+            assert_eq!(
+                outcome.about,
+                About::Merge {
+                    repo: "o/r".to_owned(),
+                    number: 12
+                }
+            );
+            outcome.answer.clone()
+        })
+        .collect()
+}
+
+/// Chat 4's ask for request 12 at [`HEAD`], waiting, and asked once more, so a press merges.
+fn asked_and_once_more() -> Fake {
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    project
+}
+
+/// GitHub's record of pull request 12 of `o/r`, merged as `commit`: what the press reads the
+/// merge commit from (#9920).
+fn github_pull_merged_as(commit: &str) -> serde_json::Value {
+    let out = serde_json::json!({"number": 12, "state": "closed", "merged": true,
+        "merge_commit_sha": commit, "head": {"sha": HEAD},
+        "base": {"ref": "main", "repo": {"allow_merge_commit": true}}});
+    serde_json::json!({"call": {"endpoint": {"rest": {"method": null, "path": "repos/o/r/pulls/12"}},
+                                "fields": []},
+                       "reply": {"code": 0, "out": out.to_string(), "err": ""}})
+}
+
+/// #9920: a press that merges as asked tells the asking chat, on its next turn and once, that it
+/// merged into the ask's base, with the merge commit the forge's record of it names.
+#[test]
+fn a_press_that_merges_tells_its_chat_the_merge_commit_once() {
+    purlis_core::unsteered!();
+    const COMMIT: &str = "fedcba9876543210fedcba9876543210fedcba98";
+    let project = asked_and_once_more();
+    let mut exchanges = a_github_merge_at_head();
+    exchanges.push(github_pull_merged_as(COMMIT));
+
+    assert_eq!(pressed_through(&project, exchanges), Ok(None));
+
+    let told = told_to_4(&project);
+    assert_eq!(
+        told,
+        [Told::Merged {
+            base: "main".to_owned(),
+            commit: Some(COMMIT.to_owned()),
+            by_queue: false
+        }]
+    );
+    super::watched_once(&project);
+    assert_eq!(
+        told_to_4(&project).len(),
+        1,
+        "the watch tells it nothing more"
+    );
+}
+
+/// #9920: a press that puts the request in its merge queue tells the chat it is queued; the
+/// watch's reading that the queue merged it tells it merged, with the merge commit, once.
+#[test]
+fn a_press_that_queues_tells_its_chat_queued_and_then_merged_once() {
+    purlis_core::unsteered!();
+    for (landing, then) in [
+        (
+            Landing::Merged,
+            Told::Merged {
+                base: "main".to_owned(),
+                commit: Some("abc".to_owned()),
+                by_queue: true,
+            },
+        ),
+        (
+            Landing::Open,
+            Told::LeftQueue {
+                base: "main".to_owned(),
+                closed: false,
+            },
+        ),
+        (
+            Landing::Closed,
+            Told::LeftQueue {
+                base: "main".to_owned(),
+                closed: true,
+            },
+        ),
+    ] {
+        let project = asked_and_once_more();
+        let mut exchanges = vec![github_pull_into("main")];
+        exchanges.extend(github_contract("lands_through_queue"));
+        exchanges.push(github_pull_into("main"));
+        exchanges.extend(github_contract("enqueue_at"));
+        assert_eq!(pressed_through(&project, exchanges), Ok(None));
+        let queued = Told::Queued {
+            base: "main".to_owned(),
+        };
+        assert_eq!(
+            told_to_4(&project),
+            std::slice::from_ref(&queued),
+            "{landing:?}"
+        );
+
+        *project.landing.lock().unwrap() = Some(Landing::Queued);
+        super::watched_once(&project);
+        assert_eq!(
+            told_to_4(&project),
+            std::slice::from_ref(&queued),
+            "still queued: nothing new"
+        );
+
+        *project.merge_commit.lock().unwrap() = Some("abc".to_owned());
+        *project.landing.lock().unwrap() = Some(landing);
+        super::watched_once(&project);
+        super::watched_once(&project);
+        assert_eq!(
+            told_to_4(&project),
+            [queued, then.clone()],
+            "{landing:?}: told once"
+        );
+    }
+}
+
+/// #9920: a press the forge refuses tells the chat the forge's words, once, and that the ask
+/// still waits.
+#[test]
+fn a_press_the_forge_refuses_tells_its_chat_the_forges_words_once() {
+    purlis_core::unsteered!();
+    let project = asked_and_once_more();
+    let mut exchanges = a_github_merge_at_head();
+    exchanges.pop();
+    let merge = exchanges.last_mut().expect("the merge call");
+    merge["reply"] = serde_json::json!({"code": 1, "status": 405,
+        "out": "{\"message\": \"Pull Request is not mergeable\"}",
+        "err": "gh: Pull Request is not mergeable (HTTP 405)"});
+
+    let said = pressed_through(&project, exchanges).expect_err("the forge refused");
+
+    let told = told_to_4(&project);
+    assert!(
+        matches!(&told[..], [Told::Refused { why }] if why.contains("not mergeable")),
+        "{told:?} ({said})"
+    );
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
+}
+
+/// #9920: a press whose fresh read finds the facts moved merges nothing and tells the chat it
+/// is asked again, in the words the person is shown, once.
+#[test]
+fn a_press_whose_facts_moved_tells_its_chat_it_is_asked_again_once() {
+    purlis_core::unsteered!();
+    let project = asked_and_once_more();
+    *project.read.lock().unwrap() = Ok(at(MOVED));
+
+    let said = pressed_through(&project, Vec::new()).expect_err("nothing merged");
+
+    assert_eq!(said, super::MOVED);
+    assert_eq!(
+        told_to_4(&project),
+        [Told::AskedAgain {
+            why: super::MOVED.to_owned()
+        }]
+    );
+}
+
+/// #9920: a press that never reached the forge's merge because an earlier one holds the ask, or
+/// the ask was not asked once more, tells the chat nothing: the press that acts tells it.
+#[test]
+fn a_press_that_does_nothing_at_the_forge_tells_its_chat_nothing() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    // Not asked once more (Q269).
+    let said = pressed_through(&project, Vec::new()).expect_err("nothing merged");
+    assert!(said.contains("not asked once more"), "{said}");
+    assert!(told_to_4(&project).is_empty());
+}
+
+/// #9920: Don't merge tells the chat that the person put the ask away and nothing was merged,
+/// once; the watch tells it nothing more.
+#[test]
+fn dont_merge_tells_its_chat_it_was_put_away_once() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+
+    super::not_merged(&project, 4, "o/r", 12, HEAD).expect("put away");
+
+    let put_away = Told::PutAway {
+        by: purlis_core::askoutcome::PutAwayBy::Person,
+    };
+    assert_eq!(told_to_4(&project), std::slice::from_ref(&put_away));
+    assert!(project.holds.every().is_empty(), "the ask went");
+    super::watched_once(&project);
+    assert_eq!(told_to_4(&project), [put_away]);
+    assert!(
+        super::not_merged(&project, 4, "o/r", 12, HEAD).is_err(),
+        "a second Don't merge finds no ask"
+    );
+    assert_eq!(told_to_4(&project).len(), 1, "and tells nothing");
+}
+
+/// #9920: a pinned ask a push retired tells the chat once, whichever path retires it: the
+/// press's re-read, the window's, View changes or the watch.
+#[test]
+fn a_retired_ask_tells_its_chat_once_on_every_path() {
+    purlis_core::unsteered!();
+    let put_away = Told::PutAway {
+        by: purlis_core::askoutcome::PutAwayBy::Push,
+    };
+    type Retires<'a> = (&'a str, &'a dyn Fn(&Fake));
+    let paths: [Retires; 4] = [
+        ("press", &|project| {
+            let _ = pressed_through(project, Vec::new());
+        }),
+        ("re-read", &|project| {
+            let _ = super::reread_shown(project, 4, "o/r", 12, HEAD);
+        }),
+        ("view", &|project| {
+            let _ = super::viewed(project, 4, "o/r", 12, HEAD);
+        }),
+        ("watch", &|project| {
+            super::watched_once(project);
+        }),
+    ];
+    for (path, retire) in paths {
+        let project = pinned_and_pushed_past();
+        retire(&project);
+        super::watched_once(&project);
+        assert_eq!(
+            told_to_4(&project),
+            std::slice::from_ref(&put_away),
+            "{path}"
+        );
+    }
+}
+
+/// #9920: an ask the watch finds the forge has queued, merged or closed already is put away, and
+/// its chat told so once. One found queued is then told when it merges; one closed is never told
+/// it is queued, for no queue holds it.
+#[test]
+fn an_ask_the_forge_settled_tells_its_chat_once_and_then_how_the_queue_ended() {
+    purlis_core::unsteered!();
+    use purlis_core::askoutcome::PutAwayBy;
+    for (landing, by) in [
+        (Landing::Queued, PutAwayBy::AlreadyQueued),
+        (Landing::Merged, PutAwayBy::AlreadyMerged),
+        (Landing::Closed, PutAwayBy::AlreadyClosed),
+    ] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        *project.landing.lock().unwrap() = Some(landing);
+        super::watched_once(&project);
+        let settled = Told::PutAway { by };
+        assert_eq!(
+            told_to_4(&project),
+            std::slice::from_ref(&settled),
+            "{landing:?}"
+        );
+
+        *project.landing.lock().unwrap() = Some(Landing::Merged);
+        super::watched_once(&project);
+        super::watched_once(&project);
+        let mut then = vec![settled];
+        if landing == Landing::Queued {
+            then.push(Told::Merged {
+                base: "main".to_owned(),
+                commit: None,
+                by_queue: true,
+            });
+        }
+        assert_eq!(told_to_4(&project), then, "{landing:?}");
+    }
+}
+
+/// #9920: one read of the request open, out of any queue, just after it was queued may be stale:
+/// it is not told as having left, and the merge read after it is told, once.
+#[test]
+fn one_open_read_of_a_queued_request_tells_nothing_and_its_merge_after_is_told() {
+    purlis_core::unsteered!();
+    let project = asked_and_once_more();
+    let mut exchanges = vec![github_pull_into("main")];
+    exchanges.extend(github_contract("lands_through_queue"));
+    exchanges.push(github_pull_into("main"));
+    exchanges.extend(github_contract("enqueue_at"));
+    assert_eq!(pressed_through(&project, exchanges), Ok(None));
+    let queued = Told::Queued {
+        base: "main".to_owned(),
+    };
+
+    *project.landing.lock().unwrap() = Some(Landing::Open);
+    super::watched_once(&project);
+    assert_eq!(
+        told_to_4(&project),
+        std::slice::from_ref(&queued),
+        "one open read is not taken as having left"
+    );
+    assert_eq!(
+        waits(&project),
+        Some(MergeWaits::Queued),
+        "still kept queued"
+    );
+
+    *project.landing.lock().unwrap() = Some(Landing::Merged);
+    super::watched_once(&project);
+    super::watched_once(&project);
+    assert_eq!(
+        told_to_4(&project),
+        [
+            queued,
+            Told::Merged {
+                base: "main".to_owned(),
+                commit: None,
+                by_queue: true,
+            }
+        ],
+        "only the merge is told"
+    );
+}
+
+/// #9920: the person's Stop waiting on a queued request the forge stopped saying of tells the
+/// chat it was queued for that purlis tells it nothing more, once.
+#[test]
+fn stop_waiting_tells_the_chat_it_hears_nothing_more_once() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(&request_at(HEAD), &github(), Some(4));
+    *project.landing.lock().unwrap() = None;
+    for _ in 0..=super::UNREAD_ROUNDS {
+        assert!(super::watched_once(&project));
+    }
+    assert_eq!(waits(&project), Some(MergeWaits::QueueUnread));
+
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+
+    assert_eq!(waits(&project), None);
+    assert_eq!(
+        told_to_4(&project),
+        [Told::NoLongerWatched {
+            base: "main".to_owned()
+        }]
+    );
+}
+
+/// #9920: a press GitLab sets to merge later, which purlis could not cancel, tells the chat the
+/// forge's words, which say so, once, as a refusal, and the ask still waits.
+#[test]
+fn a_press_the_forge_set_to_merge_later_tells_its_chat_the_forges_words_once() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::{Forge, Kind};
+    use serde_json::json;
+    let project = asked_and_once_more();
+    project.holds.on_forge(
+        4,
+        &request_at(HEAD),
+        OnForge {
+            forge: Forge {
+                kind: Kind::GitLab,
+                host: "gitlab.com".to_owned(),
+            },
+            path: "o/r".to_owned(),
+        },
+    );
+    let call = |method: Option<&str>, path: &str, fields: serde_json::Value, reply| {
+        json!({"call": {"endpoint": {"rest": {"method": method, "path": path}}, "fields": fields},
+               "reply": reply})
+    };
+    let ok = |out: serde_json::Value| json!({"code": 0, "out": out.to_string(), "err": ""});
+    let request = json!({"iid": 12, "state": "opened", "sha": HEAD, "target_branch": "main",
+                         "squash": false, "squash_on_merge": false, "title": "Add the parser",
+                         "author": {"username": "octo"}});
+    let exchanges = vec![
+        call(None, "projects/o%2Fr", json!([]), ok(json!({"id": 3}))),
+        call(
+            None,
+            "metadata",
+            json!([]),
+            ok(json!({"version": "19.4.0", "enterprise": false})),
+        ),
+        // Read as the press starts, and again just before the merge (#9444).
+        call(
+            None,
+            "projects/o%2Fr/merge_requests/12",
+            json!([]),
+            ok(request.clone()),
+        ),
+        call(
+            None,
+            "projects/o%2Fr/merge_requests/12",
+            json!([]),
+            ok(request),
+        ),
+        call(
+            Some("PUT"),
+            "projects/o%2Fr/merge_requests/12/merge",
+            json!([{"typed": ["squash", "false"]}, {"text": ["sha", HEAD]}]),
+            ok(json!({"iid": 12, "state": "opened", "merge_when_pipeline_succeeds": true})),
+        ),
+        call(
+            Some("POST"),
+            "projects/o%2Fr/merge_requests/12/cancel_merge_when_pipeline_succeeds",
+            json!([]),
+            json!({"code": 1, "status": 405, "out": "{\"message\": \"405 Method Not Allowed\"}",
+                   "err": "glab: 405 Method Not Allowed (HTTP 405)"}),
+        ),
+    ];
+
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+    let pressed = super::pressed_in(
+        &project,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &facts().digest(mergehold::LandAs::Merge),
+        &backend_of,
+    );
+    assert_eq!(
+        transport.unspent().len(),
+        0,
+        "every call was made: {pressed:?}"
+    );
+    let said = pressed.expect_err("nothing merged now");
+
+    let told = told_to_4(&project);
+    assert!(
+        matches!(&told[..], [Told::Refused { why }]
+            if why.contains("set !12 to merge later") && why.contains("Cancel its auto-merge")),
+        "{told:?} ({said})"
+    );
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
+}
+
+/// #9920: a queued request whose chat has closed tells nobody when it merges.
+#[test]
+fn a_queued_request_whose_chat_closed_tells_nobody_when_it_lands() {
+    purlis_core::unsteered!();
+    let mut project = asked_and_once_more();
+    let mut exchanges = vec![github_pull_into("main")];
+    exchanges.extend(github_contract("lands_through_queue"));
+    exchanges.push(github_pull_into("main"));
+    exchanges.extend(github_contract("enqueue_at"));
+    assert_eq!(pressed_through(&project, exchanges), Ok(None));
+    assert_eq!(told_to_4(&project).len(), 1);
+
+    project.open = false;
+    *project.landing.lock().unwrap() = Some(Landing::Merged);
+    super::watched_once(&project);
+    assert_eq!(told_to_4(&project).len(), 1, "nothing more");
 }

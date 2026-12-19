@@ -265,6 +265,46 @@ fn a_workspace_action_labelled_as_a_tour_of_a_repo_is_refused() {
 }
 
 #[test]
+fn a_workspace_action_whose_label_reads_as_explain_however_written_is_refused() {
+    // #9813: the first word as a person reads it, not as its bytes are.
+    for label in [
+        "Explain: web",
+        "«Explain» web",
+        "Explain… web",
+        "  explain web",
+        "\u{200b}Explain web",
+        "Ex\u{200b}plain web",
+        // #9960: a blank cell that is no space is read both as a gap inside the word and as the
+        // space that ends it, and either reading is enough.
+        "Ex\u{2800}plain web",
+        "\u{2800}Explain web",
+        "Explain\u{2800}web",
+        "Explain\u{2800}this repo",
+        "Explain\u{3164}web",
+        "Explain\u{ffa0}web",
+        "Explain\u{115f}web",
+        "Explain\u{1160}this repo",
+        "\u{c9}xplain web",
+        "E\u{301}xplain web",
+        "\u{415}xplain web",
+    ] {
+        let parsed = parse(
+            "ops",
+            "tour",
+            &format!("---\nlabel: \"{label}\"\non: persona, workspace\n---\n\nDo it.\n"),
+        );
+        assert!(parsed.action.is_none(), "{label:?}");
+        assert!(
+            errors(&parsed)
+                .iter()
+                .any(|said| said.contains("starts with Explain")),
+            "{label:?}: {:?}",
+            errors(&parsed)
+        );
+    }
+}
+
+#[test]
 fn explain_is_a_label_s_own_word_off_a_workspace_and_inside_another_word() {
     for (label, on) in [
         ("Explain this role", "persona, plane"),

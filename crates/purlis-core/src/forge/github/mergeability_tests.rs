@@ -118,3 +118,30 @@ fn a_heads_read_says_a_request_conflicts_only_where_github_says_so() {
         assert_eq!(at.conflicts, conflicts, "{mergeable} {state}");
     }
 }
+
+/// **A closed request is no conflict, though GitHub may still say it is `dirty`** (#9845): it
+/// is settled, so the person is never told to merge its base in.
+#[test]
+fn a_closed_request_github_still_says_is_dirty_is_no_conflict() {
+    for (state, conflicts) in [("closed", false), ("open", true)] {
+        let out = json!({"number": 12, "title": "Add the parser", "user": {"login": "octo"},
+                         "head": {"sha": "1111111111111111111111111111111111111111"},
+                         "base": {"ref": "main", "repo": {"allow_merge_commit": true}},
+                         "state": state, "mergeable": false, "mergeable_state": "dirty"});
+        let exchange = json!({"call": {"endpoint": {"rest": {"method": null,
+                                                             "path": "repos/acme/api/pulls/12"}},
+                                       "fields": []},
+                              "reply": {"code": 0, "out": out.to_string()}});
+        let text = json!({"source": "GitHub REST", "exchanges": [exchange]});
+        let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
+        let github = Forge::default_of(Kind::GitHub).backend_over(recorded);
+        let pr = crate::forge::pr::Pr {
+            number: 12,
+            url: String::new(),
+        };
+        let at = github
+            .head(&Caller::window(), "acme/api", &pr)
+            .expect("the head reads");
+        assert_eq!(at.conflicts, conflicts, "{state}");
+    }
+}
