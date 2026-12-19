@@ -133,7 +133,7 @@ const VALUE_KEYS: [&str; 3] = ["key", "as", "optional"];
 pub const MOST_VALUES: usize = 16;
 
 /// The longest tool name read.
-const MOST_NAME: usize = 64;
+pub(crate) const MOST_NAME: usize = 64;
 
 /// How a tool's value is handed to its program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
