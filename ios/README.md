@@ -50,13 +50,17 @@ on `unsafe` written by hand there, and on UniFFI used by any crate but `bridge/`
 ## Pairing
 
 As ADR 0136 §4 has it. The page asks `pair`; Swift scans the code (`Scanner.swift`), and Rust reads
-it, so the pairing code stays in Rust. Swift then makes this phone's keys for that computer and
-keeps them before it connects (`Keys.swift`): the link key in the Keychain, on this device only,
-and the device and signing keys in the Secure Enclave, the signing key usable only after the
-phone's unlock. Swift carries the connection with Network's TCP (`Pairer.swift`); every byte on it
-is Rust's `Pairing`: the WebSocket upgrade, the hello, Noise `XKpsk0` and the sealed frames. The
-page hears the six digits only once the computer waits for them, then `paired` or why not. A
-pairing that does not pair forgets its keys. Remove pairing forgets them on the phone; the computer
+it, so the pairing code stays in Rust, and a code naming an address outside a private network is
+refused before a key is made. Swift then makes a key set for that computer and keeps it aside
+before it connects (`Keys.swift`): the link key in the Keychain, on this device only, and the
+device and signing keys in the Secure Enclave, the signing key usable only after the phone's
+unlock. Swift carries the connection with Network's TCP, never over a cellular network
+(`Pairer.swift`); every byte on it is Rust's `Pairing`: the WebSocket upgrade, the hello, Noise
+`XKpsk0` and the sealed frames. The page hears the six digits only once the computer waits for
+them, then `paired` or why not. Only a pairing that pairs takes the place of the one the phone
+had; one that does not forgets its own key set, unless the phone introduced itself and the
+connection ended before the computer said, when the set is kept for #9912's ordinary link to find
+out (ADR 0136 §4, step 10). Remove pairing forgets it on the phone; the computer
 keeps its record until the person removes it there, and the signed removal over the link is
 #9912's.
 - Nothing the page keeps outlives the app's run.

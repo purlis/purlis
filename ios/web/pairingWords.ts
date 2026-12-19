@@ -28,6 +28,8 @@ const WORDS: Record<Exclude<PairingEnded, "refused" | "went_away">, string> = {
   keys_failed:
     "This phone could not make or keep its keys for your computer. Restart the phone, then pair again.",
   not_a_code: "This is not a purlis pairing code. On your computer, choose Pair a phone.",
+  not_private:
+    "This code names an address outside a private network, and purlis pairs only on your own network. Choose that network for phones on your computer, then make a new code.",
 };
 
 /**
@@ -42,7 +44,7 @@ export function endedSaid(why: PairingEnded, said: string | undefined, afterNumb
   }
   if (why === "went_away") {
     return afterNumber
-      ? "The connection ended before your computer said this phone is paired. If your computer lists this phone under Paired phones, remove it there, then pair again."
+      ? "The connection ended before your computer said whether this phone is paired. If your computer lists it under Paired phones, it is paired."
       : "The connection to your computer ended before pairing finished. Make a new code on your computer and scan it.";
   }
   return WORDS[why];

@@ -57,7 +57,8 @@ export type PairingEnded =
   | "no_passcode"
   | "unlock_cancelled"
   | "keys_failed"
-  | "not_a_code";
+  | "not_a_code"
+  | "not_private";
 
 /** What a step of pairing came to. */
 export type PairingSaid =

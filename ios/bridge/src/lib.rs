@@ -25,6 +25,8 @@ pub enum BridgeError {
     NotTheProtocols,
     #[error("this is not a pairing code")]
     NotAPairingCode,
+    #[error("this pairing code names an address outside a private network")]
+    NotOnAPrivateNetwork,
     #[error("a link key is 32 bytes")]
     NotALinkKey,
     #[error("the system gave no random bytes")]
@@ -65,6 +67,13 @@ pub fn read_snapshot(json: String) -> Result<SnapshotRead, BridgeError> {
 #[uniffi::export]
 pub fn is_pairing_code(text: String) -> bool {
     Scanned::read(&text).is_some()
+}
+
+/// Whether the pairing code `text` names an address on a private network, the only place a
+/// route listens (ADR 0136 §1). A code that names any other is refused before a key is made.
+#[uniffi::export]
+pub fn pairing_code_is_on_a_private_network(text: String) -> bool {
+    Scanned::read(&text).is_some_and(|read| pairing::on_a_private_network(read.address))
 }
 
 #[cfg(test)]

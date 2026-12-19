@@ -9,6 +9,7 @@
 //! **The pairing code never leaves Rust**: it is read from the scanned text here, used as the
 //! handshake's pre-shared key, and wiped when the pairing is dropped.
 
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use purlis_client_protocol::pairing::{Introduction, Scanned};
@@ -109,6 +110,9 @@ impl Pairing {
     #[uniffi::constructor]
     pub fn new(scanned: String, link_key: Vec<u8>) -> Result<Arc<Self>, BridgeError> {
         let read = Scanned::read(&scanned).ok_or(BridgeError::NotAPairingCode)?;
+        if !on_a_private_network(read.address) {
+            return Err(BridgeError::NotOnAPrivateNetwork);
+        }
         let private: [u8; 32] = link_key
             .as_slice()
             .try_into()
@@ -261,6 +265,7 @@ impl Going {
                 }
                 Heard::NotPaired { why } => {
                     self.stage = Stage::Ended;
+                    let why = shown(&why);
                     let why = if why == CODE_USED {
                         PairingEnded::CodeUsed
                     } else {
@@ -272,6 +277,41 @@ impl Going {
             step.events.push(event);
         }
         Ok(())
+    }
+}
+
+/// The most characters of the home's words for why it did not pair that the phone shows.
+const MOST_SAID_CHARS: usize = 200;
+
+/// The home's words `said` as the phone shows them: one line of at most [`MOST_SAID_CHARS`], with
+/// no control or direction characters.
+fn shown(said: &str) -> String {
+    let hidden = |one: char| {
+        one.is_control()
+            || matches!(one, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    said.chars()
+        .map(|one| if one.is_whitespace() { ' ' } else { one })
+        .filter(|one| !hidden(*one))
+        .take(MOST_SAID_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// **Whether `address` is on a private network** (ADR 0136 §1 and §5): a home or office range, a
+/// range a private network such as a VPN deals out, or a link's own. A route is never anywhere
+/// else, so a code naming any other address is no route's.
+pub fn on_a_private_network(address: IpAddr) -> bool {
+    match address.to_canonical() {
+        IpAddr::V4(four) => {
+            let [first, second, ..] = four.octets();
+            four.is_private() || four.is_link_local() || (first == 100 && second & 0xC0 == 64)
+        }
+        IpAddr::V6(six) => {
+            let first = six.segments()[0];
+            first & 0xFE00 == 0xFC00 || first & 0xFFC0 == 0xFE80
+        }
     }
 }
 

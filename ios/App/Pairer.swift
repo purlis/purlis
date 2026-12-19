@@ -5,11 +5,12 @@ import Foundation
 import Network
 import UIKit
 
-/// **Pairs this phone with a computer** (#9911, ADR 0136 §4): scans the computer's code, makes
-/// this phone's keys for it and keeps them with what it read, before it connects; carries the
-/// connection with Network's TCP, the bytes on it all Rust's (`Pairing`); signs with the Secure
-/// Enclave's keys, the signing key after the phone's unlock; shows the number once the computer
-/// waits for it; and keeps the pairing, or forgets the keys of one that did not pair.
+/// **Pairs this phone with a computer** (#9911, ADR 0136 §4): scans the computer's code, makes a
+/// key set for it and keeps it aside, with what it read, before it connects; carries the
+/// connection with Network's TCP, never over a cellular network, the bytes on it all Rust's
+/// (`Pairing`); signs with the Secure Enclave's keys, the signing key after the phone's unlock;
+/// shows the number once the computer waits for it; and makes the pairing the computer's once it
+/// is paired. A pairing that does not pair leaves the one the phone had.
 ///
 /// The page asks in two steps, each answered when it has come to something: `pair` scans and goes
 /// as far as the number, and `pairWait` waits for the person to type it on the computer.
@@ -39,18 +40,30 @@ final class Pairer {
                 return ["says": "cancelled"]
             }
         }
+
+        /// Whether nothing comes after it.
+        var isLast: Bool {
+            switch self {
+            case .number: return false
+            default: return true
+            }
+        }
     }
 
     private let keys: Keys
+    private let connectsWithin: TimeInterval
     private var going: Going?
 
-    init(keys: Keys = .standard) {
+    /// `connectsWithin` is how long the connection may take to open: the system may first ask the
+    /// person to let the app use the local network.
+    init(keys: Keys = .standard, connectsWithin: TimeInterval = 60) {
         self.keys = keys
+        self.connectsWithin = connectsWithin
     }
 
     /// The computers this phone is paired with, as the page shows them.
     func paired() -> [[String: Any]] {
-        keys.homes().filter(\.paired).map(Self.shown)
+        keys.homes().filter { $0.device != nil }.map(Self.shown)
     }
 
     nonisolated static func shown(_ home: PinnedHome) -> [String: Any] {
@@ -79,39 +92,51 @@ final class Pairer {
     /// Pairs with the computer the scanned `text` names, as far as the number to show.
     func pair(scanned text: String) async -> Outcome {
         cancel()
+        guard isPairingCode(text: text) else { return .ended("not_a_code", said: nil) }
+        guard pairingCodeIsOnAPrivateNetwork(text: text) else {
+            return .ended("not_private", said: nil)
+        }
         let linkKey = keys.makeLinkKey()
         guard let pairing = try? Pairing(scanned: text, linkKey: linkKey) else {
             return .ended("not_a_code", said: nil)
         }
-        let read = pairing.home()
-        // A computer paired again is paired as a new phone, with new keys.
-        keys.forget(read.home)
-        let pinned = PinnedHome(
-            home: read.home, key: read.key, address: read.address, port: read.port)
+        let id: String
         do {
-            try keys.makeEnclaveKeys(for: read.home)
-            try keys.keepLinkKey(linkKey, for: read.home)
-            try keys.pin(pinned)
+            id = try keys.makeKeySet(linkKey: linkKey)
         } catch Keys.Failure.noPasscode {
-            keys.forget(read.home)
             return .ended("no_passcode", said: nil)
         } catch {
-            keys.forget(read.home)
             return .ended("keys_failed", said: nil)
         }
-        let going = Going(pairing: pairing, pinned: pinned, keys: keys)
+        let read = pairing.home()
+        let pinned = PinnedHome(
+            home: read.home, key: read.key, address: read.address, port: read.port, keys: id)
+        do {
+            try keys.pinAside(pinned)
+        } catch {
+            keys.forgetAside(pinned)
+            return .ended("keys_failed", said: nil)
+        }
+        let going = Going(
+            pairing: pairing, pinned: pinned, keys: keys, connectsWithin: connectsWithin)
         self.going = going
         going.start()
-        return await going.next()
+        return took(await going.next(), from: going)
     }
 
     /// Waits for the person to type the number on the computer.
     func pairWait() async -> Outcome {
         guard let going else { return .cancelled }
-        return await going.next()
+        return took(await going.next(), from: going)
     }
 
-    /// Ends the pairing under way, and forgets its keys.
+    /// Lets go of a pairing that has come to its end.
+    private func took(_ outcome: Outcome, from ended: Going) -> Outcome {
+        if outcome.isLast, going === ended { going = nil }
+        return outcome
+    }
+
+    /// Ends the pairing under way.
     func cancel() {
         going?.end(.cancelled)
         going = nil
@@ -120,10 +145,11 @@ final class Pairer {
 
 /// **One pairing under way**: its connection, and what it came to, for the page to take.
 @MainActor
-private final class Going {
+final class Going {
     private let pairing: Pairing
     private var pinned: PinnedHome
     private let keys: Keys
+    private let connectsWithin: TimeInterval
     private let connection: NWConnection
     private var outcomes: [Pairer.Outcome] = []
     private var waiting: CheckedContinuation<Pairer.Outcome, Never>?
@@ -132,13 +158,17 @@ private final class Going {
     /// How long a pairing may take, from the scan: the computer's code lives two minutes.
     private static let within: TimeInterval = 150
 
-    init(pairing: Pairing, pinned: PinnedHome, keys: Keys) {
+    init(pairing: Pairing, pinned: PinnedHome, keys: Keys, connectsWithin: TimeInterval) {
         self.pairing = pairing
         self.pinned = pinned
         self.keys = keys
+        self.connectsWithin = connectsWithin
+        let parameters = NWParameters.tcp
+        // A route is on the person's own network, never reached over a cellular one.
+        parameters.prohibitedInterfaceTypes = [.cellular]
         let port = NWEndpoint.Port(rawValue: pinned.port) ?? .any
         connection = NWConnection(
-            host: NWEndpoint.Host(pinned.address), port: port, using: .tcp)
+            host: NWEndpoint.Host(pinned.address), port: port, using: parameters)
     }
 
     func start() {
@@ -146,15 +176,24 @@ private final class Going {
             MainActor.assumeIsolated { self?.moved(to: state) }
         }
         connection.start(queue: .main)
+        // Waiting is not the end: the system may be asking the person about the local network.
+        DispatchQueue.main.asyncAfter(deadline: .now() + connectsWithin) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if case .ready = self.connection.state { return }
+                self.end(.ended("unreachable", said: nil))
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.within) { [weak self] in
             MainActor.assumeIsolated { self?.end(.ended("went_away", said: nil)) }
         }
     }
 
-    /// The next thing the pairing came to.
+    /// The next thing the pairing came to. One step is waited for at a time: a second asking
+    /// while one waits is answered at once.
     func next() async -> Pairer.Outcome {
         if !outcomes.isEmpty { return outcomes.removeFirst() }
-        if over { return .cancelled }
+        if over || waiting != nil { return .cancelled }
         return await withCheckedContinuation { continuation in
             // Run at once, on the main actor this was called on.
             MainActor.assumeIsolated { waiting = continuation }
@@ -170,12 +209,18 @@ private final class Going {
         }
     }
 
-    /// Ends it with `outcome`; a pairing that did not pair forgets its keys.
+    /// Ends it with `outcome`. A pairing that did not pair forgets its key set, unless the phone
+    /// introduced itself and the connection ended before the computer said: then the computer may
+    /// have paired it, and an ordinary link is how to find out (ADR 0136 §4, step 10).
     func end(_ outcome: Pairer.Outcome) {
         guard !over else { return }
         over = true
         connection.cancel()
-        if case .paired = outcome {} else { keys.forget(pinned.home) }
+        switch outcome {
+        case .paired: break
+        case .ended("went_away", _) where pinned.introduced: break
+        default: keys.forgetAside(pinned)
+        }
         told(outcome)
     }
 
@@ -184,8 +229,7 @@ private final class Going {
         case .ready:
             send(pairing.opening())
             receive()
-        // Waiting is no network to the computer, or the local network not allowed.
-        case .waiting, .failed:
+        case .failed:
             end(.ended("unreachable", said: nil))
         default:
             break
@@ -227,8 +271,9 @@ private final class Going {
                 pinned.service = service
                 pinned.host = host
                 pinned.pairedAt = Date()
+                pinned.introduced = false
                 do {
-                    try keys.pin(pinned)
+                    try keys.pair(pinned)
                     end(.paired(pinned))
                 } catch {
                     end(.ended("keys_failed", said: nil))
@@ -254,16 +299,15 @@ private final class Going {
     /// Signs the handshake with both Secure Enclave keys, off the main thread since the signing
     /// key waits for the person's unlock, and introduces the phone.
     private func sign(device deviceBytes: Data, signing signingBytes: Data) {
-        let (keys, home) = (keys, pinned.home)
+        let (keys, id) = (keys, pinned.keys)
         DispatchQueue.global(qos: .userInitiated).async {
             let signed = Result {
                 (
-                    deviceKey: try keys.publicKey(.device, for: home),
-                    device: try keys.sign(
-                        deviceBytes, with: .device, for: home, reason: ""),
-                    signingKey: try keys.publicKey(.signing, for: home),
+                    deviceKey: try keys.publicKey(.device, of: id),
+                    device: try keys.sign(deviceBytes, with: .device, of: id, reason: ""),
+                    signingKey: try keys.publicKey(.signing, of: id),
                     signing: try keys.sign(
-                        signingBytes, with: .signing, for: home,
+                        signingBytes, with: .signing, of: id,
                         reason: "Pair this phone with your computer")
                 )
             }
@@ -285,6 +329,8 @@ private final class Going {
                 name: UIDevice.current.name, app: Self.version)
             guard let introduction else { return end(.ended("not_understood", said: nil)) }
             send(introduction)
+            pinned.introduced = true
+            try? keys.pinAside(pinned)
         case .failure(let failure):
             let cancelled = (failure as? Keys.Failure) == .unlockCancelled
             end(.ended(cancelled ? "unlock_cancelled" : "keys_failed", said: nil))

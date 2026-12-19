@@ -427,6 +427,80 @@ fn a_text_that_is_no_pairing_code_makes_no_pairing() {
 }
 
 #[test]
+fn only_a_code_for_an_address_on_a_private_network_makes_a_pairing() {
+    let identity = home_identity();
+    let at = |address: &str| scanned(&identity).replace("192.168.8.23", address);
+    for private in [
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.2",
+        "100.100.1.1",
+        "169.254.1.1",
+        "fd00::1",
+        "fe80::1",
+        "::ffff:192.168.1.2",
+    ] {
+        assert!(
+            pairing_code_is_on_a_private_network(at(private)),
+            "{private}"
+        );
+        assert!(Pairing::new(at(private), vec![5; 32]).is_ok(), "{private}");
+    }
+    for public in [
+        "8.8.8.8",
+        "127.0.0.1",
+        "100.128.0.1",
+        "172.32.0.1",
+        "2001:db8::1",
+        "::1",
+    ] {
+        assert!(
+            !pairing_code_is_on_a_private_network(at(public)),
+            "{public}"
+        );
+        assert!(
+            matches!(
+                Pairing::new(at(public), vec![5; 32]),
+                Err(BridgeError::NotOnAPrivateNetwork)
+            ),
+            "{public}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_homes_words_for_why_are_shown_as_one_short_line_without_hidden_characters() {
+    let identity = home_identity();
+    let pairing = pairing(&identity);
+    let (phone_end, home_end) = tokio::io::duplex(1 << 17);
+    tokio::spawn(async move {
+        let code = PairingCode::from_bytes(CODE);
+        let mut link = home_link::answer(home_end, &identity, Some(&code))
+            .await
+            .unwrap();
+        let _ = link.heard().await.unwrap();
+        let why = format!("Not\u{202E} paired\n{}", "x".repeat(1000));
+        let refused = HomeSays::NotPaired { why };
+        link.say(&serde_json::to_vec(&refused).unwrap())
+            .await
+            .unwrap();
+    });
+    let seen = phone(&pairing, phone_end).await;
+    let Some(PairingEvent::Ended {
+        why: PairingEnded::Refused { said },
+    }) = seen.last()
+    else {
+        panic!("{seen:?}");
+    };
+    assert!(said.starts_with("Not paired xxx"), "{said}");
+    assert!(
+        said.chars().count() <= 200,
+        "{} characters",
+        said.chars().count()
+    );
+}
+
+#[test]
 fn a_text_that_is_no_snapshot_is_refused() {
     assert_eq!(
         read_snapshot("{}".into()),
