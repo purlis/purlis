@@ -879,7 +879,8 @@ fn a_tool_whose_program_is_one_no_tool_may_be_is_not_shown_or_allowed_and_says_w
     assert_eq!(names, ["kubectl"]);
     assert_eq!(shown.refused.len(), 1, "{:?}", shown.refused);
     assert!(
-        shown.refused[0].starts_with("devops's tool fetch runs nothing: fetch runs whatever"),
+        // It names the program found, through the link (#6966).
+        shown.refused[0].starts_with("devops's tool fetch runs nothing: zsh runs whatever"),
         "{:?}",
         shown.refused
     );
