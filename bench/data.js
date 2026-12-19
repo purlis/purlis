@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797708429511,
+  "lastUpdate": 1797724401255,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81270,6 +81270,48 @@ window.BENCHMARK_DATA = {
             "value": 102.109085,
             "unit": "ms",
             "extra": "median of 5 runs: 100.642, 102.031, 102.109, 102.117, 102.639 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8bd0d9880ad017d1d2b996bda1cbf2d84516854f",
+          "message": "With no window, a held end of turn settles on any end of a turn, is heard once, and lapses on time (#10031)\n\n* Tests: a held end of turn with no window, settled on any end of a turn, heard once, lapsed on time\n\nThe tests first, with the behaviour as it is: a dispatcher whose turn an\nAPI error or a clear ends leaves its task's held end held; a line the\nwindow moved on before it went is heard a second time on the host's\nboard; and with no window a wait on a chat's own work never lapses\n(`KeptBoard::lapse_due` is a stub here). All but the one that guards a\nline the window never moved on are expected to fail.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7WXV67EXKR2CMYM4176WS7\nPurlis-Persona: steward\n\n* With no window, a held end of turn settles on any end of a turn, a line is heard once, and a wait on a chat's own work lapses on time (#2244)\n\nThe host settled its board only after a Stop or a Notification heard\nwith no window, so a task's end held on its dispatcher stayed held when\nthat dispatcher's turn ended on an API error (StopFailure), a clear or\nresume in the middle of it, or a SessionEnd. The board now settles\nwhenever a chat leaves running, whatever line moves it out; the record\nis still read for a chat's own end only on a Stop or a Notification, as\nthe window reads it.\n\nA line the window moved on before it went, unreplied, was heard again\non the host's board, so a refused commit was raised twice and a\nbackground turn read as the person's reply. The host keeps each report\nand refused commit it hands on until the window replies, marks the one\neach move the window tells was made for, and hears an unreplied line\nonly where the window never moved on it.\n\nWith no window, a wait on a chat's own work with a limit never lapsed:\nonly the window timed it. The host now keeps one timer for each such\nwait while no window holds the project, and hands them back as a window\ngoes.\n\nThe lapse tests read the board without taking it as a window does,\nsince a window that takes it now holds the project.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7WXV67EXKR2CMYM4176WS7\nPurlis-Persona: steward\n\n* KeptBoard::handing_on's doc names no private method\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7WXV67EXKR2CMYM4176WS7\nPurlis-Persona: steward\n\n* A handed line keeps its report boxed, and the kept board borrows without an explicit deref\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7WXV67EXKR2CMYM4176WS7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T23:13:00Z",
+          "tree_id": "aa5a74f6878d0ba03e0e2ca63b5466124077be51",
+          "url": "https://github.com/purlis/purlis/commit/8bd0d9880ad017d1d2b996bda1cbf2d84516854f"
+        },
+        "date": 1797724391477,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5659845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.549, 0.560, 0.566, 0.569, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.271646,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.253, 16.272, 16.308, 16.344 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.667652,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.446, 100.552, 100.668, 100.838, 101.552 ms"
           }
         ]
       }
