@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797689346550,
+  "lastUpdate": 1797693770237,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80934,6 +80934,48 @@ window.BENCHMARK_DATA = {
             "value": 102.11344600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.835, 101.832, 102.113, 102.246, 103.340 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8aa6b9dd21ebb85f922c16b42065e28f4d136549",
+          "message": "Pair from the iPhone app: scan, keep the keys, show the number (#9911) (#10013)\n\n* Spec: the phone inbox, and ADR 0134: a project has one home (#9754)\n\nThe phone inbox spec (docs/phone-inbox.md), the words home, client and relay in\nCONTEXT.md beside runner, ADR 0134, and ADR 0068 amended for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA097S34J5KA664TJFS01A7Y\nPurlis-Persona: steward\n\n* ADR 0135 (proposed): a client reads a snapshot, follows changes from a cursor, and acts once (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home's time on a quiet stream; a reused id with other words is refused (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: a client may reply to a chat's question it was sent whole (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home enforces the client's limits, and late or repeated actions are bounded (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Spec, ADR 0134 and its terms: marks, offline answers, the phone's key and wording (#9754)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0135 accepted: an Allow is never queued, quiet is per client, and a phone unlocks before acting (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0136 (proposed): a phone is paired once by a code and reaches its home only by its own key (#9758, #9759, #9760)\n\nThreat model, what the home enforces, pairing by QR and a number typed on the computer,\nthe phone's three keys and removal, what listens and when, how a sandboxed chat is kept\nout, and the tests that would prove each rule. Revised after an adversarial review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA0ANS6EVS4YVYSEHC78TQ9H\nPurlis-Persona: steward\n\n* ADR 0136 accepted (#9758, #9759, #9760)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Pair from the iPhone app: scan, keep the keys, show the number (#9911)\n\nThe phone's own copy of the pairing link in ios/bridge: the WebSocket\nupgrade, the hello, Noise XKpsk0 and the sealed frames, with no socket,\ntested against the home's own hostlink::phone::answer. Swift scans the\ncode, makes the link key in the Keychain (this device only) and the\ndevice and signing keys in the Secure Enclave, carries the connection\nwith Network's TCP, and keeps the pairing or forgets the keys of one\nthat did not pair. A used, expired or absent code says which. Remove\npairing forgets it on the phone; the signed removal over the link is\n#9912's. action_bytes and signature_holds go: pairing needs neither.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R5AGWBWAJ0DDTDGGBREG3\nPurlis-Persona: steward\n\n* Pairing keeps the pairing it had until a new one pairs (#9911)\n\nA new code's keys are made as a key set of their own and kept aside;\nonly a pairing that pairs takes the place of the one the phone had. A\nphone that introduced itself and did not hear back keeps its key set,\nfor an ordinary link to find out (ADR 0136 §4, step 10). A code is taken\nonly for an address on a private network, and the connection is never\nmade over a cellular one. A connection waiting to open is given time,\nfor the local network question. The computer's words are shown as one\nshort line. A finished pairing is let go, and a second wait is answered\nat once. The tests make keys in software where the simulator has no\nSecure Enclave, so each reaches the step its name says.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R5AGWBWAJ0DDTDGGBREG3\nPurlis-Persona: steward\n\n* The unsafe guard names the bridge's pairing dependencies (#9911)\n\nPairing adds serde, snow, sha1, sha2, base64, getrandom, zeroize,\nhttparse and tungstenite to the bridge, and purlis-session-protocol and\ntokio to its tests. Of these, only serde's derives and #[tokio::test]\nexpand in the bridge, and neither generator writes unsafe.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA78P8VZVWEPGCSHVJ4WTHH4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T14:37:51Z",
+          "tree_id": "71b12bdefda395d93367aec686661830f3859133",
+          "url": "https://github.com/purlis/purlis/commit/8aa6b9dd21ebb85f922c16b42065e28f4d136549"
+        },
+        "date": 1797693759603,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.567915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.562, 0.568, 0.572, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.219087000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.205, 16.215, 16.219, 16.306, 16.322 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.316352,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.712, 101.262, 101.316, 101.556, 102.033 ms"
           }
         ]
       }
