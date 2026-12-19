@@ -3390,7 +3390,7 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         name: "tidy up".to_owned(),
         persona: Some("steward".to_owned()),
         place: "alpha".to_owned(),
-        state: State::Waiting.say(),
+        state: State::Running.say(),
         age_secs: None,
         by_person: false,
         branch: None,
