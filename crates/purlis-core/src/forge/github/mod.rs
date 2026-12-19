@@ -880,8 +880,11 @@ impl Requests for GitHub {
             author: author.to_owned(),
             squash: repo["allow_merge_commit"] == Value::Bool(false)
                 && repo["allow_squash_merge"] == Value::Bool(true),
-            conflicts: record["mergeable_state"] == "dirty"
-                || record["mergeable"] == Value::Bool(false),
+            // A closed request is no conflict (#9845), though GitHub may still say `dirty`:
+            // it is settled, and the person is told so, never to merge its base in.
+            conflicts: record["state"] != "closed"
+                && (record["mergeable_state"] == "dirty"
+                    || record["mergeable"] == Value::Bool(false)),
         })
     }
 

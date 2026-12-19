@@ -642,6 +642,24 @@ describe("a chat's list (#4753)", () => {
     expect(rowsOf(restarts)[1].offer.reason).toBe("Policy keeps it.");
   });
 
+  it("puts what a chat without the sandbox passes on under Restart, by its persona (#7612)", () => {
+    const restartsOf = (runs: boolean) => {
+      const menu = menuOf(
+        { on: "chat", session: 7 },
+        world({ passOn: () => ({ persona: "steward", runs }) }).offers,
+      );
+      const restarts = menu.groups
+        .flatMap((group) => group.entries)
+        .find((entry) => entry.kind === "sub" && entry.key === "restart");
+      if (restarts?.kind !== "sub") throw new Error("no Restart ▸");
+      return rowsOf(restarts).map((row) => row.said);
+    };
+
+    expect(restartsOf(false)).toContain("Run its steward tasks without the sandbox…");
+    expect(restartsOf(true)).toContain("Keep its steward tasks sandboxed");
+    expect(restartsOf(true)).not.toContain("Run its steward tasks without the sandbox…");
+  });
+
   it("draws Hibernate as the first way to stop a chat, under Stop, in no danger colour (#7877)", () => {
     const menu = menuOf({ on: "chat", session: 7 }, world({ hibernatable: () => true }).offers);
     const top = menu.groups.flatMap((group) => group.entries);

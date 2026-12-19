@@ -279,6 +279,19 @@ const DRESS: Readonly<Record<string, Dress>> = {
     alone: "run",
   },
   "chat.sandbox": { said: SAID.restartInSandbox, slot: "run", under: "restart", alone: "run" },
+  // **What a chat without the sandbox passes on to its tasks** (#7612 part 2): under Restart ▸,
+  // which keeps the list ten rows at most, since it too is about how the chat runs.
+  "chat.passon": {
+    said: (offer) =>
+      offer.does.verb === "passOn"
+        ? offer.does.run
+          ? SAID.passOnRun(offer.does.persona)
+          : SAID.passOnKeep(offer.does.persona)
+        : unnamed(offer),
+    slot: "run",
+    under: "restart",
+    alone: "run",
+  },
   // **The first way to stop it** (#7877): it ends the program at a turn boundary and keeps the
   // conversation, which Restart chat picks up again, so it is under Stop ▸ and, as rule 4 has it
   // for a row that loses nothing, in no danger colour. The list stays ten rows at most.

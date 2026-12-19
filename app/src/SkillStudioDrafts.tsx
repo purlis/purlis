@@ -181,6 +181,12 @@ export function DraftPage({
     ...profiles.map((one) => ({ value: one.name, label: one.name })),
   ];
   const files = counted(draft.files.length, "file", "files");
+  // Accept and Discard are unavailable while either works, never disabled: the keyboard stays on
+  // the one pressed, for a refusal (#9835).
+  const whileBusy = { "aria-disabled": busy || undefined, "aria-busy": busy };
+  const discardIt = () => {
+    if (!busy) onDiscard(draft);
+  };
   const accept = local
     ? `Accept writes its ${files} into the ${label} skills, on this machine only.`
     : `Accept writes its ${files} into the ${label} skills, in one commit.`;
@@ -247,15 +253,17 @@ export function DraftPage({
                 children: "Discard",
                 variant: "danger",
                 "aria-label": `Discard ${draft.name}`,
-                isDisabled: busy,
-                onPress: () => onDiscard(draft),
+                ...whileBusy,
+                onPress: discardIt,
               }
             : {
                 children: "Accept",
                 "aria-label": `Accept ${draft.name}`,
-                isDisabled: busy,
+                ...whileBusy,
                 byReturn: false,
-                onPress: () => onAccept(draft),
+                onPress: () => {
+                  if (!busy) onAccept(draft);
+                },
               }
         }
         alternative={
@@ -265,8 +273,8 @@ export function DraftPage({
                 children: "Discard",
                 variant: "danger",
                 "aria-label": `Discard ${draft.name}`,
-                isDisabled: busy,
-                onPress: () => onDiscard(draft),
+                ...whileBusy,
+                onPress: discardIt,
               }
         }
       >

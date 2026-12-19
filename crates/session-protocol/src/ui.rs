@@ -402,6 +402,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "artifact_discuss",
     // Starts again.
     "restart_chat_without_sandbox",
+    // The person's answer on whether a chat's tasks are passed its start without the sandbox
+    // (#7612 part 2): it starts the tasks waiting on it, so only their press in the window.
+    "answer_pass_on",
     "restart_chat",
     "resume_ended_chat",
     // A chat moved to or from a pool's runner (#2048): a new run where it moves.
@@ -894,6 +897,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Why each open chat runs at its level (#5207): it says which levels wait, and the Confirm
     // it names is the window's alone.
     "chats_level_why",
+    // What each chat the person runs without the sandbox passes on (#7612 part 2): the question
+    // whose answer is the window's alone.
+    "chats_pass_on",
     // A browser started, watched and ended (#2012): a program started as the person, in their
     // own window. Chats get browser tools of their own later (#2013).
     "open_browser",

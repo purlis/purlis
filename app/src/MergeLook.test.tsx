@@ -38,6 +38,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
+  unaccepted: false,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -177,6 +178,21 @@ describe("who looked at a held merge's head (T1-41)", () => {
     );
     expect(notice().textContent).toContain(
       "This chat didn't push this head, by the pushes purlis recorded.",
+    );
+  });
+
+  it("says a merge was held only because this machine hasn't accepted the project's policy (#9845, #7779)", () => {
+    core();
+    const { rerender } = render(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ unaccepted: false })]} />,
+    );
+    expect(notice().textContent).not.toContain("isn't accepted");
+
+    rerender(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ unaccepted: true })]} />,
+    );
+    expect(notice().textContent).toContain(
+      "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.",
     );
   });
 
