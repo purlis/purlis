@@ -230,6 +230,7 @@ mod passon;
 mod pasteread;
 mod pausing;
 mod personas;
+mod phonereads;
 mod phones;
 mod piecefiles;
 mod pin;

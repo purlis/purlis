@@ -32,8 +32,13 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 
 /// The version this build speaks, as its major and minor. 1.0 (#9758): follow, act, the chats
 /// and the asks. 1.1 (#9764): each chat names the last turn it began ([`ChatShown::turn`]),
-/// which a message names.
-pub const VERSION: (u16, u16) = (1, 1);
+/// which a message names. 1.2 (#9913): what each screen of the phone shows, the names of chats
+/// and projects, finished work and the person's marks in the snapshot, and a chat's report and
+/// changes read one at a time ([`ReadOf`]).
+pub const VERSION: (u16, u16) = (1, 2);
+
+/// The version whose home sends names, finished work and marks, and answers a read (#9913).
+pub const READS: (u16, u16) = (1, 2);
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
 /// link.
@@ -51,6 +56,102 @@ pub enum FromClient {
     /// Do one thing, once. Its action is read on its own ([`read_act`]), so one this home cannot
     /// read is still answered by its `id`.
     Act { id: u64, act: serde_json::Value },
+    /// Read one long thing of a chat (1.2): answered by its `id` ([`FromHome::ReadAnswer`]).
+    Read { id: u64, read: ReadOf },
+}
+
+/// **What a client reads of a chat** (1.2, #9913): of the chat it names, in the run it saw, and
+/// only when it shows it ([`FromHome::ReadAnswer`]). Never part of a snapshot or a change, and
+/// never kept by the home.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadOf {
+    pub chat: String,
+    pub run: String,
+    pub what: Reads,
+}
+
+/// The long things of a chat a client may read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reads {
+    /// The chat's last message, in its own words.
+    Report,
+    /// What the chat's branch changed against the branch it was cut from.
+    Changes,
+}
+
+/// **What a read came to** (1.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reading {
+    /// The thing, with every value purlis handed out and every credential-shaped stretch masked.
+    Shown(ReadShown),
+    /// Not sent: purlis could not be sure every secret in it is masked. Open it on the computer.
+    OpenOnYourComputer {},
+    /// Too large to send whole: open it on the computer.
+    TooLarge {},
+    /// The chat, or the run named, is there no more.
+    Gone {},
+    /// This phone may not read it, or the home cannot now, and why.
+    Refused { why: String },
+}
+
+/// The thing a read shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadShown {
+    /// The chat's last message, Markdown, none where it has said nothing yet.
+    Report {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// Each file the branch changed, against `base`.
+    Changes {
+        base: String,
+        files: Vec<FileChanged>,
+    },
+}
+
+/// One file a chat's branch changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileChanged {
+    pub path: String,
+    /// `changed`, `added`, `deleted` or `renamed`, as the window marks a file (`ChangeMark`).
+    pub mark: String,
+    /// Where a renamed file came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub diff: DiffShown,
+}
+
+/// One file's change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum DiffShown {
+    /// Text: how many lines each side has, none where the file is absent, and each hunk with a
+    /// few lines of what did not change around it. Never a side whole.
+    Text {
+        base_lines: u32,
+        head_lines: u32,
+        hunks: Vec<Hunk>,
+    },
+    /// A side git would call binary.
+    Binary,
+    /// A side too large to draw, by its size in bytes.
+    TooLarge { bytes: u32 },
+}
+
+/// **One hunk, as a unified diff writes it**: where it starts on each side, counted from 1, how
+/// many lines it holds of each, and its lines, each led by `' '` where it did not change, `-`
+/// where only the base has it and `+` where only the head does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    pub lines: Vec<String>,
 }
 
 /// **Follow the home** from the cursor `since` where it can continue from it. A second follow
@@ -79,6 +180,8 @@ pub enum FromHome {
     Change(Box<Change>),
     /// What the action sent as `id` came to.
     Acted { id: u64, acted: Box<Acted> },
+    /// What the read sent as `id` came to (1.2).
+    ReadAnswer { id: u64, read: Box<Reading> },
 }
 
 /// **What a client draws its first screen from.**
@@ -96,6 +199,52 @@ pub struct Snapshot {
     pub now: u64,
     pub chats: Vec<ChatShown>,
     pub asks: Vec<AskShown>,
+    /// Finished work not looked at yet (1.2), newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finished: Vec<FinishedShown>,
+    /// The person's marks, as the computer has them (1.2).
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
+}
+
+/// **A chat that finished a turn** and waits for the person (1.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinishedShown {
+    /// The chat, by the id it is listed by.
+    pub chat: String,
+    /// The first line of what it said last, masked. None where it could not be masked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
+    /// When the home first saw it finished, in its time.
+    pub at: u64,
+}
+
+/// **The person's marks, as the computer has them** (1.2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    /// Quiet on the computer, and until when where it ends by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<Quiet>,
+    /// Away from the computer, and since when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub away: Option<Away>,
+}
+
+impl Marks {
+    pub fn is_empty(&self) -> bool {
+        self.quiet.is_none() && self.away.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quiet {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Away {
+    pub since: u64,
 }
 
 /// A chat, in summary.
@@ -113,6 +262,12 @@ pub struct ChatShown {
     pub run: Option<String>,
     /// `running` or `ended`.
     pub state: String,
+    /// Its name, as the window shows it (1.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its project's name (1.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
     /// The last turn it began, as the home names it (1.1): a message names it as the last turn
     /// it saw ([`Doing::Send`]). None where the home counts none of its turns, and such a chat
     /// takes no message.
@@ -188,6 +343,22 @@ pub enum Moved {
     },
     /// Nothing: on a quiet stream, the home's time, at a steady interval.
     Nothing {},
+    /// This chat finished, or is now as this says (1.2).
+    Finished(Box<FinishedShown>),
+    /// The chat `chat` waits as finished no more (1.2).
+    FinishedGone { chat: String },
+    /// The person's marks are now these (1.2).
+    Marks(Marks),
+}
+
+impl Moved {
+    /// Whether a client of `minor` knows it: one that does not is never sent it.
+    pub fn known_at(&self, minor: u16) -> bool {
+        match self {
+            Self::Finished(_) | Self::FinishedGone { .. } | Self::Marks(_) => minor >= READS.1,
+            _ => true,
+        }
+    }
 }
 
 /// **One action, made once** (ADR 0135 §4).

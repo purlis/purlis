@@ -52,6 +52,7 @@
 //! window is gone for a
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
+mod of_phone_reads;
 mod of_phones;
 
 use std::collections::{HashMap, HashSet};
@@ -785,6 +786,9 @@ struct State {
     asks: crate::asks::Book,
     /// The messages from phones handed to a window and not yet said of (#9764).
     deliveries: of_phones::Deliveries,
+    /// The phones' reads handed to a window and not yet answered, and what each window says a
+    /// phone's screens show of its projects (#9913).
+    phone_reads: of_phone_reads::Reads,
     /// The window that started this host, if one did.
     window: Option<Window>,
     /// Each project being saved, at the place it is held: one saver each (#2002, #2178).
@@ -826,6 +830,8 @@ struct Subscriber {
     phones: bool,
     /// Whether its link delivers a message from a phone (1.117, #9764): a window's.
     delivers: bool,
+    /// Whether its link masks and answers a phone's read (1.119, #9913): a window's.
+    reads: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -5414,6 +5420,15 @@ impl session::Host for Hosting {
                     .said(link_of(peer), question, outcome);
                 Ok(Answer::Done)
             }
+            Command::PhoneSummary { project, summary } => {
+                self.phone_summary(&project, summary, peer)
+            }
+            Command::PhoneRead { question, read } => {
+                self.state()
+                    .phone_reads
+                    .answered(link_of(peer), question, read);
+                Ok(Answer::Done)
+            }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
             Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
@@ -5505,6 +5520,8 @@ impl session::Host for Hosting {
             );
             // A message it took and did not say the end of: not known (#9764).
             state.deliveries.link_gone(link_of(peer));
+            // A read it took and did not answer, and what it said of its projects (#9913).
+            state.phone_reads.link_gone(link_of(peer));
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its
@@ -5570,6 +5587,8 @@ impl session::Host for Hosting {
                     && peer.scope().may(Power::Browser),
                 phones: peer.version() >= session::PAIRS_PHONES && peer.scope().may(Power::Phones),
                 delivers: peer.version() >= session::DELIVERS_MESSAGES
+                    && peer.scope().may(Power::HoldAsks),
+                reads: peer.version() >= session::READS_FOR_PHONES
                     && peer.scope().may(Power::HoldAsks),
             });
             if peer.scope() == Scope::LocalUi {

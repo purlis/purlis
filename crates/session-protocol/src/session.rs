@@ -807,9 +807,21 @@ use crate::view::{Limits, Views};
 /// A host before 1.118 ignores the field and git refuses such a bundle there, so a window sends
 /// one the history whole ([`CUTS_SHALLOW`]). A host says it cuts only where its code records a
 /// cut ([`Ability::CutsShallow`]).
+///
+/// 1.119 has the window give its host what a paired phone's screens show of a project
+/// (#9913): names, finished work and the person's marks ([`Command::PhoneSummary`]). A phone's
+/// read of a chat's report or changes is pushed to a window's link of 1.119 or later
+/// that holds the chat's project ([`Pushed::ReadForAPhone`], [`READS_FOR_PHONES`]), which masks
+/// it and answers with [`Command::PhoneRead`].
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 118,
+    minor: 119,
+};
+
+/// The version whose window answers a phone's read and gives what its screens show (#9913).
+pub const READS_FOR_PHONES: Version = Version {
+    major: 1,
+    minor: 119,
 };
 
 /// The version whose window delivers a message from a phone (#9764).
@@ -1479,6 +1491,20 @@ pub enum Command {
     /// ([`Pushed::DeliverMessage`], 1.117, #9764): [`AskOutcome::Done`] once it is kept for the
     /// chat's next turn. Answered [`Answer::Done`], also where nobody waits for it any more.
     MessageDelivered { question: u64, outcome: AskOutcome },
+    /// **What a paired phone's screens show of `project`** (1.119, #9913), as the window has it
+    /// now: it replaces what was given before. The window's alone, on its own host. Answered
+    /// [`Answer::Done`].
+    PhoneSummary {
+        project: String,
+        summary: crate::phones::PhoneSummary,
+    },
+    /// **The window's answer to the phone's read the host handed it** as `question`
+    /// ([`Pushed::ReadForAPhone`], 1.119, #9913). Answered [`Answer::Done`], also where nobody
+    /// waits for it any more.
+    PhoneRead {
+        question: u64,
+        read: crate::phones::PhoneRead,
+    },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -4223,6 +4249,10 @@ pub enum Pushed {
     /// ([`Command::MessageDelivered`]). This machine's own host's word alone, as
     /// [`Pushed::CarryAnswer`] is.
     DeliverMessage(crate::phones::MessageToDeliver),
+    /// **Read this for a phone** (1.119, #9913): pushed to a window's link that holds the chat's
+    /// project, which masks it and answers ([`Command::PhoneRead`]). This machine's own host's
+    /// word alone, as [`Pushed::CarryAnswer`] is.
+    ReadForAPhone(crate::phones::ReadForAPhone),
     /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
@@ -4370,6 +4400,8 @@ wire_words!(Command {
     HoldAsks => "hold_asks",
     AnswerCarried => "answer_carried",
     MessageDelivered => "message_delivered",
+    PhoneSummary => "phone_summary",
+    PhoneRead => "phone_read",
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
@@ -4473,7 +4505,9 @@ impl Command {
             Command::Answer { .. } => Power::Answer,
             Command::HoldAsks { .. }
             | Command::AnswerCarried { .. }
-            | Command::MessageDelivered { .. } => Power::HoldAsks,
+            | Command::MessageDelivered { .. }
+            | Command::PhoneSummary { .. }
+            | Command::PhoneRead { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
             | Command::PairPhone
@@ -4586,7 +4620,9 @@ impl Pushed {
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
-            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) => Some(Power::HoldAsks),
+            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) | Pushed::ReadForAPhone(_) => {
+                Some(Power::HoldAsks)
+            }
             Pushed::PhonesChanged {} => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
@@ -4676,6 +4712,7 @@ wire_words!(Pushed {
     AskChanged => "ask_changed",
     CarryAnswer => "carry_answer",
     DeliverMessage => "deliver_message",
+    ReadForAPhone => "read_for_a_phone",
     PhonesChanged => "phones_changed",
 });
 
@@ -5110,6 +5147,8 @@ impl Lane {
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }
+            // Nor the read a phone waits on (1.119).
+            | Command::PhoneRead { .. }
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5182,7 +5221,9 @@ impl Lane {
             | Command::LogEnd
             | Command::FollowAsks { .. } => Some(Lane::Subscription),
             // The later list of a project's asks is never overtaken by the one before it.
-            Command::HoldAsks { project, .. } => Some(Lane::Asks(project.clone())),
+            Command::HoldAsks { project, .. } | Command::PhoneSummary { project, .. } => {
+                Some(Lane::Asks(project.clone()))
+            }
             // The replies to one line keep their order: a command's frames, one after another.
             Command::ReplyHeard { heard, .. } => Some(Lane::Heard(*heard)),
             // A grade's answer and its steps keep their order: its end comes last.
@@ -5762,6 +5803,28 @@ impl Client {
     ) -> Result<(), CallError> {
         self.done(Command::MessageDelivered { question, outcome })
             .await
+    }
+
+    /// **Says what a paired phone's screens show of `project`** (1.119, #9913).
+    pub async fn phone_summary(
+        &self,
+        project: &str,
+        summary: crate::phones::PhoneSummary,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneSummary {
+            project: project.to_owned(),
+            summary,
+        })
+        .await
+    }
+
+    /// **Answers the phone's read the host handed this window** as `question` (1.119, #9913).
+    pub async fn phone_read(
+        &self,
+        question: u64,
+        read: crate::phones::PhoneRead,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneRead { question, read }).await
     }
 
     /// **The phones paired with the host** (1.116, #9758).
@@ -6952,6 +7015,7 @@ impl Subscribed {
                 | Pushed::AskChanged(_)
                 | Pushed::CarryAnswer(_)
                 | Pushed::DeliverMessage(_)
+                | Pushed::ReadForAPhone(_)
                 | Pushed::PhonesChanged {} => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));

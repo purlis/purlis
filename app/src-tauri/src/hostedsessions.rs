@@ -5319,6 +5319,34 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A phone's read of a chat (#9913): read and masked off the runtime, since a
+            // branch's changes are read from its clone.
+            Told::Pushed(Pushed::ReadForAPhone(read)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&read.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::phones::PhoneRead;
+                    let question = read.question;
+                    let answer = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_read_for_a_phone",
+                            "reading what a paired phone asked to see",
+                            move || Ok(here.read_for_a_phone(&read)),
+                        )
+                        .await
+                        .unwrap_or(PhoneRead::OpenOnYourComputer {}),
+                        None => PhoneRead::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::PhoneRead {
+                            question,
+                            read: answer,
+                        })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
@@ -6996,6 +7024,18 @@ impl crate::hostedasks::Host for AsksHost {
     ) -> Result<Answer, purlis_session_protocol::session::Refusal> {
         self.link.call_refused_within(command, within)
     }
+
+    fn reads_for_phones(&self) -> bool {
+        self.link.version() >= purlis_session_protocol::session::READS_FOR_PHONES
+    }
+
+    fn some_phone_paired(&self) -> bool {
+        matches!(
+            self.link
+                .call_refused_within(Command::Phones, Duration::from_secs(5)),
+            Ok(Answer::Phones(now)) if !now.phones.is_empty()
+        )
+    }
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.
@@ -8076,12 +8116,16 @@ impl SessionHost for HostedSessions {
 
     fn keeps_asks_of(&self, here: Arc<dyn crate::hostedasks::AsksHere>) {
         self.asks.kept_by(here);
+        // From now on what a phone's screens show of the project is given too (#9913).
+        self.asks_moved();
     }
 
     fn asks_moved(&self) {
-        let holding = self.holding();
-        self.asks
-            .moved(move |asks| AsksHost::reached(&holding, asks));
+        let (holding, now) = (self.holding(), self.holding());
+        self.asks.moved(
+            move |asks| AsksHost::reached(&holding, asks),
+            move |asks| AsksHost::there_now(&now, asks),
+        );
     }
 
     fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {
