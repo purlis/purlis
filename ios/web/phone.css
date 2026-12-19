@@ -15,26 +15,28 @@ body {
   font-family: var(--font-ui, system-ui);
 }
 
-.phone {
+/* The shell the pairing screens stand in (#9911). The live layout is `app/src/phone`'s own, in
+   `.phone-live`, so neither's places reach the other's. */
+.phone-shell {
   display: flex;
   flex-direction: column;
   block-size: 100dvh;
   overflow: hidden;
 }
 
-.phone-head {
+.phone-shell-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: calc(env(safe-area-inset-top) + var(--space-3)) var(--space-5) var(--space-3);
 }
 
-.phone h1 {
+.phone-shell h1 {
   margin: 0;
   font-size: var(--font-size-xl);
 }
 
-.phone-scroll {
+.phone-shell-scroll {
   flex: 1;
   min-block-size: 0;
   display: grid;
@@ -49,7 +51,7 @@ body {
   font-size: var(--font-size-sm);
 }
 
-.phone-foot {
+.phone-shell-foot {
   padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-3));
 }
 
@@ -73,4 +75,25 @@ body {
   font-size: calc(var(--font-size-xl) * 2);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.15em;
+}
+
+/* The live layout (#9912): the window's phone layout, the height of the screen, with this phone's
+   pairing under it. */
+.phone-live {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  overflow: hidden;
+}
+
+.phone-live > .phone {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.phone-live-foot {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-2));
 }

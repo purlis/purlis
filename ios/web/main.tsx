@@ -7,7 +7,7 @@ import "./phone.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { DEFAULT_THEME, drawIn } from "../../app/src/theme/theme";
-import { hello, pairing, type Hello } from "./bridge";
+import { hello, link, pairing, type Hello } from "./bridge";
 import { Inbox } from "./Inbox";
 
 // The theme a window comes up in, whole, in the bundle: the launch screen is its ground
@@ -21,7 +21,7 @@ function Phone() {
     // Outside the app nothing answers, and the line is left out.
     hello().then(setSaid, () => undefined);
   }, []);
-  return <Inbox hello={said} pairing={pairing} />;
+  return <Inbox hello={said} pairing={pairing} link={link} />;
 }
 
 createRoot(document.getElementById("root") as HTMLElement).render(

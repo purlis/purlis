@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** **One chat on a phone** (#9763): what it reported, in its own words, and the ways to what its
- *  branch changed and to its screen. Read only. */
+ *  branch changed and to its screen; and, while it runs, a message to it and its stop (#9912,
+ *  `ChatActs`). */
 import { useCallback } from "react";
 import { ChatText } from "../ChatText";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
-import type { Chat, Home } from "./home";
+import { ChatActs } from "./ChatActs";
+import type { Chat, Home, Unlock } from "./home";
 import { PhonePage, type Back } from "./Page";
 import { Reading } from "./Reading";
 import { ago, whole } from "./said";
@@ -19,6 +21,9 @@ export function ChatPage({
   now,
   back,
   report,
+  act,
+  unlock,
+  reached,
   onChanges,
   onScreen,
 }: {
@@ -30,6 +35,10 @@ export function ChatPage({
   now: number;
   back: Back;
   report: Home["report"];
+  act: Home["act"];
+  unlock: Unlock;
+  /** Whether the computer is reached now. */
+  reached: boolean;
   onChanges: () => void;
   onScreen: () => void;
 }) {
@@ -43,6 +52,7 @@ export function ChatPage({
         <Button onPress={onChanges}>See what changed</Button>
         <Button onPress={onScreen}>See its screen</Button>
       </ButtonRow>
+      <ChatActs chat={chat} reached={reached} act={act} unlock={unlock} />
       <section aria-labelledby="phone-report">
         <h3 id="phone-report" className="ui-text-heading">
           Report

@@ -26,6 +26,8 @@ struct PinnedHome: Codable, Equatable {
     /// The phone introduced itself and did not hear whether it was paired: its keys are kept, so
     /// an ordinary link can find out (ADR 0136 §4, step 10).
     var introduced = false
+    /// When it introduced itself: the computer may still confirm it until its pairing times out.
+    var introducedAt: Date?
 }
 
 /// **The phone's keys for each computer, and what it pinned of it** (ADR 0136 §6 and §8).
@@ -107,24 +109,48 @@ struct Keys {
     }
 
     /// **Makes `home` the computer's pairing**: what was paired with it before is forgotten, keys
-    /// and all, and the pairing under way is no longer aside.
+    /// and all, the pairing under way is no longer aside, and every other pairing kept aside for
+    /// the same computer goes with its keys, so none can come back in its place.
     func pair(_ home: PinnedHome) throws {
         let before = homes().first { $0.home == home.home }
         try keep(try JSONEncoder().encode(home), as: "\(home.home)/home")
         delete(account: "\(home.keys)/aside")
         if let before, before.keys != home.keys { forgetKeySet(before.keys) }
+        for other in aside() where other.home == home.home && other.keys != home.keys {
+            forgetAside(other)
+        }
     }
 
-    /// Forgets a pairing under way, keys and all.
+    /// **Makes a pairing kept aside the computer's, where nothing else is** (ADR 0136 §4, step 10):
+    /// it introduced itself and the computer let its keys in. Never in place of a pairing the phone
+    /// has: one that works stays, and the aside goes. Whether it became the pairing.
+    @discardableResult
+    func promote(_ pinned: PinnedHome) throws -> Bool {
+        guard !homes().contains(where: { $0.home == pinned.home }) else {
+            forgetAside(pinned)
+            return false
+        }
+        var paired = pinned
+        paired.introduced = false
+        paired.pairedAt = paired.pairedAt ?? Date()
+        try pair(paired)
+        return true
+    }
+
+    /// Forgets a pairing under way, keys and all, unless a pairing holds the same key set: then
+    /// only what was pinned aside goes, and the pairing keeps its keys.
     func forgetAside(_ home: PinnedHome) {
         delete(account: "\(home.keys)/aside")
+        guard !homes().contains(where: { $0.keys == home.keys }) else { return }
         forgetKeySet(home.keys)
     }
 
-    /// Forgets the pairing with the computer `home` on this phone: its keys and what was pinned.
+    /// Forgets the pairing with the computer `home` on this phone: its keys and what was pinned,
+    /// and every pairing kept aside for it, so a removed pairing never comes back.
     func forget(_ home: String) {
         for pinned in homes() where pinned.home == home { forgetKeySet(pinned.keys) }
         delete(account: "\(home)/home")
+        for pinned in aside() where pinned.home == home { forgetAside(pinned) }
     }
 
     /// Forgets every pairing under way that a run of the app left unfinished, and keeps those that
@@ -200,16 +226,23 @@ struct Keys {
 
     // MARK: The Keychain
 
+    /// Keeps `data` under `account`: updated in place where it is kept, so no moment holds
+    /// neither the old nor the new, and added where it is not.
     private func keep(_ data: Data, as account: String) throws {
-        delete(account: account)
-        let adding: [String: Any] = [
+        let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+        ]
+        let changed: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecAttrSynchronizable as String: false,
         ]
+        let updated = SecItemUpdate(item as CFDictionary, changed as CFDictionary)
+        if updated == errSecSuccess { return }
+        guard updated == errSecItemNotFound else { throw Failure.refused(updated) }
+        var adding = item.merging(changed) { _, new in new }
+        adding[kSecAttrSynchronizable as String] = false
         let status = SecItemAdd(adding as CFDictionary, nil)
         guard status == errSecSuccess else { throw Failure.refused(status) }
     }
