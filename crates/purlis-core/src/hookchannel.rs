@@ -496,6 +496,10 @@ impl KeptBoard {
         self.settle();
     }
 
+    /// Each wait on a chat's own work due by `now`, with no window there to end it on time.
+    /// Nothing yet: the tests that follow say what it is to do.
+    pub fn lapse_due(&self, _now: i64) {}
+
     /// What hands each line on through `hand_on`, the board moved by one no window took.
     pub fn handing_on(&self, hand_on: purlis_host::HandOn) -> crate::hookwire::relay::HandOn {
         let kept = self.clone();
