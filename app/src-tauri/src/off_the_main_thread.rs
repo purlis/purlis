@@ -344,6 +344,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "cancel_engine_download",
             // The phone commands ask the session host, as `build_slots` does (#9759, #9760).
             "cancel_phone_pairing",
+            "cancel_pass_on_task",
             "chat_blocks",
             "chat_branch_folder_skills",
             "chat_by_id",

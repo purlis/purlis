@@ -5289,6 +5289,31 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A message the person sent a chat from their phone (#9764): kept for the chat's next
+            // turn off the runtime, since it may type purlis's line into the chat.
+            Told::Pushed(Pushed::DeliverMessage(message)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&message.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let question = message.question;
+                    let outcome = match here {
+                        Some(here) => crate::off_the_window_background(
+                            "a_message_from_a_phone",
+                            "keeping a message the person sent from their phone",
+                            move || Ok(here.deliver(&message)),
+                        )
+                        .await
+                        .unwrap_or(AskOutcome::NotKnown {}),
+                        None => AskOutcome::Gone {},
+                    };
+                    let _ = client
+                        .call(Command::MessageDelivered { question, outcome })
+                        .await;
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).
@@ -7487,6 +7512,17 @@ impl SessionHost for HostedSessions {
             }
             _ => said(Err(HostUnknown::LinkLost)),
         }
+    }
+
+    /// The host's id of a chat on this machine's host. None from a runner's host: a phone
+    /// reaches only this machine's (#9764).
+    fn program_of(&self, id: u32) -> Option<String> {
+        if self.kept_on_the_runner {
+            return None;
+        }
+        lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone())
     }
 
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the

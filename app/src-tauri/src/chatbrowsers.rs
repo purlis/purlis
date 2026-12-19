@@ -556,6 +556,9 @@ pub struct PoolLoginWaits {
     pub since: u64,
     /// The person answered before, for the pool as it was: its definition or image changed.
     pub changed: bool,
+    /// The person opted it in, and purlis made a new seal key on this machine since, so it
+    /// cannot vouch for that opt-in (#9838). Never said as a change to the pool.
+    pub new_seal_key: bool,
 }
 
 /// **Told what becomes of a chat's browser for the event log** (#2842): under the chat of the
@@ -2915,13 +2918,14 @@ impl ChatBrowsers {
     ) -> Result<(), (String, bool)> {
         use purlis_core::poollogins::Standing;
         let pool = &bound.pool;
-        let changed = match self.pool_logins.standing(persona, identity, bound) {
+        let (changed, new_seal_key) = match self.pool_logins.standing(persona, identity, bound) {
             Standing::Allowed if !waited => return Ok(()),
             Standing::KeptOff => {
                 return Err((pool_login_kept_off_said(persona, login, pool), false));
             }
-            Standing::Allowed | Standing::Unasked => false,
-            Standing::Changed => true,
+            Standing::Allowed | Standing::Unasked => (false, false),
+            Standing::Changed => (true, false),
+            Standing::NewSealKey => (false, true),
         };
         let mut asks = self
             .pool_asks
@@ -2939,9 +2943,12 @@ impl ChatBrowsers {
                     identity: identity.to_owned(),
                     since: now,
                     changed,
+                    new_seal_key,
                 },
             );
         }
+        // A new seal key is said on the window's Ask alone (#9838): the chat is told it was
+        // asked, as of a login never answered.
         Err((pool_login_asked_said(persona, login, pool, changed), raised))
     }
 

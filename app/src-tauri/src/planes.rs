@@ -789,6 +789,14 @@ enum TaskScreens {
 }
 
 impl Held {
+    /// **Whether chat `chat` is still the one a phone saw as `program`** (#9764): the id this
+    /// machine's session host lists it by, which is what a phone is shown. Never the chat's own
+    /// id (ADR 0066): the host mints its own for each program, so the two differ for every chat
+    /// started here, and a chat that has the number since is another program.
+    pub(crate) fn is_the_chat_a_phone_saw(&self, chat: u32, program: &str) -> bool {
+        self.chats.sessions().program_of(chat).as_deref() == Some(program)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -3776,10 +3784,18 @@ impl MachineStore {
     }
 
     /// Forgets a project on this machine (ST-2): its recent, approval, pins and tabs. A
-    /// project that is gone from the disk is forgotten the same way.
-    pub fn forget(&self, root: &Path) -> Result<(), String> {
+    /// project that is gone from the disk is forgotten the same way. `open` is the project,
+    /// where this process holds it open: its tools' Allows are taken out through its own holder
+    /// of the answers, so one it holds for this run only goes too (#9840).
+    pub fn forget(&self, root: &Path, open: Option<&Held>) -> Result<(), String> {
         let config = self.store_home("forget a project")?;
-        match machine::forget_project(config, root) {
+        let forgot = match open {
+            Some(held) => {
+                machine::forget_project_with(config, root, held.browsers().pool_opt_ins())
+            }
+            None => machine::forget_project(config, root),
+        };
+        match forgot {
             Ok(true) => {
                 // A forgotten project's mark that a runner would not hold it goes (#2846).
                 crate::notheld::held(root);
@@ -4524,6 +4540,34 @@ impl crate::hostedasks::AsksHere for AsksOf {
             Ok(true) => AskOutcome::KeptForTheRetry {},
             Err(why) => AskOutcome::Refused { why },
         }
+    }
+
+    fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        use purlis_session_protocol::asks::AskOutcome;
+        let Some(held) = self.0.upgrade() else {
+            return AskOutcome::Gone {};
+        };
+        if !held.is_the_chat_a_phone_saw(message.chat, &message.program) {
+            return AskOutcome::Gone {};
+        }
+        // A message never answers an ask: one the chat waits on now is answered first.
+        let waits = held
+            .hooks
+            .asks()
+            .pending(std::time::Instant::now())
+            .iter()
+            .any(|raised| raised.chat == message.chat.to_string());
+        if waits {
+            return AskOutcome::Refused {
+                why: "this chat waits on a question, and a message never answers one. Answer it \
+                      first"
+                    .to_owned(),
+            };
+        }
+        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
     }
 }
 
@@ -6771,10 +6815,11 @@ impl Planes {
         }
     }
 
-    /// [`MachineStore::forget`].
+    /// [`MachineStore::forget`], through the project's own holder where it is open here.
     #[cfg(test)]
     pub fn forget(&self, root: &Path) -> Result<(), String> {
-        self.machine_store().forget(root)
+        self.machine_store()
+            .forget(root, self.held_at(root).as_deref())
     }
 
     /// [`MachineStore::revoke`].

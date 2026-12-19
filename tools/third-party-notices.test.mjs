@@ -5,7 +5,7 @@
 // graph and fixture folders, never the real lock: the real run needs every crate's source on
 // disk, which only the jobs that build the app have, and it runs there (`ci.yml`).
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -14,6 +14,7 @@ import {
   builtCrates,
   collect,
   fallbackFor,
+  PHONE,
   render,
   shippedCrates,
   shippedNpm,
@@ -399,4 +400,14 @@ test("the notices file names each text's packages, then gives the text", () => {
     text,
     /b 2\.0\.0 \(Rust crate, MIT\): it ships no licence file, so this is the standard MIT text; its authors: Ada\n-+\nMIT standard text\n/,
   );
+});
+
+// #9910: the phone's notices name what its own workspace builds, and nothing else of it is shipped.
+test("the iPhone app's shipped crates are its bridge's, in the one workspace it has", () => {
+  const repo = new URL("..", import.meta.url);
+  const workspace = readFileSync(new URL(PHONE.manifest, repo), "utf8");
+  assert.match(workspace, /^members = \["bridge"\]$/m);
+  const bridge = readFileSync(new URL("ios/bridge/Cargo.toml", repo), "utf8");
+  assert.deepEqual(PHONE.crates, [/^name = "([^"]+)"$/m.exec(bridge)[1]]);
+  assert.equal(PHONE.target, "aarch64-apple-ios");
 });

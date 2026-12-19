@@ -1634,6 +1634,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         pushed_here: false,
         performing: None,
         first_gaps: String::new(),
+        unaccepted: false,
     }
 }
 
@@ -1693,6 +1694,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 digest: a_held_merge(3)
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
+                unaccepted: false,
             },
             performing: None,
         }
@@ -2617,6 +2619,7 @@ fn a_runner_chats_browser_login_asks_whether_its_persona_may_log_in_on_the_pool(
         identity: "id-shop-login".into(),
         since: 1_700_000_000,
         changed: false,
+        new_seal_key: false,
     }];
 
     let asks = world.asks();
@@ -2638,6 +2641,50 @@ fn a_runner_chats_browser_login_asks_whether_its_persona_may_log_in_on_the_pool(
         "Wants its browser logged in with shop-login on pool builds, which runs on this \
          machine's Docker. Allow on pool builds fills steward's shop-login there from your \
          vault; the runner keeps none"
+    );
+}
+
+/// #9838: a login whose opt-in a new seal key broke asks again saying purlis made a new seal key
+/// on this machine, never that the pool changed; one with no reason says none.
+#[test]
+fn a_pool_logins_ask_after_a_new_seal_key_says_so_and_never_that_the_pool_changed() {
+    let waits = |changed: bool, new_seal_key: bool| crate::chatbrowsers::PoolLoginWaits {
+        session: 6,
+        persona: "steward".into(),
+        bound: purlis_core::poollogins::Bound {
+            pool: "builds".into(),
+            definition: "d".repeat(64),
+            image: "a".repeat(64),
+            runner: "01JB0RUNNER0000000000000000".into(),
+            runner_key: "ab".repeat(32),
+            runner_image: "a".repeat(64),
+            pod: String::new(),
+            engine: "this machine's Docker".into(),
+            marked: false,
+        },
+        login: "shop-login".into(),
+        identity: "id-shop-login".into(),
+        since: 1_700_000_000,
+        changed,
+        new_seal_key,
+    };
+    let said = super::pool_login(&waits(false, true)).says;
+    assert!(
+        said.starts_with(
+            "You allowed this before. Since then purlis made a new seal key on this machine"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("changed"), "{said}");
+    let plain = super::pool_login(&waits(false, false)).says;
+    assert!(
+        !plain.contains("seal key") && !plain.contains("changed"),
+        "{plain}"
+    );
+    let changed = super::pool_login(&waits(true, false)).says;
+    assert!(
+        changed.starts_with("Pool builds changed since you answered."),
+        "{changed}"
     );
 }
 
@@ -3859,6 +3906,7 @@ fn a_runner_chats_login_and_tool_are_vault_uses_naming_the_pool() {
         identity: "id-shop-login".into(),
         since: 1_700_000_000,
         changed: false,
+        new_seal_key: false,
     }];
     world.pool_tools = vec![crate::pooltools::PoolToolWaits {
         session: 7,

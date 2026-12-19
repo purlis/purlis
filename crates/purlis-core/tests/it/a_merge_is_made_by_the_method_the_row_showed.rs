@@ -24,6 +24,7 @@ impl MergeForge for Forge {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: *self.squash.lock().unwrap(),
+            conflicts: false,
         })
     }
 

@@ -313,6 +313,10 @@ pub struct MergeShown {
     /// The digest of what these facts show (`purlis_core::mergehold::Facts::digest`): Merge
     /// hands it back, and merges only while the ask shows the same.
     pub digest: String,
+    /// **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+    /// the committed policy lets the chat's merges through, and the row says Accept is what lets
+    /// them through here.
+    pub unaccepted: bool,
 }
 
 /// **What the person has seen of a merge's head** (T1-41, R-122), as its row says it.
@@ -402,6 +406,7 @@ impl MergeShown {
             since_viewed,
             pushed_here,
             digest: facts.digest(act),
+            unaccepted: false,
         }
     }
 }
@@ -816,6 +821,10 @@ pub enum AskSource {
     /// changes CI files or a fork. The chat did not do it: the person's two presses make it,
     /// with their own sign-in, on its card in Asks (`HeldActAsks`).
     HeldAct,
+    /// **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
+    /// runs without the sandbox asks once whether its own persona's tasks run without it too.
+    /// Run asks a second time first, and Keep them sandboxed is one press.
+    PassOn,
 }
 
 /// **The existing, checked path an ask is answered by** (#1690): the command the window
@@ -967,6 +976,16 @@ pub enum AnswerPath {
     /// `press_held_act` twice and `dont_held_act`, for held act `ask`, from its own card in Asks,
     /// which draws exactly what the core read and hands back its digest (#7685).
     HeldAct { ask: u32 },
+    /// `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
+    /// sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
+    /// core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+    /// by its name and the start of its brief: a chat's words, which the row draws as a list of
+    /// its own, apart from purlis's question, never spliced into it.
+    PassOn {
+        root: u32,
+        seen: Vec<u32>,
+        waiting: Vec<crate::passon::WaitingShown>,
+    },
     /// Nothing the window can send: the person answers in the chat.
     InItsPane,
 }
@@ -2301,14 +2320,17 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown::of(
-                &waits.facts,
-                key.base.as_str(),
-                waits.look.clone(),
-                waits.pushed_here,
-                waits.act,
-                waits.lock_changed(),
-            ),
+            facts: MergeShown {
+                unaccepted: waits.unaccepted,
+                ..MergeShown::of(
+                    &waits.facts,
+                    key.base.as_str(),
+                    waits.look.clone(),
+                    waits.pushed_here,
+                    waits.act,
+                    waits.lock_changed(),
+                )
+            },
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",
@@ -2386,6 +2408,104 @@ pub fn held_act(act: &crate::heldacts::HeldActShown) -> Shown {
         secret: None,
         run: None,
     }
+}
+
+/// The option id of Run on the question about a chat's tasks' sandbox (#9839).
+pub const PASS_ON_RUN: &str = "run";
+/// The option id of Keep them sandboxed on it.
+pub const PASS_ON_KEEP: &str = "keep";
+
+/// The key of root chat `root`'s question about its tasks' sandbox: one per root.
+fn pass_on_key(root: u32) -> String {
+    format!("pass-on:{root}")
+}
+
+/// **The question about a chat's tasks' sandbox, as one ask** (#7612 part 2, #9839), so the ✋
+/// counts it and triage, snoozing and grouping see it. Its chat's pane draws it too
+/// (`PassOnNotice`). `None` where it asks nothing: no task has asked yet, it was answered, or a
+/// policy keeps every task sandboxed, or no task waits on it now. Its words are purlis's alone:
+/// the tasks, a chat's words, are listed apart in its answer path. Never offered a rule, since
+/// the answer lives only with the root's run.
+pub fn pass_on(one: &crate::passon::PassOnShown, since: Option<i64>) -> Option<Shown> {
+    use crate::passon::PassOnState;
+    if one.held.is_some() || !matches!(one.state, PassOnState::Asked | PassOnState::Lapsed) {
+        return None;
+    }
+    // Nothing waits, so nothing is blocked: a lapsed question with no task is the pane's to offer,
+    // never a count in Asks or a notification that pushes the person toward an answer.
+    if one.waiting.is_empty() {
+        return None;
+    }
+    let count = one.waiting.len();
+    let question = if one.state == PassOnState::Lapsed {
+        format!(
+            "{name} runs without the sandbox. Nobody answered within {minutes} minutes, so its \
+             {persona} tasks started sandboxed. Run its {persona} tasks started from now without \
+             the sandbox too, until {name} restarts or closes?",
+            name = one.name,
+            persona = one.persona,
+            minutes = purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60,
+        )
+    } else {
+        format!(
+            "{name} runs without the sandbox and started {count} {tasks} as {persona}. Run its \
+             {persona} tasks without the sandbox too, until {name} restarts or closes? Tasks as \
+             other personas, and tasks on a pool, stay sandboxed.",
+            name = one.name,
+            persona = one.persona,
+            tasks = if count == 1 { "task" } else { "tasks" },
+        )
+    };
+    Some(Shown {
+        session: one.session,
+        ask: pass_on_key(one.session),
+        // purlis's question alone: the tasks, a chat's words, are the answer path's own list.
+        says: said_in_full(&question),
+        options: vec![
+            Offered {
+                id: PASS_ON_RUN.to_owned(),
+                label: format!("Run its {} tasks without the sandbox", one.persona),
+                allows: true,
+                preselected: None,
+                scope: None,
+                confirm: Some(said_in_full(&format!(
+                    "Run them without the sandbox? Each can read and write what you can, and so \
+                     can the {} tasks they start, until {} restarts or closes.",
+                    one.persona, one.name
+                ))),
+            },
+            Offered {
+                id: PASS_ON_KEEP.to_owned(),
+                label: "Keep them sandboxed".to_owned(),
+                allows: false,
+                preselected: None,
+                scope: None,
+                confirm: None,
+            },
+        ],
+        source: AskSource::PassOn,
+        chain: Vec::new(),
+        answer: AnswerPath::PassOn {
+            root: one.session,
+            seen: one.waiting.iter().map(|task| task.id).collect(),
+            waiting: one.waiting.clone(),
+        },
+        since: since.map(|at| u32::try_from(at).unwrap_or(u32::MAX)),
+        held_until: None,
+        expires: None,
+        blocks: None,
+        timed_out: None,
+        risk: None,
+        writes: None,
+        lines: None,
+        last_message: None,
+        login: None,
+        fill: None,
+        earlier_messages: None,
+        rule: None,
+        secret: None,
+        run: None,
+    })
 }
 
 /// The option id of a window-only refusal's one control: the press that clears it.
@@ -3082,17 +3202,29 @@ pub const POOL_LOGIN_ALLOW: &str = "allow";
 pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
     let pool = &waits.bound.pool;
     let (login, persona, engine) = (&waits.login, &waits.persona, &waits.bound.engine);
+    // Why it asks again, first: the pool changed, or purlis made a new seal key, which is no
+    // change to the pool and is said as itself (#9838).
+    let again = if waits.changed {
+        format!("Pool {pool} changed since you answered. ")
+    } else if waits.new_seal_key {
+        "You allowed this before. Since then purlis made a new seal key on this machine, so it \
+         cannot vouch for that answer and asks again. "
+            .to_owned()
+    } else {
+        String::new()
+    };
     // A cluster's words come last, so a long context cuts nothing of what Allow does.
     let says = if waits.bound.on_a_cluster() {
         format!(
-            "{}Wants its browser logged in with {login} on pool {pool}. Allow on pool {pool} \
+            "{again}Wants its browser logged in with {login} on pool {pool}. Allow on pool {pool} \
              fills {persona}'s {login} there from your vault; the runner is told to keep none. \
-             It runs on {engine}",
-            if waits.changed {
-                "Pool {pool} changed since you answered. ".replace("{pool}", pool)
-            } else {
-                String::new()
-            }
+             It runs on {engine}"
+        )
+    } else if waits.new_seal_key {
+        format!(
+            "{again}Wants its browser logged in with {login} on pool {pool}, which runs on \
+             {engine}. Allow on pool {pool} fills {persona}'s {login} there from your vault; the \
+             runner keeps none"
         )
     } else if waits.changed {
         format!(
@@ -5193,7 +5325,8 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             (waits, holds)
         })
         .collect();
-    let merges = held.merge_holds().every();
+    // Read as each row says it now: an ask held by an unaccepted policy is asked again (#9845).
+    let merges = crate::mergeholds::waiting_now(held);
     for one in &merges {
         since.insert(merge_key(one.session, &one.key), one.since);
     }
@@ -5457,6 +5590,12 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             .into_iter()
             .chain(task_questions)
             .chain(held_acts)
+            // What a chat without the sandbox asks about its tasks (#9839): one per root.
+            .chain(
+                crate::passon::shown(held)
+                    .iter()
+                    .filter_map(|one| pass_on(one, chats.pass_on().asked_since(one.session))),
+            )
             .filter(|ask| !chats.kept_from_the_window(ask.session))
             // The old `[harness_plugins]` keys: Needs you holds their Ask while the Skill studio
             // is on (#3689), so it is in the Inbox only while the studio is off.

@@ -27,6 +27,7 @@ import {
   pullRequestPathsOf,
   workflowNeeded,
   namedIn,
+  pathShips,
   scopesOf,
   scopesOfPath,
   shipsOf,
@@ -117,7 +118,6 @@ test("the window's sources run the web checks, the app and the scenarios, not Ru
   for (const path of [
     "app/src/App.tsx",
     "app/src/App.test.tsx",
-    "app/src/ui/button/Button.tsx",
     "app/src/settings/project.ts",
   ]) {
     assert.deepEqual(of([path]), window, path);
@@ -526,7 +526,6 @@ const WALK_ONLY_CODE = {
     "crates/purlis-core/src and app/src-tauri/src Rust",
   "crates/purlis-core/tests/it/every_named_limit_on_a_runners_path_is_sorted.rs":
     "crates/ and app/src-tauri/ Rust",
-  "crates/purlis-core/tests/it/seven_unsafe_blocks.rs": "crates/ and app/src-tauri/ Rust",
   "crates/purlis-core/tests/it/lock_acceptances_are_written_by_the_window_alone.rs":
     "crates/ and app/src-tauri/ Rust and manifests, and the root Cargo.toml (#9449)",
   "crates/purlis-core/tests/guard_oracle/main.rs":
@@ -785,7 +784,11 @@ test("a Rust change runs Rust, the app and the scenarios, not the web checks or 
     assert.deepEqual(of([path]), rustOnly, path);
   }
   assert.deepEqual(of(["crates/host/src/lib.rs", "changes/a-fix.md"]), rustOnly);
-  assert.deepEqual(of(["crates/host/src/lib.rs", "app/src/App.tsx"]), all, "with the window");
+  assert.deepEqual(
+    of(["crates/host/src/lib.rs", "app/src/App.tsx"]),
+    all.filter((scope) => scope !== "ios"),
+    "with the window",
+  );
   assert.deepEqual(of(["crates/host/src/lib.rs"], "merge_group"), all, "the queue runs it all");
 });
 
@@ -1883,4 +1886,42 @@ test("every file the guard oracle reads, and every reader path, is in the rust s
   // The check can fail: a doc the oracle came to read would not run it.
   assert.ok(!scopesOfPath("docs/guard-oracle.md", ciTools).has("rust"));
   assert.deepEqual([...oracleReadsIn('join("../../docs/guard-oracle.md")')], ["docs/guard-oracle.md"]);
+});
+
+// #9910: the iPhone app is a workspace and an Xcode project of its own. A change to it runs its
+// own job and the tools' tests, never a desktop job, and what its page and bridge are built from
+// runs it as well as what that path runs.
+test("a change to the iPhone app runs its own job and the tools' tests, not the desktop's", () => {
+  for (const path of [
+    "ios/App/Bridge.swift",
+    "ios/bridge/src/lib.rs",
+    "ios/Cargo.lock",
+    "ios/Purlis.xcodeproj/project.pbxproj",
+    "ios/web/Inbox.tsx",
+    "ios/test.sh",
+  ]) {
+    assert.deepEqual(of([path]), ["ios", "tools"], path);
+  }
+  assert.deepEqual(of(["ios/README.md", "docs/a.md"]), ["docs", "ios", "tools"]);
+  assert.deepEqual(of(["ios/App/Bridge.swift"], "merge_group"), all, "the queue runs it all");
+  assert.deepEqual(
+    scopesOf({ event: "pull_request", paths: ["ios/test.sh"], ciToolNames: CI_TOOLS, draft: true })
+      .scopes,
+    new Set(["tools"]),
+    "a draft runs no macOS job",
+  );
+});
+
+test("what the iPhone app is built from runs its job as well as its own scopes", () => {
+  assert.deepEqual(of(["app/src/ui/button/Button.tsx"]), [...window, "ios"].sort());
+  assert.deepEqual(of(["app/src/theme/motion.ts"]), [...window, "ios"].sort());
+  assert.deepEqual(of(["crates/client-protocol/src/lib.rs"]), [...rustOnly, "ios"].sort());
+  assert.deepEqual(of(["app/src/App.tsx"]), window, "the rest of the window does not");
+  assert.deepEqual(of(["crates/host/src/lib.rs"]), rustOnly, "nor the rest of the Rust");
+});
+
+test("a change to the iPhone app builds no desktop dev build", () => {
+  for (const path of ["ios/App/Bridge.swift", "ios/bridge/Cargo.toml", "ios/build.sh"]) {
+    assert.equal(pathShips(path), false, path);
+  }
 });

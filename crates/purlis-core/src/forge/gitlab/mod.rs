@@ -1051,7 +1051,9 @@ impl Requests for GitLab {
                 .as_bool()
                 .or_else(|| record["squash"].as_bool())
                 .unwrap_or(false),
-            conflicts: mergeable_of(&record) == super::pr::Mergeable::Conflicts,
+            // A closed or merged request is no conflict (#9845): it is settled.
+            conflicts: !matches!(record["state"].as_str(), Some("closed" | "merged"))
+                && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
         })
     }
 
