@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797708199910,
+  "lastUpdate": 1797708429511,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81228,6 +81228,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1980875,
             "unit": "ms",
             "extra": "median of 5 runs: 100.492, 100.604, 101.198, 102.101, 102.432 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a0d22ed1092fdfd3199d364655eadbf1b22e4bcb",
+          "message": "A pool chat gets its forge route for its own update (#10019) (#10023)\n\n* Test: a pool chat's start carries its forge route through to its runner host's git (#10019)\n\nA dispatch to a pool, approved in its card, must carry the desktop's\nroute to the runner, and a runner chat wired to its doors must start\nwith the route env its host's update reads.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7C6GPPGDYQM1HD9QTKY42F\nPurlis-Persona: steward\n\n* Test: a route in a chat purlis's wrap runs is read from what the wrap carries (#10019)\n\nOn a Linux runner the host's Spec.env for a sandboxed chat is the wrap's\ncarried form (#2460), so route_in found no sentinel and every update\nwas refused as having no route.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7C6GPPGDYQM1HD9QTKY42F\nPurlis-Persona: steward\n\n* A pool chat's update finds its forge route through purlis's wrap (#10019)\n\nThe runner's host read a chat's route from Spec.env, which for a chat\npurlis's own Linux wrap runs is the wrap's carried form (#2460). It now\nreads the route from what the wrap carries.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7C6GPPGDYQM1HD9QTKY42F\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T18:40:06Z",
+          "tree_id": "4d1a9008f5c81e0ed45a76081597dc0c6b39e5d5",
+          "url": "https://github.com/purlis/purlis/commit/a0d22ed1092fdfd3199d364655eadbf1b22e4bcb"
+        },
+        "date": 1797708412505,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7200555000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.687, 0.717, 0.720, 0.721, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.547252,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.349, 16.519, 16.547, 16.611, 16.639 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.109085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.642, 102.031, 102.109, 102.117, 102.639 ms"
           }
         ]
       }
