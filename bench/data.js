@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797680243703,
+  "lastUpdate": 1797681543397,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80808,6 +80808,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7232015,
             "unit": "ms",
             "extra": "median of 5 runs: 101.058, 101.221, 101.723, 102.388, 102.588 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0d79a360614ffc08ea30e39c9cb64b0684bea112",
+          "message": "Tighten the iPhone code guard (#9910) (#9971)\n\nseven_unsafe_blocks.rs reads Rust as tokens with proc-macro2's lexer,\nwalks past only the repository root's vendor and target and Cargo's\nmarked build output, and pins the iPhone workspace's members, its\ndenied unsafe_code, the bridge's workspace lints and its dependency\nnames.\n\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6R83C74VVHADWYEFN0CEF7\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T10:53:57Z",
+          "tree_id": "c9ac2444da138d6987be4798df13f45b79aadbf3",
+          "url": "https://github.com/purlis/purlis/commit/0d79a360614ffc08ea30e39c9cb64b0684bea112"
+        },
+        "date": 1797681523565,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7147924999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.706, 0.710, 0.715, 0.730, 0.734 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.457065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.428, 16.449, 16.457, 16.556, 16.581 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0238775,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.596, 101.910, 102.024, 102.054, 102.229 ms"
           }
         ]
       }
