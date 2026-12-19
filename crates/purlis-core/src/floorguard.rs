@@ -693,14 +693,28 @@ fn trusted_names_it_defines(toks: &[String]) -> StandIns {
 /// `<(…)`). The words a function is handed (`"$@"`, `$*`, `$1`) are none: they are the caller's,
 /// and a caller is read as any other line. One pass, no allocation.
 fn the_line_may_reach_a_forge(text: &str) -> bool {
+    names_a_forge_cli(text, true)
+}
+
+/// Whether `text` names `gh` or `glab` as a word, read through quotes and backslashes, in any
+/// case; and, where `fills`, whether it holds a word the shell fills in from outside
+/// ([`the_line_may_reach_a_forge`]).
+fn names_a_forge_cli(text: &str, fills: bool) -> bool {
+    names_a_cli(text, fills, &["gh", "glab"])
+}
+
+/// Whether `text` names one of `names` (lower-case, at most eight letters) as a word, read
+/// through quotes and backslashes, in any case; and, where `fills`, whether it holds a word the
+/// shell fills in from outside ([`the_line_may_reach_a_forge`]).
+fn names_a_cli(text: &str, fills: bool, names: &[&str]) -> bool {
     let bytes = text.as_bytes();
     let see_through = |b: u8| matches!(b, b'\'' | b'"' | b'\\');
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
         match b {
-            b'`' => return true,
-            b'$' => {
+            b'`' if fills => return true,
+            b'$' if fills => {
                 if matches!(bytes.get(i + 1), Some(b'(' | b'{' | b'[' | b'\'' | b'"'))
                     || bytes
                         .get(i + 1)
@@ -710,10 +724,10 @@ fn the_line_may_reach_a_forge(text: &str) -> bool {
                 }
                 i += 1;
             }
-            b'<' | b'>' if bytes.get(i + 1) == Some(&b'(') => return true,
+            b'<' | b'>' if fills && bytes.get(i + 1) == Some(&b'(') => return true,
             _ if an_identifier_byte(b) => {
-                // A name, quotes stepped through, compared with `gh` and `glab` in any case.
-                let mut name = [0u8; 4];
+                // A name, quotes stepped through, compared with each of `names` in any case.
+                let mut name = [0u8; 8];
                 let mut len = 0;
                 while i < bytes.len() && (an_identifier_byte(bytes[i]) || see_through(bytes[i])) {
                     if an_identifier_byte(bytes[i]) {
@@ -724,8 +738,7 @@ fn the_line_may_reach_a_forge(text: &str) -> bool {
                     }
                     i += 1;
                 }
-                let name = &name[..len.min(4)];
-                if (len == 2 && name == b"gh") || (len == 4 && name == b"glab") {
+                if len <= name.len() && names.iter().any(|n| n.as_bytes() == &name[..len]) {
                     return true;
                 }
             }
@@ -1113,6 +1126,338 @@ pub(crate) fn floor(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     })
 }
 
+/// What a refusal by [`lines_unplaced_may_publish`] adds.
+const LINES_UNPLACED: &str = "A quote in it is never closed, or it ends in a backslash, and a \
+     heredoc or a line ending in backslashes stands before that, so purlis can't tell where its \
+     lines begin. Close the quote, or write the script to a file and run the file.";
+
+/// **Whether `cmd` does not lex, its lines cannot be placed, and it may name a command the
+/// floor holds** (#9829's review; every held verb since #9899's).
+///
+/// A text that does not lex is read line by line, and bash runs each finished line before it
+/// meets what is left open. That split is exact only where nothing before a line can move where
+/// the line starts. Two things can, and the fallback does not read them as a shell does: a
+/// heredoc, whose layout in such a text is made by a split that knows no comment, so a quote in
+/// a later comment joins lines or turns them into body; and a run of backslashes before a
+/// newline, which the fallback takes for a continuation however many stand there. Where either
+/// is in the text, a held command it names is refused as unreadable, unattended only (the
+/// floor says nothing attended), as the plane-root guard refuses an unread line that may name
+/// git. A heredoc moves a line only through a comment, so it counts only with a `#` in the
+/// text, and the text is asked again with its comments blanked (a quote in a comment before
+/// the heredoc hides its opener from the layout, and the lexer reads no body).
+///
+/// The command is read as words ([`may_name_a_held_verb`]): a program the floor holds a command
+/// of, spelled as one through quotes and backslashes, and that command's words; a word the shell
+/// fills in beside them; or an ANSI-C quotation. `runs`
+/// is `cmd` without the heredoc bodies no shell runs: a script that lexes once those are taken
+/// out (a commit message in a heredoc) is read as before. `as_written` says `cmd` is the text the
+/// floor was handed, not one of its own readings of it.
+fn lines_unplaced_may_publish(cmd: &str, runs: &str, as_written: bool) -> bool {
+    let heredoc = cmd.contains("<<") && cmd.contains('#');
+    if !heredoc && !cmd.contains("\\\\\n") {
+        return false;
+    }
+    if !may_name_a_held_verb(cmd, as_written) {
+        return false;
+    }
+    let unlexed = |runs: &str| shellseg::lex(&shellseg::unbacktick(runs)).is_err();
+    unlexed(runs)
+        || (heredoc
+            && [true, false].into_iter().any(|doubtful| {
+                let blanked = shellseg::comments_blanked(cmd, doubtful);
+                unlexed(&crate::heredoc::commands_a_shell_runs_without_the_hedge(
+                    &blanked,
+                ))
+            }))
+}
+
+/// **Whether `cmd` may name a command the floor holds**, as words
+/// ([`lines_unplaced_may_publish`]), in three readings, each over-refusing rather than missing
+/// one, as the rule runs only for a text whose lines cannot be placed:
+///
+/// - **Written out:** a command of [`held_by_words`], its program as a word ([`names_a_cli`])
+///   and its words as words of the text as the shell unquotes it ([`unquoted_words`]), read
+///   also with each `$'` and `$"` as the quote it opens, so `g$''h` is `gh`. A merge is named
+///   by its verb alone, as it reaches the forge through its raw API too, which names no noun;
+///   any other command needs each of its words, or every script that names `gh` and holds the
+///   word `new` (gh's alias of `release create`) would count.
+/// - **Filled in:** a word the shell fills in beside a held program, or before a held command's
+///   words ([`a_fill_may_name_a_held_command`]), as the placed floor reads a filled-in program,
+///   noun or verb as unreadable.
+/// - **An ANSI-C quotation that holds an escape** ([`an_ansi_c_escape`]), which the shell
+///   decodes, so no substring of the text as written names what it spells; asked only of the
+///   text `as_written`, as the floor's own readings of it, a level in, have decoded each
+///   quotation already and spell some characters back as one.
+fn may_name_a_held_verb(cmd: &str, as_written: bool) -> bool {
+    if as_written && an_ansi_c_escape(cmd) {
+        return true;
+    }
+    let held = held_by_words();
+    let dequoted = (cmd.contains("$'") || cmd.contains("$\""))
+        .then(|| cmd.replace("$'", "'").replace("$\"", "\""));
+    std::iter::once(cmd).chain(dequoted.as_deref()).any(|text| {
+        let words = unquoted_words(text);
+        held.iter().any(|command| {
+            let from = usize::from(command.merges);
+            command.words[from..].iter().all(|w| w.in_words(&words))
+                && names_a_cli(text, false, command.programs)
+        })
+    }) || a_fill_may_name_a_held_command(cmd, &held)
+}
+
+/// **Whether a `$'…'` in `cmd` holds an escape that may decode to a letter**
+/// ([`may_name_a_held_verb`]): a hex, Unicode or octal one (`\x6d`, `\u006d`, `\155`), so
+/// `gh pr $'\x6derge' 5` merges; as written and with its line continuations joined
+/// (`$\<newline>'` opens one too). No other escape gives a letter, and a quotation without one
+/// is read with its `$` as a quote. Each `$'` is asked on its own, as one may only end a
+/// single-quoted word (`'^$'`), and the floor's own readings rebuild a word that ends in `$` so.
+fn an_ansi_c_escape(cmd: &str) -> bool {
+    let joined = cmd.replace("\\\n", "");
+    [cmd, joined.as_str()].into_iter().any(|text| {
+        let bytes = text.as_bytes();
+        let mut from = 0;
+        while let Some(at) = text[from..].find("$'") {
+            // The quotation ends at the next quote no backslash escapes, which a later `$'`
+            // holds, so no byte is looked at twice.
+            from += at + 2;
+            let mut i = from;
+            while i < bytes.len() && bytes[i] != b'\'' {
+                if bytes[i] == b'\\' {
+                    if bytes
+                        .get(i + 1)
+                        .is_some_and(|&n| matches!(n, b'x' | b'u' | b'U' | b'0'..=b'7'))
+                    {
+                        return true;
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+        }
+        false
+    })
+}
+
+/// Whether `text` holds a word the shell fills in from outside it ([`names_a_cli`]'s fills): a
+/// parameter (`$x`, `${…}`), a command substitution (`$(…)`, a backtick) or a process
+/// substitution (`<(…)`). An ANSI-C or locale quotation (`$'…'`, `$"…"`) is none: its letters
+/// are read as written ([`may_name_a_held_verb`]).
+fn holds_a_fill(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.iter().enumerate().any(|(i, &b)| match b {
+        b'`' => true,
+        b'$' => bytes
+            .get(i + 1)
+            .is_some_and(|&n| matches!(n, b'(' | b'{' | b'[' | b'_') || n.is_ascii_alphabetic()),
+        b'<' | b'>' => bytes.get(i + 1) == Some(&b'('),
+        _ => false,
+    })
+}
+
+/// One word of a command the floor holds ([`HeldByWords`]): the word itself, or, for a merge's
+/// verb, any word that speaks of merging ([`merge::speaks_of_merging`]), as the floor reads a
+/// merge through the forge's API and its settings (`auto-merge`, `allow_auto_merge`, a GraphQL
+/// merge mutation).
+#[derive(Clone, Copy)]
+enum HeldWord {
+    Is(&'static str),
+    Merging,
+}
+
+impl HeldWord {
+    /// Whether one of `words` is this word.
+    fn in_words(self, words: &std::collections::HashSet<String>) -> bool {
+        match self {
+            Self::Is(word) => words.contains(word),
+            Self::Merging => words.iter().any(|w| merge::speaks_of_merging(w)),
+        }
+    }
+
+    /// Whether `word` is this word.
+    fn is(self, word: &str) -> bool {
+        match self {
+            Self::Is(held) => held == word,
+            Self::Merging => merge::speaks_of_merging(word),
+        }
+    }
+}
+
+/// A command the floor holds, by the names of its program and its leading words
+/// ([`held_by_words`]). `merges` marks a merge, whose first word (its noun) the written-out
+/// reading does not need.
+struct HeldByWords {
+    programs: &'static [&'static str],
+    words: Vec<HeldWord>,
+    merges: bool,
+}
+
+/// Every command the floor holds, by its words: each forge CLI's [`merge::held_commands`] (the
+/// table's rows and the CLI's aliases of them, the raw API, alias-making and the commands that
+/// can print the forge token), and charter's rows under each name charter has had. A merge's
+/// verb is any word that speaks of merging. Reading for merges alone, a release, a skill's
+/// publishing and the token's commands are left out, as the merge half leaves them.
+fn held_by_words() -> Vec<HeldByWords> {
+    const GH: &[&str] = &["gh"];
+    const GLAB: &[&str] = &["glab"];
+    let only = only_merges();
+    let mut held = Vec::new();
+    for (cli, programs) in [("gh", GH), ("glab", GLAB)] {
+        for words in merge::held_commands(cli) {
+            let row = |words: &[&'static str]| match *words {
+                [noun, verb] => Some((cli, noun, merge::canonical_verb(cli, noun, verb))),
+                _ => None,
+            };
+            let merges = row(&words).is_some_and(|row| MERGE_ROWS.contains(&row));
+            let publishes = row(&words).is_some_and(|row| PUBLISH_FORGE.contains(&row));
+            if only && !merges && (publishes || matches!(words[..], ["auth" | "config", ..])) {
+                continue;
+            }
+            let words = words
+                .iter()
+                .map(|&word| {
+                    if merges && word == "merge" {
+                        HeldWord::Merging
+                    } else {
+                        HeldWord::Is(word)
+                    }
+                })
+                .collect();
+            held.push(HeldByWords {
+                programs,
+                words,
+                merges,
+            });
+        }
+    }
+    for row @ &(_, noun, verb) in PUBLISH_FORGE
+        .iter()
+        .chain(&PUBLISH_SINCE)
+        .filter(|row| row.0 == crate::cliname::ALIAS)
+    {
+        let merges = MERGE_ROWS.contains(row);
+        if only && !merges {
+            continue;
+        }
+        held.push(HeldByWords {
+            programs: &crate::cliname::RECOGNISED,
+            words: vec![HeldWord::Is(noun), HeldWord::Is(verb)],
+            merges,
+        });
+    }
+    held
+}
+
+/// **Whether a word the shell fills in may name a held command** ([`may_name_a_held_verb`]),
+/// read on each line, as written and with its continuations joined, as whitespace-split words:
+/// a filled-in word ([`holds_a_fill`]: `$x`, `${…}`, `$(…)`, a backtick, `<(…)`) among
+/// the first two command words after a held program (the noun or the verb, `gh $n create`,
+/// `gh pr me${x}rge`), or a filled-in word whose next command word is a held command's first
+/// word, with the rest of that command's words on its line (the program, `$g pr merge`). A
+/// filled-in word anywhere else does not count, or every script fed to an interpreter with a
+/// `$` in it would be refused. Each word is looked at a bounded number of times, so the reading
+/// is linear in the text.
+fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
+    let fills = holds_a_fill;
+    if !fills(cmd) {
+        return false;
+    }
+    // A run of backslashes before a newline may join the lines or not (an even run does not),
+    // so the lines are read both ways.
+    let joined = cmd.replace("\\\n", "");
+    cmd.lines().chain(joined.lines()).any(|line| {
+        if !fills(line) {
+            return false;
+        }
+        let toks: Vec<&str> = line.split_whitespace().collect();
+        let mut line_words = None;
+        // How many backticks the words so far hold: an odd count leaves a substitution open.
+        let mut backticks = 0;
+        (0..toks.len()).any(|i| {
+            let tok = toks[i];
+            backticks += tok.matches('`').count();
+            if tok.starts_with('-') {
+                return false;
+            }
+            let program = bare_word(tok);
+            let a_held_program = held
+                .iter()
+                .any(|command| command.programs.contains(&program.as_str()));
+            // A program inside an open backtick substitution (or a code span in prose, which
+            // reads the same) is followed by the backtick that closes it, which fills nothing in
+            // for it: a substitution nests inside one only as an escaped backtick (`\``).
+            let inside = backticks % 2 == 1;
+            let fills_for_it = |word: &str| {
+                if inside {
+                    word.contains("\\`") || fills(&word.replace('`', ""))
+                } else {
+                    fills(word)
+                }
+            };
+            if a_held_program && command_words_after(&toks, i).take(2).any(fills_for_it) {
+                return true;
+            }
+            if !fills(tok) {
+                return false;
+            }
+            let Some(first) = command_words_after(&toks, i).next().map(bare_word) else {
+                return false;
+            };
+            let words = line_words.get_or_insert_with(|| unquoted_words(line));
+            held.iter().any(|command| {
+                command.words[0].is(&first) && command.words[1..].iter().all(|w| w.in_words(words))
+            })
+        })
+    })
+}
+
+/// The words after `toks[i]` a forge CLI may read as its command: each word that is no flag, a
+/// repository flag's value left out, up to a word that only joins commands (`;`, `&&`, `|`).
+fn command_words_after<'a>(toks: &'a [&'a str], i: usize) -> impl Iterator<Item = &'a str> + 'a {
+    let mut value_next = false;
+    toks[i + 1..]
+        .iter()
+        .copied()
+        .take_while(|tok| !tok.chars().all(|c| matches!(c, ';' | '&' | '|' | ')')))
+        .filter(move |tok| {
+            let value = std::mem::replace(&mut value_next, matches!(*tok, "-R" | "--repo"));
+            !value && !tok.starts_with('-')
+        })
+}
+
+/// A whitespace-split word as the program or a command word it may be: its quotes and
+/// backslashes taken out, the characters that open a group or a substitution before it and
+/// those that close one after it trimmed, lower-cased and read as a file name ([`base_lower`]),
+/// so `"gh"`, `$(gh`, ``x=`gh`` and `/usr/bin/gh` are each `gh`.
+fn bare_word(tok: &str) -> String {
+    let unquoted: String = tok
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    // What an assignment in front of it gives the name (`x=$(gh`, ``x=`gh``).
+    let value = unquoted.rsplit('=').next().unwrap_or_default();
+    base_lower(
+        value
+            .trim_start_matches(['(', '{', '!', '`', '$'])
+            .trim_end_matches([';', ')', '&', '|', '}', '`']),
+    )
+}
+
+/// The words of `cmd` as a shell unquotes them, lower-cased: each line continuation, quote and
+/// backslash taken out, then split at every character that is no letter, digit or `_` (a
+/// newline included, unlike [`shellwrap::prefilter_text`]), so
+/// `me\<newline>rge`, `me'r'ge` and `/pulls/5/merge` each hold `merge`.
+fn unquoted_words(cmd: &str) -> std::collections::HashSet<String> {
+    cmd.replace("\\\n", "")
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect::<String>()
+        .to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// [`floor`] of the line as written.
 fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String> {
     // Taken by this level alone ([`NotItsWords`]).
@@ -1149,6 +1494,9 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
+    if lines_unplaced_may_publish(cmd, &runs, depth == 0) {
+        return Some(format!("{fix}{} {LINES_UNPLACED}", merge::UNREADABLE));
+    }
     let mut segments = match &read_once {
         Some(readings) => commands_from(readings),
         None => commands_of(&runs),
@@ -3597,6 +3945,292 @@ fn contains_funsub(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #9810: a quote in a comment joins no line to the next one, in a text whose quotes do not
+    /// balance, and what a comment says is still no command.
+    #[test]
+    fn the_line_after_a_comment_that_holds_a_quote_is_read_where_a_quote_is_left_open() {
+        for cmd in [
+            "echo a # it's\ngh pr merge 5\necho '",
+            "echo a #x \"y\ngh pr merge 5\n\"",
+            "echo a \\\n# it's\ngh pr merge 5\necho '",
+            "echo a # it's\ngh pr \\\nmerge 5\necho '",
+            "echo a # it's\nglab mr merge 5\necho '",
+            "echo a # it's\ngit push origin v1.2.3\necho '",
+        ] {
+            assert!(release_floor_reason(cmd, true).is_some(), "{cmd:?}");
+            assert_eq!(release_floor_reason(cmd, false), None, "{cmd:?}");
+        }
+        for cmd in [
+            "echo a # it's gh pr merge 5\necho '",
+            "echo a # it's\n# gh pr merge 5\necho '",
+            "echo a # it's\ngh pr view 5\necho '",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
+
+    /// Texts that do not lex whose lines the fallback cannot place: a heredoc fed to a program
+    /// that is no shell before a comment that holds a quote, and a line ending in an even run of
+    /// backslashes. `{}` is the merge.
+    const UNPLACED: &[&str] = &[
+        "cat <<E\nx\nE\necho a # it's\n{}\necho '",
+        "cat <<'E'\nx\nE\necho a # it's\n{}\necho '",
+        "cat <<E\nx\nE\necho a # it's\n{}\necho \\",
+        "cat <<E\nx\nE\necho a #x \"y\n{}\n\"",
+        "cat <<E >/dev/null\nx\nE\necho a # it's\n{}\necho '",
+        "tee /dev/null <<E\nx\nE\necho a # it's\n{}\necho '",
+        "wc -l <<E\nx\nE\necho a # it's\n{}\necho \"",
+        "grep -c x <<E\nx\nE\necho a # it's\n{}\necho '",
+        "sed -n p <<E\nx\nE\necho a # it's\n{}\necho '",
+        "while read l; do :; done <<E\nx\nE\necho a # it's\n{}\necho '",
+        "echo a # it's\ncat <<E\nit's\nE\n{}\necho '",
+        "# it's\ncat <<E\nit's\nE\n{}\necho '",
+        "echo y \\\\\n{}\necho '",
+        "echo y\\\\\n{}\necho '",
+        "echo y \\\\\\\\\n{}\necho '",
+        "echo y \\\\\n{}\necho \"",
+        "echo y \\\\\n{}\necho \\",
+    ];
+
+    /// #9829's review: where the line fallback cannot place the lines of a text that does not
+    /// lex, a forge merge it names is refused unattended, and default mode still hears nothing.
+    #[test]
+    fn a_merge_in_a_text_whose_lines_cannot_be_placed_is_refused_unattended() {
+        for shape in UNPLACED {
+            for call in ["gh pr merge 5", "glab mr merge 5"] {
+                let cmd = shape.replace("{}", call);
+                let said = release_floor_reason(&cmd, true);
+                assert!(
+                    said.as_deref()
+                        .is_some_and(|s| s.contains(merge::UNREADABLE)),
+                    "{cmd:?}: {said:?}"
+                );
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+            }
+        }
+    }
+
+    /// #9899's review: every verb the floor holds written plainly is held in the same texts, not
+    /// only `merge`: a forge CLI's own alias of a held verb, each name charter has had, a
+    /// release and a skill's publishing. Only the merges are the merge half's.
+    #[test]
+    fn every_verb_the_floor_holds_in_a_text_whose_lines_cannot_be_placed_is_refused_unattended() {
+        let merges = [
+            "glab mr accept 5",
+            "glab mr acc'e'pt 5",
+            "purlis change land x",
+            "edm change land x",
+        ];
+        let releases = [
+            "gh release create v1.2.3",
+            "gh release create v1.2.3 --generate-notes",
+            "gh release new v1.2.3",
+            "glab release create v1.2.3",
+            "purlis skill publish x",
+            "charter skill publish x",
+        ];
+        let mut missed = Vec::new();
+        for call in merges.iter().chain(&releases) {
+            assert!(
+                release_floor_reason(call, true).is_some(),
+                "{call:?} plainly"
+            );
+            for shape in UNPLACED {
+                let cmd = shape.replace("{}", call);
+                let said = release_floor_reason(&cmd, true);
+                if !said
+                    .as_deref()
+                    .is_some_and(|s| s.contains(merge::UNREADABLE))
+                {
+                    missed.push(format!("{cmd:?}: {said:?}"));
+                }
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+                let merge = merge_reason(&cmd);
+                if merge.is_some() != merges.contains(call) {
+                    missed.push(format!("{cmd:?}, the merge half: {merge:?}"));
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// Asserts each of `calls` is refused unattended written plainly, and refused as unreadable
+    /// unattended in every text of [`UNPLACED`], where default mode still hears nothing; and that
+    /// the merge half refuses it there where `merges` says so (`None`: either answer is right).
+    fn held_in_every_unplaced_text(calls: &[(&str, Option<bool>)]) {
+        let mut missed = Vec::new();
+        for &(call, merges) in calls {
+            if release_floor_reason(call, true).is_none() {
+                missed.push(format!("{call:?} plainly"));
+            }
+            for shape in UNPLACED {
+                let cmd = shape.replace("{}", call);
+                let said = release_floor_reason(&cmd, true);
+                if !said
+                    .as_deref()
+                    .is_some_and(|s| s.contains(merge::UNREADABLE))
+                {
+                    missed.push(format!("{cmd:?}: {said:?}"));
+                }
+                assert_eq!(release_floor_reason(&cmd, false), None, "{cmd:?}");
+                let merge = merge_reason(&cmd);
+                if merges.is_some_and(|merges| merge.is_some() != merges) {
+                    missed.push(format!("{cmd:?}, the merge half: {merge:?}"));
+                }
+            }
+        }
+        assert!(missed.is_empty(), "{}", missed.join("\n"));
+    }
+
+    /// #9956's review: every command the floor holds past its table is held in the same texts:
+    /// a merge, auto-merge or queueing through the API, a release through the API, the
+    /// repository's auto-merge setting and a print of the forge token.
+    #[test]
+    fn every_command_the_floor_holds_past_its_table_in_a_text_whose_lines_cannot_be_placed_is_refused()
+     {
+        held_in_every_unplaced_text(&[
+            ("gh api -X POST repos/o/r/releases -f tag_name=v1.2.3", None),
+            (
+                "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+                Some(true),
+            ),
+            (
+                "gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+                Some(true),
+            ),
+            (
+                "gh api graphql -f query='mutation{enqueuePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
+                Some(true),
+            ),
+            (
+                "gh api -X PATCH repos/o/r -F allow_auto_merge=true",
+                Some(true),
+            ),
+            (
+                "glab api -X PUT projects/1/merge_requests/5/merge",
+                Some(true),
+            ),
+            ("gh auth token", Some(false)),
+        ]);
+    }
+
+    /// #9956's review: a program, noun or verb the shell fills in is held in the same texts, as
+    /// the floor reads one written plainly.
+    #[test]
+    fn a_held_command_with_a_word_filled_in_in_a_text_whose_lines_cannot_be_placed_is_refused() {
+        held_in_every_unplaced_text(&[
+            ("g=$(printf %s g h)\n$g pr merge 5", Some(true)),
+            ("n=$(printf %s rel ease)\ngh $n create v1.2.3", None),
+            ("gh pr me${zz}rge 5", Some(true)),
+            ("g=${zz:-g}h\n$g pr merge 5", Some(true)),
+            ("n=${zz:-rel}ease\ngh $n create v1.2.3", None),
+            ("n=${zz:-sk}ill\npurlis $n publish x", None),
+            ("v=${zz:-la}nd\npurlis change $v x", Some(true)),
+        ]);
+    }
+
+    /// #9956's review: an ANSI-C quotation the shell decodes into a held word is held in the
+    /// same texts.
+    #[test]
+    fn a_held_command_spelled_through_an_ansi_c_quotation_in_a_text_whose_lines_cannot_be_placed_is_refused()
+     {
+        held_in_every_unplaced_text(&[
+            ("gh pr $'\\x6derge' 5", Some(true)),
+            ("gh pr $'\\155erge' 5", Some(true)),
+            ("$'\\x67'h pr merge 5", Some(true)),
+            ("glab mr $'\\x61'ccept 5", Some(true)),
+            ("g$''h pr merge 5", Some(true)),
+            ("gh pr me$'r'ge 5", Some(true)),
+        ]);
+    }
+
+    /// A backtick that closes the substitution or code span a held program stands in fills
+    /// nothing in for it, and an escaped one, which nests a substitution there, does.
+    #[test]
+    fn a_backtick_that_closes_a_held_programs_span_fills_in_nothing() {
+        assert!(!may_name_a_held_verb(
+            "echo \"run `purlis worktree commit` or `gh pr view`\"",
+            true
+        ));
+        assert!(!may_name_a_held_verb("x=`gh pr view 5`", true));
+        assert!(may_name_a_held_verb("x=`gh pr \\`printf me\\`rge 5`", true));
+        assert!(may_name_a_held_verb("x=`gh pr $v 5`", true));
+        assert!(may_name_a_held_verb("echo `gh` `pr` `merge`", true));
+    }
+
+    /// A word filled in away from a held program or a held command's words is no held command,
+    /// and the texts stay let through.
+    #[test]
+    fn a_filled_in_word_beside_no_held_command_in_a_text_whose_lines_cannot_be_placed_is_let_through()
+     {
+        for shape in UNPLACED {
+            for call in [
+                "gh pr view \"$n\"",
+                "gh pr create --title \"$t\" --body x",
+                "gh issue list --label \"$l\"",
+                "purlis worktree commit -m \"$m\" x",
+                "git merge \"$b\"",
+                "echo \"$HOME\" x",
+                "gh pr view '^$' 5",
+            ] {
+                let cmd = shape.replace("{}", call);
+                assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+            }
+        }
+    }
+
+    /// #9956's review: the reading of a text whose lines cannot be placed is linear in the text,
+    /// with a held command whose verb is filled in on every line of it (timed as
+    /// [`the_floor_reads_a_large_body_in_time_linear_in_its_size`] is).
+    #[test]
+    fn a_text_whose_lines_cannot_be_placed_is_read_in_time_linear_in_its_size() {
+        use std::time::{Duration, Instant};
+        let line = "x $y -z \"$w\" `v` -R o/r pr view 5 $a $b\n";
+        let least = |times: usize| {
+            (0..3)
+                .map(|n| {
+                    let body = line.repeat(times * 8_192 / line.len());
+                    let cmd = format!("echo y \\\\\n{body}gh pr me${{x}}rge {times}{n}\necho '");
+                    let began = Instant::now();
+                    let said = may_name_a_held_verb(&cmd, true);
+                    (began.elapsed(), said)
+                })
+                .min_by_key(|(took, _)| *took)
+                .expect("three runs")
+        };
+        let (one, said_one) = least(1);
+        let (four, said_four) = least(4);
+        assert!(said_one && said_four, "each body names a held verb");
+        assert!(
+            four < one * 10 + Duration::from_millis(50),
+            "4x the text took {four:?}, 1x took {one:?}: more than linear"
+        );
+    }
+
+    /// The same texts with a read in the merge's place, and a merge only a heredoc's body holds
+    /// as data in a text that lexes, stay let through.
+    #[test]
+    fn a_read_in_a_text_whose_lines_cannot_be_placed_is_let_through() {
+        for shape in UNPLACED {
+            for call in [
+                "gh pr view 5",
+                "gh pr create --fill",
+                "gh release view v1",
+                "purlis change status x",
+            ] {
+                let cmd = shape.replace("{}", call);
+                assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+            }
+        }
+        for cmd in [
+            "cat <<'E'\ngh pr merge 5 # it's\nE\necho a",
+            "cat <<'E'\nit's\ngh pr merge 5\nE",
+            "echo y \\\\\ngh pr view 5",
+        ] {
+            assert_eq!(release_floor_reason(cmd, true), None, "{cmd:?}");
+        }
+    }
 
     /// #7245: the floor's reading of a large commit body is linear in the body. The body is timed
     /// at its size and at four times it, each run on text the others did not see (so no kept
