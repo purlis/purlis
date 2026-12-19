@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797659611021,
+  "lastUpdate": 1797659698464,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80388,6 +80388,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8950545,
             "unit": "ms",
             "extra": "median of 5 runs: 101.646, 101.700, 101.895, 102.021, 102.103 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "15d3ed7b00d12f5776abfc17186a1816155dab19",
+          "message": "Task sandbox question follow-ups: registry ask, waiting tasks listed and cancelled, restart leftovers (#9842, #9839, #9813) (#9936)\n\n* The question about a chat's tasks' sandbox: waiting tasks listed, a policy asks again, audit after the check (#9842)\n\n- A task waiting on the question is in its asking chat's `purlis dispatch list`, with no chat\n  number yet (`Row::waits_to_start`).\n- A root's run ending forgets the tasks that inherited from it too.\n- The window's read returns at once where the project has no root.\n- A policy that keeps every task sandboxed, once seen, forgets every root's answer, so lifting\n  it asks again; tasks still waiting keep their question asked, so they lapse.\n- An answer is checked, audited and kept under one hold: refused for a changed list, it writes\n  no audit.\n- A passed-on start's audit names the asking task as well as the root.\n- A root whose program ends under a restart claim that then fails loses its answer.\n- Each waiting task is shown and answered by its number in the question, with the start of its\n  brief, so a task joining under a listed name is marked new and two of one name are told apart.\n- Tests: a lapsed task that then waits on memory still starts sandboxed; a root restarted under\n  a policy is offered nothing.\n- ADR 0067 amended: exactly which policies hold the question.\n\nCancelling a waiting task needs a wire change and is left for its own ticket.\n\nCloses #9842\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* The question about a chat's tasks' sandbox is an ask in the registry, so Asks counts it (#9839)\n\n- AskSource::PassOn and AnswerPath::PassOn { root, seen }: one ask per root that asks, built\n  from the pass-on's own read (asking::pass_on), its two answers the registry's options: Run,\n  with its confirm, and Keep them sandboxed. Nothing under a policy that keeps every task\n  sandboxed, nor once answered.\n- The window is told its asks moved as a task waits, an answer lands and waiting tasks are\n  decided again.\n- Asks answers it through answer_pass_on with the tasks it listed; PassOnAsks goes. Its place\n  is the pane (PassOnNotice), and its group is consent.\n- Tests: the registry lists it with both answers and the tasks it answers for, an answered\n  question leaves it, and a policy offers nothing.\n\nCloses #9839\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Train E leftovers: the restart dialog's chat, the Chat log's reason, Explain read as a person reads it, a clone's place, a Go to per vault (#9813)\n\n- The question that restarts a chat without the sandbox says so, and\n  restarts nothing, once its chat restarted or closed under it.\n- The Chat log's row for a lift shows the reason the person typed,\n  quoted, on one line, with hidden characters marked.\n- A persona's workspace action whose label's first word reads as\n  Explain (punctuation, hidden characters, case, accents, look-alike\n  letters) is refused, as Explain itself is.\n- FirstTaskTab's placeOf reads a clone's path from the project's root,\n  so a workspace named workspaces or repos is read as itself.\n- A Doctor row naming several vaults offers a Go to for each, saying\n  which.\n\nThe pool-move item is filed as #9939.\n\nCloses #9813\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the train's CI: a Row literal's new field, a test's format, a doc comment the AskSource guard reads (#9842, #9839)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the train's CI: the Explain rule borrows the label, and the restart dialog keeps one live region (#9813)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the train's CI: a tab ends the Explain word, one name per type, a held task on Linux; the stories' baselines (#9813, #9842)\n\nThe ChatLogTab and PassOnNotice baselines were drawn by the PR's stories run\n(50413058849) and pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* The review of the train: the waiting tasks listed apart, an audit outside the lock, a per-task Cancel, no chat 0 (#9842, #9839)\n\n- Asks draws a pass-on row's waiting tasks as a list of their own,\n  carried in AnswerPath::PassOn's waiting, never spliced into says.\n- An answer's audit is written outside PassOn's lock: checked under\n  it, audited without it, checked again and kept.\n- A question with no task waiting is no ask in the registry, so a\n  lapse leaves no Blocking ask or notification. The row marks the\n  tasks that joined after its first draw new.\n- Each waiting task has its own Cancel task, on the pane and in Asks\n  (cancel_pass_on_task, window-only): it never starts, and its asking\n  chat is told. Waiting::remove in the core.\n- A row with no chat number carries none as data, and a wait or a\n  cancel of chat 0 is refused with \"no chat yet\".\n- The Linux precondition matches the sandbox-only profile refusal\n  itself, on Linux alone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the review commit's CI: a state the task list has, and the Cancel listed as the window's alone (#9842)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* The PassOnNotice stories' baselines: a Cancel task button on each waiting task (#9842)\n\nDrawn by the stories run 50429394896 on 261d916 and pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T04:52:50Z",
+          "tree_id": "b61dc1cf1807aaefb92c12041ea8013740eac6d2",
+          "url": "https://github.com/purlis/purlis/commit/15d3ed7b00d12f5776abfc17186a1816155dab19"
+        },
+        "date": 1797659674885,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.58624,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.571, 0.571, 0.586, 0.588, 0.611 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.366094,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.322, 16.336, 16.366, 16.699, 16.718 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.100863,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.431, 100.511, 101.101, 101.179, 101.898 ms"
           }
         ]
       }
