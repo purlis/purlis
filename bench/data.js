@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797649991192,
+  "lastUpdate": 1797659611021,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80346,6 +80346,48 @@ window.BENCHMARK_DATA = {
             "value": 100.936338,
             "unit": "ms",
             "extra": "median of 5 runs: 99.436, 100.230, 100.936, 101.306, 101.473 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1cb74151cf409b05889bea5193a5d377e39eada3",
+          "message": "T20: pool and forge leftovers (#9840, #9838, #7689) (#9941)\n\n* The forge route's socket door carries only the chat's GitHub places, and punctuation hides no search scope (#7689)\n\nFollow-ups of #7686's review. Item 1 (a label with a colon) landed in\nTrain A (#9732); this does items 2 to 4.\n\n- The plain door on the chat's socket is gh's alone: a Host that no\n  GitHub repo of the chat is served at, with its port said or not, is\n  refused there with HostNotAllowed (`ChatPolicy::is_github_place`).\n- A search term that names which repos after any leading ASCII\n  punctuation (`#org:`, `,user:`) is refused, as search_refusal already\n  read it.\n- Tests: the GitLab portless row asserts HostNotAllowed, and so do\n  `gitlab.com:443` rows; GHES rows for is_github_api_host (portless on\n  443, another port, mixed case); case, punctuation and non-ASCII rows\n  on GraphQL and REST.\n\nADR 0128 amendment of 2026-12-19; changes/the-socket-door-is-ghs-alone.md.\n\nCloses #7689\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Pool and forge leftovers after #9834: a no-sign-in sentence per request, forgetting through the live holder, Always allow's record (#9840)\n\n1. A chat's no-sign-in sentence belongs to the request (#9729 follow-up).\n   `CredentialSource::none_said` takes the `CredentialRequest` it just\n   refused, and `ForgeProxy::handle_told` returns that sentence with the\n   refusal; the listener tells it through `no_sign_in_said`, to a proven\n   chat only. The app keeps a failure per (forge host, repo) until its\n   words are taken or the repo is served, so a document over two repos,\n   or two requests at once, each say their own reason.\n2. Forgetting a project (#9739 follow-up): an open project's Allows go\n   through the app's own holder (`machine::forget_project_with`), so an\n   Allow held for this run only goes too, and a removal the store could\n   not take is held by it; the log names a reachable remedy. Locate takes\n   the old path's Allows away. A gone parent link and a removed persona\n   are said in the plane format as kept on purpose.\n3. Always allow's record (#9740 follow-up): the run tells the record what\n   came of it (`Recorder`), however long keeping took, and one held for\n   this run only, or not kept, has its removal after the grant. A press\n   whose run waits no more takes its grant back too.\nO2: at most MOST_KEPT carried-over notes, and none counts against a new\nanswer. O1 and O3 are recorded in the plane format as known limits.\nO5: a window test of the held-for-this-run Notice and its Allowed list\nlink.\n\nCloses #9840\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* A pool login's opt-in that a new seal key broke asks again saying so (#9838)\n\nOptIns::standing answers Standing::NewSealKey for a login opted in\nbefore purlis made a new seal key: from the entry the key broke while\nthe replaced-key list vouches for the set, and from a sealed\nlogin-before-a-new-key note after the set's first write since, carried\nover as a tool's Allow is (#9741). The note is never an opt-in, goes with\nthe login's opt-in (allow again, Keep off, Remove, forgetting the pool),\nand never counts against a new answer.\n\nThe login Ask (PoolLoginWaits.new_seal_key) and the chat's sentence say\npurlis made a new seal key on this machine, never that the pool changed;\na login that stopped counting for any other reason still asks with no\nreason. secrets/seal.rs is untouched: the existing replaced-key seam is\nenough.\n\nCloses #9838\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840: the press's answer_always_told is used by tests only\n\nThe app now presses through answer_always_recorded, so -D dead-code\nrefused the unused method outside tests.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840's test: clippy's let_and_return\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840's window test: the Inbox draws Always allow on the row\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840's window test: Always allow sends from an Inbox row at once\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #7689: the socket door leaves a pinned forge's host to the pin's own refusal\n\nA raw request naming github.com with no port was refused as a host the\nchat has no repo on before the pin was read, so it no longer said that an\nadministrator pinned the forge.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* The chat's sentence for an unreachable host is purlis's own (#9729)\n\nfailure_of now tells a chat sign_in_words for an Unreachable sign-in too,\nas for a missing one, and writes slice C's own text to this machine's\nlog. A test feeds it the texts a GHES account's pinned-hosts file gives\nwhen it cannot be read.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840: a forget through a holder of its own says the Allows still stand\n\nThe log said a removal the store could not take no longer applied while\npurlis runs, which only the open project's live holder makes true.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840: an Always allow kept after its project was forgotten takes none\n\nOptIns::allow_tool now answers ToolAllow: Kept, ForThisRun or Forgotten.\nIt asks the machine store, once the pool answers' file is held alone,\nwhether this machine still remembers the project, asks again after the\nwrite (taking its own entry back out if a forget slipped in between),\nand asks before it holds one in memory. The press is told it was not\nkept, and the record has its grant taken back.\n\nThe record of an Always allow also hears its end in two more orders: a\nchat that closes while its Allow is kept only stops its press hearing,\nand a run that gives up as the press comes tells the record it was not\nkept.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9838: a new seal key is said on the window's Ask alone\n\nThe chat whose login asks again after a new seal key is told it was\nasked, as for a login never answered, as a tool's Allow already does\n(#9741).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840: OptIns keeps its own derive\n\nThe new enums went in between OptIns's attribute and its struct.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n* Fix #9840: only a project forgotten on this machine keeps no Always allow\n\nOptIns::forget_project now leaves the project's anchor in its holder, and\nallow_tool reads a project as forgotten only where that mark stands and\nthe machine store has not remembered it again since. A project that aged\nout of the recents, which keep only so many, was never forgotten and\nkeeps its Allow.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5NGARMFBZDE06QSAYQBPKB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T05:12:57Z",
+          "tree_id": "4f40c3f8f6bc5ac9d60b75bb69784e8bc9d4abc1",
+          "url": "https://github.com/purlis/purlis/commit/1cb74151cf409b05889bea5193a5d377e39eada3"
+        },
+        "date": 1797659590081,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.694638,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.665, 0.676, 0.695, 0.699, 0.728 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.672700499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.571, 16.598, 16.673, 16.680, 16.715 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8950545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.646, 101.700, 101.895, 102.021, 102.103 ms"
           }
         ]
       }
