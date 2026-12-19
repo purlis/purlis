@@ -1206,7 +1206,8 @@ key refuses.
   "repo", "named"}]}`, one entry per held forge act (ADR 0128 D8) that waits on the person's
   press: the chat's lasting id (ADR 0066), the ask's number, the act's word (`CI-file push`,
   `tag`, `release`, `fork`), the repo and what it names (its branch, tag or source). Written whole
-  each time what waits changes, through a `.json.new` beside it, and removed when none waits.
+  each time what waits changes, 0600 through a temp file of its own beside it (since #9928; a
+  `.json.new` before), and removed when none waits.
   **No fact a press reads and no secret**: the held acts themselves stay in the app's memory.
 - **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
   are put back, each chat it names that is open again is told, as an Ask's answer, that its ask
@@ -1228,8 +1229,8 @@ key refuses.
   pool's runner, or one that names a place to run) or whose start the person approved and is
   under way: the asking chat's lasting id (ADR 0066), the task's name as purlis's words give it,
   the pool it would start on or the asking chat runs on (`null` where none is named), and
-  whether it was starting. Written whole each time what waits changes, through a `.json.new`
-  beside it, and removed when none waits. **No brief, no fact a start reads**: the dispatches
+  whether it was starting. Written whole each time what waits changes, 0600 through a temp
+  file of its own beside it, and removed when none waits. **No brief, no fact a start reads**: the dispatches
   themselves stay in the app's memory.
 - **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
   are put back, each chat it names that is open again is left purlis's word that its dispatch was

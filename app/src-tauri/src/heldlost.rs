@@ -121,9 +121,8 @@ fn write(root: &Path, waiting: &[Waiting]) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let spare = path.with_extension("json.new");
-    std::fs::write(&spare, bytes)?;
-    std::fs::rename(&spare, &path)
+    // 0600, through a temp file of its own beside it, as purlis's own state is (#9928).
+    purlis_core::plane::write_private(root, &path, &bytes)
 }
 
 /// What names a chat's lasting id by its session number now.

@@ -436,8 +436,10 @@ struct UnderWay {
     serial: u64,
     start: ForStart,
     name: &'static str,
-    /// What it has moved of how much, where it moves bytes (#3070).
-    moving: Option<(Moved, u64)>,
+    /// What it has moved of how much, where it moves bytes (#3070), and what it had moved and
+    /// when, as it was told so: what its rate is over (#9928), so a resumed send's earlier
+    /// bytes are no part of it.
+    moving: Option<(Moved, u64, u64, Instant)>,
     /// When it began (#9928): what its rate is over.
     began: Instant,
     /// When its wait gives up, where it was told one (#9928, [`Step::gives_up_within`]).
@@ -466,8 +468,8 @@ impl Now {
     /// **The bytes it moves a second**, over the time it has run (#9928): none for a step that
     /// moves nothing, before a second has gone, or while nothing has moved.
     pub fn per_second(&self) -> Option<u64> {
-        let (moved, _) = self.moved?;
-        let ms = u64::try_from(self.took.as_millis()).unwrap_or(u64::MAX);
+        let (moved, took) = self.this_try?;
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
         (ms >= 1000 && moved > 0).then(|| moved.saturating_mul(1000) / ms)
     }
 
@@ -504,9 +506,14 @@ pub fn now_for(id: &StartId) -> Option<Now> {
         .find(|one| one.start.id == *id && one.start.running().is_some())
         .map(|one| Now {
             name: one.name,
-            moved: one.moving.as_ref().map(|(moved, of)| (moved.bytes(), *of)),
+            moved: one
+                .moving
+                .as_ref()
+                .map(|(moved, of, ..)| (moved.bytes(), *of)),
             took: one.began.elapsed(),
-            this_try: None,
+            this_try: one.moving.as_ref().map(|(moved, _, from, since)| {
+                (moved.bytes().saturating_sub(*from), since.elapsed())
+            }),
             left: one
                 .gives_up
                 .map(|at| at.saturating_duration_since(Instant::now())),
@@ -812,7 +819,7 @@ impl Step {
                 .iter_mut()
                 .find(|one| one.serial == serial)
         {
-            one.moving = Some((moved.clone(), of));
+            one.moving = Some((moved.clone(), of, moved.bytes(), Instant::now()));
         }
     }
 

@@ -80,7 +80,7 @@ impl Notes {
         let due = match since {
             None => true,
             Some(since) if self.said_step != Some(now.name) => since >= self.least,
-            Some(since) => now.moved.is_some() && since >= self.sends,
+            Some(since) => measured(&now).is_some() && since >= self.sends,
         };
         if !due {
             return None;
@@ -100,10 +100,9 @@ impl Notes {
 /// `now` in words: its stage, and for a send what has gone, its rate and its time.
 fn said(pool: Option<&str>, now: &Now) -> String {
     let stage = stage_said(now.name, pool);
-    let Some((moved, of)) = now.moved else {
+    let Some((moved, of)) = measured(now) else {
         return stage;
     };
-    const MIB: u64 = 1 << 20;
     let mut said = format!("{stage}: {} of {} MiB", moved / MIB, of.div_ceil(MIB));
     let needs = now.needs_yet();
     if let (Some(rate), Some(needs)) = (now.per_second(), needs) {
@@ -130,6 +129,15 @@ fn said(pool: Option<&str>, now: &Now) -> String {
         });
     }
     said
+}
+
+/// A MiB, in bytes.
+const MIB: u64 = 1 << 20;
+
+/// **What a send has moved of how much**, where it is large enough to say (#9928): two MiB or
+/// more, as the card shows it, so a send over in a moment is its stage alone.
+fn measured(now: &Now) -> Option<(u64, u64)> {
+    now.moved.filter(|(_, of)| *of >= 2 * MIB)
 }
 
 /// The pool limit a send of code is held to, by its name in the window.
@@ -250,12 +258,24 @@ pub(crate) fn stopped_said(
     }
 }
 
-/// One start being told: its asking chat and task, the stage told last, and whether its last
-/// word is told.
+/// One start being told: its Start, its asking chat and task, the stage told last, and whether
+/// its last word is told.
 struct Told {
+    start: StartId,
     key: (u32, String),
     stage: Option<String>,
     ended: bool,
+}
+
+impl Told {
+    /// Whether this is the start a last word is told for: its own Start, where the word is told
+    /// inside one, so two of one chat's tasks of one name are never taken for each other; else
+    /// its chat and task.
+    fn is(&self, start: Option<&StartId>, chat: u32, task: &str) -> bool {
+        start.map_or(self.key.0 == chat && self.key.1 == task, |start| {
+            self.start == *start
+        })
+    }
 }
 
 /// The starts being told now, each under one lock with its last word, so no stage is left after
@@ -267,9 +287,9 @@ fn starts() -> std::sync::MutexGuard<'static, Vec<Told>> {
 
 /// **The start of chat `chat`'s task `task` has its last word** (#9928): its watch tells no
 /// more, from the moment this returns. Called as that word is told, whatever it is.
-pub(crate) fn ended(_start: Option<&StartId>, chat: u32, task: &str) {
+pub(crate) fn ended(start: Option<&StartId>, chat: u32, task: &str) {
     for one in starts().iter_mut() {
-        if one.key.0 == chat && one.key.1 == task {
+        if one.is(start, chat, task) {
             one.ended = true;
         }
     }
@@ -277,11 +297,11 @@ pub(crate) fn ended(_start: Option<&StartId>, chat: u32, task: &str) {
 
 /// **The stage the start of chat `chat`'s task `task` was told at last**, while it is watched:
 /// what its stop says it stopped at.
-pub(crate) fn stage_of(_start: Option<&StartId>, chat: u32, task: &str) -> Option<String> {
+pub(crate) fn stage_of(start: Option<&StartId>, chat: u32, task: &str) -> Option<String> {
     starts()
         .iter()
         .rev()
-        .find(|one| one.key.0 == chat && one.key.1 == task)
+        .find(|one| one.is(start, chat, task))
         .and_then(|one| one.stage.clone())
 }
 
@@ -290,7 +310,7 @@ pub(crate) fn stage_of(_start: Option<&StartId>, chat: u32, task: &str) -> Optio
 pub(crate) struct Watch {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
-    key: (u32, String),
+    start: StartId,
 }
 
 impl Watch {
@@ -331,23 +351,25 @@ impl Watch {
         tell: impl Fn(&str) + Send + 'static,
     ) -> Watch {
         starts().push(Told {
-            key: key.clone(),
+            start: start.clone(),
+            key,
             stage: None,
             ended: false,
         });
         let stop = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&stop);
-        let mine = key.clone();
+        let mine = start.clone();
         let thread = std::thread::Builder::new()
             .name("purlis-start-notes".to_owned())
             .spawn(move || {
                 while !stops.load(Ordering::Acquire) {
-                    let now = steps::now_for(&start);
+                    let now = steps::now_for(&mine);
                     let note = notes.heard(Instant::now(), now);
                     let stage = notes.said_last(now.as_ref());
                     {
                         let mut starts = starts();
-                        let Some(one) = starts.iter_mut().rev().find(|one| one.key == mine) else {
+                        let Some(one) = starts.iter_mut().rev().find(|one| one.start == mine)
+                        else {
                             return;
                         };
                         if one.ended {
@@ -365,7 +387,11 @@ impl Watch {
                 }
             })
             .ok();
-        Watch { stop, thread, key }
+        Watch {
+            stop,
+            thread,
+            start,
+        }
     }
 }
 
@@ -376,7 +402,7 @@ impl Watch {
         starts()
             .iter()
             .rev()
-            .find(|one| one.key == self.key)
+            .find(|one| one.start == self.start)
             .is_some_and(|one| one.ended)
     }
 }
@@ -389,7 +415,7 @@ impl Drop for Watch {
             let _ = thread.join();
         }
         let mut starts = starts();
-        if let Some(at) = starts.iter().rposition(|one| one.key == self.key) {
+        if let Some(at) = starts.iter().rposition(|one| one.start == self.start) {
             starts.remove(at);
         }
     }
