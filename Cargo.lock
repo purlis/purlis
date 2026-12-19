@@ -6505,6 +6505,7 @@ dependencies = [
  "nucleo-matcher",
  "percent-encoding",
  "plist",
+ "proc-macro2",
  "proptest",
  "psl",
  "purlis-browser-engine",
