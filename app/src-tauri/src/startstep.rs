@@ -49,17 +49,17 @@ pub fn start_chat_step(start: String) -> Option<StartStep> {
 /// KiB and seconds.
 fn step_of(now: purlis_session_protocol::steps::Now) -> StartStep {
     let whole = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
-    let _ = whole;
+    let secs = |took: std::time::Duration| whole(took.as_secs());
     StartStep {
         name: now.name.to_owned(),
         sent: now.moved.map(|(moved, of)| SentSoFar {
             mib: whole(moved >> 20),
             of_mib: whole(of.div_ceil(1 << 20)),
             all: moved >= of,
-            kib_per_second: None,
-            needs_secs: None,
+            kib_per_second: now.per_second().map(|rate| whole(rate >> 10)),
+            needs_secs: now.needs_yet().map(secs),
         }),
-        gives_up_secs: None,
+        gives_up_secs: now.left.map(secs),
     }
 }
 

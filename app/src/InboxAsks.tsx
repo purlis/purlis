@@ -64,9 +64,10 @@ import { highRisk } from "./asksSame";
 import { Badge } from "./ui/badge/Badge";
 import { Disclosure } from "./ui/disclosure/Disclosure";
 import { Pending } from "./ui/pending/Pending";
+import { ProgressBar } from "./ui/meter/Meter";
 import { mintStartId } from "./startId";
 import { useStepUnderWay } from "./useStepUnderWay";
-import { sentSaid, stepSaid } from "./poolsetup/stepWords";
+import { givesUpSaid, sentSaid, stepSaid } from "./poolsetup/stepWords";
 
 import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
@@ -1714,14 +1715,20 @@ function MergeRowFacts({ plane, ask, facts }: { plane: string; ask: Shown; facts
  * **A held dispatch's start, in its card** (#9606): the step under way for Start `start`, in plain
  * words, read each second as Start chat reads it (`useStepUnderWay`), with how much of a large
  * send has gone and the seconds since Approve. The last step said is kept between steps.
+ *
+ * **A send is a bar** (#9928): the MiB gone of how many, with its rate, the time it needs yet and
+ * when it gives up within the pool's Longest code send, the words the chat that asked is told.
  */
 function DispatchStarting({ start, pool }: { start: string; pool: string | null }) {
   const readStep = useCallback(() => commands.startChatStep(start), [start]);
   const { step, seconds } = useStepUnderWay(true, readStep, true);
-  const sent = step === undefined ? undefined : sentSaid(step.sent);
-  const after = [sent, seconds === undefined ? undefined : `${seconds} s`].filter(
-    (one) => one !== undefined,
-  );
+  const sending = step?.sent ?? null;
+  const sent = sentSaid(sending);
+  const after = [
+    sent,
+    step === undefined ? undefined : givesUpSaid(step.gives_up_secs),
+    seconds === undefined ? undefined : `${seconds} s`,
+  ].filter((one) => one !== undefined);
   return (
     <div className="inbox-starting" role="status">
       <Pending secondary>
@@ -1729,6 +1736,14 @@ function DispatchStarting({ start, pool }: { start: string; pool: string | null 
           ? "Starting the task…"
           : `${stepSaid(step.name, pool ?? "this machine")}…`}
       </Pending>
+      {sending !== null && sent !== undefined && (
+        <ProgressBar
+          label="Code sent"
+          value={sending.mib}
+          maxValue={sending.of_mib}
+          valueLabel={`${sending.mib} of ${sending.of_mib} MiB`}
+        />
+      )}
       {after.length > 0 && (
         <p className="inbox-starting-time ui-text-secondary">{after.join(" · ")}</p>
       )}

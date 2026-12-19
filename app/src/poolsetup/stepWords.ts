@@ -59,5 +59,35 @@ export function stepSaid(step: string, pool: string): string {
 export function sentSaid(sent: SentSoFar | null): string | undefined {
   if (sent === null || sent.of_mib < 2) return undefined;
   if (sent.all) return `${sent.of_mib} MiB sent, the runner is taking it in`;
-  return `${sent.mib} of ${sent.of_mib} MiB`;
+  const soFar = `${sent.mib} of ${sent.of_mib} MiB`;
+  // Its rate and the time it needs yet, once a second of it has gone (#9928).
+  if (typeof sent.kib_per_second !== "number" || typeof sent.needs_secs !== "number") {
+    return soFar;
+  }
+  return `${soFar} at ${rateSaid(sent.kib_per_second)}, about ${timeSaid(sent.needs_secs)} to go`;
+}
+
+/**
+ * **When a step's wait gives up** (#9928): a send's share of its pool's Longest code send, so a
+ * send that will not end in time is seen before it fails. Nothing where it has no wait.
+ */
+export function givesUpSaid(secs: number | null): string | undefined {
+  return typeof secs === "number" ? `gives up in ${timeSaid(secs)}` : undefined;
+}
+
+/** `kib` KiB a second, in words: MiB/s to a tenth from one MiB/s up. */
+function rateSaid(kib: number): string {
+  if (kib < 1024) return `${kib} KiB/s`;
+  return `${(Math.floor((kib * 10) / 1024) / 10).toFixed(1)} MiB/s`;
+}
+
+/**
+ * **A length of time in words**, as the chat that asked is told it (`startnotes.rs`,
+ * `took_said`): seconds under a minute, minutes and seconds under an hour, then hours and minutes.
+ */
+function timeSaid(secs: number): string {
+  const [h, m, s] = [Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), secs % 60];
+  if (h > 0) return m > 0 ? `${h} h ${m} min` : `${h} h`;
+  if (m > 0) return s > 0 ? `${m} min ${s} s` : `${m} min`;
+  return `${s} s`;
 }
