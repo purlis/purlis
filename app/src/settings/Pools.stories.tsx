@@ -219,7 +219,7 @@ export const SetupUnfinished: Story = {
     const group = await canvas.findByRole("region", { name: "Pools" });
     await within(group).findByText("Its setup isn't finished: no chat has started on builds yet.");
     const finish = await within(group).findByRole("button", {
-      name: "Finish setting up pool builds",
+      name: "Finish setup of pool builds",
     });
     await expect(within(group).queryByRole("button", { name: /Open setup/ })).toBeNull();
     await expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeVisible();

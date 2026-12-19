@@ -352,7 +352,7 @@ describe("You › This machine › Pools", () => {
     expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeInTheDocument();
 
     await userEvent.click(
-      within(group).getByRole("button", { name: "Finish setting up pool builds" }),
+      within(group).getByRole("button", { name: "Finish setup of pool builds" }),
     );
 
     expect(await screen.findByText("Asked: builds")).toBeInTheDocument();

@@ -616,7 +616,7 @@ function PoolEntry({
               <Button
                 size="sm"
                 variant="primary"
-                aria-label={`Finish setting up pool ${pool.name}`}
+                aria-label={`Finish setup of pool ${pool.name}`}
                 onPress={() => openSetupOf(pool.name)}
               >
                 Finish setup

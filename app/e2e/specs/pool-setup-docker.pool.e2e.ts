@@ -71,7 +71,7 @@ describe("Pool setup on Docker", () => {
     await on("Where chats run");
     expect(await $("aria/Start over").isExisting()).toBe(false);
     await runFromThePalette("Your settings: Pools", "settings.group:you.machine.pools");
-    await press(`Finish setting up pool ${POOL}`);
+    await press(`Finish setup of pool ${POOL}`);
 
     // Sign-ins again: the project's profile, ticked for it, kept on the runner, which says it is
     // signed in. The button reads as what it will do.
@@ -97,7 +97,7 @@ describe("Pool setup on Docker", () => {
     // no Finish setup (#9925).
     await runFromThePalette("Your settings: Pools", "settings.group:you.machine.pools");
     await $(`aria/Open setup of pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
-    expect(await $(`aria/Finish setting up pool ${POOL}`).isExisting()).toBe(false);
+    expect(await $(`aria/Finish setup of pool ${POOL}`).isExisting()).toBe(false);
 
     // No step opened a shell, or any tab but its own and Try it's chat; Settings is this walk's
     // own, opened to reach the pool's row.
