@@ -349,10 +349,11 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
 /// runs ([`super::setup::sandboxed_chat`]), as [`forwarded`] judges it. The person's terminal,
 /// an unsandboxed chat and the app itself say nothing.
 ///
-/// **Only key names go**: each of `keys` that passes [`super::needs::is_key`], at most
-/// [`crate::hookwire::A_READ_HERE_NAMES_AT_MOST`], so a value typed where a key belongs is
-/// never sent. Nothing waits on the answer but [`A_READ_HERE_TAKES_AT_MOST`], and none changes
-/// what the command does.
+/// **What goes is what the chat typed for a key**: each of `keys` that passes
+/// [`super::needs::is_key`], at most [`crate::hookwire::A_READ_HERE_NAMES_AT_MOST`]. A value
+/// typed where a key belongs can pass that rule, so the app names in its line only the names
+/// the vault holds and counts the rest ([`names_the_vault_holds`]). Nothing waits on the
+/// answer but [`A_READ_HERE_TAKES_AT_MOST`], and none changes what the command does.
 pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) {
     if super::keyhold::is_the_app() {
         return;
@@ -361,8 +362,9 @@ pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) {
 }
 
 /// How long a `secret exec` read here waits for the app to take its log line
-/// ([`read_here`]): the app reads the registry and the persona's policy, nothing slower. Short,
-/// because the command waits on it before it runs.
+/// ([`read_here`]): the app reads the registry, the persona's policy and the vault's key names.
+/// Short, because the command waits on it before it runs, and the line is the app's to write
+/// whether the command waited for its answer or not.
 #[cfg(unix)]
 const A_READ_HERE_TAKES_AT_MOST: Duration = if cfg!(test) {
     Duration::from_secs(2)
@@ -2347,6 +2349,21 @@ pub fn keys_for(ctx: &Ctx, persona: Option<&str>, vault: &str) -> Result<Vec<Str
     let mut keys = cmd::keys(ctx, &v).map_err(|e| e.message.to_string())?;
     keys.sort();
     Ok(keys)
+}
+
+/// **Which of `named` vault `vault` holds**, in the order given, and how many it does not
+/// (#9897): what the app's read-here line may name. A chat's claim names what it typed after
+/// `--env`, `--file` or `--dotenv`, and a value typed where a key belongs can pass the key-name
+/// rule, so the line names only what the vault's own listing holds and counts the rest. A
+/// vault this process cannot list holds none of them. Names only, from the listing, never a
+/// value: the persona is not asked here, as the line records a claim rather than grants one.
+pub fn names_the_vault_holds(ctx: &Ctx, vault: &str, named: &[String]) -> (Vec<String>, usize) {
+    let held = cmd::provider(ctx, vault)
+        .and_then(|v| cmd::keys(ctx, &v))
+        .unwrap_or_default();
+    let (kept, other): (Vec<String>, Vec<String>) =
+        named.iter().cloned().partition(|name| held.contains(name));
+    (kept, other.len())
 }
 
 /// The app's answer to `purlis secret list <vault>` from a sandboxed chat it started

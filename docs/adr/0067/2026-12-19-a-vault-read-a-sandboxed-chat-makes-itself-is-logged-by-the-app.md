@@ -11,19 +11,23 @@ in the chat's process, which cannot write the app's log, so the person found no 
 
 - **The chat tells the app, and the app writes the chat's claim.** Before such a read, the chat's
   process sends the app one line on its hook socket (`VaultReadHere`). It names the vault and the
-  key names the command asked for. It carries no value. The app writes a warning in its log under
+  key names the command asked for. The app writes a warning in its log under
   its own record of the open chat whose token the line carries. The line is worded as what the
   chat says, not as a fact, because nothing the app holds proves the read. It also says whether
   that chat's persona may use the vault. A claim outside the persona is logged, not refused,
   because it is itself worth seeing.
-- **Only key names, and only so many.** The chat sends only names that pass the key-name rule (the
-  one a Secret ask takes: ASCII letters, digits, `_`, `-` and `.`, at most 128 bytes), so a value
-  typed where a key belongs is never sent. A line carries at most 64 names. The app refuses a line
-  that breaks either rule, a chat it has no record of, and a vault the project does not register,
-  and writes nothing then. Both limits protect the app's log and are never raised.
+- **Only names the vault holds, and only so many.** The chat sends only names that pass the
+  key-name rule (the one a Secret ask takes: ASCII letters, digits, `_`, `-` and `.`, at most 128
+  bytes), and at most 64 of them. The app refuses a line that breaks either rule, a chat it has no
+  record of, and a vault the project does not register, and writes nothing then. Both limits
+  protect the app's log and are never raised. A value typed where a key belongs can still pass
+  the key-name rule, and the chat cannot tell, because its sandbox may deny the vault's storage.
+  So the app names in its line only those names the vault's own listing holds, and counts the
+  others without naming them. A vault the app cannot list holds none.
 - **One line per chat per ten seconds.** A chat that sends lines faster has the ones between
-  counted, unread, and the count said on its next line. Each chat is limited apart, so one chat
-  cannot hide another's.
+  counted, unread, and the count said on its next line. The app checks the chat, the names and the
+  vault before it counts, so a line it refuses neither spends a chat's slot nor loses its count.
+  Each chat is limited apart, so one chat cannot hide another's.
 - **Only a sandboxed chat says it.** The chat's mark decides, or where its process runs once the
   mark is gone, as its forwarding does. The person's terminal, an unsandboxed chat and the app say
   nothing. The chat waits at most half a second for the app to take the line.

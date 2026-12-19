@@ -1741,8 +1741,9 @@ pub enum Ask {
     /// **This sandboxed chat's word that it read a vault in its own process** (#9897): a
     /// `secret exec` that no app took for it, so the chat's own process read the vault, which
     /// its sandbox may deny. The app writes one line in its log, as the chat's claim, under its
-    /// own record of the chat, naming the vault, the key names and whether the chat's persona may
-    /// use that vault, never a value, and nothing else. It answers [`Answer::Said`] with no lines.
+    /// own record of the chat, naming the vault, those of the key names the vault holds (and how
+    /// many others there were) and whether the chat's persona may use that vault, and nothing
+    /// else. It answers [`Answer::Said`] with no lines.
     /// No ticket, for a record's reason: it changes nothing but the app's log.
     VaultReadHere(VaultReadHereAsk),
 }
@@ -1762,7 +1763,8 @@ pub struct VaultReadHereAsk {
     pub vault: String,
     /// The keys the command named, sorted, once each: only names that pass the key-name rule
     /// (`secrets::needs::is_key`, at most its `MOST_KEY_BYTES`), at most
-    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. Never a value.
+    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. What the chat typed for a key, so a value typed
+    /// there can pass that rule: the app names only those the vault holds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
 }

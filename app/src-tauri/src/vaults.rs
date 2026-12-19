@@ -389,14 +389,18 @@ pub(crate) fn list_for_chat(
 /// which its sandbox may deny. **The chat's claim, never a fact**: the line says that the chat
 /// says so, under this app's record of the open chat whose token the line carries, and whether
 /// that chat's persona may use the vault (`brokered::authorise`, logged, never refused: a claim
-/// outside the persona is itself worth seeing). **Never a value**: the line carries key names
-/// alone, each passing the key-name rule, and the log's own check holds every line it writes.
+/// outside the persona is itself worth seeing). **Only names the vault holds**: a value typed
+/// where a key belongs can pass the key-name rule, so the line names those of the chat's key
+/// names the vault's own listing holds and counts the others
+/// (`purlis_core::secrets::brokered::names_the_vault_holds`), and the log's own check holds
+/// every line it writes.
 ///
 /// Refused, with nothing written, for a chat this app does not hold open, more key names than
 /// [`purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST`], a name the key-name rule refuses
 /// (`purlis_core::secrets::needs::is_key`, which also bounds its length), or a vault the
-/// project does not register. A chat that sends lines faster than [`A_READ_HERE_IS_LOGGED_EVERY`]
-/// has the ones between counted, unread, and the count said on its next line.
+/// project does not register; each checked before the line is counted, so a refused line spends
+/// no slot. A chat that sends lines faster than [`A_READ_HERE_IS_LOGGED_EVERY`] has the ones
+/// between counted, unread, and the count said on its next line.
 pub(crate) fn read_here_for_chat(
     held: &crate::planes::Held,
     read: &purlis_core::hookwire::VaultReadHereAsk,
@@ -416,13 +420,15 @@ pub(crate) fn read_here_for_chat(
     if let Err(why) = names_a_line_may_carry(&read.keys) {
         return no(&why);
     }
-    let Some(also) = READS_HERE.say(read.chat, std::time::Instant::now()) else {
-        return said();
-    };
     let ctx = Ctx::new(held.root(), Env::from_process());
     if registry::vault(&ctx, &read.vault).is_err() {
         return no("it names no vault this project registers");
     }
+    let Some(also) = READS_HERE.say(read.chat, std::time::Instant::now()) else {
+        return said();
+    };
+    let (keys, others) =
+        purlis_core::secrets::brokered::names_the_vault_holds(&ctx, &read.vault, &read.keys);
     let persona_may_use =
         purlis_core::secrets::brokered::authorise(&ctx, open.persona.as_deref(), &read.vault)
             .is_ok();
@@ -432,7 +438,8 @@ pub(crate) fn read_here_for_chat(
         chat_id = ?held.chats().id_of(read.chat),
         persona = ?open.persona,
         vault = %read.vault,
-        keys = ?read.keys,
+        keys = ?keys,
+        names_the_vault_does_not_hold = others,
         persona_may_use,
         "chat {} says it read vault '{}' in its own process: no app took its secret exec, so \
          the read ran where the chat's sandbox may deny the vault's storage{also}",

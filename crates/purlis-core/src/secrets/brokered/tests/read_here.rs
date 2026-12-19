@@ -151,7 +151,7 @@ fn the_keys_a_secret_exec_names_are_read_from_each_flag_sorted_and_once_each() {
 }
 
 #[test]
-fn a_value_typed_where_a_key_belongs_is_never_sent_only_key_names() {
+fn a_value_with_characters_no_key_name_has_is_never_sent() {
     let project = project();
     let heard = Arc::new(Mutex::new(Vec::new()));
     let (_dir, _reading, env) = an_app_answering(
@@ -177,6 +177,60 @@ fn a_value_typed_where_a_key_belongs_is_never_sent_only_key_names() {
     let heard = heard.lock().unwrap();
     assert_eq!(heard.len(), 1, "{:?}", rec.said);
     assert_eq!(heard[0].keys, ["TOKEN"]);
+}
+
+/// A value shaped like a key name: letters, digits and an underscore up front.
+const KEY_SHAPED: &str = "_tok3nLive9q2Zx7Rm4Wd8";
+
+#[test]
+fn a_key_shaped_value_typed_where_a_key_belongs_is_named_only_if_the_vault_holds_it() {
+    let project = project();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (_dir, _reading, env) = an_app_answering(
+        Box::new(|_, _, writer| not_answered(writer)),
+        an_app_that_hears_reads_here(Arc::clone(&heard)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let ctx = chat_ctx(project.path(), &env);
+    let typed = format!("{KEY_SHAPED}2");
+    for req in [
+        Request {
+            vault: "team".into(),
+            env: vec!["X=TOKEN".into(), format!("GITHUB_TOKEN={KEY_SHAPED}")],
+            command: sh("true"),
+            ..Request::default()
+        },
+        Request {
+            vault: "team".into(),
+            env: vec!["X=TOKEN".into()],
+            dotenv: vec![format!("NAME=file:{typed}")],
+            command: sh("true"),
+            ..Request::default()
+        },
+    ] {
+        let mut rec = Rec::default();
+        let _ = exec::exec(&ctx, &req, &mut rec);
+    }
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    // The chat cannot tell a key-shaped value from a key, so it sends what was typed...
+    assert_eq!(heard[0].keys, ["TOKEN", KEY_SHAPED]);
+    assert_eq!(heard[1].keys, ["TOKEN", typed.as_str()]);
+    // ...and what the app's line names is only what the vault holds, the rest counted.
+    for read in heard.iter() {
+        assert_eq!(
+            names_the_vault_holds(&ctx, "team", &read.keys),
+            (vec!["TOKEN".to_owned()], 1)
+        );
+    }
+}
+
+#[test]
+fn a_vault_that_cannot_be_listed_holds_none_of_the_names_a_line_would_carry() {
+    let project = project();
+    let ctx = Ctx::new(project.path(), Env::of(&[]));
+    let named = vec!["TOKEN".to_owned(), KEY_SHAPED.to_owned()];
+    assert_eq!(names_the_vault_holds(&ctx, "nowhere", &named), (vec![], 2));
 }
 
 #[test]

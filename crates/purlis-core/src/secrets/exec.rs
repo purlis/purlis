@@ -61,8 +61,9 @@ pub struct Request {
 
 /// **The vault keys `req` names**, sorted and once each, as `--env`, `--file` and `--dotenv`
 /// name them, for the app's log line of a read in a sandboxed chat's own process (#9897),
-/// which carries only those that pass the key-name rule (`brokered::names_told`). A spec that
-/// does not parse names nothing; [`prepare`] refuses it.
+/// which sends only those that pass the key-name rule (`brokered::names_told`) and names only
+/// those the vault holds (`brokered::names_the_vault_holds`): what follows `=` may be a value
+/// typed where a key belongs. A spec that does not parse names nothing; [`prepare`] refuses it.
 pub(crate) fn keys_asked(req: &Request) -> Vec<String> {
     let mut keys: Vec<String> = req
         .env
