@@ -63,9 +63,15 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
+use crate::asks::{
+    AnswerOnce, AnswerToCarry, AskAnswered, AskChange, AskCursor, AskOutcome, AskShown,
+    AsksNowHeld, AsksSnapshot,
+};
 use crate::auth::Scope;
+use crate::code::{BundleSha256, SendId};
 use crate::grants::Power;
 use crate::link::{Acceptor, Link, LinkError, Opener};
+use crate::phones::{PairingText, PhonesNow};
 use crate::ui;
 use crate::version::{Speaks, Version};
 use crate::view::{Limits, Views};
@@ -754,9 +760,66 @@ use crate::view::{Limits, Views};
 /// its bytes [`OVER_SIZE`]; and says it can fetch ([`Ability::FetchForge`]) only to a link of
 /// [`FETCHES_FORGE`] or later, so a window asks only a runner reached through a relay that knows
 /// the commands. A host before 1.113 refuses them `unknown_command`.
+///
+/// 1.114 resumes a send of code that was cut off (#9353). A send names its bundle's SHA-256 and
+/// its own id ([`CodeHeld::sha256`], [`CodeHeld::send_id`], now 128 bits), and a runner keeps
+/// what an ended send brought. `code_resume` ([`Command::CodeResume`]) answers how much it holds
+/// of one and that part's SHA-256, the next send goes from there ([`CodeHeld::from`]), and
+/// `code_drop` ([`Command::CodeDrop`]) lets go of it. A send from any other place is refused
+/// [`WRONG_OFFSET`]. `heads_held` says it can ([`Ability::Resumes`]). A window asks neither
+/// command of a runner that does not say so, and a runner tells [`WRONG_OFFSET`] only to a link
+/// of 1.114 or later ([`KNOWS_RESUME`]).
+///
+/// 1.115 has a host hold its projects' permission asks and take their answers (#9756, ADR 0135
+/// as it applies to asks). The window gives its own host a project's asks as it shows them
+/// ([`Command::HoldAsks`]), for a chat on this machine and for one on a runner alike. A client
+/// follows them from a cursor ([`Command::FollowAsks`]): a snapshot at a revision
+/// ([`Pushed::Asks`]), then each change ([`Pushed::AskChanged`]). An `answer` that carries
+/// `once` ([`Command::Answer`]) lands once, on the ask as it was shown, and is answered
+/// [`Answer::AskAnswered`]: the first answer wins, and a later one is told who answered. The
+/// host has the window that gave it the ask carry the answer out ([`Pushed::CarryAnswer`],
+/// [`Command::AnswerCarried`]). An `answer` without `once` is refused, as a host before 1.115
+/// refuses every one; such a host refuses the new commands `unknown_command`, and a window
+/// ([`HOLDS_ASKS`]) then answers its chats' asks itself, as before.
+///
+/// 1.116 has a host say which phones are paired with it, and take one out (M82, ADR 0136). The
+/// window and a terminal list them ([`Command::Phones`]) and remove one
+/// ([`Command::RemovePhone`]), which ends its links at once, and a link that subscribed is told
+/// that something of them changed ([`Pushed::PhonesChanged`]) and asks again. A phone itself
+/// speaks none of this: it is the `phone` scope, which no link of this protocol is admitted as.
+/// A host before 1.116 refuses the commands `unknown_command`, which a window reads as a host
+/// that pairs no phone ([`PAIRS_PHONES`]), and no client is sent the push but one of 1.116 or
+/// later. The window alone turns the route phones come in on on and off ([`Command::SetRoute`],
+/// #9759), and reads how it stands with the phones ([`PhonesNow::route`]). It has a pairing
+/// code made ([`Command::PairPhone`], answered [`Answer::PairingCode`], #9760), confirms the phone
+/// that used it by the number the phone shows ([`Command::ConfirmPhone`]) and cancels it
+/// ([`Command::CancelPairing`]). None of it is relayed, since a runner has no phones.
+///
+/// 1.117 has a host hand the window a message the person sent a chat from a paired phone
+/// (#9764): [`Pushed::DeliverMessage`], to a window's link of 1.117 or later that holds the
+/// chat's project ([`DELIVERS_MESSAGES`]), answered with [`Command::MessageDelivered`]. A host
+/// with no such window refuses the phone's message, and a host before 1.117 never pushes one.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 113,
+    minor: 117,
+};
+
+/// The version whose window delivers a message from a phone (#9764).
+pub const DELIVERS_MESSAGES: Version = Version {
+    major: 1,
+    minor: 117,
+};
+
+/// The version whose host first pairs phones (M82, ADR 0136).
+pub const PAIRS_PHONES: Version = Version {
+    major: 1,
+    minor: 116,
+};
+
+/// The version that first holds its projects' asks and takes their answers (#9756).
+pub const HOLDS_ASKS: Version = Version {
+    major: 1,
+    minor: 115,
 };
 
 /// The version that first fetches from a forge into a runner's quarantine (#9362): a link before
@@ -764,6 +827,12 @@ pub const VERSION: Version = Version {
 pub const FETCHES_FORGE: Version = Version {
     major: 1,
     minor: 113,
+};
+
+/// The version that first resumes a send of code (#9353).
+pub const KNOWS_RESUME: Version = Version {
+    major: 1,
+    minor: 114,
 };
 
 /// The version that first starts a chat in a branch folder of its runner's clone
@@ -1288,6 +1357,12 @@ pub const BUSY: &str = "busy";
 /// larger limit is offered: the window sends that code over the link instead (D4 of #9337).
 pub const OVER_SIZE: &str = "over_size";
 
+/// A send of code that goes on from somewhere else than where the runner's partial ends (1.114,
+/// #9353, [`CodeHeld::from`]): refused before a byte is asked for, with how many the runner
+/// holds ([`RefusalData::bytes_held`], none of an id it does not hold). Said only to a link of
+/// [`KNOWS_RESUME`] or later.
+pub const WRONG_OFFSET: &str = "wrong_offset";
+
 /// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
 /// told [`NOT_STARTED`] in their place.
 pub const TYPED_REFUSALS: &[&str] = &[
@@ -1331,10 +1406,11 @@ pub const REFUSALS: &[&str] = &[
     LINK_STOPPED,
     BUSY,
     OVER_SIZE,
+    WRONG_OFFSET,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
-/// some.
+/// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
@@ -1356,12 +1432,76 @@ pub enum Command {
     Resize { chat: String, cols: u16, rows: u16 },
     /// The answer to one of a chat's asks (a needs-you). Only a human scope answers one
     /// (`local-ui` and `approval`), and an ask that elicits a secret only `local-ui`
-    /// ([`crate::grants`]).
+    /// ([`crate::grants`]). **It lands once** (1.115, #9756): `chat` is the chat's number in the
+    /// project `once` names, `answer` the id of the choice, and the host answers
+    /// [`Answer::AskAnswered`], the same to every retry of one `once`. One without `once` is
+    /// refused [`NO_SUCH_CHAT`], as by every host before 1.115.
     Answer {
         chat: String,
         ask: String,
         answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        once: Option<Box<AnswerOnce>>,
     },
+    /// **Every permission ask open in `project`, as the window shows it** (1.115, #9756), for the
+    /// host to hold in place of those this link gave before: answered [`Answer::AsksHeld`], and
+    /// refused [`TOO_LARGE`] past [`crate::asks::MOST_HELD_OF_A_PROJECT`] or
+    /// [`crate::asks::MOST_BYTES_OF_A_PROJECT`]. The host lets go of them as the link ends. The
+    /// window's alone, on its own host ([`crate::grants::Power::HoldAsks`]).
+    HoldAsks {
+        project: String,
+        asks: Vec<AskShown>,
+    },
+    /// **The window carried out, or could not, the answer the host handed it** as `question`
+    /// ([`Pushed::CarryAnswer`], 1.115). Answered [`Answer::Done`], also where nobody waits for
+    /// it any more.
+    AnswerCarried { question: u64, outcome: AskOutcome },
+    /// **The window took, or could not take, the message the host handed it** as `question`
+    /// ([`Pushed::DeliverMessage`], 1.117, #9764): [`AskOutcome::Done`] once it is kept for the
+    /// chat's next turn. Answered [`Answer::Done`], also where nobody waits for it any more.
+    MessageDelivered { question: u64, outcome: AskOutcome },
+    /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
+    /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
+    /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
+    /// [`Pushed::AskChanged`]), then each change as it is made. Answered [`Answer::Done`]. It ends
+    /// with the subscription, and a client that subscribes again follows again.
+    FollowAsks {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<AskCursor>,
+    },
+    /// **The phones paired with this host** (1.116, #9758): answered [`Answer::Phones`]. The
+    /// window's and a terminal's ([`crate::grants::Power::Phones`]).
+    Phones,
+    /// **Take the phone `device` out of those paired** (1.116, #9758, ADR 0136 §8): its record is
+    /// deleted durably, then each of its links ends, and nothing it asked for and that has not
+    /// been done yet is done. Answered [`Answer::Done`], also where no such phone is paired any
+    /// more, and refused [`NOT_RECORDED`] where the record could not be deleted, with the phone
+    /// still paired.
+    RemovePhone { device: String },
+    /// **Turn the route phones come in on on or off** (1.116, #9759, ADR 0136 §5), on the network
+    /// `network` ([`crate::phones::NetworkShown::id`]) and the port `port` where they are given,
+    /// and on those it has where they are not. Off, nothing listens and every phone's link ends.
+    /// Answered [`Answer::Done`] once it is written down; how it then stands is said with the
+    /// phones ([`Command::Phones`]). The window's alone ([`crate::grants::Power::LetPhonesIn`]).
+    SetRoute {
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        network: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u16>,
+    },
+    /// **Make a pairing code** (1.116, #9760, ADR 0136 §4), which one phone may use, once, within
+    /// two minutes: answered [`Answer::PairingCode`] once the route listens. It ends the code
+    /// before it, and the pairing that waits. Refused [`NOT_STARTED`] while the route is off or
+    /// listens on nothing. The window's alone ([`crate::grants::Power::LetPhonesIn`]).
+    PairPhone,
+    /// **Pair the phone that waits, where it shows `number`** (1.116, #9760). Its record is
+    /// written durably before it is told. Answered [`Answer::Done`], or refused
+    /// [`NOT_STARTED`], with nobody paired: a wrong number ends the pairing.
+    ConfirmPhone { number: String },
+    /// **End the live code, or the pairing that waits** (1.116, #9760). Answered [`Answer::Done`],
+    /// also where there is none.
+    CancelPairing,
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -1842,10 +1982,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
     },
-    /// **End the forge fetch of send `send_id`** (1.113, #9362, D10.7 of #9337): one running is
-    /// ended and refused, what it was bringing removed; none running is nothing. Answered
-    /// [`Answer::Done`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
-    CodeDrop { send_id: u64 },
+    /// **How much the host holds of a send that was cut off** (1.114, #9353): ends any stream
+    /// still bringing that send, then answers [`Answer::Resume`], with none held for an id it
+    /// does not keep. Refused [`BUSY`] while a send holds that repository, its take included.
+    /// The window's alone ([`crate::grants::Power::Code`]), relayed for it, and answered by a
+    /// host only to another host's link.
+    CodeResume { send_id: SendId },
+    /// **Let go of the send `send_id`**, ending what is still coming of it (1.113, #9362, D10.7
+    /// of #9337; 1.114, #9353): a forge fetch running under it is ended and refused, what it was
+    /// bringing removed, and what the host holds of a cut-off send of it is removed: a Cancel's,
+    /// or a send the window will not resume. Answered [`Answer::Done`], also for an id nothing
+    /// runs or is kept under. As [`Command::CodeResume`] for who may ask.
+    CodeDrop { send_id: SendId },
     /// **Undo a turn of a chat this host runs** (1.78, #5427; ADR 0081 as amended 2026-11-05):
     /// every file turn `number` of chat `chat` changed in `workspace`'s clone `repo` (its branch
     /// folder `piece`, where one is named) of `project` is put back as the turn's start had it,
@@ -1988,7 +2136,17 @@ pub struct CodeHeld {
     /// again: a second sender that names a send the runner is taking is told so
     /// ([`RefusalData::send_id`]). A host before 1.110 reads no such field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub send_id: Option<u64>,
+    pub send_id: Option<SendId>,
+    /// **The whole bundle's SHA-256, in lowercase hex** (1.114, #9353). With
+    /// [`CodeHeld::bytes`] and [`CodeHeld::send_id`], the runner keeps what the send brought if
+    /// it ends early, and takes it only once it holds that many bytes hashing to this. A host
+    /// before 1.114 reads no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<BundleSha256>,
+    /// **Where in the bundle this send's first byte is** (1.114, #9353), on a resume: how many
+    /// the runner answered `code_resume` it holds. None starts from the beginning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
 }
 
 /// **A commit a forge fetch wants, and the role it plays** (1.113, #9362): what
@@ -2285,7 +2443,8 @@ pub struct ReachNow {
 pub enum SandboxTold {
     /// It refused `host` on `port`, which nothing lists.
     Refused { host: String, port: u16 },
-    /// It refused `host` on `port` as an address of the machine, or a link-local one.
+    /// It refused `host` on `port` as an address of the machine, or a link-local one; or, where
+    /// `host` is the sentence that says so, because the machine's addresses could not be read.
     RefusedLocal { host: String, port: u16 },
     /// It has refused `count` hosts past the ones it names.
     RefusedMore { count: u64 },
@@ -3277,6 +3436,15 @@ pub enum Answer {
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
     /// (1.112).
     BuildSlots(BuildSlots),
+    /// The asks the host holds now of the project the window named, each with its digest:
+    /// [`Command::HoldAsks`] (1.115).
+    AsksHeld(AsksNowHeld),
+    /// What an answer to an ask came to: [`Command::Answer`] with `once` (1.115).
+    AskAnswered(Box<AskAnswered>),
+    /// The phones paired with this host: [`Command::Phones`] (1.116).
+    Phones(Box<PhonesNow>),
+    /// A pairing code's text: [`Command::PairPhone`] (1.116).
+    PairingCode(PairingText),
     /// Where the confinement it started is: [`Command::Confine`] (1.4).
     Confined(Confined),
     /// The hosts held connections gave up on before an Allow, which the chat is told to retry:
@@ -3304,6 +3472,12 @@ pub enum Answer {
     },
     /// The wants a forge fetch left in the clone (1.113, #9362): [`Command::FetchForge`].
     ForgeFetched { held: Vec<ForgeWant> },
+    /// What a host holds of a send that was cut off (1.114): [`Command::CodeResume`].
+    Resume {
+        bytes_held: u64,
+        /// The SHA-256 of those bytes: of no bytes where it holds none.
+        sha256: BundleSha256,
+    },
     /// Where a conversation is kept, as its harness's declaration says it (1.44):
     /// [`Command::GiveConversation`].
     Conversation { file: String },
@@ -3726,14 +3900,28 @@ impl Refusal {
     /// **This refusal, as a link of `version` is told it** (1.109, #9345): a code of
     /// [`TYPED_REFUSALS`] is [`NOT_STARTED`] to a link before [`KNOWS_TYPED_REFUSALS`], as it
     /// was before, and its data goes. Its sentence stays. So is [`BUSY`] to a link before
-    /// [`KNOWS_BUSY`] (1.110, #9352).
+    /// [`KNOWS_BUSY`] (1.110, #9352), and [`WRONG_OFFSET`] to one before [`KNOWS_RESUME`].
     #[must_use]
     pub fn said_to(self, version: Version) -> Refusal {
-        let unknown_busy = self.code == BUSY && version < KNOWS_BUSY;
-        if version >= KNOWS_TYPED_REFUSALS && !unknown_busy {
-            return self;
+        let unknown = (self.code == BUSY && version < KNOWS_BUSY)
+            || (self.code == WRONG_OFFSET && version < KNOWS_RESUME);
+        if version >= KNOWS_TYPED_REFUSALS && !unknown {
+            // A send's 128-bit id is no number to a link before it (#9353).
+            return match self.data {
+                Some(mut data)
+                    if version < KNOWS_RESUME
+                        && data.send_id.is_some_and(|id| u64::try_from(id.0).is_err()) =>
+                {
+                    data.send_id = None;
+                    Refusal {
+                        data: data.held(),
+                        ..self
+                    }
+                }
+                data => Refusal { data, ..self },
+            };
         }
-        let code = if unknown_busy || TYPED_REFUSALS.contains(&self.code.as_str()) {
+        let code = if unknown || TYPED_REFUSALS.contains(&self.code.as_str()) {
             NOT_STARTED.to_owned()
         } else {
             self.code
@@ -3769,7 +3957,10 @@ pub struct RefusalData {
     pub oids: Vec<String>,
     /// The send that is running ([`BUSY`]), where it named itself ([`CodeHeld::send_id`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub send_id: Option<u64>,
+    pub send_id: Option<SendId>,
+    /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_held: Option<u64>,
 }
 
 impl RefusalData {
@@ -3810,13 +4001,19 @@ pub enum Ability {
     /// It fetches from a forge into its quarantine (1.113, [`Command::FetchForge`]): said only
     /// to a link of [`FETCHES_FORGE`] or later.
     FetchForge,
+    /// It keeps what an ended send brought and takes the rest ([`Command::CodeResume`], 1.114).
+    Resumes,
     /// An ability of a later minor this one does not know.
     #[serde(other)]
     Unknown,
 }
 
 /// What this build's host can do with code ([`Ability`]), as its `heads_held` answers it.
-pub const ABILITIES: &[Ability] = &[Ability::TypedRefusals, Ability::FetchForge];
+pub const ABILITIES: &[Ability] = &[
+    Ability::TypedRefusals,
+    Ability::FetchForge,
+    Ability::Resumes,
+];
 
 /// **What a host holds of a repository, and what it can do** (`heads_held`, 1.100 and 1.109):
 /// [`Client::heads_held`]'s answer.
@@ -3969,6 +4166,26 @@ pub enum Pushed {
         project_path: String,
         ask: GradeAsk,
     },
+    /// **Every ask the host holds, at a revision** (1.115, #9756): pushed to a link that follows
+    /// them ([`Command::FollowAsks`]), which replaces what it had with it.
+    Asks(AsksSnapshot),
+    /// **One change to the asks the host holds** (1.115): pushed to a link that follows them, in
+    /// the order the changes were made.
+    AskChanged(AskChange),
+    /// **Carry this answer out** (1.115): pushed to the window's link that gave the host the ask,
+    /// which answers it on the chat's own hook and says how that ended
+    /// ([`Command::AnswerCarried`]). This machine's own host's word alone: a relaying host hands
+    /// on none a runner's host says.
+    CarryAnswer(AnswerToCarry),
+    /// **Deliver this message from a phone** (1.117, #9764): pushed to a window's link that holds
+    /// the chat's project, which keeps it for the chat's next turn and says so
+    /// ([`Command::MessageDelivered`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    DeliverMessage(crate::phones::MessageToDeliver),
+    /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
+    /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
+    /// subscribed, whose scope reads them and which speaks 1.116.
+    PhonesChanged {},
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4109,6 +4326,16 @@ wire_words!(Command {
     Write => "write",
     Resize => "resize",
     Answer => "answer",
+    HoldAsks => "hold_asks",
+    AnswerCarried => "answer_carried",
+    MessageDelivered => "message_delivered",
+    FollowAsks => "follow_asks",
+    Phones => "phones",
+    RemovePhone => "remove_phone",
+    SetRoute => "set_route",
+    PairPhone => "pair_phone",
+    ConfirmPhone => "confirm_phone",
+    CancelPairing => "cancel_pairing",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4173,6 +4400,7 @@ wire_words!(Command {
     ReposHeld => "repos_held",
     HeadsHeld => "heads_held",
     FetchForge => "fetch_forge",
+    CodeResume => "code_resume",
     CodeDrop => "code_drop",
     UndoTurn => "undo_turn",
     ReadFile => "read_file",
@@ -4202,6 +4430,15 @@ impl Command {
             Command::Write { .. } => Power::Write,
             Command::Resize { .. } => Power::Resize,
             Command::Answer { .. } => Power::Answer,
+            Command::HoldAsks { .. }
+            | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. } => Power::HoldAsks,
+            Command::FollowAsks { .. } => Power::FollowAsks,
+            Command::SetRoute { .. }
+            | Command::PairPhone
+            | Command::ConfirmPhone { .. }
+            | Command::CancelPairing => Power::LetPhonesIn,
+            Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
             Command::Start(_) | Command::StartProgram(_) => Power::Start,
@@ -4260,6 +4497,7 @@ impl Command {
             | Command::ReposHeld
             | Command::HeadsHeld { .. }
             | Command::FetchForge { .. }
+            | Command::CodeResume { .. }
             | Command::CodeDrop { .. }
             | Command::UndoTurn { .. }
             | Command::ReadFile { .. } => Power::Code,
@@ -4306,6 +4544,9 @@ impl Pushed {
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
+            Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
+            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) => Some(Power::HoldAsks),
+            Pushed::PhonesChanged {} => Some(Power::Phones),
             Pushed::CodeFetchProgress { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
@@ -4337,6 +4578,7 @@ wire_words!(Answer {
     TakenBack => "taken_back",
     Code => "code",
     ForgeFetched => "forge_fetched",
+    Resume => "resume",
     Conversation => "conversation",
     Clones => "clones",
     ReposHeld => "repos_held",
@@ -4353,6 +4595,10 @@ wire_words!(Answer {
     SignInStarted => "sign_in_started",
     SignInPrinted => "sign_in_printed",
     BuildSlots => "build_slots",
+    AsksHeld => "asks_held",
+    AskAnswered => "ask_answered",
+    Phones => "phones",
+    PairingCode => "pairing_code",
     Done => "done",
 });
 
@@ -4385,6 +4631,11 @@ wire_words!(Pushed {
     GradeAsked => "grade_asked",
     StopGrade => "stop_grade",
     GradeStep => "grade_step",
+    Asks => "asks",
+    AskChanged => "ask_changed",
+    CarryAnswer => "carry_answer",
+    DeliverMessage => "deliver_message",
+    PhonesChanged => "phones_changed",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -4785,6 +5036,8 @@ enum Lane {
     Record,
     /// The moves and reads of one held project's kept board, by the project (1.10).
     Board(String),
+    /// The lists of one project's asks, by the project (1.115).
+    Asks(String),
     /// The acts asked of one browser (1.11): in order among themselves, and never ahead of or
     /// behind its views, so a long wait for text holds up no view of it.
     Browsing(String),
@@ -4813,6 +5066,16 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
+            // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
+            | Command::AnswerCarried { .. }
+            | Command::MessageDelivered { .. }
+            // A read, and what waits for no other command (1.116).
+            | Command::Phones
+            | Command::RemovePhone { .. }
+            | Command::SetRoute { .. }
+            | Command::PairPhone
+            | Command::ConfirmPhone { .. }
+            | Command::CancelPairing
             | Command::Quit
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
@@ -4837,6 +5100,8 @@ impl Lane {
             | Command::HeadsHeld { .. }
             // Waits on the forge; and a drop is never behind the fetch it ends.
             | Command::FetchForge { .. }
+            // Ends a send that is still coming, so never behind it.
+            | Command::CodeResume { .. }
             | Command::CodeDrop { .. }
             | Command::UndoTurn { .. }
             // A read, which holds up nothing else.
@@ -4870,9 +5135,13 @@ impl Lane {
             | Command::ChangeReach { confinement, .. }
             | Command::ReachOf { confinement } => Some(Lane::Confinement(confinement.clone())),
             // Where the log ends is asked before the subscribe that starts from it (1.41).
-            Command::Subscribe { .. } | Command::Unsubscribe | Command::LogEnd => {
-                Some(Lane::Subscription)
-            }
+            // And a follow of the asks comes on the subscription asked for before it (1.115).
+            Command::Subscribe { .. }
+            | Command::Unsubscribe
+            | Command::LogEnd
+            | Command::FollowAsks { .. } => Some(Lane::Subscription),
+            // The later list of a project's asks is never overtaken by the one before it.
+            Command::HoldAsks { project, .. } => Some(Lane::Asks(project.clone())),
             // The replies to one line keep their order: a command's frames, one after another.
             Command::ReplyHeard { heard, .. } => Some(Lane::Heard(*heard)),
             // A grade's answer and its steps keep their order: its end comes last.
@@ -5381,13 +5650,124 @@ impl Client {
         .await
     }
 
+    /// 1.0's `answer`, which names nothing it was given on: every host refuses it.
     pub async fn answer(&self, chat: &str, ask: &str, answer: &str) -> Result<(), CallError> {
         self.done(Command::Answer {
             chat: chat.into(),
             ask: ask.into(),
             answer: answer.into(),
+            once: None,
         })
         .await
+    }
+
+    /// **Answers chat `chat`'s ask `ask` with `answer`, once** (1.115, #9756).
+    pub async fn answer_once(
+        &self,
+        chat: u32,
+        ask: &str,
+        answer: &str,
+        once: AnswerOnce,
+    ) -> Result<AskAnswered, CallError> {
+        let command = Command::Answer {
+            chat: chat.to_string(),
+            ask: ask.into(),
+            answer: answer.into(),
+            once: Some(Box::new(once)),
+        };
+        match self.call(command).await? {
+            Answer::AskAnswered(answered) => Ok(*answered),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Gives the host every permission ask open in `project`** (1.115, #9756).
+    pub async fn hold_asks(
+        &self,
+        project: &str,
+        asks: Vec<AskShown>,
+    ) -> Result<AsksNowHeld, CallError> {
+        let command = Command::HoldAsks {
+            project: project.into(),
+            asks,
+        };
+        match self.call(command).await? {
+            Answer::AsksHeld(held) => Ok(held),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Follows the asks the host holds** (1.115, #9756), from `since` where it can.
+    pub async fn follow_asks(&self, since: Option<AskCursor>) -> Result<(), CallError> {
+        self.done(Command::FollowAsks { since }).await
+    }
+
+    /// **Says how the answer the host handed over as `question` ended** (1.115, #9756).
+    pub async fn answer_carried(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::AnswerCarried { question, outcome })
+            .await
+    }
+
+    /// **Says what became of the message the host handed this window** as `question` (1.117,
+    /// #9764).
+    pub async fn message_delivered(
+        &self,
+        question: u64,
+        outcome: AskOutcome,
+    ) -> Result<(), CallError> {
+        self.done(Command::MessageDelivered { question, outcome })
+            .await
+    }
+
+    /// **The phones paired with the host** (1.116, #9758).
+    pub async fn phones(&self) -> Result<PhonesNow, CallError> {
+        match self.call(Command::Phones).await? {
+            Answer::Phones(now) => Ok(*now),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Takes the phone `device` out of those paired** (1.116, #9758).
+    pub async fn remove_phone(&self, device: &str) -> Result<(), CallError> {
+        self.done(Command::RemovePhone {
+            device: device.into(),
+        })
+        .await
+    }
+
+    /// **Turns the phones' route on or off** (1.116, #9759).
+    pub async fn set_route(
+        &self,
+        on: bool,
+        network: Option<String>,
+        port: Option<u16>,
+    ) -> Result<(), CallError> {
+        self.done(Command::SetRoute { on, network, port }).await
+    }
+
+    /// **Makes a pairing code** (1.116, #9760).
+    pub async fn pair_phone(&self) -> Result<PairingText, CallError> {
+        match self.call(Command::PairPhone).await? {
+            Answer::PairingCode(code) => Ok(code),
+            other => Err(CallError::Unexpected(other.word().to_owned())),
+        }
+    }
+
+    /// **Pairs the phone that waits, where it shows `number`** (1.116, #9760).
+    pub async fn confirm_phone(&self, number: &str) -> Result<(), CallError> {
+        self.done(Command::ConfirmPhone {
+            number: number.into(),
+        })
+        .await
+    }
+
+    /// **Ends the live code, or the pairing that waits** (1.116, #9760).
+    pub async fn cancel_pairing(&self) -> Result<(), CallError> {
+        self.done(Command::CancelPairing).await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
@@ -5920,9 +6300,22 @@ impl Client {
         }
     }
 
-    /// **End the forge fetch of send `send_id`** (1.113, #9362): nothing where none runs.
-    pub async fn code_drop(&self, send_id: u64) -> Result<(), CallError> {
-        self.done(Command::CodeDrop { send_id }).await
+    /// **How much the host holds of the send `send_id`** (1.114, #9353): that many bytes, and
+    /// their SHA-256.
+    pub async fn code_resume(&self, send_id: SendId) -> Result<(u64, BundleSha256), CallError> {
+        match self.call(Command::CodeResume { send_id }).await? {
+            Answer::Resume { bytes_held, sha256 } => Ok((bytes_held, sha256)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **Let go of the send `send_id`** (1.113, #9362; 1.114, #9353): its forge fetch ends, and
+    /// what the host holds of it goes. Nothing where there is neither.
+    pub async fn code_drop(&self, send_id: SendId) -> Result<(), CallError> {
+        match self.call(Command::CodeDrop { send_id }).await? {
+            Answer::Done => Ok(()),
+            other => Err(unexpected(&other)),
+        }
     }
 
     /// **The clones the host holds in `workspace`** of `project` (1.51, #3811), by their folder
@@ -6481,7 +6874,13 @@ impl Subscribed {
                 | Pushed::CodeFetchProgress { .. }
                 | Pushed::GradeAsked { .. }
                 | Pushed::StopGrade { .. }
-                | Pushed::GradeStep { .. } => {}
+                | Pushed::GradeStep { .. }
+                // The asks have a cursor of their own, which their client keeps (1.115).
+                | Pushed::Asks(_)
+                | Pushed::AskChanged(_)
+                | Pushed::CarryAnswer(_)
+                | Pushed::DeliverMessage(_)
+                | Pushed::PhonesChanged {} => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

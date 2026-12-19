@@ -47,6 +47,7 @@ mod artifacts;
 mod asking;
 mod asknotify;
 mod askoutcome;
+mod askplaces;
 mod askrules;
 mod askwrites;
 mod atlimit;
@@ -185,6 +186,7 @@ mod behaviour;
 mod detailedlog;
 mod freshkept;
 #[cfg(unix)]
+mod hostedasks;
 mod hostedconfinement;
 #[cfg(unix)]
 mod hostedsessions;
@@ -224,9 +226,11 @@ mod opener;
 mod overlimit;
 mod panels;
 mod panics;
+mod passon;
 mod pasteread;
 mod pausing;
 mod personas;
+mod phones;
 mod piecefiles;
 mod pin;
 mod pinproposals;
@@ -271,6 +275,7 @@ mod runnerdispatches;
 mod runnerfiles;
 mod runnerlinks;
 mod runnerlog;
+mod runnerresume;
 mod runnerwrites;
 mod sandboxchoose;
 mod sandboxing;
@@ -1445,8 +1450,17 @@ async fn resume_session(
         // A session the person resumes is a chat they start: it waits while a prerequisite is
         // open (ADR 0130 §5).
         prerequisites::hold_a_start(&held, &purlis_core::sandbox::Made::Resume)?;
-        let resumed =
-            purlis_core::sessionresume::ready(held.root(), &path, &name, instead_of.is_some())?;
+        let was = instead_of.and_then(|session| held.chats().id_it_had(session));
+        let resumed = purlis_core::sessionresume::ready_by(
+            held.root(),
+            &path,
+            &name,
+            instead_of.is_some(),
+            &|start| {
+                held.chats()
+                    .ready_where_composed(start, None, was.as_deref())
+            },
+        )?;
         // A new chat, as having resumed the chat the record is of (ADR 0066, #871).
         let chat = resumed.chat(&name);
         let size = Size { columns, rows };
@@ -2602,7 +2616,7 @@ fn start_chat_in(
     // there.
     let ready = held
         .chats()
-        .ready_where_composed(&start, runs_on.as_ref())
+        .ready_where_composed(&start, runs_on.as_ref(), None)
         .map_err(|why| crate::asking::start_refused(held, why))?;
     let chat = Chat {
         program: ready.program.clone(),
@@ -3325,7 +3339,8 @@ async fn chats_on_older_sandbox(
 }
 
 /// **Why each open chat of the project runs at its level** (#5207): what its sandbox mark and a
-/// block's Notice say. A read. On a blocking thread: it reads the project's files.
+/// block's Notice say, and whether a restart could switch its sandbox (#7612). A read. On a
+/// blocking thread: it reads the project's files.
 #[tauri::command]
 #[specta::specta]
 async fn chats_level_why(
@@ -3339,16 +3354,74 @@ async fn chats_level_why(
     .await
 }
 
-/// **Starts chat `session` again without the sandbox** (#1342): the person's choice on a block's
-/// Notice that purlis grants nothing for, for this one chat's next run, on its conversation.
-/// Audited as any opt-out is (`trust.sandbox.off`) and never inherited: a later start of the
-/// chat is sandboxed again.
+/// **What each chat the person runs without the sandbox passes on to its own persona's tasks**
+/// (#7612 part 2): which way its question went, the tasks waiting on it, and a policy that keeps
+/// every task sandboxed. A read of this app's memory, and of the project's policy, on a blocking
+/// thread.
+#[tauri::command]
+#[specta::specta]
+async fn chats_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<Vec<passon::PassOnShown>, String> {
+    let held = planes.held(&plane)?;
+    crate::answer(
+        "chats_pass_on",
+        "reading what the chats pass on",
+        move || Ok(passon::shown(&held)),
+    )
+    .await
+}
+
+/// **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
+/// of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
+/// waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+/// is accepted; the tasks waiting then start, and the asking chats are told.
+#[tauri::command]
+#[specta::specta]
+async fn answer_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    run: bool,
+    seen: Vec<u32>,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("answer_pass_on", "answering about the sandbox", move || {
+        passon::answer(&held, root, run, &seen)
+    })
+    .await
+}
+
+/// **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+/// never starts, and the chat that asked for it is told on its next turn. Their press in the
+/// window alone.
+#[tauri::command]
+#[specta::specta]
+async fn cancel_pass_on_task(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    id: u32,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("cancel_pass_on_task", "cancelling the task", move || {
+        passon::cancel(&held, root, id)
+    })
+    .await
+}
+
+/// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's answer to
+/// the one question every place a chat is shown asks, for this one chat's next run, on its
+/// conversation. Audited as any opt-out is (`trust.sandbox.off`), with the `reason` they typed, and
+/// never inherited: a later start of the chat is sandboxed again.
 #[tauri::command]
 #[specta::specta]
 async fn restart_chat_without_sandbox(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     session: u32,
+    reason: Option<String>,
     columns: u16,
     rows: u16,
 ) -> Result<OpenChat, String> {
@@ -3356,7 +3429,7 @@ async fn restart_chat_without_sandbox(
     crate::answer(
         "restart_chat_without_sandbox",
         "starting the chat again",
-        move || restarted_without_sandbox(&held, session, Size { columns, rows }),
+        move || restarted_without_sandbox(&held, session, reason, Size { columns, rows }),
     )
     .await
 }
@@ -3367,10 +3440,11 @@ async fn restart_chat_without_sandbox(
 fn restarted_without_sandbox(
     held: &planes::Held,
     session: u32,
+    reason: Option<String>,
     size: Size,
 ) -> Result<OpenChat, String> {
     prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
-    let started = held.restart_chat_without_sandbox(session, size)?;
+    let started = held.restart_chat_without_sandbox(session, reason, size)?;
     drawn(held, started)
 }
 
@@ -4414,7 +4488,7 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
-            Some(config) => hosting
+            Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
                 .relaying_with(runnerlinks::relays_to(config.clone()))
                 // The kill switch reaches every runner this machine keeps (#2051).
@@ -4424,6 +4498,25 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             None => hosting,
         };
         purlis_core::browsers::given_to(hosting)
+    }
+}
+
+/// `hosting`, keeping the phones paired with this machine and the route they come in on (#9758,
+/// #9759, ADR 0136): the person's own host's alone, never a runner's, which `purlis serve` builds.
+/// Where this machine has no id to name itself by, it pairs none.
+#[cfg(unix)]
+fn keeping_phones(hosting: purlis_host::Hosting, config: &std::path::Path) -> purlis_host::Hosting {
+    match purlis_core::machine::device_id(config) {
+        Ok(home) => hosting
+            .keeping_phones_in(&purlis_core::machine::dir(config), &home)
+            // Listens on nothing until the person turns it on (#9759).
+            .routing_phones(phones::Here {
+                config: config.to_path_buf(),
+            }),
+        Err(why) => {
+            tracing::warn!("purlis: no phone is let in, as this machine has no id: {why}");
+            hosting
+        }
     }
 }
 
@@ -4793,6 +4886,13 @@ pub fn run() {
             // (#2893): off the launch's path, and only those older than a day.
             #[cfg(unix)]
             std::thread::spawn(purlis_core::dockerpool::settings::sweep_at_start);
+            // The bundles of sends that did not land, past their time (#9356).
+            std::thread::spawn(|| {
+                if let Some(kept) = purlis_core::codelink::kept::root_here() {
+                    purlis_core::codelink::kept::Store::at(kept)
+                        .sweep(std::time::SystemTime::now());
+                }
+            });
             // Each harness folder this machine uses becomes a profile in place, before any chat
             // starts (ADR 0095 §2, #2033): from the app's own environment, which its chats are
             // started from. Off in the scenario build, whose home is the person's.

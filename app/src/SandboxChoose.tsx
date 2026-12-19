@@ -23,7 +23,7 @@ export function chooseSaid(block: ChatBlocked): string {
 
 /**
  * **The person names what a sandbox block did not** (#1884; ADR 0093 as amended 2026-10-13):
- * the form a block's Notice opens under its line, beside Start without the sandbox.
+ * the form a block's Notice opens under its line, beside Restart without the sandbox….
  *
  * It lists what **the app itself** found on this machine (`sandbox_block_choices`): the sockets
  * of the services purlis recognises, each a socket a grant may name now, or the services purlis

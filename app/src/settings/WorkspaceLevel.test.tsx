@@ -137,6 +137,8 @@ function core(
   let runsOn: string | null = null;
   /** What alpha's sends to a runner also leave out (#2046). */
   let leaveOut: string[] = ["secrets/"];
+  /** Whether alpha's history may come from a forge (#9364). */
+  let fromForge = true;
   /** What `alpha` names and this machine has not cloned (#1228). */
   const absent = ["web"];
   const cloned = ["api"];
@@ -161,6 +163,11 @@ function core(
       if (cmd === "chats_run_on")
         return { pool: runsOn, here: runsOn === null, project: null, pools };
       if (cmd === "send_leaves_out") return leaveOut;
+      if (cmd === "send_from_forge") return fromForge;
+      if (cmd === "set_send_from_forge") {
+        fromForge = given.allow as boolean;
+        return fromForge;
+      }
       if (cmd === "set_send_leaves_out") {
         leaveOut = given.entries as string[];
         return leaveOut;

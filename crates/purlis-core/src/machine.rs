@@ -452,6 +452,13 @@ pub fn dirs_spelled(config_root: &Path) -> Vec<PathBuf> {
 /// (`crate::runnerlink`, ADR 0078 §8).
 pub const PEERS_FILE: &str = "peers.json";
 
+/// The phones paired with this machine, inside [`dir`] (`purlis_host::phones`, ADR 0136 §8).
+pub const PHONES_FILE: &str = "phones.json";
+
+/// The setting of the route phones come in on, inside [`dir`] (`purlis_host::phones::route`, ADR
+/// 0136 §8).
+pub const ROUTE_FILE: &str = "route.json";
+
 /// The runners this desktop pinned, inside [`dir`] (`crate::runners`, ADR 0078 §8), and the
 /// lock its one read-modify-write takes.
 pub const RUNNERS_FILE: &str = "runners.json";
@@ -2288,12 +2295,40 @@ impl Store {
 }
 
 /// Forget `plane` on this machine (You › This machine, ST-2): the recent, its approval, its
-/// pins, any tab a window would put back, and the name its window link kept (#2738). Answers
-/// whether it was remembered.
+/// pins, any tab a window would put back, the name its window link kept (#2738), and its tools'
+/// standing Allows on pools (#9739). Answers whether it was remembered.
 ///
-/// One call for the window and the CLI alike. A project that is gone from the disk is
-/// forgotten the same way, which is how a gone recent stops coming back at every launch.
+/// A project that is gone from the disk is forgotten the same way, which is how a gone recent
+/// stops coming back at every launch. Its Allows are taken out through a holder of this call's
+/// own: where the project is open in the app, [`forget_project_with`] its live holder.
 pub fn forget_project(config_root: &Path, plane: &Path) -> io::Result<bool> {
+    let forgot = forget_project_but_allows(config_root, plane)?;
+    forget_tool_allows(
+        &crate::poollogins::OptIns::stored_in(config_root),
+        plane,
+        Holder::OfThisCall,
+    );
+    Ok(forgot)
+}
+
+/// [`forget_project`], its tools' Allows taken out through `allows` (#9840): the holder of the
+/// open project's answers in the app, so an Allow it holds for this run only goes too, and a
+/// removal the store could not take is held removed by it for as long as the app runs.
+pub fn forget_project_with(
+    config_root: &Path,
+    plane: &Path,
+    allows: &crate::poollogins::OptIns,
+) -> io::Result<bool> {
+    let forgot = forget_project_but_allows(config_root, plane)?;
+    // Its tools' standing Allows on pools go with it (#9739), through `allows`. Where the store
+    // cannot be rewritten, the file deleted or the keyring's list voided, `allows` holds the
+    // removal for as long as it lives, and the log says what lasts.
+    forget_tool_allows(allows, plane, Holder::Live);
+    Ok(forgot)
+}
+
+/// [`forget_project`] but for its tools' Allows on pools.
+fn forget_project_but_allows(config_root: &Path, plane: &Path) -> io::Result<bool> {
     let mut forgot = false;
     update(config_root, |store| forgot = store.forget(plane))?;
     // The name its window's link kept goes with it (#2738), so the project, opened again, takes
@@ -2306,6 +2341,37 @@ pub fn forget_project(config_root: &Path, plane: &Path) -> io::Result<bool> {
         );
     }
     Ok(forgot)
+}
+
+/// Whose holder a forget takes a project's Allows out through, which decides what the log says
+/// of a removal the store could not take.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    /// The open project's own, in the app: it holds the removal while purlis runs.
+    Live,
+    /// One made for the call alone, dropped when it returns: nothing holds the removal.
+    OfThisCall,
+}
+
+/// Takes the standing Allows of the project at `plane`'s tools out through `allows`, and logs a
+/// removal the store could not take: what it holds, and what to do.
+fn forget_tool_allows(allows: &crate::poollogins::OptIns, plane: &Path, holder: Holder) {
+    if let Err(why) = allows.forget_project(plane) {
+        tracing::warn!(
+            "purlis: a pool tool's Allow of {} could not be taken out of the store ({}); {}",
+            plane.display(),
+            why.why,
+            if why.lasting {
+                "every kept pool answer is asked again"
+            } else if holder == Holder::Live {
+                "they no longer apply while purlis runs, and stand again after a restart: open \
+                 the project there again and remove them in its Allowed list"
+            } else {
+                "its kept Allows still stand: open the project there again and remove them in \
+                 its Allowed list"
+            }
+        );
+    }
 }
 
 /// Revoke the approval of `plane` on this machine (ST-2): see [`Store::revoke`]. Answers
@@ -2351,6 +2417,16 @@ pub fn locate_project(config_root: &Path, gone: &Path, picked: &Path) -> Result<
             "purlis does not remember {}, so there is nothing to re-point",
             crate::shown::short(&gone.display().to_string())
         ));
+    }
+    // Its tools' Allows were given for the folder that was there (#9840): like its approval,
+    // they are not carried to another, and do not stay under the old path for a later project
+    // there. The project is gone, so no holder of the app has it open.
+    if found != gone {
+        forget_tool_allows(
+            &crate::poollogins::OptIns::stored_in(config_root),
+            gone,
+            Holder::OfThisCall,
+        );
     }
     Ok(found)
 }

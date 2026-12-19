@@ -11,7 +11,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { VaultContents, VaultSecret } from "./bindings";
 import { VaultTab } from "./VaultTab";
-import { expectFocusInSight } from "./stories.testkit";
+import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 function secret(key: string, over: Partial<VaultSecret> = {}): VaultSecret {
   return {
@@ -39,6 +39,7 @@ const LINKED: VaultContents = {
   identity_unset_elsewhere: [],
   identity: [],
   identity_in_app_env: [],
+  left_behind: [],
 };
 
 function answers() {
@@ -221,6 +222,95 @@ export const OfferAsASecretNeed: Story = {
     purpose.focus();
     await userEvent.keyboard("reach the API");
     await expect(add).toBeEnabled();
+    expectFocusInSight();
+  },
+};
+
+/** A 1Password vault read through two variables, its tokens held as told (#1528). */
+function twoVariables(
+  first: "unset" | "environment" | "keyring",
+  second: "unset" | "environment" | "keyring",
+): VaultContents {
+  const read = first !== "unset" && second !== "unset";
+  return {
+    ...LINKED,
+    provider: "1password",
+    count: read ? 1 : 0,
+    health: { ok: read, detail: read ? "1 secret in 1Password" : "No token yet" },
+    secrets: read ? [secret("DEPLOY", { size: null, updated: null })] : [],
+    refused: read
+      ? null
+      : { why: "vault 'ops' is read through $OP_CONNECT_TOKEN, which is unset.", kind: "no-token" },
+    identity: [
+      { variable: "OP_TEAM_TOKEN", held: first, kept: false },
+      { variable: "OP_CONNECT_TOKEN", held: second, kept: false },
+    ],
+    identity_in_app_env: [],
+  };
+}
+
+const opens = (contents: VaultContents) => () => {
+  mockIPC((cmd) => (cmd === "vault_open" ? contents : new Promise(() => {})));
+};
+
+/** No token yet for either: Store is off until a box holds something. */
+export const TwoVariablesNoToken: Story = {
+  beforeEach: opens(twoVariables("unset", "unset")),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const box = await page.findByLabelText("Token for $OP_TEAM_TOKEN");
+    const store = page.getByRole("button", { name: "Store the token for $OP_TEAM_TOKEN" });
+    await expect(store).toBeDisabled();
+    box.focus();
+    expectFocusInSight();
+    await userEvent.keyboard("ops_example");
+    await expect(store).toBeEnabled();
+    await userEvent.tab();
+    await expect(store).toHaveFocus();
+    expectFocusInSight();
+  },
+};
+
+/** One kept and one in purlis's environment: Change opens the kept one's box, Escape closes it. */
+export const TwoVariablesKeptAndInEnvironment: Story = {
+  beforeEach: opens(twoVariables("keyring", "environment")),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const change = await page.findByRole("button", {
+      name: "Change the token for $OP_TEAM_TOKEN",
+    });
+    change.focus();
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    const box = await page.findByLabelText("Token for $OP_TEAM_TOKEN");
+    await untilFocused(() => box, "Change puts the keyboard on the token's box");
+    await userEvent.keyboard("{Escape}");
+    await untilFocused(
+      () => page.getByRole("button", { name: "Change the token for $OP_TEAM_TOKEN" }),
+      "Escape returns to Change",
+    );
+  },
+};
+
+/** An old token a store could not remove: said until it is removed. */
+export const AnItemLeftBehind: Story = {
+  beforeEach: opens({
+    ...LINKED,
+    left_behind: [
+      {
+        service: "purlis/@identity/0123456789abcdef",
+        account: "OP_TEAM_TOKEN",
+        why: "the keychain refused",
+      },
+    ],
+  }),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const remove = await page.findByRole("button", { name: "Remove it again" });
+    remove.focus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await expect(page.getByRole("button", { name: "Copy service and account" })).toHaveFocus();
     expectFocusInSight();
   },
 };

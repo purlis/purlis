@@ -2375,6 +2375,31 @@ fn a_brokered_run_may_leave_out_only_the_values_marked_optional() {
 }
 
 #[test]
+fn optional_on_a_tools_only_value_is_refused_when_the_charter_loads_and_says_why() {
+    let (tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            READ = { key = "read", as = "env", optional = true } } } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert!(
+        refused[0].contains("values.READ.optional is true on the tool's only value")
+            && refused[0].contains("leave optional out"),
+        "{refused:?}"
+    );
+
+    let (tools, refused) = read(
+        r#"tools = { curl = { vault = "logs", values = {
+            READ = { key = "read", as = "env", optional = false } } } }"#,
+    );
+    assert_eq!(refused, Vec::<String>::new());
+    assert_eq!(
+        tools.len(),
+        1,
+        "optional = false on the only value is what it says"
+    );
+}
+
+#[test]
 fn a_non_boolean_optional_is_refused_when_the_charter_loads() {
     let (tools, refused) = read(
         r#"tools = { curl = { vault = "logs", values = {

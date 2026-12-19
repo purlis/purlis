@@ -152,7 +152,7 @@ fn recorded(case: &Case) -> (serde_json::Value, String) {
         &grant::Grants::default(),
     );
     let (sandbox, lifted) = match &decided {
-        Ok(Some(Decided::Sandboxed(applied))) => (Some(applied), None),
+        Ok(Some(Decided::Sandboxed(applied))) => (Some(applied.as_ref()), None),
         Ok(Some(Decided::Unsandboxed(lifted))) => (None, Some(lifted)),
         Ok(Some(Decided::Floorless(_))) => (None, None),
         other => panic!("{}: {other:?}", case.name),

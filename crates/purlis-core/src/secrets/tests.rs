@@ -1491,6 +1491,118 @@ fn a_replaced_token_whose_old_item_cannot_be_deleted_is_kept_and_the_item_is_cou
 }
 
 #[test]
+fn an_item_that_could_not_be_removed_is_written_down_until_it_is_removed_again() {
+    const REPLACEMENT: &str = "ops_fixture-replacement-1528-9a";
+    let (tmp, bin, _op, v) = pinned_plane("");
+    let ctx = on_path(tmp.path(), bin.path());
+    identity::put_in_keyring(&ctx, &v, PASTED_TOKEN).unwrap();
+    let old = identity_record(&ctx)["ids"]["OP_TEAM_TOKEN"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(identity::left_behind(&ctx, "team"), Vec::new());
+    let store = KeepsEveryItem(keyring::FileStore::at(ctx.state.join(keyring::STUB_FILE)));
+    identity::keep_with(
+        &store,
+        &ctx,
+        &v,
+        &[("OP_TEAM_TOKEN".to_owned(), REPLACEMENT.to_owned())],
+    )
+    .unwrap();
+
+    let left = identity::left_behind(&ctx, "team");
+    assert_eq!(
+        left,
+        vec![identity::Left {
+            service: format!("purlis/@identity/{old}"),
+            account: "OP_TEAM_TOKEN".to_owned(),
+            why: "this keyring deletes nothing".to_owned(),
+        }]
+    );
+    let written =
+        registry::load_local(&ctx).unwrap()["vaults"]["team"]["config"][identity::LEFT].to_string();
+    assert!(!written.contains(PASTED_TOKEN), "never a value: {written}");
+
+    // Only what purlis wrote down is removed on its word.
+    let new = identity_record(&ctx)["ids"]["OP_TEAM_TOKEN"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        identity::remove_left(
+            &ctx,
+            "team",
+            &format!("purlis/@identity/{new}"),
+            "OP_TEAM_TOKEN"
+        )
+        .is_err(),
+        "the item in use is never removed"
+    );
+    assert_eq!(stub_items(&tmp).len(), 2);
+
+    identity::remove_left(&ctx, "team", &left[0].service, &left[0].account).unwrap();
+
+    assert_eq!(identity::left_behind(&ctx, "team"), Vec::new());
+    assert_eq!(
+        serde_json::Value::Object(stub_items(&tmp)),
+        serde_json::json!({ format!("purlis/@identity/{new}\nOP_TEAM_TOKEN"): REPLACEMENT })
+    );
+}
+
+#[test]
+fn a_vault_read_through_two_variables_takes_one_variables_token_at_a_time() {
+    let (tmp, bin, _op, _v) = pinned_plane("");
+    let ctx = on_path(tmp.path(), bin.path());
+    let mut config = serde_json::Map::new();
+    config.insert("op-vault".into(), serde_json::json!("Fixture"));
+    config.insert(
+        "env".into(),
+        serde_json::json!({
+            "OP_SERVICE_ACCOUNT_TOKEN": "OP_TEAM_TOKEN",
+            "OP_CONNECT_TOKEN": "OP_BILLING_TOKEN",
+        }),
+    );
+    registry::add_vault(&ctx, "two", "1password", config, None, false, false).unwrap();
+    let v = registry::vault(&ctx, "two").unwrap();
+    let held = |ctx: &Ctx| -> Vec<(String, bool)> {
+        identity::held(ctx, &v)
+            .into_iter()
+            .map(|b| (b.source, b.held == identity::Held::Keyring))
+            .collect()
+    };
+
+    identity::put_in_keyring_for(&ctx, &v, "OP_TEAM_TOKEN", "first").unwrap();
+    let mut said = held(&ctx);
+    said.sort();
+    assert_eq!(
+        said,
+        vec![
+            ("OP_BILLING_TOKEN".to_owned(), false),
+            ("OP_TEAM_TOKEN".to_owned(), true)
+        ]
+    );
+    assert!(
+        crate::secrets::identity_missing(&ctx, &v)
+            .unwrap()
+            .message
+            .to_string()
+            .contains("$OP_BILLING_TOKEN, which is unset")
+    );
+
+    let stored = identity::put_in_keyring_for(&ctx, &v, "OP_BILLING_TOKEN", "second").unwrap();
+    assert_eq!(stored.left, 0);
+    identity::put_in_keyring_for(&ctx, &v, "OP_TEAM_TOKEN", "third").unwrap();
+
+    let read = |source: &str| {
+        identity::from_keyring(&Ctx::new(tmp.path(), Env::of(&[])), &v, source).unwrap()
+    };
+    assert_eq!(read("OP_TEAM_TOKEN").as_deref(), Some("third"));
+    assert_eq!(read("OP_BILLING_TOKEN").as_deref(), Some("second"));
+    assert_eq!(stub_items(&tmp).len(), 2, "no replaced token stays behind");
+    assert!(identity::put_in_keyring_for(&ctx, &v, "OP_OTHER_TOKEN", "x").is_err());
+}
+
+#[test]
 fn a_replaced_token_kept_under_the_old_base_is_deleted_there() {
     let (tmp, bin, _op, v) = pinned_plane("");
     let ctx = on_path(tmp.path(), bin.path());

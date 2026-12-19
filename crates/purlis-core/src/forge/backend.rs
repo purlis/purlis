@@ -792,6 +792,23 @@ pub struct CiAt {
     pub at: Option<String>,
 }
 
+/// **What the forge's own rules say of a branch** (#9296), as
+/// [`Requests::forge_protects_branch`] reads them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchRules {
+    /// A rule of the forge covers the branch: a chat does not make or move it.
+    Protected,
+    /// No rule of the forge covers it.
+    Open,
+    /// **The sign-in may not read the forge's rules, and the branch is not made yet**: GitLab
+    /// answers `401` or `403` on `protected_branches` to a sign-in below Maintainer, and nothing
+    /// such a sign-in may read says whether a rule covers a name not made yet. The route refuses
+    /// the push, as it does a read that failed, and marks the repo as one whose forge rules are
+    /// unread. It is not safe to let through (#9851): such a sign-in cannot bypass a rule, but a
+    /// rule may itself admit its role, and the push would then make a protected branch.
+    Unreadable,
+}
+
 /// Pull requests, merge requests on GitLab: opening, reading, merging and their checks.
 pub trait Requests {
     /// Open a request from `head` into `base` in the repo at `path`, or update charter's own
@@ -930,6 +947,27 @@ pub trait Requests {
     /// and shows what [`super::lock::covers_branch`] says of its base, so the ask and the lock
     /// row read one answer ([`crate::mergehold::read`]). A read that fails is in the facts.
     fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts;
+
+    /// **Whether the forge's own rules keep `branch` of the repo at `path` from a chat** (#9296):
+    /// what a chat's forge route asks before a push makes or moves the branch, made yet or not.
+    ///
+    /// - GitHub: the rules its rulesets give the branch (`rules/branches/{branch}`, which applies
+    ///   each ruleset's patterns itself) where one restricts who makes, updates or merges it, or
+    ///   any classic branch protection of the branch (`branches/{branch}/protection`).
+    /// - GitLab: any protected branch rule whose name covers it (`protected_branches`, an
+    ///   inherited group rule included), matched as GitLab matches a wildcard: `*` alone.
+    ///
+    /// **Strict**: a read that fails, and an answer purlis cannot read whole, is an error, never
+    /// "not protected"; the route refuses the push on it. The one exception is GitLab's `401` or
+    /// `403` on its rules, which a sign-in below Maintainer gets: the branch's own `protected`
+    /// answers then, and for a name not made yet, [`BranchRules::Unreadable`], which the route
+    /// refuses too.
+    fn forge_protects_branch(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<BranchRules, ForgeError>;
 
     /// The description `pr` holds, whole: GitHub's `body`, GitLab's `description`. A request
     /// with none is the empty string (ADR 0060: `charter change push` splices its block in).
@@ -1772,9 +1810,12 @@ impl Asker {
         match self.send(caller, call) {
             Ok(answer) => Ok(answer),
             Err(NoAnswer::Timeout(why)) => Err(ForgeError::transport(format!("{doing}: {why}"))),
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
-                Err(no.error(no.said().to_string()))
-            }
+            Err(
+                no @ (NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. }),
+            ) => Err(no.error(no.said().to_string())),
         }
     }
 
@@ -1928,7 +1969,12 @@ impl Asker {
                     "{what_failed} ({path}) {why}"
                 )));
             }
-            Err(no @ (NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. })) => {
+            Err(
+                no @ (NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. }),
+            ) => {
                 return Err(no.error(no.said().to_string()));
             }
         };

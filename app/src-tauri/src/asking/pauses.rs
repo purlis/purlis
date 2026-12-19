@@ -43,6 +43,7 @@ fn offered(id: &str, label: &str, allows: bool) -> Offered {
         preselected: None,
         // No answer to a pause is a grant (ADR 0121 decision 7): nothing for a rule to be for.
         scope: None,
+        confirm: None,
     }
 }
 

@@ -190,6 +190,9 @@ impl Lane {
             Decision::Refused(reach::Refused::Policy | reach::Refused::ForgeRoute) => {
                 Verdict::Refused(Refusal::Policy)
             }
+            Decision::Refused(reach::Refused::ThisMachineUnknown) => {
+                Verdict::Refused(Refusal::ThisMachineUnknown)
+            }
             // Never for a public address or a name of no local machine; refused all the same.
             Decision::Refused(reach::Refused::LocalAddress) => Verdict::Refused(Refusal::NotPublic),
             by => Verdict::Carry { by, at },
@@ -1145,6 +1148,20 @@ fn serve(mut client: TcpStream, served: &Served, entry: &Entry) {
             return;
         }
     };
+    // Never the route the person's phones come in on (ADR 0136 §7).
+    let addresses: Vec<SocketAddr> = addresses
+        .into_iter()
+        .filter(|addr| !crate::phoneroute::refuses(*addr))
+        .collect();
+    if addresses.is_empty() {
+        let why = Refusal::NeverAHost("purlis keeps it for the person's phones".to_owned());
+        answer(
+            &mut client,
+            "403 Forbidden",
+            &refusal_said(host, port, &why),
+        );
+        return;
+    }
     let Some(mut upstream) = addresses
         .iter()
         .find_map(|addr| TcpStream::connect_timeout(addr, PATIENCE).ok())
@@ -1264,7 +1281,7 @@ pub(crate) fn refusal_said(host: &str, port: u16, why: &Refusal) -> String {
 
 /// Whether `ip` is this machine: one of `own`, a loopback or unspecified address, `0.0.0.0/8`,
 /// or an IPv6 form carrying one of them.
-fn this_machine(ip: IpAddr, own: &[IpAddr]) -> bool {
+pub(crate) fn this_machine(ip: IpAddr, own: &[IpAddr]) -> bool {
     if own.contains(&ip) {
         return true;
     }

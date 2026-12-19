@@ -1,0 +1,20 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# The iPhone app's Rust (#9910): a workspace of its own, so no build, lint or test of the desktop's
+# workspace reaches it, and nothing here can link purlis-core or purlis-host unseen.
+[workspace]
+resolver = "3"
+members = ["bridge"]
+
+[workspace.lints.rust]
+# No `unsafe` is written here: UniFFI's macros generate the FFI's, in bridge alone (CLAUDE.md's
+# eighth exception; seven_unsafe_blocks.rs fails on any written by hand under ios/).
+unsafe_code = "deny"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+panic = "unwind"

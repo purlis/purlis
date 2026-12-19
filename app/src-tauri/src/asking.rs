@@ -288,6 +288,10 @@ pub struct MergeShown {
     /// The digest of what these facts show (`purlis_core::mergehold::Facts::digest`): Merge
     /// hands it back, and merges only while the ask shows the same.
     pub digest: String,
+    /// **Held only because this machine has not accepted the project's policy** (#9845, #7779):
+    /// the committed policy lets the chat's merges through, and the row says Accept is what lets
+    /// them through here.
+    pub unaccepted: bool,
 }
 
 /// **What the person has seen of a merge's head** (T1-41, R-122), as its row says it.
@@ -377,6 +381,7 @@ impl MergeShown {
             since_viewed,
             pushed_here,
             digest: facts.digest(act),
+            unaccepted: false,
         }
     }
 }
@@ -791,6 +796,10 @@ pub enum AskSource {
     /// changes CI files or a fork. The chat did not do it: the person's two presses make it,
     /// with their own sign-in, on its card in Asks (`HeldActAsks`).
     HeldAct,
+    /// **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
+    /// runs without the sandbox asks once whether its own persona's tasks run without it too.
+    /// Run asks a second time first, and Keep them sandboxed is one press.
+    PassOn,
 }
 
 /// **The existing, checked path an ask is answered by** (#1690): the command the window
@@ -942,6 +951,16 @@ pub enum AnswerPath {
     /// `press_held_act` twice and `dont_held_act`, for held act `ask`, from its own card in Asks,
     /// which draws exactly what the core read and hands back its digest (#7685).
     HeldAct { ask: u32 },
+    /// `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
+    /// sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
+    /// core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+    /// by its name and the start of its brief: a chat's words, which the row draws as a list of
+    /// its own, apart from purlis's question, never spliced into it.
+    PassOn {
+        root: u32,
+        seen: Vec<u32>,
+        waiting: Vec<crate::passon::WaitingShown>,
+    },
     /// Nothing the window can send: the person answers in the chat.
     InItsPane,
 }
@@ -987,6 +1006,10 @@ pub struct Offered {
     /// writes: #6177).
     #[specta(optional)]
     pub scope: Option<RuleScope>,
+    /// **What this answer asks once more before it acts**, with what it covers (#3409): Always
+    /// allow of a pool's tool. Absent on an answer that acts on its press.
+    #[specta(optional)]
+    pub confirm: Option<String>,
 }
 
 /// **Who a rule is for** (ADR 0121 decision 7, #6010), narrowest first.
@@ -1090,6 +1113,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
                 scope: None,
                 id: option.id,
                 label: option.label,
+                confirm: None,
             })
             .collect(),
         source: AskSource::Permission,
@@ -1302,18 +1326,24 @@ pub fn snoozed_apart(
 /// Answers chat `session`'s ask `ask` with its option `option`, as the operator in this window.
 ///
 /// The answer goes back on the channel the ask came on, the chat's own permission hook, and
-/// the harness carries it out; nothing is typed into the chat. The first answer wins: one that
-/// comes too late, twice, or for another chat's ask is refused with a sentence saying why.
+/// the harness carries it out; nothing is typed into the chat. It goes through this machine's
+/// session host, which holds the ask (#9756), and is waited for off the window's thread. The
+/// first answer wins: one that comes too late, twice, or for another chat's ask is refused with
+/// a sentence saying why.
 #[tauri::command]
 #[specta::specta]
-pub fn answer_ask(
+pub async fn answer_ask(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     session: u32,
     ask: String,
     option: String,
 ) -> Result<(), String> {
-    planes.held(&plane)?.answer_ask(session, &ask, &option)
+    let held = planes.held(&plane)?;
+    crate::answer("answer_ask", "answering an ask", move || {
+        held.answer_ask(session, &ask, &option)
+    })
+    .await
 }
 
 /// The window, as an answerer: a Tauri command is invoked only by the app's own window, which
@@ -1502,6 +1532,7 @@ fn allows(
         preselected: None,
         // A sandbox's grant is on Settings' Granted list, where Rules I made undoes it.
         scope: if sandbox { level_scope(*level) } else { None },
+        confirm: None,
     })
 }
 
@@ -1512,6 +1543,7 @@ fn refuses(id: &str, label: &str) -> Offered {
         allows: false,
         preselected: None,
         scope: None,
+        confirm: None,
     }
 }
 
@@ -1667,10 +1699,15 @@ pub fn sandbox_host(
 /// every character that draws as nothing (one that turns the text around, or hides what
 /// follows) written out as its escape, so a folder's or a chat's name cannot make the line read
 /// as something else, in the Inbox or on a pane.
-fn said_inertly(says: &str) -> String {
+pub(crate) fn said_inertly(says: &str) -> String {
     purlis_core::harness::model::Summary::of(&purlis_core::dispatchgrant::inert(says))
         .as_str()
         .to_owned()
+}
+
+/// [`said_inertly`] with nothing cut, for what the person reads before they grant it.
+fn said_in_full(says: &str) -> String {
+    purlis_core::dispatchrecord::masked(&purlis_core::dispatchgrant::inert(says)).replace('\n', " ")
 }
 
 /// The key of a block ask, unique in its project: the chat, the block's operation and kind, and
@@ -2168,6 +2205,7 @@ pub fn workspace_removal(
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, KEEP_IT_SAID),
         ],
@@ -2234,6 +2272,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(DONT_MERGE, "Don't merge"),
         ],
@@ -2243,14 +2282,17 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown::of(
-                &waits.facts,
-                key.base.as_str(),
-                waits.look.clone(),
-                waits.pushed_here,
-                waits.act,
-                waits.lock_changed(),
-            ),
+            facts: MergeShown {
+                unaccepted: waits.unaccepted,
+                ..MergeShown::of(
+                    &waits.facts,
+                    key.base.as_str(),
+                    waits.look.clone(),
+                    waits.pushed_here,
+                    waits.act,
+                    waits.lock_changed(),
+                )
+            },
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",
@@ -2328,6 +2370,104 @@ pub fn held_act(act: &crate::heldacts::HeldActShown) -> Shown {
     }
 }
 
+/// The option id of Run on the question about a chat's tasks' sandbox (#9839).
+pub const PASS_ON_RUN: &str = "run";
+/// The option id of Keep them sandboxed on it.
+pub const PASS_ON_KEEP: &str = "keep";
+
+/// The key of root chat `root`'s question about its tasks' sandbox: one per root.
+fn pass_on_key(root: u32) -> String {
+    format!("pass-on:{root}")
+}
+
+/// **The question about a chat's tasks' sandbox, as one ask** (#7612 part 2, #9839), so the ✋
+/// counts it and triage, snoozing and grouping see it. Its chat's pane draws it too
+/// (`PassOnNotice`). `None` where it asks nothing: no task has asked yet, it was answered, or a
+/// policy keeps every task sandboxed, or no task waits on it now. Its words are purlis's alone:
+/// the tasks, a chat's words, are listed apart in its answer path. Never offered a rule, since
+/// the answer lives only with the root's run.
+pub fn pass_on(one: &crate::passon::PassOnShown, since: Option<i64>) -> Option<Shown> {
+    use crate::passon::PassOnState;
+    if one.held.is_some() || !matches!(one.state, PassOnState::Asked | PassOnState::Lapsed) {
+        return None;
+    }
+    // Nothing waits, so nothing is blocked: a lapsed question with no task is the pane's to offer,
+    // never a count in Asks or a notification that pushes the person toward an answer.
+    if one.waiting.is_empty() {
+        return None;
+    }
+    let count = one.waiting.len();
+    let question = if one.state == PassOnState::Lapsed {
+        format!(
+            "{name} runs without the sandbox. Nobody answered within {minutes} minutes, so its \
+             {persona} tasks started sandboxed. Run its {persona} tasks started from now without \
+             the sandbox too, until {name} restarts or closes?",
+            name = one.name,
+            persona = one.persona,
+            minutes = purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60,
+        )
+    } else {
+        format!(
+            "{name} runs without the sandbox and started {count} {tasks} as {persona}. Run its \
+             {persona} tasks without the sandbox too, until {name} restarts or closes? Tasks as \
+             other personas, and tasks on a pool, stay sandboxed.",
+            name = one.name,
+            persona = one.persona,
+            tasks = if count == 1 { "task" } else { "tasks" },
+        )
+    };
+    Some(Shown {
+        session: one.session,
+        ask: pass_on_key(one.session),
+        // purlis's question alone: the tasks, a chat's words, are the answer path's own list.
+        says: said_in_full(&question),
+        options: vec![
+            Offered {
+                id: PASS_ON_RUN.to_owned(),
+                label: format!("Run its {} tasks without the sandbox", one.persona),
+                allows: true,
+                preselected: None,
+                scope: None,
+                confirm: Some(said_in_full(&format!(
+                    "Run them without the sandbox? Each can read and write what you can, and so \
+                     can the {} tasks they start, until {} restarts or closes.",
+                    one.persona, one.name
+                ))),
+            },
+            Offered {
+                id: PASS_ON_KEEP.to_owned(),
+                label: "Keep them sandboxed".to_owned(),
+                allows: false,
+                preselected: None,
+                scope: None,
+                confirm: None,
+            },
+        ],
+        source: AskSource::PassOn,
+        chain: Vec::new(),
+        answer: AnswerPath::PassOn {
+            root: one.session,
+            seen: one.waiting.iter().map(|task| task.id).collect(),
+            waiting: one.waiting.clone(),
+        },
+        since: since.map(|at| u32::try_from(at).unwrap_or(u32::MAX)),
+        held_until: None,
+        expires: None,
+        blocks: None,
+        timed_out: None,
+        risk: None,
+        writes: None,
+        lines: None,
+        last_message: None,
+        login: None,
+        fill: None,
+        earlier_messages: None,
+        rule: None,
+        secret: None,
+        run: None,
+    })
+}
+
 /// The option id of a window-only refusal's one control: the press that clears it.
 pub const PRESS: &str = "press";
 
@@ -2381,6 +2521,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             }],
             AskSource::TrustClone,
         ),
@@ -2394,6 +2535,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
                     allows: true,
                     preselected: None,
                     scope: None,
+                    confirm: None,
                 },
                 Offered {
                     id: KEEP_BLOCKED.to_owned(),
@@ -2401,6 +2543,7 @@ pub fn window_only(refused: &purlis_core::windowonly::Refusal) -> Shown {
                     allows: false,
                     preselected: None,
                     scope: None,
+                    confirm: None,
                 },
             ],
             AskSource::LetChatPush,
@@ -2478,6 +2621,7 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             // It leads to a trust, so it waits for its row to settle as Trust all does.
             Offered {
@@ -2486,6 +2630,7 @@ pub fn trust_these_clones(ask: &purlis_core::windowonly::TrustTheseClones) -> Sh
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
         ],
         source: AskSource::TrustClones,
@@ -2619,6 +2764,7 @@ pub fn browser_posture(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     // The declared reach's answer for this chat alone is marked, in place.
     let marked = |reach: Browser, said: &str| match (persona, declared) {
@@ -2714,6 +2860,7 @@ pub fn browser_needs_you(waiting: &crate::browserneedsyou::Waiting) -> Shown {
                 allows: false,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
         )
     } else {
@@ -2728,6 +2875,7 @@ pub fn browser_needs_you(waiting: &crate::browserneedsyou::Waiting) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
         )
     };
@@ -2780,6 +2928,7 @@ pub fn secret_fill(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     let mut options = Vec::new();
     if locks.scope_removed(Level::Once).is_none() {
@@ -2880,6 +3029,7 @@ pub fn browser_login(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     let mut options = Vec::new();
     if locks.scope_removed(Level::Once).is_none() {
@@ -3006,17 +3156,29 @@ pub const POOL_LOGIN_ALLOW: &str = "allow";
 pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
     let pool = &waits.bound.pool;
     let (login, persona, engine) = (&waits.login, &waits.persona, &waits.bound.engine);
+    // Why it asks again, first: the pool changed, or purlis made a new seal key, which is no
+    // change to the pool and is said as itself (#9838).
+    let again = if waits.changed {
+        format!("Pool {pool} changed since you answered. ")
+    } else if waits.new_seal_key {
+        "You allowed this before. Since then purlis made a new seal key on this machine, so it \
+         cannot vouch for that answer and asks again. "
+            .to_owned()
+    } else {
+        String::new()
+    };
     // A cluster's words come last, so a long context cuts nothing of what Allow does.
     let says = if waits.bound.on_a_cluster() {
         format!(
-            "{}Wants its browser logged in with {login} on pool {pool}. Allow on pool {pool} \
+            "{again}Wants its browser logged in with {login} on pool {pool}. Allow on pool {pool} \
              fills {persona}'s {login} there from your vault; the runner is told to keep none. \
-             It runs on {engine}",
-            if waits.changed {
-                "Pool {pool} changed since you answered. ".replace("{pool}", pool)
-            } else {
-                String::new()
-            }
+             It runs on {engine}"
+        )
+    } else if waits.new_seal_key {
+        format!(
+            "{again}Wants its browser logged in with {login} on pool {pool}, which runs on \
+             {engine}. Allow on pool {pool} fills {persona}'s {login} there from your vault; the \
+             runner keeps none"
         )
     } else if waits.changed {
         format!(
@@ -3042,6 +3204,7 @@ pub fn pool_login(waits: &crate::chatbrowsers::PoolLoginWaits) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, "Keep off"),
         ],
@@ -3076,11 +3239,12 @@ fn pool_tool_key(session: u32, run: u32) -> String {
     format!("pool-tool:{session}:{run}")
 }
 
-/// **The pool tool adapter** (#2047, spec #2041 story 21; the person's ruling of 2026-10-26:
-/// every run asks): a runner chat ran one of its persona's declared tools, which needs its vault
+/// **The pool tool adapter** (#2047, spec #2041 story 21; #3409): a runner chat ran one of its
+/// persona's declared tools, which needs its vault
 /// values on the pool's runner, and the command waits for the answer. It names the tool, the
 /// vault, the pool and the engine the pool runs on. Allow this run sends the tool its values for
-/// that run alone; Keep off refuses that run. Every word is purlis's, and the line says the runner
+/// that run alone; Always allow, under Other scopes, sends them for every run while nothing it
+/// covers changes; Keep off refuses that run. Every word is purlis's, and the line says the runner
 /// keeps none.
 pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
     let pool = &waits.bound.pool;
@@ -3096,6 +3260,23 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
         ""
     };
     // A cluster's words come last, so a long context cuts nothing of what Allow does.
+    let since = waits
+        .changed
+        .as_ref()
+        .map_or_else(String::new, |(at, changed)| {
+            let day = purlis_core::poollogins::day_said(*at);
+            // A new seal key is no change to the pool or the tool: it is said as itself (#9741).
+            if changed.contains(&purlis_core::poollogins::Thing::SealKey) {
+                return format!(
+                    "You always allowed this on {day}. Since then purlis made a new seal key on \
+                     this machine, so it cannot vouch for that Allow and asks again. "
+                );
+            }
+            format!(
+                "You always allowed this on {day}. Since then {} changed, so purlis asks again. ",
+                purlis_core::poollogins::things_said(changed)
+            )
+        });
     let says = if waits.bound.on_a_cluster() {
         format!(
             "{away}Wants to run {tool} on pool {pool} with {persona}'s values from vault {vault}. \
@@ -3112,7 +3293,7 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
     Shown {
         session: waits.session,
         ask: pool_tool_key(waits.session, waits.run),
-        says: said_inertly(&says),
+        says: format!("{since}{}", said_inertly(&says)),
         options: vec![
             Offered {
                 id: POOL_TOOL_ALLOW.to_owned(),
@@ -3120,6 +3301,25 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
+            },
+            Offered {
+                id: POOL_TOOL_ALWAYS.to_owned(),
+                label: format!("Always allow {tool} on pool {pool} for {persona}"),
+                allows: true,
+                preselected: None,
+                scope: None,
+                confirm: Some(format!(
+                    "Always allow {tool} on pool {pool} for {persona}? Its line: {line}. It \
+                     covers every run of it in this project on this machine, on this runner, with no Ask. purlis asks \
+                     again when the pool, its runner or engine, your This is my own mark, or the \
+                     tool's declaration or vault changes. Remove it in Settings › Project › \
+                     Sandbox › Network › Allowed",
+                    tool = said_inertly(tool),
+                    pool = said_inertly(pool),
+                    persona = said_inertly(persona),
+                    line = said_in_full(&waits.line),
+                )),
             },
             refuses(KEEP, "Keep off"),
         ],
@@ -3151,6 +3351,9 @@ pub fn pool_tool(waits: &crate::pooltools::PoolToolWaits) -> Shown {
 
 /// The id of Allow on a pool tool Ask (#2047).
 pub const POOL_TOOL_ALLOW: &str = "allow";
+
+/// The id of a pool tool Ask's Always allow (#3409).
+pub const POOL_TOOL_ALWAYS: &str = "always";
 
 /// The key of chat `session`'s refusal of `vault`, unique in its project (#5160).
 fn vault_key(session: u32, vault: &str) -> String {
@@ -3206,6 +3409,7 @@ pub fn vault_refused(one: &crate::vaultroute::VaultRefused) -> Shown {
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     });
     Shown {
         session: one.session,
@@ -3366,6 +3570,7 @@ pub fn secret_ask(open: &purlis_core::secrets::ask::Open, may_remember: bool) ->
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, "Not now"),
         ],
@@ -3526,6 +3731,7 @@ pub fn run_grant(
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             })
             .into_iter()
             .chain([refuses(KEEP, KEEP_SAID)])
@@ -3537,6 +3743,7 @@ pub fn run_grant(
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(KEEP, "Not now"),
         ],
@@ -3659,6 +3866,7 @@ fn program_options(
             RUN_ALLOW_ALWAYS => Some(RuleScope::Project),
             _ => None,
         },
+        confirm: None,
     })
     .chain(std::iter::once(refuses(KEEP, "Don't allow")))
     .collect()
@@ -3733,6 +3941,7 @@ pub fn browser_site_answers(
         allows: true,
         preselected: None,
         scope: None,
+        confirm: None,
     };
     let (sites, says) = match sites_named(all) {
         Some(named) => {
@@ -3907,6 +4116,7 @@ pub fn proposed_change(
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         });
     }
     if opens {
@@ -3989,6 +4199,7 @@ pub fn runner_dispatch(one: &crate::runnerdispatches::HeldDispatch) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             };
             let mut options: Vec<Offered> = one
                 .offers
@@ -4075,6 +4286,7 @@ pub fn runner_write(one: &crate::runnerwrites::HeldWrite) -> Shown {
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         });
     } else {
         options.push(refuses(OPEN, "Open"));
@@ -4125,6 +4337,7 @@ pub fn sign_in(wait: &purlis_core::profilestore::sign_in::Wait) -> Shown {
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         }]
     } else {
         plans
@@ -4135,6 +4348,7 @@ pub fn sign_in(wait: &purlis_core::profilestore::sign_in::Wait) -> Shown {
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             })
             .collect()
     };
@@ -4193,6 +4407,7 @@ pub fn pool_sign_in(wait: &purlis_core::profilestore::onrunner::PoolWait) -> Sho
             allows: true,
             preselected: None,
             scope: None,
+            confirm: None,
         }]
     } else {
         plans
@@ -4203,6 +4418,7 @@ pub fn pool_sign_in(wait: &purlis_core::profilestore::onrunner::PoolWait) -> Sho
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             })
             .collect()
     };
@@ -4296,6 +4512,7 @@ pub fn sandbox_only(wait: &purlis_core::profilestore::sandbox_only::Wait) -> Sho
                 allows: true,
                 preselected: None,
                 scope: None,
+                confirm: None,
             },
             refuses(DISMISS, "Dismiss"),
         ],
@@ -4949,7 +5166,7 @@ pub fn reasons_besides_failures(needs: Option<&[crate::hooks::Need]>, refusals: 
 }
 
 /// The chat that asked for chat `session` as a task, as `chats` records it while it is open.
-fn asker_in(chats: &crate::chats::Chats, session: u32) -> Option<u32> {
+pub(crate) fn asker_in(chats: &crate::chats::Chats, session: u32) -> Option<u32> {
     let from = chats.recorded_chat(session)?.from?;
     (from.mode == purlis_core::reopen::Mode::Task).then_some(from.chat)
 }
@@ -5039,7 +5256,8 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             (waits, holds)
         })
         .collect();
-    let merges = held.merge_holds().every();
+    // Read as each row says it now: an ask held by an unaccepted policy is asked again (#9845).
+    let merges = crate::mergeholds::waiting_now(held);
     for one in &merges {
         since.insert(merge_key(one.session, &one.key), one.since);
     }
@@ -5303,6 +5521,12 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             .into_iter()
             .chain(task_questions)
             .chain(held_acts)
+            // What a chat without the sandbox asks about its tasks (#9839): one per root.
+            .chain(
+                crate::passon::shown(held)
+                    .iter()
+                    .filter_map(|one| pass_on(one, chats.pass_on().asked_since(one.session))),
+            )
             .filter(|ask| !chats.kept_from_the_window(ask.session))
             // The old `[harness_plugins]` keys: Needs you holds their Ask while the Skill studio
             // is on (#3689), so it is in the Inbox only while the studio is off.

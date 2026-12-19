@@ -5826,3 +5826,59 @@ fn a_build_slot_line_with_its_chats_token_hands_its_connection_to_the_pool() {
         "the lease ended with its connection"
     );
 }
+
+/// #8558: under load every place on the hook channel is taken for a moment. A connection turned
+/// away was not read, so its ask is sent again, not failed: a commit or a push waits.
+#[test]
+fn an_ask_turned_away_by_a_full_channel_is_asked_again_once_a_place_is_free() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("hooks.sock");
+    let listener = Listener::bind(dir.path(), &path)
+        .expect("a socket")
+        .serving_at_most(4, 1);
+    let token = listener.tokens().issue_to_this_process(3).expect("a token");
+    let _reading = listener.each_answering(
+        Box::new(|_| {}),
+        Box::new(|_, _| Answer::Ticket {
+            ticket: "in".to_owned(),
+        }),
+    );
+    // The one place, taken by a connection that says nothing and then ends.
+    let holder = std::os::unix::net::UnixStream::connect(&path).expect("a connection");
+    let freed = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(holder);
+    });
+
+    let mut asking = Asking::on(&path, Some(token)).expect("connected");
+    let answer = asking
+        .ask(&Ask::Ticket { chat: 3 }, std::time::Duration::from_secs(10))
+        .expect("an answer");
+
+    assert_eq!(
+        answer,
+        Answer::Ticket {
+            ticket: "in".to_owned()
+        }
+    );
+    freed.join().expect("freed");
+}
+
+/// #9770: commands turned away together do not come back together.
+#[test]
+fn a_back_off_sleeps_somewhere_in_the_second_half_of_its_pause_and_not_always_the_same() {
+    let pause = std::time::Duration::from_millis(400);
+    let drawn: Vec<_> = (0..32).map(|_| jittered(pause)).collect();
+
+    assert!(
+        drawn
+            .iter()
+            .all(|slept| *slept >= pause / 2 && *slept <= pause),
+        "{drawn:?}"
+    );
+    assert!(drawn.iter().any(|slept| *slept != drawn[0]), "{drawn:?}");
+    assert_eq!(
+        jittered(std::time::Duration::ZERO),
+        std::time::Duration::ZERO
+    );
+}

@@ -405,6 +405,11 @@ fn every_refusal() -> Vec<crate::heldact::Refused> {
         Refused::CiDiff(words.clone()),
         Refused::CannotCheck(words.clone()),
         Refused::Behind(words.clone()),
+        Refused::BehindItsBranch(words.clone()),
+        Refused::BehindDefault {
+            default: words.clone(),
+            files: vec![words.clone(), words.clone()],
+        },
         Refused::ForkNotAllowed(repo),
         Refused::Forge(words.clone()),
         Refused::Unattended { queued: true },
@@ -421,6 +426,8 @@ fn every_refusal() -> Vec<crate::heldact::Refused> {
             | Refused::CiDiff(_)
             | Refused::CannotCheck(_)
             | Refused::Behind(_)
+            | Refused::BehindItsBranch(_)
+            | Refused::BehindDefault { .. }
             | Refused::ForkNotAllowed(_)
             | Refused::Forge(_)
             | Refused::Unattended { .. }

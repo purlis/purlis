@@ -46,7 +46,13 @@
 //!
 //! **A replaced token does not stay behind.** Once a new record is saved, the items the
 //! previous record named are deleted. A store that fails part way deletes what it had stored
-//! and leaves the record as it was.
+//! and leaves the record as it was. **One that cannot be deleted is written down** ([`LEFT`],
+//! #1528): its service and account, never a value, with the store's reason, until it is
+//! removed ([`remove_left`]).
+//!
+//! **A vault read through several variables takes a token for each** ([`put_in_keyring_for`],
+//! #1528): a record may hold some of them, and the rest are still looked for where this
+//! process runs.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -80,6 +86,10 @@ pub const READ_BASES: [(&str, &str); 2] = [
 
 /// The record's field naming the base its items live under.
 pub const BASE: &str = "base";
+
+/// The config field, in the local registry half, listing the items a store replaced and could
+/// not remove (#1528): each `{"service", "account", "why"}`. Names and a reason, never a value.
+pub const LEFT: &str = "identity_left";
 
 /// What a move made now writes into [`BASE`].
 const BASE_NOW: &str = READ_BASES[0].0;
@@ -621,11 +631,11 @@ pub fn switch_base(
 /// Each identity variable the vault is read through, and where it is read from now. Never reads
 /// the keyring: a moved identity is [`Held::Keyring`] by its pinned record.
 pub fn held(ctx: &Ctx, vault: &Vault) -> Vec<Binding> {
-    let moved = in_keyring(ctx, vault);
+    let moved = ids_kept(ctx, vault);
     bindings(vault)
         .into_iter()
         .map(|(target, source)| {
-            let held = if moved {
+            let held = if moved.contains_key(&source) {
                 Held::Keyring
             } else if set_here(ctx, &source).is_some() {
                 Held::Environment
@@ -639,6 +649,20 @@ pub fn held(ctx: &Ctx, vault: &Vault) -> Vec<Binding> {
             }
         })
         .collect()
+}
+
+/// The item ids of `vault`'s honoured record, by source: the variables whose token is in the
+/// keyring. Empty where nothing is. Reads no keyring.
+fn ids_kept(ctx: &Ctx, vault: &Vault) -> BTreeMap<String, String> {
+    honoured(ctx, vault)
+        .filter(|rec| base_of(rec, vault).is_ok())
+        .and_then(|rec| ids_of(&rec))
+        .unwrap_or_default()
+}
+
+/// Whether `source`'s token is recorded as kept in the keyring for `vault`. Reads no keyring.
+pub fn holds(ctx: &Ctx, vault: &Vault, source: &str) -> bool {
+    ids_kept(ctx, vault).contains_key(source)
 }
 
 /// The token kept for `source`, where the vault's identity was moved and the pinned binding still
@@ -1066,10 +1090,12 @@ fn write_record(
     ctx: &Ctx,
     vault: &Vault,
     ids: BTreeMap<String, String>,
+    base: &str,
     op_cmd: &str,
     op_team: &str,
 ) -> Result<Vec<String>, VaultError> {
-    let rec = record_of(vault, &ids, op_cmd, op_team);
+    let mut rec = record_of(vault, &ids, op_cmd, op_team);
+    rec.insert(BASE.into(), Value::String(base.to_owned()));
     let mut local = registry::load_local(ctx)?;
     let vaults = object_at(&mut local, "vaults");
     let entry = object_at(vaults, &vault.name);
@@ -1110,9 +1136,8 @@ pub(super) fn sole_source(vault: &Vault) -> Result<String, VaultError> {
             vault.name
         ))),
         many => Err(VaultError::new(format!(
-            "vault '{}' is read through more than one identity variable ({}), and the box stores \
-             one token. Start purlis from a shell that exports them, then move them from this \
-             vault's tab.",
+            "vault '{}' is read through more than one identity variable ({}), so one token cannot \
+             stand for it. Store each one in its own box in the vault's tab.",
             vault.name,
             many.join(", ")
         ))),
@@ -1161,10 +1186,176 @@ pub(super) fn items_recorded(ctx: &Ctx, vault: &Vault) -> Vec<(String, String)> 
         .collect()
 }
 
-/// Delete `items` from the keyring, best effort, and answer how many could not be deleted. A
-/// failure never refuses the store that asked: the new token is already in place.
+/// Delete `items`, which a store that did not finish had written, best effort, and answer how
+/// many could not be deleted.
 pub(super) fn forget(ctx: &Ctx, items: &[(String, String)]) -> usize {
     forget_with(&*keyring::store(ctx), ctx, items)
+}
+
+/// Delete `items`, which a new record of vault `name` replaced, and write down each that could
+/// not be deleted ([`LEFT`], #1528). Answers how many. A failure never refuses the store that
+/// asked: the new token is already in place. The caller holds the vault's keys' lock.
+pub(super) fn forget_replaced(ctx: &Ctx, name: &str, items: &[(String, String)]) -> usize {
+    forget_replaced_with(&*keyring::store(ctx), ctx, name, items)
+}
+
+/// [`forget_replaced`] in `store`.
+fn forget_replaced_with(
+    store: &dyn keyring::Store,
+    ctx: &Ctx,
+    name: &str,
+    items: &[(String, String)],
+) -> usize {
+    let mut left = Vec::new();
+    for (service, account) in items {
+        ctx.kept.drop_item(service, account);
+        if let Err(why) = store.delete(service, account) {
+            left.push(Left {
+                service: service.clone(),
+                account: account.clone(),
+                why: why.message.to_string(),
+            });
+        }
+    }
+    let count = left.len();
+    if count > 0
+        && let Err(why) = write_left(ctx, name, |listed| listed.extend(left))
+    {
+        tracing::warn!(
+            "purlis: an identity item of vault '{}' could not be written down: {}",
+            crate::personas::one_line(name),
+            why.message
+        );
+    }
+    count
+}
+
+/// **A keyring item a store replaced and could not remove** (#1528): where it is, and the
+/// store's reason. Nothing reads it, and it still holds a token. Never a value here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    pub service: String,
+    pub account: String,
+    pub why: String,
+}
+
+/// Whether `service` is one an identity item is written under: a base purlis knows, then an id
+/// as [`new_id`] makes one. Nothing else is ever removed on a record's word.
+fn identity_service(service: &str) -> bool {
+    service.rsplit_once('/').is_some_and(|(base, id)| {
+        READ_BASES.iter().any(|(_, known)| *known == base)
+            && id.len() == 16
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// The items written down for vault `name` in this machine's half, read as they are.
+fn written_left(local: &Map<String, Value>, name: &str) -> Vec<Left> {
+    registry::usable_vaults(local)
+        .get(name)
+        .and_then(|entry| entry.get("config"))
+        .and_then(|config| config.get(LEFT))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|one| {
+            let word = |key: &str| one.get(key).and_then(Value::as_str).map(str::to_owned);
+            Some(Left {
+                service: word("service")?,
+                account: word("account").filter(|a| !a.is_empty())?,
+                why: word("why").unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Change the list written down for vault `name`, and save this machine's half.
+fn write_left(
+    ctx: &Ctx,
+    name: &str,
+    change: impl FnOnce(&mut Vec<Left>),
+) -> Result<(), VaultError> {
+    let mut local = registry::load_local(ctx)?;
+    let mut listed = written_left(&local, name);
+    change(&mut listed);
+    let vaults = object_at(&mut local, "vaults");
+    let config = object_at(object_at(vaults, name), "config");
+    if listed.is_empty() {
+        config.shift_remove(LEFT);
+    } else {
+        let listed = listed
+            .into_iter()
+            .map(|one| {
+                let mut entry = Map::new();
+                entry.insert("service".into(), Value::String(one.service));
+                entry.insert("account".into(), Value::String(one.account));
+                entry.insert("why".into(), Value::String(one.why));
+                Value::Object(entry)
+            })
+            .collect();
+        config.insert(LEFT.into(), Value::Array(listed));
+    }
+    registry::save_local(ctx, &local)
+}
+
+/// The items of vault `name` that are still to remove: what was written down, less anything
+/// that is not an identity item and anything a record names now. Reads no keyring.
+pub fn left_behind(ctx: &Ctx, name: &str) -> Vec<Left> {
+    let Ok(local) = registry::load_local(ctx) else {
+        return Vec::new();
+    };
+    let mut listed = written_left(&local, name);
+    if listed.is_empty() {
+        return listed;
+    }
+    let in_use: Vec<(String, String)> = registry::load_registry(ctx)
+        .map(|doc| {
+            registry::vaults(&doc)
+                .keys()
+                .filter_map(|other| registry::vault_in(&doc, other).ok())
+                .flat_map(|other| items_recorded(ctx, &other))
+                .collect()
+        })
+        .unwrap_or_default();
+    listed.retain(|one| {
+        identity_service(&one.service)
+            && !in_use
+                .iter()
+                .any(|(service, account)| *service == one.service && *account == one.account)
+    });
+    listed
+}
+
+/// **Remove it again** (#1528): delete the one item `(service, account)` written down for
+/// vault `name`, and take it off the list. One that is not on the list is refused: this removes
+/// only what purlis itself replaced. A store that still refuses keeps it listed.
+pub fn remove_left(ctx: &Ctx, name: &str, service: &str, account: &str) -> Result<(), VaultError> {
+    remove_left_with(&*keyring::store(ctx), ctx, name, service, account)
+}
+
+/// [`remove_left`] in `store`.
+fn remove_left_with(
+    store: &dyn keyring::Store,
+    ctx: &Ctx,
+    name: &str,
+    service: &str,
+    account: &str,
+) -> Result<(), VaultError> {
+    let _keys = keyring::lock_keys_named(ctx, name, keyring::A_WRITE_WAITS)?;
+    let listed = left_behind(ctx, name)
+        .iter()
+        .any(|one| one.service == service && one.account == account);
+    if !listed {
+        return Err(VaultError::new(format!(
+            "purlis has no record of that item as one vault '{}' replaced, so it removes nothing.",
+            crate::personas::one_line(name)
+        )));
+    }
+    ctx.kept.drop_item(service, account);
+    store.delete(service, account)?;
+    write_left(ctx, name, |listed| {
+        listed.retain(|one| !(one.service == service && one.account == account));
+    })
 }
 
 /// [`forget`] in `store`.
@@ -1215,10 +1406,41 @@ pub(super) fn keep_with(
     vault: &Vault,
     tokens: &[(String, String)],
 ) -> Result<Stored, VaultError> {
+    keep_beside(store, ctx, vault, tokens, false)
+}
+
+/// [`keep_with`], keeping the tokens the record already holds for variables `tokens` does not
+/// name where `others` (#1528): one variable's token is stored and the rest stay as they are.
+fn keep_beside(
+    store: &dyn keyring::Store,
+    ctx: &Ctx,
+    vault: &Vault,
+    tokens: &[(String, String)],
+    others: bool,
+) -> Result<Stored, VaultError> {
     let (op_cmd, op_team) = resolve_op_now(ctx)?;
     let _keys = keyring::lock_keys_named(ctx, &vault.name, keyring::A_WRITE_WAITS)?;
-    let before = items_recorded(ctx, vault);
-    let mut ids = BTreeMap::new();
+    // What stays, and the base it is under: a record names one base for all its items, so a new
+    // item beside an old one goes under the old one's.
+    let mut carried = BTreeMap::new();
+    let mut base = (BASE_NOW, SERVICE_BASE);
+    if others && let Some(rec) = honoured(ctx, vault) {
+        let under = base_of(&rec, vault)?;
+        carried = ids_of(&rec).unwrap_or_default();
+        carried.retain(|source, _| !tokens.iter().any(|(given, _)| given == source));
+        if !carried.is_empty()
+            && let Some((word, known)) = READ_BASES.iter().find(|(_, known)| *known == under)
+        {
+            base = (*word, *known);
+        }
+    }
+    let mut before = items_recorded(ctx, vault);
+    before.retain(|(service, account)| {
+        carried
+            .get(account)
+            .is_none_or(|id| !service.ends_with(&format!("/{id}")))
+    });
+    let mut ids = carried;
     let mut stored: Vec<(String, String)> = Vec::new();
     let undo = |stored: &[(String, String)], why: VaultError| {
         if forget_with(store, ctx, stored) > 0 {
@@ -1230,18 +1452,23 @@ pub(super) fn keep_with(
         why
     };
     for (source, token) in tokens {
-        match store_token(store, source, token) {
-            Ok(id) => {
-                stored.push((item_service(&id), source.clone()));
+        let made = new_id().and_then(|id| {
+            let service = format!("{}/{id}", base.1);
+            store.set(&service, source, token)?;
+            Ok((service, id))
+        });
+        match made {
+            Ok((service, id)) => {
+                stored.push((service, source.clone()));
                 ids.insert(source.clone(), id);
             }
             Err(why) => return Err(undo(&stored, why)),
         }
     }
-    let sources =
-        write_record(ctx, vault, ids, &op_cmd, &op_team).map_err(|why| undo(&stored, why))?;
+    let sources = write_record(ctx, vault, ids, base.0, &op_cmd, &op_team)
+        .map_err(|why| undo(&stored, why))?;
     // The new token is in place whatever happens to the old one, so this never refuses.
-    let left = forget_with(store, ctx, &before);
+    let left = forget_replaced_with(store, ctx, &vault.name, &before);
     if left > 0 {
         tracing::warn!(
             "purlis: {} of vault '{}' could not be deleted from {}",
@@ -1267,6 +1494,36 @@ pub fn put_in_keyring(ctx: &Ctx, vault: &Vault, token: &str) -> Result<Stored, V
     }
     let source = sole_source(vault)?;
     keep(ctx, vault, &[(source, token.to_owned())])
+}
+
+/// [`put_in_keyring`] for one of the variables a vault is read through, named (#1528): its
+/// token alone is written, and the others stay as they are.
+pub fn put_in_keyring_for(
+    ctx: &Ctx,
+    vault: &Vault,
+    source: &str,
+    token: &str,
+) -> Result<Stored, VaultError> {
+    if token.is_empty() {
+        return Err(VaultError::new(
+            "refusing to store an empty token — the vault would look set up and every read would \
+             fail as if it were not.",
+        ));
+    }
+    if !bindings(vault).iter().any(|(_, one)| one == source) {
+        return Err(VaultError::new(format!(
+            "vault '{}' is not read through ${}, so there is no token to store for it.",
+            vault.name,
+            crate::personas::one_line(source)
+        )));
+    }
+    keep_beside(
+        &*keyring::store(ctx),
+        ctx,
+        vault,
+        &[(source.to_owned(), token.to_owned())],
+        true,
+    )
 }
 
 /// **The move-from-environment path.** Read each identity variable the vault declares from this
@@ -1302,6 +1559,8 @@ pub fn move_to_keyring(ctx: &Ctx, vault: &Vault) -> Result<Stored, VaultError> {
         }
         match set_here(ctx, source) {
             Some(token) => tokens.push((source.clone(), token)),
+            // Stored from its own row already (#1528): it stays as it is.
+            None if holds(ctx, vault, source) => {}
             None => {
                 return Err(VaultError::new(format!(
                     "${source} is not set where purlis is running, so there is no token of \
@@ -1312,7 +1571,13 @@ pub fn move_to_keyring(ctx: &Ctx, vault: &Vault) -> Result<Stored, VaultError> {
             }
         }
     }
-    keep(ctx, vault, &tokens)
+    if tokens.is_empty() {
+        return Err(VaultError::new(format!(
+            "vault '{}' has no token where purlis is running, so there is none to move.",
+            vault.name
+        )));
+    }
+    keep_beside(&*keyring::store(ctx), ctx, vault, &tokens, true)
 }
 
 /// Whether charter's OWN environment still carries any identity variable of `vault` — the reason

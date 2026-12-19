@@ -103,6 +103,8 @@ pub enum Admitted {
     FleetMcp,
     /// `charter inbox` and approvals from a shell.
     Approval,
+    /// A paired phone, by the keys in its record (#9758, ADR 0136).
+    Phone,
     /// The editor's charter extension.
     Editor,
     /// A chat: its hook socket, or a level-3 agent's stdio.
@@ -115,6 +117,7 @@ pub enum Admitted {
 pub enum HumanScope {
     LocalUi,
     Approval,
+    Phone,
 }
 
 /// Who sends an answer: the operator, through a connection the host admitted as a human
@@ -125,11 +128,13 @@ pub struct Answerer(HumanScope);
 
 impl Answerer {
     /// The answerer a connection admitted as `scope` is, or `None` for a scope that never
-    /// answers: a chat, and every client scope but the window and `charter inbox`.
+    /// answers: a chat, and every client scope but the window, `charter inbox` and a paired
+    /// phone.
     pub fn admitted(scope: Admitted) -> Option<Self> {
         match scope {
             Admitted::LocalUi => Some(Self(HumanScope::LocalUi)),
             Admitted::Approval => Some(Self(HumanScope::Approval)),
+            Admitted::Phone => Some(Self(HumanScope::Phone)),
             Admitted::Terminal | Admitted::FleetMcp | Admitted::Editor | Admitted::Chat => None,
         }
     }
@@ -497,17 +502,20 @@ fn lasts(option: &super::model::Choice) -> bool {
 }
 
 /// Whether `by` may answer `ask`: any human scope, but only the window for an ask that elicits
-/// a secret, whose value goes through a dialog the app owns (ADR 0080 §2).
+/// a secret, whose value goes through a dialog the app owns (ADR 0080 §2). A paired phone may
+/// deny one: [`may_choose`] refuses it the rest (ADR 0136 §6).
 fn may_answer(ask: &Ask, by: Answerer) -> bool {
-    !ask.elicits_secret || by.scope() == HumanScope::LocalUi
+    !ask.elicits_secret || matches!(by.scope(), HumanScope::LocalUi | HumanScope::Phone)
 }
 
 /// Whether `by` may give `chosen` to `ask`: an Allow on an edit, and an answer to a chat's
 /// question, only from the window, which offers each on what it drew whole (#1146, #1703); no
-/// other client draws it. A deny or a cancel, which lets nothing run, from any human scope.
+/// other client draws it. An Allow of an ask that elicits a secret, only from the window too. A
+/// deny or a cancel, which lets nothing run, from any human scope.
 fn may_choose(ask: &Ask, chosen: &Choice, by: Answerer) -> bool {
     chosen.kind != ChoiceKind::Allow
-        || !matches!(ask.action, Action::Edit { .. } | Action::Question { .. })
+        || !(ask.elicits_secret
+            || matches!(ask.action, Action::Edit { .. } | Action::Question { .. }))
         || by.scope() == HumanScope::LocalUi
 }
 

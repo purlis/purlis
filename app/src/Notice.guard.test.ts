@@ -550,6 +550,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: ACTION,
   },
+  "RestartWithoutSandbox.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "RestoringPane.tsx": {
     count: 1,
     why:
@@ -598,6 +602,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   "poolsetup/SignInsStep.tsx": {
     count: 1,
     why: "what the core said of the profiles just recorded on a pool (#4482), inside the step",
+  },
+  "poolsetup/TryStep.tsx": {
+    count: 1,
+    why: "what a press of Try it's Raise the limit came to (#9925): the limit it is now, which takes the keyboard as the notice goes, or why it wasn't kept, beside the notice whose Raise is the way out",
   },
   "poolsetup/parts.tsx": {
     count: 1,
@@ -802,6 +810,51 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ". The Pools group's read refusing (#2679), in the core's words: the group is read again " +
       "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
       "pressed again retries. A runner whose key changed has a Notice of its own",
+  },
+  "phone/AskPage.tsx": {
+    count: 5,
+    why:
+      "an ask on a phone, inside its card (#9763): that it changed while it was open, what came " +
+      "of the answer, that the chat no longer waits, that the computer is not reached, and why " +
+      "an Allow did nothing yet; the card's own answers and Back are the ways on",
+  },
+  "phone/ChangesPage.tsx": {
+    count: 1,
+    why: "a file's change being opened, in the place it is drawn in (#9763)",
+  },
+  "phone/Inbox.tsx": {
+    count: 1,
+    why:
+      "what the home says of itself and of the person, at the top of the phone's Inbox (#9763): " +
+      "the computer is not reached, Quiet is on, they are away. The phone can change none of them",
+  },
+  "phone/Phone.tsx": {
+    count: 1,
+    why: "a chat opened on a phone that the computer no longer has (#9763), its Back beside it",
+  },
+  "phone/Reading.tsx": {
+    count: 3,
+    why:
+      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
+      "its Try again, or holding what could not be masked, which is read on the computer",
+  },
+  "phone/UnlockStep.tsx": {
+    count: 1,
+    why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",
+  },
+  "settings/PairPhone.tsx": {
+    count: 6,
+    why:
+      ACTION +
+      ". Pairing a phone (#9760), inside its dialog: the code being made, how many " +
+      "connections were refused, that a phone scanned it, which phone waits for its number, that " +
+      "it is paired, and why it ended; its New code, Cancel and Done are the ways on",
+  },
+  "settings/phones.tsx": {
+    count: 1,
+    why:
+      "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
+      "under the switch and beside the network and port that change it",
   },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,

@@ -20,7 +20,7 @@ import {
   SkipForward,
   TriangleAlert,
 } from "lucide-react";
-import type { FactCell, FactColumn, Piece, RepoState } from "./bindings";
+import type { FactCell, FactColumn, Piece, RepoState, RunnerBranch } from "./bindings";
 import { inertly } from "./sandboxBlocks";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { catalogueMenu, Menued } from "./Menus";
@@ -254,8 +254,14 @@ const changesRow = (repo: string) => `changes:${repo}`;
 const branchesRow = (repo: string) => `branches:${repo}`;
 const pieceRow = (repo: string, piece: string) => `piece:${repo}/${piece}`;
 const ciRow = (repo: string) => `ci:${repo}`;
-const runnerRow = (repo: string, pool: string, branch: string) =>
-  `runner:${repo}:${pool}:${branch}`;
+const runnerRow = (repo: string, one: RunnerBranch) =>
+  `runner:${repo}:${one.pool}:${one.branch}${forgottenAs(one, ":")}`;
+/** What tells a branch kept from a pool forgotten since apart from the pool's own (#9793). */
+const forgottenAs = (one: RunnerBranch, by: string) =>
+  one.forgotten ? `${by}forgotten${by}${one.forgotten}` : "";
+/** Where a runner's branch came from: its pool, or a pool forgotten since (#9793). */
+const fromPool = (one: RunnerBranch) =>
+  one.forgotten ? `from pool ${inertly(one.pool)}, forgotten` : `on pool ${inertly(one.pool)}`;
 const leftOutRow = (repo: string) => `left-out:${repo}`;
 
 /** How many left-out files a row names before it says how many more there are. */
@@ -424,17 +430,18 @@ function repoRows({
         ))}
       </TreeRow>
       {(state?.on_a_runner ?? []).map((one) => (
-        // A runner chat's branch, as this machine last fetched it (#2046): a name, so one
-        // line, and how much of it is new here.
+        // A runner chat's branch, as this machine last fetched it (#2046), or as it was kept
+        // when its pool was forgotten (#9793): a name, so one line, and how much of it is new
+        // here.
         <TreeRow
-          key={`${one.pool}/${one.branch}`}
-          id={runnerRow(name, one.pool, one.branch)}
+          key={`${one.pool}/${one.branch}${forgottenAs(one, "/")}`}
+          id={runnerRow(name, one)}
           textValue={[
-            `${inertly(one.branch)} on pool ${inertly(one.pool)}`,
+            `${inertly(one.branch)} ${fromPool(one)}`,
             ...(one.ahead > 0 ? [aheadSaid(one.ahead)] : []),
           ].join(", ")}
           className="runner-branch tree-row"
-          data-testid={`runner-${name}-${one.pool}-${one.branch}`}
+          data-testid={`runner-${name}-${one.pool}-${one.branch}${forgottenAs(one, "-")}`}
           data-repo={name}
           menu={menu}
           content={
@@ -443,7 +450,7 @@ function repoRows({
               {/* A runner names its branches: each is drawn inertly, so none turns its line
                   around or hides what follows. */}
               <code className="branch">{inertly(one.branch)}</code>
-              <span className="upstream">on pool {inertly(one.pool)}</span>
+              <span className="upstream">{fromPool(one)}</span>
               {one.ahead > 0 && <span className="gap">{aheadSaid(one.ahead)}</span>}
             </>
           }

@@ -22,16 +22,22 @@ export function usePolicyBehind(plane: PlaneId, session: number): string | undef
 }
 
 const NO_WHYS: ReadonlyMap<number, string> = new Map();
+const NO_LEVELS: ReadonlyMap<number, Partial<LevelWhy>> = new Map();
 
-/** The whys the core said, by session: an older core, or a stand-in, may send something else,
- *  and then there is no reason to say. */
+/** What the core said of each chat's level, by session: an older core, or a stand-in, may send
+ *  something else, and then there is nothing to say. */
+function levelsOf(said: unknown): ReadonlyMap<number, Partial<LevelWhy>> {
+  const levels = Array.isArray(said) ? (said as readonly Partial<LevelWhy>[]) : [];
+  const shown = new Map<number, Partial<LevelWhy>>();
+  for (const one of levels) if (typeof one?.session === "number") shown.set(one.session, one);
+  return shown.size === 0 ? NO_LEVELS : shown;
+}
+
+/** The whys among them: a chat the core has no reason for has none here. */
 function whysOf(said: unknown): ReadonlyMap<number, string> {
-  const whys = Array.isArray(said) ? (said as readonly Partial<LevelWhy>[]) : [];
   const shown = new Map<number, string>();
-  for (const one of whys) {
-    if (typeof one?.session === "number" && typeof one.why === "string")
-      shown.set(one.session, one.why);
-  }
+  for (const [session, { why }] of levelsOf(said))
+    if (typeof why === "string") shown.set(session, why);
   return shown.size === 0 ? NO_WHYS : shown;
 }
 
@@ -45,6 +51,13 @@ function whysOf(said: unknown): ReadonlyMap<number, string> {
 export function useLevelWhys(plane: PlaneId): ReadonlyMap<number, string> {
   const said = useHeld(READS.chatsLevelWhy(plane));
   return useMemo(() => whysOf(said), [said]);
+}
+
+/** **What the core says of each open chat's level** (#7612), from the same answer: whether it
+ *  runs without the sandbox, and what holds it there (`sandboxSwitch.ts`). */
+export function useChatLevels(plane: PlaneId): ReadonlyMap<number, Partial<LevelWhy>> {
+  const said = useHeld(READS.chatsLevelWhy(plane));
+  return useMemo(() => levelsOf(said), [said]);
 }
 
 /**

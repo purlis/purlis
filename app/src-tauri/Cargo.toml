@@ -95,6 +95,9 @@ dunce = "1.0.5"
 # A vault's Copy (charter-app#236): the core puts the value on the system clipboard itself, so
 # it never reaches the window, and marks it for clipboard histories to leave out. Text only.
 arboard = { version = "3.6.1", default-features = false }
+# The id of each answer to an ask sent to the session host (#9756): the version purlis-core
+# already uses.
+ulid = "3"
 # What that Copy remembers instead of the value: a digest, to clear the clipboard a minute later
 # only while it still holds what was copied. The version purlis-core already uses.
 sha2 = "0.11"
@@ -201,8 +204,6 @@ stand-in.workspace = true
 # (`forgewiring/journey_j4.rs`, #8828). A test's dependency only: `tools/release-features.mjs`
 # fails if a build that ships resolves it.
 fake-forge.workspace = true
-# An event's id at a chosen time, for the tests of a question's trail (#4567).
-ulid = "3"
 # What the app's tracing says, as a test hears it: the answer spans and the watch's own lateness
 # (FS-M1a, #7893). Already in this workspace's lockfile through the core.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

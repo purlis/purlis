@@ -106,6 +106,71 @@ impl purlis_host::Record for EventLog {
         .map_err(|why| why.to_string())
     }
 
+    /// **What a paired phone did** (#9758, ADR 0136 §6): the phone's device id, as its keys proved
+    /// it, and, for an action, its id, its kind, the id of what it names, what it chose and the
+    /// class of what it came to. Never a word the phone sent, nor a pairing's code or number. The
+    /// person is this machine's own.
+    fn phone(&self, event: &purlis_host::PhoneEvent<'_>) -> Result<(), String> {
+        use purlis_host::PhoneEvent;
+        let (kind, body) = match event {
+            PhoneEvent::Paired { device } => (
+                "phone.paired",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::Linked { device } => (
+                "phone.linked",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::Removed { device, by } => (
+                "phone.removed",
+                serde_json::json!({"by": "person", "device": device, "removed_by": by.word()}),
+            ),
+            PhoneEvent::Did {
+                device,
+                action,
+                act,
+                on,
+                choice,
+                outcome,
+                unwritten,
+            } => (
+                "phone.acted",
+                serde_json::json!({
+                    "by": "person",
+                    "device": device,
+                    "action": action,
+                    "act": act,
+                    "on": on,
+                    "choice": choice.map(purlis_host::Choice::word),
+                    "came_to": outcome.class(),
+                    "unwritten": unwritten,
+                }),
+            ),
+            PhoneEvent::Refused {
+                device,
+                why,
+                unwritten,
+            } => (
+                "phone.refused",
+                serde_json::json!({
+                    "by": "person",
+                    "device": device,
+                    "why": why.word(),
+                    "unwritten": unwritten,
+                }),
+            ),
+            PhoneEvent::NotPaired { why, tried } => (
+                "phone.not_paired",
+                serde_json::json!({"why": why.word(), "tried": tried}),
+            ),
+        };
+        self.write(Entry::Phone {
+            kind: kind.to_owned(),
+            body,
+        })
+        .map_err(|why| why.to_string())
+    }
+
     fn ended(&self, ended: &purlis_host::Ended<'_>) {
         let Some(log) = self.recorder() else { return };
         let (root, number) = (ended.project_path, ended.number);

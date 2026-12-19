@@ -11,6 +11,7 @@ import { forgetProjectViews } from "./projectViews";
 import type { Shown } from "./bindings";
 import type { Snoozing } from "./AsksSnooze";
 import { NOTHING_TO_STOP } from "./ChatActions";
+import type { Catalogued, Offer } from "./actions";
 
 /**
  * **The same actions on every chat row** (ADR 0121 decision 21, #6013): a row of Asks offers
@@ -89,6 +90,7 @@ function draw(onStop?: (session: number) => void, asks: Shown[] = ASKS) {
 
 /** The first ask's row of the list. */
 const firstRow = () => screen.getByRole("row", { name: /Run cargo test/ });
+const firstAsk = () => screen.getByRole("row", { name: /The sandbox refused/ });
 
 describe("a row of Asks offers the chat's actions (#6013)", () => {
   it("in the one order: a decision's answers on its row, then Go to chat, Snooze, Stop", () => {
@@ -133,5 +135,83 @@ describe("a row of Asks offers the chat's actions (#6013)", () => {
     const stop = within(firstRow()).getByRole("button", { name: "Stop steward 3" });
     expect(stop).toHaveAttribute("aria-disabled", "true");
     expect(stop).toHaveAccessibleDescription(NOTHING_TO_STOP);
+  });
+});
+
+describe("the … of a sandbox ask's row (#7612)", () => {
+  const SANDBOX: Shown = {
+    session: 3,
+    ask: "block:3:connect:host:api.example.com:443",
+    says: "The sandbox refused api.example.com:443",
+    options: [
+      { id: "you", label: "Allow for me on this machine", allows: true },
+      { id: "keep", label: "Keep blocked", allows: false },
+    ],
+    source: "sandbox-host",
+    chain: ["steward 3"],
+    answer: { via: "hook" },
+  };
+  const offer = (over: Partial<Offer> & Pick<Offer, "id" | "title">): Offer => ({
+    name: "steward 3",
+    available: true,
+    reason: "",
+    does: { verb: "nothing" },
+    ...over,
+  });
+  const WITHOUT = offer({
+    id: "chat.unsandbox:3",
+    title: "Restart chat steward 3 without the sandbox…",
+    does: { verb: "restartWithoutSandbox", session: 3 },
+  });
+  const OFFERS: Catalogued = new Map(
+    [offer({ id: "chat.rename:3", title: "Rename chat steward 3…" }), WITHOUT].map((one) => [
+      one.id,
+      one,
+    ]),
+  );
+
+  function withMenu(asks: Shown[]) {
+    const onPress = vi.fn();
+    render(
+      <Inbox
+        part="asks"
+        plane={PLANE}
+        asks={asks}
+        onGo={vi.fn()}
+        onLeave={vi.fn()}
+        onStop={vi.fn()}
+        offers={OFFERS}
+        onPress={onPress}
+      />,
+    );
+    return onPress;
+  }
+  const more = () => screen.queryByRole("button", { name: "More for steward 3" });
+
+  it("opens the chat's own list, with the restart without the sandbox in it", async () => {
+    const onPress = withMenu([SANDBOX]);
+    await userEvent.click(within(firstAsk()).getByRole("button", { name: "More for steward 3" }));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Restart without the sandbox…" }),
+    );
+
+    expect(onPress).toHaveBeenCalledWith(WITHOUT);
+  });
+
+  it("is no answer: the row's answers are the ones it had, and the … stands after Stop", () => {
+    withMenu([SANDBOX]);
+    const buttons = within(firstAsk()).getAllByRole("button");
+    const named = buttons.map((one) => one.textContent).filter((words) => words !== "");
+
+    expect(named).not.toContain("Restart without the sandbox…");
+    expect(named.at(-1)).toBe("Stop");
+    expect(buttons.indexOf(more() as HTMLElement)).toBeGreaterThan(
+      buttons.findIndex((one) => one.textContent === "Stop"),
+    );
+  });
+
+  it("is on a sandbox ask alone", () => {
+    withMenu(ASKS);
+    expect(more()).toBeNull();
   });
 });

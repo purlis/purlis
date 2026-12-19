@@ -322,6 +322,9 @@ impl Drop for RunAnswering<'_> {
 pub struct ReadBursts {
     pub sandbox_state: purlis_core::burst::Burst<crate::sandboxing::SandboxState>,
     pub asks_waiting: purlis_core::burst::Burst<crate::asking::Asking>,
+    /// `chats_plane_updated` (#8320): one change on disk is an ask from each reader the window
+    /// counts it in, eight to ten at once on a plane of 24 chats.
+    pub plane_updated: purlis_core::burst::Burst<Vec<PlaneUpdated>>,
 }
 
 /// What the app holds for one open plane: its board, its chats, and where it is.
@@ -784,6 +787,14 @@ enum TaskScreens {
 }
 
 impl Held {
+    /// **Whether chat `chat` is still the one a phone saw as `program`** (#9764): the id this
+    /// machine's session host lists it by, which is what a phone is shown. Never the chat's own
+    /// id (ADR 0066): the host mints its own for each program, so the two differ for every chat
+    /// started here, and a chat that has the number since is another program.
+    pub(crate) fn is_the_chat_a_phone_saw(&self, chat: u32, program: &str) -> bool {
+        self.chats.sessions().program_of(chat).as_deref() == Some(program)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -1645,7 +1656,16 @@ impl Held {
     /// each chat's skills only once the plane's instructions change ([`crate::chats::SkillsNow`],
     /// #4738): the window asks when the plane changes, and a chat started after the change read
     /// the new ones and is not here.
+    ///
+    /// **Read once per burst** (H15, #8320): the asks that come while a read runs share the one
+    /// read that starts after them, so a burst of asks costs at most two reads, and no answer
+    /// predates its ask.
     pub fn plane_updated(&self) -> Vec<PlaneUpdated> {
+        self.bursts.plane_updated.ask(|| self.plane_updated_now())
+    }
+
+    /// [`Self::plane_updated`]'s read.
+    fn plane_updated_now(&self) -> Vec<PlaneUpdated> {
         // Each chat's skill stamp is kept only while the watch tells every change, the sidebar
         // model's rule (#4738); otherwise it is read from disk on each ask.
         let whole = self.watched_model().is_some();
@@ -2759,20 +2779,25 @@ impl Held {
         );
     }
 
-    /// **Starts chat `session` again without the sandbox** (#1342): the person's own choice on a
-    /// block's Notice that purlis grants nothing for, for this chat's next run only, and audited
-    /// as any opt-out is. In the old one's place, as [`Self::restart_chat`]'s is.
+    /// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's own
+    /// choice, for this chat's next run only, and audited as any opt-out is, with the `reason`
+    /// they typed. In the old one's place, as [`Self::restart_chat`]'s is.
     ///
     /// **Not for a chat being hibernated, or hibernated** (#7677): the first would start a
     /// second program beside the one ending, and the second is woken only by Resume, a message the
     /// person types or a parent's `dispatch_tell`, as a `wake` run.
-    pub fn restart_chat_without_sandbox(&self, session: u32, size: Size) -> Result<u32, String> {
+    pub fn restart_chat_without_sandbox(
+        &self,
+        session: u32,
+        reason: Option<String>,
+        size: Size,
+    ) -> Result<u32, String> {
         self.not_while_stopping(session)?;
         self.not_while_hibernating(session)?;
         if self.hibernated.of(session).is_some() {
             return Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned());
         }
-        let started = self.chats.restart_without_sandbox(session, size)?;
+        let started = self.chats.restart_without_sandbox(session, reason, size)?;
         self.in_its_place(session, started);
         Ok(started)
     }
@@ -2819,7 +2844,9 @@ impl Held {
             .into_iter()
             .filter(|ask| ask.session == session)
         {
-            if let Err(why) = self.answer_ask(session, &ask.ask, "deny") {
+            // purlis's own, for a chat it ends now: on its hook, whatever its host does.
+            let by = crate::asking::the_window();
+            if let Err(why) = self.answer_here(session, &ask.ask, "deny", by) {
                 tracing::warn!("purlis: chat {session}'s ask was not refused ({why})");
             }
         }
@@ -3082,7 +3109,21 @@ impl Held {
         crate::asking::asking(&self.id, self.hooks.asks())
     }
 
-    /// Answers chat `session`'s ask `ask` with `option`, as the operator in the window (HP-6).
+    /// **Answers chat `session`'s ask `ask` with `option`, as the operator in the window**
+    /// (HP-6), through the session host that holds the ask (#9756), as every client does: the
+    /// host has this window carry it out ([`Self::answer_here`]), and the first answer wins.
+    /// Where no host holds it, this window answers it itself. It waits for the host, so it is
+    /// never called on the window's thread.
+    pub fn answer_ask(&self, session: u32, ask: &str, option: &str) -> Result<(), String> {
+        if let Some(answered) = self.chats.sessions().answer_an_ask(session, ask, option) {
+            return answered;
+        }
+        self.answer_here(session, ask, option, crate::asking::the_window())
+            .map(|_| ())
+    }
+
+    /// Answers chat `session`'s ask `ask` with `option`, from `by`, on the chat's own hook.
+    /// Whether its hook had gone, so the answer waits for the chat's same request (#6007).
     ///
     /// The chat's turn goes on, and the board says so; and a reported task is looked at again:
     /// a bound that passed while the ask was open is owed it from now (#1525).
@@ -3090,7 +3131,13 @@ impl Held {
     /// Only the prompt of the one who asked it goes (#1644): where the chat and a helper both
     /// asked, answering one leaves the other open. Who asked is read before the answer, since
     /// an answered ask is held no more; one this cannot read clears every prompt, as before.
-    pub fn answer_ask(&self, session: u32, ask: &str, option: &str) -> Result<(), String> {
+    fn answer_here(
+        &self,
+        session: u32,
+        ask: &str,
+        option: &str,
+        by: purlis_core::harness::asks::Answerer,
+    ) -> Result<bool, String> {
         let asker = ask
             .parse()
             .ok()
@@ -3109,7 +3156,7 @@ impl Held {
         // **An ask that timed out** (#6007): its hook has gone, so the answer waits for the
         // chat's same request, and the chat is told on its next turn to make it again. The
         // board is not moved: the chat still waits on its harness's own prompt, if it does.
-        if let Some(late) = self.hooks.answer(session, ask, option)? {
+        if let Some(late) = self.hooks.answer(session, ask, option, by)? {
             // An Allow of the harness's own ask resolves no block, late or not, so the block
             // count stands (Q263, Q280: `looping::allow_resolves`).
             let allowed = late.choice.kind == purlis_core::harness::model::ChoiceKind::Allow;
@@ -3121,7 +3168,7 @@ impl Held {
                 },
             );
             self.chats.asks_may_have_moved();
-            return Ok(());
+            return Ok(true);
         }
         // The answer is in the chat's Chat log already, as the registry applied it, a late one
         // included ([`crate::hooks::Hooks::answer`], R-229).
@@ -3132,7 +3179,7 @@ impl Held {
             (self.tell)(moved);
         }
         crate::dispatched::end_look(self, session, purlis_core::dispatched::Looked::Moved);
-        Ok(())
+        Ok(false)
     }
 
     /// Whether chat `session` has a permission ask open in the window's needs-you list.
@@ -3713,10 +3760,18 @@ impl MachineStore {
     }
 
     /// Forgets a project on this machine (ST-2): its recent, approval, pins and tabs. A
-    /// project that is gone from the disk is forgotten the same way.
-    pub fn forget(&self, root: &Path) -> Result<(), String> {
+    /// project that is gone from the disk is forgotten the same way. `open` is the project,
+    /// where this process holds it open: its tools' Allows are taken out through its own holder
+    /// of the answers, so one it holds for this run only goes too (#9840).
+    pub fn forget(&self, root: &Path, open: Option<&Held>) -> Result<(), String> {
         let config = self.store_home("forget a project")?;
-        match machine::forget_project(config, root) {
+        let forgot = match open {
+            Some(held) => {
+                machine::forget_project_with(config, root, held.browsers().pool_opt_ins())
+            }
+            None => machine::forget_project(config, root),
+        };
+        match forgot {
             Ok(true) => {
                 // A forgotten project's mark that a runner would not hold it goes (#2846).
                 crate::notheld::held(root);
@@ -4397,6 +4452,98 @@ fn no_host_yet() -> Hosting {
     Arc::new(|reporting, _: &Path| Box::new(Sessions::reporting_to(reporting)))
 }
 
+/// A project's permission asks, for the session host that holds them (#9756).
+struct AsksOf(std::sync::Weak<Held>);
+
+impl crate::hostedasks::AsksHere for AsksOf {
+    fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
+        let held = self.0.upgrade()?;
+        Some(crate::hostedasks::shown(
+            held.hooks.asks(),
+            std::time::Instant::now(),
+            &|session| {
+                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
+                    crate::asking::asker_in(&held.chats, chat)
+                })
+            },
+        ))
+    }
+
+    fn carry(
+        &self,
+        answer: &purlis_session_protocol::asks::AnswerToCarry,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        use purlis_session_protocol::asks::AskOutcome;
+        let Some(held) = self.0.upgrade() else {
+            return AskOutcome::Gone {};
+        };
+        let Some(by) = crate::hostedasks::answerer(&answer.by) else {
+            return AskOutcome::Refused {
+                why: "this client answers no ask".to_owned(),
+            };
+        };
+        let now = std::time::Instant::now();
+        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
+            return outcome;
+        }
+        // **Noted as the window notes its own answer** (#9766): another client's, a phone's, is
+        // never drawn here, so Asks notes nothing of it. The window's own it notes itself.
+        let now_secs = crate::sandboxing::now_secs();
+        let carried = (answer.by != purlis_session_protocol::auth::Scope::LocalUi.word())
+            .then(|| {
+                crate::askrules::Carried::of(
+                    held.hooks.asks(),
+                    held.root(),
+                    answer.chat,
+                    &answer.ask,
+                    &answer.answer,
+                    now,
+                    now_secs,
+                )
+            })
+            .flatten();
+        let outcome = held.answer_here(answer.chat, &answer.ask, &answer.answer, by);
+        if outcome.is_ok()
+            && let Some(carried) = carried
+        {
+            carried.note_here(now_secs);
+        }
+        match outcome {
+            Ok(false) => AskOutcome::Done {},
+            Ok(true) => AskOutcome::KeptForTheRetry {},
+            Err(why) => AskOutcome::Refused { why },
+        }
+    }
+
+    fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        use purlis_session_protocol::asks::AskOutcome;
+        let Some(held) = self.0.upgrade() else {
+            return AskOutcome::Gone {};
+        };
+        if !held.is_the_chat_a_phone_saw(message.chat, &message.program) {
+            return AskOutcome::Gone {};
+        }
+        // A message never answers an ask: one the chat waits on now is answered first.
+        let waits = held
+            .hooks
+            .asks()
+            .pending(std::time::Instant::now())
+            .iter()
+            .any(|raised| raised.chat == message.chat.to_string());
+        if waits {
+            return AskOutcome::Refused {
+                why: "this chat waits on a question, and a message never answers one. Answer it \
+                      first"
+                    .to_owned(),
+            };
+        }
+        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
+    }
+}
+
 impl Planes {
     /// A registry holding nothing, which is what the app comes up as before a plane is
     /// opened — and stays as, perfectly happily, when there is no plane to open.
@@ -5023,6 +5170,20 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // This machine's session host is given its permission asks each time they move, and has
+        // this window carry out each answer it takes (#9756).
+        held.chats
+            .sessions()
+            .keeps_asks_of(Arc::new(AsksOf(Arc::downgrade(&held))));
+        held.hooks.tell_asks_to(Arc::new({
+            let (asks, held) = (Arc::clone(&self.asks), Arc::downgrade(&held));
+            move |asking| {
+                if let Some(held) = held.upgrade() {
+                    held.chats.sessions().asks_moved();
+                }
+                asks(asking);
+            }
+        }));
         // A request in a merge queue from before is watched on until it lands or leaves (#9491).
         crate::mergeholds::opened(&Arc::downgrade(&held));
         // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
@@ -5202,6 +5363,22 @@ impl Planes {
                 });
             })
         });
+        // **The person's answer on what a chat passes on of its start without the sandbox starts
+        // the tasks waiting on it** (#7612 part 2): on a thread of its own, as an Allow's start
+        // is, since a chat's start takes seconds. Weak for the handoff's reason.
+        held.chats().pass_on().settles_with({
+            let held = Arc::downgrade(&held);
+            let plane = id.clone();
+            let arrivals = Arc::clone(&self.arrivals);
+            Arc::new(move || {
+                let (held, plane, arrivals) = (held.clone(), plane.clone(), Arc::clone(&arrivals));
+                std::thread::spawn(move || {
+                    if let Some(held) = held.upgrade() {
+                        crate::passon::settle(&held, &plane, crate::passon::now(), &*arrivals);
+                    }
+                });
+            })
+        });
         // A dispatch waiting on this machine's memory starts once memory frees, or gives up
         // past the bound (#1467): looked at on a thread of the project's own, which ends with
         // the project. Weak for the handoff's reason.
@@ -5213,6 +5390,10 @@ impl Planes {
                 loop {
                     std::thread::sleep(crate::handoff::MEMORY_LOOKED_AT_EVERY);
                     let Some(held) = held.upgrade() else { break };
+                    // A question about the sandbox nobody answered in ten minutes lets its tasks
+                    // start sandboxed, and a root that ended lets its tasks be decided again
+                    // (#7612 part 2).
+                    crate::passon::settle(&held, &plane, crate::passon::now(), &*arrivals);
                     // A reading stood in for the machine's is a test's, which looks itself.
                     if held.held_dispatches().memory().stood_in() {
                         continue;
@@ -5373,6 +5554,33 @@ impl Planes {
                         .map(|one| purlis_core::secrets::mcpstart::masked(one))
                         .collect();
                     held.tasks().ledger().said_again(chat, said);
+                }
+            })
+        });
+        // A commit a runner made for a chat comes home with the chat still open (#9796). Weak
+        // for the handoff's reason. Noted at once, and asked for on a thread of its own: this is
+        // the link's thread, which an open chat's lock may be waiting on.
+        held.hooks.when_committed({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |made| {
+                let Some(now) = held.upgrade() else {
+                    return;
+                };
+                let chat = made.chat;
+                if !now.chats().committed_there(chat) {
+                    return;
+                }
+                let held = held.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("purlis-commit-home".into())
+                    .spawn(move || {
+                        if let Some(held) = held.upgrade() {
+                            held.chats().bring_home_soon(chat);
+                        }
+                    });
+                if let Err(why) = spawned {
+                    now.chats().asks_home_no_more(chat);
+                    tracing::warn!("purlis: a runner's commit waits for the next fetch: {why}");
                 }
             })
         });
@@ -6562,10 +6770,11 @@ impl Planes {
         }
     }
 
-    /// [`MachineStore::forget`].
+    /// [`MachineStore::forget`], through the project's own holder where it is open here.
     #[cfg(test)]
     pub fn forget(&self, root: &Path) -> Result<(), String> {
-        self.machine_store().forget(root)
+        self.machine_store()
+            .forget(root, self.held_at(root).as_deref())
     }
 
     /// [`MachineStore::revoke`].
@@ -7505,6 +7714,11 @@ impl Planes {
             .map()
             .remove(plane)
             .ok_or_else(|| no_such(plane, "close"))?;
+        // A closed project's kept bundles go with it (#9356).
+        #[cfg(not(test))]
+        if let Some(kept) = purlis_core::codelink::kept::root_here() {
+            purlis_core::codelink::kept::Store::at(kept).forget_project(&held.root);
+        }
         Ok(Closing {
             plane: plane.clone(),
             held,

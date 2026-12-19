@@ -362,8 +362,8 @@ function keyOf(group: GroupDrawn): string {
 }
 
 /**
- * A row that opens a submenu: *Open*, *Ask*, *Stop*, *Curate*, *Move to*. The family's own
- * `Submenu`, so Right opens it, Left and Escape close it, and the hover intent and the
+ * A row that opens a submenu: *Open*, *Ask*, *Restart*, *Stop*, *Curate*, *Move to*. The
+ * family's own `Submenu`, so Right opens it, Left and Escape close it, and the hover intent and the
  * placement of a nested menu are React Aria's.
  *
  * What every row inside does is said once, as this row's tooltip and description, and on the

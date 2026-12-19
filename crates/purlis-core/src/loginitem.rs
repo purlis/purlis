@@ -35,15 +35,28 @@ use std::sync::Arc;
 pub enum Reason {
     /// A trigger that starts chats on its own (AC-9), by the name the person gave it.
     Trigger { name: String },
-    /// A device paired to watch and answer this machine's chats (the relay's phone or PWA), by
-    /// its name.
+    /// A device paired to watch and answer this machine's chats, such as a phone, by its name.
     Device { name: String },
 }
 
-/// **What keeps the host running on this machine now** (X24): its triggers and its paired
-/// devices. None of either exists yet (AC-9; the relay's pairing), so this is always empty, and
-/// the host ends with the app as it always has. Each lands here as it is built.
-pub fn reasons_here(_config: &Path) -> Vec<Reason> {
+/// **What keeps the host running on this machine now** (X24): its triggers, of which none exists
+/// yet (AC-9), and its paired devices, the phones in its phone records (#9758, ADR 0136 §8).
+/// With neither, the host ends with the app.
+pub fn reasons_here(config: &Path) -> Vec<Reason> {
+    phones_paired(&crate::machine::dir(config))
+        .into_iter()
+        .map(|name| Reason::Device { name })
+        .collect()
+}
+
+#[cfg(unix)]
+fn phones_paired(folder: &Path) -> Vec<String> {
+    purlis_host::phones::names_kept_in(folder)
+}
+
+/// No session host runs here, so no phone is paired.
+#[cfg(not(unix))]
+fn phones_paired(_folder: &Path) -> Vec<String> {
     Vec::new()
 }
 

@@ -153,6 +153,9 @@ pub struct AskMeasure {
     /// The median time from an ask being raised to its answer, in seconds, over those whose
     /// raising is known.
     pub median_secs: Option<u32>,
+    /// How long those asks waited for the person in all, in seconds, over those whose raising is
+    /// known (#9766). Counted on this machine and sent nowhere.
+    pub waited_secs: Option<u32>,
     /// The asks its rules saved in the last seven days.
     pub saved: u32,
 }
@@ -182,6 +185,9 @@ pub async fn ask_measures(planes: tauri::State<'_, Planes>) -> Result<Vec<AskMea
                     asks: week.asks,
                     median_secs: week
                         .median_secs
+                        .map(|secs| u32::try_from(secs).unwrap_or(u32::MAX)),
+                    waited_secs: week
+                        .waited_secs
                         .map(|secs| u32::try_from(secs).unwrap_or(u32::MAX)),
                     saved: week.saved,
                 }
@@ -419,3 +425,77 @@ pub async fn end_cool_off(
     })
     .await
 }
+
+/// **An answer a client gave through the session host, before it is carried out** (#9766): a
+/// phone's, which the window carries out on the chat's hook and never draws, so it is noted here
+/// as Asks notes the window's own ([`ask_answered`]), to count in the week's measures and the
+/// same request's offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Carried {
+    asked: Asked,
+    option: String,
+    allows: bool,
+    raised: u64,
+}
+
+impl Carried {
+    /// What chat `session`'s ask `ask` of project `root` is, answered with `option`, read from the
+    /// hooks that hold it at `now` (`now_secs` since 1970): none where they hold no such ask, or
+    /// it offers no such option.
+    pub(crate) fn of(
+        asks: &purlis_core::harness::hooked::HookAsks,
+        root: &std::path::Path,
+        session: u32,
+        ask: &str,
+        option: &str,
+        now: std::time::Instant,
+        now_secs: u64,
+    ) -> Option<Self> {
+        let chat = session.to_string();
+        let (raised, at) = asks
+            .pending_since(now)
+            .into_iter()
+            .chain(asks.lapsed(now).into_iter().map(|one| (one.raised, one.at)))
+            .find(|(raised, _)| raised.id.to_string() == ask && raised.chat == chat)?;
+        let allows = raised.ask.options.iter().find(|one| one.id == option)?.kind
+            == purlis_core::harness::model::ChoiceKind::Allow;
+        let request = crate::asking::permission(raised)
+            .as_ref()
+            .and_then(crate::asking::request_of)
+            .unwrap_or_default();
+        Some(Self {
+            asked: Asked {
+                project: purlis_core::askrules::project_of(root),
+                session,
+                request,
+            },
+            option: option.to_owned(),
+            allows,
+            raised: now_secs.saturating_sub(now.saturating_duration_since(at).as_secs()),
+        })
+    }
+
+    /// Notes it in `store`, answered at `now_secs`. A note that fails loses a count, never the
+    /// answer, so it is only logged.
+    pub(crate) fn note(&self, store: &Store, now_secs: u64) {
+        if let Err(why) = store.answered(
+            &self.asked,
+            &self.option,
+            self.allows,
+            Some(self.raised),
+            now_secs,
+        ) {
+            tracing::warn!("purlis could not note an answer given through the session host: {why}");
+        }
+    }
+
+    /// Notes it in this machine's record (`<data>/inbox/rules.json`), where there is one.
+    pub(crate) fn note_here(&self, now_secs: u64) {
+        if let Ok(store) = store() {
+            self.note(&store, now_secs);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

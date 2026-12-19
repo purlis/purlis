@@ -1090,23 +1090,26 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 /// of the line and a comparison per reference (#7423).
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
-    /// The line, the reading it was read on, whether a `case` was read in it, and its name.
-    type Kept = (String, (bool, bool, bool), bool, Option<String>);
+    /// The line, the reading it was read on, what it met that is read twice, and its name.
+    type Kept = (
+        String,
+        crate::shellseg::ReadingNow,
+        crate::shellseg::Met,
+        Option<String>,
+    );
     thread_local! {
         static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }
-    // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and whether a
-    // walk read a `case` in it, which a hit reports again ([`crate::shellseg::met_a_case`]).
+    // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and what a walk
+    // met in it that is read twice, which a hit reports again ([`crate::shellseg::Met`]).
     let reading = crate::shellseg::reading_now();
-    if let Some((cased, name)) = LAST.with(|last| {
+    if let Some((met, name)) = LAST.with(|last| {
         last.borrow()
             .as_ref()
             .filter(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, cased, name)| (*cased, name.clone()))
+            .map(|(_, _, met, name)| (*met, name.clone()))
     }) {
-        if cased {
-            crate::shellseg::met_a_case();
-        }
+        met.report();
         return name;
     }
     static ONE: OnceLock<Regex> = OnceLock::new();
@@ -1122,7 +1125,7 @@ fn digit_bound_name(cmd: &str) -> Option<String> {
         .expect("compiles")
     });
     let trimmed = cmd.trim_matches([' ', '\t', '\n']);
-    let (name, cased) = crate::shellseg::case_read_within(|| {
+    let (name, met) = crate::shellseg::met_within(|| {
         one.captures(trimmed)
             .or_else(|| looped.captures(trimmed))
             .and_then(|c| c.get(1))
@@ -1130,7 +1133,7 @@ fn digit_bound_name(cmd: &str) -> Option<String> {
             .filter(|name| digit_bound(cmd, name))
             .map(str::to_owned)
     });
-    LAST.with(|last| *last.borrow_mut() = Some((cmd.to_owned(), reading, cased, name.clone())));
+    LAST.with(|last| *last.borrow_mut() = Some((cmd.to_owned(), reading, met, name.clone())));
     name
 }
 

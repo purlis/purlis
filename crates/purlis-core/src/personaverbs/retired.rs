@@ -12,7 +12,7 @@
 //! - **the refusal** a sub-agent call named for a persona gets ([`subagent_refusal`]);
 //! - **authorship**: which files under `.claude/agents/` purlis wrote ([`authorship`]), so the
 //!   `persona-agents` fix ([`crate::doctor::fix::persona_agents`]) removes those and no other;
-//! - **the keys** that only fed the generated file, and what became of each ([`KEYS`]).
+//! - **the keys** that only fed the generated file, which the same fix removes ([`KEYS`]).
 //!
 //! # Authorship is the marker, where the generator wrote it
 //!
@@ -82,9 +82,8 @@ pub const HELPERS: [&str; 6] = [
 ];
 
 /// The keys of a persona's definition that only fed the generated sub-agent and that nothing
-/// reads now. `persona lint` warns with [`key_notice`] and the `persona-agents` fix reports
-/// it; neither removes the line, because the work that brings a key back reads it from where
-/// the operator wrote it.
+/// reads now, and that are not coming back (#1460). `persona lint` warns with [`key_notice`]
+/// and the `persona-agents` fix removes the line.
 ///
 /// `model`, `color`, `description` and `agent-description` fed the file too and are not here:
 /// each has a job now ([`crate::personaprofile`], [`crate::personamark`], [`description`]).
@@ -108,22 +107,23 @@ pub fn key_notice(key: &str, value: &str) -> Option<String> {
                 .map(crate::memstore::py_strip)
                 .filter(|tool| !tool.is_empty())
                 .collect();
-            let widened = if listed.iter().any(|tool| WRITERS.contains(tool)) {
-                "As a sub-agent this persona had only the tools listed; as a chat it has \
+            // A list written under the key was never read, so it restricted nothing.
+            let widened = if listed.is_empty() {
+                ""
+            } else if listed.iter().any(|tool| WRITERS.contains(tool)) {
+                " As a sub-agent this persona had only the tools listed; as a chat it has \
                  every tool of its harness."
             } else {
-                "As a sub-agent this persona could not edit files; as a chat it can, and it \
+                " As a sub-agent this persona could not edit files; as a chat it can, and it \
                  has every other tool of its harness too."
             };
             format!(
-                "it was the tool list of the generated sub-agent. {widened} Tool rules that \
-                 allow one persona's chats only some tools are not in this version yet \
-                 (#1460); `disallowed-tools:` denies a chat the ones it names"
+                "it was the tool list of the generated sub-agent.{widened} \
+                 `disallowed-tools:` denies a chat the tools it names"
             )
         }
         "memory" => "it chose the harness's own memory store for the generated sub-agent. A \
-                     persona chat has the persona's memory in `personas/<name>/memory/`, and \
-                     choosing a harness store for it is not in this version yet (#1460)"
+                     persona chat has the persona's memory in `personas/<name>/memory/`"
             .to_owned(),
         _ => return None,
     };

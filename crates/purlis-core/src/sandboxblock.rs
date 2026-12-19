@@ -243,6 +243,11 @@ pub enum Kind {
     /// An internet address a program connected to directly, past the sandbox's proxy (#2423):
     /// no host a grant could name, since no host is allowed but through the proxy.
     Address,
+    /// One of this machine's own network addresses, other than its loopback's, where a chat
+    /// reaches a service on it.
+    OwnAddress,
+    /// An address purlis could not judge, since this machine's own addresses could not be read.
+    UnreadAddresses,
     /// A local socket.
     LocalSocket,
     /// A service on this Mac: whatever listens on one port of the loopback interface, which a
@@ -265,7 +270,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order they are listed.
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 20] = [
         Self::ProjectFiles,
         Self::ProjectState,
         Self::ProtectedFile,
@@ -278,6 +283,8 @@ impl Kind {
         Self::System,
         Self::Host,
         Self::Address,
+        Self::OwnAddress,
+        Self::UnreadAddresses,
         Self::LocalSocket,
         Self::LocalService,
         Self::CertificateCheck,
@@ -301,6 +308,8 @@ impl Kind {
             Self::System => "system",
             Self::Host => "host",
             Self::Address => "address",
+            Self::OwnAddress => "own-address",
+            Self::UnreadAddresses => "unread-addresses",
             Self::LocalSocket => "local-socket",
             Self::LocalService => "local-service",
             Self::CertificateCheck => "certificate-check",
@@ -343,6 +352,11 @@ impl Kind {
             Self::System => "a system folder",
             Self::Host => "an internet host this project does not allow",
             Self::Address => "an internet address, dialled past the sandbox's proxy",
+            Self::OwnAddress => "one of this machine's own network addresses",
+            Self::UnreadAddresses => {
+                "an address purlis could not check, because it could not read this machine's own \
+                 network addresses"
+            }
             Self::LocalSocket => "a local socket",
             Self::LocalService => "a service on this Mac",
             Self::CertificateCheck => "the system's certificate check",
@@ -1445,6 +1459,10 @@ fn target_of(block: &Block, named: &str, place: &Place<'_>) -> Option<String> {
                 .ok()
                 .map(|port| port.to_string())
         }
+        // An address dialled past the proxy, or another of this machine's: shown, never offered.
+        (Operation::Connect, Kind::Address | Kind::OwnAddress) => {
+            address_named(named).map(|at| at.to_string())
+        }
         // A port to listen on (#2019), from the address the server asked for or the port
         // alone, judged as a grant judges one.
         (Operation::Listen, Kind::LocalService) => {
@@ -1913,6 +1931,42 @@ fn is_program(word: &str) -> bool {
 /// the sandbox mends.
 const DOCKER_WORDS_ARE_THE_SANDBOXS: bool = cfg!(target_os = "macos");
 
+/// The address and port `target` names: `192.168.1.7:5432`, `[2001:db8::1]:443`, or an IPv6
+/// address with no brackets, as the kernel and Node write one. None for a name, or no port.
+fn address_named(target: &str) -> Option<std::net::SocketAddr> {
+    let target = target.trim().trim_end_matches(['.', ',', ';']);
+    let (host, port) = match target.strip_prefix('[') {
+        Some(rest) => rest.split_once("]:")?,
+        None => target.rsplit_once(':')?,
+    };
+    // A link-local address may name its interface: `fe80::1%en0`.
+    let host = host.split_once('%').map_or(host, |(ip, _)| ip);
+    Some(std::net::SocketAddr::new(
+        host.parse().ok()?,
+        port.parse().ok()?,
+    ))
+}
+
+/// **What a connection refused at `target` was to, where no host's Allow would let it through**,
+/// with `own` listing this machine's addresses: one of this machine's, in any form but the
+/// loopback ones a port's Allow names ([`Kind::OwnAddress`]); or another machine's over IPv6, its
+/// IPv4-mapped form too, dialled past the proxy ([`Kind::Address`]). None for another machine's
+/// IPv4 address, a name, or a service a port's Allow names.
+fn unallowable(target: &str, own: impl FnOnce() -> Option<Vec<std::net::IpAddr>>) -> Option<Kind> {
+    if crate::sandbox::localport::loopback_port(target).is_some() {
+        return None;
+    }
+    let at = address_named(target)?;
+    let ip = at.ip().to_canonical();
+    if ip.is_loopback()
+        || ip.is_unspecified()
+        || own().is_some_and(|own| own.iter().any(|one| one.to_canonical() == ip))
+    {
+        return Some(Kind::OwnAddress);
+    }
+    at.is_ipv6().then_some(Kind::Address)
+}
+
 /// A refusal of a connection or of the certificate check, from whichever program said it, as
 /// this platform reads it ([`network_refusal_on`]).
 fn network_refusal(line: &str) -> Option<(Operation, Kind, Option<String>)> {
@@ -1967,6 +2021,12 @@ fn network_refusal_on(line: &str, docker_words: bool) -> Option<(Operation, Kind
             Kind::LocalService,
             Some(port.to_string()),
         ));
+    }
+    // Another address of this machine, or an IPv6 one dialled past the proxy, in the same words.
+    if let Some(address) = crate::sandbox::localport::refused_address_in(line)
+        && let Some(kind) = unallowable(address, crate::sandbox::hosts::own_addresses_read)
+    {
+        return Some((Operation::Connect, kind, Some(address.to_owned())));
     }
     // A server the chat started, refused its port (#2019): Node's or Go's `EPERM` on listening.
     if let Some(port) = crate::sandbox::localport::listen_refused_in(line) {
@@ -2093,7 +2153,7 @@ fn ends_as_a_refusal(line: &str) -> bool {
     // Local (0.0.0.0:0)` (qw384).
     if lower.contains("connect eperm ")
         && lower.ends_with(')')
-        && crate::sandbox::localport::refused_in(line).is_some()
+        && crate::sandbox::localport::refused_address_in(line).is_some()
     {
         return true;
     }

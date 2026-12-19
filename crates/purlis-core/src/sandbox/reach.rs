@@ -70,6 +70,9 @@ pub enum Refused {
     /// This machine, a link-local address or a cloud metadata service, by address or by what a
     /// name resolved to.
     LocalAddress,
+    /// This machine's own addresses could not be read, so no address can be told apart from
+    /// them: only a port of its loopback is decided ([`Reach::decide_here`]).
+    ThisMachineUnknown,
     /// A host an administrator's policy pins as never allowed (#1666): never asked about.
     Policy,
     /// A forge host, reached only through purlis's forge route (ADR 0128 D3g): never asked
@@ -423,6 +426,25 @@ impl Reach {
             return self.on_this_mac(port);
         }
         self.decide(host, port, defaults, own)
+    }
+
+    /// [`Self::decide_by_name`], with `own` as it was read: where this machine's addresses could
+    /// not be read (`None`), only a port of its loopback is decided, since that needs no list,
+    /// and anything else is refused.
+    pub fn decide_here(
+        &self,
+        host: &str,
+        port: u16,
+        defaults: &[u16],
+        own: Option<&[IpAddr]>,
+    ) -> Decision {
+        match own {
+            Some(own) => self.decide_by_name(host, port, defaults, own),
+            None if localport::names_loopback(host, port) => {
+                self.decide_by_name(host, port, defaults, &[])
+            }
+            None => Decision::Refused(Refused::ThisMachineUnknown),
+        }
     }
 
     /// **Where the proxy connects for `host` on `port`, never looking it up**: this machine's

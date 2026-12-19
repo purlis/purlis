@@ -35,7 +35,6 @@ fn a_sender_kept_from_the_queue_is_pointed_to_the_tools_only_where_they_queue() 
 /// and `--long` is a task's flag, never a subcommand's.
 #[test]
 fn a_long_first_line_reaches_no_subcommand() {
-    use clap::Parser as _;
     for words in [
         vec!["purlis", "dispatch", "--long", "cancel", "9"],
         vec!["purlis", "dispatch", "--long", "close", "9"],
@@ -51,7 +50,7 @@ fn a_long_first_line_reaches_no_subcommand() {
         vec!["purlis", "dispatch", "--long", "tell", "9", "x"],
         vec!["purlis", "dispatch", "cancel", "9", "--long"],
     ] {
-        assert!(crate::Cli::try_parse_from(&words).is_err(), "{words:?}");
+        assert!(crate::parsing::parsed(&words).is_err(), "{words:?}");
     }
     for words in [
         vec!["purlis", "dispatch", "--long", "--name", "x"],
@@ -60,7 +59,7 @@ fn a_long_first_line_reaches_no_subcommand() {
             "purlis", "dispatch", "--long", "--to", "devops", "--name", "x",
         ],
     ] {
-        assert!(crate::Cli::try_parse_from(&words).is_ok(), "{words:?}");
+        assert!(crate::parsing::parsed(&words).is_ok(), "{words:?}");
     }
 }
 
@@ -163,7 +162,15 @@ fn a_persona_that_isolates_by_default_is_given_the_worktree_s_wait() {
     assert!(!may_cut_a_worktree(root, None, None));
     assert!(may_cut_a_worktree(root, Some("worktree"), None));
     assert!(may_cut_a_worktree(root, Some("worktree:api"), Some("ops")));
-    // A place that names another workspace is never a worktree, whatever the persona says.
+    assert!(may_cut_a_worktree(
+        root,
+        Some("workspace:beta:worktree"),
+        None
+    ));
+    // #9733: nor is the asking chat's folder, said by its word.
+    assert!(!may_cut_a_worktree(root, Some("here"), Some("web")));
+    // A place that names another workspace alone is never a worktree, whatever the persona
+    // says.
     assert!(!may_cut_a_worktree(
         root,
         Some("workspace:beta"),
@@ -355,12 +362,13 @@ fn tries_stop_within_the_patience_and_say_how_long_it_was() {
 
 /// #8267: only what may be asked twice is.
 #[test]
-fn only_a_read_a_close_and_a_read_receipt_may_be_asked_twice() {
+fn only_what_does_the_same_asked_twice_may_be_asked_twice() {
     assert!(may_ask_twice(&What::List));
     assert!(may_ask_twice(&What::Output { of: 9 }));
     assert!(may_ask_twice(&What::Read { of: 9 }));
     assert!(may_ask_twice(&What::Close { of: 9 }));
-    assert!(!may_ask_twice(&What::Cancel { of: 9 }));
+    assert!(may_ask_twice(&What::Cancel { of: 9 }));
+    assert!(may_ask_twice(&What::PassOn { to: 9, note: None }));
     assert!(!may_ask_twice(&What::Tell {
         to: 9,
         text: "x".to_owned()

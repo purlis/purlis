@@ -1628,7 +1628,10 @@ _Avoid_: status, run state (that is the run's)
 **Quiet**:
 Notifications held, never the count: on a schedule, by hand ("Quiet now"), or while the person
 types in a chat. It follows macOS's own Focus. While Quiet the ✋ still counts and an **Expiring
-ask** is held open; when it ends, one summary row heads Asks (ADR 0121). Not a **Quiet note**.
+ask** is held open; when it ends, one summary row heads Asks (ADR 0121). Quiet set on a phone is
+that **client**'s own: it holds back that phone's notifications alone and holds no ask open, while
+**Seen** and **Snoozed** are kept by the **home** for every client (ADR 0135 §5, #9757). Not a
+**Quiet note**.
 _Avoid_: focus mode (that name is #2921's), do not disturb
 
 **All chats**:

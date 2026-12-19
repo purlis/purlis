@@ -439,9 +439,12 @@ impl Entry {
     /// refused.
     pub fn is_host_block(&self) -> bool {
         self.event == Event::Block
-            && self
-                .block
-                .is_some_and(|block| matches!(block.kind, Kind::Host | Kind::LocalSocket))
+            && self.block.is_some_and(|block| {
+                matches!(
+                    block.kind,
+                    Kind::Host | Kind::LocalSocket | Kind::UnreadAddresses
+                )
+            })
     }
 }
 

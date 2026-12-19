@@ -356,6 +356,9 @@ pub enum NoAnswer {
     /// No answer came: the CLI is missing, nothing recorded this request, or, over HTTPS, the
     /// request failed before any status came back (a timeout, a reset, a DNS or TLS error).
     Missing(String),
+    /// Nothing was sent: the request failed before it reached the network (its token could not
+    /// be read, or it could not be built). It says nothing of the forge's host.
+    Unsent(String),
     /// The caller may not ask at all: [`super::route`] refused it any forge credential.
     Refused(String),
     /// A background request the account's budget held back (FW-4): its hour is spent until
@@ -373,7 +376,9 @@ impl NoAnswer {
             NoAnswer::HeldBack { reset, .. } => {
                 ForgeError::of(Failure::RateLimited { reset: *reset }, said)
             }
-            NoAnswer::Timeout(_) | NoAnswer::Missing(_) => ForgeError::transport(said),
+            NoAnswer::Timeout(_) | NoAnswer::Missing(_) | NoAnswer::Unsent(_) => {
+                ForgeError::transport(said)
+            }
         }
     }
 
@@ -382,6 +387,7 @@ impl NoAnswer {
         match self {
             NoAnswer::Timeout(why)
             | NoAnswer::Missing(why)
+            | NoAnswer::Unsent(why)
             | NoAnswer::Refused(why)
             | NoAnswer::HeldBack { said: why, .. } => why,
         }

@@ -61,6 +61,7 @@ fn a_record() -> Record {
         last_note: None,
         usage: None,
         conversation: None,
+        ran_on: None,
         cleared: false,
         ended_by: None,
         ended_way: None,

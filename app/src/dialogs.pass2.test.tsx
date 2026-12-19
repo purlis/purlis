@@ -116,7 +116,11 @@ describe("an extension's action that asks first", () => {
 
       await userEvent.click(screen.getByRole("button", { name: deletes ? "Delete" : "Run" }));
 
-      expect(screen.getByRole("button", { name: doing })).toBeDisabled();
+      // Unavailable, never disabled: the keyboard stays on it for the answer (#9835).
+      const running = screen.getByRole("button", { name: doing });
+      expect(running).toHaveAttribute("aria-disabled", "true");
+      expect(running).toHaveAttribute("aria-busy", "true");
+      expect(running).toHaveFocus();
     });
   }
 });
@@ -163,8 +167,8 @@ describe("asking a persona", () => {
       <AskPersona
         persona="devops"
         chat="steward 3"
-        workspaces={[]}
         asking={false}
+        readPlaces={() => new Promise(() => {})}
         onAsk={none}
         onCancel={none}
       />,

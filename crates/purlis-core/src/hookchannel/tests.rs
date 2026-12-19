@@ -841,3 +841,65 @@ fn the_log_is_read_from_a_cursor_as_a_link_reads_it_and_says_where_it_ends() {
         "every line from the start"
     );
 }
+
+/// The environment a chat's start wires a forge route into, for `github.com`, with `count` as
+/// the number of git settings it says it holds.
+fn a_routed_environment(count: &str) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let helper = format!(
+        "!/somewhere/purlis {}",
+        crate::forge::gitcredential::SENTINEL_HELPER_ARG
+    );
+    [
+        (crate::forge::gitcredential::SENTINEL_ENV, "the-sentinel"),
+        ("GIT_CONFIG_COUNT", count),
+        ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"),
+        ("GIT_CONFIG_VALUE_0", helper.as_str()),
+        ("GIT_CONFIG_KEY_1", "http.https://github.com/.sslCAInfo"),
+        ("GIT_CONFIG_VALUE_1", "/somewhere/ca.pem"),
+        ("GIT_CONFIG_KEY_2", "http.https://github.com/.proxy"),
+        ("GIT_CONFIG_VALUE_2", "http://127.0.0.1:43001"),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.into(), value.into()))
+    .collect()
+}
+
+/// **A runner chat's forge route is read from the environment its start was composed with**
+/// (#9923): its host's git for it goes through the chat's own proxy with its sentinel, the
+/// helper being this binary. One git cannot use is a refusal, and none is none.
+#[test]
+fn a_chats_route_is_read_from_its_start_and_one_git_cannot_use_is_refused() {
+    let routed = route_in(&a_routed_environment("3"))
+        .expect("the start wired a route")
+        .expect("a route git can use");
+    let (config, pass) = routed.parts();
+    assert!(
+        pass.iter().any(
+            |(key, value)| key == crate::forge::gitcredential::SENTINEL_ENV
+                && value == "the-sentinel"
+        ),
+        "{pass:?}"
+    );
+    assert!(
+        pass.iter()
+            .any(|(key, value)| key == "HTTPS_PROXY" && value == "http://127.0.0.1:43001"),
+        "{pass:?}"
+    );
+    let exe = std::env::current_exe().unwrap();
+    assert!(
+        config.iter().any(
+            |setting| setting.starts_with("credential.https://github.com.helper=")
+                && setting.contains(&*exe.to_string_lossy())
+        ),
+        "{config:?}"
+    );
+
+    // It says it holds a setting it does not.
+    assert!(matches!(route_in(&a_routed_environment("4")), Some(Err(_))));
+    // No sentinel: no route was wired.
+    let unrouted: Vec<_> = a_routed_environment("3")
+        .into_iter()
+        .filter(|(key, _)| key != crate::forge::gitcredential::SENTINEL_ENV)
+        .collect();
+    assert!(route_in(&unrouted).is_none());
+}

@@ -722,6 +722,62 @@ describe("answering in place", () => {
     expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
 
+  it("says an Always allow on a pool held for this run only, and links its Notice to the Allowed list (#9840)", async () => {
+    const held =
+      "purlis allowed gh on pool builds, but could not keep that Allow on this machine, so it holds for this run of the app only. After a restart the next run asks again.";
+    const covers = "Always allow gh on pool builds for devops? Remove it in Settings";
+    const calls = core({ always_allow_pool_tool: { said: held, allowed_list: true } });
+    const ask: Shown = {
+      session: 4,
+      ask: "pool-tool:4:12",
+      says: "Its tool gh asks for its vault values for one run on the pool's runner.",
+      options: [
+        { id: "allow", label: "Allow this run", allows: true },
+        {
+          id: "always",
+          label: "Always allow gh on pool builds for devops",
+          allows: true,
+          confirm: covers,
+        },
+        { id: "keep", label: "Keep off", allows: false },
+      ],
+      source: "pool-tool",
+      chain: ["devops 4"],
+      answer: { via: "pool-tool", run: 12 },
+      since: 10,
+    };
+    const other = permission(3, "01J0A", ["steward 3"]);
+    const { again, props } = draw([ask, other]);
+    await userEvent.click(screen.getByRole("button", { name: /^Always allow/ }));
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "always_allow_pool_tool",
+        args: { plane: PLANE, session: 4, run: 12, shown: covers },
+      }),
+    );
+    await waitFor(() => expect(props.onAnswered).toHaveBeenCalled());
+    again([other]);
+    const notice = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-cause^="answer-said:"]');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    expect(notice).toHaveTextContent(held);
+
+    const followed: SettingsLinkAsk[] = [];
+    const heard = (event: Event) => followed.push((event as CustomEvent<SettingsLinkAsk>).detail);
+    window.addEventListener(SETTINGS_LINK, heard);
+    try {
+      await userEvent.click(within(notice).getByRole("button", { name: "Open the Allowed list" }));
+    } finally {
+      window.removeEventListener(SETTINGS_LINK, heard);
+    }
+    expect(followed).toEqual([
+      { plane: PLANE, link: { group: NETWORK, setting: `${NETWORK}.allowed` } },
+    ]);
+    expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
   it("gives the held vault's Notice no link where only the vault's tag holds it (#5939)", async () => {
     const tagged =
       "You kept vault team blocked for this chat, but devops can already use it, so Keep blocked does not stop this chat's runs on it. The project's vaults tag it for devops: change that tag to stop them.";

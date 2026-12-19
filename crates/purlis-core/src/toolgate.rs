@@ -608,7 +608,8 @@ fn judged_in_its_directory(
     };
     // First of all, in front of every arm: a command too big to read in time is refused before
     // any of them parses it (#1355). Refusing is the safe direction for every arm at once.
-    if let Some(why) = guardcaps::refusal(call.command) {
+    // Each is asked on both readings of a `#` right past a `)`, as the arms are (#9791).
+    if let Some(why) = shellseg::on_either_hash_reading(|| guardcaps::refusal(call.command)) {
         let refused = caps_refuse(Verdict::new(Arm::Caps, guardcaps::REASON, None, why));
         return Judged {
             refused,
@@ -617,7 +618,9 @@ fn judged_in_its_directory(
     }
     // Then a line that defines a function whose body may write: the arms do not read a body
     // (O5, round 5), so such a line is refused before any of them reads it.
-    if let Some(why) = guardcaps::function_body_refusal(call.command) {
+    if let Some(why) =
+        shellseg::on_either_hash_reading(|| guardcaps::function_body_refusal(call.command))
+    {
         let refused = caps_refuse(Verdict::new(Arm::Caps, guardcaps::BODY_REASON, None, why));
         return Judged {
             refused,
@@ -625,7 +628,9 @@ fn judged_in_its_directory(
         };
     }
     // Then a line that sets what may steer a git it runs, which the arms do not read (O6).
-    if let Some(why) = guardcaps::steering_refusal(call.command) {
+    if let Some(why) =
+        shellseg::on_either_hash_reading(|| guardcaps::steering_refusal(call.command))
+    {
         let refused = caps_refuse(Verdict::new(Arm::Caps, guardcaps::STEER_REASON, None, why));
         return Judged {
             refused,
@@ -647,32 +652,36 @@ fn judged_in_its_directory(
     let refused = match shellseg::unread_within(|| {
         shellseg::on_either_reading(|| arms(call, plane, &gate))
             .or_else(|| {
-                let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
-                    shellseg::met_an_unreadable_line();
-                    return None;
-                };
-                lines.iter().find_map(|taken| {
-                    let call = Call {
-                        command: taken,
-                        ..*call
+                shellseg::on_either_hash_reading(|| {
+                    let Ok(lines) = crate::paramword::with_defaults_taken(call.command) else {
+                        shellseg::met_an_unreadable_line();
+                        return None;
                     };
-                    shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                    lines.iter().find_map(|taken| {
+                        let call = Call {
+                            command: taken,
+                            ..*call
+                        };
+                        shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                    })
                 })
             })
             .or_else(|| {
                 // And once on each line with a word the shell may fill in as a `secret exec`'s
                 // `--` written as one (#9636): the CLI runs what follows it.
-                let filled = crate::heredoc::secret_exec_separators_filled(call.command);
-                if filled.unread {
-                    shellseg::met_an_unreadable_line();
-                    return None;
-                }
-                filled.texts.iter().find_map(|text| {
-                    let call = Call {
-                        command: text,
-                        ..*call
-                    };
-                    shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                shellseg::on_either_hash_reading(|| {
+                    let filled = crate::heredoc::secret_exec_separators_filled(call.command);
+                    if filled.unread {
+                        shellseg::met_an_unreadable_line();
+                        return None;
+                    }
+                    filled.texts.iter().find_map(|text| {
+                        let call = Call {
+                            command: text,
+                            ..*call
+                        };
+                        shellseg::on_either_reading(|| arms(&call, plane, &gate))
+                    })
                 })
             })
     }) {

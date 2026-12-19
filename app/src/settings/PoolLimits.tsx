@@ -296,9 +296,9 @@ function originSaid(setting: PoolCodeSettingRow): string | undefined {
     case "you":
       return undefined;
     case "unread":
-      return `Its value could not be read, so purlis uses ${setting.value}.`;
+      return `Its value could not be read, so purlis uses ${setting.value_said}.`;
     case "file_unreadable":
-      return `The file of code settings could not be read, so purlis uses ${setting.value}.`;
+      return `The file of code settings could not be read, so purlis uses ${setting.value_said}.`;
   }
 }
 
@@ -333,8 +333,8 @@ function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSett
         origin={
           said ??
           (set
-            ? `${setting.value}, set by you. Default ${setting.default_said}.`
-            : `${setting.value}, the default.`)
+            ? `${setting.value_said}, set by you. Default ${setting.default_said}.`
+            : `${setting.value_said}, the default.`)
         }
         modified={set}
         error={why === undefined ? undefined : [why]}
@@ -350,7 +350,10 @@ function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSett
             kind="select"
             value={setting.value}
             disabled={setting.origin === "file_unreadable"}
-            options={setting.choices.map((choice) => ({ value: choice, label: choice }))}
+            options={setting.choices.map((choice, at) => ({
+              value: choice,
+              label: setting.choices_said[at] ?? choice,
+            }))}
             onValueChange={(to) => {
               // A value that could not be read is written even where the safe value is picked.
               if (to !== setting.value || unread) save(to);

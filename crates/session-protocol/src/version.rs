@@ -186,6 +186,28 @@ pub async fn answer<S: AsyncRead + AsyncWrite>(
     within_the_deadline(answer_unbounded(io, speaks)).await
 }
 
+/// [`answer`], for another protocol that opens as this one does, behind a `magic` of its own: a
+/// phone's link, whose peer speaks the client protocol (ADR 0135 §1, #9758). A stream that opens
+/// with any other magic, this protocol's included, is refused before a byte of it is parsed.
+pub async fn answer_to<S: AsyncRead + AsyncWrite>(
+    io: S,
+    speaks: &Speaks,
+    magic: &[u8; 8],
+) -> Result<(Version, Negotiated<S>), Refused> {
+    let (version, _, io) = within_the_deadline(answer_opening_with(io, speaks, magic)).await?;
+    Ok((version, io))
+}
+
+/// [`offer`], as [`answer_to`] answers it.
+pub async fn offer_to<S: AsyncRead + AsyncWrite>(
+    io: S,
+    speaks: &Speaks,
+    magic: &[u8; 8],
+) -> Result<(Version, Negotiated<S>), Refused> {
+    let (version, _, io) = within_the_deadline(offer_opening_with(io, speaks, magic)).await?;
+    Ok((version, io))
+}
+
 /// [`answer`] with no deadline of its own, for a caller that holds one over the whole
 /// handshake ([`crate::link::serve`]).
 pub(crate) async fn answer_unbounded<S: AsyncRead + AsyncWrite>(

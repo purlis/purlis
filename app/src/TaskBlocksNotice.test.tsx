@@ -99,13 +99,14 @@ describe("the question for several tasks (#1709)", () => {
       "Allow for me on this machine",
       "Other scopes…",
       "Keep blocked",
+      "Say why…",
     ]);
     // Allow is the grants style, the rest the plain one, none primary (ADR 0097 §6).
     expect(
       within(question)
         .getAllByRole("button")
         .map((one) => one.getAttribute("data-variant") === "grants"),
-    ).toEqual([true, false, false]);
+    ).toEqual([true, false, false, false]);
     await userEvent.click(within(question).getByRole("button", { name: "Other scopes…" }));
     // Under the menu: only these tasks, then everyone in the project.
     expect(
@@ -169,6 +170,7 @@ describe("the question for several tasks (#1709)", () => {
       "Allow only for these 2 tasks",
       "Always allow…",
       "Keep blocked",
+      "Say why…",
     ]);
     await userEvent.click(within(question).getByRole("button", { name: "Always allow…" }));
     expect(screen.getByRole("button", { name: "Allow for me on this machine" })).toBeTruthy();
@@ -178,7 +180,7 @@ describe("the question for several tasks (#1709)", () => {
   it("offers only the scopes policy leaves open, and says what it ruled out", () => {
     const ruled = "Your administrator's policy does not let a host be allowed for everyone.";
     const question = shown(group("host", ["chat"], () => ({ ruled })));
-    expect(buttons(question)).toEqual(["Allow only for these 2 tasks", "Keep blocked"]);
+    expect(buttons(question)).toEqual(["Allow only for these 2 tasks", "Keep blocked", "Say why…"]);
     expect(question.textContent).toContain(ruled);
     // Said once, though each task's block says it.
     expect(question.textContent?.split(ruled).length).toBe(2);
@@ -232,5 +234,147 @@ describe("a folder's question for several tasks says what each task's restart en
     mockIPC(() => null);
     shown(group("host", ["chat", "you", "project"]));
     expect(screen.queryByRole("list", { name: "What restarting each task ends" })).toBeNull();
+  });
+});
+
+/** What the window sent for Keep blocked, in order. */
+function keeping() {
+  const sent: (string | null)[] = [];
+  mockIPC((cmd, args) => {
+    if (cmd !== "keep_sandbox_block_for_tasks") return { answered: [4, 5], said: "Allowed." };
+    sent.push((args as { reason: string | null }).reason);
+    return [4, 5];
+  });
+  return sent;
+}
+
+const why = () => screen.getByRole("button", { name: "Say why…" });
+const box = () =>
+  screen.queryByRole("textbox", { name: "Why keep it blocked? (optional, each task is told)" });
+const keep = () => screen.getByRole("button", { name: "Keep blocked" });
+
+describe("a reason for the tasks' Keep blocked (#2088)", () => {
+  it("is one press with the box closed, and sends no reason", async () => {
+    const sent = keeping();
+    shown(group("host", ["chat", "you"]));
+    expect(box()).toBeNull();
+    clock.now += 5_000;
+    await userEvent.click(keep());
+    await waitFor(() => expect(sent).toEqual([null]));
+  });
+
+  it("opens the box from Say why, which says it is open and what it controls", async () => {
+    keeping();
+    shown(group("host", ["chat", "you"]));
+    expect(why().getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(why());
+    expect(why().getAttribute("aria-expanded")).toBe("true");
+    const id = why().getAttribute("aria-controls") ?? "";
+    expect(document.getElementById(id)?.contains(box())).toBe(true);
+    expect(box()?.getAttribute("maxlength")).toBe("200");
+  });
+
+  it("puts the keyboard in the box as it opens, under a label that stays (#9770)", async () => {
+    keeping();
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    await waitFor(() => expect(box()).toHaveFocus());
+    await userEvent.keyboard("use the mirror");
+    expect((box() as HTMLInputElement).value).toBe("use the mirror");
+    expect(screen.getByText("Why keep it blocked? (optional, each task is told)")).toBeVisible();
+  });
+
+  it("keeps what was typed when Say why is pressed again, and goes back to the box (#9770)", async () => {
+    const sent = keeping();
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    await userEvent.type(box() as HTMLElement, "use the mirror");
+    await userEvent.click(why());
+    expect((box() as HTMLInputElement).value).toBe("use the mirror");
+    expect(box()).toHaveFocus();
+    clock.now += 5_000;
+    await userEvent.click(keep());
+    await waitFor(() => expect(sent).toEqual(["use the mirror"]));
+  });
+
+  it("sends the trimmed reason on Keep blocked", async () => {
+    const sent = keeping();
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    await userEvent.type(box() as HTMLElement, "  use the mirror  ");
+    clock.now += 5_000;
+    await userEvent.click(keep());
+    await waitFor(() => expect(sent).toEqual(["use the mirror"]));
+  });
+
+  it("sends the reason on Return in the box, and never an Allow", async () => {
+    const asked: string[] = [];
+    mockIPC((cmd) => {
+      asked.push(cmd);
+      return [4, 5];
+    });
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    clock.now += 5_000;
+    await userEvent.type(box() as HTMLElement, "no network{Enter}");
+    await waitFor(() => expect(asked).toEqual(["keep_sandbox_block_for_tasks"]));
+  });
+
+  it("closes and clears the box on Escape, and gives the keyboard back to Say why", async () => {
+    keeping();
+    shown(group("host", ["chat", "you"]));
+    await userEvent.click(why());
+    await userEvent.type(box() as HTMLElement, "half a thought{Escape}");
+    expect(box()).toBeNull();
+    expect(document.activeElement).toBe(why());
+    await userEvent.click(why());
+    expect((box() as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps what was typed when a task joins, and holds a press within the settle time", async () => {
+    const sent = keeping();
+    const of = group("host", ["chat", "you"]);
+    const listing = (members: TaskBlockGroup["members"]) => (
+      <TaskBlocksNotice
+        plane={PLANE}
+        group={{ ...of, members }}
+        asks={members.flatMap((member) => askOfBlock(member.block))}
+        onAnswered={vi.fn()}
+        onKeepBlocked={vi.fn()}
+      />
+    );
+    const view = render(listing(of.members));
+    await userEvent.click(why());
+    await userEvent.type(box() as HTMLElement, "ask devops");
+    clock.now += 5_000;
+    view.rerender(listing([...of.members, { session: 6, whose: "probe", block: blocked(6) }]));
+    expect((box() as HTMLInputElement).value).toBe("ask devops");
+    await userEvent.click(keep());
+    expect(sent).toEqual([]);
+    expect(screen.getByRole("status").textContent).toContain("nothing was answered");
+    clock.now += 5_000;
+    await userEvent.click(keep());
+    await waitFor(() => expect(sent).toEqual(["ask devops"]));
+  });
+
+  it("says which tasks' connections were refused while the person was answering", () => {
+    const of = group("host", ["chat", "you"], (session) => ({ held: session === 5 }));
+    render(
+      <TaskBlocksNotice
+        plane={PLANE}
+        group={of}
+        asks={of.members
+          .flatMap((one) => askOfBlock(one.block))
+          .map((ask) => ({ ...ask, held_until: undefined }))}
+        onAnswered={vi.fn()}
+        onKeepBlocked={vi.fn()}
+      />,
+    );
+    const said = screen.getByRole("status").textContent;
+    expect(said).toContain(
+      "Nobody answered for sweep within a minute, so its connection was refused.",
+    );
+    expect(said).toContain("Your answer still reaches it.");
+    expect(said).not.toContain("is waiting");
   });
 });

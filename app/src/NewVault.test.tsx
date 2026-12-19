@@ -98,6 +98,7 @@ function done(over: Partial<SetupDone> = {}): SetupDone {
     identity_unset_elsewhere: [],
     identity: [{ variable: "service-account-token", held: "keyring", kept: true }],
     identity_in_app_env: [],
+    left_behind: [],
   };
   return {
     contents,

@@ -9,7 +9,13 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Said } from "./actions";
 import { ActionResultNotice } from "./ActionResultNotice";
 import type { MachineProfileRow, PlaneSaving, PoolSetupStep } from "./bindings";
-import { PLACED_CONTROLS, goToPlaced, type PlacedControl } from "./placedControls";
+import {
+  PLACED_CONTROLS,
+  goToPlaced,
+  goToPlacedSays,
+  placedWaysIn,
+  type PlacedControl,
+} from "./placedControls";
 import { WATCH } from "./projectPolicy.fixture";
 import { SETTLE_MS } from "./noticeSettle";
 import { SignInsStep } from "./poolsetup/SignInsStep";
@@ -19,6 +25,7 @@ import { SKILL_STUDIO_ASKED, type SkillStudioAsk } from "./skillStudio";
 import { forgetStudio, renderStudioAt, STUDIO_HISTORY } from "./SkillStudioTab.testkit";
 import { need, skill, studio } from "./skillsListing.testkit";
 import { openViewAt } from "./ui/panel/viewHistory";
+import { boxReached, useAskedVault } from "./vaultBoxAsk";
 import { forgetEntering, enterSettings, PATIENCE, useEnteringFocus } from "./settings/entering";
 import { Button } from "./ui/button/Button";
 import type { LiveSetting, SettingsGroup } from "./settings/groups";
@@ -422,6 +429,32 @@ describe("a Go to into a view", () => {
   });
 });
 
+describe("Remove it again", () => {
+  const again = () =>
+    PLACED_CONTROLS.find((one) => one.words === "Remove it again") as PlacedControl;
+  const Asked = () => <output>{useAskedVault(PLANE) ?? "none"}</output>;
+  afterEach(() => act(() => boxReached()));
+
+  it("asks for the tab of the vault the message names, which takes the keyboard (#9770)", () => {
+    render(<Asked />);
+    act(() =>
+      goToPlaced(
+        again(),
+        PLANE,
+        "Open the tab of vault 'kept' in the app and press Remove it again.",
+        () => undefined,
+      ),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("kept");
+  });
+
+  it("goes nowhere for a message that names no vault", () => {
+    render(<Asked />);
+    act(() => goToPlaced(again(), PLANE, "press Remove it again", () => undefined));
+    expect(screen.getByRole("status")).toHaveTextContent("none");
+  });
+});
+
 describe("a Settings link that names a row's control", () => {
   it("lands on the control whose name holds its words and its pool as whole words", async () => {
     render(
@@ -441,5 +474,26 @@ describe("a Settings link that names a row's control", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Remove pool tests" })).toHaveFocus(),
     );
+  });
+});
+
+describe("a Doctor row that names several vaults (#9813)", () => {
+  const several =
+    "Open the tab of each of these vaults: 'forge', 'deploy' in the app and press Remove it again.";
+  const one = "Open the tab of vault 'forge' in the app and press Remove it again.";
+
+  it("offers a Go to for each vault it names, saying which", () => {
+    const ways = placedWaysIn(several);
+    expect(ways.map(({ control, about }) => goToPlacedSays(control, about))).toEqual([
+      "Go to Remove it again in 'forge'",
+      "Go to Remove it again in 'deploy'",
+    ]);
+  });
+
+  it("offers one Go to where it names one vault", () => {
+    const ways = placedWaysIn(one);
+    expect(ways.map(({ control, about }) => goToPlacedSays(control, about))).toEqual([
+      "Go to Remove it again",
+    ]);
   });
 });

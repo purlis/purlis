@@ -52,6 +52,7 @@ pub(crate) fn in_memory_through<H: session::Host + Clone>(
     hosting: H,
     speaks: purlis_session_protocol::version::Speaks,
     made: impl Fn(HostLink) -> HostLink + Send + Sync + 'static,
+    pool: Option<&'static str>,
     runtime: &tokio::runtime::Handle,
 ) -> Arc<Connection> {
     let link = Arc::new(
@@ -63,7 +64,8 @@ pub(crate) fn in_memory_through<H: session::Host + Clone>(
                     HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
                 }
             })
-            .expect("the window speaks to the host"),
+            .expect("the window speaks to the host")
+            .reaching(pool),
     );
     let handle = runtime.clone();
     let made = Arc::new(made);
@@ -74,7 +76,7 @@ pub(crate) fn in_memory_through<H: session::Host + Clone>(
             let link =
                 HostLink::over_named(client, tokio::runtime::Handle::current(), || {}, naming)
                     .await?;
-            Ok(made(link))
+            Ok(made(link.reaching(pool)))
         })
     });
     let connection = Arc::new(Connection::default());
@@ -1324,6 +1326,8 @@ struct HooksHeard {
     replies: Arc<Mutex<Vec<serde_json::Value>>>,
     /// The project's board, kept as the window's binary keeps it in the host (#2194).
     board: purlis_core::hookchannel::KeptBoard,
+    /// What hands a line on to the window as it crosses the link, whatever it holds.
+    raw: Arc<Mutex<Option<purlis_host::HandOn>>>,
 }
 
 impl HooksHeard {
@@ -1345,6 +1349,7 @@ impl purlis_host::Hear for HooksHeard {
         path: &std::path::Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        *self.raw.lock().unwrap() = Some(hand_on.clone());
         let relaying = purlis_core::hookwire::relay::Relaying::new(self.board.handing_on(hand_on));
         // As the host's own channel is told where it holds the project (#3400).
         relaying.of_project_at(path);
@@ -1631,6 +1636,27 @@ fn a_report_the_host_hears_moves_the_windows_board_and_its_needs_you() {
     assert_eq!(last.queue, [id]);
 }
 
+/// **A host may say a kind of line this window does not know** (#9796): a newer one's, as a
+/// commit's is to a window from before it. The window drops it and hears the lines after it, so a
+/// new kind needs no new version of the protocol.
+#[test]
+fn a_line_of_a_kind_this_window_does_not_know_is_dropped_and_the_next_is_heard() {
+    let heard = heard_in_the_window();
+    let id = heard.a_chat();
+    let raw = heard.channel.raw.lock().unwrap().clone().expect("held");
+
+    assert!(raw(
+        900_001,
+        serde_json::json!({"of_a_later_version": {"chat": id, "what": "new"}})
+    ));
+    let taken = (heard.channel.hearing().each)(reported(id, purlis_core::state::Event::Stop));
+
+    assert!(taken.is_ok(), "{taken:?}");
+    let moved = heard.moved.lock().unwrap().clone();
+    let last = moved.last().expect("the window is told");
+    assert_eq!((last.session, last.needs_you), (id, true));
+}
+
 #[test]
 fn a_hook_lines_record_goes_back_naming_no_path_to_a_host_that_said_it_uses_none() {
     // The host's push of the line says it records it under the project as it holds it (1.40,
@@ -1679,7 +1705,12 @@ fn a_permission_ask_the_host_hears_is_held_in_the_window_and_answered_there() {
         .clone();
     heard
         .hooks
-        .answer(id, &ask.id.to_string(), &allow.id)
+        .answer(
+            id,
+            &ask.id.to_string(),
+            &allow.id,
+            crate::asking::the_window(),
+        )
         .expect("answered in the window");
 
     assert_eq!(
@@ -1864,6 +1895,7 @@ fn a_host_before_held_trust_events_is_sent_the_trust_event_first_and_no_start_ta
 struct OneHost {
     link: Arc<HostLink>,
     dial: Dial,
+    hosting: Hosting,
     runs: StandIns,
     savers: Savers,
     serving: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
@@ -1925,6 +1957,7 @@ fn a_host_on(runtime: &tokio::runtime::Runtime) -> OneHost {
     );
     let dial: Dial = {
         let (handle, serving) = (runtime.handle().clone(), Arc::clone(&serving));
+        let hosting = hosting.clone();
         Arc::new(move |within, _naming| {
             open_within(
                 &handle,
@@ -1936,6 +1969,7 @@ fn a_host_on(runtime: &tokio::runtime::Runtime) -> OneHost {
     OneHost {
         link,
         dial,
+        hosting,
         runs,
         savers,
         serving,
@@ -2099,6 +2133,77 @@ fn a_project_the_host_saved_is_saved_by_the_host_that_replaces_it() {
         next.savers.running() == 1
     });
     assert_eq!(next.savers.started()[0].1, host.root);
+}
+
+/// A window that shows one ask.
+struct ShowsOneAsk;
+
+impl crate::hostedasks::AsksHere for ShowsOneAsk {
+    fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
+        Some(vec![purlis_session_protocol::asks::AskShown {
+            ask: "A".into(),
+            chat: 3,
+            chain: Vec::new(),
+            says: "Run a command: ls".into(),
+            choices: Vec::new(),
+            risk: None,
+            since: None,
+            expires: None,
+            timed_out: None,
+            elicits_a_secret: false,
+        }])
+    }
+
+    fn carry(
+        &self,
+        _answer: &purlis_session_protocol::asks::AnswerToCarry,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        purlis_session_protocol::asks::AskOutcome::Done {}
+    }
+}
+
+/// The asks `host` holds, as a client that follows them is sent them.
+async fn asks_held_in(host: &OneHost) -> Vec<String> {
+    let link = a_bare_link_to(host.hosting.clone(), || {})
+        .await
+        .expect("a link to it");
+    let (client, _views, mut events) = Client::new(link);
+    client
+        .subscribe(session::Since::new())
+        .await
+        .expect("subscribed");
+    client.follow_asks(None).await.expect("it follows");
+    loop {
+        match events.recv().await {
+            Some(Told::Pushed(Pushed::Asks(snapshot))) => {
+                return snapshot
+                    .asks
+                    .into_iter()
+                    .map(|held| held.shown.ask)
+                    .collect();
+            }
+            Some(_) => {}
+            None => return Vec::new(),
+        }
+    }
+}
+
+#[test]
+fn the_host_that_replaces_one_is_given_the_open_asks_with_nothing_asked_of_the_window() {
+    let host = supervised();
+    host.sessions.keeps_asks_of(Arc::new(ShowsOneAsk));
+    host.sessions.asks_moved();
+    until("the first host holds the ask", || {
+        host.runtime.block_on(asks_held_in(&host.first)) == ["A"]
+    });
+
+    host.first.killed();
+    host.connection.restarting();
+    let next = host.replaced();
+
+    until("the new host holds it", || {
+        host.runtime.block_on(asks_held_in(&next)) == ["A"]
+    });
 }
 
 pub(crate) fn a_runtime() -> tokio::runtime::Runtime {

@@ -66,6 +66,10 @@ pub struct PoolRow {
     /// has it; left out for the rest, which have no forward to open.
     #[specta(optional)]
     pub warms_on_open: Option<bool>,
+    /// **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+    /// Finish setup. Left out once one has.
+    #[specta(optional)]
+    pub unfinished: Option<bool>,
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -416,8 +420,9 @@ pub(crate) fn shown(limits: Limits) -> PoolLimitsShown {
 }
 
 #[cfg(unix)]
-fn row(pool: &Pool) -> PoolRow {
+fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow {
     PoolRow {
+        unfinished: unfinished.contains(pool.name()).then_some(true),
         name: pool.name().to_owned(),
         image: pool.image().as_str().to_owned(),
         limits: shown(pool.limits()),
@@ -519,11 +524,13 @@ fn config_root() -> Result<std::path::PathBuf, String> {
 #[cfg(unix)]
 /// The pools on `config`.
 pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
+    // What can't be read offers no Finish: the rows still draw.
+    let unfinished = purlis_core::poolsetup::unfinished(config).unwrap_or_default();
     Ok(PoolsShown {
         pools: purlis_core::runners::pools(config)
             .map_err(|why| why.to_string())?
             .iter()
-            .map(row)
+            .map(|pool| row(pool, &unfinished))
             .collect(),
         defaults: shown(Limits::default()),
         suspend_after: after_shown(purlis_core::dockerpool::SUSPEND_AFTER),
@@ -586,7 +593,11 @@ pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
         .map_err(|finding| purlis_core::poolsetup::connect_said(&finding))?;
     purlis_core::pools::add(&machine.config, &docker, pool, &desktop)
         .map_err(|why| refused_said(&why.to_string()))?;
-    Ok(row(pool))
+    // A pool just added has had no chat yet: its setup is unfinished.
+    Ok(row(
+        pool,
+        &std::collections::BTreeSet::from([pool.name().to_owned()]),
+    ))
 }
 
 /// **What a pool's Remove came to**: removed, with what could not be removed where something
@@ -673,6 +684,7 @@ pub async fn remove_docker_pool(
             }
             removed.map(|left| {
                 let logins = crate::chatbrowsers::forget_pool_logins_in(&held, &name).err();
+                its_code_notes_go(&held, &name);
                 PoolRemoval::Removed {
                     left: said_together([left, logins]),
                 }
@@ -787,6 +799,13 @@ fn gone_from_here(
     )
 }
 
+/// What was sent to pool `name` is noted in no project open here any more (#9793).
+#[cfg(unix)]
+fn its_code_notes_go(held: &[std::sync::Arc<crate::planes::Held>], name: &str) {
+    let roots: Vec<&std::path::Path> = held.iter().map(|project| project.root()).collect();
+    crate::runnercode::pool_gone(&roots, name);
+}
+
 /// [`gone_from_here`], given the window's `browsers` and the `connection` to its host.
 #[cfg(unix)]
 fn let_go_here(
@@ -798,6 +817,7 @@ fn let_go_here(
     left: &[purlis_core::pools::LeftThere],
 ) -> Option<String> {
     let logins_kept = crate::chatbrowsers::forget_pool_logins_in(held, name).err();
+    its_code_notes_go(held, name);
     // Its browsers first, while their links stand: each is stopped on its machine where that
     // answers, and one it did not answer for is listed as left there (#7187 item 6).
     let browsers_left = match browsers {
@@ -1843,6 +1863,50 @@ pub async fn set_send_leaves_out(
         "set_send_leaves_out",
         "setting what the workspace's sends leave out",
         move || purlis_core::settings::workspace::set_send_leaves_out(&root, &workspace, &entries),
+    )
+    .await
+}
+
+/// **Whether a pool's runners may take a workspace's history from the forge** (#9364):
+/// `false` where its `workspace.json` says `settings.code.from_forge: false`. Refused, with why,
+/// where that cannot be read.
+#[tauri::command]
+#[specta::specta]
+pub async fn send_from_forge(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    workspace: String,
+) -> Result<bool, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "send_from_forge",
+        "reading where the workspace's history may come from",
+        move || {
+            use purlis_core::settings::workspace::{FromForge, code_from_forge};
+            match code_from_forge(&root, &workspace) {
+                FromForge::NotRead(why) => Err(why),
+                said => Ok(said.allows()),
+            }
+        },
+    )
+    .await
+}
+
+/// **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
+/// person's choice in its settings, which only ever asks for less. Answers what it holds after.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_send_from_forge(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: crate::planes::PlaneId,
+    workspace: String,
+    allow: bool,
+) -> Result<bool, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "set_send_from_forge",
+        "setting where the workspace's history may come from",
+        move || purlis_core::settings::workspace::set_code_from_forge(&root, &workspace, allow),
     )
     .await
 }

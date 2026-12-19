@@ -128,6 +128,7 @@ impl Project {
             agents_md: Vec::new(),
             sign_in: None,
             first_message: None,
+            for_a_runner: false,
         }
     }
 }

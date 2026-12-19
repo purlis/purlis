@@ -135,6 +135,7 @@ fn a_run_that_passes_every_check_is_the_personas_tool_on_the_pool_as_it_is_now()
         Ok(Checked {
             persona: "devops".into(),
             tool: kubectl(),
+            declared: kubectl(),
             bound: builds("a"),
             run: "r1".into(),
         })
@@ -297,6 +298,9 @@ fn a_runner_not_shown_to_be_the_persons_own_is_sent_nothing() {
 
 fn nothing_moved() {}
 
+/// Standing Allows for the runs whose person only ever answers once: none is ever added.
+static NOTHING_ALLOWED: std::sync::LazyLock<OptIns> = std::sync::LazyLock::new(OptIns::default);
+
 /// A run waiting with `tools`, its asker `gone`, read from `vault`, the person waited for
 /// `within`; what was read is noted in `reads`.
 fn waiting<'a>(
@@ -307,6 +311,7 @@ fn waiting<'a>(
 ) -> Waiting<'a> {
     Waiting {
         tools,
+        allows: &NOTHING_ALLOWED,
         gone,
         moved: &nothing_moved,
         read,
@@ -576,6 +581,9 @@ fn a_run_answered_already_or_of_another_chat_is_not_answered_again() {
         bound: builds("a"),
         tool: "kubectl".into(),
         vault: "team".into(),
+        declared: "d".into(),
+        line: "kubectl".into(),
+        changed: None,
         since: 1,
         waited: false,
     });
@@ -597,6 +605,7 @@ fn allowed() -> Approved {
             [("kubeconfig".to_owned(), "v-kubeconfig".to_owned())],
         ),
         checked,
+        standing: false,
     }
 }
 
@@ -673,6 +682,7 @@ fn values_too_large_for_the_link_are_never_handed_on() {
     let approved = Approved {
         handed,
         checked: checked(&a_gate(&ask)).expect("passes the gate"),
+        standing: false,
     };
     let desktop = tempfile::tempdir().unwrap();
 
@@ -1407,4 +1417,465 @@ fn a_pool_on_another_machine_is_sent_a_tools_value_only_once_marked_and_bound_to
         passed.bound
     );
     assert!(passed.bound.engine.contains("ABCD"), "{:?}", passed.bound);
+}
+
+// A standing Allow of a persona's tool on a pool (#3409).
+
+/// Chat 6's run of kubectl on the pool as `now` reads it, deciding with `allows`: what came of
+/// it, on a thread.
+fn deciding_with(
+    tools: Arc<PoolTools>,
+    allows: Arc<OptIns>,
+    now: Bound,
+    waited: bool,
+) -> mpsc::Receiver<Result<Approved, String>> {
+    let (done, decided) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut ask = kubectl_asked();
+        ask.waited = waited;
+        let shown = move |_: &Path, _: &str| Ok(now.clone());
+        let gate = Gate {
+            owned: &shown,
+            ..a_gate(&ask)
+        };
+        let read = |_persona: &str, tool: &Tool| {
+            Ok(vec![(
+                tool.values[0].key.clone(),
+                Zeroizing::new("v-kubeconfig".to_owned()),
+            )])
+        };
+        let gone = AtomicBool::new(false);
+        let checked = checked(&gate).expect("passes the gate");
+        let came = answered(
+            &gate,
+            checked,
+            &Waiting {
+                allows: &allows,
+                ..waiting(&tools, &gone, &read, Duration::from_secs(60))
+            },
+            &mut Vec::new(),
+        );
+        let _ = done.send(came);
+    });
+    decided
+}
+
+fn came(decided: &mpsc::Receiver<Result<Approved, String>>) -> Approved {
+    decided
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .expect("sent")
+}
+
+#[test]
+fn after_always_allow_the_next_run_is_sent_with_no_ask() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    assert_eq!(asked.changed, None);
+    assert!(tools.answer_always(6, asked.run).is_some());
+    assert!(!came(&first).standing, "the person answered this one");
+
+    let second = deciding_with(tools.clone(), allows, builds("a"), false);
+
+    let sent = came(&second);
+    assert!(sent.standing);
+    assert_eq!(sent.handed.keys().collect::<Vec<_>>(), ["kubeconfig"]);
+    assert!(tools.waiting().is_empty(), "nobody was asked");
+}
+
+#[test]
+fn always_allow_tells_its_press_whether_it_was_kept_or_holds_for_this_run_only() {
+    // Nowhere to keep it: held for this run of the app only, and the press is told.
+    let (tools, nowhere) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let run = deciding_with(tools.clone(), nowhere, builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::ForThisRun
+    );
+    came(&run);
+
+    // Kept on this machine.
+    let config = tempfile::tempdir().unwrap();
+    let (tools, kept) = (
+        Arc::new(PoolTools::default()),
+        Arc::new(OptIns::stored_in(config.path())),
+    );
+    let run = deciding_with(tools.clone(), kept, builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::Kept
+    );
+    came(&run);
+}
+
+#[test]
+fn a_second_always_allow_press_takes_nothing_from_the_first() {
+    let config = tempfile::tempdir().unwrap();
+    let (tools, kept) = (
+        Arc::new(PoolTools::default()),
+        Arc::new(OptIns::stored_in(config.path())),
+    );
+    let run = deciding_with(tools.clone(), kept, builds("a"), false);
+    let asked = the_run_asked(&tools);
+
+    let (_, first) = tools.answer_always_told(6, asked.run).expect("it waits");
+    assert!(
+        tools.answer_always_told(6, asked.run).is_none(),
+        "the second press finds no Ask"
+    );
+
+    assert_eq!(
+        first.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::Kept,
+        "the first press is still told what came of it"
+    );
+    came(&run);
+}
+
+#[test]
+fn always_allow_on_a_pool_that_changed_before_it_was_kept_keeps_nothing_and_says_why() {
+    let (tools, _gone, reads, owned, decided) = a_run_deciding(Duration::from_secs(60));
+    let asked = the_run_asked(&tools);
+    *owned.lock().unwrap() = builds("b");
+
+    let (_, told) = tools.answer_always_told(6, asked.run).expect("it waits");
+
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Keeping::NotKept("pool builds changed before it was kept".to_owned())
+    );
+    assert!(
+        decided
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(*reads.lock().unwrap(), 0, "nothing was read for it");
+}
+
+#[test]
+fn the_pane_says_an_always_allow_held_for_this_run_or_not_kept() {
+    assert_eq!(
+        always_allowed_said(Some(Keeping::Kept), "kubectl", "builds"),
+        Ok(None)
+    );
+    assert_eq!(always_allowed_said(None, "kubectl", "builds"), Ok(None));
+    let held = always_allowed_said(Some(Keeping::ForThisRun), "kubectl", "builds")
+        .expect("an Allow held for this run went through")
+        .expect("and says so");
+    assert!(
+        held.said.contains("holds for this run of the app only"),
+        "{}",
+        held.said
+    );
+    assert!(
+        held.allowed_list,
+        "it names the Allowed list, whose row says so"
+    );
+
+    let not = always_allowed_said(
+        Some(Keeping::NotKept(
+            "pool builds changed before it was kept".to_owned(),
+        )),
+        "kubectl",
+        "builds",
+    )
+    .expect_err("said");
+    assert!(
+        not.contains("kept no Always allow for kubectl: pool builds changed before it was kept"),
+        "{not}"
+    );
+}
+
+/// #9840: the run tells the record what came of an Always allow, however long keeping took: a
+/// press that stopped listening still has its grant taken back where it was not kept on this
+/// machine, and one kept leaves the grant as it is.
+#[test]
+fn the_record_hears_what_came_of_an_always_allow_after_its_press_stopped_listening() {
+    let recorded = |kept: &Keeping| {
+        let removals = Arc::new(Mutex::new(Vec::new()));
+        let audit: AuditOwned = {
+            let removals = removals.clone();
+            Arc::new(move |_, audited| {
+                assert!(!audited.granted, "only a removal follows the grant");
+                assert_eq!(audited.target, "devops: kubectl on builds");
+                removals.lock().unwrap().push(audited.level);
+                Ok(())
+            })
+        };
+        recorded_after_the_grant(audit, 6, "devops: kubectl on builds".to_owned())(kept);
+        removals.lock().unwrap().clone()
+    };
+    assert!(recorded(&Keeping::Kept).is_empty(), "a kept Allow stands");
+    assert_eq!(
+        recorded(&Keeping::ForThisRun),
+        [purlis_core::sandbox::grant::Level::Machine],
+        "held for this run only: no grant on this machine"
+    );
+    assert_eq!(
+        recorded(&Keeping::NotKept("the pool changed".to_owned())),
+        [purlis_core::sandbox::grant::Level::Machine]
+    );
+
+    // Through the run: the press stops listening before the run keeps it.
+    let (tools, nowhere) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let run = deciding_with(tools.clone(), nowhere, builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let record: Recorder = {
+        let heard = heard.clone();
+        Box::new(move |kept: &Keeping| heard.lock().unwrap().push(kept.clone()))
+    };
+    let (_, told) = tools
+        .answer_always_recorded(6, asked.run, record)
+        .expect("it waits");
+    tools.no_longer_told(6, asked.run);
+    drop(told);
+    came(&run);
+    assert_eq!(*heard.lock().unwrap(), [Keeping::ForThisRun]);
+}
+
+#[test]
+fn a_changed_pool_under_a_standing_allow_asks_naming_what_changed() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    tools.answer_always(6, asked.run);
+    came(&first);
+
+    let second = deciding_with(tools.clone(), allows, builds("b"), false);
+
+    let again = the_run_asked(&tools);
+    let (_, changed) = again.changed.expect("says what changed");
+    assert_eq!(changed, [Thing::Image]);
+    tools.answer(6, again.run, false);
+    assert!(
+        second
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_run_that_waited_for_the_window_is_asked_about_even_under_a_standing_allow() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    tools.answer_always(6, asked.run);
+    came(&first);
+
+    let waited = deciding_with(tools.clone(), allows, builds("a"), true);
+
+    let again = the_run_asked(&tools);
+    tools.answer(6, again.run, true);
+    assert!(!came(&waited).standing);
+}
+
+#[test]
+fn keep_off_keeps_no_standing_allow_and_allow_this_run_keeps_none() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    for allow in [true, false] {
+        let run = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+        let asked = the_run_asked(&tools);
+        tools.answer(6, asked.run, allow);
+        let _ = run.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    assert!(allows.tool_grants(a_project()).is_empty());
+}
+
+/// #9840: a chat that closes while its Always allow is kept stops its press hearing, and the
+/// run still tells the record what came of it; a run that gave up as the press came tells the
+/// record it was not kept.
+#[test]
+fn the_record_of_an_always_allow_hears_its_end_after_its_chat_closed_or_its_run_gave_up() {
+    let tools = PoolTools::default();
+    let heard: Arc<Mutex<Vec<Keeping>>> = Arc::default();
+    let recorder = || -> Recorder {
+        let heard = heard.clone();
+        Box::new(move |kept: &Keeping| heard.lock().unwrap().push(kept.clone()))
+    };
+    let (tell, told) = std::sync::mpsc::channel();
+    tools.keeping.lock().unwrap().insert(
+        (6, 1),
+        Telling {
+            tell: Some(tell),
+            record: recorder(),
+        },
+    );
+    tools.forget(6);
+    tools.told_kept(6, 1, Keeping::ForThisRun);
+    assert_eq!(*heard.lock().unwrap(), [Keeping::ForThisRun]);
+    assert!(
+        told.try_recv().is_err(),
+        "the closed chat's press hears nothing"
+    );
+
+    tools.keeping.lock().unwrap().insert(
+        (6, 2),
+        Telling {
+            tell: None,
+            record: recorder(),
+        },
+    );
+    tools.gave_up(6, 2, "the time is up");
+    assert_eq!(
+        heard.lock().unwrap().last(),
+        Some(&Keeping::NotKept("the time is up".to_owned()))
+    );
+    tools.gave_up(6, 3, "the time is up");
+    assert_eq!(
+        heard.lock().unwrap().len(),
+        2,
+        "a run with no press tells nothing"
+    );
+}
+
+#[test]
+fn the_runs_sent_under_a_standing_allow_are_listed_for_their_chat_until_it_closes() {
+    let tools = PoolTools::default();
+    let one = |at| SentUnder {
+        tool: "kubectl".into(),
+        pool: "builds".into(),
+        at,
+    };
+    tools.sent_under(6, one(1));
+    tools.sent_under(6, one(2));
+
+    assert_eq!(tools.sends_of(6), [one(2), one(1)]);
+    assert!(tools.sends_of(7).is_empty());
+
+    tools.forget(6);
+    assert!(tools.sends_of(6).is_empty());
+}
+
+/// #3409: under a standing Allow nobody saw the run, so its record is written before anything
+/// goes, and a run whose record cannot be written is sent nothing.
+#[test]
+fn a_run_under_a_standing_allow_that_cannot_be_recorded_is_not_sent() {
+    let desktop = tempfile::tempdir().unwrap();
+    // A folder where the chat's trace file goes: nothing can be written there.
+    std::fs::create_dir_all(purlis_core::trace::file(desktop.path(), "6")).unwrap();
+    let approved = Approved {
+        standing: true,
+        ..allowed()
+    };
+
+    let came = sent(desktop.path(), approved, |_| panic!("handed on"));
+
+    assert_eq!(came, Err(Unsent::Unrecorded));
+}
+
+#[test]
+fn keep_off_on_an_ask_about_a_change_takes_the_stale_standing_allow_away() {
+    let (tools, allows) = (Arc::new(PoolTools::default()), Arc::new(OptIns::default()));
+    let first = deciding_with(tools.clone(), allows.clone(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    tools.answer_always(6, asked.run);
+    came(&first);
+
+    let second = deciding_with(tools.clone(), allows.clone(), builds("b"), false);
+    let again = the_run_asked(&tools);
+    tools.answer(6, again.run, false);
+    assert!(
+        second
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .is_err()
+    );
+
+    assert!(allows.tool_grants(a_project()).is_empty());
+}
+
+/// kubectl declared with its file and a server's address a run may leave out (#6963).
+fn kubectl_with_a_server(_root: &Path, _persona: &str) -> (Vec<Tool>, Vec<Tool>) {
+    let mut tool = kubectl();
+    tool.values.push(purlis_core::sandbox::tools::Value {
+        var: "SERVER".into(),
+        handed: As::Env,
+        key: "server".into(),
+        optional: true,
+    });
+    (vec![tool.clone()], vec![tool])
+}
+
+/// The Allow is bound to the tool as it is declared, whatever part of it a run asks for (#6963):
+/// given on a run of the whole tool, it covers a run of part of it, which is handed that part.
+#[test]
+fn a_run_asking_part_of_a_tool_is_covered_by_the_standing_allow_and_handed_that_part() {
+    let (tools, allows) = (PoolTools::default(), OptIns::default());
+    let read = |_persona: &str, tool: &Tool| -> Result<Vec<(String, Zeroizing<String>)>, String> {
+        Ok(tool
+            .values
+            .iter()
+            .map(|value| (value.key.clone(), Zeroizing::new("v".to_owned())))
+            .collect())
+    };
+    let gone = AtomicBool::new(false);
+    let run = |ask: &brokered::Ask| {
+        let gate = Gate {
+            tools: &kubectl_with_a_server,
+            ..a_gate(ask)
+        };
+        let checked = checked(&gate).expect("passes the gate");
+        answered(
+            &gate,
+            checked,
+            &Waiting {
+                allows: &allows,
+                ..waiting(&tools, &gone, &read, Duration::from_secs(60))
+            },
+            &mut Vec::new(),
+        )
+        .expect("sent")
+    };
+    let mut whole = kubectl_asked();
+    whole.secret_exec.env = vec!["SERVER=server".into()];
+
+    let first = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let asked = the_run_asked(&tools);
+            tools.answer_always(6, asked.run);
+        });
+        run(&whole)
+    });
+    let part = run(&kubectl_asked());
+
+    assert_eq!(
+        first.handed.keys().collect::<Vec<_>>(),
+        ["kubeconfig", "server"]
+    );
+    assert!(part.standing, "one Allow covers both");
+    assert_eq!(part.handed.keys().collect::<Vec<_>>(), ["kubeconfig"]);
+    assert_eq!(
+        part.checked.declared, first.checked.declared,
+        "what the Allow is bound to is the declaration"
+    );
+    assert_ne!(part.checked.tool, part.checked.declared);
+    assert!(tools.waiting().is_empty(), "nobody was asked");
+}
+
+#[test]
+fn always_allow_is_taken_only_for_the_words_the_person_was_shown() {
+    let tools = Arc::new(PoolTools::default());
+    let run = deciding_with(tools.clone(), Arc::default(), builds("a"), false);
+    let asked = the_run_asked(&tools);
+    let covers = crate::asking::pool_tool(&asked)
+        .options
+        .into_iter()
+        .find_map(|option| option.confirm)
+        .expect("says what it covers");
+
+    assert!(covers_as_shown(&asked, &covers));
+    assert!(!covers_as_shown(&asked, ""));
+    assert!(!covers_as_shown(&asked, "Always allow kubectl?"));
+
+    tools.answer(6, asked.run, false);
+    let _ = run.recv_timeout(Duration::from_secs(10)).unwrap();
 }

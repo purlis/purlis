@@ -343,7 +343,7 @@ mod routes {
         ])
     }
 
-    const OWN: &[IpAddr] = &[IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))];
+    const OWN: Option<&[IpAddr]> = Some(&[IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))]);
 
     #[test]
     fn only_a_host_listed_with_that_exact_port_is_tunnelled_to() {
@@ -413,6 +413,22 @@ mod routes {
             route("rediss://127.0.0.1:6379", &Client::default(), &reach(), OWN),
             Route::Local(_)
         ));
+    }
+
+    #[test]
+    fn the_address_list_is_required_before_any_tunnel() {
+        let reach = reach().and([("127.0.0.1:5432".to_owned(), By::Chat)]);
+        let to = |value: &str| route(value, &Client::default(), &reach, None);
+        assert!(matches!(
+            to("postgres://db.example.com:16752/x"),
+            Route::Unread(_)
+        ));
+        assert!(matches!(to("postgres://10.0.0.5:5432/x"), Route::Unread(_)));
+        assert!(matches!(
+            to("postgres://127.0.0.1:5432/x"),
+            Route::Through(..)
+        ));
+        assert!(matches!(to("postgres://127.0.0.1:5433/x"), Route::Local(_)));
     }
 
     #[test]

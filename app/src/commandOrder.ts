@@ -80,6 +80,8 @@ export const LANES = {
       "allowSandboxBlockForTasks",
       "revokeSandboxGrant",
       "allowRefusedVault",
+      // Always allow of a pool's tool is a grant, audited in this machine's network record (#3409).
+      "alwaysAllowPoolTool",
       // Always for a persona's browser is kept in this machine's answers (#2241).
       "allowChatBrowser",
       // A browser site for every chat here is kept in this machine's answers (#2018).

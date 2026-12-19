@@ -75,6 +75,7 @@ on:
       # such a crate missing here.
       - crates/host/**
       - crates/session-protocol/**
+      - crates/client-protocol/**
       - crates/terminal/**
       - crates/same-user/**
       - crates/stand-in/**
@@ -135,6 +136,7 @@ on:
       # such a crate missing here.
       - crates/host/**
       - crates/session-protocol/**
+      - crates/client-protocol/**
       - crates/terminal/**
       - crates/same-user/**
       - crates/stand-in/**

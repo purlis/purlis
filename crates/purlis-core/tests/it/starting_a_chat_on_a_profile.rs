@@ -1999,6 +1999,99 @@ fn a_runner_without_landlock_6_names_no_way_out_it_refuses() {
     assert!(!plane.root().join("ran").exists(), "nothing was run");
 }
 
+/// Your level is about this machine (#9794): a chat a pool's runner composes is readied for the
+/// runner's sandbox where your level here is no sandbox, and no line says it runs without one. The
+/// person's own lift of that one chat is still refused, naming what to do.
+#[test]
+fn your_level_of_no_sandbox_takes_no_sandbox_from_a_chat_its_runner_composes() {
+    purlis_core::unsteered!();
+    use purlis_core::sandbox::personal;
+    let plane = a_sandboxed_plane();
+    let bin = plane.harness();
+    plane.profile("claude", &bin, "");
+    let local = plane.root().join(profiles::LOCAL_FILE);
+    let mut text = fs::read_to_string(&local).unwrap();
+    text.push_str("\n[sandbox]\nlevel = \"off\"\n");
+    fs::write(&local, text).unwrap();
+    personal::set_by_you(plane.root(), None, Some(personal::Choice::Off)).unwrap();
+    let ready = |start: &start::Start| {
+        start::ready_for_a_runner_on(
+            start,
+            plane.root(),
+            &purlis_core::harness_declaration::read(plane.root()),
+            &a_mac(),
+            &|_| true,
+        )
+    };
+
+    let there = ready(&plane.start("work")).expect("it starts in its runner's sandbox");
+    assert!(
+        !there.notices.iter().any(|said| said.contains("sandbox")),
+        "{:?}",
+        there.notices
+    );
+
+    let lifted = start::Start {
+        without_sandbox: Some(purlis_core::sandbox::OptOut { reason: None }),
+        ..plane.start("work")
+    };
+    let why = ready(&lifted).expect_err("no chat on a runner starts without the sandbox");
+    assert!(why.contains("Start it sandboxed"), "{why}");
+}
+
+/// And so is a floor this machine can't apply (#9794): its want of a sandbox refuses no chat a
+/// pool's runner composes, and marks none as running without one.
+#[test]
+fn a_floor_this_machine_cannot_apply_refuses_no_chat_its_runner_composes() {
+    purlis_core::unsteered!();
+    let plane = Plane::new();
+    let bin = plane.harness();
+    plane.profile("claude", &bin, "");
+    let none_here = purlis_core::sandbox::Machine {
+        os: purlis_core::sandbox::Os::Windows,
+        ..a_mac()
+    };
+
+    let there = start::ready_for_a_runner_on(
+        &plane.start("work"),
+        plane.root(),
+        &purlis_core::harness_declaration::read(plane.root()),
+        &none_here,
+        &|_| true,
+    )
+    .expect("it starts in its runner's sandbox");
+
+    assert_eq!(there.floorless, None);
+}
+
+/// And so in a project with the sandbox on (#9794).
+#[test]
+fn a_machine_with_no_sandbox_readies_a_chat_for_its_runners_in_a_sandboxed_project() {
+    purlis_core::unsteered!();
+    let plane = a_sandboxed_plane();
+    plane.profile("claude", &plane.harness(), "");
+    let none_here = purlis_core::sandbox::Machine {
+        os: purlis_core::sandbox::Os::Windows,
+        ..a_mac()
+    };
+
+    let there = start::ready_for_a_runner_on(
+        &plane.start("work"),
+        plane.root(),
+        &purlis_core::harness_declaration::read(plane.root()),
+        &none_here,
+        &|_| true,
+    )
+    .expect("it starts in its runner's sandbox");
+
+    assert!(there.for_a_runner);
+    assert!(
+        !there.notices.iter().any(|said| said.contains("sandbox")),
+        "{:?}",
+        there.notices
+    );
+}
+
 #[test]
 fn a_chat_another_chat_asked_for_starts_without_its_profiles_prompts_off_words() {
     purlis_core::unsteered!();

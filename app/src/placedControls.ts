@@ -4,6 +4,7 @@
 import { askSavingTab } from "./saving";
 import { AT_THE_ROOT, askSkillStudio } from "./skillStudio";
 import type { SettingsLink } from "./settings/links";
+import { askVaultBox } from "./vaultBoxAsk";
 import { ASK_WAITS_MS } from "./windowControls";
 
 /**
@@ -25,10 +26,17 @@ export type PlacedControl = {
   goTo: string;
   /** How its accessible name starts, where that is more than its label ("Remove pool"). */
   spoken?: string;
-  /** Which one of several it is, from the message's words: the profile or pool it names. */
+  /** Which one of several it is, from the message's words: the profile, pool or vault it names. */
   about?: RegExp;
+  /** **Where a message names several** (#9813): the list, each one quoted, so each gets a Go to
+   *  of its own and none is left behind the first. */
+  each?: RegExp;
   /** Where it stands. */
-  at: { settings: SettingsLink } | { view: "saving" } | { view: "skill-studio"; need: string };
+  at:
+    | { settings: SettingsLink }
+    | { view: "saving" }
+    | { view: "skill-studio"; need: string }
+    | { view: "vault" };
 };
 
 /** Settings › You › This machine › Pools' list, where each pool and its profiles' lines stand. */
@@ -75,14 +83,39 @@ export const PLACED_CONTROLS: readonly PlacedControl[] = [
     goTo: "Make a new key and accept",
     at: { settings: { group: "project.policy", setting: "project.policy.standing" } },
   },
+  {
+    // `doctor/vaults.rs`: a token a store replaced and could not remove. The Doctor's own Open
+    // goes the same way: the vault's tab puts the keyboard on it (`vaultBoxAsk.ts`).
+    words: "Remove it again",
+    names: /\bpress Remove it again\b/,
+    goTo: "Remove it again",
+    about: /\btab of (?:vault|each of these vaults:) '([^']+)'/,
+    each: /\btab of each of these vaults: ((?:'[^']+'(?:, )?)+)/,
+    at: { view: "vault" },
+  },
 ];
 
-/** The words of the way to `control` on a message that names it. */
-export const goToPlacedSays = (control: PlacedControl): string => `Go to ${control.goTo}`;
+/** The words of the way to `control` on a message that names it, for `about` where the message
+ *  names several (#9813). */
+export const goToPlacedSays = (control: PlacedControl, about?: string): string =>
+  about === undefined ? `Go to ${control.goTo}` : `Go to ${control.goTo} in '${about}'`;
 
 /** The controls `message` names, in the list's order. */
 export const placedControlsNamedIn = (message: string): PlacedControl[] =>
   PLACED_CONTROLS.filter((control) => control.names.test(message));
+
+/**
+ * **Each way to a control `message` names** (#9813): one per control, or, where the message
+ * names several of what it stands in (vaults), one per each, in the message's order, with the one
+ * it opens.
+ */
+export function placedWaysIn(message: string): { control: PlacedControl; about?: string }[] {
+  return placedControlsNamedIn(message).flatMap((control) => {
+    const list = control.each?.exec(message)?.[1];
+    const several = list === undefined ? [] : [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    return several.length > 1 ? several.map((about) => ({ control, about })) : [{ control }];
+  });
+}
 
 /**
  * **Goes to `control`, as the message `message` named it**: Settings through `onSettings`,
@@ -94,6 +127,8 @@ export function goToPlaced(
   project: string | undefined,
   message: string,
   onSettings: (link: SettingsLink) => void,
+  /** The one of several the message names to go to (#9813), else the first it names. */
+  one?: string,
 ): void {
   const at = control.at;
   if ("settings" in at) {
@@ -102,6 +137,11 @@ export function goToPlaced(
     return;
   }
   if (project === undefined) return;
+  if (at.view === "vault") {
+    const vault = one ?? control.about?.exec(message)?.[1];
+    if (vault !== undefined) askVaultBox(project, vault);
+    return;
+  }
   if (at.view === "saving") askSavingTab(project);
   else askSkillStudio(project, AT_THE_ROOT, "needs", at.need);
   reach(control.words, project);

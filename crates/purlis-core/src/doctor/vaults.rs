@@ -227,8 +227,8 @@ fn program_row(ctx: &Ctx, program: &str, vaults: &[Vault]) -> Row {
     }
 }
 
-/// The row's name.
-pub(super) const TOKENS: &str = "vault tokens";
+/// The row's name, which the app's Doctor finds the row by.
+pub const TOKENS: &str = "vault tokens";
 
 /// The `vault tokens` row for the project `d` answers for, or `None`. None for the preflight
 /// a chat's start runs, as for any doctor run inside a chat ([`token_row`]).
@@ -236,7 +236,12 @@ pub(super) fn identity_tokens(d: &Doctor) -> Option<Row> {
     if !d.has_plane || d.preflight {
         return None;
     }
-    token_row(&Ctx::new(&d.root, Env::from_process()))
+    token_row(&tokens_ctx(d))
+}
+
+/// What the `vault tokens` row and its tabs to open are both read through.
+fn tokens_ctx(d: &Doctor) -> Ctx {
+    Ctx::new(&d.root, Env::from_process())
 }
 
 /// [`identity_tokens`] for the project `ctx` names: `None` where no vault declares an identity,
@@ -257,11 +262,25 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
     names.sort();
     let mut said: Vec<String> = Vec::new();
     let (mut nowhere, mut here_only) = (false, false);
+    let mut left_behind: Vec<String> = Vec::new();
     let mut kept_nowhere: Vec<String> = Vec::new();
     for name in names {
         let Ok(vault) = registry::vault_in(&doc, &name) else {
             continue;
         };
+        // What a store replaced and could not remove (#1528): a token nothing reads.
+        for left in identity::left_behind(ctx, &vault.name) {
+            let quoted = format!("'{}'", crate::personas::one_line(&vault.name));
+            said.push(format!(
+                "{quoted}: an old token is still in {} (service {}, account {})",
+                crate::secrets::keyring::STORE_NAME,
+                crate::personas::one_line(&left.service),
+                crate::personas::one_line(&left.account)
+            ));
+            if !left_behind.contains(&quoted) {
+                left_behind.push(quoted);
+            }
+        }
         for bound in identity::held(ctx, &vault) {
             // A token declared as kept in the keyring is read through no variable (#1527).
             let kept = identity::kept(&bound.source);
@@ -299,8 +318,20 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
         return None;
     }
     let detail = said.join("; ");
+    // It names the vault, so the window's Go to finds its tab (`placedControls.ts`).
+    let remove = format!(
+        "Open the tab of {} in the app and press Remove it again.",
+        match left_behind.as_slice() {
+            [one] => format!("vault {one}"),
+            several => format!("each of these vaults: {}", several.join(", ")),
+        }
+    );
     if !nowhere && !here_only {
-        return Some(Row::ok(TOKENS, detail));
+        return Some(if left_behind.is_empty() {
+            Row::ok(TOKENS, detail)
+        } else {
+            Row::warn(TOKENS, detail, remove)
+        });
     }
     // True with a window and without one: the tab where the app is used, the export where it
     // is not (a server, CI), which is the only way there.
@@ -351,7 +382,39 @@ pub(super) fn token_row(ctx: &Ctx) -> Option<Row> {
             crate::secrets::setup::COMMITTED_ONLY
         ));
     }
+    if !left_behind.is_empty() {
+        hint.push(' ');
+        hint.push_str(&remove);
+    }
     Some(Row::warn(TOKENS, detail, hint))
+}
+
+impl Doctor {
+    /// The vaults whose tab has something to do about a token, by name, in the row's order
+    /// (#1528): a variable found nowhere, or an item left behind. What the app's Doctor offers to
+    /// open, read as [`TOKENS`]'s row is. Reads no keyring.
+    pub fn token_tabs(&self) -> Vec<String> {
+        tabs_to_open(&tokens_ctx(self))
+    }
+}
+
+/// [`Doctor::token_tabs`], for the project `ctx` answers for.
+fn tabs_to_open(ctx: &Ctx) -> Vec<String> {
+    use crate::secrets::identity::{self, Held};
+    let Ok(doc) = registry::load_registry(ctx) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = registry::vaults(&doc).keys().cloned().collect();
+    names.sort();
+    names.retain(|name| {
+        !identity::left_behind(ctx, name).is_empty()
+            || registry::vault_in(&doc, name).is_ok_and(|vault| {
+                identity::held(ctx, &vault)
+                    .iter()
+                    .any(|bound| bound.held == Held::Unset)
+            })
+    });
+    names
 }
 
 #[cfg(test)]
@@ -630,6 +693,45 @@ mod tests {
         let bin = tempfile::tempdir().unwrap();
         stand_in::program(bin.path(), "op", "#!/bin/sh\n");
         bin
+    }
+
+    #[test]
+    fn an_item_left_behind_is_warned_of_and_its_vault_is_one_to_open() {
+        // #1528: the row and the app's Open buttons say the same vaults.
+        let bin = an_op();
+        let plane = Plane::new(&[("PATH", &bin.path().to_string_lossy())]);
+        read_through(&plane, "kept", "OP_KEPT_TOKEN");
+        read_through(&plane, "lost", "OP_LOST_TOKEN");
+        let kept = registry::vault(&plane.ctx, "kept").unwrap();
+        crate::secrets::identity::put_in_keyring(&plane.ctx, &kept, KEPT).unwrap();
+        assert_eq!(tabs_to_open(&plane.ctx), ["lost"]);
+
+        let mut local = registry::load_local(&plane.ctx).unwrap();
+        local["vaults"]["kept"]["config"][crate::secrets::identity::LEFT] = json!([{
+            "service": "purlis/@identity/0123456789abcdef",
+            "account": "OP_KEPT_TOKEN",
+            "why": "access denied",
+        }]);
+        registry::save_local(&plane.ctx, &local).unwrap();
+
+        let row = token_row(&plane.ctx).expect("a row");
+
+        assert_eq!(row.status, super::super::Status::Warn);
+        assert!(
+            row.detail.contains("'kept': an old token is still in")
+                && row
+                    .detail
+                    .contains("(service purlis/@identity/0123456789abcdef, account OP_KEPT_TOKEN)"),
+            "{}",
+            row.detail
+        );
+        assert!(
+            row.hint
+                .ends_with("Open the tab of vault 'kept' in the app and press Remove it again."),
+            "{}",
+            row.hint
+        );
+        assert_eq!(tabs_to_open(&plane.ctx), ["kept", "lost"]);
     }
 
     #[test]

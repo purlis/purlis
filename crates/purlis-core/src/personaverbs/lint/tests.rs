@@ -76,7 +76,7 @@ fn a_draft_is_said_to_be_undispatchable() {
 }
 
 #[test]
-fn a_key_that_only_fed_the_retired_sub_agent_is_a_warning_that_names_its_ticket() {
+fn a_key_that_only_fed_the_retired_sub_agent_is_a_warning_that_names_the_fix() {
     // #1451: nothing enforces these lines now, and a reader must not take one for a rule.
     let p = plane(&[(
         "r",
@@ -102,7 +102,8 @@ fn a_key_that_only_fed_the_retired_sub_agent_is_a_warning_that_names_its_ticket(
         assert!(
             said.iter()
                 .any(|m| m.starts_with(&format!("`{key}:` is no longer read: "))
-                    && m.contains("not in this version yet (#1460)")),
+                    && m.ends_with("`purlis doctor --fix persona-agents` removes the line")
+                    && !m.contains('#')),
             "{key}: {said:#?}"
         );
     }

@@ -86,12 +86,15 @@ pub enum ChatLogRow {
         change: String,
         actor_kind: String,
         actor: String,
+        /// The reason the person typed for a lift (#9813): their words, drawn as inert text.
+        /// None where none was typed.
+        reason: Option<String>,
     },
     /// The chat raised an ask, by its group's word.
     AskRaised { at: Option<String>, ask: String },
     /// The chat's ask was answered: `allowed` or `refused`, or, for a merge ask the forge
-    /// settled, `already_queued`, `already_merged` or `already_closed`; and by whom: `window`,
-    /// `inbox` or `forge`.
+    /// settled, `already_queued`, `already_merged`, `already_closed`, `head_moved` or
+    /// `conflicts` (#9845); and by whom: `window`, `inbox` or `forge`.
     AskAnswered {
         at: Option<String>,
         ask: String,
@@ -237,11 +240,13 @@ fn row_of(row: Row, reason: &dyn Fn(&str) -> Option<String>) -> ChatLogRow {
             change,
             actor_kind,
             actor,
+            reason,
         } => ChatLogRow::ProtectionChanged {
             at: at(at_ms),
             change,
             actor_kind,
             actor,
+            reason,
         },
         Row::AskRaised { at_ms, ask } => ChatLogRow::AskRaised {
             at: at(at_ms),

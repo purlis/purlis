@@ -67,6 +67,10 @@ pub struct CurationAction {
     pub cwd: String,
     /// The prompt, as it would be typed. Shown, never sent from here.
     pub prompt: String,
+    /// Words drawn under its row, where the label alone would not say what a press does.
+    pub says: Option<String>,
+    /// The one repo it is about, for an action offered a row per repo.
+    pub repo: Option<String>,
 }
 
 /// An action the core left out of a subject's list, and why. Never dropped silently: the menu
@@ -273,6 +277,8 @@ fn drawn(action: &Resolved, harness: Option<purlis_core::harness::Harness>) -> C
         runner: action.runner.clone(),
         cwd: action.cwd.display().to_string(),
         prompt: action.prompt_on(harness),
+        says: action.says.clone(),
+        repo: action.repo.clone(),
     }
 }
 
@@ -551,7 +557,7 @@ pub fn start_typed_where_it_can_be(
     let root = held.root().to_path_buf();
     let number = held.chats().sessions().deal();
     let name = number.to_string();
-    let ready = purlis_core::start::ready(
+    let ready = held.chats().ready_where_composed(
         &purlis_core::start::Start {
             profile: Some(chat.profile.clone()),
             persona: chat.persona.clone(),
@@ -568,7 +574,9 @@ pub fn start_typed_where_it_can_be(
             // The person's curation action, from the window (#2071).
             made: purlis_core::sandbox::Made::Window,
         },
-        &root,
+        // Where its workspace runs its chats, as it starts below (#9794).
+        None,
+        None,
     )?;
     // The same question the caller's menu asked, of the harness this start actually resolved:
     // its declaration, built-in or the project's (#967), and its card, for the line a refusal
@@ -765,7 +773,7 @@ fn sent(
     };
     let ready = match why {
         SentFor::Grade => purlis_core::skills::grades::ready_to_grade_on(&start, &root, model),
-        SentFor::FixASave => purlis_core::start::ready(&start, &root),
+        SentFor::FixASave => held.chats().ready_where_composed(&start, None, None),
         SentFor::PoolSetupHelp => purlis_core::poolsetup::help::ready_to_help(&start, &root),
     }
     .and_then(|ready| crate::handoff::told_first(ready, &chat.profile, &chat.prompt))?;
@@ -2136,6 +2144,24 @@ mod tests {
             .cannot
             .expect("a default that is not there is not replaced");
         assert!(cannot.contains("'gone'"), "{cannot}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tour_of_a_repo_holds_no_pass_so_its_writes_go_the_normal_way() {
+        // #616: the chat is asked to change nothing; what it saves it asks for, and no pass
+        // covers a write. Smart close's is the only pass there is.
+        let plane = Plane::new("claude");
+        std::fs::create_dir_all(plane.root.join("workspaces/alpha/web/.git")).unwrap();
+        let planes = planes();
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+
+        let curating =
+            open(&held, "workspace:alpha", "charter/explain-repo", SIZE).expect("it opens");
+
+        assert_eq!(curating.workspace.as_deref(), Some("alpha"));
+        assert!(!held.closing().holds_pass(curating.session));
     }
 
     #[cfg(unix)]

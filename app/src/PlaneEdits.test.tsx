@@ -27,6 +27,7 @@ const OPS: VaultContents = {
   identity_unset_elsewhere: [],
   identity: [],
   identity_in_app_env: [],
+  left_behind: [],
 };
 
 type Asked = { cmd: string; args: Record<string, unknown> };

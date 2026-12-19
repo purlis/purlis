@@ -193,6 +193,8 @@ fn task_dispatched(
             Ok(()) => Answer::WaitingOnMemory { to },
             Err(why) => no(why),
         },
+        // Held for the person's answer on the sandbox (#7612 part 2).
+        Ok(Dispatched::WaitsOnThePerson { to }) => Answer::HeldForTheSandbox { to },
         Err(why) => no(why),
     }
 }
@@ -217,6 +219,7 @@ pub(crate) fn kept_for_its_token(answer: &Answer) -> std::time::Duration {
         Answer::Dispatched { .. } => KEPT_FOR,
         Answer::NeedsGrant { waiting: None, .. }
         | Answer::HeldToMove { .. }
+        | Answer::HeldForTheSandbox { .. }
         | Answer::WaitingOnMemory { .. } => ANSWERED_AGAIN_FOR,
         _ => std::time::Duration::ZERO,
     }
@@ -396,6 +399,13 @@ pub fn answer(
                     Ok(()) => Answer::WaitingOnMemory { to },
                     Err(why) => no(why),
                 },
+                // A handoff is the person's to read, and is never passed a start without the
+                // sandbox, so it never waits on that question (#7612 part 2).
+                Ok(Dispatched::WaitsOnThePerson { .. }) => no(
+                    "purlis did not open the handoff: it waited on a question about the sandbox \
+                     that a handoff is never asked. Hand it off again."
+                        .to_owned(),
+                ),
                 Err(why) => no(why),
             }
         }
@@ -665,13 +675,15 @@ pub(crate) fn report_for_held(
         outcome,
         changed: None,
     };
-    report_under(held, chat, text, Some(&task), false).map(|(_, tell)| tell)
+    report_under(held, chat, text, Some(&task), false, None).map(|(_, tell)| tell)
 }
 
 /// What follows a report of task `chat` once the lock it was taken under is let go: the chat
 /// that asked is woken, `tell` where it was told, and **the task's program is now to be
 /// ended** (#1485).
 pub(crate) fn after_a_report(held: &Held, chat: u32, tell: Option<u32>) {
+    // What it committed on a runner comes home now, and not as its chat is closed (#9796).
+    held.chats().bring_home_soon(chat);
     if let Some(asker) = tell {
         // Typed the line where it takes one. Where it does not, and this was the last task
         // it waited on, its held end of turn is the person's from here (#1491).
@@ -766,6 +778,8 @@ fn report_it(
     task: Option<&TaskReport>,
     voice: Voice,
 ) -> Result<Answer, String> {
+    // Read before the lock, since it runs git (#9796). A branch of its own is a task's alone.
+    let home = task.and_then(|_| crate::dispatches::home_of(held, chat));
     // From "is one owed" to "one was sent" under one lock, so two reports in flight are one
     // report and one refusal, and a restart of the chat that asked lands on one side of it.
     let deciding = held.chats().deciding();
@@ -786,7 +800,7 @@ fn report_it(
     // app's record, and it carries no word of a stop. Only the person's stop, or purlis's at a
     // limit they set, makes a report the stop's last words.
     let a_stop_s = last_words && !held.stopping().is_cancelling(chat);
-    let said = report_under(held, chat, summary, task, a_stop_s);
+    let said = report_under(held, chat, summary, task, a_stop_s, home);
     if said.is_err() && last_words {
         held.stopping().give_back_last_report(chat);
     }
@@ -799,7 +813,8 @@ fn report_it(
 }
 
 /// [`report_it`], under its lock. `last_words` says the chat is being stopped and this is the
-/// one report its stop asked for. Answers, beside the answer, the asking chat to tell that a
+/// one report its stop asked for; `home` is where its last commit is, of a task on a runner
+/// ([`crate::dispatches::home_of`]). Answers, beside the answer, the asking chat to tell that a
 /// task's report landed, once the lock is let go.
 fn report_under(
     held: &Held,
@@ -807,6 +822,7 @@ fn report_under(
     summary: &str,
     task: Option<&TaskReport>,
     last_words: bool,
+    home: Option<purlis_core::handback::Home>,
 ) -> Result<(Answer, Option<u32>), String> {
     use purlis_core::handback;
 
@@ -889,7 +905,8 @@ fn report_under(
     // **The branch a worktree task worked on is this app's record of what it cut** (#1453),
     // read from the dispatch's own record and never from the line: a chat cannot report another
     // branch as its own. What it says of branches rides `changed`, quoted as its words.
-    let cut_for_it = crate::dispatches::branch_of(held, chat);
+    let cut_for_it =
+        crate::dispatches::branch_of(held, chat).map(|branch| handback::Branch { home, ..branch });
     // What changed is the chat's words too, and held to the rule its report is.
     let task = match task {
         None => None,
@@ -2164,8 +2181,6 @@ fn start_on(
     (declared, launch): LaunchRead<'_>,
     size: Size,
 ) -> Result<Arrived, String> {
-    use purlis_core::start;
-
     // Its own name is a number no chat in this plane has had, dealt now so the chat can be
     // started under it: with no task name its tab says `<persona> <N>`, the ordinary default,
     // and four handoffs from one chat are four different tabs (charter-app#258).
@@ -2174,7 +2189,9 @@ fn start_on(
         .unwrap_or_else(|| held.chats().sessions().deal());
     let name = number.to_string();
     let start = start_of(name.clone())?;
-    let ready = start::ready_read(&start, held.root(), declared, launch)
+    let ready = held
+        .chats()
+        .ready_read_where_composed(&start, opening.runs_on.as_ref(), (declared, launch))
         .map_err(|why| crate::asking::start_refused(held, why))
         .and_then(|ready| {
             told_first(
@@ -2279,6 +2296,14 @@ enum Dispatched {
         /// The persona it is for, none for the asking chat's own.
         to: Option<String>,
     },
+    /// Nothing has started yet: the asking chat runs without the sandbox as the person started
+    /// it, the task is for its own persona, and the person is asked once whether such tasks run
+    /// without it too (#7612 part 2, [`crate::passon`]). The task is held there, and decided again
+    /// on their answer or once the question lapses ([`Answer::HeldForTheSandbox`]).
+    WaitsOnThePerson {
+        /// The persona it is for.
+        to: String,
+    },
 }
 
 /// What a handoff's request says beyond a task's ([`OpenChat`]): where the work moves to, and
@@ -2309,7 +2334,7 @@ pub struct Wanted {
     pub brief: String,
     /// The profile asked for, or none.
     pub profile: Option<String>,
-    /// Where the new chat is to work, as it was asked (`--in`, #1453): `worktree`, or
+    /// Where the new chat is to work, as it was asked (`--in`, #1453): `here`, `worktree`,
     /// `workspace:<name>`, or none for the persona's own default, else the asking chat's
     /// folder. A word [`purlis_core::dispatchplace::asked`] reads, never a folder or a branch.
     ///
@@ -2332,6 +2357,10 @@ pub struct Wanted {
     /// a try asked again is not held twice (#8339). `None` for a handoff, a person's ask and
     /// a command older than it.
     pub start: Option<String>,
+    /// **Let go by a lapse** (#7612 part 2): it waited on a root's question that nobody answered
+    /// within ten minutes, so it starts sandboxed, as its Ask said, whatever is answered before it
+    /// starts, through every wait on the way (memory, a grant). False for every other ask.
+    pub lapsed: bool,
 }
 
 impl Wanted {
@@ -2363,6 +2392,7 @@ impl Wanted {
                 .start
                 .clone()
                 .filter(|token| purlis_core::dispatchstart::well_formed(token)),
+            lapsed: false,
         })
     }
 
@@ -2392,6 +2422,7 @@ impl Wanted {
             runs_on: None,
             // A handoff carries no start token.
             start: None,
+            lapsed: false,
         }
     }
 
@@ -2980,12 +3011,17 @@ fn dispatch_noting(
         By::Person => refused.in_window(),
     };
     //
-    // **A handoff's place is the workspace it names, and nothing here** (D-T61-2): where its
-    // work moves is its own word, checked by [`moving`], so it is given no `--in` and its
-    // persona's default worktree is not cut for it. The rule for a chat nobody is at that
-    // crosses workspaces is a task's (D-1453-16): a handoff's own is ruling V99f's.
+    // **A handoff's workspace is the one it names** (D-T61-2): where its work moves is its own
+    // word, checked by [`moving`], and it is given no `--in`. Its persona's default worktree
+    // is cut there (#1472). The rule for a chat nobody is at that crosses workspaces is a
+    // task's (D-1453-16): a handoff's own is ruling V99f's.
     let ground = match &wanted.moved {
-        Some(_) => Ground::Asker { fell_back: false },
+        Some(moved) => dispatchplace::ground_of_a_handoff(
+            root,
+            &moved.workspace,
+            pair.to.as_deref(),
+            asking.cwd.as_deref(),
+        ),
         None => dispatchplace::asked(wanted.place.as_deref())
             .and_then(|asked| {
                 dispatchplace::ground(root, asked, pair.to.as_deref(), asking.cwd.as_deref())
@@ -2994,12 +3030,13 @@ fn dispatch_noting(
     };
     // A worktree's folder and branch are named for the dispatch, so its record's id is minted
     // now and the record is opened under it once the chat has started.
-    // Only a task is given one, and a task has a name.
-    let named_for = match (&ground, &label) {
-        (Ground::Worktree(repo), Some(task)) => {
+    // A task has a name; a handoff may give none, and its branch is then called `handoff`.
+    let named_for = match &ground {
+        Ground::Worktree(repo) => {
             let id = dispatchrecord::mint();
-            let piece = dispatchplace::piece_name(task, &id);
-            Some((id, repo.clone(), piece, task.clone()))
+            let task = label.clone().unwrap_or_else(|| "handoff".to_owned());
+            let piece = dispatchplace::piece_name(&task, &id);
+            Some((id, repo.clone(), piece, task))
         }
         _ => None,
     };
@@ -3031,12 +3068,16 @@ fn dispatch_noting(
     let sandboxed = named_for.is_some() && dispatchplace::starts_sandboxed(root);
     let mut on_a_branch: Vec<String> = named_for
         .iter()
-        .map(|(_, repo, piece, _)| dispatchplace::told_the_chat(&repo.repo, piece, sandboxed))
+        .map(|(_, repo, piece, _)| match &wanted.moved {
+            None => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
+            Some(_) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
+        })
         .collect();
     // And one started in another workspace than its asker's is told which is its own: the
     // stamp names the asking chat's (D-1453-28).
-    if let Ground::Workspace { name, .. } = &ground
-        && workspace.as_deref() != Some(name.as_str())
+    if wanted.moved.is_none()
+        && let Some(name) = ground.workspace()
+        && workspace.as_deref() != Some(name)
     {
         on_a_branch.push(dispatchplace::told_of_its_workspace(
             name,
@@ -3055,8 +3096,11 @@ fn dispatch_noting(
     // of `on_a_branch` (D-T61-2).
     let when = jiff::Zoned::now().datetime();
     let message = match (&wanted.moved, wanted.by) {
-        (Some(moved), _) => handoff::delivered_noting(&moved.message, &asker, note.as_deref())
-            .expect("the stamp was read a moment ago"),
+        (Some(moved), _) => on_a_branch.iter().fold(
+            handoff::delivered_noting(&moved.message, &asker, note.as_deref())
+                .expect("the stamp was read a moment ago"),
+            |message, line| dispatchplace::under_the_stamp(&message, line),
+        ),
         (None, By::Chat) => handoff::task_message_telling(
             &asker,
             &place,
@@ -3127,6 +3171,8 @@ fn dispatch_noting(
     let to_another = pair.to.is_some() && pair.to != pair.asking;
     let crosses_into = match (&wanted.moved, &ground) {
         (None, Ground::Workspace { name, .. }) => Some(name.as_str()),
+        // A branch cut in another workspace is a crossing too (#1472).
+        (None, Ground::Worktree(repo)) => Some(repo.workspace.as_str()),
         (Some(_), _) if to_another => moves_into.as_deref(),
         _ => None,
     };
@@ -3171,6 +3217,28 @@ fn dispatch_noting(
             .into());
         }
     }
+
+    // **What the asking chat passes on of its start without the sandbox** (#7612 part 2): where
+    // it stands, read here, outside the lock, as the project's policy is; decided below, once the
+    // grant stands.
+    let pass_on = held.chats().pass_on();
+    let standing = pass_on.standing(from);
+    let runs_unsandboxed = held.chats().started_unsandboxed(from);
+    let may_pass_on =
+        standing != purlis_core::sandbox::passon::Standing::Neither && runs_unsandboxed;
+    let held_by_policy = may_pass_on
+        && purlis_core::sandbox::passon::held_by_policy(
+            root,
+            &purlis_core::sandbox::policy::Locks::of(root),
+        )
+        .is_some();
+    // A policy seen forgets every answer, so lifting it asks again (#9842).
+    if held_by_policy {
+        pass_on.policy_holds();
+    }
+    let on_a_pool = may_pass_on && runs_on_a_pool(held, wanted, works_in.as_deref());
+    // The root whose answer starts it without the sandbox, where one does.
+    let mut passed: Option<u32> = None;
 
     // **Decided, and its slot reserved, under one lock.** Asks arrive a thread each, and a
     // start takes seconds: two dispatches that each read the counts before either chat was
@@ -3366,6 +3434,56 @@ fn dispatch_noting(
             (By::Person, Some(to)) => Some(dispatchgrant::grants_for_a_dispatched_chat(to)),
             (_, None) => None,
         };
+        // **A start without the sandbox, passed on** (#7612 part 2): only down an unbroken chain
+        // of one persona, by its root's answer. Asked once of the person where nobody has
+        // answered yet, and held meanwhile; never asked on a pool or under a policy that holds
+        // the sandbox, where it starts sandboxed.
+        if may_pass_on {
+            use purlis_core::sandbox::passon::{self, Standing, Verdict};
+            let root_of = match standing {
+                Standing::Root => Some(from),
+                Standing::Inherited { root } => Some(root),
+                Standing::Neither => None,
+            };
+            let now = pass_on.now();
+            let root_persona = root_of.and_then(|root| pass_on.root_persona(root));
+            // Let go by a lapse: it starts sandboxed, as its Ask said, whatever was answered
+            // since.
+            let lapsed = wanted.lapsed;
+            let verdict = passon::verdict(
+                &passon::Dispatch {
+                    asker: from,
+                    by_a_chat: wanted.by == By::Chat,
+                    task: wanted.mode() == Mode::Task,
+                    runs_unsandboxed,
+                    standing,
+                    asking_as: asking_as.persona.as_deref(),
+                    to: asked.to.as_deref(),
+                    root_persona: root_persona.as_deref(),
+                    on_a_pool,
+                    held_by_policy,
+                },
+                root_of.and_then(|root| pass_on.question(root)),
+                now,
+            );
+            match verdict {
+                Verdict::Waits { root } => {
+                    let name = label.as_deref().unwrap_or(&wanted.name);
+                    // Its root's run may have ended since: then it is no question, and the task
+                    // starts sandboxed.
+                    if pass_on.wait(root, wanted, name, now) {
+                        held.rows_changed();
+                        // Asks counts it (#9839).
+                        held.chats().asks_may_have_moved();
+                        return Ok(Dispatched::WaitsOnThePerson {
+                            to: asked.to.clone().unwrap_or_default(),
+                        });
+                    }
+                }
+                Verdict::Unsandboxed { root } if !lapsed => passed = Some(root),
+                Verdict::Unsandboxed { .. } | Verdict::Sandboxed(_) => {}
+            }
+        }
         // **The last step: memory** (#1467, [`dispatchdecision::waits`]). Every check let it
         // through and its grant stands; while this machine is short on memory it waits, and is
         // decided again once memory frees. Nothing is reserved or created for it meanwhile.
@@ -3477,6 +3595,7 @@ fn dispatch_noting(
                 workspace: ground.workspace().map(str::to_owned).or(workspace.clone()),
                 brief: &wanted.brief,
                 by_person: wanted.by == By::Person,
+                handoff: wanted.moved.as_ref().map(|_| label.clone()),
             },
         );
     }
@@ -3526,6 +3645,15 @@ fn dispatch_noting(
     // The chain above the new chat as its record keeps it: what its first start reads, as
     // every later one does (#2071, `chats::made_of`).
     let chain_above = lineage_of_it.above.clone();
+    // **Passed its root's start without the sandbox** (#7612 part 2): said before it starts, so
+    // its start is read as a task that inherited it and never as a root, and audited as the
+    // person's opt-out with where it came from.
+    if let Some(root) = passed {
+        held.chats().pass_on().inherits(number, root);
+    }
+    let passed_on = passed.map(|root| purlis_core::sandbox::OptOut {
+        reason: Some(crate::passon::passed_on_reason(root, from)),
+    });
     let started = start_on(
         held,
         plane,
@@ -3569,6 +3697,15 @@ fn dispatch_noting(
                 // A chat on no persona dispatching to none: nothing of a persona to hold.
                 None => Ok(start),
             }
+            // Its root's answer, put on after the joined start dropped every opt-out of the
+            // asking chat's (#7612 part 2).
+            .map(|start| match &passed_on {
+                Some(opt_out) => start::Start {
+                    without_sandbox: Some(opt_out.clone()),
+                    ..start
+                },
+                None => start,
+            })
         },
         &Opening {
             message: &message,
@@ -3578,7 +3715,11 @@ fn dispatch_noting(
             // The workspace it works in, which is where it is filed and what its record says:
             // the one a handoff moved the work to, or the one a task's place names.
             workspace: match &wanted.moved {
-                Some(moved) => Some(moved.workspace.clone()),
+                // By the folder's own name where its branch was cut there.
+                Some(moved) => ground
+                    .workspace()
+                    .map(str::to_owned)
+                    .or_else(|| Some(moved.workspace.clone())),
                 None => ground.workspace().map(str::to_owned).or(workspace.clone()),
             },
             number: Some(number),
@@ -3658,6 +3799,8 @@ fn dispatch_noting(
         // stop says what happened to the chats below it, and one of the two places that
         // answer it had started a program and ended it. No row is written for it.
         Err(why) => {
+            // It is no task that inherited anything: it did not start (#7612 part 2).
+            held.chats().pass_on().ended(number);
             let stopped = why.starts_with(crate::stopping::STARTS_NOTHING);
             let row = unstarted
                 .filter(|_| !stopped)
@@ -3696,9 +3839,15 @@ fn dispatch_noting(
     // default worktree that gave way, and what the cut found (a dirty clone's changes stay
     // behind).
     let fell_back = match (&ground, to.as_deref()) {
-        (Ground::Asker { fell_back: true }, Some(persona)) => {
-            Some(dispatchplace::fell_back_note(persona))
-        }
+        (
+            Ground::Asker {
+                gave_way: Some(why),
+            },
+            Some(persona),
+        ) => Some(match &wanted.moved {
+            None => dispatchplace::fell_back_note(persona, why),
+            Some(moved) => dispatchplace::handoff_fell_back_note(persona, &moved.workspace),
+        }),
         _ => None,
     };
     // A second task in the same folder, with no branch of its own, is named beside the first
@@ -3722,6 +3871,13 @@ fn dispatch_noting(
         .chain(sharing)
         .chain(claimed)
         .chain(cant_report)
+        // A handoff's answer has no line of its own for where the chat works: its note says
+        // the branch (#1472).
+        .chain(
+            cut.iter()
+                .filter(|_| wanted.moved.is_some())
+                .map(|cut| format!("it works {}", dispatchplace::said_of_a_handoffs_branch(cut))),
+        )
         .chain(cut.iter().flat_map(|cut| {
             cut.notes
                 .iter()
@@ -3731,7 +3887,15 @@ fn dispatch_noting(
         .collect();
     // Said only where it is not simply the asking chat's folder.
     let works = match (&ground, &cut) {
+        _ if wanted.moved.is_some() => None,
         (Ground::Asker { .. }, None) => None,
+        (Ground::Worktree(repo), _) if workspace.as_deref() != Some(repo.workspace.as_str()) => {
+            Some(format!(
+                "in workspace '{}', {}",
+                repo.workspace,
+                dispatchplace::said_to_the_asker(&ground, cut.as_ref(), sandboxed)
+            ))
+        }
         _ => Some(dispatchplace::said_to_the_asker(
             &ground,
             cut.as_ref(),
@@ -3891,6 +4055,12 @@ pub fn answered(
                 }
                 Err(why) => (Answered::NotStarted, why),
             },
+            // **Allowed, and it now waits on the person's answer on the sandbox** (#7612 part
+            // 2): held there, and started on that answer, which tells the chat then.
+            Ok(Dispatched::WaitsOnThePerson { .. }) => {
+                held.dispatch_grants().end_once(answer.pending.id);
+                return;
+            }
             Err(not) => {
                 row = not.row;
                 (Answered::NotStarted, not.why)
@@ -3970,6 +4140,11 @@ pub(crate) fn start_approved(
                 why
             }
         },
+        // The asking chat runs without the sandbox (#7612 part 2): its question is on that chat's
+        // pane and in Asks, and its answer starts it.
+        Ok(Dispatched::WaitsOnThePerson { .. }) => {
+            "It now waits on your answer about the sandbox, on the asking chat's pane.".to_owned()
+        }
         Err(not) => {
             not_started_after_holding(held, wanted, to, not.row, &not.why);
             not.why
@@ -4066,7 +4241,18 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             moving(root, wanted.chat, moved)?;
             let works = match moved.create_vision {
                 Some(_) => format!("workspace {}, which it creates", moved.workspace),
-                None => format!("workspace {}", moved.workspace),
+                None => match dispatchplace::ground_of_a_handoff(
+                    root,
+                    &moved.workspace,
+                    pair.to.as_deref(),
+                    asking.cwd.as_deref(),
+                ) {
+                    Ground::Worktree(repo) => format!(
+                        "workspace {}, on a new branch of {}",
+                        moved.workspace, repo.repo
+                    ),
+                    _ => format!("workspace {}", moved.workspace),
+                },
             };
             (works, Some(moved.workspace.clone()))
         }
@@ -4076,17 +4262,24 @@ pub(crate) fn would_start(held: &Held, wanted: &Wanted) -> Result<WouldStart, St
             })
             .map_err(|refused| refused.say())?
         {
-            Ground::Asker { fell_back: false } => {
+            Ground::Asker { gave_way: None } => {
                 ("the asking chat's folder".to_owned(), at_the_asker)
             }
-            Ground::Asker { fell_back: true } => (
+            Ground::Asker { gave_way: Some(_) } => (
                 "the asking chat's folder (the persona's own worktree gives way)".to_owned(),
                 at_the_asker,
             ),
             Ground::Workspace { name, .. } => (format!("workspace {name}"), Some(name)),
             Ground::Worktree(repo) => (
-                format!("a new worktree and branch of {}", repo.repo),
-                at_the_asker,
+                if at_the_asker.as_deref() == Some(repo.workspace.as_str()) {
+                    format!("a new worktree and branch of {}", repo.repo)
+                } else {
+                    format!(
+                        "a new worktree and branch of {} in workspace {}",
+                        repo.repo, repo.workspace
+                    )
+                },
+                Some(repo.workspace),
             ),
         },
     };
@@ -4321,12 +4514,54 @@ pub fn memory_freed(
             // The grant it was let through on no longer stands: the person is asked now, on
             // the asking chat's tab, and their answer starts it or tells the chat ([`answered`]).
             Ok(Dispatched::Held { .. }) => {}
+            // Held for the person's answer on the sandbox now (#7612 part 2): it starts on it.
+            Ok(Dispatched::WaitsOnThePerson { .. }) => {}
             Err(not) => not_started_after_holding(held, &one.wanted, persona, not.row, &not.why),
         }
     }
     // What the asking chats' rows say of what waits (#1617) moved: the window reads them again.
     if held.held_dispatches().on_memory_by_chat() != before {
         held.rows_changed();
+    }
+}
+
+/// **Whether `wanted` would start on a pool**, whose runner sandboxes every chat (#7612 part 2):
+/// as its start reads it ([`crate::chats::Chats::starts_on_a_runner`]), in the workspace
+/// `works_in` it works in. A task on one is never passed a start without the sandbox, nor asked
+/// about it.
+fn runs_on_a_pool(held: &Held, wanted: &Wanted, works_in: Option<&str>) -> bool {
+    held.chats()
+        .starts_on_a_runner(works_in, wanted.runs_on.as_ref())
+}
+
+/// **A task that waited on the person's answer about the sandbox is decided again** (#7612 part
+/// 2, [`crate::passon::settle`]): its question was answered or lapsed, or its root's run ended.
+/// As it was first asked, against the chats, grants and limits as they stand now: it starts, and
+/// the asking chat is told on its next turn, or it waits on memory or a grant, or it is refused
+/// and the chat is told why.
+pub(crate) fn decided_again(
+    held: &Held,
+    plane: &PlaneId,
+    wanted: &Wanted,
+    arrived: &(dyn Fn(Arrived) + Send + Sync),
+) {
+    use purlis_core::handback::Answered;
+    let persona = wanted.to.clone().or_else(|| runs_as(held, wanted.chat));
+    match dispatch_noting(held, plane, wanted, STARTING) {
+        Ok(Dispatched::Started { it, note, works }) => {
+            let detail = started_after_holding(held, wanted, &it, (note, works));
+            crate::dispatched::started(held, it.session);
+            arrived(*it);
+            tell_the_asker(held, wanted, Answered::Started, &detail);
+        }
+        Ok(Dispatched::WaitsOnMemory { .. }) => {
+            if let Err(why) = waits_on_memory(held, wanted) {
+                not_started_after_holding(held, wanted, persona, None, &why);
+            }
+        }
+        // A grant is asked for now, or the question again: either answer starts it.
+        Ok(Dispatched::Held { .. } | Dispatched::WaitsOnThePerson { .. }) => {}
+        Err(not) => not_started_after_holding(held, wanted, persona, not.row, &not.why),
     }
 }
 
@@ -4529,6 +4764,8 @@ struct EarlyFacts<'a> {
     workspace: Option<String>,
     brief: &'a str,
     by_person: bool,
+    /// Set for a handoff (#1472), with the name it gave, where it gave one.
+    handoff: Option<Option<String>>,
 }
 
 /// **Opens the record of a worktree task before its worktree is cut** (#1472): `ids` are the
@@ -4559,7 +4796,10 @@ fn early_record(
         held,
         id,
         dispatchrecord::Opening {
-            mode: dispatchrecord::Mode::Task,
+            mode: match facts.handoff {
+                Some(_) => dispatchrecord::Mode::Handoff,
+                None => dispatchrecord::Mode::Task,
+            },
             asker: Asker {
                 chat: asker,
                 workspace: asked_from,
@@ -4578,7 +4818,10 @@ fn early_record(
                 profile: Some(facts.profile.to_owned()),
                 session_record: None,
             },
-            task: Some(task.to_owned()),
+            task: match &facts.handoff {
+                Some(named) => named.clone(),
+                None => Some(task.to_owned()),
+            },
             place: Worked {
                 workspace: facts.workspace.clone(),
                 folder: None,
@@ -4591,7 +4834,7 @@ fn early_record(
                 }),
             },
             brief: facts.brief.to_owned(),
-            report_owed: true,
+            report_owed: facts.handoff.is_none(),
         },
     );
 }
@@ -4749,9 +4992,25 @@ pub struct PersonAsk {
     pub name: String,
     /// What to ask.
     pub ask: String,
-    /// Where the new chat works, as the dialog's choice spells it (#1453): `worktree`,
-    /// `workspace:<name>`, or none for that chat's folder (or the persona's own default).
+    /// Where the new chat works, as the dialog's choice spells it (#1453): `here` for that
+    /// chat's folder (#9733), `worktree[:<repo>]`, or `workspace:<name>[:worktree[:<repo>]]`.
+    /// None is the persona's own default, else that chat's folder.
     pub place: Option<String>,
+    /// Where it runs, as the person picked it (#9727): none is as the workspace it works in
+    /// has it.
+    pub runs_on: Option<purlis_core::machine::StartChoice>,
+    /// The pool the dialog said that workspace's default comes to, none for this machine. An
+    /// ask left on a default that has changed since starts nothing.
+    pub default_shown: Option<String>,
+}
+
+/// Where a person's ask runs (#9727): their pick, and the default the dialog showed them.
+#[derive(Debug, Clone, serde::Deserialize, specta::Type)]
+pub(crate) struct AskRunsOn {
+    /// What they picked, or `null` for the default of where it works.
+    picked: Option<crate::RunsOnPick>,
+    /// The pool the dialog said that default comes to, or `null` for this machine.
+    shown: Option<String>,
 }
 
 /// **The person dispatches to a persona from a chat's tab** (#1438): a persona chat starts
@@ -4796,16 +5055,20 @@ pub fn ask_persona(
         brief: asked.ask.clone(),
         // The persona's own profile, else that chat's: the person's ask names none.
         profile: None,
-        // Where the dialog said, held to the same two words a chat's ask is.
+        // Where the dialog said, held to the same words a chat's ask is.
         place: asked.place.clone(),
         by: dispatchdecision::By::Person,
         // The person asks for a task; a handoff is a chat's own to make.
         moved: None,
         long: false,
-        runs_on: None,
+        // Theirs, so it is asked of nobody (#4536): only a chat's own pick waits for them.
+        runs_on: asked.runs_on.clone(),
         // The person's ask is answered in the window, never asked again by a command.
         start: None,
+        lapsed: false,
     };
+    crate::askplaces::can_run_there(held, &wanted)?;
+    crate::askplaces::default_as_shown(held, &wanted, asked.default_shown.as_deref())?;
     match dispatch_it(held, plane, &wanted, size)? {
         Dispatched::Started { it, .. } => Ok(*it),
         // The decision never asks the person for a grant of their own dispatch.
@@ -4815,6 +5078,12 @@ pub fn ask_persona(
         // Nor waits theirs on memory (D-1467-4).
         Dispatched::WaitsOnMemory { .. } => Err(
             "purlis did not start the chat: it waited on memory, which your own ask does not."
+                .to_owned(),
+        ),
+        // Nor on a question about the sandbox, which only a chat's own task is asked.
+        Dispatched::WaitsOnThePerson { .. } => Err(
+            "purlis did not start the chat: it waited on a question about the sandbox, which your \
+             own ask is never asked."
                 .to_owned(),
         ),
     }
@@ -4983,8 +5252,14 @@ pub async fn ask_persona_offer(
 /// what you typed. Its report goes to that chat, marked as started by you. Answers the new
 /// chat's number; the window is told of it as it is told of any chat another chat started.
 ///
-/// `place` is where it works (#1453): `null` for that chat's folder, `worktree` for a branch of
-/// its own cut from the repo that chat works in, or `workspace:<name>` for another workspace.
+/// `place` is where it works (#1453): `here` for that chat's folder, `worktree` for a branch of
+/// its own cut from the repo that chat works in (`worktree:<repo>` names one of several), or
+/// `workspace:<name>` for another workspace, with `:worktree[:<repo>]` after it for a branch of
+/// its own there (#9727).
+///
+/// `runs_on` is where it runs, as you picked it, with the default the dialog showed you: left
+/// on a default that has changed since, it starts nothing and says so. You are not asked about
+/// it again.
 // On a blocking thread, as `start_chat` is: a chat on a profile resolves its launch.
 #[tauri::command]
 #[specta::specta]
@@ -4997,6 +5272,7 @@ pub async fn ask_persona_chat(
     name: String,
     ask: String,
     place: Option<String>,
+    runs_on: AskRunsOn,
     columns: u16,
     rows: u16,
 ) -> Result<u32, String> {
@@ -5007,6 +5283,8 @@ pub async fn ask_persona_chat(
         name,
         ask,
         place,
+        runs_on: runs_on.picked.map(crate::RunsOnPick::choice).transpose()?,
+        default_shown: runs_on.shown,
     };
     let arrived = tauri::async_runtime::spawn_blocking(move || {
         asked_from_a_tab(&held, &plane, &asked, Size { columns, rows })

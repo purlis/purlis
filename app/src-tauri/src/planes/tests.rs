@@ -8135,7 +8135,7 @@ fn every_restart_while_a_hibernation_is_in_flight_is_refused_and_starts_nothing(
     );
 
     assert_eq!(
-        held.restart_chat_without_sandbox(session, STARTING),
+        held.restart_chat_without_sandbox(session, None, STARTING),
         Err(crate::hibernation::STILL_HIBERNATING_NOT_RESTARTED.to_owned())
     );
     assert_eq!(
@@ -8157,7 +8157,7 @@ fn a_hibernated_chat_is_not_restarted_without_its_sandbox_but_resumed() {
     let asked = host.asked().len();
 
     assert_eq!(
-        held.restart_chat_without_sandbox(session, STARTING),
+        held.restart_chat_without_sandbox(session, None, STARTING),
         Err(crate::hibernation::HIBERNATED_NOT_RESTARTED.to_owned())
     );
     assert_eq!(host.asked().len(), asked, "nothing started");
@@ -12592,4 +12592,75 @@ fn a_close_lets_go_of_the_deciding_lock_before_it_sees_to_its_files_8558() {
         taken,
         "an ask could not take the lock while the close saw to its files"
     );
+}
+
+// --- a phone's message, as the window takes it (#9764) ------------------------------ //
+
+/// **A phone's message reaches a chat started in this window**: the phone names the chat by the
+/// id the session host lists it by, which the host mints for itself, and never by the chat's own
+/// id, which only the window keeps. A message naming the chat's own id, or a program that is not
+/// the chat's, is for a chat that is gone.
+#[test]
+fn a_phones_message_names_the_chat_by_the_id_its_session_host_lists_it_by() {
+    use purlis_host::Hosting;
+    use purlis_host::standin::StandIns;
+    use purlis_session_protocol::asks::AskOutcome;
+    use purlis_session_protocol::phones::MessageToDeliver;
+
+    let runtime = crate::hostedsessions::tests::a_runtime();
+    let hosting = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    );
+    let (connection, _window) = crate::hostedsessions::tests::in_memory(hosting.clone(), &runtime);
+    let (planes, _told) = planes_telling();
+    let planes = crate::hostedsessions::chats_in_the_host(planes, &connection);
+    let dir = tempfile::tempdir().expect("a directory");
+    let held = planes
+        .held(&planes.open(&a_plane(dir.path())))
+        .expect("held");
+    let own_id = "01JA9764WNDW0WNDW0WNDW000A";
+    let mut chat = one_chat_on("/nowhere/a-harness").chats.remove(0);
+    chat.identity.id = Some(own_id.to_owned());
+    let number = held.chats().start(&chat, A_PANE).expect("the chat starts");
+    let listed = runtime
+        .block_on(async {
+            let link = crate::hostedsessions::tests::a_bare_link_to(hosting, || {}).await?;
+            let (client, _views, _events) = purlis_session_protocol::session::Client::new(link);
+            client.list().await.map_err(|why| why.to_string())
+        })
+        .expect("the host lists its chats");
+    let [shown] = listed.as_slice() else {
+        panic!("the host lists one chat, not {listed:?}");
+    };
+    assert_ne!(
+        shown.chat, own_id,
+        "the host lists a chat by an id of its own"
+    );
+
+    assert!(
+        held.is_the_chat_a_phone_saw(number, &shown.chat),
+        "the chat the host lists is not the one the phone saw"
+    );
+    assert!(!held.is_the_chat_a_phone_saw(number, own_id));
+    let naming = |program: &str| MessageToDeliver {
+        question: 1,
+        project: String::new(),
+        chat: number,
+        program: program.to_owned(),
+        run: String::new(),
+        by: "phone:a".to_owned(),
+        words: "hello".to_owned(),
+    };
+    let asks = super::AsksOf(Arc::downgrade(&held));
+    for program in [own_id, "01JA9764WNDW0WNDW0WNDW000B"] {
+        assert_eq!(
+            crate::hostedasks::AsksHere::deliver(&asks, &naming(program)),
+            AskOutcome::Gone {},
+            "a message naming {program} was taken"
+        );
+    }
+    drop(held);
+    drop(planes);
+    drop(runtime);
 }

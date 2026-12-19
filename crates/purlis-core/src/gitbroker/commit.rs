@@ -745,6 +745,13 @@ pub const UNSIGNED: &str = "Not signed: signing isn't set up on this Mac. The pe
      on Settings › You › Accounts › Signed commits in the purlis window, if they want it; a chat \
      can't. Nothing to do unless a repository refuses unsigned commits";
 
+/// **[`UNSIGNED`], for a commit a pool's runner made for a chat** (#9924): the runner never
+/// signs, since the signing key stays on the person's machine, so it names where the commit was
+/// made and asks nothing of the person.
+pub const UNSIGNED_ON_A_RUNNER: &str = "Not signed: this commit was made on the pool's runner, \
+     and purlis signs only on the person's own machine, where the signing key stays. Nothing to \
+     do unless a repository refuses unsigned commits";
+
 /// The commit git made, `made` on `branch`, signed with `signer` and the branch moved to the
 /// signed copy (#5480), and what the line naming it adds. Where there is no signer, or signing
 /// fails, the commit stays as git made it, and `lines` says why.
@@ -782,11 +789,14 @@ fn not_the_file(refusal: &ondisk::Refusal) -> String {
     )
 }
 
-/// Whether `asker` runs sandboxed: on a harness, not started without the sandbox, in a project
-/// where one is in force. A manifest that cannot be read may turn it on, so it refuses.
+/// Whether `asker` runs sandboxed: on a harness, not started without the sandbox, and confined
+/// by the host that started it (#9923) or in a project where one is in force. A manifest that cannot be read may turn it on, so it refuses.
 pub fn sandboxed(root: &Path, asker: &Asker) -> Result<bool, String> {
     if !asker.harnessed || asker.unsandboxed {
         return Ok(false);
+    }
+    if asker.confined {
+        return Ok(true);
     }
     let plane = crate::sandbox::Plane::read(root);
     if plane.unreadable() {

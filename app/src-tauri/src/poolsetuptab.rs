@@ -232,6 +232,10 @@ pub struct PoolSetupShown {
     /// reads this once it is on `main`.
     #[specta(optional)]
     pub pool_state: Option<PoolSetupPoolState>,
+    /// **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+    /// machine`), or the host of a pool on another machine, for the Pool step to name.
+    #[specta(optional)]
+    pub machine: Option<String>,
 }
 
 /// **A pool's state, as the status bar reads it** (#7191): `unreachable`, `refused`,
@@ -284,6 +288,7 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
         fingerprint: key.fingerprint.clone(),
     };
     PoolSetupShown {
+        machine: Some(setup.machine.clone()),
         pool: setup.pool.clone(),
         name,
         noticed,
@@ -1650,34 +1655,15 @@ pub async fn pool_setup_pool(name: String) -> Result<(), String> {
     }
 }
 
-/// **Add a pool** (#6256): starts a new pool's setup, unless one was started and not finished.
-/// `true` where setup goes on with that one, for the tab to say so with Start over.
+/// **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
+/// left unfinished; a pool such a setup made is offered on its own row in Pools.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_add() -> Result<bool, String> {
+pub async fn pool_setup_add() -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_add", "starting a new pool", || {
-            purlis_core::poolsetup::start_adding(&config_root()?)
-                .map(|found| found == purlis_core::poolsetup::Adding::Continuing)
-                .map_err(|why| why.to_string())
-        })
-        .await
-    }
-    #[cfg(not(unix))]
-    {
-        Err(crate::dockerpools::NOT_HERE.to_owned())
-    }
-}
-
-/// **Start over** (#6256): forgets the unfinished setup, and keeps any pool it made.
-#[tauri::command]
-#[specta::specta]
-pub async fn pool_setup_start_over() -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        crate::answer("pool_setup_start_over", "starting over", || {
-            purlis_core::poolsetup::start_over(&config_root()?).map_err(|why| why.to_string())
+            purlis_core::poolsetup::start_adding(&config_root()?).map_err(|why| why.to_string())
         })
         .await
     }
@@ -1775,7 +1761,7 @@ pub struct PoolSetupProfileSize {
     pub in_use: bool,
 }
 
-/// A limit a profile is over.
+/// A limit a profile, or a workspace's code (#9925), is over.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupOver {
     /// The limit's key, as `pool_limit_set` takes it.
@@ -1895,6 +1881,74 @@ pub async fn pool_setup_sizes(
         let _ = (root, pool);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
+}
+
+/// **This workspace's largest clone against pool `pool`'s limit** (#9925), Try it's: the clone
+/// of `workspace`, or of the project's first workspace where the tab is filed in none, whose refs
+/// reach the most, and, where that is over the pool's Largest code sent to a runner, the limit
+/// hit. None where the project has no workspace or no clone. It changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_code_size(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    pool: String,
+    workspace: Option<String>,
+) -> Result<Option<PoolSetupCodeSize>, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    #[cfg(unix)]
+    {
+        crate::answer("pool_setup_code_size", "measuring your code", move || {
+            let Some((workspace, _)) = workspace_to_try(&root, workspace.as_deref()) else {
+                return Ok(None);
+            };
+            let Some(largest) = purlis_core::poolsetup::codesize::largest_clone(&root, &workspace)
+                .map_err(|why| why.to_string())?
+            else {
+                return Ok(None);
+            };
+            let over = purlis_core::poolsetup::codesize::over_the_limit(
+                &config_root()?,
+                &pool,
+                largest.mib,
+            )
+            .map_err(|why| why.to_string())?;
+            Ok(Some(PoolSetupCodeSize {
+                workspace,
+                clone: largest.clone,
+                mib: small(largest.mib),
+                limit_mib: over.as_ref().map(|hit| small(hit.in_force)),
+                over: over.map(|hit| PoolSetupOver {
+                    key: hit.limit.limit().key.to_owned(),
+                    said: hit.said(),
+                    raise_to: hit.suggested.map(small),
+                    older_runner: None,
+                }),
+            }))
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, pool, workspace);
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+/// **A workspace's largest clone against a pool's limit** (#9925): a send checks each clone on
+/// its own, so the largest is the one named, with the limit it is over, where it is.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupCodeSize {
+    /// The workspace measured.
+    pub workspace: String,
+    /// Its largest clone, by name.
+    pub clone: String,
+    /// What that clone's refs reach, in MiB: the most a send of its whole history carries.
+    pub mib: u32,
+    /// The pool's Largest code sent to a runner in force, where `mib` is over it.
+    pub limit_mib: Option<u32>,
+    /// The pool's Largest code sent to a runner, where `mib` is over it.
+    pub over: Option<PoolSetupOver>,
 }
 
 /// **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`
@@ -2933,6 +2987,29 @@ pub struct PoolInPicker {
     pub said: Option<String>,
 }
 
+/// Every pool `config` keeps, as a picker offers it: the chat picker's, and "Ask <persona>…"'s
+/// (#9727).
+#[cfg(unix)]
+pub(crate) fn pools_in_the_picker(config: &std::path::Path) -> Result<Vec<PoolInPicker>, String> {
+    use purlis_core::poolsetup::{InThePicker, in_the_picker};
+    let pools = purlis_core::runners::pool_names(config).map_err(|why| why.to_string())?;
+    Ok(in_the_picker(config, &pools)
+        .into_iter()
+        .map(|(pool, standing)| {
+            let (offered, said) = match standing {
+                InThePicker::Offered => (true, None),
+                InThePicker::NotFinished(said) => (true, Some(said)),
+                InThePicker::NotOffered(said) => (false, Some(said)),
+            };
+            PoolInPicker {
+                pool,
+                offered,
+                said,
+            }
+        })
+        .collect())
+}
+
 /// **How each pool this machine keeps stands in the chat picker of `plane`** (#4484): read from
 /// what this machine keeps and its forge accounts (#8244), with nothing asked of Docker, a runner
 /// or the keychain. A plane that isn't open is refused. It changes nothing.
@@ -2948,27 +3025,7 @@ pub async fn pool_setup_in_the_picker(
         crate::answer(
             "pool_setup_in_the_picker",
             "reading how your pools stand",
-            move || {
-                use purlis_core::poolsetup::{InThePicker, in_the_picker};
-                let config = config_root()?;
-                let pools =
-                    purlis_core::runners::pool_names(&config).map_err(|why| why.to_string())?;
-                Ok(in_the_picker(&config, &pools)
-                    .into_iter()
-                    .map(|(pool, standing)| {
-                        let (offered, said) = match standing {
-                            InThePicker::Offered => (true, None),
-                            InThePicker::NotFinished(said) => (true, Some(said)),
-                            InThePicker::NotOffered(said) => (false, Some(said)),
-                        };
-                        PoolInPicker {
-                            pool,
-                            offered,
-                            said,
-                        }
-                    })
-                    .collect())
-            },
+            move || pools_in_the_picker(&config_root()?),
         )
         .await
     }

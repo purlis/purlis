@@ -629,18 +629,30 @@ enum Asked {
 
 /// Asks the app at `socket` which chat this process runs in. [`Unreached::AppGone`] where
 /// nothing listens there; [`Unreached::NotTheApp`] where what listens is not the app.
+///
+/// **A full app is waited for** (#8558): one that turns the connection away read none of the
+/// question, which is asked again on a new connection, as [`super::Asking::ask`] does.
 fn asked_at(socket: &Path, admitted: &Admit, within: Duration) -> Result<Asked, Unreached> {
-    let stream = match UnixStream::connect(socket) {
-        Ok(stream) => stream,
-        Err(why) => {
-            return Err(Unreached::AppGone(format!(
-                "nothing listens at {} ({why})",
-                socket.display()
-            )));
+    let began = std::time::Instant::now();
+    let mut pause = super::A_PLACE_IS_LOOKED_FOR_AFTER;
+    let (stream, told) = loop {
+        let stream = match UnixStream::connect(socket) {
+            Ok(stream) => stream,
+            Err(why) => {
+                return Err(Unreached::AppGone(format!(
+                    "nothing listens at {} ({why})",
+                    socket.display()
+                )));
+            }
+        };
+        admit(&stream, socket, admitted).map_err(|why| Unreached::NotTheApp(why.to_string()))?;
+        let told = whoami(&stream, within);
+        let full = matches!(&told, Err(why) if super::turned_away(&why.to_string()));
+        if !(full && super::waited_for_a_place(began, &mut pause, within)) {
+            break (stream, told);
         }
     };
-    admit(&stream, socket, admitted).map_err(|why| Unreached::NotTheApp(why.to_string()))?;
-    match whoami(&stream, within) {
+    match told {
         Ok(Told::Named(you)) => Ok(Asked::Named(Reached {
             chat: you.you_are,
             token: Some(ChatToken::from(you.token.as_str())),
@@ -649,8 +661,8 @@ fn asked_at(socket: &Path, admitted: &Admit, within: Duration) -> Result<Asked, 
         })),
         Ok(Told::InNone) => Ok(Asked::InNoChat),
         Ok(Told::InDoubt) => Ok(Asked::InDoubt),
-        // The app turned the question away (it serves as many connections as it may): it is
-        // there, said nothing that lets this process run, and is not asked again.
+        // The app turned the question away (it serves as many connections as it may, and the
+        // wait for a place ran out): it is there, and said nothing that lets this process run.
         Err(why) if why.kind() == io::ErrorKind::ConnectionRefused => {
             Err(Unreached::Refused(format!(
                 "the app at {} turned the question away ({why})",
@@ -682,12 +694,15 @@ fn whoami(stream: &UnixStream, within: Duration) -> io::Result<Told> {
     line.push(b'\n');
     stream.set_write_timeout(Some(within))?;
     stream.set_read_timeout(Some(within))?;
-    (&*stream).write_all(&line)?;
+    // An app that turned the connection away may have closed it before the question was
+    // written: what it said is still there to read.
+    let written = (&*stream).write_all(&line);
     // A byte at a time to the newline, so nothing past this answer is taken off the connection.
     let mut said = Vec::new();
     let mut one = [0u8; 1];
     loop {
         if (&*stream).read(&mut one)? == 0 {
+            written?;
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "the app closed the connection without answering",

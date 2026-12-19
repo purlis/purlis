@@ -89,7 +89,8 @@ pub enum About {
     },
     /// **The chat's merge the merge hold held** (#9463): request `number` of `repo`, which the
     /// person's press merged. Told only where the merge is not what the ask said
-    /// ([`Answer::MergedInto`], [`Answer::MergedUnconfirmed`]).
+    /// ([`Answer::MergedInto`], [`Answer::MergedUnconfirmed`]), or where the press found it
+    /// conflicts with its base and put its ask away ([`Answer::Conflicts`], #9845).
     Merge { repo: String, number: u64 },
 }
 
@@ -313,6 +314,10 @@ pub enum Answer {
     /// **A held merge the person pressed, which merged, but whose base could not be read after**
     /// (#9463), in these words: whether it merged into `asked` is not known.
     MergedUnconfirmed { asked: String, why: String },
+    /// **A held merge the person pressed, which the forge says conflicts with `base`** (#9845):
+    /// nothing was merged or queued, the ask was put away, and the remedy is to merge the base
+    /// in, push, and ask again at the new head.
+    Conflicts { base: String },
 }
 
 /// How a persona already holds a vault (#5801).
@@ -449,6 +454,14 @@ impl Outcome {
                 quoted_within(why, MOST_WITHDRAWN),
                 code(asked)
             ),
+            Answer::Conflicts { base } => format!(
+                "Put away, so nothing was merged or queued: the person pressed it, and the forge \
+                 says the request conflicts with its base {}, which it refuses to land — run \
+                 `purlis worktree update --merge` to merge {} into its branch, push, then ask \
+                 again at the new head.",
+                code(base),
+                code(base)
+            ),
             Answer::NotAnswered => "Nobody answered in time, so nothing was allowed and the ask \
                                     went — tell the person what needs it, or ask again when \
                                     they're back."
@@ -492,7 +505,7 @@ fn held_act_word(act: &str) -> String {
 }
 
 /// `name` in a code span: one line, with no backtick to close the span early.
-fn code(name: &str) -> String {
+pub(crate) fn code(name: &str) -> String {
     format!(
         "`{}`",
         crate::shown::one_line(&name.replace('`', ""), MOST_NAMED)

@@ -38,11 +38,12 @@ import { deleteKeySaid, onAMac, RENAME_KEY_SAID } from "./tabKeys";
  *    not say its name again. The menu says it once, as its own accessible name ({@link
  *    MenuDrawn.about}). A row keeps a name only when it is another thing's: *Go to steward 4*,
  *    *Merge into svc*.
- * 2. **A row's note is its tooltip and its description**, not a line under it. Two kinds of line
- *    stay under a row, and neither is ever cut: what a row that cannot be undone costs, and why
- *    a row cannot run.
- * 3. **Rows of one kind are one row that opens a submenu**: *Open*, *Ask*, *Stop*, *Curate*,
- *    *Move to*.
+ * 2. **A row's note is its tooltip and its description**, not a line under it. Three kinds of
+ *    line stay under a row, and none is ever cut: what a row that cannot be undone costs, why a
+ *    row cannot run, and what a row acts on or is asked to do where its words cannot say it (a
+ *    link's target, a curation action's `says`).
+ * 3. **Rows of one kind are one row that opens a submenu**: *Open*, *Ask*, *Restart*, *Stop*,
+ *    *Curate*, *Move to*.
  * 4. **The danger colour is for what cannot be undone**: a program ended, a thing deleted.
  * 5. **An ellipsis is the catalogue's**: a row has one exactly when its title does. A row that
  *    could only say what a press would do, such as *Switch to* on the tab in front, is left out.
@@ -132,6 +133,8 @@ type Dress = {
   /** Where it is drawn instead when it would be its submenu's only row: a submenu that opens to
    *  one row is that row behind an extra press. */
   alone?: Slot;
+  /** Its words there, where they are not its words in the submenu. */
+  aloneSaid?: string;
   /** Whether it cannot be undone. */
   danger?: boolean | ((offer: Offer) => boolean);
   warns?: string | ((offer: Offer) => string | undefined);
@@ -257,7 +260,38 @@ const DRESS: Readonly<Record<string, Dress>> = {
   "chat.network": { said: SAID.network, slot: "open", under: "open" },
   "chat.log": { said: SAID.chatLog, slot: "open", under: "open" },
   "needs.ignore": { said: SAID.ignore, slot: "open" },
-  "chat.restart": { said: SAID.restart, midTurn: SAID.restartMidTurn, slot: "run" },
+  // **Its Restart ▸** (#7612): its restart, and the one that switches its sandbox. The list stays
+  // ten rows at most (#4753), and a chat with one of them alone has that row and no submenu.
+  // None loses the conversation, so none is in the danger colour; what a restart without the
+  // sandbox gives up is the dialog's to say.
+  "chat.restart": {
+    said: SAID.restartChat,
+    aloneSaid: SAID.restart,
+    midTurn: SAID.restartMidTurn,
+    slot: "run",
+    under: "restart",
+    alone: "run",
+  },
+  "chat.unsandbox": {
+    said: SAID.restartWithoutSandbox,
+    slot: "run",
+    under: "restart",
+    alone: "run",
+  },
+  "chat.sandbox": { said: SAID.restartInSandbox, slot: "run", under: "restart", alone: "run" },
+  // **What a chat without the sandbox passes on to its tasks** (#7612 part 2): under Restart ▸,
+  // which keeps the list ten rows at most, since it too is about how the chat runs.
+  "chat.passon": {
+    said: (offer) =>
+      offer.does.verb === "passOn"
+        ? offer.does.run
+          ? SAID.passOnRun(offer.does.persona)
+          : SAID.passOnKeep(offer.does.persona)
+        : unnamed(offer),
+    slot: "run",
+    under: "restart",
+    alone: "run",
+  },
   // **The first way to stop it** (#7877): it ends the program at a turn boundary and keeps the
   // conversation, which Restart chat picks up again, so it is under Stop ▸ and, as rule 4 has it
   // for a row that loses nothing, in no danger colour. The list stays ten rows at most.
@@ -487,6 +521,7 @@ const plain = (offer: Offer, said: string, untipped?: true): RowDrawn => ({
   offer,
   said: withItsEllipsis(said, offer),
   danger: false,
+  target: offer.says,
   untipped,
 });
 
@@ -690,17 +725,24 @@ export function menuOf(what: MenuOn, offers: Catalogued): MenuDrawn {
       );
   }
 
-  // **No submenu of one row** where that row has a place of its own: it is drawn there instead.
+  // **No submenu of one row** where that row has a place of its own: it is drawn there instead,
+  // and where the submenu stood when that is the same group.
   for (const [key, sub] of subs) {
     const entries = sub.groups[0].entries;
     const only = entries.length === 1 ? entries[0] : undefined;
-    const alone = only?.kind === "row" ? DRESS[stemOf(only.offer.id)]?.alone : undefined;
+    const dress = only?.kind === "row" ? DRESS[stemOf(only.offer.id)] : undefined;
+    const alone = dress?.alone;
     if (only === undefined || alone === undefined) continue;
-    for (const slot of SLOTS) {
-      const at = slots[slot].indexOf(sub);
-      if (at !== -1) slots[slot].splice(at, 1);
+    const row: EntryDrawn = { ...only, said: dress?.aloneSaid ?? only.said };
+    const stood = slots[alone].indexOf(sub);
+    if (stood !== -1) slots[alone].splice(stood, 1, row);
+    else {
+      for (const slot of SLOTS) {
+        const at = slots[slot].indexOf(sub);
+        if (at !== -1) slots[slot].splice(at, 1);
+      }
+      slots[alone].push(row);
     }
-    slots[alone].push(only);
     subs.delete(key);
   }
 

@@ -15,6 +15,7 @@
 
 use crate::guardcaps::MAX_NESTING;
 use crate::shellseg::ansi_c_decode;
+use crate::shellsubst::Hashes;
 
 /// How many spellings [`spellings`] gives one word before it is too many to check.
 pub const MAX_SPELLINGS: usize = 64;
@@ -218,6 +219,17 @@ fn paren_end(src: &[char], from: usize, depth: usize) -> Option<usize> {
                     .find(|&j| src[j] == '\n')
                     .unwrap_or(src.len());
                 if src[k..end].iter().any(|c| matches!(c, ')' | '}' | '`')) {
+                    return None;
+                }
+                // Right past a `)` it may be word text ([`Hashes`]), which what follows it on
+                // its line is too: told apart only where a quote, an expansion, a heredoc or a
+                // `case` there would move the close (#9791).
+                let in_doubt = k > from && src[k - 1] == ')';
+                let moves = |c: &char| matches!(c, '\'' | '"' | '\\' | '$' | '<' | '(');
+                if in_doubt
+                    && (src[k..end].iter().any(moves)
+                        || src[k..end].windows(4).any(|w| w == ['c', 'a', 's', 'e']))
+                {
                     return None;
                 }
                 k = end;
@@ -650,6 +662,11 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
         return;
     }
     let mut dq = at.dq;
+    let hashes = if at.body || at.in_word {
+        Hashes::default()
+    } else {
+        Hashes::of(src)
+    };
     let mut heredocs: Vec<Heredoc> = Vec::new();
     let mut k = 0;
     while k < src.len() && !st.unread {
@@ -761,6 +778,14 @@ fn rewrite(src: &[char], depth: usize, at: Context, st: &mut Taking) {
                     }
                     _ => Some(end),
                 }
+            }
+            ('#', _) if syntax && !at.in_word && starts_a_word(src, k) && hashes.in_a_word(k) => {
+                // Word text right past a `)`: one part of the word before it.
+                st.lead.catch_up(st.out.as_bytes());
+                st.out.push('#');
+                st.lead.past_a_part(st.out.len());
+                k += 1;
+                continue;
             }
             ('#', _) if syntax && !at.in_word && starts_a_word(src, k) => {
                 // A comment, to the end of its line: its quotes are characters.
@@ -1585,5 +1610,20 @@ mod tests {
         ] {
             assert_eq!(with_defaults_taken(cmd), Err(LineUnread), "{cmd:?}");
         }
+    }
+
+    /// #9791: a default past a `#` that goes on with a word is one the shell takes, and one in a
+    /// comment is not.
+    #[test]
+    fn a_default_past_a_hash_that_goes_on_with_a_word_is_taken() {
+        assert_eq!(
+            with_defaults_taken("echo $(a)#b; ${x:-git} c"),
+            Ok(vec!["echo $(a)#b; git c".to_owned()])
+        );
+        assert_eq!(with_defaults_taken("(a)#b; ${x:-git} c"), Ok(Vec::new()));
+        // In a substitution, a quote after such a `#` leaves its close unread.
+        let text = |s: &str| s.chars().collect::<Vec<_>>();
+        assert_eq!(paren_end(&text("echo $(a)#b\n)"), 0, 0), Some(12));
+        assert_eq!(paren_end(&text("echo $(a)#'\n)"), 0, 0), None);
     }
 }

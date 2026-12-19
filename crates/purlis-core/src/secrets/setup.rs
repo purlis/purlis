@@ -976,7 +976,7 @@ pub fn create(ctx: &Ctx, req: &Request) -> Result<Marked, VaultError> {
             req.force,
             req.share,
         )?;
-        identity::forget(ctx, &replaced);
+        identity::forget_replaced(ctx, &req.name, &replaced);
         return Ok(with_unread(ctx, &was_read_through, Marked::default()));
     };
 
@@ -1026,7 +1026,7 @@ pub fn create(ctx: &Ctx, req: &Request) -> Result<Marked, VaultError> {
         Err(why) => return Err(undone(ctx, &before, &stored, why)),
     };
     identity::traced(ctx, &made);
-    let left = identity::forget(ctx, &replaced);
+    let left = identity::forget_replaced(ctx, &req.name, &replaced);
     if left > 0 {
         tracing::warn!(
             "purlis: {} of vault '{}' could not be deleted from {}",
@@ -1126,7 +1126,7 @@ pub fn change(
             None => config.shift_remove("account"),
         };
         registry::save_local(ctx, &local)?;
-        identity::forget(ctx, &replaced);
+        identity::forget_replaced(ctx, name, &replaced);
         return Ok(with_unread(ctx, &was, Marked::default()));
     };
 
@@ -1183,7 +1183,7 @@ pub fn change(
         Err(why) => return Err(undone(ctx, &before, &stored, why)),
     };
     identity::traced(ctx, &now);
-    identity::forget(ctx, &replaced);
+    identity::forget_replaced(ctx, name, &replaced);
     // The others are those bound as this vault WAS: to its variable, or to a kept token.
     let basis = if was.is_empty() {
         kept_sources()

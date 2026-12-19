@@ -329,6 +329,41 @@ fn a_run_starts_without_the_chats_variables_that_make_a_program_load_code() {
     assert_eq!(stdout(&frames), "[][][][][][][][][kept]\n");
 }
 
+/// A run at the floor on macOS connects over IPv4 by purlis's own settings, and never with the
+/// options its chat set; the full sandbox sets none.
+#[test]
+fn a_run_at_the_floor_on_macos_has_purlis_s_own_ipv4_settings() {
+    let project = project();
+    for (level, on_macos) in [
+        (
+            crate::sandbox::Level::Floor,
+            "[-Djava.net.preferIPv4Stack=true][1]\n",
+        ),
+        (crate::sandbox::Level::Full, "[][]\n"),
+    ] {
+        let mut want = wanted(
+            project.path(),
+            "team",
+            sh(r#"echo "[$JAVA_TOOL_OPTIONS][$DOTNET_SYSTEM_NET_DISABLEIPV6]""#),
+        );
+        want.env = vec!["X=TOKEN".into()];
+        want.environment.push((
+            "JAVA_TOOL_OPTIONS".into(),
+            "-javaagent:/work/mine.jar".into(),
+        ));
+        let mut asker = asker(project.path(), Some("devops"));
+        asker.confines.as_mut().expect("its sandbox").level = level;
+        let frames = served(&asker, want);
+        assert_eq!(frames.last(), Some(&Frame::Exit(0)), "{frames:?}");
+        let expected = if cfg!(target_os = "macos") {
+            on_macos
+        } else {
+            "[][]\n"
+        };
+        assert_eq!(stdout(&frames), expected, "{level:?}");
+    }
+}
+
 /// #2047: a brokered tool runs with an environment of its own. Of the chat's variables it keeps
 /// only the language, the terminal and the like: no home or settings folder, no file of
 /// settings and no program a chat names reaches the tool, and its `HOME` and `XDG_*` folders
@@ -4527,8 +4562,8 @@ impl Io for Piped {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> crate::secrets::Zeroizing<String> {
+        crate::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _prompt: &str) -> String {
         String::new()
@@ -5526,6 +5561,7 @@ fn a_value_sent_to_a_runner_is_recorded_on_the_desktop_by_its_keys_and_never_its
             vault: "team",
             pool: "builds",
             runner: "01JB0RUNNER0000000000000000",
+            standing: false,
         },
     );
 

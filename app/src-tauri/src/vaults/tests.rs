@@ -816,7 +816,13 @@ fn a_pasted_token_is_put_in_the_keyring_and_never_seen_in_the_app_environment() 
     // `identity_in_app_env` stays empty: no chat can read it from charter's process.
     let (dir, ctx) = team(&[]);
 
-    let put = put_identity(&ctx, "team", &SecretValue::from("ops_fixture-pasted-3f")).unwrap();
+    let put = put_identity(
+        &ctx,
+        "team",
+        None,
+        &SecretValue::from("ops_fixture-pasted-3f"),
+    )
+    .unwrap();
 
     assert_eq!(
         identity_of(&put),
@@ -924,7 +930,7 @@ fn a_token_pasted_for_a_vault_whose_token_was_nowhere_answers_with_its_secrets()
     let (_dir, ctx) = team(&[]);
     assert!(open(&ctx, "team").unwrap().refused.is_some());
 
-    let put = put_identity(&ctx, "team", &SecretValue::from(TOKEN)).unwrap();
+    let put = put_identity(&ctx, "team", None, &SecretValue::from(TOKEN)).unwrap();
 
     assert_eq!(put.refused, None, "{put:?}");
     assert_eq!(keys(&put), ["DEPLOY"]);
@@ -935,36 +941,32 @@ fn a_token_pasted_for_a_vault_whose_token_was_nowhere_answers_with_its_secrets()
     assert!(put.identity_in_app_env.is_empty(), "{put:?}");
 }
 
-/// #1528: a store whose replaced tokens could not all be removed from the keyring says how
-/// many in its answer, for the tab to say; one that removed them all says nothing.
+/// #1528: what a store replaced and could not remove is read from purlis's record each time
+/// the vault is opened, and only there.
 #[test]
-fn a_store_that_left_old_tokens_behind_says_how_many() {
+fn a_vault_with_an_item_left_behind_says_it_each_time_it_is_opened() {
     let (_dir, ctx) = team(&[]);
+    put_identity(&ctx, "team", None, &SecretValue::from(TOKEN)).unwrap();
+    assert!(open(&ctx, "team").unwrap().left_behind.is_empty());
 
-    let left = stored(
-        &ctx,
-        "team",
-        Ok(identity::Stored {
-            sources: vec!["OP_TEAM_TOKEN".into()],
-            left: 2,
-        }),
-    )
-    .unwrap();
-    let clean = stored(
-        &ctx,
-        "team",
-        Ok(identity::Stored {
-            sources: vec!["OP_TEAM_TOKEN".into()],
-            left: 0,
-        }),
-    )
-    .unwrap();
+    let mut local = registry::load_local(&ctx).unwrap();
+    local["vaults"]["team"]["config"][identity::LEFT] = serde_json::json!([{
+        "service": "purlis/@identity/0123456789abcdef",
+        "account": "OP_TEAM_TOKEN",
+        "why": "access denied",
+    }]);
+    registry::save_local(&ctx, &local).unwrap();
 
-    assert_eq!(left.left, Some(2), "{left:?}");
-    assert_eq!(clean.left, None, "{clean:?}");
-    assert_eq!(open(&ctx, "team").unwrap().left, None);
-    let refused = stored(&ctx, "team", Err(VaultError::new("the keyring is locked")));
-    assert_eq!(refused.unwrap_err(), "the keyring is locked");
+    let opened = open(&ctx, "team").unwrap();
+
+    assert_eq!(
+        opened.left_behind,
+        [VaultLeftItem {
+            service: "purlis/@identity/0123456789abcdef".into(),
+            account: "OP_TEAM_TOKEN".into(),
+            why: "access denied".into(),
+        }]
+    );
 }
 
 /// #1180: a vault with nothing moved under the access rule carries no note, however often
@@ -989,7 +991,7 @@ fn a_store_gives_no_other_vault_the_token_and_names_those_that_still_have_none()
     let (_dir, ctx) = team(&[]);
     alike(&ctx, "edge");
 
-    let put = put_identity(&ctx, "team", &SecretValue::from(TOKEN)).unwrap();
+    let put = put_identity(&ctx, "team", None, &SecretValue::from(TOKEN)).unwrap();
 
     assert_eq!(put.identity_unset_elsewhere, ["edge"]);
     let edge = open(&ctx, "edge").unwrap();
@@ -1002,7 +1004,7 @@ fn a_store_gives_no_other_vault_the_token_and_names_those_that_still_have_none()
     assert!(edge.identity_unset_elsewhere.is_empty(), "{edge:?}");
 
     // Put in from its own tab, it reads, and team has nothing left to point at.
-    let edge = put_identity(&ctx, "edge", &SecretValue::from(TOKEN)).unwrap();
+    let edge = put_identity(&ctx, "edge", None, &SecretValue::from(TOKEN)).unwrap();
     assert_eq!(edge.refused, None, "{edge:?}");
     assert!(
         open(&ctx, "team")
@@ -1016,7 +1018,7 @@ fn a_store_gives_no_other_vault_the_token_and_names_those_that_still_have_none()
 /// being read, and how many times `op` was run to find out.
 fn unread_with(script: &str) -> (VaultContents, usize) {
     let (dir, ctx) = team(&[]);
-    put_identity(&ctx, "team", &SecretValue::from(TOKEN)).unwrap();
+    put_identity(&ctx, "team", None, &SecretValue::from(TOKEN)).unwrap();
     let ran = op_now(&dir, script);
     let opened = open(&ctx, "team").unwrap();
     let runs = std::fs::read_to_string(ran)
@@ -1111,7 +1113,7 @@ fn a_failure_kind_is_the_one_the_core_diagnosed_never_one_a_name_spells() {
 #[test]
 fn a_pinned_program_that_is_gone_is_said_to_be_the_program() {
     let (dir, ctx) = team(&[]);
-    put_identity(&ctx, "team", &SecretValue::from(TOKEN)).unwrap();
+    put_identity(&ctx, "team", None, &SecretValue::from(TOKEN)).unwrap();
     std::fs::remove_file(dir.path().join("bin/op")).unwrap();
 
     let opened = open(&ctx, "team").unwrap();
@@ -1145,11 +1147,21 @@ fn no_answer_about_a_vault_that_cannot_be_read_carries_the_token() {
                         printf '%s\n' \"$OP_SERVICE_ACCOUNT_TOKEN\" >&2";
     let (dir, ctx) = team(&[]);
     let mut answers = vec![wire(&open(&ctx, "team")), wire(&list(&ctx))];
-    answers.push(wire(&put_identity(&ctx, "team", &SecretValue::from(TOKEN))));
+    answers.push(wire(&put_identity(
+        &ctx,
+        "team",
+        None,
+        &SecretValue::from(TOKEN),
+    )));
     let ran = op_now(&dir, &format!("{ECHO}; exit 1"));
     answers.push(wire(&open(&ctx, "team")));
     answers.push(wire(&list(&ctx)));
-    answers.push(wire(&put_identity(&ctx, "team", &SecretValue::from(TOKEN))));
+    answers.push(wire(&put_identity(
+        &ctx,
+        "team",
+        None,
+        &SecretValue::from(TOKEN),
+    )));
     assert!(
         ran.exists(),
         "the provider was never run, so it echoed nothing"
@@ -1159,7 +1171,12 @@ fn no_answer_about_a_vault_that_cannot_be_read_carries_the_token() {
     answers.push(wire(&list(&ctx)));
     // A keyring that cannot be written: the refusal comes with the token in hand.
     std::fs::write(ctx.state.join(keyring::STUB_FILE), "not json").unwrap();
-    answers.push(wire(&put_identity(&ctx, "team", &SecretValue::from(TOKEN))));
+    answers.push(wire(&put_identity(
+        &ctx,
+        "team",
+        None,
+        &SecretValue::from(TOKEN),
+    )));
     answers.push(wire(&open(&ctx, "team")));
     answers.extend(traced(&ctx).iter().map(ToString::to_string));
 

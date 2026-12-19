@@ -401,10 +401,12 @@ fn writes(profile: &purlis_linux_sandbox::profile::Profile, path: &str) -> bool 
 }
 
 fn reaches(profile: &purlis_linux_sandbox::profile::Profile, ip: &str, port: u16) -> bool {
-    use purlis_linux_sandbox::profile::{Op, Remote};
+    use purlis_linux_sandbox::profile::{Op, Remote, on_this_machine};
+    let ip = ip.parse().expect("an address");
     profile.allows(&Op::Connect(Remote::Ip {
-        ip: ip.parse().expect("an address"),
+        ip,
         port,
+        here: on_this_machine(ip, Some(&["192.168.1.7".parse().expect("an address")])),
     }))
 }
 

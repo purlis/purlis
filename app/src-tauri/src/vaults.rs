@@ -618,17 +618,36 @@ pub(crate) struct VaultContents {
     /// token however it was moved — the tab warns to relaunch charter without the export
     /// (#271 review, U3). Names only.
     pub identity_in_app_env: Vec<String>,
-    /// How many tokens a store replaced could not be removed from the keyring (#1528): only on
-    /// the answer to a token stored ([`put_identity`], [`move_identity`]), and only when some
-    /// were left. The new token is in place; nothing refers to these any more, and the tab says
-    /// so rather than leaving it to the log.
-    #[specta(optional)]
-    pub left: Option<u32>,
+    /// The keyring items a store replaced and could not remove (#1528), from purlis's record of
+    /// them, so the tab says so each time it opens until they are removed. Read with no keyring
+    /// question.
+    pub left_behind: Vec<VaultLeftItem>,
     /// The one note that purlis moved this vault's items under its access rule (ruling V90d,
     /// #1180), in the window's words ([`moved_note`]): carried by the first answer that reads
     /// the vault after a move, and by none after it.
     #[specta(optional)]
     pub note: Option<String>,
+}
+
+/// One keyring item a store replaced and could not remove: where it is, and the store's
+/// reason. Never a value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub(crate) struct VaultLeftItem {
+    pub service: String,
+    pub account: String,
+    pub why: String,
+}
+
+/// What purlis has written down as still to remove for `vault` ([`identity::left_behind`]).
+fn left_of(ctx: &Ctx, vault: &str) -> Vec<VaultLeftItem> {
+    identity::left_behind(ctx, vault)
+        .into_iter()
+        .map(|one| VaultLeftItem {
+            service: one.service,
+            account: one.account,
+            why: one.why,
+        })
+        .collect()
 }
 
 /// The one-time note that `vault`'s items were moved under purlis's access rule, as the window
@@ -805,7 +824,7 @@ pub(crate) fn open(ctx: &Ctx, vault: &str) -> Result<VaultContents, String> {
     // Taken once, under the vault's lock: the first answer after a move says it (#1180).
     let note = cmd::held_note(ctx, &v).map(|_| moved_note(&v.name));
     Ok(VaultContents {
-        left: None,
+        left_behind: left_of(ctx, &v.name),
         note,
         count: counted(secrets.len()),
         health,
@@ -1100,16 +1119,34 @@ pub(crate) fn clear_now(pasting: &std::sync::Mutex<Pasting>) -> Result<bool, Str
 }
 
 /// Put a token the operator pasted into the keyring for the vault's identity
-/// ([`identity::put_in_keyring`]), and answer with the vault as it now is. The token comes in
+/// ([`identity::put_in_keyring`], or [`identity::put_in_keyring_for`] where `variable` names
+/// one of several), and answer with the vault as it now is. The token comes in
 /// here and goes straight to the keyring: it never sits in the app's environment, so no chat can
 /// read it from there. The preferred path (#271 review, U3).
 pub(crate) fn put_identity(
     ctx: &Ctx,
     vault: &str,
+    variable: Option<&str>,
     token: &SecretValue,
 ) -> Result<VaultContents, String> {
     let v = cmd::provider(ctx, vault).map_err(message_of)?;
-    stored(ctx, vault, identity::put_in_keyring(ctx, &v, &token.0))
+    let kept = match variable {
+        Some(source) => identity::put_in_keyring_for(ctx, &v, source, &token.0),
+        None => identity::put_in_keyring(ctx, &v, &token.0),
+    };
+    stored(ctx, vault, kept)
+}
+
+/// Remove again the one item `(service, account)` a store replaced and could not remove
+/// ([`identity::remove_left`]), and answer with the vault as it now is.
+pub(crate) fn remove_left_item(
+    ctx: &Ctx,
+    vault: &str,
+    service: &str,
+    account: &str,
+) -> Result<VaultContents, String> {
+    identity::remove_left(ctx, vault, service, account).map_err(message_of)?;
+    open(ctx, vault)
 }
 
 /// Move the vault's identity token from charter's environment into the keyring
@@ -1122,17 +1159,15 @@ pub(crate) fn move_identity(ctx: &Ctx, vault: &str) -> Result<VaultContents, Str
     stored(ctx, vault, identity::move_to_keyring(ctx, &v))
 }
 
-/// The vault as it now is, after a token was stored for it, with how many of the tokens it
-/// replaced could not be removed from the keyring ([`VaultContents::left`], #1528).
+/// The vault as it now is, after a token was stored for it. What it replaced and could not
+/// remove is in [`VaultContents::left_behind`] (#1528).
 fn stored(
     ctx: &Ctx,
     vault: &str,
     answer: Result<identity::Stored, VaultError>,
 ) -> Result<VaultContents, String> {
-    let left = answer.map_err(message_of)?.left;
-    let mut contents = open(ctx, vault)?;
-    contents.left = (left > 0).then(|| u32::try_from(left).unwrap_or(u32::MAX));
-    Ok(contents)
+    answer.map_err(message_of)?;
+    open(ctx, vault)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1654,8 +1689,8 @@ impl Io for Kept {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> purlis_core::secrets::Zeroizing<String> {
+        purlis_core::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _prompt: &str) -> String {
         String::new()
@@ -1907,11 +1942,32 @@ pub(crate) async fn vault_identity_put(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
+    variable: Option<String>,
     token: SecretValue,
 ) -> Result<VaultContents, String> {
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
-        put_identity(ctx, &vault, &token)
+        put_identity(ctx, &vault, variable.as_deref(), &token)
     })
+    .await
+}
+
+/// Remove again a keyring item a store replaced and could not remove ([`remove_left_item`]).
+/// Names cross, never a value, and only an item purlis wrote down is removed.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn vault_identity_remove_left(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    vault: String,
+    service: String,
+    account: String,
+) -> Result<VaultContents, String> {
+    let ctx = ctx_of(&planes, &plane)?;
+    crate::answer(
+        "vault_identity_remove_left",
+        "removing the old token",
+        move || remove_left_item(&ctx, &vault, &service, &account),
+    )
     .await
 }
 

@@ -684,6 +684,23 @@ export const EVIDENCE_PUSHES = 60;
 
 const API = process.env.GITHUB_API_URL ?? "https://api.github.com";
 
+/** A call GitHub refused: its `status`, and the answer's text in the message. */
+export class CallError extends Error {
+  constructor(method, path, status, text) {
+    super(`${method} ${path}: ${status} ${text.slice(0, 300)}`);
+    this.method = method;
+    this.path = path;
+    this.status = status;
+    this.text = text;
+  }
+}
+
+/** Whether a refusal may pass if asked again: a 5xx, a 429, or a 403 that is a rate limit. A 403
+ *  for a permission the token lacks (#9895) answers the same however often it is asked. */
+export function retriable(status, text) {
+  return status >= 500 || status === 429 || (status === 403 && /rate limit/i.test(text));
+}
+
 async function call(path, { method = "GET", body, token } = {}) {
   for (let attempt = 1; ; attempt += 1) {
     const response = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
@@ -700,11 +717,11 @@ async function call(path, { method = "GET", body, token } = {}) {
     if (response.ok) return response.json();
     const text = await response.text();
     // A 502 or a secondary rate limit passes; anything else is the call's own fault.
-    if (attempt < 3 && (response.status >= 500 || response.status === 403 || response.status === 429)) {
+    if (attempt < 3 && retriable(response.status, text)) {
       await new Promise((resolve) => setTimeout(resolve, attempt * 10_000));
       continue;
     }
-    throw new Error(`${method} ${path}: ${response.status} ${text.slice(0, 300)}`);
+    throw new CallError(method, path, response.status, text);
   }
 }
 
@@ -1035,45 +1052,96 @@ async function keepQuarantine({ repo, token, flakes, issues, reportIssue, today 
     today,
   });
   let opened = 0;
+  const unproposed = [];
   if (proposals.length > 0) {
     const { default_branch: base } = await call(`/repos/${repo}`, { token });
+    const asking = (path, options) => call(path, { ...options, token });
     for (const proposal of proposals) {
       try {
-        const { object } = await call(`/repos/${repo}/git/ref/heads/${base}`, { token });
-        const file = await call(`/repos/${repo}/contents/ci/quarantine.toml?ref=${base}`, { token });
-        const text = appendEntry(Buffer.from(file.content, "base64").toString("utf8"), proposal);
-        await call(`/repos/${repo}/git/refs`, {
-          method: "POST",
-          body: { ref: `refs/heads/${proposal.branch}`, sha: object.sha },
-          token,
-        });
-        await call(`/repos/${repo}/contents/ci/quarantine.toml`, {
-          method: "PUT",
-          body: {
-            message: `${proposal.title} (#${proposal.ticket})`,
-            content: Buffer.from(text).toString("base64"),
-            sha: file.sha,
-            branch: proposal.branch,
-          },
-          token,
-        });
-        const pull = await call(`/repos/${repo}/pulls`, {
-          method: "POST",
-          body: { title: proposal.title, head: proposal.branch, base, body: proposal.body },
-          token,
-        });
-        await call(`/repos/${repo}/issues/${pull.number}/labels`, { method: "POST", body: { labels: [ISSUE_LABEL] }, token });
-        opened += 1;
+        const done = await proposeQuarantine({ call: asking, repo, base, proposal });
+        if (done.outcome === "opened") opened += 1;
+        else if (done.outcome === "closed-by-person")
+          console.log(`::notice title=ci-health quarantine::${proposal.id}: not proposed again, a person closed #${done.number}`);
+        else {
+          unproposed.push({ id: proposal.id, branch: done.branch });
+          console.log(`::notice title=ci-health quarantine::${proposal.id}: not proposed, GitHub Actions may not open pull requests; its change is on ${done.branch}`);
+        }
       } catch (error) {
-        // A branch left behind by a closed proposal answers 422 (it exists): that test waits for a
-        // person. Any other refusal (a token that cannot open pull requests) is named, and the rest go on.
-        const left = /git\/refs: 422 /.test(error.message);
-        console.log(`::${left ? "notice" : "warning"} title=ci-health quarantine::${proposal.id}: ${error.message.slice(0, 200)}`);
-        if (!left) process.exitCode = 1;
+        // Any other refusal is named, fails the run, and the rest go on.
+        console.log(`::warning title=ci-health quarantine::${proposal.id}: ${error.message.slice(0, 200)}`);
+        process.exitCode = 1;
       }
     }
   }
-  return { proposed: opened, prioritised: verdict.prioritise.length, red: verdict.red };
+  const summary = unproposedSummary(unproposed);
+  if (summary && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+  return { proposed: opened, unproposed: unproposed.length, prioritised: verdict.prioritise.length, red: verdict.red };
+}
+
+/** GitHub's answer when the repository does not let Actions open pull requests (#9895). */
+const isNotPermitted = (error) =>
+  error instanceof CallError && error.status === 403 && /not permitted to create or approve pull requests/i.test(error.text);
+
+/**
+ * One quarantine proposal, made through the API: a branch off `base` with the entry added to
+ * `ci/quarantine.toml`, and its pull request. A branch an earlier try left (its ref answers 422)
+ * is reused, and gets the entry only if it lacks it, unless a person closed a pull request from
+ * it: that decision stands (`closed-by-person`), and nothing is committed or asked. When the
+ * repository does not let Actions open pull requests, the change stays on its branch and the
+ * outcome says so (`not-permitted`): that setting is the person's, so it is said, not failed on.
+ * Any other refusal throws. `call(path, { method, body })` is GitHub's API.
+ */
+export async function proposeQuarantine({ call, repo, base, proposal }) {
+  const { object } = await call(`/repos/${repo}/git/ref/heads/${base}`);
+  let ref = base;
+  try {
+    await call(`/repos/${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${proposal.branch}`, sha: object.sha } });
+  } catch (error) {
+    if (!(error instanceof CallError && error.status === 422)) throw error;
+    // A person who closed this branch's pull request decided: the quarantine is not proposed again.
+    const owner = repo.split("/")[0];
+    const [closed] = await call(`/repos/${repo}/pulls?state=closed&head=${owner}:${proposal.branch}&per_page=1`);
+    if (closed) return { outcome: "closed-by-person", number: closed.number };
+    ref = proposal.branch;
+  }
+  const file = await call(`/repos/${repo}/contents/ci/quarantine.toml?ref=${ref}`);
+  const before = Buffer.from(file.content, "base64").toString("utf8");
+  const listed = parseQuarantine(before).some((entry) => entry.id === proposal.id);
+  if (!listed)
+    await call(`/repos/${repo}/contents/ci/quarantine.toml`, {
+      method: "PUT",
+      body: {
+        message: `${proposal.title} (#${proposal.ticket})`,
+        content: Buffer.from(appendEntry(before, proposal)).toString("base64"),
+        sha: file.sha,
+        branch: proposal.branch,
+      },
+    });
+  let pull;
+  try {
+    pull = await call(`/repos/${repo}/pulls`, {
+      method: "POST",
+      body: { title: proposal.title, head: proposal.branch, base, body: proposal.body },
+    });
+  } catch (error) {
+    if (isNotPermitted(error)) return { outcome: "not-permitted", branch: proposal.branch };
+    throw error;
+  }
+  await call(`/repos/${repo}/issues/${pull.number}/labels`, { method: "POST", body: { labels: [ISSUE_LABEL] } });
+  return { outcome: "opened", number: pull.number };
+}
+
+/** The run summary's lines for proposals Actions could not open: each test with its branch, for a person to open. */
+export function unproposedSummary(unproposed) {
+  if (unproposed.length === 0) return "";
+  return [
+    "",
+    "### Quarantine proposals not opened",
+    "",
+    "GitHub Actions may not open pull requests here (a repository setting), so these quarantine changes wait on their branches for a person to open:",
+    "",
+    ...unproposed.map(({ id, branch }) => `- \`${id}\` on \`${branch}\``),
+  ].join("\n");
 }
 
 async function main(argv) {
@@ -1115,7 +1183,7 @@ async function main(argv) {
       reportIssue: number,
       today: isoDay(Date.now()),
     });
-    console.log(`quarantine: ${kept.proposed} proposed, ${kept.prioritised} labelled for priority${kept.red ? ", RED" : ""}`);
+    console.log(`quarantine: ${kept.proposed} proposed, ${kept.unproposed} left on their branches, ${kept.prioritised} labelled for priority${kept.red ? ", RED" : ""}`);
   }
 }
 

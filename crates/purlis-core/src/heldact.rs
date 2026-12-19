@@ -85,8 +85,8 @@ mod tip;
 pub use adopt::{Adopted, NotAdopted, follow_published, published_as_approved};
 pub use ci::{
     ChangedFile, CiDiff, FetchingTrees, GITLAB_DEFAULT, GitTrees, MOST_DIFF, NoClone, PushCheck,
-    cannot_check_said, check_push, check_push_merged, check_push_since, check_push_vouched,
-    too_large_to_show,
+    behind_default_said, behind_default_why, cannot_check_said, check_push, check_push_merged,
+    check_push_since, check_push_vouched, too_large_to_show,
 };
 pub use handoff::{AsksWindow, Handoff, HeldContext, OwnedWorld};
 pub use holds::{
@@ -262,6 +262,12 @@ pub trait Trees: Send + Sync {
     /// or removed, with a rename read as the removal and the addition it is. An object the clone
     /// lacks is an error: there is no tree to compare.
     fn changed(&self, against: &HeadSha, tip: &HeadSha) -> Result<Vec<String>, String>;
+    /// **The best common ancestor of `tip` and `against`**, as `git merge-base` names it: where a
+    /// branch last took the default branch in (#8377). A store that cannot say has none, and a
+    /// push it reads is then held as any CI change is.
+    fn merge_base(&self, _tip: &HeadSha, _against: &HeadSha) -> Result<HeadSha, String> {
+        Err("no clone".to_owned())
+    }
     /// The patch of `paths` between the trees.
     fn patch(&self, against: &HeadSha, tip: &HeadSha, paths: &[String]) -> Result<String, String>;
     /// **The patch of `paths`, or `None` where it is more than `most` bytes**: what the ask can
@@ -517,10 +523,23 @@ pub enum Refused {
     /// A commit the push is compared with could not be read, so purlis could not look at what it
     /// changes, for this reason in purlis's words (#8243): trying again reads it again.
     CannotCheck(String),
-    /// The tip does not contain the commit the push would be made on, named here as the person
-    /// knows it (`main`, or the branch on the forge): one commit on it with the tip's files would
-    /// undo what it has that the tip lacks (#7690).
+    /// The tip does not contain the default branch's tip, named here (`main`), which the push of a
+    /// branch new to the forge would be made on: one commit on it with the tip's files would undo
+    /// what it has that the tip lacks (#7690).
     Behind(String),
+    /// The tip does not contain the branch's own tip on the forge, the branch named here, which
+    /// the push would be made on (#7690). Its CI files are compared with the default branch's tip
+    /// all the same (#9782).
+    BehindItsBranch(String),
+    /// The push to a branch that is on the forge differs from the default branch's CI files only
+    /// because that branch moved since the branch merged it (#8377): not the branch's change, so
+    /// nobody is asked, and the merge that clears it is said ([`behind_default_why`]).
+    BehindDefault {
+        /// The default branch, as the forge names it.
+        default: String,
+        /// The CI files that are only behind it, sorted.
+        files: Vec<String>,
+    },
     /// The host or the organization forbids the person forking the repo.
     ForkNotAllowed(Repo),
     /// The forge did not say, in its words.
