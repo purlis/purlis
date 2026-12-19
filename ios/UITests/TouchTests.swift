@@ -11,7 +11,9 @@ final class TouchTests: XCTestCase {
     @MainActor
     func testTheInboxSaysNoComputerIsPairedAndRustAnswers() {
         let page = opened()
-        XCTAssertTrue(page.staticTexts["No computer is paired with this phone"].exists)
+        XCTAssertTrue(
+            page.staticTexts["No computer is paired with this phone"].waitForExistence(timeout: 10))
+        XCTAssertTrue(page.buttons["Scan pairing code"].exists, "the inbox offers no way to pair")
         let version = page.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH 'Client protocol '")
         ).firstMatch
