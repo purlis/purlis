@@ -2809,15 +2809,26 @@ function App() {
       // One about a task that ended opens its line in Updates (#6005), whatever waits.
       if (to.update !== undefined) {
         const { update } = to;
-        setShowing({ at: "plane", plane });
-        setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, update }));
+        // Under Settings, it closes Settings first (#10012, `settings/leaving.ts`).
+        leaveSettingsFor({
+          plane,
+          go: () => {
+            setShowing({ at: "plane", plane });
+            setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, update }));
+          },
+        });
         return;
       }
       const asks = registry.held[plane] ?? [];
       const session = landsOn(to, (chat) => asks.some((ask) => ask.session === chat));
       if (session === undefined) return;
-      setShowing({ at: "plane", plane });
-      setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session }));
+      leaveSettingsFor({
+        plane,
+        go: () => {
+          setShowing({ at: "plane", plane });
+          setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session }));
+        },
+      });
     },
     [registry.held],
   );

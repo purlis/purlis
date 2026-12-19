@@ -821,3 +821,46 @@ describe("the title bar's chips", () => {
     expect(dimmed()).toBe(0);
   }, 60_000);
 });
+
+describe("a clicked notification", () => {
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("closes Settings, then lands in its project", async () => {
+    const core = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(core.asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    // The window is behind another app when the notification is clicked.
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    await core.say("asks-notified", { plane: rootOf(1), session: 1, update: "task-1" });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await settled(core.asked);
+
+    await waitFor(() => expect(cover()).toBeNull());
+    expect(projectInFront()).toBe(nameOf(1));
+  }, 60_000);
+});
+
+describe("the window's own lines", () => {
+  it("stand outside the cover while Settings covers the Inbox that lists them", async () => {
+    const { asked } = await aWindow(SHAPE, {
+      ...SETTINGS,
+      first_frame: () => ({ said: "purlis took 9 s to start.", relaunch: null }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /^Notices/ }));
+    const slow = () => document.querySelector('[data-cause="slow-start"]');
+    await waitFor(() => expect(slow()?.closest(".inbox-window-lines")).toBeTruthy());
+
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    // Under the title bar, where the cover leaves them in sight (D-LB-1's band).
+    await waitFor(() => expect(slow()?.closest('[data-at="band"]')).toBeTruthy());
+    expect(slow()?.isConnected).toBe(true);
+    expect(cover()?.contains(slow())).toBe(false);
+  }, 60_000);
+});
