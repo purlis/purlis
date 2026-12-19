@@ -240,8 +240,12 @@ pub struct Refused {
 }
 
 impl RunnerDispatches {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    /// What is held, under its lock; the record follows it as the lock is let go (#9928).
+    fn lock(&self) -> Locked<'_> {
+        Locked {
+            inner: self.held.lock().unwrap_or_else(PoisonError::into_inner),
+            record: &self.record,
+        }
     }
 
     /// Holds `wanted`, of a chat running as `from` on `pool`: its id, or why not. A move (no
@@ -415,7 +419,28 @@ impl RunnerDispatches {
     /// **Keeps the project's record of what waits and starts in `record`** (#9928), from now on
     /// as it changes.
     pub fn keep_record_in(&self, record: std::sync::Arc<crate::dispatchlost::Record>) {
-        let _ = (record, &self.record);
+        *self.record.lock().unwrap_or_else(PoisonError::into_inner) = Some(record);
+        drop(self.lock());
+    }
+
+    /// **The dispatches the last run left waiting or starting** (#9928), each with its chat's
+    /// session number now where that chat is open again: the record is emptied, and follows
+    /// what is held from now on.
+    pub fn told_lost(
+        &self,
+        session_of: impl Fn(&str) -> Option<u32>,
+    ) -> Vec<(u32, crate::dispatchlost::Waiting)> {
+        let Some(record) = self
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return Vec::new();
+        };
+        let lost = record.told(session_of);
+        drop(self.lock());
+        lost
     }
 
     /// Every dispatch held, oldest first.
@@ -525,6 +550,57 @@ impl RunnerDispatches {
             })
             .map(|one| chat_keep_id(one.kept_for, &one.pool))
             .collect()
+    }
+}
+
+/// **What is held, under its lock** ([`RunnerDispatches::lock`]): let go, it makes the project's
+/// record what waits and starts now (#9928), which writes only where that changed.
+struct Locked<'a> {
+    inner: std::sync::MutexGuard<'a, Inner>,
+    record: &'a Mutex<Option<std::sync::Arc<crate::dispatchlost::Record>>>,
+}
+
+impl std::ops::Deref for Locked<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for Locked<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        &mut self.inner
+    }
+}
+
+impl Drop for Locked<'_> {
+    fn drop(&mut self) {
+        let Some(record) = self
+            .record
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        let now: Vec<(u32, String, Option<String>, bool)> = self
+            .inner
+            .held
+            .iter()
+            .map(|one| {
+                let pool = match &one.wanted.runs_on {
+                    Some(StartChoice::Pool(pool)) => Some(pool.clone()),
+                    _ => one.pool.clone(),
+                };
+                (
+                    one.session,
+                    one.wanted.shown().unwrap_or_default(),
+                    pool,
+                    one.starting.is_some(),
+                )
+            })
+            .collect();
+        record.keep(&now);
     }
 }
 

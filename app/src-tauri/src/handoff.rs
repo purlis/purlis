@@ -4635,18 +4635,42 @@ fn tell_the_asker(
     how: purlis_core::handback::Answered,
     detail: &str,
 ) {
-    use purlis_core::handback::{self, For, Handback};
-
     // Its last word, whatever it is: no stage of its start is told after it (#9928).
-    if how != handback::Answered::Starting {
+    if how != purlis_core::handback::Answered::Starting {
         let (chat, task) = start_key(wanted);
         crate::startnotes::ended(chat, &task);
     }
-    let root = held.root();
-    let Some(asking) = held.chats().recorded_chat(wanted.chat) else {
+    let Some(task) = wanted.shown() else {
         return;
     };
-    let Some(task) = wanted.shown() else {
+    tell_chat(held, wanted.chat, task, how, detail);
+}
+
+/// **A dispatch the last run held for the person, or was starting, told to its chat as lost**
+/// (#9928, `crate::dispatchlost`): `chat` is its number now, `task` the name purlis's words gave
+/// it, and `detail` where it was when purlis closed.
+pub(crate) fn tell_lost(held: &Held, chat: u32, task: String, detail: &str) {
+    tell_chat(
+        held,
+        chat,
+        task,
+        purlis_core::handback::Answered::Lost,
+        detail,
+    );
+}
+
+/// [`tell_the_asker`]'s word, to chat `chat` of its task `task`.
+fn tell_chat(
+    held: &Held,
+    chat: u32,
+    task: String,
+    how: purlis_core::handback::Answered,
+    detail: &str,
+) {
+    use purlis_core::handback::{self, For, Handback};
+
+    let root = held.root();
+    let Some(asking) = held.chats().recorded_chat(chat) else {
         return;
     };
     let place = asking
@@ -4659,7 +4683,7 @@ fn tell_the_asker(
         from_workspace: place.clone(),
         to: held
             .chats()
-            .shown_name(wanted.chat)
+            .shown_name(chat)
             .unwrap_or_else(|| asking.name.clone()),
         to_workspace: place,
         // One line, within a report's bound: it is read back by the rule a report is.
@@ -4668,7 +4692,7 @@ fn tell_the_asker(
         answered: Some(how),
         stopped: None,
     };
-    if let Err(why) = handback::leave(root, For::Chat(wanted.chat), &word) {
+    if let Err(why) = handback::leave(root, For::Chat(chat), &word) {
         tracing::warn!("purlis: a chat was not told what became of its dispatch ({why})");
     }
 }

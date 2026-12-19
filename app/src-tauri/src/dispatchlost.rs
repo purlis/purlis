@@ -48,7 +48,14 @@ pub struct Waiting {
 impl Waiting {
     /// Where it was when purlis closed, in words.
     pub fn said(&self) -> String {
-        String::new()
+        match (&self.pool, self.starting) {
+            (Some(pool), true) => format!("it was starting on pool {pool}"),
+            (None, true) => "it was starting".to_owned(),
+            (Some(pool), false) => {
+                format!("it waited for the person's answer to start on pool {pool}")
+            }
+            (None, false) => "it waited for the person's answer".to_owned(),
+        }
     }
 }
 
@@ -128,15 +135,48 @@ impl Record {
     /// number now**, where that chat is open again; the record is emptied, and from now on it
     /// follows the dispatches. Once per run.
     pub fn told(&self, session_of: impl Fn(&str) -> Option<u32>) -> Vec<(u32, Waiting)> {
-        let _ = (session_of, take, &self.state, &self.id_of);
-        Vec::new()
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.0 {
+            return Vec::new();
+        }
+        let lost = take(&self.root);
+        state.0 = true;
+        state.1.clear();
+        lost.into_iter()
+            .filter_map(|one| Some((session_of(&one.chat)?, one)))
+            .collect()
     }
 
     /// **The record made what waits now**: each `(session, task, pool, starting)`. Written only
     /// where it changed, and only once [`Self::told`] has run. A chat with no lasting id is left
     /// out: nothing could name it after a restart.
     pub fn keep(&self, now: &[(u32, String, Option<String>, bool)]) {
-        let _ = (now, write);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.0 {
+            return;
+        }
+        let waiting: Vec<Waiting> = now
+            .iter()
+            .filter_map(|(session, task, pool, starting)| {
+                Some(Waiting {
+                    chat: (self.id_of)(*session)?,
+                    task: task.clone(),
+                    pool: pool.clone(),
+                    starting: *starting,
+                })
+            })
+            .take(MOST_WAITING)
+            .collect();
+        if waiting == state.1 {
+            return;
+        }
+        match write(&self.root, &waiting) {
+            Ok(()) => state.1 = waiting,
+            Err(why) => tracing::warn!(
+                "purlis: the record of the dispatches that wait was not written ({why}); a \
+                 restart would not tell their chats"
+            ),
+        }
     }
 }
 
