@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ChatLogRow, ChatLogSummary, StartProtection } from "./bindings";
+import { marked } from "./invisible";
 import { HARNESSES } from "./settings/harnesses";
 import { LEVEL_SAID } from "./settings/levels";
 import type { ViewRef } from "./tabs";
@@ -161,7 +162,11 @@ const ACTOR_SAID: Readonly<Record<string, string>> = {
  */
 export function protectionChangeSaid(row: Extract<ChatLogRow, { kind: "protection_changed" }>) {
   const what = row.change === "on" ? "The sandbox is back on" : "No sandbox for this run";
-  return `${what} · ${ACTOR_SAID[row.actor_kind] ?? "who made it is not known"}`;
+  const who = `${what} · ${ACTOR_SAID[row.actor_kind] ?? "who made it is not known"}`;
+  // **The reason the person typed** (#9813), quoted, on one line, its hidden characters shown as
+  // marks: their words, never markup or a line of the log's own.
+  const reason = row.reason?.replace(/\s+/g, " ").trim();
+  return reason === undefined || reason === "" ? who : `${who} · “${marked(reason, "marked")}”`;
 }
 
 /** What an ask of each group asked, as its row says it after "Asked you". */

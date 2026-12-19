@@ -405,6 +405,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The person's answer on whether a chat's tasks are passed its start without the sandbox
     // (#7612 part 2): it starts the tasks waiting on it, so only their press in the window.
     "answer_pass_on",
+    // The person's Cancel of one task waiting on that question (#9842): only their press.
+    "cancel_pass_on_task",
     "restart_chat",
     "resume_ended_chat",
     // A chat moved to or from a pool's runner (#2048): a new run where it moves.

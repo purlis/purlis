@@ -603,14 +603,17 @@ impl purlis_host::Hear for HookChannels {
             .records_turns
             .clone()
             .map(|reader| Arc::new(HostedTurns::new(path.to_path_buf(), reader)));
+        let begun = Arc::new(TurnsBegun::default());
         let relaying = Relaying::keeping(
             board.handing_on(hand_on),
             Keeping {
                 record: hook_lines_recorded(log.clone(), path),
                 heard_from: {
                     let turns = turns.clone();
+                    let begun = Arc::clone(&begun);
                     Box::new(move |chat, heard| {
                         spooled.heard_from(chat);
+                        begun.heard(chat, heard);
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
                         }
@@ -651,6 +654,7 @@ impl purlis_host::Hear for HookChannels {
             relaying,
             board,
             turns,
+            begun,
             reading: Mutex::new(Some(reading)),
         })))
     }
@@ -725,7 +729,77 @@ struct HookChannel {
     board: KeptBoard,
     /// Its chats' turns, where this host records them (#5427).
     turns: Option<Arc<HostedTurns>>,
+    /// How many turns each chat has begun, as its hooks said (#9764).
+    begun: Arc<TurnsBegun>,
     reading: Mutex<Option<crate::hookwire::Reading>>,
+}
+
+/// **How many turns each chat of a channel has begun**, by its own `UserPromptSubmit` hook
+/// (#9764): what a message from a phone names as the last turn it saw, so a message written to
+/// one turn is never handed to the next. In memory alone, from the channel's opening: a host
+/// started again counts from none, and says so by a view of its own.
+///
+/// A chat is counted only once its harness has been heard from, so a harness with no hooks is
+/// counted not at all. A sub-agent's turn is left out, and so is one a harness nested in the
+/// chat reports: the chat is its first harness, by its pid where it names one, else by its
+/// conversation.
+#[derive(Default)]
+struct TurnsBegun(Mutex<std::collections::HashMap<u32, Begun>>);
+
+/// One chat's count, and the harness it is the count of.
+struct Begun {
+    pid: Option<u32>,
+    conversation: crate::hookwire::Conversation,
+    turns: u64,
+}
+
+impl TurnsBegun {
+    fn heard(&self, chat: u32, heard: &crate::hookwire::relay::Heard) {
+        let crate::hookwire::relay::Heard::Report(report) = heard else {
+            return;
+        };
+        if report.agent.is_some() {
+            return;
+        }
+        let mut chats = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let begun = chats.entry(chat).or_insert_with(|| Begun {
+            pid: report.pid,
+            conversation: report.conversation.clone(),
+            turns: 0,
+        });
+        let its_own = match (begun.pid, report.pid) {
+            // The same harness, which may have cleared its conversation since.
+            (Some(was), Some(is)) => was == is,
+            (None, Some(is)) if begun.conversation == report.conversation => {
+                begun.pid = Some(is);
+                true
+            }
+            _ => begun.conversation == report.conversation,
+        };
+        if !its_own {
+            return;
+        }
+        begun.conversation = report.conversation.clone();
+        if report.event == crate::state::Event::UserPromptSubmit {
+            begun.turns += 1;
+        }
+    }
+
+    /// Chat `chat`'s count, where its harness has been heard from.
+    fn of(&self, chat: u32) -> Option<u64> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&chat)
+            .map(|begun| begun.turns)
+    }
+
+    fn forget(&self, chat: u32) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&chat);
+    }
 }
 
 impl purlis_host::Channel for HookChannel {
@@ -766,6 +840,7 @@ impl purlis_host::Channel for HookChannel {
     fn forget(&self, number: u32) {
         self.relaying.commits_nowhere(number);
         self.tokens.forget(number);
+        self.begun.forget(number);
         // Its turns' refs go with it (#5427).
         if let Some(turns) = &self.turns {
             turns.removed(number);
@@ -788,6 +863,10 @@ impl purlis_host::Channel for HookChannel {
                  drained at the next hold of its project"
             ));
         }
+    }
+
+    fn turns_begun(&self, number: u32) -> Option<u64> {
+        self.begun.of(number)
     }
 
     fn replied(&self, id: u64, reply: serde_json::Value) {

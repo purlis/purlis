@@ -2280,10 +2280,16 @@ export const commands = {
 	/**
 	 *  **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
 	 *  of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
-	 *  waiting on it. Their press in the window alone, audited before anything changes; the tasks
-	 *  waiting then start, and the asking chats are told.
+	 *  waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+	 *  is accepted; the tasks waiting then start, and the asking chats are told.
 	 */
-	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: string[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
+	answerPassOn: (plane: PlaneId, root: number, run: boolean, seen: number[]) => typedError<string, string>(__TAURI_INVOKE("answer_pass_on", { plane, root, run, seen })),
+	/**
+	 *  **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+	 *  never starts, and the chat that asked for it is told on its next turn. Their press in the
+	 *  window alone.
+	 */
+	cancelPassOnTask: (plane: PlaneId, root: number, id: number) => typedError<string, string>(__TAURI_INVOKE("cancel_pass_on_task", { plane, root, id })),
 	/**
 	 *  **Moves chat `session` to the runner of pool `to`, or here where `to` is `null`** (#2048):
 	 *  checked now, and prepared in the background while the chat keeps working; the window then
@@ -7146,6 +7152,14 @@ performing: string | null } |
  *  which draws exactly what the core read and hands back its digest (#7685).
  */
 { via: "held-act"; ask: number } | 
+/**
+ *  `answer_pass_on` for root chat `root`, running its tasks for Run and keeping them
+ *  sandboxed for Keep, sent `seen`, the numbers of the tasks the ask listed (#9839): the
+ *  core refuses it where those are not the tasks waiting now. `waiting` is those tasks, each
+ *  by its name and the start of its brief: a chat's words, which the row draws as a list of
+ *  its own, apart from purlis's question, never spliced into it.
+ */
+{ via: "pass-on"; root: number; seen: number[]; waiting: WaitingShown[] } | 
 /**  Nothing the window can send: the person answers in the chat. */
 { via: "in-its-pane" };
 
@@ -7755,7 +7769,13 @@ export type AskSource =
  *  changes CI files or a fork. The chat did not do it: the person's two presses make it,
  *  with their own sign-in, on its card in Asks (`HeldActAsks`).
  */
-"held-act";
+"held-act" | 
+/**
+ *  **The question about a chat's tasks' sandbox** (#7612 part 2, #9839): a chat the person
+ *  runs without the sandbox asks once whether its own persona's tasks run without it too.
+ *  Run asks a second time first, and Keep them sandboxed is one press.
+ */
+"pass-on";
 
 /**
  *  Every ask a project holds open, as the window lists them: the whole list each time, so the
@@ -8955,7 +8975,12 @@ at: string | null; cause: string; protection: StartProtection | null } |
  *  The chat's sandbox was lifted for a run (`off`) or put back on (`on`), and who did it:
  *  `actor_kind` `human`, `host` or `agent`, and the actor's word.
  */
-{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string } | 
+{ kind: "protection_changed"; at: string | null; change: string; actor_kind: string; actor: string; 
+/**
+ *  The reason the person typed for a lift (#9813): their words, drawn as inert text.
+ *  None where none was typed.
+ */
+reason: string | null } | 
 /**  The chat raised an ask, by its group's word. */
 { kind: "ask_raised"; at: string | null; ask: string } | 
 /**
@@ -15117,11 +15142,8 @@ export type PassOnShown = {
 	/**  The persona its tasks would run as. */
 	persona: string,
 	state: PassOnState,
-	/**
-	 *  The tasks waiting on its question, by their names, in the order they asked. Each a task's
-	 *  own name, drawn as text.
-	 */
-	waiting: string[],
+	/**  The tasks waiting on its question, in the order they asked: what an answer names back. */
+	waiting: WaitingShown[],
 	/**
 	 *  Why a policy keeps every task sandboxed here, in its own words: then nothing is asked and
 	 *  nothing is offered. Null where none does.
@@ -24037,6 +24059,19 @@ export type WaitingProject = {
 	plane: string,
 	chats: number,
 	views: number,
+};
+
+/**  **One task waiting on a root's question** (#9842), as the window lists it. */
+export type WaitingShown = {
+	/**  Its number in the question: what an answer names, and what marks it new in the list. */
+	id: number,
+	/**  The task's own name. A chat's words, drawn as text. */
+	name: string,
+	/**
+	 *  The start of its brief, as one line, so two tasks of one name are told apart. A chat's
+	 *  words, drawn as text.
+	 */
+	brief: string,
 };
 
 /**  A task waiting for disk (design §5.5). */

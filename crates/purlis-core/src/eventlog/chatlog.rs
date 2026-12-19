@@ -100,6 +100,9 @@ pub enum Row {
         actor_kind: String,
         /// The actor's own word under that kind (`operator`, `purlis`, `a chat`, ...).
         actor: String,
+        /// **The reason the person typed** for a lift (#9813), as its trust event keeps it: their
+        /// words, which the window draws as inert text. None where none was typed.
+        reason: Option<String>,
     },
     /// **An ask raised** (R-229): what waited on the person, by its group.
     AskRaised { at_ms: Option<u64>, ask: AskGroup },
@@ -275,6 +278,12 @@ pub fn rows(events: &[Event], chat: &str) -> Vec<Row> {
                 change: (if kind == SANDBOX_OFF { "off" } else { "on" }).to_owned(),
                 actor_kind: word("actor_kind"),
                 actor: word("actor"),
+                reason: event
+                    .body
+                    .get("reason")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|reason| !reason.trim().is_empty())
+                    .map(str::to_owned),
             }),
             stops::ASK_RAISED => {
                 read::<AskRaised>(event).map(|AskRaised { ask }| Row::AskRaised { at_ms, ask })

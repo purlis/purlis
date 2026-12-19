@@ -67,6 +67,7 @@ import { chainSaid, timeSaid, useSettledPlace } from "./inboxRowParts";
 import { askSeenKey, useSeenRow, type SeenRows } from "./seenRows";
 import { useChatsHere, useChatsSelect } from "./chatState";
 import { AskStanding } from "./AskStanding";
+import { PassOnRowTasks } from "./PassOnNotice";
 import type { Standing } from "./asksOrder";
 
 // **The Asks view's rows** (#1692, #5644; moved from `Inbox.tsx`): what one ask offers, and how it
@@ -155,6 +156,8 @@ export const ALLOW_OR_KEEP: ReadonlySet<Shown["source"]> = new Set<Shown["source
   "vault",
   "sandbox-expects",
   "persona-allow",
+  // The question about a chat's tasks' sandbox (#9839): Run them without it, or keep them.
+  "pass-on",
 ]);
 
 /** What one ask's row offers, decided once for its stops and its drawing. */
@@ -563,6 +566,7 @@ export const SOURCE_SAID: Record<Shown["source"], string> = {
   "trust-clones": "Asks you to trust clones purlis did not clone",
   "let-chat-push": "Asks to push a branch it has no record of",
   "held-act": "Asks you to approve a forge act it was not let do",
+  "pass-on": "Asks whether its tasks run without the sandbox too",
 };
 
 /** Why a task's question reached the person, as its row says it. */
@@ -1101,6 +1105,11 @@ export function Ask({
         {shape.decision && ask.run != null && <RunFacts run={ask.run} />}
         {/* Each clone it would trust, with its remote and when it was made (R-337). */}
         {ask.answer.via === "trust-clones" && <ClonesToTrust clones={ask.answer.clones} />}
+        {/* The tasks a question about a chat's tasks' sandbox answers for (#9842): a chat's
+              words, listed apart from purlis's question, each with its own Cancel. */}
+        {ask.answer.via === "pass-on" && (
+          <PassOnRowTasks plane={plane} root={ask.answer.root} waiting={ask.answer.waiting} />
+        )}
         {/* Why its Allow is missing: the lines it runs over, which its line put on one
               (#3502), and a character it holds that reads otherwise (SK-51). */}
         {shape.answers && (shape.lines !== undefined || shape.hidden !== undefined) && (

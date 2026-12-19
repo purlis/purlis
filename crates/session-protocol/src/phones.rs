@@ -13,6 +13,31 @@
 
 use serde::{Deserialize, Serialize};
 
+/// **The most bytes of a message a phone sends a chat** (1.117, #9764): what a message between
+/// chats is held to, so it is handed to the chat as one is.
+pub const MOST_MESSAGE_BYTES: usize = 4096;
+
+/// **A message the person sent a chat from a paired phone, for the window to deliver**
+/// ([`crate::session::Pushed::DeliverMessage`], 1.117, #9764), answered with
+/// [`crate::session::Command::MessageDelivered`]. The window hands it to the chat as data from
+/// the person, at the chat's next turn, by the chat's own hook, and types nothing of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageToDeliver {
+    pub question: u64,
+    /// The project the chat is in, by its id.
+    pub project: String,
+    /// The chat's number in its project.
+    pub chat: u32,
+    /// The id this host lists the chat by (never the chat's own id, ADR 0066), and the run the
+    /// phone saw it in: the window delivers it to no other.
+    pub program: String,
+    pub run: String,
+    /// Who sent it: `phone:<its device id>`.
+    pub by: String,
+    /// The message, at most [`MOST_MESSAGE_BYTES`], with no control character but a line's end.
+    pub words: String,
+}
+
 /// **The phones paired with this host, as it stands**: what `phones` answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhonesNow {

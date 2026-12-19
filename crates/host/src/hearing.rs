@@ -101,6 +101,12 @@ pub trait Channel: Send + Sync + 'static {
     fn undo_turn(&self, _turn: &TurnToUndo) -> Result<Answer, Refusal> {
         Err(crate::hosting::records_no_turns())
     }
+    /// **How many turns chat `number` has begun**, by its own hooks, since this channel was
+    /// opened or the number was last let go of (#9764): what a phone's message names as the last
+    /// turn it saw. None where the channel counts none.
+    fn turns_begun(&self, _number: u32) -> Option<u64> {
+        None
+    }
 }
 
 /// **A turn a window asks the host to undo** (1.78, #5427): turn `number` of chat `chat`, in

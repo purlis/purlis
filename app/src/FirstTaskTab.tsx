@@ -49,14 +49,21 @@ export interface FirstTaskDoes {
 }
 
 /**
- * The repo and the workspace a clone's folder is of: `workspaces/<workspace>/repos/<repo>` in the
- * project's layout, or `workspaces/<workspace>/<repo>` for a clone made before it. A workspace may
- * itself be named `repos`, so the folder over it says which.
+ * The repo and the workspace a clone's folder is of, read from the project's root `root` down
+ * (#9813): `workspaces/<workspace>/repos/<repo>` in the project's layout, or
+ * `workspaces/<workspace>/<repo>` for a clone made before it. Read from the root, a workspace
+ * named `repos` or `workspaces` is read as itself. A folder outside the root's `workspaces` has
+ * no place.
  */
-function placeOf(clone: string): { repo?: string; workspace?: string } {
-  const [repo, parent, above] = clone.split(/[\\/]/).filter(Boolean).reverse();
-  const inRepos = parent === "repos" && above !== undefined && above !== "workspaces";
-  return { repo, workspace: inRepos ? above : parent };
+export function placeOf(folder: string, root: string): { repo?: string; workspace?: string } {
+  const parts = (path: string) => path.split(/[\\/]/).filter(Boolean);
+  const under = parts(root);
+  const all = parts(folder);
+  if (under.some((part, at) => all[at] !== part)) return {};
+  const [top, workspace, next, repo, ...more] = all.slice(under.length);
+  if (top !== "workspaces" || workspace === undefined || next === undefined) return {};
+  if (repo === undefined) return { workspace, repo: next };
+  return next === "repos" && more.length === 0 ? { workspace, repo } : {};
 }
 
 /**
@@ -159,7 +166,7 @@ export function FirstTaskTab({
   // remembers, each with the command that shows its diff (#945).
   useEffect(() => {
     let gone = false;
-    const { repo, workspace } = placeOf(clone);
+    const { repo, workspace } = placeOf(clone, plane);
     if (!repo || !workspace) return;
     void commands
       .firstTaskStarted(plane, workspace, repo)
@@ -183,7 +190,7 @@ export function FirstTaskTab({
   }, [plane, clone, again]);
 
   const runs = does?.runs[clone] ?? {};
-  const { repo: repoName, workspace: inWorkspace } = placeOf(clone);
+  const { repo: repoName, workspace: inWorkspace } = placeOf(clone, plane);
   const explain = repoName && inWorkspace ? does?.explains?.(inWorkspace, repoName) : undefined;
   const profiles = options?.profiles ?? [];
   const chosen = (run: number): ProfileRow | undefined => {
