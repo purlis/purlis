@@ -232,6 +232,10 @@ pub struct PoolSetupShown {
     /// reads this once it is on `main`.
     #[specta(optional)]
     pub pool_state: Option<PoolSetupPoolState>,
+    /// **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+    /// machine`), or the host of a pool on another machine, for the Pool step to name.
+    #[specta(optional)]
+    pub machine: Option<String>,
 }
 
 /// **A pool's state, as the status bar reads it** (#7191): `unreachable`, `refused`,
@@ -284,6 +288,7 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
         fingerprint: key.fingerprint.clone(),
     };
     PoolSetupShown {
+        machine: Some(setup.machine.clone()),
         pool: setup.pool.clone(),
         name,
         noticed,
@@ -1650,34 +1655,15 @@ pub async fn pool_setup_pool(name: String) -> Result<(), String> {
     }
 }
 
-/// **Add a pool** (#6256): starts a new pool's setup, unless one was started and not finished.
-/// `true` where setup goes on with that one, for the tab to say so with Start over.
+/// **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
+/// left unfinished; a pool such a setup made is offered on its own row in Pools.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_add() -> Result<bool, String> {
+pub async fn pool_setup_add() -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_add", "starting a new pool", || {
-            purlis_core::poolsetup::start_adding(&config_root()?)
-                .map(|found| found == purlis_core::poolsetup::Adding::Continuing)
-                .map_err(|why| why.to_string())
-        })
-        .await
-    }
-    #[cfg(not(unix))]
-    {
-        Err(crate::dockerpools::NOT_HERE.to_owned())
-    }
-}
-
-/// **Start over** (#6256): forgets the unfinished setup, and keeps any pool it made.
-#[tauri::command]
-#[specta::specta]
-pub async fn pool_setup_start_over() -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        crate::answer("pool_setup_start_over", "starting over", || {
-            purlis_core::poolsetup::start_over(&config_root()?).map_err(|why| why.to_string())
+            purlis_core::poolsetup::start_adding(&config_root()?).map_err(|why| why.to_string())
         })
         .await
     }
@@ -1775,7 +1761,7 @@ pub struct PoolSetupProfileSize {
     pub in_use: bool,
 }
 
-/// A limit a profile is over.
+/// A limit a profile, or a workspace's code (#9925), is over.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupOver {
     /// The limit's key, as `pool_limit_set` takes it.
@@ -1895,6 +1881,62 @@ pub async fn pool_setup_sizes(
         let _ = (root, pool);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
+}
+
+/// **This workspace's code against pool `pool`'s limit** (#9925), Try it's: what the clones of
+/// `workspace` keep, or of the project's first workspace where the tab is filed in none, and,
+/// where that is over the pool's Largest code sent to a runner, the limit hit. None where the
+/// project has no workspace. It changes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn pool_setup_code_size(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    pool: String,
+    workspace: Option<String>,
+) -> Result<Option<PoolSetupCodeSize>, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    #[cfg(unix)]
+    {
+        crate::answer("pool_setup_code_size", "measuring your code", move || {
+            let Some((workspace, _)) = workspace_to_try(&root, workspace.as_deref()) else {
+                return Ok(None);
+            };
+            let mib = purlis_core::poolsetup::codesize::of_workspace(&root, &workspace)
+                .map_err(|why| why.to_string())?;
+            let over =
+                purlis_core::poolsetup::codesize::over_the_limit(&config_root()?, &pool, mib)
+                    .map_err(|why| why.to_string())?;
+            Ok(Some(PoolSetupCodeSize {
+                workspace,
+                mib: small(mib),
+                over: over.map(|hit| PoolSetupOver {
+                    key: hit.limit.limit().key.to_owned(),
+                    said: hit.said(),
+                    raise_to: hit.suggested.map(small),
+                    older_runner: None,
+                }),
+            }))
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, pool, workspace);
+        Err(crate::dockerpools::NOT_HERE.to_owned())
+    }
+}
+
+/// **A workspace's code against a pool's limit** (#9925): what its clones keep, and the limit it
+/// is over, where it is.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupCodeSize {
+    /// The workspace measured.
+    pub workspace: String,
+    /// What its clones keep, in MiB: the most a send of their whole history carries.
+    pub mib: u32,
+    /// The pool's Largest code sent to a runner, where `mib` is over it.
+    pub over: Option<PoolSetupOver>,
 }
 
 /// **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`

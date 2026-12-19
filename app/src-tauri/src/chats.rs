@@ -3172,6 +3172,37 @@ impl Chats {
         Ok(session)
     }
 
+    /// **A chat started on a pool's runner proves the pool's setup** (#9925), as Try it's chat
+    /// does: the pool a chat in `workspace` started with `runs_on` is routed to counts as tried, so Pools offers no Finish setup on it. Kept only the first time.
+    /// What can't be kept is logged, and the chat goes on.
+    #[cfg(unix)]
+    fn its_pool_was_tried(
+        &self,
+        workspace: Option<&str>,
+        runs_on: Option<&purlis_core::machine::StartChoice>,
+    ) {
+        let (Some(config), Some(pool)) =
+            (&self.pools_in, self.sessions.pool_for(workspace, runs_on))
+        else {
+            return;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if let Err(why) = purlis_core::poolsetup::chat_started_on(config, &pool, at) {
+            tracing::warn!("purlis: pool {pool} was not kept as tried ({why})");
+        }
+    }
+
+    /// [`Self::its_pool_was_tried`]: pools run on Unix alone.
+    #[cfg(not(unix))]
+    fn its_pool_was_tried(
+        &self,
+        _workspace: Option<&str>,
+        _runs_on: Option<&purlis_core::machine::StartChoice>,
+    ) {
+    }
+
     /// **What the window says where `chat` may not start in its branch folder** (A2.3, R-127,
     /// UI.8): purlis is removing it, or whether it is cannot be told (fail closed). `None` for a
     /// chat outside a branch folder, or one free to start there.
@@ -7294,6 +7325,7 @@ impl Chats {
                             runner_or_its_pool(composed.runner),
                         )
                     });
+                    self.its_pool_was_tried(workspace.as_deref(), chat.runs_on.as_ref());
                     Ok(composed.number)
                 })
                 .map_err(|why| {

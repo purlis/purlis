@@ -325,3 +325,69 @@ describe("TryStep", () => {
     expect(calls.filter((call) => call.cmd === "pool_setup_try")).toHaveLength(2);
   });
 });
+
+describe("TryStep's measure of this workspace's code (#9925)", () => {
+  const over = {
+    workspace: "smart-ide",
+    mib: 2550,
+    over: {
+      key: "codeSize",
+      said: "it needs 2550 MiB, over this pool's limit of 1024 MiB (Largest code sent to a runner): raise it to 3200 MiB",
+      raise_to: 3200,
+      older_runner: null,
+    },
+  };
+
+  it("measures the workspace the tab is filed in, against the pool", async () => {
+    const calls = core({ pool_setup_code_size: () => null });
+    draw(READY, "web");
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_code_size")?.args).toEqual({
+        plane: "p",
+        pool: "dev-box",
+        workspace: "web",
+      }),
+    );
+  });
+
+  it("says nothing where the code fits the pool's limit", async () => {
+    const calls = core({ pool_setup_code_size: () => ({ ...over, over: null }) });
+    draw(READY);
+    await waitFor(() =>
+      expect(calls.some((call) => call.cmd === "pool_setup_code_size")).toBe(true),
+    );
+    expect(screen.queryByText(/code is over/)).toBeNull();
+  });
+
+  it("offers the limit that holds code over it, and raises it on a press", async () => {
+    let raised = false;
+    const calls = core({
+      pool_setup_code_size: () => (raised ? { ...over, over: null } : over),
+      pool_limit_set: () => {
+        raised = true;
+        return null;
+      },
+    });
+    draw(READY);
+    expect(await screen.findByText("smart-ide's code is over dev-box's limit")).toBeTruthy();
+    expect(screen.getByText(/It needs 2550 MiB, over this pool's limit of 1024 MiB/)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Raise the limit to 3200 MiB" }));
+
+    await waitFor(() => expect(screen.queryByText(/code is over/)).toBeNull());
+    expect(calls.find((call) => call.cmd === "pool_limit_set")?.args).toEqual({
+      pool: "dev-box",
+      key: "codeSize",
+      value: 3200,
+    });
+  });
+
+  it("still says code over the most a limit can be, with nothing to raise it to", async () => {
+    core({
+      pool_setup_code_size: () => ({ ...over, over: { ...over.over, raise_to: null } }),
+    });
+    draw(READY);
+    expect(await screen.findByText("smart-ide's code is over dev-box's limit")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Raise the limit/ })).toBeNull();
+  });
+});

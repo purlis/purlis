@@ -66,6 +66,10 @@ pub struct PoolRow {
     /// has it; left out for the rest, which have no forward to open.
     #[specta(optional)]
     pub warms_on_open: Option<bool>,
+    /// **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+    /// Finish setup. Left out once one has.
+    #[specta(optional)]
+    pub unfinished: Option<bool>,
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -416,8 +420,9 @@ pub(crate) fn shown(limits: Limits) -> PoolLimitsShown {
 }
 
 #[cfg(unix)]
-fn row(pool: &Pool) -> PoolRow {
+fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow {
     PoolRow {
+        unfinished: unfinished.contains(pool.name()).then_some(true),
         name: pool.name().to_owned(),
         image: pool.image().as_str().to_owned(),
         limits: shown(pool.limits()),
@@ -519,11 +524,13 @@ fn config_root() -> Result<std::path::PathBuf, String> {
 #[cfg(unix)]
 /// The pools on `config`.
 pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
+    // What can't be read offers no Finish: the rows still draw.
+    let unfinished = purlis_core::poolsetup::unfinished(config).unwrap_or_default();
     Ok(PoolsShown {
         pools: purlis_core::runners::pools(config)
             .map_err(|why| why.to_string())?
             .iter()
-            .map(row)
+            .map(|pool| row(pool, &unfinished))
             .collect(),
         defaults: shown(Limits::default()),
         suspend_after: after_shown(purlis_core::dockerpool::SUSPEND_AFTER),
@@ -586,7 +593,11 @@ pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
         .map_err(|finding| purlis_core::poolsetup::connect_said(&finding))?;
     purlis_core::pools::add(&machine.config, &docker, pool, &desktop)
         .map_err(|why| refused_said(&why.to_string()))?;
-    Ok(row(pool))
+    // A pool just added has had no chat yet: its setup is unfinished.
+    Ok(row(
+        pool,
+        &std::collections::BTreeSet::from([pool.name().to_owned()]),
+    ))
 }
 
 /// **What a pool's Remove came to**: removed, with what could not be removed where something

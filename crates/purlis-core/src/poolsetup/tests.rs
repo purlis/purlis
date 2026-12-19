@@ -1313,7 +1313,7 @@ fn adding_a_pool_after_a_finished_setup_starts_a_new_one_with_nothing_filled_in(
     let config = tempfile::tempdir().unwrap();
     a_setup_finished_on(config.path(), "dev-box");
 
-    assert_eq!(start_adding(config.path()).unwrap(), Adding::New);
+    start_adding(config.path()).unwrap();
 
     let found = resumed(&here(config.path())).unwrap();
     assert_eq!((found.setup.pool, found.name), (None, None));
@@ -1340,28 +1340,43 @@ fn a_finished_pool_keeps_its_proof_and_skips_when_a_new_setup_starts() {
 }
 
 #[test]
-fn adding_a_pool_while_a_new_one_is_unfinished_continues_it() {
+fn adding_a_pool_while_another_setup_is_unfinished_starts_a_new_one_at_the_first_step() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_kept(config.path(), "dev-box");
+    choose_kind(config.path(), Kind::Docker).unwrap();
+    choose_pool(config.path(), "dev-box").unwrap();
+
+    start_adding(config.path()).unwrap();
+
+    let found = resumed(&here(config.path())).unwrap();
+    assert_eq!((found.setup.pool, found.name), (None, None));
+    assert_eq!(found.setup.at, Some(StepId::Where));
+    assert_eq!(found.setup.others, ["dev-box"], "the pool stays");
+}
+
+#[test]
+fn a_pool_whose_setup_was_left_unfinished_is_offered_to_finish_beside_a_new_setup() {
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "dev-box");
     choose_pool(config.path(), "dev-box").unwrap();
+    a_setup_finished_on(config.path(), "builds");
 
-    assert_eq!(start_adding(config.path()).unwrap(), Adding::Continuing);
+    start_adding(config.path()).unwrap();
+
     assert_eq!(
-        resumed(&here(config.path())).unwrap().setup.pool.as_deref(),
-        Some("dev-box")
+        unfinished(config.path()).unwrap(),
+        BTreeSet::from(["dev-box".to_owned()])
     );
 }
 
 #[test]
-fn adding_a_pool_with_only_a_name_typed_continues_with_the_name() {
+fn adding_a_pool_with_only_a_name_typed_starts_a_new_one_with_no_name() {
     let config = tempfile::tempdir().unwrap();
     choose_name(config.path(), Some("dev-box")).unwrap();
 
-    assert_eq!(start_adding(config.path()).unwrap(), Adding::Continuing);
-    assert_eq!(
-        resumed(&here(config.path())).unwrap().name.as_deref(),
-        Some("dev-box")
-    );
+    start_adding(config.path()).unwrap();
+
+    assert_eq!(resumed(&here(config.path())).unwrap().name, None);
 }
 
 #[test]
@@ -1369,23 +1384,51 @@ fn adding_a_pool_with_only_docker_chosen_starts_at_where() {
     let config = tempfile::tempdir().unwrap();
     choose_kind(config.path(), Kind::Docker).unwrap();
 
-    assert_eq!(start_adding(config.path()).unwrap(), Adding::New);
+    start_adding(config.path()).unwrap();
+
     assert_eq!(read_choices(config.path()).unwrap().kind, None);
 }
 
 #[test]
-fn starting_over_forgets_the_unfinished_setup_and_keeps_its_pool() {
+fn a_pool_that_has_started_a_chat_counts_as_tried() {
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "dev-box");
-    choose_kind(config.path(), Kind::Docker).unwrap();
     choose_pool(config.path(), "dev-box").unwrap();
 
-    start_over(config.path()).unwrap();
+    chat_started_on(config.path(), "dev-box", 7).unwrap();
 
-    let found = resumed(&here(config.path())).unwrap();
-    assert_eq!((found.setup.pool, found.name), (None, None));
-    assert_eq!(found.setup.others, ["dev-box"], "the pool stays");
-    assert_eq!(start_adding(config.path()).unwrap(), Adding::New);
+    assert_eq!(
+        read_choices(config.path()).unwrap().tried.get("dev-box"),
+        Some(&7)
+    );
+    assert!(unfinished(config.path()).unwrap().is_empty());
+}
+
+#[test]
+fn a_chat_started_on_a_pool_already_tried_writes_nothing() {
+    let config = tempfile::tempdir().unwrap();
+    a_setup_finished_on(config.path(), "dev-box");
+    let file = config.path().join(CHOICES_FILE);
+    let before = std::fs::read(&file).unwrap();
+
+    chat_started_on(config.path(), "dev-box", 9).unwrap();
+
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn a_chat_started_on_a_pool_this_machine_does_not_keep_records_nothing() {
+    let config = tempfile::tempdir().unwrap();
+
+    chat_started_on(config.path(), "gone", 9).unwrap();
+
+    assert!(read_choices(config.path()).unwrap().tried.is_empty());
+}
+
+#[test]
+fn a_pool_on_this_machine_says_its_runner_is_on_this_machine() {
+    let setup = of(Kind::Docker, &facts(Engine::Ready), &Choices::default());
+    assert_eq!(setup.machine, this_machine());
 }
 
 #[test]
@@ -1509,7 +1552,7 @@ mod the_plugin_folder_typed {
             },
         )
         .unwrap();
-        start_over(config.path()).unwrap();
+        start_adding(config.path()).unwrap();
         assert_eq!(read_choices(config.path()).unwrap().plugin_dir, None);
     }
 }

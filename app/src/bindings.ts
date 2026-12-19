@@ -4874,12 +4874,10 @@ export const commands = {
 	/**  **Keeps that this setup goes on with pool `name`**, once it has made it. */
 	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
 	/**
-	 *  **Add a pool** (#6256): starts a new pool's setup, unless one was started and not finished.
-	 *  `true` where setup goes on with that one, for the tab to say so with Start over.
+	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
+	 *  left unfinished; a pool such a setup made is offered on its own row in Pools.
 	 */
-	poolSetupAdd: () => typedError<boolean, string>(__TAURI_INVOKE("pool_setup_add")),
-	/**  **Start over** (#6256): forgets the unfinished setup, and keeps any pool it made. */
-	poolSetupStartOver: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_start_over")),
+	poolSetupAdd: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_add")),
 	/**
 	 *  **The command that does what the Pool step's button would do with `adding`**: See what this
 	 *  does, from the value the button sends (Q30). It reads nothing and changes nothing.
@@ -4922,6 +4920,13 @@ export const commands = {
 	 *  one link can tell (#4719). It changes nothing.
 	 */
 	poolSetupSizes: (plane: PlaneId, pool: string) => typedError<PoolSetupSizes, string>(__TAURI_INVOKE("pool_setup_sizes", { plane, pool })),
+	/**
+	 *  **This workspace's code against pool `pool`'s limit** (#9925), Try it's: what the clones of
+	 *  `workspace` keep, or of the project's first workspace where the tab is filed in none, and,
+	 *  where that is over the pool's Largest code sent to a runner, the limit hit. None where the
+	 *  project has no workspace. It changes nothing.
+	 */
+	poolSetupCodeSize: (plane: PlaneId, pool: string, workspace: string | null) => typedError<PoolSetupCodeSize | null, string>(__TAURI_INVOKE("pool_setup_code_size", { plane, pool, workspace })),
 	/**
 	 *  **Keeps that the person skipped step `step` on pool `pool`, or takes the skip back.** Refused
 	 *  for a step the ones after it need.
@@ -16470,6 +16475,11 @@ export type PoolRow = {
 	 *  has it; left out for the rest, which have no forward to open.
 	 */
 	warms_on_open?: boolean | null,
+	/**
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
+	 *  Finish setup. Left out once one has.
+	 */
+	unfinished?: boolean | null,
 };
 
 /**  One step's next action. */
@@ -16512,6 +16522,19 @@ export type PoolSetupCheckTook = {
 	cause: string,
 	took_ms: number | null,
 	waiting_on: string | null,
+};
+
+/**
+ *  **A workspace's code against a pool's limit** (#9925): what its clones keep, and the limit it
+ *  is over, where it is.
+ */
+export type PoolSetupCodeSize = {
+	/**  The workspace measured. */
+	workspace: string,
+	/**  What its clones keep, in MiB: the most a send of their whole history carries. */
+	mib: number,
+	/**  The pool's Largest code sent to a runner, where `mib` is over it. */
+	over: PoolSetupOver | null,
 };
 
 /**  The kubeconfig's contexts, by name alone, for Where's Options on a cluster (#4492). */
@@ -16636,7 +16659,7 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
-/**  A limit a profile is over. */
+/**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
 	key: string,
@@ -16732,6 +16755,11 @@ export type PoolSetupShown = {
 	 *  reads this once it is on `main`.
 	 */
 	pool_state?: PoolSetupPoolState | null,
+	/**
+	 *  **The machine the pool's runner is on, or is made on** (#9925): `this Mac` (or `this
+	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
+	 */
+	machine?: string | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */

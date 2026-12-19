@@ -123,9 +123,10 @@ function Row({ setting }: { setting: LiveSetting }) {
   );
 }
 
-/** The Pools group as Settings › You draws it, with the dialog its Add a pool… opens. */
-function Pools() {
-  const group = poolsGroup();
+/** The Pools group as Settings › You draws it, with the dialog its Add a pool… opens: in project
+ *  `plane`, where a story names one, whose Pool setup a pool's row opens. */
+function Pools({ plane }: { plane?: string }) {
+  const group = poolsGroup(plane);
   return (
     <>
       <SettingGroup label={group.label} help={group.help}>
@@ -203,6 +204,42 @@ export const WithAPool: Story = {
       () => within(work).getByRole("button", { name: "Sign out: work on pool builds" }),
       "→ reaches the profile's Sign out",
     );
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **A pool whose setup is unfinished** (#9925): no chat has started on it yet, so its row says so
+ * and offers Finish setup, beside Add a pool…, which still starts a new pool.
+ */
+export const SetupUnfinished: Story = {
+  args: { plane: "p" },
+  parameters: { pools: [{ ...BUILDS, unfinished: true }] },
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    await within(group).findByText("Its setup isn't finished: no chat has started on builds yet.");
+    const finish = await within(group).findByRole("button", {
+      name: "Finish setting up pool builds",
+    });
+    await expect(within(group).queryByRole("button", { name: /Open setup/ })).toBeNull();
+    await expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeVisible();
+    finish.focus();
+    await untilFocused(() => finish, "the pool's Finish setup");
+    expectFocusInSight();
+  },
+};
+
+/** **A pool whose setup is finished** (#9925): a chat has started on it, so its row offers Open
+ *  setup, and says nothing of its setup. */
+export const SetupFinished: Story = {
+  args: { plane: "p" },
+  parameters: { pools: [BUILDS] },
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    const open = await within(group).findByRole("button", { name: "Open setup of pool builds" });
+    await expect(within(group).queryByText(/setup isn't finished/)).toBeNull();
+    open.focus();
+    await untilFocused(() => open, "the pool's Open setup");
     expectFocusInSight();
   },
 };
