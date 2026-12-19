@@ -463,6 +463,37 @@ async fn an_allow_with_no_outcome_after_five_minutes_is_dropped_as_too_old() {
 }
 
 #[tokio::test]
+async fn a_deny_with_no_outcome_after_five_minutes_is_dropped_even_with_no_link() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in(home_end, &home_identity).await.expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        let _ = read_frame(&mut io).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let prepared = client.make(&deny()).unwrap();
+    assert!(!prepared.needs_unlock);
+    let step = client.send(prepared.action.clone(), None).unwrap();
+    carry(&client, &mut phone_end, step, |_| true).await;
+    let _ = client.closed();
+    client.age_pending(Duration::from_secs(5 * 60) - Duration::from_secs(1));
+    assert!(
+        acted_of(&client.tick().events).is_none(),
+        "dropped before its five minutes"
+    );
+    client.age_pending(Duration::from_secs(1));
+    let seen = client.tick().events;
+    let (action, acted) = acted_of(&seen).expect("a deny waited for ever");
+    assert_eq!(action, prepared.action);
+    assert_eq!(acted.outcome, Outcome::TooOld {});
+}
+
+#[tokio::test]
 async fn a_phone_the_home_removed_is_told_it_is_no_longer_paired() {
     let identity = Arc::new(home_identity());
     let client = client(&identity);

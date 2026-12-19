@@ -17,7 +17,11 @@ import UIKit
 ///   the page names an ask and a choice, Rust makes the action from its own view, and the signing
 ///   key signs it after the phone's unlock. The page's text can never change what is unlocked for.
 /// - **A pairing that introduced itself and never heard back** is tried on an ordinary link where
-///   the phone has no pairing for that computer (ADR 0136 §4, step 10): let in, it is paired.
+///   the phone has no pairing for that computer (ADR 0136 §4, step 10): let in, it is paired. None
+///   is tried while a pairing is under way, whose key set is kept aside too until it pairs.
+/// - **A close at the link's first message is not taken at once as keys that changed**: it may be
+///   another computer at the address, or a link cut short. Only one after another, each tried
+///   again later, ends the link as such, or lets an aside go.
 @MainActor
 final class Linker {
     static let shared = Linker()
@@ -32,6 +36,8 @@ final class Linker {
     }
 
     private let keys: Keys
+    /// Whether a pairing is under way (`Pairer.isGoing`).
+    private let pairing: @MainActor () -> Bool
     private var pinned: PinnedHome?
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
@@ -40,6 +46,8 @@ final class Linker {
     /// Counts connections, so what an old one says late is not taken as the new one's.
     private var generation = 0
     private var attempts = 0
+    /// Closes at the first message in a row, since the link was last let in.
+    private var closedAtFirst = 0
     private var retry: DispatchWorkItem?
     private var ticking: Timer?
     private var inFront = true
@@ -52,8 +60,15 @@ final class Linker {
     /// The longest wait between two tries.
     private static let waits: [TimeInterval] = [1, 2, 5, 10, 30]
 
-    init(keys: Keys = .standard) {
+    /// How many closes at the first message in a row say the computer no longer takes this key.
+    static let closesThatSayNotThisComputer = 3
+
+    init(
+        keys: Keys = .standard,
+        pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing }
+    ) {
         self.keys = keys
+        self.pairing = pairing
         let center = NotificationCenter.default
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -137,8 +152,10 @@ final class Linker {
 
     /// **Removes this phone from the computer, then forgets the pairing here** (ADR 0136 §8). The
     /// removal is signed after the phone's unlock. A computer not reached keeps its record until
-    /// the person removes it there. The answer says which: `removed`, `not_reached` or
-    /// `declined`, when nothing was forgotten.
+    /// the person removes it there. The answer says which: `removed`; `not_reached`, where the
+    /// computer was not reached or gave no outcome in time; `unconfirmed`, where it was reached
+    /// and did not say it removed the phone, or the removal could not be signed; or `declined`,
+    /// when nothing was forgotten.
     func removeThisPhone(_ home: String) async -> String {
         var computer = "not_reached"
         if said.reached, pinned?.home == home, !trying {
@@ -147,7 +164,11 @@ final class Linker {
             if unlocked["is"] as? String == "declined" { return "declined" }
             if let proof = unlocked["proof"] as? String {
                 let outcome = await outcome(of: doing, proof: proof, within: 15)
-                if (outcome?["class"] as? String) == "done" { computer = "removed" }
+                if let outcome {
+                    computer = (outcome["class"] as? String) == "done" ? "removed" : "unconfirmed"
+                }
+            } else {
+                computer = "unconfirmed"
             }
         }
         stop()
@@ -188,16 +209,19 @@ final class Linker {
         guard let (home, aside) = chosen() else {
             pinned = nil
             client = nil
+            trying = false
             return
         }
         if pinned?.keys != home.keys {
             pinned = home
             trying = aside
+            closedAtFirst = 0
             client = try? Client(
                 home: home.home, homeKey: home.key, address: home.address, port: home.port,
                 device: home.device)
             said = Said(version: said.version)
         }
+        tickWhileInFront()
         connect()
     }
 
@@ -217,12 +241,49 @@ final class Linker {
         }
     }
 
+    /// **A pairing is under way**: a pairing kept aside and tried now is let go, its keys kept,
+    /// so the live link never holds a key set while a pairing may still pair it.
+    func pairingBegins() {
+        guard trying else { return }
+        stop()
+        pinned = nil
+        client = nil
+        trying = false
+        said = Said(version: said.version)
+        tell()
+    }
+
+    /// **A pairing came to its end**: the link goes on with the pairing the phone has now, at
+    /// once, where it is not already linked with it.
+    func pairingEnded() {
+        attempts = 0
+        let now = chosen()?.0
+        if now != nil, now?.keys == pinned?.keys, connection != nil || retry != nil { return }
+        stop()
+        start()
+    }
+
     /// The pairing to link with: the computer's, or one kept aside for a computer the phone has
-    /// no pairing with, and whether it is the second.
-    private func chosen() -> (PinnedHome, Bool)? {
+    /// no pairing with, and whether it is the second. While a pairing is under way none kept
+    /// aside is tried: its own is kept aside too, and the computer would refuse it until it
+    /// pairs.
+    func chosen() -> (PinnedHome, Bool)? {
         if let home = keys.homes().first { return (home, false) }
+        guard !pairing() else { return nil }
         if let aside = keys.aside().first(where: \.introduced) { return (aside, true) }
         return nil
+    }
+
+    /// Ticks the client every second while the app is in front, linked or not, so what it holds
+    /// with no outcome is dropped in time even with no link.
+    private func tickWhileInFront() {
+        guard ticking == nil else { return }
+        ticking = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let client = self.client else { return }
+                self.took(client.tick())
+            }
+        }
     }
 
     private func wentBehind() {
@@ -237,7 +298,9 @@ final class Linker {
     }
 
     private func connect() {
-        guard let pinned, let client, let linkKey = keys.linkKey(pinned.keys) else { return }
+        guard let pinned else { return }
+        // Without its key the pairing cannot link, now or later: the page says so.
+        guard let client, let linkKey = keys.linkKey(pinned.keys) else { return lostTheKeys() }
         generation += 1
         let mine = generation
         let parameters = NWParameters.tcp
@@ -279,13 +342,6 @@ final class Linker {
             if let opening = pendingOpening { send(opening) }
             pendingOpening = nil
             receive(mine)
-            ticking?.invalidate()
-            ticking = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let client = self.client else { return }
-                    self.took(client.tick())
-                }
-            }
         case .failed:
             lost()
         default:
@@ -323,10 +379,11 @@ final class Linker {
                 prove(bytes)
             case .linked:
                 attempts = 0
+                closedAtFirst = 0
                 if trying, let pinned {
                     trying = false
                     if (try? keys.promote(pinned)) != true { return lostTheAside() }
-                    self.pinned = keys.homes().first
+                    self.pinned = keys.homes().first { $0.keys == pinned.keys }
                 }
                 said.reached = true
                 said.ended = nil
@@ -360,12 +417,10 @@ final class Linker {
         }
     }
 
-    private func ended(_ why: LinkEnded) {
+    func ended(_ why: LinkEnded) {
         generation += 1
         connection?.cancel()
         connection = nil
-        ticking?.invalidate()
-        ticking = nil
         said.reached = false
         switch why {
         case .noLongerPaired:
@@ -374,6 +429,13 @@ final class Linker {
             said.ended = "no_longer_paired"
             tell()
         case .notThisComputer:
+            // Another computer at the address, or a link cut short, closes there too: tried again
+            // later, by the computer's Bonjour name in turn, before the key is taken as refused.
+            closedAtFirst += 1
+            guard closedAtFirst >= Self.closesThatSayNotThisComputer else {
+                tell()
+                return later()
+            }
             if trying { return lostTheAside() }
             said.ended = "not_this_computer"
             tell()
@@ -391,8 +453,6 @@ final class Linker {
         generation += 1
         connection?.cancel()
         connection = nil
-        ticking?.invalidate()
-        ticking = nil
         _ = client?.closed()
         if said.reached {
             said.reached = false
@@ -401,8 +461,17 @@ final class Linker {
         later()
     }
 
+    /// The pairing's link key is not kept: no link can be made with it, so the page is told, and
+    /// nothing is tried until the pairing changes.
+    private func lostTheKeys() {
+        said.reached = false
+        said.ended = "no_keys"
+        tell()
+    }
+
     private func later() {
         guard inFront else { return }
+        retry?.cancel()
         let wait = Self.waits[min(attempts, Self.waits.count - 1)]
         attempts += 1
         let work = DispatchWorkItem { [weak self] in

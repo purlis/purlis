@@ -16,8 +16,9 @@
 //!   can change them.
 //! - **An action is sent once and kept until its outcome comes** (ADR 0135 §4 and §6), under the
 //!   id made for it, and sent again with that id on each new link, once the home has had the
-//!   settle time to show the link what it acts on. An Allow with no outcome after five minutes is
-//!   dropped.
+//!   settle time to show the link what it acts on. An action with no outcome after five minutes
+//!   is dropped, linked or not: an Allow as ADR 0135 §4 asks, and every other kind the same, so
+//!   the page never waits longer on one.
 //! - **A link that hears nothing for 30 seconds is taken as gone**: the home pings every 10.
 
 use std::collections::HashMap;
@@ -46,8 +47,9 @@ const SILENT_FOR: Duration = Duration::from_secs(30);
 /// time, so an Allow it holds is not refused as pressed too soon.
 const RESENT_AFTER: Duration = Duration::from_secs(2);
 
-/// How long an Allow waits for its outcome before the phone drops it (ADR 0135 §4).
-const ALLOW_DROPPED_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How long an action waits for its outcome before the phone drops it: an Allow's limit (ADR 0135
+/// §4), which the phone keeps for every kind.
+const DROPPED_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// The most characters of the home's words the unlock is asked for with.
 const MOST_REASON_CHARS: usize = 150;
@@ -187,7 +189,6 @@ struct Connection {
 struct Pending {
     act: Act,
     made_at: Instant,
-    allows: bool,
     /// Whether it went on the link open now.
     sent: bool,
 }
@@ -305,8 +306,8 @@ impl Client {
         }
     }
 
-    /// What time asks for, called every second or so: a silent link ends, an Allow kept too long
-    /// is dropped, and what waits is sent again once the home has shown the link what it acts on.
+    /// What time asks for, called every second or so, linked or not: a silent link ends, an
+    /// action kept too long is dropped, and what waits is sent again once the home has shown the link what it acts on.
     pub fn tick(&self) -> ClientStep {
         self.tick_at(Instant::now())
     }
@@ -405,7 +406,6 @@ impl Client {
         state.pending.push(Pending {
             act,
             made_at: Instant::now(),
-            allows,
             sent: false,
         });
         let mut step = ClientStep::default();
@@ -438,7 +438,7 @@ impl Client {
         }
         let mut dropped = Vec::new();
         state.pending.retain(|pending| {
-            let old = pending.allows && now.duration_since(pending.made_at) >= ALLOW_DROPPED_AFTER;
+            let old = now.duration_since(pending.made_at) >= DROPPED_AFTER;
             if old {
                 dropped.push(pending.act.action.clone());
             }

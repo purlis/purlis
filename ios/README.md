@@ -83,14 +83,21 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   words the unlock asks for, and the bytes the signing key signs, are the computer's. An Allow, a
   message and Remove pairing ask for the phone's unlock; a Deny and a stop do not. Each action
   keeps its id until its outcome comes, and goes again under it on the next link, once the
-  computer has had its settle time; an Allow with no outcome after five minutes is dropped.
+  computer has had its settle time. An action with no outcome after five minutes, linked or not,
+  is dropped and the page told: an Allow as ADR 0135 §4 asks, and every other kind the same.
 - **Remove pairing** sends the signed `remove_this_phone` where the computer is reached, then
-  forgets the pairing here; where it is not, the computer keeps the phone until the person removes
-  it there.
+  forgets the pairing here. The page says whether the computer removed the phone, could not be
+  reached (or gave no outcome in 15 seconds), or was reached and did not confirm it; in the last
+  two, the computer keeps the phone until the person removes it there.
 - **A pairing that introduced itself and heard nothing** is tried on an ordinary link where the
   phone has no pairing for that computer (ADR 0136 §4, step 10), and becomes the pairing if it is
-  let in. It never takes the place of a pairing the phone has. Such a phone never heard its own
-  device id, so it reads but cannot act until it pairs again.
+  let in, when the phone shows it as paired and offers Remove pairing. It never takes the place of
+  a pairing the phone has, and none is tried while a pairing is under way, whose own key set is
+  kept aside until it pairs. Such a phone never heard its own device id, so it reads but cannot
+  act until it pairs again, and its Remove pairing says the computer did not confirm it.
+- **A close at the link's first message** may be another computer at the address or a link cut
+  short, so it is tried again, by address and Bonjour name in turn; only three in a row say the
+  computer no longer takes this phone's key. A pairing whose link key is gone says so.
 - **Not yet:** a chat's report, changes and screen (#9913), starting a chat, replies and marks.
 
 ## Try it on your own iPhone
@@ -114,7 +121,8 @@ on the same Wi-Fi network as the phone.
    choose **Pair a phone**.
 6. **On the phone, choose Scan pairing code**, allow the camera and the local network when asked,
    scan the code, unlock when asked, and type the six digits the phone shows into the computer.
-7. **The phone shows the computer's Inbox.** Make a chat ask for something on the computer: the
+   Once, before typing them, lock the phone or switch to another app and come back: the digits
+   still pair it, and the next step follows.7. **The phone shows the computer's Inbox.** Make a chat ask for something on the computer: the
    ask appears on the phone without reopening the app. Open it and press **Allow once** (the phone
    asks for Face ID or the passcode) or **Deny**, and the chat goes on once. Open a running chat to
    send it a message (after the unlock) or stop it.

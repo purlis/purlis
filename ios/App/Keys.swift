@@ -135,9 +135,11 @@ struct Keys {
         return true
     }
 
-    /// Forgets a pairing under way, keys and all.
+    /// Forgets a pairing under way, keys and all, unless a pairing holds the same key set: then
+    /// only what was pinned aside goes, and the pairing keeps its keys.
     func forgetAside(_ home: PinnedHome) {
         delete(account: "\(home.keys)/aside")
+        guard !homes().contains(where: { $0.keys == home.keys }) else { return }
         forgetKeySet(home.keys)
     }
 

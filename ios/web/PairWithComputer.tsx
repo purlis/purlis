@@ -29,6 +29,8 @@ const REMOVED: Record<Exclude<Removed, "declined">, string> = {
   removed: "This phone is no longer paired, and your computer removed it too.",
   not_reached:
     "This phone forgot its pairing, but couldn't reach your computer. Remove the phone there too, under Settings, Phones, Paired phones.",
+  unconfirmed:
+    "This phone forgot its pairing, but your computer didn't confirm it removed the phone. Remove the phone there too, under Settings, Phones, Paired phones.",
 };
 
 export function PairWithComputer({

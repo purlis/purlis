@@ -33,6 +33,29 @@ export function Inbox({ hello, pairing, link }: { hello?: Hello; pairing: Pairin
     };
   }, [pairing]);
 
+  // A pairing kept aside, that introduced itself and heard nothing back, becomes the pairing
+  // once the live link reaches the computer with it: the inbox shows it then.
+  useEffect(() => {
+    if (paired !== false) return;
+    let stopped = false;
+    const watch = async () => {
+      let after = -1;
+      while (!stopped) {
+        const said = await link.follow(after);
+        if (stopped) return;
+        after = said.version;
+        if (!said.reached) continue;
+        const homes = await pairing.paired();
+        if (!stopped && homes.length > 0) return setPaired(true);
+      }
+    };
+    // Outside the app nothing answers, and nothing is followed.
+    watch().catch(() => undefined);
+    return () => {
+      stopped = true;
+    };
+  }, [paired, link, pairing]);
+
   if (paired === undefined) return null;
   if (paired && !onPairing) return <Live link={link} onPairing={() => setOnPairing(true)} />;
   return (

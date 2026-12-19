@@ -36,6 +36,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             return (linked(await pairer.pairWait()).answer, nil)
         case "pair_cancel":
             pairer.cancel()
+            Linker.shared.pairingEnded()
             return ([String: Any](), nil)
         case "unpair":
             guard let home = said["home"] as? String else { return (nil, "which computer?") }
@@ -58,10 +59,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    /// A pairing that paired is linked with at once.
+    /// A pairing that came to its end lets the link go on at once: with the pairing it made, or
+    /// with what the phone had, or with one it kept aside, which no pairing under way holds now.
     @MainActor
     private static func linked(_ outcome: Pairer.Outcome) -> Pairer.Outcome {
-        if case .paired = outcome { Linker.shared.start() }
+        if outcome.isLast { Linker.shared.pairingEnded() }
         return outcome
     }
 

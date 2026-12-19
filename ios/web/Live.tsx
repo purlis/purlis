@@ -33,6 +33,10 @@ const ENDED: Record<LinkEnded, { headline: string; body: string }> = {
     headline: "Your computer's purlis and this app don't understand each other",
     body: "Update both, then open this app again.",
   },
+  no_keys: {
+    headline: "This phone no longer has its keys for your computer",
+    body: "Remove this pairing here, then pair again from Settings, Phones on your computer.",
+  },
 };
 
 /** What a read the computer does not send yet answers. */

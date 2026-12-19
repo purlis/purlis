@@ -71,10 +71,11 @@ export type PairingSaid =
   /** Another wait is under way: this one changes nothing. */
   | { says: "waiting" };
 
-/** What removing a pairing did on the computer: removed this phone, could not reach it (so it
- *  keeps the phone until the person removes it there), or nothing, as the phone wasn't unlocked
- *  and the pairing stays. */
-export type Removed = "removed" | "not_reached" | "declined";
+/** What removing a pairing did on the computer: removed this phone; could not reach it, or heard
+ *  nothing back in time; was reached and did not say it removed the phone (in both, it keeps the
+ *  phone until the person removes it there); or nothing, as the phone wasn't unlocked and the
+ *  pairing stays. */
+export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined";
 
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */
 export interface Pairing {
@@ -103,8 +104,9 @@ export const pairing: Pairing = {
 };
 
 /** Why the link will not come back by itself: the computer removed this phone, its keys are not
- *  the ones this phone pinned, or it speaks no version this app does. */
-export type LinkEnded = "no_longer_paired" | "not_this_computer" | "outdated";
+ *  the ones this phone pinned, it speaks no version this app does, or this phone no longer keeps
+ *  its own key for the computer. */
+export type LinkEnded = "no_longer_paired" | "not_this_computer" | "outdated" | "no_keys";
 
 /** **What the native half says of the live link** (#9912), each time it moves. */
 export interface LinkSaid {
