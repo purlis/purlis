@@ -1,7 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Seven audited `unsafe` places in the whole workspace, each one the operator allowed by name.**
+//! **Seven audited `unsafe` places in the whole workspace, each one the operator allowed by name,
+//! and an eighth that only a generator writes.**
 //!
 //! `unsafe_code` is `deny` rather than `forbid` for exactly six functions and one module:
 //!
@@ -35,10 +36,16 @@
 //!    single call behind a small safe wrapper, as for `proc_pidinfo`, made the seventh place once
 //!    `win_ffi` had landed as the sixth).
 //!
-//! `deny` can be allowed anywhere, so this is what stops an eighth allow from arriving unnoticed:
-//! it reads every Rust file in the workspace and fails on any `unsafe` block, function, impl,
-//! trait or extern, and any mention of the lint, outside those six functions and that module. An
-//! eighth is a new ruling, not an edit to [`AUDITED`] or [`AUDITED_MODULE`].
+//! The eighth is no place in a source file: the code UniFFI's macros generate in `ios/bridge`, the
+//! iPhone app's bridge from Swift to the client protocol's Rust (the operator's ruling of
+//! 2026-12-19, #9910). No `unsafe` is written there by hand. So this reads every Rust file under
+//! `ios/` too, and holds UniFFI to that one crate ([`UNIFFI_CRATE`]).
+//!
+//! `deny` can be allowed anywhere, so this is what stops another allow from arriving unnoticed:
+//! it reads every Rust file in the workspace and in `ios/`, and fails on any `unsafe` block,
+//! function, impl, trait, extern or attribute, and any mention of the lint, outside those six
+//! functions and that module. Another is a new ruling, not an edit to [`AUDITED`],
+//! [`AUDITED_MODULE`] or [`UNIFFI_CRATE`].
 
 use std::path::{Path, PathBuf};
 
@@ -116,6 +123,8 @@ fn is_unsafe(line: &str) -> bool {
         "unsafe impl",
         "unsafe trait",
         "unsafe extern",
+        // `#[unsafe(no_mangle)]` and its kind: an export written by hand.
+        "#[unsafe(",
     ];
     words.iter().any(|word| code.contains(word))
         || code.contains("unsafe_code")
@@ -259,7 +268,14 @@ fn unsafe_code_appears_only_in_the_six_audited_functions_and_the_one_module() {
     let mut files = Vec::new();
     rust_files(&root.join("crates"), &mut files);
     rust_files(&root.join("app/src-tauri"), &mut files);
+    rust_files(&root.join("ios"), &mut files);
     assert!(files.len() > 50, "the walk found {} files", files.len());
+    assert!(
+        files
+            .iter()
+            .any(|file| file.ends_with("ios/bridge/src/lib.rs")),
+        "the walk does not read the iPhone app's bridge"
+    );
 
     let this = Path::new(file!()).file_name().expect("this file's name");
     let mut found = Vec::new();
@@ -325,7 +341,8 @@ fn unsafe_code_appears_only_in_the_six_audited_functions_and_the_one_module() {
 
     assert!(
         found.is_empty(),
-        "unsafe code outside the seven audited places (see the workspace Cargo.toml):\n{}",
+        "unsafe code outside the seven audited places (see the workspace Cargo.toml), or written \
+         by hand under ios/, where only UniFFI's macros may make it:\n{}",
         found.join("\n")
     );
     let file = AUDITED_MODULE.file;
@@ -378,4 +395,76 @@ fn unsafe_code_appears_only_in_the_six_audited_functions_and_the_one_module() {
             "the unsafe block in {file} (line {block}) is not in `{function}` (line {at})"
         );
     }
+}
+
+/// The one crate whose UniFFI macros may generate `unsafe` (the eighth exception, 2026-12-19).
+const UNIFFI_CRATE: &str = "ios/bridge/Cargo.toml";
+
+/// Whether the manifest `text` names UniFFI on a line, outside a comment.
+fn names_uniffi(text: &str) -> bool {
+    text.lines()
+        .any(|line| line.split('#').next().unwrap_or("").contains("uniffi"))
+}
+
+/// Every `Cargo.toml` under `dir`, less build outputs, installed packages, hidden folders and
+/// the vendored third-party crates.
+fn manifests(dir: &Path, into: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let skipped = ["target", "node_modules", "vendor"];
+        if skipped.contains(&name.as_ref()) || name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            manifests(&path, into);
+        } else if name == "Cargo.toml" {
+            into.push(path);
+        }
+    }
+}
+
+#[test]
+fn a_manifest_names_uniffi_only_on_a_line_of_code() {
+    purlis_core::unsteered!();
+    assert!(names_uniffi("uniffi = \"0.33\"\n"));
+    assert!(names_uniffi("bindgen = [\"uniffi/cli\"]\n"));
+    assert!(!names_uniffi(
+        "# the FFI is UniFFI's: uniffi\nserde = \"1\"\n"
+    ));
+}
+
+#[test]
+fn uniffi_generates_code_in_the_iphone_bridge_alone() {
+    purlis_core::unsteered!();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut found = Vec::new();
+    manifests(&root, &mut found);
+    assert!(found.len() > 20, "the walk found {} manifests", found.len());
+    let mut naming: Vec<String> = found
+        .iter()
+        .filter(|file| names_uniffi(&std::fs::read_to_string(file).expect("a manifest")))
+        .map(|file| {
+            let at = file.strip_prefix(&root).unwrap_or(file);
+            at.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
+    naming.sort();
+    assert_eq!(
+        naming,
+        [UNIFFI_CRATE],
+        "UniFFI's generated unsafe is allowed in {UNIFFI_CRATE} alone (CLAUDE.md, the eighth exception)"
+    );
+    // And that crate is the one member of the iPhone app's own workspace.
+    let workspace = std::fs::read_to_string(root.join("ios/Cargo.toml")).expect("ios/Cargo.toml");
+    assert!(
+        workspace
+            .lines()
+            .any(|line| line.trim() == "members = [\"bridge\"]"),
+        "ios/Cargo.toml's workspace is the bridge alone"
+    );
 }

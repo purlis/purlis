@@ -113,7 +113,15 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
             } else {
                 80
             });
-            match w.proxy.github_alias(&w.chat, &host) {
+            // Only a GitHub host of the chat's is read on this door (#7689): any other, with a
+            // port or without, is refused here, as the TLS door would refuse a host the chat
+            // has no repo on. A `Host` that cannot be read is left to be refused as malformed, and
+            // a pinned forge's to be refused with the pin's own sentence.
+            let elsewhere = !host.is_empty()
+                && !w.proxy.is_github_place(&w.chat, &host, port)
+                && !w.proxy.pinned(&host, port);
+            let only_gh = elsewhere.then_some(Err(Refusal::HostNotAllowed));
+            match w.proxy.github_alias(&w.chat, &host).or(only_gh) {
                 Some(Ok(alias)) => {
                     let value = if alias.port == 443 {
                         alias.host.clone()
@@ -182,12 +190,15 @@ fn serve<S: Read + Write>(w: &Wiring, framed: &mut Framed<S>, route: &Route<'_>)
         headers: &headers,
         body: &body,
     };
-    let outcome = w.proxy.handle(&w.chat, &inbound);
+    let (outcome, none_said) = w.proxy.handle_told(&w.chat, &inbound);
     match outcome {
         Outcome::Refused(refusal) => {
-            // The pin's own sentence, or what was blocked and why (#7779).
+            // The pin's own sentence, why this request had no sign-in (#9840), or what was
+            // blocked and why (#7779).
             let said = if refusal == Refusal::Pinned {
                 Some(w.proxy.pin_said(&rh.host, rh.port))
+            } else if refusal == Refusal::NoCredential {
+                w.proxy.no_sign_in_said(&w.chat, &headers, none_said)
             } else {
                 w.proxy.refused_said(&w.chat, &rh, &headers, refusal)
             };
@@ -579,7 +590,8 @@ fn again<W: Write>(
         headers: chat.headers,
         body: &chat_body,
     };
-    let mut next = match w.proxy.handle(&w.chat, &inbound) {
+    let (outcome, none_said) = w.proxy.handle_told(&w.chat, &inbound);
+    let mut next = match outcome {
         Outcome::Forward(next)
             if next.credentialed
                 && next.class == refused.class
@@ -587,6 +599,20 @@ fn again<W: Write>(
                 && !next.same_credential(refused) =>
         {
             next
+        }
+        Outcome::Refused(Refusal::NoCredential) => {
+            let said = w.proxy.no_sign_in_said(&w.chat, chat.headers, none_said);
+            if git_refused(
+                out,
+                &rh.method,
+                &rh.target,
+                &chat_body,
+                Refusal::NoCredential,
+                &said,
+            )? {
+                return Ok(());
+            }
+            return refused_saying(out, Refusal::NoCredential, said);
         }
         Outcome::Refused(refusal) => return refuse(w, out, chat, &chat_body, refusal),
         // As a first held act is answered: what the person was asked.

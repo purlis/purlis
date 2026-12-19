@@ -288,6 +288,16 @@ impl Book {
             .collect()
     }
 
+    /// **Whether chat `chat` of `project` waits on an ask held here now** (#9764): one whose wait
+    /// has not timed out.
+    pub(crate) fn waits_on(&self, project: &str, chat: u32) -> bool {
+        self.held.values().any(|held| {
+            held.ask.project == project
+                && held.ask.shown.chat == chat
+                && held.ask.shown.timed_out.is_none()
+        })
+    }
+
     /// Who answered `project`'s ask `ask`, where somebody did.
     pub(crate) fn answered_by(&self, project: &str, ask: &str) -> Option<String> {
         self.answered

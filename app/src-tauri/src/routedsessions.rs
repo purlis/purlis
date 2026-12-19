@@ -2601,6 +2601,14 @@ impl SessionHost for RoutedSessions {
         host_of(&self.shared, id).is_some_and(|host| host.records_turns_of(id))
     }
 
+    fn program_of(&self, id: u32) -> Option<String> {
+        // Only a chat on this machine: one on a pool's runner is no program this host lists.
+        match host_of(&self.shared, id) {
+            Some(_) => None,
+            None => self.here.program_of(id),
+        }
+    }
+
     fn undo_turn_on(
         &self,
         pool: &str,

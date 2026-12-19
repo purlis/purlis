@@ -6,7 +6,7 @@ import type { FirstTaskRun } from "./bindings";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { userEvent } from "@testing-library/user-event";
-import { FirstTaskTab, type FirstTaskDoes } from "./FirstTaskTab";
+import { FirstTaskTab, placeOf, type FirstTaskDoes } from "./FirstTaskTab";
 import { SETTINGS_ACTION, type SettingsActionAsk } from "./settings/links";
 import { hoverTipOf } from "./ui/tooltip/tooltip.testkit";
 
@@ -477,5 +477,27 @@ describe("the First task tab's pointer to a tour of the repo (#616)", () => {
 
     await screen.findByRole("radiogroup", { name: "First chat" });
     expect(screen.queryByText(/short tour/)).not.toBeInTheDocument();
+  });
+});
+
+describe("a clone's place, read from the project's root (#9813)", () => {
+  it("reads a workspace named workspaces or repos as itself", () => {
+    expect(placeOf(`${PLANE}/workspaces/workspaces/repos/widget`, PLANE)).toEqual({
+      workspace: "workspaces",
+      repo: "widget",
+    });
+    expect(placeOf(`${PLANE}/workspaces/repos/repos/widget`, PLANE)).toEqual({
+      workspace: "repos",
+      repo: "widget",
+    });
+  });
+
+  it("reads a clone made before the repos folder", () => {
+    expect(placeOf(CLONE, PLANE)).toEqual({ workspace: "widget", repo: "widget" });
+  });
+
+  it("gives no place to a folder outside the project's workspaces", () => {
+    expect(placeOf("/elsewhere/workspaces/widget/repos/widget", PLANE)).toEqual({});
+    expect(placeOf(`${PLANE}/repos/widget`, PLANE)).toEqual({});
   });
 });

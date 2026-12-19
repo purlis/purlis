@@ -170,11 +170,13 @@ pub trait CredentialSource: Send + Sync {
         CredentialRefused::SignInAgain
     }
 
-    /// **Why this source last had no credential for `host`**, as a sentence for the chat refused
+    /// **Why this source had no credential for `request`**, as a sentence for the chat refused
     /// with [`Refusal::NoCredential`] (#9729): a sign-in that is missing, ended, not confirmed for
-    /// the repo, or a forge it could not reach. `None` where it knows no more than that it has
+    /// the repo, or a forge it could not reach. Asked right after [`Self::credential_for`] answered
+    /// [`CredentialError::Unavailable`] for that same request, so the sentence is the request's own
+    /// and never another's of the same run (#9840). `None` where it knows no more than that it has
     /// none; the chat is then told the refusal's general advice. A wrapper passes it on.
-    fn none_said(&self, _host: &str) -> Option<String> {
+    fn none_said(&self, _request: &CredentialRequest) -> Option<String> {
         None
     }
 }
@@ -515,15 +517,26 @@ impl ForgeProxy {
         self
     }
 
+    /// **What chat `chat` is told of why a request had no sign-in**: `none_said`, the sentence
+    /// [`Self::handle_told`] gave with that request's refusal (#9729, #9840), only where `headers`
+    /// prove the caller is `chat`. Any other caller, or a request with no sentence, is told the
+    /// refusal's general advice (`None`).
+    pub fn no_sign_in_said(
+        &self,
+        chat: &ChatId,
+        headers: &[(String, String)],
+        none_said: Option<String>,
+    ) -> Option<String> {
+        none_said.filter(|_| self.sentinels.proves(chat, headers))
+    }
+
     /// **What chat `chat` is told for `refusal` of the request `head`** (#7779; ADR 0128, amended
     /// 2026-11-27, §10): a request purlis doesn't carry, or a known act the policy doesn't allow,
     /// with the act, the repo and why. `None` for any other refusal, which says what it always did.
     ///
     /// **Only a caller whose `headers` prove it is `chat` is told where the request went** and how
-    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone. For
-    /// [`Refusal::NoCredential`], a proven chat is told its source's sentence
-    /// ([`CredentialSource::none_said`]); any other caller, or a source with none, the refusal's
-    /// general advice.
+    /// `guards.merge` stands: any other is told [`said::UNPROVEN`] alone. Why a request had no
+    /// sign-in is its own, and is told by [`Self::no_sign_in_said`]: here it is `None`.
     pub fn refused_said(
         &self,
         chat: &ChatId,
@@ -534,13 +547,9 @@ impl ForgeProxy {
         if refusal == Refusal::CredentialRenewing {
             return Some(self.renewing_said(chat));
         }
-        // Why there was no sign-in is the source's to say, and only to the chat itself (#9729).
+        // Why there was no sign-in travels with the request (#9840): `no_sign_in_said`.
         if refusal == Refusal::NoCredential {
-            return self
-                .sentinels
-                .proves(chat, headers)
-                .then(|| self.credentials.none_said(&head.host))
-                .flatten();
+            return None;
         }
         if !said::is_said(refusal) {
             return None;
@@ -773,7 +782,9 @@ impl ForgeProxy {
         }
     }
 
-    fn pinned(&self, host: &str, port: u16) -> bool {
+    /// Whether an administrator pinned the forge `host` at `port` belongs to: such a request is
+    /// refused with the pin's own sentence, wherever it arrives.
+    pub fn pinned(&self, host: &str, port: u16) -> bool {
         pin::pinned_forge(self.pin.as_ref(), host, port).is_some()
     }
 
@@ -945,6 +956,16 @@ impl ForgeProxy {
             .is_some_and(|policy| policy.is_github_api_host(host))
     }
 
+    /// Whether one of `chat`'s GitHub repos is served at `host:port`, by git or by the API (see
+    /// [`ChatPolicy::is_github_place`]).
+    pub fn is_github_place(&self, chat: &ChatId, host: &str, port: u16) -> bool {
+        self.policies
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(chat)
+            .is_some_and(|policy| policy.is_github_place(host, port))
+    }
+
     /// Where `github.localhost` leads for `chat` (`gh`'s `GH_HOST`, on its unix socket): the one
     /// GitHub host its repos are on, and a refusal when it has two or none. `None` for any other
     /// name. The listener rewrites the request to that host before it asks [`Self::handle`], so
@@ -1025,6 +1046,30 @@ impl ForgeProxy {
     /// Decide one request that arrived on `chat`'s endpoint, and, only if it is allowed, give back
     /// what to send to the forge.
     pub fn handle(&self, chat: &ChatId, inbound: &Inbound<'_>) -> Outcome {
+        self.handle_told(chat, inbound).0
+    }
+
+    /// [`Self::handle`], and, where it is refused with [`Refusal::NoCredential`], why there was no
+    /// sign-in **for this request**, as its credential source said it
+    /// ([`CredentialSource::none_said`], #9840). The sentence travels with the request it belongs
+    /// to: a later request of the chat, or one beside it, never changes it. It is told to the chat
+    /// only through [`Self::no_sign_in_said`].
+    pub fn handle_told(&self, chat: &ChatId, inbound: &Inbound<'_>) -> (Outcome, Option<String>) {
+        let mut none_said = None;
+        let outcome = self.decide(chat, inbound, &mut none_said);
+        let told = match outcome {
+            Outcome::Refused(Refusal::NoCredential) => none_said,
+            _ => None,
+        };
+        (outcome, told)
+    }
+
+    fn decide(
+        &self,
+        chat: &ChatId,
+        inbound: &Inbound<'_>,
+        none_said: &mut Option<String>,
+    ) -> Outcome {
         let policy = self
             .policies
             .lock()
@@ -1190,17 +1235,20 @@ impl ForgeProxy {
         };
         // A GraphQL document may name several of the chat's repos: each must be served, and by the
         // same account (the same token), or the request is refused. Anything else is one request.
+        // Why there was none is asked of the source for the request it refused, there and then.
         let credential = if allowed.touched.is_empty() {
-            self.credentials
-                .credential_for(&request(allowed.repo_id, &allowed.repo))
+            let asked = request(allowed.repo_id, &allowed.repo);
+            let got = self.credentials.credential_for(&asked);
+            if matches!(got, Err(CredentialError::Unavailable)) {
+                *none_said = self.credentials.none_said(&asked);
+            }
+            got
         } else {
             let mut first: Option<Credential> = None;
             let mut outcome = Ok(());
             for repo in &allowed.touched {
-                match self
-                    .credentials
-                    .credential_for(&request(repo.repo_id, &repo.repo))
-                {
+                let asked = request(repo.repo_id, &repo.repo);
+                match self.credentials.credential_for(&asked) {
                     Ok(next) => match &first {
                         None => first = Some(next),
                         // Both name an account, and the same one. A source that names none says
@@ -1210,8 +1258,13 @@ impl ForgeProxy {
                         Some(_) => outcome = Err(CredentialError::Unavailable),
                     },
                     // A repo that will not be served outweighs one whose credential is renewing:
-                    // waiting would not change its answer.
-                    Err(why) if outcome != Err(CredentialError::Unavailable) => outcome = Err(why),
+                    // waiting would not change its answer. The first such repo says why.
+                    Err(why) if outcome != Err(CredentialError::Unavailable) => {
+                        if why == CredentialError::Unavailable {
+                            *none_said = self.credentials.none_said(&asked);
+                        }
+                        outcome = Err(why);
+                    }
                     Err(_) => {}
                 }
             }

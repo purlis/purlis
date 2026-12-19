@@ -16,7 +16,9 @@
 // - `stories`: every component story, in Chromium and WebKit (`stories.yml`);
 // - `tools`: the tools' own tests (`node --test tools/*.test.mjs`). In every scope set: they take
 //   seconds, and several read what other changes touch (`docs/adr/`, the workflows);
-// - `docs`: the docs site. Reported for the record: `docs.yml` builds the site on every change.
+// - `docs`: the docs site. Reported for the record: `docs.yml` builds the site on every change;
+// - `ios`: the iPhone app (#9910): its tests and the app built and tested on a simulator, on
+//   macOS, and the licences and advisories of its own Cargo workspace.
 //
 // **What a path needs, in order** (`scopesOfPath`):
 //
@@ -47,10 +49,15 @@
 //    it run all the same (`RUST_READERS`), alone, and a story draws only the built-in themes
 //    (`READ_BY_WEB`, which runs everything). A Rust change that moves what the window calls
 //    changes `app/src/bindings.ts` too, which runs everything.
-// 6. `operator/`: the docs and tools alone. A workspace of its own that `operator.yml` checks,
+// 6. `ios/`, the iPhone app, a Cargo workspace and an Xcode project of its own: `ios` and the
+//    tools' tests alone, never a desktop job (#9910). The whole-tree guards still read it, and
+//    `seven_unsafe_blocks` is one of them, for its `unsafe` rule. What its page and bridge are
+//    built from (`READ_BY_IOS`: the window's families, theme and stylesheet, the client
+//    protocol's crate) runs `ios` beside what that path runs anyway.
+// 7. `operator/`: the docs and tools alone. A workspace of its own that `operator.yml` checks,
 //    but for `operator/Dockerfile`, which a Rust test reads. `ci` builds it only for Pool setup's
 //    walk on a kind cluster (#4494), which its gate (`GATES`) starts.
-// 7. Anything else: every scope. An unknown path runs everything, so a path this file has never
+// 8. Anything else: every scope. An unknown path runs everything, so a path this file has never
 //    heard of costs time, never a check.
 //
 // **The whole-tree guards run on every change** (`WHOLE_TREE_GUARDS`): Rust tests that read every
@@ -108,11 +115,11 @@ import { fileURLToPath } from "node:url";
 
 import { readPublished } from "./dev-build-order.mjs";
 
-export const SCOPES = ["rust", "web", "app", "scenario", "stories", "tools", "docs"];
+export const SCOPES = ["rust", "web", "app", "scenario", "stories", "tools", "docs", "ios"];
 
 // The scopes a draft pull request does not run: each takes a runner for minutes, and a ready PR,
 // the queue and main run them (#7335).
-export const HEAVY = ["rust", "app", "scenario", "stories"];
+export const HEAVY = ["rust", "app", "scenario", "stories", "ios"];
 
 const ALL = new Set(SCOPES);
 const DOCS = new Set(["docs", "tools"]);
@@ -125,6 +132,8 @@ const WINDOW = new Set(["web", "app", "scenario", "stories", "tools"]);
 // The Rust: built into the app and driven by the scenarios, read by no web check or story but for
 // `READ_BY_WEB`. `docs` for the record, as every scope but the window's says it (#3596).
 const RUST = new Set(["rust", "app", "scenario", "tools", "docs"]);
+// The iPhone app (#9910): its own job, and the tools' tests, which run on every change.
+const IOS = new Set(["ios", "tools"]);
 
 // Changing one of these changes what every job builds or how it runs.
 const SHARED = new Set([
@@ -214,6 +223,17 @@ export const READ_BY_RUST = [
 // The Rust the stories draw, so a change to it runs every scope: the built-in themes, which
 // `.storybook/handed.plugin.ts` hands to each story. A folder ends in `/`.
 export const READ_BY_WEB = ["crates/purlis-core/src/theme/built-in/"];
+
+// What the iPhone app's page and bridge are built from, outside `ios/` (#9910): the window's
+// families, theme and stylesheet, which `ios/web` imports, and the one crate the bridge links. A
+// change to one runs `ios` as well as what its path runs. `app/.storybook/` and the built-in
+// themes already run everything. A folder ends in `/`.
+export const READ_BY_IOS = [
+  "app/src/styles.css",
+  "app/src/theme/",
+  "app/src/ui/",
+  "crates/client-protocol/",
+];
 
 // Vitest's files (from `app/`) that read Rust: `copy.rust.test.ts` holds the window's copy written
 // in every Rust file, and the others hold a constant or a theme. `ci.yml`'s `web` job runs them
@@ -305,6 +325,8 @@ export const WHOLE_TREE_GUARDS = [
   { crate: "purlis-core", test: "no_tracked_file_is_one_a_sandboxed_chat_may_not_write" },
   { crate: "purlis-core", test: "a_no_seed_mark_is_made_only_in_the_window" },
   { crate: "purlis-core", test: "only_attendance_compares_permission_mode_with_bypass" },
+  // It reads `crates/` and `app/src-tauri/`, which run Rust, and `ios/`, which does not (#9910).
+  { crate: "purlis-core", test: "seven_unsafe_blocks" },
 ];
 
 // The files at the root a change to which runs the docs alone: what an agent reads to steer
@@ -318,12 +340,18 @@ const readByCode = (path) => listed(READ_BY_CODE, path);
 // The scopes one changed path needs. `ciTools` is the set of file names under `tools/` that CI
 // runs (`ciTools()` below).
 export function scopesOfPath(path, ciToolNames) {
+  const needs = scopesOfOnePath(path, ciToolNames);
+  return listed(READ_BY_IOS, path) && !needs.has("ios") ? new Set([...needs, "ios"]) : needs;
+}
+
+function scopesOfOnePath(path, ciToolNames) {
   if (path.startsWith(".github/") || SHARED.has(path) || readByCode(path)) return ALL;
   if (listed(DOCS_READ_BY_RUST, path)) return RUST;
   if (path.startsWith("app/src/")) return listed(READ_BY_RUST, path) ? ALL : WINDOW;
   if (path.startsWith("crates/") || path.startsWith("app/src-tauri/src/")) {
     return listed(READ_BY_WEB, path) ? ALL : RUST;
   }
+  if (path.startsWith("ios/")) return IOS;
   if (path.startsWith("operator/")) return OPERATOR_READ_BY_RUST.has(path) ? ALL : DOCS;
   if (path.startsWith("app/") && !path.startsWith("app/e2e/")) {
     // The app's manifests and shared configs (`package.json`, the lockfile, `tsconfig*.json`,
@@ -363,7 +391,7 @@ export function scopesOf({ event, paths, ciToolNames, deleted = new Set(), draft
   for (const path of paths) {
     const needs =
       deleted.has(path) && narrowWhenDeleted(path) ? ALL : scopesOfPath(path, ciToolNames);
-    if (needs === ALL) why.push(path);
+    if (needs.size === ALL.size) why.push(path);
     for (const scope of needs) scopes.add(scope);
   }
   return { scopes, why };
@@ -463,6 +491,8 @@ const NOT_SHIPPED = [
   /^app\/src\/.*\.(test|stories)\.(tsx?|mjs)$/,
   /(^|\/)__screenshots__\//,
   /^tools\/[^/]+\.test\.mjs$/,
+  // The iPhone app (#9910): no desktop build reads it.
+  /^ios\//,
   // A workflow other than the release one and the one it calls (`runner-image.yml`): `ci`,
   // `docs`, `stories` and the rest build nothing that is published.
   /^\.github\/workflows\/(?!(release|runner-image)\.yml$)[^/]+\.ya?ml$/,

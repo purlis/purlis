@@ -1,0 +1,54 @@
+/* Copyright 2026 Purlis */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The phone's layout (#9910): places and sizes only, on the window's own tokens. The root's
+   font size is what every size in the window's stylesheet scales by: 14px there, 17px here,
+   the size iOS sets body text in. */
+:root {
+  font-size: 17px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font-family: var(--font-ui, system-ui);
+}
+
+.phone {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+  overflow: hidden;
+}
+
+.phone-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(env(safe-area-inset-top) + var(--space-3)) var(--space-5) var(--space-3);
+}
+
+.phone h1 {
+  margin: 0;
+  font-size: var(--font-size-xl);
+}
+
+.phone-scroll {
+  flex: 1;
+  min-block-size: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 0 var(--space-5);
+}
+
+.phone-facts {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.phone-foot {
+  padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-3));
+}

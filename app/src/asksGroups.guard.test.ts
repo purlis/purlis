@@ -81,6 +81,8 @@ const GROUP_OF = {
   "merge-hold": "hold",
   // A forge act a chat's route held, waiting on the person's press (ADR 0128 D8, #7685).
   "held-act": "hold",
+  // The question about a chat's tasks' sandbox (#9839): only the person's answer passes it on.
+  "pass-on": "consent",
   looping: "loop_pause",
   budget: "budget",
   // A prompt in the harness's own terminal that no hook holds: "Waiting in its terminal".

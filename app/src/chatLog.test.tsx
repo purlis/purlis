@@ -173,8 +173,20 @@ describe("a held merge the forge settled says why it was put away (#9038)", () =
     );
   });
 
+  it("says it conflicts with its base, which its branch must take first (#9845)", () => {
+    expect(askSaid(settled("conflicts"))).toBe(
+      "Asked you about an action purlis held · Put away: it conflicts with its base, which its branch must take first",
+    );
+  });
+
   it("never says a person answered it", () => {
-    for (const answer of ["already_queued", "already_merged", "already_closed", "head_moved"]) {
+    for (const answer of [
+      "already_queued",
+      "already_merged",
+      "already_closed",
+      "head_moved",
+      "conflicts",
+    ]) {
       expect(askSaid(settled(answer))).not.toMatch(/by you/);
     }
   });
