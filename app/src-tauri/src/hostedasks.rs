@@ -49,6 +49,13 @@ pub(crate) trait AsksHere: Send + Sync {
 
     /// Carries out the answer the host took, on the chat's own hook.
     fn carry(&self, answer: &AnswerToCarry) -> AskOutcome;
+
+    /// **Hands a chat a message the person sent it from their phone** (#9764), where that chat
+    /// is still the one the phone saw, waits on no ask and is not at work: done once the chat
+    /// has it. A side that delivers none says the chat is gone.
+    fn deliver(&self, _message: &purlis_session_protocol::phones::MessageToDeliver) -> AskOutcome {
+        AskOutcome::Gone {}
+    }
 }
 
 /// What sends the host a command for the project held there, on one link.
@@ -221,6 +228,18 @@ impl AsksInTheHost {
                 );
                 Giving::NotHeld
             }
+        }
+    }
+
+    /// **Hands on the message from a phone the host handed this window** (#9764), on the
+    /// project's own side ([`AsksHere::deliver`]).
+    pub(crate) fn deliver(
+        &self,
+        message: &purlis_session_protocol::phones::MessageToDeliver,
+    ) -> AskOutcome {
+        match self.here() {
+            Some(here) => here.deliver(message),
+            None => AskOutcome::Gone {},
         }
     }
 
