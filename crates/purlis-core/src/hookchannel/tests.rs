@@ -1078,3 +1078,39 @@ fn a_chats_route_is_read_from_its_start_and_one_git_cannot_use_is_refused() {
         .collect();
     assert!(route_in(&unrouted).is_none());
 }
+
+/// **A route wired into a chat purlis's own wrap runs is read from what the wrap carries**
+/// (#10019): on a Linux runner every sandboxed chat runs in the wrap, which starts with the chat's
+/// environment carried under names of its own (#2460), so its host found no route in it and
+/// refused every `purlis worktree update` as having none. One git cannot use is still refused,
+/// and a carried environment with no route still has none.
+#[test]
+fn a_route_in_a_chat_purlis_wraps_is_read_from_what_its_wrap_carries() {
+    let carried = |env: Vec<(std::ffi::OsString, std::ffi::OsString)>| {
+        let mut with_the_terminal = vec![("TERM".into(), "xterm-256color".into())];
+        with_the_terminal.extend(env);
+        purlis_linux_sandbox::carried::carried(with_the_terminal)
+    };
+
+    let routed = route_in(&carried(a_routed_environment("3")))
+        .expect("the start wired a route")
+        .expect("a route git can use");
+    let (_, pass) = routed.parts();
+    assert!(
+        pass.iter().any(
+            |(key, value)| key == crate::forge::gitcredential::SENTINEL_ENV
+                && value == "the-sentinel"
+        ),
+        "{pass:?}"
+    );
+
+    assert!(matches!(
+        route_in(&carried(a_routed_environment("4"))),
+        Some(Err(_))
+    ));
+    let unrouted: Vec<_> = a_routed_environment("3")
+        .into_iter()
+        .filter(|(key, _)| key != crate::forge::gitcredential::SENTINEL_ENV)
+        .collect();
+    assert!(route_in(&carried(unrouted)).is_none());
+}

@@ -1347,6 +1347,8 @@ function App() {
      *  window while `patient`, else not at all. */
     const showHere = (at: SettingsAt, plane: PlaneId | undefined, patient: boolean) => {
       const show = () => {
+        // A project closed while the way in waited is no target any more.
+        if (plane !== undefined && !planesNow.current.includes(plane)) return;
         const workspace = at.level === "workspace" ? at.workspace : undefined;
         const level = at.level === "workspace" && workspace === undefined ? "project" : at.level;
         const place = settingsPlace(level, plane, workspace);
@@ -1409,11 +1411,13 @@ function App() {
     };
   }, [tabWindowNumber]);
   useEffect(() => () => clearTimeout(settingsWaiting.current), []);
-  /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. */
-  const leaveSettings = useCallback(
-    () => setSettings((was) => (was.shows ? { ...was, shows: false } : was)),
-    [],
-  );
+  /** **Leaves Settings**: the work comes back as it was, the keyboard where it was in it. A way
+   *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
+  const leaveSettings = useCallback(() => {
+    clearTimeout(settingsWaiting.current);
+    settingsWaiting.current = undefined;
+    setSettings((was) => (was.shows ? { ...was, shows: false } : was));
+  }, []);
   /**
    * **The ask that leaves Settings, waiting** (#10012, `settings/leaving.ts`): Settings is closed
    * first, and the ask runs once its project is in front, settled, and offers its row. One per
@@ -1495,7 +1499,7 @@ function App() {
 
   /**
    * **Follows a link into a You group, or into a project's** (SE-22, `settings/links.ts`): a
-   * You group opens in the project in front, or where the opener is with none. A project's
+   * You group opens in the project in front, or over the Welcome with none. A project's
    * group — what an alert about that project names in its Inbox (NO-6) — brings that project to
    * the front and opens its Settings there; one about no project opens nothing. Never through
    * Settings… (⌘,), which opens at the level that is focused rather than the one the link names.

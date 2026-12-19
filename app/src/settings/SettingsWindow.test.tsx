@@ -11,6 +11,7 @@ import App from "../App";
 import type { ViewTab } from "../bindings";
 import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
+import { onAMac } from "../tabKeys";
 import { stripNamed } from "../test-strips";
 
 /**
@@ -179,17 +180,17 @@ describe("Settings, from the window", () => {
     expect(cover()).toBeInTheDocument();
   });
 
-  it("is shown over the opener when no project is open, at You, and Done goes back to it", async () => {
+  it("is shown over the Welcome when no project is open, at You, and Done goes back to it", async () => {
     core(null);
     render(<App />);
-    const opener = () => screen.queryByRole("heading", { name: "Welcome to purlis", level: 1 });
-    await waitFor(() => expect(opener()).toBeInTheDocument());
+    const welcome = () => screen.queryByRole("heading", { name: "Welcome to purlis", level: 1 });
+    await waitFor(() => expect(welcome()).toBeInTheDocument());
 
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => expect(groups()).toBeInTheDocument());
-    expect(opener()).not.toBeInTheDocument();
+    expect(welcome()).not.toBeInTheDocument();
     // The same Settings, at You: Project and Workspace are there, out of reach, saying why.
     expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
     for (const level of ["Project", "Workspace"]) {
@@ -199,7 +200,29 @@ describe("Settings, from the window", () => {
     }
     await done();
     expect(groups()).not.toBeInTheDocument();
-    expect(opener()).toBeInTheDocument();
+    expect(welcome()).toBeInTheDocument();
+  });
+
+  it("leaves ⌘P live in the Welcome's Settings, which covers no work", async () => {
+    // A project is open, and the Welcome is drawn to open another: ⌘P has a project to find.
+    core(PLANE);
+    render(<App />);
+    await screen.findByRole("tab", { name: /plane/ });
+    await palette("Open a project…");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Add another project", level: 1 })).toBeVisible(),
+    );
+    await palette("Settings…");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(groups()).toBeInTheDocument());
+
+    fireEvent.keyDown(
+      window,
+      onAMac() ? { key: "p", metaKey: true } : { key: "P", ctrlKey: true, shiftKey: true },
+    );
+
+    expect(await screen.findByRole("dialog", { name: /project/i })).toBeInTheDocument();
   });
 
   it("keeps You as a project arrives under the Welcome's Settings, and leaving lands on it", async () => {
@@ -229,7 +252,24 @@ describe("Settings, from the window", () => {
     expect(screen.queryByRole("heading", { name: "Welcome to purlis", level: 1 })).toBeNull();
   });
 
-  it("with no project open, a palette row of a You group shows that group over the opener", async () => {
+  it("with no project open, a palette row of a You group shows that group over the Welcome", async () => {
+    core(null);
+    render(<App />);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Welcome to purlis", level: 1 })).toBeVisible(),
+    );
+
+    await palette("Your settings: Editor");
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(groups()).toBeInTheDocument());
+    expect(within(groups() as HTMLElement).getByRole("button", { name: "Editor" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("with no project open, a palette row of a You group shows that group where the opener is", async () => {
     core(null);
     render(<App />);
     await waitFor(() =>

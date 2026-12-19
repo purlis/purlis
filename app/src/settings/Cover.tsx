@@ -13,6 +13,31 @@ import { openOverSettings } from "./entryGate";
 import { leaveSettingsFor } from "./leaving";
 import { SettingsTab } from "./SettingsTab";
 
+/**
+ * **Swallows Esc until the key is let go**, after an Esc closed Settings: the keyboard goes back
+ * to the work, often a chat's terminal, and a held key's repeats would land there and interrupt
+ * the chat's turn. Heard first, on the window, so nothing under it hears them.
+ */
+function holdEscapeUntilLetGo(): void {
+  const swallow = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  const letGo = (event: KeyboardEvent) => {
+    if (event.key === "Escape") stop();
+  };
+  const stop = () => {
+    window.removeEventListener("keydown", swallow, true);
+    window.removeEventListener("keyup", letGo, true);
+    window.removeEventListener("blur", stop);
+  };
+  window.addEventListener("keydown", swallow, true);
+  window.addEventListener("keyup", letGo, true);
+  // A key let go in another window is never heard here.
+  window.addEventListener("blur", stop);
+}
+
 /** What Settings is called, in its heading and as the region it is. */
 export const SETTINGS_TITLE = "Settings";
 
@@ -31,7 +56,9 @@ export const SETTINGS_TITLE = "Settings";
  * **Esc closes it** only when nothing is open over the window and the keystroke is not in an
  * editor (the raw TOML) or a terminal (the inline sign-in), and nothing it landed in took it
  * first (the search box clears itself): Esc alone never loses a draft or a sign-in (T1's minimal
- * Esc; T3 makes it a ladder).
+ * Esc; T3 makes it a ladder). A held Esc closes one thing: its repeats close nothing, and once it
+ * closed Settings the work hears no Esc until the key is let go. Nor does an Esc that ends a
+ * composition close it.
  */
 export function SettingsCover({
   plane,
@@ -65,8 +92,12 @@ export function SettingsCover({
     };
     const after = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || overAtStart) return;
+      // A held Esc's repeats close nothing (what the first one closed is gone), and an Esc that
+      // ends a composition is the input method's.
+      if (event.repeat || event.isComposing) return;
       const on = event.target;
       if (inAnEditor(on) || inAChat(on) || (on instanceof Element && on.closest(".xterm"))) return;
+      holdEscapeUntilLetGo();
       done.current();
     };
     window.addEventListener("keydown", before, true);
@@ -85,7 +116,7 @@ export function SettingsCover({
           ref={own}
           className="view-pane"
           aria-label={SETTINGS_TITLE}
-          {...{ [SETTINGS_COVER]: "" }}
+          {...{ [SETTINGS_COVER]: plane === undefined ? "welcome" : "work" }}
         >
           <header className="view-head">
             <h2>{SETTINGS_TITLE}</h2>

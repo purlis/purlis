@@ -96,7 +96,7 @@ pub fn take(root: &Path) -> Vec<Waiting> {
 
 /// The file at `path`, where it is no larger than [`MOST_BYTES`]: read through a limit, so a
 /// file that grows while it is read is refused too.
-fn read_capped(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
@@ -121,9 +121,8 @@ fn write(root: &Path, waiting: &[Waiting]) -> std::io::Result<()> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let spare = path.with_extension("json.new");
-    std::fs::write(&spare, bytes)?;
-    std::fs::rename(&spare, &path)
+    // 0600, through a temp file of its own beside it, as purlis's own state is (#9928).
+    purlis_core::plane::write_private(root, &path, &bytes)
 }
 
 /// What names a chat's lasting id by its session number now.
