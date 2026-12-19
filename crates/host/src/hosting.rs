@@ -5036,6 +5036,7 @@ impl session::Host for Hosting {
                 moving,
                 held,
                 waits,
+                shallow,
             } => {
                 let way = crate::code::Way::In {
                     refs,
@@ -5043,6 +5044,7 @@ impl session::Host for Hosting {
                     moving,
                     held,
                     waits,
+                    shallow,
                 };
                 self.move_code(&project, repo, transfer, way, peer).await
             }

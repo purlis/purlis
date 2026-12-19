@@ -593,6 +593,7 @@ pub fn why_tool_is_not_armed(
 ) -> Vec<String> {
     use super::tools::ProgramHere;
     let name = &tool.name;
+    let program_name = tool.program_name();
     if let Some(why) = locks.refuses_tool(persona, name) {
         return vec![why];
     }
@@ -632,14 +633,14 @@ pub fn why_tool_is_not_armed(
                 .map(|dir| dir.display().to_string())
                 .collect();
             failing.push(format!(
-                "no program named {name} was found on this machine: the folders searched \
-                 were {}. Put it in one of those folders",
+                "no program named {program_name} was found on this machine: the folders \
+                 searched were {}. Put it in one of those folders",
                 searched.join(", ")
             ));
         }
         ProgramHere::OnlyWhereAChatWrites(found) => failing.push(format!(
-            "{name} was found only at {}, in a folder a chat may write, and such a program is \
-             never run with a vault. Move it to a folder no chat writes, such as ~/.local/bin",
+            "{program_name} was found only at {}, in a folder a chat may write, and such a \
+             program is never run with a vault. Move it to a folder no chat writes, such as ~/.local/bin",
             found.display()
         )),
         ProgramHere::Found | ProgramHere::Refused(_) => {}

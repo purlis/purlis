@@ -2801,13 +2801,20 @@ fn pool_tool_rows(
         .into_iter()
         .map(|one| {
             let stale = pool_tool_stale(root, allows.config_root(), &one);
+            // By its name, with the program it runs where that is another (#6966), as its
+            // declaration says now; by the name it was allowed under where it says none.
+            let (declared, _) = sandbox::tools::declared_and_allowed_here(root, &one.persona);
+            let named = declared
+                .iter()
+                .find(|tool| tool.name == one.tool)
+                .map_or_else(|| one.tool.clone(), sandbox::tools::Tool::named);
             SandboxGrant {
                 id: format!(
                     "machine{SEP}{POOL_TOOL}{SEP}{}{SEP}{}{SEP}{}",
                     one.persona, one.tool, one.pool
                 ),
                 what: GrantWhat::PoolTool,
-                target: format!("{} on {}", one.tool, one.pool),
+                target: format!("{named} on {}", one.pool),
                 persona: Some(one.persona),
                 level: GrantLevel::Machine,
                 by: None,
