@@ -1409,7 +1409,7 @@ fn a_pool_that_has_started_a_chat_counts_as_tried() {
 fn a_chat_started_on_a_pool_already_tried_writes_nothing() {
     let config = tempfile::tempdir().unwrap();
     a_setup_finished_on(config.path(), "dev-box");
-    let file = config.path().join(CHOICES_FILE);
+    let file = crate::machine::dir(config.path()).join(CHOICES_FILE);
     let before = std::fs::read(&file).unwrap();
 
     chat_started_on(config.path(), "dev-box", 9).unwrap();
@@ -1441,17 +1441,26 @@ fn a_chat_started_on_a_pool_already_tried_waits_on_no_lock() {
     assert!(matches!(answer, Ok(Ok(()))), "{answer:?}");
 }
 
+/// `pool-setup.json` as a purlis before #9925 left it: a Docker setup that made `pool` and never
+/// tried it, and no `tried_from_chats`.
+fn an_older_setup_on_file(config: &Path, pool: &str) {
+    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config))
+        .unwrap()
+        .replace_file(
+            CHOICES_FILE,
+            serde_json::json!({"version": 1, "kind": "docker", "pool": pool})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+}
+
 #[test]
 fn pools_kept_before_chats_counted_as_tried_are_counted_tried_once_but_the_one_being_set_up() {
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "docker-local");
     a_pool_kept(config.path(), "dev-box");
-    std::fs::create_dir_all(crate::machine::dir(config.path())).unwrap();
-    std::fs::write(
-        crate::machine::dir(config.path()).join(CHOICES_FILE),
-        r#"{"version": 1, "kind": "docker", "pool": "dev-box"}"#,
-    )
-    .unwrap();
+    an_older_setup_on_file(config.path(), "dev-box");
 
     assert_eq!(
         unfinished(config.path()).unwrap(),
@@ -1471,12 +1480,7 @@ fn a_new_setup_keeps_the_pool_it_left_unfinished_while_older_pools_are_counted_t
     let config = tempfile::tempdir().unwrap();
     a_pool_kept(config.path(), "docker-local");
     a_pool_kept(config.path(), "dev-box");
-    std::fs::create_dir_all(crate::machine::dir(config.path())).unwrap();
-    std::fs::write(
-        crate::machine::dir(config.path()).join(CHOICES_FILE),
-        r#"{"version": 1, "kind": "docker", "pool": "dev-box"}"#,
-    )
-    .unwrap();
+    an_older_setup_on_file(config.path(), "dev-box");
 
     start_adding(config.path()).unwrap();
 
