@@ -5521,7 +5521,7 @@ impl session::Host for Hosting {
             // A message it took and did not say the end of: not known (#9764).
             state.deliveries.link_gone(link_of(peer));
             // A read it took and did not answer, and what it said of its projects (#9913).
-            state.phone_reads.link_gone(link_of(peer));
+            state.phone_reads.link_gone(link_of(peer), self.asks_now());
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its

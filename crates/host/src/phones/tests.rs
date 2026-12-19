@@ -28,6 +28,7 @@ use tokio::io::{DuplexStream, duplex};
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 
+use super::clients::Away;
 use super::serving::SETTLES_FOR;
 use super::*;
 use crate::standin::StandIns;
@@ -1489,4 +1490,150 @@ async fn a_summary_of_a_project_the_window_does_not_hold_is_refused() {
         .await;
 
     assert!(refused.is_err());
+}
+
+/// The window says of `PROJECT` that the person left every window at `since`, or, with none, that
+/// they are at one.
+async fn the_window_says_away_since(home: &Home, since: Option<u64>) {
+    home.window
+        .phone_summary(
+            PROJECT,
+            purlis_session_protocol::phones::PhoneSummary {
+                away_since: since,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+}
+
+impl Home {
+    /// Whether the person is away from every client now, and since when.
+    fn away(&self) -> Option<Away> {
+        self.host.away_from_every_client()
+    }
+
+    /// Waits until the person is away from every client, and says since when.
+    async fn comes_to_be_away(&self) -> Away {
+        let given_up = tokio::time::Instant::now() + PATIENCE;
+        loop {
+            if let Some(away) = self.away() {
+                return away;
+            }
+            assert!(
+                tokio::time::Instant::now() < given_up,
+                "the person stayed at a client"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+const LEFT_AT: u64 = 1_797_500_000;
+
+#[tokio::test]
+async fn the_person_is_away_since_the_window_said_while_no_phone_follows() {
+    let home = Home::with(Vec::new()).await;
+
+    the_window_says_away_since(&home, Some(LEFT_AT)).await;
+
+    assert_eq!(
+        home.away(),
+        Some(Away {
+            since: Some(LEFT_AT)
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_person_at_a_window_is_not_away() {
+    let home = Home::with(Vec::new()).await;
+
+    the_window_says_away_since(&home, None).await;
+
+    assert_eq!(home.away(), None);
+}
+
+#[tokio::test]
+async fn the_person_is_not_away_while_a_phone_follows_though_they_left_every_window() {
+    let home = Home::with(Vec::new()).await;
+    the_window_says_away_since(&home, Some(LEFT_AT)).await;
+    let mut on = home.linked().await;
+
+    let snapshot = on.reads().await;
+
+    assert_eq!(home.away(), None);
+    // What the phone is shown of the computer stays the window's word.
+    assert_eq!(
+        snapshot.marks.away,
+        Some(purlis_client_protocol::Away { since: LEFT_AT })
+    );
+}
+
+#[tokio::test]
+async fn the_person_is_away_again_once_the_phone_that_followed_ends_its_link() {
+    let home = Home::with(Vec::new()).await;
+    the_window_says_away_since(&home, Some(LEFT_AT)).await;
+    let mut on = home.linked().await;
+    on.reads().await;
+
+    drop(on);
+
+    let away = home.comes_to_be_away().await;
+    // Since the phone was left, which is after the window was.
+    assert!(away.since.is_some_and(|since| since > LEFT_AT));
+}
+
+#[tokio::test]
+async fn a_phone_linked_without_following_does_not_count_as_the_person_at_it() {
+    let home = Home::with(Vec::new()).await;
+    the_window_says_away_since(&home, Some(LEFT_AT)).await;
+
+    let _on = home.linked().await;
+
+    // The link is served, and has not followed.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        home.away(),
+        Some(Away {
+            since: Some(LEFT_AT)
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_removed_phone_no_longer_keeps_the_person_from_away() {
+    let home = Home::with(Vec::new()).await;
+    the_window_says_away_since(&home, Some(LEFT_AT)).await;
+    let mut on = home.linked().await;
+    on.reads().await;
+
+    home.window.remove_phone(PHONE).await.unwrap();
+
+    home.comes_to_be_away().await;
+}
+
+#[tokio::test]
+async fn the_person_is_away_once_the_window_they_were_at_ends_its_link() {
+    let home = Home::with(Vec::new()).await;
+    the_window_says_away_since(&home, None).await;
+    assert_eq!(home.away(), None);
+    let Home {
+        folder: _folder,
+        host,
+        window,
+        told,
+        ..
+    } = home;
+
+    drop((window, told));
+
+    let given_up = tokio::time::Instant::now() + PATIENCE;
+    while host.away_from_every_client().is_none() {
+        assert!(
+            tokio::time::Instant::now() < given_up,
+            "the person stayed at the window that went"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

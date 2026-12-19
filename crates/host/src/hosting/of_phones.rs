@@ -191,6 +191,7 @@ impl Hosting {
         let hosting = self.clone();
         tokio::task::spawn_blocking(move || {
             if phones.remove(&device)? {
+                hosting.phone_forgotten(&device);
                 hosting.recorded(&PhoneEvent::Removed {
                     device: &device,
                     by,

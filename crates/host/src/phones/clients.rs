@@ -38,6 +38,19 @@
 //! nothing. At most [`MOST_DEVICES`] devices are registered at once, so what is kept stays
 //! bounded.
 //!
+//! # Who tells it
+//!
+//! The host, from what it already hears, and never from a phone's word about itself:
+//!
+//! - **The window** says whether the person is at a window with each summary of a project it
+//!   gives (`PhoneSummary::away_since`): none says they are, a time says when they left. Its link
+//!   ending ends its word.
+//! - **A phone** is at its screen while its link follows: the iPhone app holds its link only
+//!   while it is in front, so an unlocked phone. The host renews its word while it follows, and
+//!   ends it as the link ends. A phone removed is forgotten.
+//!
+//! It lives in the host, which links nothing of `purlis-core`, so that the host alone keeps it.
+//!
 //! # What it is not
 //!
 //! It is held in memory, and so is no store (ADR 0069): a host that starts again knows no client,
@@ -53,8 +66,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// a device renewing it every half minute stays "here" through one late word.
 pub const DEVICE_ATTENDS_FOR_SECS: u64 = 90;
 
-/// The most devices a home registers at once; one more is refused ([`TooManyDevices`]).
-pub const MOST_DEVICES: usize = 32;
+/// The most devices a home registers at once, as many as it pairs; one more is refused
+/// ([`TooManyDevices`]).
+pub const MOST_DEVICES: usize = super::MOST_PHONES;
 
 /// A client of the home (CONTEXT.md, **Client**).
 ///
@@ -73,6 +87,14 @@ impl Client {
     fn word_lapses(&self) -> bool {
         matches!(self, Client::Device(_))
     }
+}
+
+/// **The person is away from every client** ([`Clients::away`]), and since when they left the
+/// last one they were at, where the home can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Away {
+    /// None where no client has had them since the home started.
+    pub since: Option<u64>,
 }
 
 /// A device was not registered: [`MOST_DEVICES`] are registered already.
@@ -228,5 +250,4 @@ impl Clients {
 }
 
 #[cfg(test)]
-#[path = "homeclients_tests.rs"]
 mod tests;

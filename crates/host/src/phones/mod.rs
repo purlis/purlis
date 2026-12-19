@@ -16,6 +16,7 @@
 //! reading and writing. It holds public keys, names and times. A file that cannot be read whole
 //! admits nobody and is never written over.
 
+pub mod clients;
 pub(crate) mod pairing;
 pub mod route;
 pub(crate) mod serving;

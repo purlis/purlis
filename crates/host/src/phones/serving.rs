@@ -40,6 +40,10 @@ const LOOKED_EVERY: Duration = Duration::from_secs(1);
 /// How often a quiet link is told the host's time.
 const TOLD_EVERY: Duration = Duration::from_secs(30);
 
+/// How often the host says again that the person is at a phone whose link follows (#9757): a
+/// third of the 90 seconds its word holds, so one late renewal does not make them away.
+const ATTENDS_EVERY: Duration = Duration::from_secs(30);
+
 /// The most actions of one link at work at once: past it no more is read of the link.
 const MOST_AT_WORK: usize = 8;
 
@@ -53,6 +57,7 @@ where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
     let device = linked.device.clone();
+    hosting.phone_linked(&device);
     seen(&hosting, &device, true).await;
     let served = tokio::select! {
         biased;
@@ -60,6 +65,7 @@ where
         served = follow_and_act(&hosting, &device, io) => served,
     };
     drop(linked);
+    hosting.phone_unlinked(&device);
     seen(&hosting, &device, false).await;
     served
 }
@@ -109,6 +115,8 @@ where
     let mut woken = hosting.asks_woken();
     let mut look = tokio::time::interval(LOOKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut attend = tokio::time::interval(ATTENDS_EVERY);
+    attend.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             frame = io.next(), if at_work.len() < MOST_AT_WORK => {
@@ -120,6 +128,8 @@ where
                 match serde_json::from_slice(&frame) {
                     Ok(FromClient::Follow(follow)) => {
                         following = None;
+                        // The phone follows only while its app is in front (#9757).
+                        hosting.phone_attends(device);
                         let sent = first(hosting, &phones, follow.since.as_ref());
                         following.replace(send(&mut io, &mut shown, sent, minor).await?);
                     }
@@ -166,6 +176,7 @@ where
             _ = look.tick(), if following.is_some() => {
                 moved(hosting, &phones, &mut io, &mut following, &mut shown, minor).await?;
             }
+            _ = attend.tick(), if following.is_some() => hosting.phone_attends(device),
         }
     }
 }
