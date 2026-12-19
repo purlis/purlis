@@ -18,7 +18,7 @@ import { stripNamed } from "../test-strips";
  * **Reaching Settings from the window** (SE-16, #1166; shown over the window since #10011): the
  * palette, the app menu's Settings… (`⌘,`, which the core says with an event), and with no
  * project open. Each shows Settings over the window, never as a tab, at the focused level
- * (SE-23): `SettingsGears.test.tsx` has the ladder, `SettingsCover.window.test.tsx` the cover
+ * (SE-23): `SettingsAtFocus.test.tsx` has the ladder, `SettingsCover.window.test.tsx` the cover
  * itself. What Settings shows is `SettingsTab.test.tsx`'s. "Preferences" is gone from all of
  * them, and a tab of Settings an older launch left open does not come back.
  */

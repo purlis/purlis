@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { READY } from "../harness.js";
 import { closesTheTabsItOpens } from "../reach.js";
-import { openProjectSettings } from "../settingsTab.js";
+import { leaveSettings, openProjectSettings } from "../settings.js";
 import { endChatsStartedHere, startAChat, type Started, HEAD_TASKS } from "../started.js";
 
 /**
@@ -12,7 +12,7 @@ import { endChatsStartedHere, startAChat, type Started, HEAD_TASKS } from "../st
  * WebView** (#1545 line 2; #626's train 27 follow-up 2).
  *
  * What jsdom cannot say: how the note under the limits table wraps in the page at a wide and a
- * narrow window, how the table stacks into a form at the narrowest Settings (#1859), how a task's
+ * narrow window, how the table is laid out whole at the narrowest Settings (#1859), how a task's
  * row reads "stopped at its time limit" in its tab's menu, and whether the engine's own keys
  * reach a native range, and the select's arrow its list, with nothing of the window's in the
  * way. `DispatchLimits.test.tsx`, `collections.test.ts`, `shownState.test.ts`,
@@ -91,46 +91,6 @@ async function theNote() {
   }, NOTE);
 }
 
-/** The two sidebars: each one's activity bar, and the slot it opens. */
-const SIDES = [
-  ["Navigation", "region-left"],
-  ["Attention", "region-right"],
-] as const;
-
-/**
- * Opens each sidebar that is put away, by a press of a view's icon on its activity bar, so the
- * narrowest case does not depend on what a spec run before it left (as `tab-strip-centre.e2e.ts`
- * does). Returns each icon it pressed, for {@link putAwayAgain}.
- */
-async function bothSidesOpen(): Promise<string[]> {
-  const pressed: string[] = [];
-  for (const [bar, slot] of SIDES) {
-    const side = await $(`[data-panel][id="${slot}"]`);
-    if (((await side.getSize("width")) as number) > 0) continue;
-    const icons = `[role="tablist"][aria-label="${bar}"] [role="tab"]`;
-    const open = await $(`${icons}[aria-selected="true"]`);
-    const icon = (await open.isExisting()) ? open : await $(icons);
-    const name = (await icon.getAttribute("aria-label")) ?? "";
-    await icon.click();
-    await browser.waitUntil(async () => ((await side.getSize("width")) as number) > 0, {
-      timeout: 20_000,
-      timeoutMsg: `the ${bar} side did not open when its view was pressed`,
-    });
-    pressed.push(`${bar}\u0000${name}`);
-  }
-  return pressed;
-}
-
-/** Puts away again each sidebar {@link bothSidesOpen} opened: a press of its open view. */
-async function putAwayAgain(pressed: string[]): Promise<void> {
-  for (const one of pressed) {
-    const [bar, name] = one.split("\u0000");
-    await (
-      await $(`[role="tablist"][aria-label="${bar}"] [role="tab"][aria-label="${name}"]`)
-    ).click();
-  }
-}
-
 /** The limits table where it stacks (#1859): its room, and each row's heading, boxes and words,
  *  measured; `null` where it is not drawn. */
 async function theLimitsStacked() {
@@ -194,7 +154,7 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     );
     await tried(() => browser.keys("Escape"));
     await tried(() => browser.setWindowSize(was.width, was.height));
-    // The chat this file started, ended by its number: the Settings tab it opened ends nothing.
+    // The chat this file started, ended by its number: Settings, which it opened, ends nothing.
     await tried(() => endChatsStartedHere([mine]));
   });
 
@@ -272,21 +232,26 @@ describe("the limits' lines and the set's native controls, in the real WebView",
     );
   }
 
-  it("stacks the limits into a form at the narrowest Settings: each row's level above its boxes, none cut (#1859)", async () => {
-    // The narrowest Settings by default: the narrowest window (1024 px, ADR 0054) with both
-    // sidebars open, whatever the specs before this one left, and put back after.
-    const opened = await bothSidesOpen();
+  it("lays the limits out whole at the narrowest Settings: a form with each row's level above its boxes, or a table, none cut (#1859)", async () => {
+    // The narrowest Settings: the narrowest window (1024 px, ADR 0054), put back after. Settings
+    // covers the sidebars since #10011, so what they hold no longer narrows it, and the table
+    // may keep its columns there. Either way nothing is cut and nothing scrolls sideways.
     try {
       await windowIs(1024, 768);
       await goTo("Project", "Dispatch");
       await $('table[aria-label="Dispatch limits"]').waitForDisplayed({ timeout: 20_000 });
       const seen = await theLimitsStacked();
       if (seen === null) throw new Error("the limits table is not drawn");
-      // The room is under the width the table stacks at (32rem, at the default text size).
-      expect(seen.room.width).toBeLessThanOrEqual(512);
-      expect(seen.headings).toBe("none");
       expect(seen.scrolls).toBe(false);
       expect(seen.rows.length).toBeGreaterThanOrEqual(1);
+      for (const row of seen.rows) expect(row.cut).toBe(false);
+      // A table where its room is at least the width the table stacks at (32rem, at the default
+      // text size); a form under it, held as #1859 lays it out.
+      if (seen.headings !== "none") {
+        expect(seen.room.width).toBeGreaterThan(511);
+        return;
+      }
+      expect(seen.room.width).toBeLessThanOrEqual(512);
       for (const row of seen.rows) {
         if (row.label === null) throw new Error("a row has no heading");
         expect(row.fields.length).toBeGreaterThanOrEqual(1);
@@ -296,12 +261,10 @@ describe("the limits' lines and the set's native controls, in the real WebView",
           expect(field.left).toBeGreaterThanOrEqual(seen.room.left - 1);
           expect(field.right).toBeLessThanOrEqual(seen.room.right + 1);
         }
-        // Each box under its limit's whole words, and nothing cut.
+        // Each box under its limit's whole words.
         for (const [said, carried] of row.words) expect(said).toBe(carried);
-        expect(row.cut).toBe(false);
       }
     } finally {
-      await putAwayAgain(opened);
       await windowIs(1280, 800);
     }
   });
@@ -369,6 +332,8 @@ describe("the limits' lines and the set's native controls, in the real WebView",
   });
 
   it("says a task purlis stopped at its time limit in its tab's menu, whole", async () => {
+    // The chat's pane is under Settings, which the cases above opened: left first, with Done.
+    await leaveSettings();
     mine = await startAChat();
     const asker = mine.session;
     await browser.waitUntil(

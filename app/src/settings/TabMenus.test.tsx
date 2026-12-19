@@ -25,7 +25,7 @@ import {
  * none of them adds a tab.
  *
  * `SettingsWindow.test.tsx` has the project menu with one project open and nothing focused;
- * `SettingsGears.test.tsx` has the gears and the menu key. `app/e2e/specs/settings-menus.e2e.ts`
+ * `SettingsAtFocus.test.tsx` has ⌘, and the menu key. `app/e2e/specs/settings-menus.e2e.ts`
  * drives both menus from the keyboard in the built app.
  */
 

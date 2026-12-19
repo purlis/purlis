@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { openProjectSettings, settingsAt } from "../settingsTab.js";
+import { openProjectSettings, settingsAt } from "../settings.js";
 
 /**
  * **Settings › Project › Chats › Hibernate after, in the real app** (SC-4h, #7637): the row reads
@@ -16,7 +16,7 @@ import { openProjectSettings, settingsAt } from "../settingsTab.js";
  * anew.
  *
  * **It leaves the window as it found it**: one app process serves the whole run, so the setting
- * is put back to the 30 minutes it started at, and the Settings tab it opened is closed.
+ * is put back to the 30 minutes it started at, and Settings, which it opened, is left with Done.
  */
 
 /** The row's name, which names its box by `aria-labelledby`. */

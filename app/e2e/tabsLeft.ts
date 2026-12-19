@@ -5,6 +5,7 @@ import { browser } from "@wdio/globals";
 import { specOf } from "./chatsLeft.js";
 import { recordFailure } from "./failures.js";
 import { noDialogIsLeftUp } from "./opening.js";
+import { leaveSettings } from "./settings.js";
 import { openedSince, pressClose, TABS, tabNames } from "./reach.js";
 import { CURRENT_CHIP, goToWorkspace, workspacesListed } from "./titleBarWorkspaces.js";
 
@@ -321,6 +322,14 @@ export const tabHooks = {
     const faults: string[] = [];
     // A dialog the test that failed left up covers the workspaces' ⌄ and every tab (#5035).
     await noDialogIsLeftUp();
+    // Settings covers every strip (#9998): left by a test that failed, it is left with Done, so
+    // the strips are read and the next file begins on its work.
+    await leaveSettings().catch((trouble: unknown) => {
+      console.warn(
+        `${spec}: Settings was left covering the window, and Done did not leave it`,
+        trouble,
+      );
+    });
 
     const visited = await theStripsWatched().catch((trouble: unknown) => {
       console.warn(`${spec}: the strips it visited were not read`, trouble);

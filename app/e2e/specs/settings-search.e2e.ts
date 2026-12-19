@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens, runFromThePalette } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings, settingsAt } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings, settingsAt } from "../settings.js";
 
 /**
  * **One settings search across every level, in the real WebView** (#2920, N27; #2814·4): a

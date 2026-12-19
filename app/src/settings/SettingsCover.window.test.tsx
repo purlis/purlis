@@ -8,6 +8,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { aWindow, nameOf, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import { forgetRailMode } from "../railMode";
+import { askWayOut } from "../saving";
 import { onAMac } from "../tabKeys";
 import { stripNamed } from "../test-strips";
 import { forgetEntering } from "./entering";
@@ -245,7 +246,7 @@ describe("what stays live while Settings shows", () => {
 describe("⌘,", () => {
   it("opens at the focused workspace's level, and a second closes", async () => {
     // The window comes back with its first chat's workspace focused, w0. With none focused it
-    // opens at the Project level (`SettingsGears.test.tsx`).
+    // opens at the Project level (`SettingsAtFocus.test.tsx`).
     const core = await aWindow(SHAPE, SETTINGS);
     await core.say("settings-asked");
     await settled(core.asked);
@@ -986,6 +987,28 @@ describe("an action's result", () => {
 
     const head = covering().querySelector("header") as HTMLElement;
     expect(await within(head).findByText(/No window could be made for it/)).toBeInTheDocument();
+  }, 60_000);
+});
+
+describe("the covered project's own dialogs", () => {
+  /**
+   * **A dialog the covered project asks for itself is not drawn over Settings** (spec #9987
+   * story 23): nothing from the hidden work interrupts. The ask here is the Saving view's way out
+   * of a blocked save, a chat to resolve it, which opens the project's start-a-chat picker: the
+   * project's own, never a title-bar row (those close Settings first, story 50). Nothing of it
+   * is drawn while Settings shows: it is the work's, under the cover.
+   */
+  it("does nothing while Settings shows", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    act(() => askWayOut(rootOf(0), "chat"));
+    await settled(asked);
+
+    expect(screen.queryAllByRole("dialog")).toEqual([]);
+    expect(cover()).not.toBeNull();
   }, 60_000);
 });
 

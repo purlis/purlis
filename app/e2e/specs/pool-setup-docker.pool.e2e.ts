@@ -16,13 +16,14 @@ import {
   watchTheTabs,
 } from "../poolsetup.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
+import { leaveSettings } from "../settings.js";
 
 /**
  * **Pool setup's Docker path, walked in the real window** (#4985, #4484's first acceptance
  * criterion): from Add a pool… to Try it's last screen, each step's main button pressed, against
  * this machine's Docker and a pool of the runner image this build makes. Nothing is typed into a
- * terminal, and no tab is opened but Pool setup itself, Settings (to reach the pool's row) and Try
- * it's own chat: a step that needed a shell would fail here.
+ * terminal, and no tab is opened but Pool setup itself and Try it's own chat (Settings, shown to
+ * reach the pool's row, is no tab): a step that needed a shell would fail here.
  *
  * Forge sign-in is the one step not set up: its main button signs in to GitHub, which no run
  * reaches, so it is skipped, as a project with no repo skips it (ruling C on #4469). Its skip is
@@ -38,6 +39,7 @@ describe("Pool setup on Docker", () => {
   let wereOpen: string[] | null = null;
 
   after(async () => {
+    await leaveSettings();
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
   });
 
@@ -97,15 +99,12 @@ describe("Pool setup on Docker", () => {
     await $(`aria/Open setup of pool ${POOL}`).waitForDisplayed({ timeout: 30_000 });
     expect(await $(`aria/Finish setup of pool ${POOL}`).isExisting()).toBe(false);
 
-    // No step opened a shell, or any tab but its own and Try it's chat; Settings is this walk's
-    // own, opened to reach the pool's row.
+    // No step opened a shell, or any tab but its own and Try it's chat. Settings, shown to reach
+    // the pool's row, is no tab (#10011): left first, so the strip is read.
+    await leaveSettings();
     // The watch saw the walk: Pool setup's own tab is among what it saw added.
     const added = await tabsAdded();
     expect(added).toContain("Pool setup");
-    expect(
-      added.filter(
-        (tab) => tab !== "Pool setup" && tab !== "Settings" && !tab.startsWith("Try it on"),
-      ),
-    ).toEqual([]);
+    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

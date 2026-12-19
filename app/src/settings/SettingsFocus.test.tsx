@@ -17,7 +17,7 @@ import { chipName, findTheWorkspaces, workspaceChips } from "../test-strips";
 
 /**
  * **The keyboard goes into Settings on every way in** (#1206; the spec on #558, user story 32):
- * the palette, `⌘,` and the app menu, the quiet gears, a doctor row's and a notice's link, a
+ * the palette, `⌘,` and the app menu, a project's menu, a doctor row's and a notice's link, a
  * link that brings an open tab forward, and the level switcher each leave `document.activeElement`
  * on the group nav's current group — never on the page, and never back on the button a closed
  * dialog or drawer was opened from.

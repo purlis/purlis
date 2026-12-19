@@ -8,7 +8,7 @@ import { $, $$, browser, expect } from "@wdio/globals";
 import { harnessRowsDrawn, openThePicker } from "../opening.js";
 import { closesTheTabsItOpens } from "../reach.js";
 import { ask } from "../switching.js";
-import { SETTINGS_GROUPS, openProjectSettings } from "../settingsTab.js";
+import { SETTINGS_GROUPS, leaveSettings, openProjectSettings } from "../settings.js";
 
 /**
  * **A harness the project declares in `harnesses/<name>.toml`** (ADR 0073), in the built app:
@@ -63,17 +63,7 @@ const DECLARATION = [
 const DIGEST = `sha256:${createHash("sha256").update(DECLARATION, "utf8").digest("hex")}`;
 
 const DIALOG = '[role="dialog"][aria-labelledby="start-chat"]';
-const TABS = '[data-strip="Tabs"]';
 const ROW = `[data-setting="project.harness.declared.${NAME}"]`;
-
-/** Closes the Settings tab, if one is open. */
-async function closeSettings(): Promise<void> {
-  const closer = await $(`${TABS} button[aria-label="Close Settings"]`);
-  if (await closer.isExisting()) {
-    await closer.click();
-    await closer.waitForExist({ timeout: 20_000, reverse: true });
-  }
-}
 
 /** Takes down whatever dialog is up, a failure's included. */
 async function noDialog(): Promise<void> {
@@ -99,14 +89,14 @@ describe("a harness the project declares", function () {
     madeTheFolder = !existsSync(folder);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(root, FILE), DECLARATION);
-    // Settings reads the declarations when it opens: a tab an earlier spec left open would be
-    // drawing what it read before the file was here.
-    await closeSettings();
+    // Settings reads the declarations when it opens: Settings an earlier spec left showing would
+    // be drawing what it read before the file was here.
+    await leaveSettings();
   });
 
   after(async () => {
     await noDialog();
-    await closeSettings();
+    await leaveSettings();
     if (root === "") return;
     rmSync(join(root, FILE), { force: true });
     const folder = join(root, "harnesses");
