@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797693770237,
+  "lastUpdate": 1797695555239,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80976,6 +80976,48 @@ window.BENCHMARK_DATA = {
             "value": 101.316352,
             "unit": "ms",
             "extra": "median of 5 runs: 100.712, 101.262, 101.316, 101.556, 102.033 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d85dcb9cb7b231a9671b167914f62f6efc6168d3",
+          "message": "A pressed Cancel task keeps the keyboard, so PassOnNotice's Cancel A Task picture no longer flakes (#9993)\n\n* A pressed Cancel task keeps the keyboard while the core answers, so its story's picture is the same each run\n\nCancel task disabled every task's button while the core answered. WebKit\ntakes the keyboard off a disabled button when it draws a frame before the\nbutton is enabled again, so CancelATask's picture showed the focus ring on\nthe last Cancel task in about one run of three and none in the others.\nThe buttons are now unavailable (aria-disabled, aria-busy), never disabled,\nas busy main actions are (#9850); the press already refuses a second one.\nThe story waits for the button to be available and focused before its\npicture, which the baselines already show.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA77ZNSX3N02MV480CCP003R\nPurlis-Persona: steward\n\n* Cancel A Task's pictures show the ring a kept keyboard draws\n\nTaken with tools/story-baselines-pull.mjs from run 50494196044 of #9993. The\nold baselines drew the narrower ring of a button that still held the focus\nbut had lost React Aria's focus-visible while it was disabled; the button now\nkeeps both, so the picture is the house ring at its offset (R162).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA77ZNSX3N02MV480CCP003R\nPurlis-Persona: steward\n\n* Cancel A Task's last three pictures show the kept keyboard's ring too\n\nTaken with tools/story-baselines-pull.mjs from run 50497062285 of #9993: the\nthree cells the first run did not redraw.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA77ZNSX3N02MV480CCP003R\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T15:07:41Z",
+          "tree_id": "572f0aab3a64f319cd3bef8f7e876afb1999c61d",
+          "url": "https://github.com/purlis/purlis/commit/d85dcb9cb7b231a9671b167914f62f6efc6168d3"
+        },
+        "date": 1797695538266,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7066505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.698, 0.707, 0.718, 0.722 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.655323499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.410, 16.464, 16.655, 16.706, 16.776 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.172235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.508, 101.565, 102.172, 102.369, 102.614 ms"
           }
         ]
       }
