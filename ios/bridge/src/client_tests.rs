@@ -15,7 +15,7 @@ use purlis_client_protocol::{
 };
 use purlis_session_protocol::hostlink::Liveness;
 use purlis_session_protocol::version::{self, Speaks, Version};
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, DuplexStream};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 
 use super::*;
 use crate::client::{Client, ClientEvent, ClientStep, LinkEnded, NotMade};
@@ -112,7 +112,7 @@ fn upgraded_as_asked(request: &[u8]) -> Vec<u8> {
 async fn let_in(
     home_end: DuplexStream,
     identity: &Identity,
-) -> Option<impl AsyncRead + AsyncWrite + Unpin> {
+) -> Option<impl AsyncRead + AsyncWrite + Unpin + use<>> {
     let mut link = home_link::answer(home_end, identity, None).await.ok()?;
     let proof = link.heard().await.ok()?;
     let device = PhoneKey::read(
