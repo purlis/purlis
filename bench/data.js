@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797701914329,
+  "lastUpdate": 1797702995625,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -81102,6 +81102,48 @@ window.BENCHMARK_DATA = {
             "value": 101.574195,
             "unit": "ms",
             "extra": "median of 5 runs: 100.806, 101.019, 101.574, 101.902, 102.649 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2f75b10cb06495fa291abfba99a66d1d6ac130ba",
+          "message": "Phone: the home sends what each screen shows, and a chat's report, changes and screen, masked, of chats started here as new conversations (#9913) (#10017)\n\n* Phone: the home sends what each screen shows, and a chat's report, changes and screen, masked (#9913)\n\nThe window gives its host each project's name, its chats' names, the\nchats that finished a turn and whether the person is Quiet or away\n(session protocol 1.119, phone_summary), and the host carries them in\nevery phone's snapshot and changes (client protocol 1.2). A phone's read\nof a chat's report, changes or screen is handed to a window that holds\nthe project (read_for_a_phone, answered phone_read), which masks every\nvault value it read and every credential-shaped stretch, and answers\nopen-on-your-computer wherever it cannot be sure the masks hold.\nSession protocol 1.119 follows 1.118 (#9947).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA6J41A4JKZM8AK20MK6AKBH\nPurlis-Persona: steward\n\n* Phone screens read names, finished work and marks from the snapshot, and a read's changes as the window's diff (#9913)\n\nThe phone layout's names, finished work and the person's marks now come\nin the client protocol's snapshot (1.2), in place of a side record. A\nread's hunks are named as the window's FileDiff names them and its marks\nare the window's ChangeMark words, so a phone draws changes with the\nwindow's own diff. home.test.ts holds the phone to every recorded field.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6J41A4JKZM8AK20MK6AKBH\nPurlis-Persona: steward\n\n* Phone view sorts finished work by key (#9913)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6J41A4JKZM8AK20MK6AKBH\nPurlis-Persona: steward\n\n* Phone reads: report and changes only, of a chat whose every secret came through the window (#9913)\n\nA read, and a finished chat's first line, are sent only of a chat this\nwindow process started itself, in a sandbox it composed that holds the\nchat's whole program and keeps every vault out, and only in the run the\nphone saw. The terminal screen is left for the chat view.\n\nChanges are sent as hunks with three lines of context and each side's\nline count, never a file whole, and the phone draws them with the\nwindow's diff. A read larger than half a control frame, or slower than\nten seconds to make, is answered as too large. Project and base branch\nnames are masked, a line's carriage return no longer withholds a read,\nand characters that draw nothing are taken out before masking.\n\nThe window gives no summary to a host before 1.119 or while no phone is\npaired, and makes it on a thread of its own over a link already open. A\nphone has at most two reads at work.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6J41A4JKZM8AK20MK6AKBH\nPurlis-Persona: steward\n\n* Notice guard counts the phone read's too-large state (#9913)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA6J41A4JKZM8AK20MK6AKBH\nPurlis-Persona: steward\n\n* Phone reads: tests that a resumed chat and words of an earlier run are not read, against stubs (#9913)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7A112FJFFT80PA6Y4CN9YA\nPurlis-Persona: steward\n\n* Phone reads: the report's read borrows the ledger once (#9913)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7A112FJFFT80PA6Y4CN9YA\nPurlis-Persona: steward\n\n* A phone reads no chat that resumed an earlier conversation, and only what a chat said since its start (#9913)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA7A112FJFFT80PA6Y4CN9YA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T17:11:28Z",
+          "tree_id": "f493030a846cec28b9d16fad1c03fe1dd9f32f86",
+          "url": "https://github.com/purlis/purlis/commit/2f75b10cb06495fa291abfba99a66d1d6ac130ba"
+        },
+        "date": 1797702978235,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.525416,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.521, 0.525, 0.525, 0.526, 0.529 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2965125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.081, 16.263, 16.297, 16.391, 16.492 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 103.260782,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.566, 101.812, 103.261, 103.657, 104.376 ms"
           }
         ]
       }
