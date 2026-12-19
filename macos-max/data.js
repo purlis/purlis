@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797650780992,
+  "lastUpdate": 1797661250364,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -40118,6 +40118,126 @@ window.BENCHMARK_DATA = {
             "value": 129,
             "unit": "ms",
             "extra": "median of 10 switches: 141, 123, 130, 129, 127, 122, 144, 138, 129, 126 ms; worst 144 ms; commit 5608a5feb0b9337b6e229006a5126b2633ce48ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "15d3ed7b00d12f5776abfc17186a1816155dab19",
+          "message": "Task sandbox question follow-ups: registry ask, waiting tasks listed and cancelled, restart leftovers (#9842, #9839, #9813) (#9936)\n\n* The question about a chat's tasks' sandbox: waiting tasks listed, a policy asks again, audit after the check (#9842)\n\n- A task waiting on the question is in its asking chat's `purlis dispatch list`, with no chat\n  number yet (`Row::waits_to_start`).\n- A root's run ending forgets the tasks that inherited from it too.\n- The window's read returns at once where the project has no root.\n- A policy that keeps every task sandboxed, once seen, forgets every root's answer, so lifting\n  it asks again; tasks still waiting keep their question asked, so they lapse.\n- An answer is checked, audited and kept under one hold: refused for a changed list, it writes\n  no audit.\n- A passed-on start's audit names the asking task as well as the root.\n- A root whose program ends under a restart claim that then fails loses its answer.\n- Each waiting task is shown and answered by its number in the question, with the start of its\n  brief, so a task joining under a listed name is marked new and two of one name are told apart.\n- Tests: a lapsed task that then waits on memory still starts sandboxed; a root restarted under\n  a policy is offered nothing.\n- ADR 0067 amended: exactly which policies hold the question.\n\nCancelling a waiting task needs a wire change and is left for its own ticket.\n\nCloses #9842\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* The question about a chat's tasks' sandbox is an ask in the registry, so Asks counts it (#9839)\n\n- AskSource::PassOn and AnswerPath::PassOn { root, seen }: one ask per root that asks, built\n  from the pass-on's own read (asking::pass_on), its two answers the registry's options: Run,\n  with its confirm, and Keep them sandboxed. Nothing under a policy that keeps every task\n  sandboxed, nor once answered.\n- The window is told its asks moved as a task waits, an answer lands and waiting tasks are\n  decided again.\n- Asks answers it through answer_pass_on with the tasks it listed; PassOnAsks goes. Its place\n  is the pane (PassOnNotice), and its group is consent.\n- Tests: the registry lists it with both answers and the tasks it answers for, an answered\n  question leaves it, and a policy offers nothing.\n\nCloses #9839\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Train E leftovers: the restart dialog's chat, the Chat log's reason, Explain read as a person reads it, a clone's place, a Go to per vault (#9813)\n\n- The question that restarts a chat without the sandbox says so, and\n  restarts nothing, once its chat restarted or closed under it.\n- The Chat log's row for a lift shows the reason the person typed,\n  quoted, on one line, with hidden characters marked.\n- A persona's workspace action whose label's first word reads as\n  Explain (punctuation, hidden characters, case, accents, look-alike\n  letters) is refused, as Explain itself is.\n- FirstTaskTab's placeOf reads a clone's path from the project's root,\n  so a workspace named workspaces or repos is read as itself.\n- A Doctor row naming several vaults offers a Go to for each, saying\n  which.\n\nThe pool-move item is filed as #9939.\n\nCloses #9813\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the train's CI: a Row literal's new field, a test's format, a doc comment the AskSource guard reads (#9842, #9839)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the train's CI: the Explain rule borrows the label, and the restart dialog keeps one live region (#9813)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the train's CI: a tab ends the Explain word, one name per type, a held task on Linux; the stories' baselines (#9813, #9842)\n\nThe ChatLogTab and PassOnNotice baselines were drawn by the PR's stories run\n(50413058849) and pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* The review of the train: the waiting tasks listed apart, an audit outside the lock, a per-task Cancel, no chat 0 (#9842, #9839)\n\n- Asks draws a pass-on row's waiting tasks as a list of their own,\n  carried in AnswerPath::PassOn's waiting, never spliced into says.\n- An answer's audit is written outside PassOn's lock: checked under\n  it, audited without it, checked again and kept.\n- A question with no task waiting is no ask in the registry, so a\n  lapse leaves no Blocking ask or notification. The row marks the\n  tasks that joined after its first draw new.\n- Each waiting task has its own Cancel task, on the pane and in Asks\n  (cancel_pass_on_task, window-only): it never starts, and its asking\n  chat is told. Waiting::remove in the core.\n- A row with no chat number carries none as data, and a wait or a\n  cancel of chat 0 is refused with \"no chat yet\".\n- The Linux precondition matches the sandbox-only profile refusal\n  itself, on Linux alone.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* Fix the review commit's CI: a state the task list has, and the Cancel listed as the window's alone (#9842)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n* The PassOnNotice stories' baselines: a Cancel task button on each waiting task (#9842)\n\nDrawn by the stories run 50429394896 on 261d916 and pulled with tools/story-baselines-pull.mjs.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MA5KPM8VPFMPETQRWR1V5TZ5\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T04:52:50Z",
+          "tree_id": "b61dc1cf1807aaefb92c12041ea8013740eac6d2",
+          "url": "https://github.com/purlis/purlis/commit/15d3ed7b00d12f5776abfc17186a1816155dab19"
+        },
+        "date": 1797661241462,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 107,
+            "unit": "ms",
+            "extra": "median of 10 switches: 129, 64, 73, 185, 116, 91, 67, 111, 130, 103 ms; worst 185 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 123.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 148, 112, 126, 148, 156, 77, 90, 186, 121, 117 ms; worst 186 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 65.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 156, 129, 123, 66, 61, 59, 54, 61, 65, 100 ms; worst 156 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 72.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 161, 131, 121, 102, 63, 76, 56, 60, 61, 69 ms; worst 161 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 98.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 106, 66, 72, 53, 88, 93, 108, 255, 106, 104 ms; worst 255 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 902.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 811, 988, 920, 696, 774, 988, 999, 885, 682, 991 ms; worst 999 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 108,
+            "unit": "ms",
+            "extra": "median of 10 switches: 102, 84, 74, 96, 117, 114, 116, 118, 114, 97 ms; worst 118 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 312,
+            "unit": "ms",
+            "extra": "median of 10 switches: 280, 255, 290, 313, 285, 346, 339, 311, 324, 313 ms; worst 346 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 102.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 127, 85, 108, 129, 102, 87, 91, 103, 98, 105 ms; worst 129 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 102.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 108, 81, 117, 113, 103, 60, 102, 112, 101, 78 ms; worst 117 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 106.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 107, 97, 107, 102, 110, 107, 105, 114, 104, 106 ms; worst 114 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 106,
+            "unit": "ms",
+            "extra": "median of 10 switches: 124, 98, 99, 105, 111, 107, 109, 106, 104, 106 ms; worst 124 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 110.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 146, 109, 114, 111, 109, 176, 110, 109, 115, 109 ms; worst 176 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 886.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 1009, 895, 882, 880, 885, 925, 888, 953, 857, 873 ms; worst 1009 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 123,
+            "unit": "ms",
+            "extra": "median of 10 switches: 218, 124, 123, 121, 121, 121, 129, 120, 125, 123 ms; worst 218 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 348,
+            "unit": "ms",
+            "extra": "median of 10 switches: 376, 335, 326, 351, 339, 352, 338, 363, 345, 381 ms; worst 381 ms; commit 15d3ed7b00d12f5776abfc17186a1816155dab19, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
