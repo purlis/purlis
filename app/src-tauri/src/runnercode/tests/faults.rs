@@ -751,6 +751,7 @@ async fn a_runner_that_exited_ends_the_next_send_and_its_connector_says_how() {
                 &project,
                 &world.root,
                 "app",
+                None,
                 &Default::default(),
             )
         })
