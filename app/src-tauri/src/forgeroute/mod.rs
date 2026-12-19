@@ -935,8 +935,8 @@ pub struct ForgeRoutes {
     seams: Seams,
     /// Held by [`Self::start_for`] from the check of who a run belongs to to the insert of its
     /// route, so the two are one step. The run's repos are read from the forge before it is
-    /// taken (#8406). **Lock order: `starting`, then `live`, then
-    /// `sessions`.** Nothing under it starts a route (the seams are called, none re-enter), and
+    /// taken (#8406). **Lock order: `starting`, then `live`, then `sessions`, `left_out` or
+    /// `reading`.** Nothing under it starts a route (the seams are called, none re-enter), and
     /// `stop` and the others never take it.
     starting: Mutex<()>,
     live: Mutex<HashMap<String, Live>>,
@@ -949,8 +949,48 @@ pub struct ForgeRoutes {
     freeing: Mutex<()>,
     /// What each run's start left out of its route (#8432), by run, with the run's project:
     /// a fact of that run, for the doctor's row to say until the run stops or starts again. A
-    /// run whose start left nothing out has no entry. Taken alone.
+    /// run whose start left nothing out has no entry. Taken alone, or under `live` by a start.
     left_out: Mutex<HashMap<String, (PathBuf, Vec<LeftOut>)>>,
+    /// The runs whose starts are reading the forge, outside the start lock, and how often each
+    /// has stopped since (#9833): a start whose run stopped meanwhile keeps nothing. Taken last,
+    /// under no lock or under `live`.
+    reading: Mutex<HashMap<String, Reading>>,
+}
+
+/// A run's starts under way ([`ForgeRoutes::reading`]): how many, and the run's stops so far.
+#[derive(Default)]
+struct Reading {
+    starts: usize,
+    stops: u64,
+}
+
+/// One start of a run, from before its forge read to its return: whether the run has stopped
+/// since it began. Dropped, it is no longer counted.
+struct StartUnderWay<'a> {
+    routes: &'a ForgeRoutes,
+    run: String,
+    stops: u64,
+}
+
+impl StartUnderWay<'_> {
+    fn stopped(&self) -> bool {
+        self.routes
+            .reading()
+            .get(&self.run)
+            .is_some_and(|reading| reading.stops != self.stops)
+    }
+}
+
+impl Drop for StartUnderWay<'_> {
+    fn drop(&mut self) {
+        let mut reading = self.routes.reading();
+        if let Some(of_run) = reading.get_mut(&self.run) {
+            of_run.starts -= 1;
+            if of_run.starts == 0 {
+                reading.remove(&self.run);
+            }
+        }
+    }
 }
 
 /// **Where a Probe pushes from, and to** ([`ForgeRoutes::probe_target`]).
@@ -968,6 +1008,8 @@ enum Started {
     /// A runner asked for a run live for another peer or a desktop chat, or holds as many live
     /// routes as a runner may: nothing was changed.
     Taken,
+    /// The run stopped while its start read the forge: nothing of it was kept (#9833).
+    Stopped,
 }
 
 impl Started {
@@ -975,7 +1017,7 @@ impl Started {
     fn into_route(self) -> Option<RouteParams> {
         match self {
             Self::Route(params) => params,
-            Self::Taken => None,
+            Self::Taken | Self::Stopped => None,
         }
     }
 }
@@ -998,6 +1040,23 @@ impl ForgeRoutes {
             to_free: Mutex::new(HashMap::new()),
             freeing: Mutex::new(()),
             left_out: Mutex::new(HashMap::new()),
+            reading: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn reading(&self) -> std::sync::MutexGuard<'_, HashMap<String, Reading>> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A start of `run` begins: counted until it returns, so a stop meanwhile is seen.
+    fn start_under_way(&self, run: &str) -> StartUnderWay<'_> {
+        let mut reading = self.reading();
+        let of_run = reading.entry(run.to_owned()).or_default();
+        of_run.starts += 1;
+        StartUnderWay {
+            routes: self,
+            run: run.to_owned(),
+            stops: of_run.stops,
         }
     }
 
@@ -1039,6 +1098,10 @@ impl ForgeRoutes {
         chain: Option<&str>,
         only: Option<&(String, String)>,
     ) -> io::Result<Started> {
+        // **A run that stops while its start reads the forge keeps nothing** (#9833): its stop
+        // found nothing to stop, so what the start would keep is checked against the stops
+        // since it began, under `live`, where `stop` counts its own.
+        let under_way = self.start_under_way(run);
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
@@ -1086,16 +1149,26 @@ impl ForgeRoutes {
             }
         }
         // The same run starting again replaces its route, or ends it where nothing is recorded
-        // now: the old sentinel stops working either way.
-        self.stop(run);
+        // now: the old sentinel stops working either way. This is no stop of the run: another
+        // start of it still reading keeps what it reads.
+        self.end_route(run);
         // What this run's start left out is kept for the doctor's row, whether or not a route
         // is made after: a start whose every repo was left out has none. `stop` forgets it. A
         // Probe's route serves the one repository it proves, and its own report says why not.
-        if only.is_none() && !left_out.is_empty() {
-            self.left_out
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(run.to_owned(), (project.to_path_buf(), left_out));
+        let keep_left_out = only.is_none() && !left_out.is_empty();
+        let stopped = {
+            let _live = self.live();
+            let stopped = under_way.stopped();
+            if keep_left_out && !stopped {
+                self.left_out
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(run.to_owned(), (project.to_path_buf(), left_out));
+            }
+            stopped
+        };
+        if stopped {
+            return Ok(Started::Stopped);
         }
         if repos.is_empty() {
             return Ok(Started::Route(None));
@@ -1319,7 +1392,11 @@ impl ForgeRoutes {
             why
         })
         .ok();
-        self.live().insert(
+        let mut live = self.live();
+        // Checked with the insert, under `live`: a stop either counted before it, and the route
+        // is ended here, or comes after it and ends the route itself.
+        let stopped = under_way.stopped();
+        live.insert(
             run.to_owned(),
             Live {
                 chat: chat.to_owned(),
@@ -1334,6 +1411,11 @@ impl ForgeRoutes {
                 protection,
             },
         );
+        drop(live);
+        if stopped {
+            self.end_route(run);
+            return Ok(Started::Stopped);
+        }
         Ok(Started::Route(Some(params)))
     }
 
@@ -1525,8 +1607,22 @@ impl ForgeRoutes {
         guard
     }
 
-    /// A run's route stops: its sentinel, its listener, its folder and its asks.
+    /// A run's route stops: its sentinel, its listener, its folder and its asks. A start of the
+    /// run still reading the forge keeps nothing once it is done (#9833).
     pub fn stop(&self, run: &str) {
+        {
+            // Counted under `live`, where a start checks it with what it keeps.
+            let _live = self.live();
+            if let Some(of_run) = self.reading().get_mut(run) {
+                of_run.stops += 1;
+            }
+        }
+        self.end_route(run);
+    }
+
+    /// What `run` holds is ended: its route and what its start left out. A start replacing the
+    /// run's route calls this, which, unlike [`Self::stop`], is not counted as the run stopping.
+    fn end_route(&self, run: &str) {
         self.left_out
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1716,7 +1812,9 @@ impl ForgeRoutes {
             of.only(),
         ) {
             Ok(Started::Route(Some(params))) => RunnerForward::Desktop(params),
-            Ok(Started::Taken) => RunnerForward::Refused,
+            // A run that stopped while its start read the forge is refused, as a stopped one is
+            // never handed its tokens instead.
+            Ok(Started::Taken | Started::Stopped) => RunnerForward::Refused,
             Ok(Started::Route(None)) | Err(_) => RunnerForward::TokenConnections,
         }
     }

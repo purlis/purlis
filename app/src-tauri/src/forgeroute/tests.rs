@@ -94,6 +94,9 @@ type Recorded3 = (Kind, &'static str, &'static str);
 /// A fake sign-in: its kind and token.
 type Held = (TokenKind, &'static str);
 
+/// A read of repos held by the test: the read says it began, then waits to be let go.
+type HeldRead = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
 /// A clone a forge serves: its host, its repository path and its folder.
 type ServedClone = (String, String, PathBuf);
 
@@ -116,6 +119,9 @@ struct FakeRecorded {
     most_reading: AtomicUsize,
     /// What each project's read leaves out, as a forge that did not answer it does.
     left_out: Mutex<HashMap<PathBuf, Vec<LeftOut>>>,
+    /// A read that waits for the test: it says it has begun on the first channel, then answers
+    /// only once the second is sent to (#9833). Taken by the first read that finds it.
+    held_read: Mutex<Option<HeldRead>>,
     /// The clone each served repo of a project is confirmed for: host, path and clone.
     clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
     /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
@@ -249,6 +255,11 @@ impl Recorded for FakeRecorded {
             .then_some(purlis_core::forge::createdbranches::NameHold::AnothersRecord)
     }
     fn repos(&self, project: &Path) -> Repos {
+        let held = lock(&self.held_read).take();
+        if let Some((began, go)) = held {
+            began.send(()).expect("the test waits for the read");
+            go.recv().expect("the test lets the read go");
+        }
         let slow = *lock(&self.reads_for);
         if let Some(read) = slow {
             let now = self.reading.fetch_add(1, Ordering::SeqCst) + 1;
@@ -2115,6 +2126,58 @@ fn one_chats_clean_start_never_hides_another_chats_left_out_repo_and_a_stop_forg
     assert!(scene.routes.row(project).problem);
     scene.routes.stop("run-a");
     assert!(!scene.routes.row(project).problem);
+}
+
+/// #9833: a chat that stops while its start reads the forge (before the start lock, #8406) gets
+/// no route and no left-outs after it stopped. Its stop found nothing to stop; the start must not
+/// make what the stop would have ended.
+#[test]
+fn a_run_stopped_while_its_start_reads_the_forge_is_left_with_no_route_and_no_left_outs() {
+    let scene = Scene::new();
+    let project = Path::new("/p/one");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let (began_tx, began) = std::sync::mpsc::channel();
+    let (go, go_rx) = std::sync::mpsc::channel();
+    *lock(&scene.recorded.held_read) = Some((began_tx, go_rx));
+
+    let started = std::thread::scope(|scope| {
+        let routes = &scene.routes;
+        let start = scope.spawn(move || routes.start("chat-1", "run-1", project));
+        began.recv().expect("the start reads the forge");
+        scene.routes.stop("run-1");
+        go.send(()).expect("the start is still reading");
+        start.join().expect("the start returns")
+    });
+
+    // What is kept before the route is made is asked first: it is the one fact a start keeps
+    // without binding a listener, which a sandboxed run cannot do. The forge answers the doctor's
+    // own read, so only what the start kept can show.
+    lock(&scene.recorded.left_out).clear();
+    assert!(
+        !scene.routes.row(project).problem,
+        "no left-out outlives the stop: {:?}",
+        scene.routes.row(project)
+    );
+    assert!(!scene.routes.is_live("run-1"), "no route outlives the stop");
+    assert_eq!(
+        scene.listener.alive.load(Ordering::SeqCst),
+        0,
+        "no listener stays bound for the stopped run"
+    );
+    assert!(
+        matches!(started, Ok(None)),
+        "a stopped run's start answers as if stopped: {:?}",
+        started.as_ref().map(Option::is_some)
+    );
+
+    // The same run starting afresh, after its stop, keeps what its start reads as any start
+    // does: the stop counted only the start under way. The listener is refused so the left-out,
+    // kept before it, is what shows it.
+    scene.listener.fail.store(true, Ordering::SeqCst);
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let _ = scene.routes.start("chat-1", "run-1", project);
+    lock(&scene.recorded.left_out).clear();
+    assert!(scene.routes.row(project).problem);
 }
 
 #[test]
