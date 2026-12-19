@@ -61,22 +61,20 @@ describe("Pool setup on Docker", () => {
     await typeTheTeamsImage(IMAGE);
     await press("Create the pool");
 
-    // Sign-ins, once the pool and its runner are made.
+    // Sign-ins, once the pool and its runner are made: the project's profile, ticked for it,
+    // kept on the runner, which says it is signed in. The button reads as what it will do.
     await on("Sign-ins", MAKING);
+    await pressTheOneOf(["Sign in 1 profile", "Save and continue", "Continue"], MAKING);
+    await on("Forge sign-in", MAKING);
 
     // #9925: Add a pool, with this pool's setup unfinished, starts a new pool at its first step,
     // never this one's, and offers no Start over. This pool's row in Settings › Pools offers
-    // Finish setup, which comes back to this setup where it was left.
+    // Finish setup, which comes back to this setup at its first step not done.
     await runFromThePalette("Add a pool", "pool.add");
     await on("Where chats run");
     expect(await $("aria/Start over").isExisting()).toBe(false);
     await runFromThePalette("Your settings: Pools", "settings.group:you.machine.pools");
     await press(`Finish setup of pool ${POOL}`);
-
-    // Sign-ins again: the project's profile, ticked for it, kept on the runner, which says it is
-    // signed in. The button reads as what it will do.
-    await on("Sign-ins", MAKING);
-    await pressTheOneOf(["Sign in 1 profile", "Save and continue", "Continue"], MAKING);
 
     // Forge sign-in: skipped (above).
     await on("Forge sign-in", MAKING);
