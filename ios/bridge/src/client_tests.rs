@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use p256::ecdsa::{SigningKey, VerifyingKey};
 use purlis_client_protocol::{
-    Act, Acted, AskShown, Change, ChatShown, ChoiceShown, FromClient, FromHome, Marks, Moved,
-    Outcome, Snapshot,
+    Act, Acted, AskShown, Change, ChatShown, ChoiceShown, FinishedShown, FromClient, FromHome,
+    Marks, Moved, Outcome, Snapshot,
 };
 use purlis_session_protocol::hostlink::Liveness;
 use purlis_session_protocol::version::{self, Speaks, Version};
@@ -269,6 +269,47 @@ async fn a_paired_phone_links_to_the_homes_own_end_and_follows_what_it_shows() {
     assert_eq!(shown.asks[0].says, "Run cargo build");
     assert_eq!(shown.now, 1_010, "the home's time moves with each change");
     drop(home.await.unwrap());
+}
+
+#[tokio::test]
+async fn finished_work_stays_newest_first_whatever_order_its_changes_come_in() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in(home_end, &home_identity).await.expect("proved");
+        let FromClient::Follow(_) = read_frame(&mut io).await else {
+            panic!("the phone follows first");
+        };
+        let mut first = snapshot(7);
+        first.finished = vec![finished("c1", 900)];
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(first))).await;
+        let change = Change {
+            epoch: EPOCH.into(),
+            revision: 8,
+            now: 1_010,
+            moved: Moved::Finished(Box::new(finished("c2", 800))),
+        };
+        write_frame(&mut io, &FromHome::Change(Box::new(change))).await;
+        io
+    });
+    let seen = carry(&client, &mut phone_end, connected(&client), |seen| {
+        last_shown(seen).is_some_and(|shown| shown.revision == 8)
+    })
+    .await;
+    let shown = last_shown(&seen).unwrap();
+    let order: Vec<&str> = shown.finished.iter().map(|one| one.chat.as_str()).collect();
+    assert_eq!(order, ["c1", "c2"], "finished work is newest first");
+    drop(home.await.unwrap());
+}
+
+fn finished(chat: &str, at: u64) -> FinishedShown {
+    FinishedShown {
+        chat: chat.into(),
+        says: None,
+        at,
+    }
 }
 
 #[tokio::test]
