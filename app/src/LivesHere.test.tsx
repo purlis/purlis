@@ -262,7 +262,9 @@ describe("a project that lives only on this machine (#1820)", () => {
     expect(publishing.published()).toHaveLength(1);
 
     act(() => publishing.fail("the forge refused the name"));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("the forge refused the name");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "the forge refused the name",
+    );
     expect(publish).toHaveFocus();
   });
 

@@ -218,10 +218,7 @@ fn a_key_shaped_value_typed_where_a_key_belongs_is_named_only_if_the_vault_holds
     assert_eq!(heard[1].keys, ["TOKEN", typed.as_str()]);
     // ...and what the app's line names is only what the vault holds, the rest counted.
     for read in heard.iter() {
-        assert_eq!(
-            names_the_vault_holds(&ctx, "team", &read.keys),
-            (vec!["TOKEN".to_owned()], 1)
-        );
+        assert_eq!(names_the_vault_holds(&ctx, "team", &read.keys), (vec!["TOKEN".to_owned()], 1));
     }
 }
 

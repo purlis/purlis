@@ -229,22 +229,6 @@ describe("a dialog at work", () => {
       "Moving…",
     ],
     [
-      "New skill",
-      <NewSkillDialog
-        plane="p"
-        levels={LEVELS}
-        start={PROJECT_LEVEL}
-        takenAt={() => []}
-        busy
-        onEdit={none}
-        onMake={none}
-        onDraft={none}
-        onSources={none}
-        onClose={none}
-      />,
-      /^(?:Making…|Drafting…|Open a chat)/,
-    ],
-    [
       "New file",
       <WorkspaceWriteDialog
         asking={{
@@ -279,6 +263,32 @@ describe("a dialog at work", () => {
       expect(act).not.toBeDisabled();
     });
   }
+});
+
+describe("New skill at work (#9953)", () => {
+  it("keeps its act unavailable but focusable while it runs, once a way is picked", async () => {
+    mockIPC(() => new Promise(() => undefined));
+    render(
+      <NewSkillDialog
+        plane="p"
+        levels={LEVELS}
+        start={PROJECT_LEVEL}
+        takenAt={() => []}
+        busy
+        onEdit={none}
+        onMake={none}
+        onDraft={none}
+        onSources={none}
+        onClose={none}
+      />,
+    );
+    // It opens on how to make the skill; its act is drawn once a way is picked.
+    await userEvent.click(screen.getByRole("button", { name: /Ask a chat to draft it/ }));
+    const act = await screen.findByRole("button", { name: /^Open a chat/, hidden: true });
+    expect(act).toHaveAttribute("aria-disabled", "true");
+    expect(act).toHaveAttribute("aria-busy", "true");
+    expect(act).not.toBeDisabled();
+  });
 });
 
 describe("Remove from workspace (#630)", () => {
