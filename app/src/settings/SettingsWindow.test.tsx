@@ -269,6 +269,23 @@ describe("Settings, from the window", () => {
     );
   });
 
+  it("with no project open, a palette row of a You group shows that group where the opener is", async () => {
+    core(null);
+    render(<App />);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Welcome to purlis", level: 1 })).toBeVisible(),
+    );
+
+    await palette("Your settings: Editor");
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(groups()).toBeInTheDocument());
+    expect(within(groups() as HTMLElement).getByRole("button", { name: "Editor" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("offers no Preferences in the palette any more", async () => {
     core(PLANE);
     render(<App />);
