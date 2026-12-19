@@ -522,5 +522,7 @@ describe("a clone's place, read from the project's root (#9813)", () => {
   it("never finds the root by its last folder's name alone (#9960)", () => {
     expect(placeOf("/local-project/workspaces/widget/repos/widget", PLANE)).toEqual({});
     expect(placeOf("/other/local-project/workspaces/widget/repos/widget", PLANE)).toEqual({});
+    // #9960: the root's folders further down another place are not the root.
+    expect(placeOf(`/Volumes/backup${PLANE}/workspaces/widget/repos/widget`, PLANE)).toEqual({});
   });
 });

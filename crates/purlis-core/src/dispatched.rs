@@ -2714,7 +2714,10 @@ pub fn list_text(rows: &[Row]) -> String {
             (false, _) if row.waits_to_start => match row.waiting {
                 // What its asking chat cancels it by (#9940).
                 Some(waiting) => {
-                    format!("no chat yet; `purlis dispatch cancel --waiting {waiting}` cancels it")
+                    format!(
+                        "no chat yet; cancel it with `purlis dispatch cancel --waiting \
+                         {waiting}`, or dispatch_cancel with waiting {waiting}"
+                    )
                 }
                 None => "no chat yet".to_owned(),
             },

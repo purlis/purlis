@@ -11,7 +11,8 @@ follow-ups), which left the asking chat without a cancel.*
   leaves the question and never starts. No report comes from it, since it never ran.
 - **Only the chat that asked for the task may.** A number that is another chat's reads the same
   as one that started or was cancelled, so a chat learns nothing of another chat's tasks by
-  trying numbers.
+  trying numbers. The numbers are one count for the project, so the gap between two of a chat's
+  own says how many other tasks waited in between, and nothing more: no name, root or persona.
 - **It is audited.** The cancel is recorded as `trust.sandbox.pass_on` under the root's run, with
   `asked: cancel`, the asking chat, the task's number and its name. The audit is written before
   the cancel is kept, as an answer's is: an audit the log refuses cancels nothing. If the task

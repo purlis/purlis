@@ -3022,7 +3022,7 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
 pub(crate) fn waiting_on_the_sandbox(root: u32) -> String {
     format!(
         "waiting on the person's answer about the sandbox, asked on chat {root}'s pane: it has \
-         no chat yet, so no number, and starts on their answer, or sandboxed once nobody has \
+         no chat yet, so no chat number, and starts on their answer, or sandboxed once nobody has \
          answered for {} minutes",
         purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60
     )

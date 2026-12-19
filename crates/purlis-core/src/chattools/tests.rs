@@ -1179,6 +1179,12 @@ fn a_dispatch_tool_names_its_task_by_number_and_its_text_whole() {
     );
     assert_eq!(dispatch_waiting_task(&args(json!({"chat": 12}))), Ok(None));
     assert!(dispatch_waiting_task(&args(json!({"waiting": "3"}))).is_err());
+    // Both at once is refused, as the CLI refuses `--waiting` beside a chat number.
+    assert!(
+        dispatch_waiting_task(&args(json!({"waiting": 3, "chat": 12})))
+            .expect_err("refused")
+            .contains("not both")
+    );
     let said = dispatch_task(&args(json!({"chat": "12"})), DISPATCH_CLOSE).expect_err("refused");
     assert_eq!(
         said,

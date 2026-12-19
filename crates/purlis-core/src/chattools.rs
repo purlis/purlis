@@ -2000,8 +2000,14 @@ pub fn dispatch_task(args: &Map<String, Value>, tool: &str) -> Result<u32, Strin
 }
 
 /// **The task waiting on a question about the sandbox that `dispatch_cancel` names** (#9940),
-/// by its number there under `waiting`, none where it is left out.
+/// by its number there under `waiting`, none where it is left out. Refused beside `chat`.
 pub fn dispatch_waiting_task(args: &Map<String, Value>) -> Result<Option<u32>, String> {
+    if args.contains_key("waiting") && args.contains_key("chat") {
+        return Err(format!(
+            "{DISPATCH_CANCEL} takes `chat` or `waiting`, not both: `waiting` for a task still \
+             waiting on a question about the sandbox, `chat` for any other"
+        ));
+    }
     match args.get("waiting") {
         None => Ok(None),
         Some(waiting) => waiting
