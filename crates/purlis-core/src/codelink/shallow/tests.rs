@@ -363,7 +363,13 @@ fn a_commit_on_code_that_came_from_the_forge_comes_home() {
         name: "refs/heads/fix".into(),
         oid: tip.clone(),
     };
-    receive(&runner, None, std::slice::from_ref(&branch), Some("refs/heads/fix")).unwrap();
+    receive(
+        &runner,
+        None,
+        std::slice::from_ref(&branch),
+        Some("refs/heads/fix"),
+    )
+    .unwrap();
     note_sent(&world.desktop, "builds", &[branch]).unwrap();
     let made_there = commit(&runner, "fix.txt", "done on the runner\n");
 
@@ -375,7 +381,10 @@ fn a_commit_on_code_that_came_from_the_forge_comes_home() {
     })
     .unwrap();
 
-    assert_eq!(git(&runner, &["rev-parse", "--is-shallow-repository"]), "true");
+    assert_eq!(
+        git(&runner, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
     assert!(
         kept.iter()
             .any(|one| one.name == "refs/remotes/builds/fix" && one.oid == made_there),
