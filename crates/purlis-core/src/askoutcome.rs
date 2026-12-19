@@ -326,7 +326,8 @@ pub enum Answer {
         by_queue: bool,
     },
     /// **A held merge the person's press put in `base`'s merge queue or train** (#9920): the chat
-    /// is told again if purlis, while it runs, sees it merge or leave.
+    /// is told again if purlis sees it merge or leave while the chat is open, a relaunch between
+    /// included (#9957).
     Queued { base: String },
     /// **A held merge that left `base`'s merge queue or train without merging** (#9920), and was
     /// `closed` too where it was.
@@ -528,7 +529,7 @@ impl Outcome {
             Answer::Queued { base } => format!(
                 "Put in {}'s merge queue by the person's press, so it merges in its turn — don't \
                  merge it or push to its branch meanwhile; purlis tells you if it sees it merge \
-                 or leave the queue while it runs.",
+                 or leave the queue while this chat is open.",
                 code(base)
             ),
             Answer::LeftQueue { base, closed } => format!(
@@ -563,7 +564,8 @@ impl Outcome {
                     .to_owned(),
                 PutAwayBy::AlreadyQueued => "Put away: the forge has it in a merge queue \
                                              already, so nothing was done — purlis tells you if \
-                                             it sees it merge or leave the queue while it runs."
+                                             it sees it merge or leave the queue while this \
+                                             chat is open."
                     .to_owned(),
                 PutAwayBy::AlreadyClosed => "Put away: the request was closed on the forge \
                                              without merging, so nothing was merged — tell the \
