@@ -285,24 +285,25 @@ impl Board {
         self.hear_by(heard, now, None)
     }
 
-    /// [`Board::hear_at`], where the project's reopen record `record` says what each chat waits
-    /// on (#2244, [`Board::waits_by_the_record`]): the end of a turn a task below still works
-    /// for, or the chat that dispatched it can still answer, is held as the window would hold
-    /// it, not the person's. With no record, nothing is said of what a chat waits on.
+    /// [`Board::hear_at`], where `by` says what each chat waits on, from the project's reopen
+    /// record and the programs the host runs (#2244, [`Board::waits_by_the_record`]): the end of
+    /// a turn a task below still works for, or the chat that dispatched it can still answer, is
+    /// held as the window would hold it, not the person's. With nothing, nothing is said of what
+    /// a chat waits on.
     pub fn hear_by(
         &mut self,
         heard: &crate::hookwire::relay::Heard,
         now: i64,
-        record: Option<&crate::reopen::Record>,
+        by: Option<&ByTheRecord<'_>>,
     ) -> bool {
         use crate::hookwire::relay::Heard;
         match heard {
             Heard::Report(report) => {
                 // Asked only of what can end the chat's own turn or nudge it after one, as the
                 // window asks.
-                let waits = match record {
-                    Some(record) if ends_or_nudges_a_turn(report) => {
-                        self.waits_by_the_record(record, report.chat)
+                let waits = match by {
+                    Some(by) if ends_or_nudges_a_turn(report) => {
+                        self.waits_by_the_record(by, report.chat)
                     }
                     _ => Waits::default(),
                 };
@@ -374,8 +375,9 @@ impl Board {
     /// What only the window holds is said as none: a question a task has open with its asker, a
     /// line of purlis's own about to start a turn, a sandbox block's Notice. With no window,
     /// none of them can move.
-    pub fn waits_by_the_record(&self, record: &crate::reopen::Record, chat: u32) -> Waits {
+    pub fn waits_by_the_record(&self, by: &ByTheRecord<'_>, chat: u32) -> Waits {
         use crate::reopen::{Mode, Owed};
+        let record = by.record;
         let runs = |number: u32| {
             self.chats
                 .get(&number)
@@ -420,7 +422,7 @@ impl Board {
     /// **Each end of turn held on this board that waits on nothing now, by the project's reopen
     /// record `record`, is the person's** (#2244, [`Board::waits_by_the_record`]): asked where
     /// no window is there to, as a program ends. Whether anything a reader can see changed.
-    pub fn settle_by_the_record(&mut self, record: &crate::reopen::Record) -> bool {
+    pub fn settle_by_the_record(&mut self, by: &ByTheRecord<'_>) -> bool {
         let held: Vec<u32> = self
             .chats
             .iter()
@@ -429,12 +431,25 @@ impl Board {
             .collect();
         let mut changed = false;
         for chat in held {
-            if !self.waits_by_the_record(record, chat).on_something() {
+            if !self.waits_by_the_record(by, chat).on_something() {
                 changed |= self.rested(chat);
             }
         }
         changed
     }
+}
+
+/// **What says what a chat waits on where no window is there to** (#2244): the project's reopen
+/// record, which keeps each chat's task links as the window keeps them, and which chats' programs
+/// the host that keeps the board runs itself. Only such a program's lines and end reach that
+/// host, so a chat it does not run (one on a pool, or one its vendor runs) is never one a turn
+/// waits on.
+#[derive(Clone, Copy)]
+pub struct ByTheRecord<'a> {
+    /// The project's reopen record, as it is on disk.
+    pub record: &'a crate::reopen::Record,
+    /// Whether the host runs chat `number`'s program itself, now.
+    pub runs_here: &'a dyn Fn(u32) -> bool,
 }
 
 /// Whether `report` can end its chat's own turn, or nudge it after one: what the window asks

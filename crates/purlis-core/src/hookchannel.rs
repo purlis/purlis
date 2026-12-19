@@ -29,6 +29,7 @@ use purlis_session_protocol::session;
 use crate::eventlog::{Entry, Recorder};
 use crate::files::Reader;
 use crate::hookwire::relay::{Keeping, Relaying};
+use crate::state::kept::ByTheRecord;
 
 mod record;
 pub use record::{how_its_run_ended, its_run_ends, its_run_hibernates};
@@ -405,6 +406,10 @@ pub struct KeptBoard {
     /// with no window there (#2244). None says nothing of it, so every end of turn is the
     /// person's.
     root: Option<Arc<Path>>,
+    /// The chats whose programs this host runs now ([`purlis_host::Channel::bind`]): the only
+    /// ones whose lines and end reach it, so the only ones a turn may wait on with no window
+    /// there (#2244). A chat on a pool, or one its vendor runs, is never among them.
+    runs_here: Arc<Mutex<std::collections::BTreeSet<u32>>>,
 }
 
 /// The most a board answered to a window may be, its frame's envelope aside.
@@ -434,6 +439,22 @@ impl KeptBoard {
             .flatten()
     }
 
+    /// Chat `number`'s program runs in this host now (#2244).
+    pub fn runs_here(&self, number: u32) {
+        self.here().insert(number);
+    }
+
+    /// Chat `number`'s program no longer runs in this host: it ended, or the chat was closed.
+    pub fn runs_here_no_more(&self, number: u32) {
+        self.here().remove(&number);
+    }
+
+    fn here(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeSet<u32>> {
+        self.runs_here
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// `heard`, which no window took, moved on this board: what a chat waits on read from the
     /// project's reopen record for a line that can end a turn, and for no other.
     fn hear_with_no_window(&self, heard: &crate::hookwire::relay::Heard) {
@@ -443,9 +464,35 @@ impl KeptBoard {
             Heard::Report(report) if crate::state::kept::ends_or_nudges_a_turn(report)
         );
         let record = asks_the_record.then(|| self.record()).flatten();
+        let here = self.here().clone();
+        let runs_here = |number: u32| here.contains(&number);
+        let by = record.as_ref().map(|record| ByTheRecord {
+            record,
+            runs_here: &runs_here,
+        });
         self.board()
-            .hear_by(heard, jiff::Timestamp::now().as_second(), record.as_ref());
+            .hear_by(heard, jiff::Timestamp::now().as_second(), by.as_ref());
     }
+
+    /// **Each end of turn held on this board that waits on nothing now is the person's**, by
+    /// the project's reopen record and the programs this host runs
+    /// ([`crate::state::Board::settle_by_the_record`]): what is asked where no window is there to.
+    fn settle(&self) {
+        let Some(record) = self.record() else {
+            return;
+        };
+        let here = self.here().clone();
+        let runs_here = |number: u32| here.contains(&number);
+        let by = ByTheRecord {
+            record: &record,
+            runs_here: &runs_here,
+        };
+        self.board().settle_by_the_record(&by);
+    }
+
+    /// **The window went** (#2244): what it held an end of turn for may be what only it could
+    /// move, so each end of turn held here is asked again, as a program's end asks it.
+    pub fn window_went(&self) {}
 
     /// What hands each line on through `hand_on`, the board moved by one no window took.
     pub fn handing_on(&self, hand_on: purlis_host::HandOn) -> crate::hookwire::relay::HandOn {
@@ -531,12 +578,9 @@ impl KeptBoard {
             // A signal leaves no code behind, and it is not a clean end.
             session::Exit::Signal(_) => None,
         };
-        let record = self.record();
-        let mut board = self.board();
-        board.exited(number, code);
-        if let Some(record) = &record {
-            board.settle_by_the_record(record);
-        }
+        self.board().exited(number, code);
+        self.runs_here_no_more(number);
+        self.settle();
     }
 }
 
@@ -858,6 +902,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn bind(&self, number: u32, pid: u32) {
+        self.board.runs_here(number);
         match crate::hookwire::Program::of(pid) {
             Some(program) => self.tokens.bind(number, program),
             None => host_says(&format!(
@@ -871,6 +916,7 @@ impl purlis_host::Channel for HookChannel {
         // A token the operator minted for it goes as it ends, window or no window (#4207, #3808):
         // not where the chat has started again under this number since.
         if self.tokens.program_ended(number, pid) {
+            self.board.runs_here_no_more(number);
             if let Some(turns) = &self.turns {
                 turns.program_ended(number);
             }
@@ -894,6 +940,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn forget(&self, number: u32) {
+        self.board.runs_here_no_more(number);
         self.relaying.commits_nowhere(number);
         self.tokens.forget(number);
         self.begun.forget(number);
@@ -944,6 +991,7 @@ impl purlis_host::Channel for HookChannel {
     /// each report among it (#2006).
     fn no_window(&self) {
         self.relaying.let_go();
+        self.board.window_went();
     }
 
     /// Each slot a chat's server dials in on goes only to a window the host links now.

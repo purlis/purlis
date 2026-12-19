@@ -341,18 +341,31 @@ fn a_board_with(chats: &[u32]) -> Board {
     board
 }
 
+/// Whether the host runs chat `number`'s program: every one, for a board whose chats all run
+/// on its own machine.
+fn every_chat_runs_here(_number: u32) -> bool {
+    true
+}
+
+/// What says what a chat waits on by `record`, every chat's program run by the host.
+fn on_this_host(record: &crate::reopen::Record) -> ByTheRecord<'_> {
+    ByTheRecord {
+        record,
+        runs_here: &every_chat_runs_here,
+    }
+}
+
 /// Chat `chat`'s turn, begun and ended, heard with no window there by `record`.
 fn a_turn_by(board: &mut Board, record: &crate::reopen::Record, chat: u32) {
-    use crate::hookwire::relay::Heard;
     for event in [Event::UserPromptSubmit, Event::Stop] {
-        board.hear_by(&Heard::Report(its_own(chat, event)), 0, Some(record));
+        heard_by(board, record, chat, event);
     }
 }
 
 /// Chat `chat`'s program ended with no window there, as the host's board is told it.
 fn ended_by(board: &mut Board, record: &crate::reopen::Record, chat: u32) {
     board.exited(chat, Some(0));
-    board.settle_by_the_record(record);
+    board.settle_by_the_record(&on_this_host(record));
 }
 
 #[test]
@@ -392,9 +405,10 @@ fn a_window_that_comes_back_takes_the_held_end_and_no_item_while_the_task_works(
 }
 
 #[test]
-fn by_the_record_a_tasks_turn_is_held_for_the_chat_that_dispatched_it_while_that_one_runs() {
+fn by_the_record_a_tasks_turn_is_held_while_the_chat_that_dispatched_it_is_mid_turn() {
     let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
     let mut board = a_board_with(&[1, 2]);
+    heard_by(&mut board, &record, 1, Event::UserPromptSubmit);
 
     a_turn_by(&mut board, &record, 2);
 
@@ -458,4 +472,48 @@ fn with_no_record_every_end_of_turn_is_the_persons() {
     )));
 
     assert_eq!(board.needs_you(), [1]);
+}
+
+/// Chat `chat`'s report of `event`, heard with no window there by `record`.
+fn heard_by(board: &mut Board, record: &crate::reopen::Record, chat: u32, event: Event) {
+    board.hear_by(
+        &crate::hookwire::relay::Heard::Report(its_own(chat, event)),
+        0,
+        Some(&on_this_host(record)),
+    );
+}
+
+#[test]
+fn a_task_held_on_its_dispatcher_is_raised_once_the_dispatchers_own_end_is_held_on_it() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+    heard_by(&mut board, &record, 1, Event::UserPromptSubmit);
+
+    // The task ends its turn without its report while its dispatcher is mid-turn.
+    a_turn_by(&mut board, &record, 2);
+    assert!(board.held(2), "{}", seen(&board, 2));
+
+    // Then the dispatcher's turn ends while the task still owes: nothing moves either again.
+    heard_by(&mut board, &record, 1, Event::Stop);
+
+    assert!(board.held(1), "its task still owes: {}", seen(&board, 1));
+    assert!(!board.held(2), "{}", seen(&board, 2));
+    assert_eq!(board.needs_you(), [2], "one of the two is the person's");
+}
+
+#[test]
+fn a_tasks_end_is_the_persons_while_its_dispatchers_own_end_is_held_on_it() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+
+    // The dispatcher ends its turn first, held on the task that still owes.
+    a_turn_by(&mut board, &record, 1);
+    assert!(board.held(1), "{}", seen(&board, 1));
+
+    // Then the task ends its turn without its report.
+    a_turn_by(&mut board, &record, 2);
+
+    assert!(board.held(1), "{}", seen(&board, 1));
+    assert!(!board.held(2), "{}", seen(&board, 2));
+    assert_eq!(board.needs_you(), [2], "one of the two is the person's");
 }
