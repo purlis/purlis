@@ -205,7 +205,6 @@ fn mark_in(
     holds_now: &[String],
     now: u64,
 ) -> AskOutcome {
-    let _ = holds_now; // RED STUB
     let Some(store) = store else {
         return AskOutcome::Refused {
             why: "this computer keeps no record of what was seen or snoozed, so it was not \
@@ -228,20 +227,42 @@ fn mark_in(
             .map(|_| ()),
         PhoneMark::Snoozed { until } => {
             let mut asks = asks_of_its_chat.to_vec();
-            if !asks.contains(&mark.ask) {
-                asks.push(mark.ask.clone());
+            for ask in holds_now.iter().chain([&mark.ask]) {
+                if !asks.contains(ask) {
+                    asks.push(ask.clone());
+                }
             }
             store
                 .snooze(root, [(mark.chat, asks)].into_iter().collect(), Some(until))
                 .map(|_| ())
         }
     };
-    match kept {
-        Ok(()) => AskOutcome::Done {},
-        Err(err) => AskOutcome::Refused {
+    if let Err(err) = kept {
+        return AskOutcome::Refused {
             why: format!("purlis could not keep this mark on your computer: {err}"),
-        },
+        };
     }
+    // What the window lists, judged as it judges it (`asking::snoozed_apart`): a snooze it would
+    // let go of at once was not kept, whatever was written.
+    if let PhoneMark::Snoozed { .. } = mark.mark {
+        let mut lists = holds_now.to_vec();
+        if !lists.contains(&mark.ask) {
+            lists.push(mark.ask.clone());
+        }
+        let held: purlis_core::inboxupdates::Held = [(mark.chat, lists)].into_iter().collect();
+        let away = store.release(root, &held, now).unwrap_or_else(|_| {
+            let mut kept = store.snoozed(root);
+            kept.retain(|_, one| one.until.is_none_or(|until| now < until));
+            kept
+        });
+        if !away.contains_key(&mark.chat) {
+            return AskOutcome::Refused {
+                why: "this chat came back at once on your computer, so it was not snoozed"
+                    .to_owned(),
+            };
+        }
+    }
+    AskOutcome::Done {}
 }
 
 /// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.

@@ -43,6 +43,10 @@ const READING_ENOUGH: &str = "this phone is reading two things of your computer 
 /// How long a window has to keep a phone's mark: a write of a small file.
 pub(super) const MARKED_WITHIN: Duration = Duration::from_secs(10);
 
+/// What a phone is told whose snooze is until a time gone by already.
+const SNOOZED_UNTIL_GONE_BY: &str = "the time to snooze this ask until has passed already, so it \
+                                     was not snoozed. Choose a later time";
+
 /// What a phone is told where no window that gave the ask could be asked to keep its mark.
 const NO_WINDOW_TO_MARK: &str = "no purlis window that shows this ask could be reached, so it \
                                  was not marked. Open the project on your computer";
@@ -68,6 +72,8 @@ pub(super) struct Reads {
     clients: Clients,
     /// Whether the windows were last told the person is at a phone.
     pub(super) told_at_a_phone: bool,
+    /// The host's own timer for when each phone's word lapses, by its device id.
+    lapses: HashMap<String, tokio::task::AbortHandle>,
 }
 
 /// One read of the phone `device` at work, until it is dropped.
@@ -98,7 +104,7 @@ impl Reads {
     }
 
     /// Tells each of `windows` whether the person is at a phone, `at`, where that moved since
-    /// they were last told.
+    /// they were last told, and keeps that they were only where each still there was.
     fn tell_windows<'a>(
         &mut self,
         at: bool,
@@ -107,9 +113,25 @@ impl Reads {
         if at == self.told_at_a_phone {
             return;
         }
-        self.told_at_a_phone = at;
+        let mut every = true;
         for told in windows {
-            let _ = told.try_send(Pushed::AtAPhone { at });
+            if let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) =
+                told.try_send(Pushed::AtAPhone { at })
+            {
+                every = false;
+            }
+        }
+        // A window whose queue was full is told on the next try: the word moves once each that is
+        // still there has it.
+        if every {
+            self.told_at_a_phone = at;
+        }
+    }
+
+    /// Ends the host's timer for when `device`'s word lapses.
+    fn no_lapse_of(&mut self, device: &str) {
+        if let Some(lapse) = self.lapses.remove(device) {
+            lapse.abort();
         }
     }
 
@@ -226,7 +248,18 @@ impl Hosting {
         digest: &str,
         mark: &client::Mark,
     ) -> AskOutcome {
-        let _ = crate::phones::LONGEST_SNOOZE_SECS; // RED STUB
+        let now = self.phones_clock();
+        let mark = match *mark {
+            client::Mark::Seen {} => PhoneMark::Seen {},
+            client::Mark::Snoozed { until } if until <= now => {
+                return AskOutcome::Refused {
+                    why: SNOOZED_UNTIL_GONE_BY.to_owned(),
+                };
+            }
+            client::Mark::Snoozed { until } => PhoneMark::Snoozed {
+                until: until.min(now.saturating_add(crate::phones::LONGEST_SNOOZE_SECS)),
+            },
+        };
         let handed = self.while_paired(device, || {
             let mut state = self.state();
             let state = &mut *state;
@@ -248,10 +281,7 @@ impl Hosting {
                 chat,
                 ask: ask.to_owned(),
                 by: format!("{}:{device}", Scope::Phone.word()),
-                mark: match mark {
-                    client::Mark::Seen {} => PhoneMark::Seen {},
-                    client::Mark::Snoozed { until } => PhoneMark::Snoozed { until: *until },
-                },
+                mark,
             });
             if told.try_send(pushed).is_err() {
                 state.phone_reads.marking.remove(&question);
@@ -317,32 +347,68 @@ impl Hosting {
     }
 
     /// **The person is at the phone `device`** now: its link follows, which the phone's app does
-    /// only while it is in front (#9757). Said again while it follows, as its word lapses.
+    /// only while it is in front, and it was heard lately (#9757). Said again while both hold,
+    /// as its word lapses. **Its lapse is looked at on the host's own timer**, so the windows
+    /// hear of it even where nothing else here moves, such as a link whose task is held up.
     pub(crate) fn phone_attends(&self, device: &str) {
         let now = self.phones_clock();
-        self.state()
-            .phone_reads
-            .clients
-            .attends(&Client::Device(device.to_owned()), now);
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads
+                .clients
+                .attends(&Client::Device(device.to_owned()), now);
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let hosting = self.clone();
+                let lapse = runtime.spawn(async move {
+                    let lapses_in = crate::phones::clients::DEVICE_ATTENDS_FOR_SECS + 1;
+                    tokio::time::sleep(Duration::from_secs(lapses_in)).await;
+                    hosting.tell_at_a_phone();
+                });
+                reads.no_lapse_of(device);
+                reads.lapses.insert(device.to_owned(), lapse.abort_handle());
+            }
+        }
+        self.tell_at_a_phone();
+    }
+
+    /// **The phone `device` was heard no more lately**, though its link is up: its app is
+    /// suspended, or its network went, so the person is no longer at it (#9757).
+    pub(crate) fn phone_unheard(&self, device: &str) {
+        let now = self.phones_clock();
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads
+                .clients
+                .leaves(&Client::Device(device.to_owned()), now);
+            reads.no_lapse_of(device);
+        }
         self.tell_at_a_phone();
     }
 
     /// **The phone `device`'s link ended**: the person is no longer at it (#9757).
     pub(crate) fn phone_unlinked(&self, device: &str) {
         let now = self.phones_clock();
-        self.state()
-            .phone_reads
-            .clients
-            .connection_ended(&Client::Device(device.to_owned()), now);
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads
+                .clients
+                .connection_ended(&Client::Device(device.to_owned()), now);
+            reads.no_lapse_of(device);
+        }
         self.tell_at_a_phone();
     }
 
     /// **The phone `device` was removed**: its word is forgotten, and a late one is not heard.
     pub(super) fn phone_forgotten(&self, device: &str) {
-        self.state()
-            .phone_reads
-            .clients
-            .removed(&Client::Device(device.to_owned()));
+        {
+            let mut state = self.state();
+            let reads = &mut state.phone_reads;
+            reads.clients.removed(&Client::Device(device.to_owned()));
+            reads.no_lapse_of(device);
+        }
         self.tell_at_a_phone();
     }
 }

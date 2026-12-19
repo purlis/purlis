@@ -205,7 +205,7 @@ async fn carry<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 Ok(plain) => plain,
                 Err(why) => return format!("a frame did not open ({why}), so the link ended"),
             };
-            let _ = &hear; // RED STUB
+            hear.send_replace(tokio::time::Instant::now());
             match plain.split_first() {
                 Some((&DATA, bytes)) => {
                     if to_the_session.write_all(bytes).await.is_err() {
