@@ -238,6 +238,12 @@
 
 /* **A pin carried by the pointer** (#3128): its slot is moved by a translation alone, so no chip
    changes size; it passes over its neighbours, which move only to make the drop place. */
+/* **Dimmed while Settings shows** (spec #9987 T1): the chips name the work under it, which
+   Settings does not edit until its Workspace select draws them (T2). */
+[data-part="slot"][data-scope="titlebar"][data-dimmed] {
+  opacity: 0.45;
+}
+
 [data-part="slot"][data-scope="titlebar"][data-dragging] {
   z-index: 2;
 }

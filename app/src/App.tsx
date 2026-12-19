@@ -117,7 +117,7 @@ import { SettingsCover } from "./settings/Cover";
 import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
 import { enterSettings, PATIENCE } from "./settings/entering";
 import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
-import { hearLeaving, type LeavingAsk } from "./settings/leaving";
+import { hearLeaving, leaveSettingsFor, type LeavingAsk } from "./settings/leaving";
 import {
   hearSettingsShown,
   SETTINGS_ASKED_HERE,
@@ -191,7 +191,8 @@ import { unsavedOf } from "./SavingView";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
-import { SETTINGS_COVER } from "./keys/contexts";
+import { inADialog, SETTINGS_COVER } from "./keys/contexts";
+import { isKey } from "./keys/registry";
 
 /**
  * Puts the app's own `charter` on a terminal's `PATH`, and answers what the core said — the
@@ -1423,6 +1424,9 @@ function App() {
     () =>
       hearLeaving((ask) => {
         if (!settingsNow.current.shows) return ask.go();
+        if (!planesNow.current.includes(ask.plane)) return;
+        // An ask about another of this window's projects brings it forward as Settings closes.
+        if (ask.plane !== inFrontNow.current) setShowing({ at: "plane", plane: ask.plane });
         setLeaving(ask);
         leaveSettings();
       }),
@@ -1431,7 +1435,11 @@ function App() {
 
   const windowDoes = useMemo<WindowDoing>(
     () => ({
-      openProject: () => setShowing({ at: "opener" }),
+      // Not a retarget: under Settings, it closes Settings first (spec #9987 T1's stopgap).
+      openProject: () => {
+        leaveSettings();
+        setShowing({ at: "opener" });
+      },
       retryProject,
       createProject: () => {
         setCreateTrouble(undefined);
@@ -1444,19 +1452,31 @@ function App() {
       switchProject: () => setSwitcherAsk((was) => was + 1),
       closeProject,
       moveProject,
-      pinProject,
+      pinProject: (plane: string, pinned: boolean) => {
+        leaveSettings();
+        return pinProject(plane, pinned);
+      },
       openSettings: (plane: string) => showSettings({ level: "project", plane }),
-      openSaving: (plane: string) => {
-        setShowing({ at: "plane", plane });
-        setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
-      openPoolSetup: (plane: string) => {
-        setShowing({ at: "plane", plane });
-        setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
+      // Saving and Pool setup are tabs: under Settings, each closes it first (`leaving.ts`).
+      openSaving: (plane: string) =>
+        leaveSettingsFor({
+          plane,
+          go: () => {
+            setShowing({ at: "plane", plane });
+            setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+          },
+        }),
+      openPoolSetup: (plane: string) =>
+        leaveSettingsFor({
+          plane,
+          go: () => {
+            setShowing({ at: "plane", plane });
+            setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+          },
+        }),
       // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
       // else the project's (the plane root is not a workspace), else You with no project.
-      openSettingsTab: () => {
+      showSettingsAtFocus: () => {
         const plane = inFrontNow.current;
         if (plane === undefined) return showSettings({ level: "you" });
         const focused = reportsNow.current[plane]?.workspaces?.focused;
@@ -1470,7 +1490,7 @@ function App() {
       openYourSettings: () => showSettings({ level: "you" }),
       quit: () => void commands.askToQuit().catch(() => undefined),
     }),
-    [closeProject, moveProject, pinProject, retryProject, toggleFocusMode],
+    [closeProject, leaveSettings, moveProject, pinProject, retryProject, toggleFocusMode],
   );
 
   /**
@@ -1894,6 +1914,20 @@ function App() {
   const said = useLatestSaid(inFront, saying?.said, report);
   /** The result whose notice was closed: it stays closed until the next result (#3344). */
   const [closedSaid, setClosedSaid] = useState<Said>();
+  /**
+   * **What Settings' head says** (#10012, spec #9987 story 51): a result said since Settings
+   * last showed, until it is closed. The project's status bar, where a result pops otherwise, is
+   * under Settings. Kept as React keeps a value from the last draw: set again as Settings comes
+   * and goes, so a result from before it showed is not said in it.
+   */
+  const [saidAtEntry, setSaidAtEntry] = useState<{ shows: boolean; said?: Said }>({
+    shows: false,
+  });
+  if (saidAtEntry.shows !== settings.shows) setSaidAtEntry({ shows: settings.shows, said });
+  const saidInSettings =
+    settings.shows && said !== undefined && said !== saidAtEntry.said && said !== closedSaid
+      ? said
+      : undefined;
   /** Every result said, kept for the Inbox's Notices under Results (#3344). */
   const { kept: keptResults, drop: dropResult } = useKeptResults(said, inFront);
   const resultsInFront = useMemo(() => resultsFor(keptResults, inFront), [keptResults, inFront]);
@@ -2231,7 +2265,7 @@ function App() {
       }
       const slot = projectSlotNow.current;
       if (!closeTheSwitch() && slot !== null && drawnOverTheWindow(slot)) return;
-      windowDoes.openSettingsTab();
+      windowDoes.showSettingsAtFocus();
     }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
   }, [windowDoes, leaveSettings]);
@@ -2390,7 +2424,7 @@ function App() {
       openWorkspaceSettings: () => undefined,
       switchLive: () => undefined,
       renameWorkspace: () => undefined,
-      openSettingsTab: windowDoes.openSettingsTab,
+      showSettingsAtFocus: windowDoes.showSettingsAtFocus,
       openYourSettings: windowDoes.openYourSettings,
       // No workspace is focused with no project, so there is nothing to read again.
       readAgain: () => undefined,
@@ -2741,9 +2775,28 @@ function App() {
   const openInbox = useCallback(() => {
     const plane = inFrontNow.current;
     if (plane === undefined) return;
-    setShowing({ at: "plane", plane });
-    setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+    // Under Settings, it closes Settings first (spec #9987 story 43; `settings/leaving.ts`).
+    leaveSettingsFor({
+      plane,
+      go: () => {
+        setShowing({ at: "plane", plane });
+        setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+      },
+    });
   }, []);
+  // **⇧⌘I under Settings** (spec #9987 story 43): the project view that hears it is covered, so
+  // the window hears it, and it closes Settings and opens the Asks as the hand does.
+  useEffect(() => {
+    if (!settings.shows) return;
+    const key = (e: KeyboardEvent) => {
+      if (!isKey(e, "view.asks") || inADialog()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) openInbox();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [settings.shows, openInbox]);
   /**
    * **A clicked notification lands on the Inbox at its chat's group** (#1694, I-7): its project
    * brought to the front, at the first chat it counted that still has something waiting there
@@ -3106,7 +3159,8 @@ function App() {
       fits?: (offer: Offer) => boolean,
       first?: () => void,
     ) => {
-      const report = reports[plane];
+      // Read when it runs: under Settings, a row runs once Settings has closed (`leaving`).
+      const report = reportsNow.current[plane];
       const offer = report?.offers.find((one) => one.id === id);
       if (report === undefined || offer === undefined || !offer.available) return;
       if (fits !== undefined && !fits(offer)) return;
@@ -3127,12 +3181,19 @@ function App() {
       },
       choose: (plane) => windowDoes.selectProject(plane),
       pin: (plane, workspace, pinned) => {
+        // Under Settings, a pin closes it first (spec #9987 T1's stopgap), then pins.
         if (plane === inFront)
-          return runOf(
+          return leaveSettingsFor({
             plane,
-            `workspace.pin:${workspace}`,
-            (offer) => offer.does.verb === "pinWorkspace" && offer.does.pinned === pinned,
-          );
+            row: `workspace.pin:${workspace}`,
+            go: () =>
+              runOf(
+                plane,
+                `workspace.pin:${workspace}`,
+                (offer) => offer.does.verb === "pinWorkspace" && offer.does.pinned === pinned,
+              ),
+          });
+        leaveSettings();
         // A project behind the one in front builds no catalogue: its pin is written to the
         // store, and its view reads its pins again (`workspacePins.ts`).
         void commands
@@ -3145,12 +3206,18 @@ function App() {
             machineChanged();
           });
       },
-      create: (plane) => {
-        if (plane !== inFront) windowDoes.selectProject(plane);
-        runOf(plane, "workspace.create");
-      },
+      // Under Settings, New workspace… closes it first, and asks once the project offers it.
+      create: (plane) =>
+        leaveSettingsFor({
+          plane,
+          row: "workspace.create",
+          go: () => {
+            if (plane !== inFrontNow.current) windowDoes.selectProject(plane);
+            runOf(plane, "workspace.create");
+          },
+        }),
     };
-  }, [inFront, reports, windowDoes]);
+  }, [inFront, leaveSettings, windowDoes]);
   /** A workspace of another project the switcher went to, focused once that project is in
    *  front and settled (`switchDoes.go`). */
   const [goingTo, setGoingTo] = useState<{
@@ -3239,6 +3306,8 @@ function App() {
                       does={switchDoes}
                       menuOf={workspaceMenu}
                       notices={chipNoticesNow}
+                      // Dimmed while Settings shows (spec #9987 T1's stopgap, until T2's select).
+                      dimmed={settings.shows}
                     />
                   )}
                 </>
@@ -3267,7 +3336,8 @@ function App() {
                     repos,
                     busy: savingIn === inFront,
                     onOpen: () => windowDoes.openSaving(inFront),
-                    onSave: saveInFront,
+                    // Under Settings it stays, and opens Saving (spec #9987 story 25).
+                    onSave: settings.shows ? () => windowDoes.openSaving(inFront) : saveInFront,
                     // The incoming count's press: the Saving tab opens and runs it (qw348).
                     onUpdate: () => {
                       askUpdate(inFront);
@@ -3614,6 +3684,18 @@ function App() {
                     );
                   }}
                   onDone={leaveSettings}
+                  said={
+                    saidInSettings && (
+                      <ActionResultNotice
+                        cause={`result:${saidInSettings.from}`}
+                        said={saidInSettings}
+                        onClose={() => setClosedSaid(saidInSettings)}
+                        onSettings={followSaid}
+                        // Said aloud already, while a project is under Settings (`SaidAloud`).
+                        quiet={inFront !== undefined}
+                      />
+                    )
+                  }
                 />
               )}
             </main>

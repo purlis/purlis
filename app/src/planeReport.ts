@@ -148,12 +148,12 @@ export type WindowDoing = {
   /** Brings a project to the front and opens its Saving tab (charter-app#294). */
   openSaving: (plane: string) => void;
   openPoolSetup: (plane: string) => void;
-  /** Opens the Settings tab (SE-16) on the project in front, at its focused level (SE-23), or
-   *  draws it at You where the opener is when there is none. The window's, because which
+  /** Shows Settings over the window (SE-16) at the focused level of the project in front
+   *  (SE-23), or at You where the opener is when there is none. The window's, because which
    *  project is in front is. */
-  openSettingsTab: () => void;
-  /** Opens the Settings tab at the You level (SE-23): on the project in front, or where the
-   *  opener is when there is none. */
+  showSettingsAtFocus: () => void;
+  /** Shows Settings over the window at the You level (SE-23): over the project in front, or
+   *  where the opener is when there is none. */
   openYourSettings: () => void;
   /** Pinning a PROJECT is the window's, because the project strip is: a project that is not
    *  in front draws nothing, and its pin still has to be on that strip (ADR 0039). */

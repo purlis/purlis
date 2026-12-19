@@ -176,6 +176,7 @@ export function TitleBarSwitch({
   does,
   menuOf,
   notices,
+  dimmed = false,
 }: {
   /** The notices hung from the chips of the project in front (#3648): each chip's dot, and the
    *  card that is up. */
@@ -190,6 +191,8 @@ export function TitleBarSwitch({
   /** A chip's context menu, around the chip: the workspace's rows of the catalogue, or the
    *  plane root's for its chip (`OUTSIDE`). */
   menuOf?: (workspace: string, chip: ReactNode) => ReactNode;
+  /** Its chips are dimmed: Settings shows, and they name the work under it (#10012). */
+  dimmed?: boolean;
 }) {
   const mac = onAMac();
   const front = projects.find((one) => one.plane === inFront);
@@ -472,6 +475,7 @@ export function TitleBarSwitch({
         ref={dragged?.sortable.setNodeRef}
         style={dragged?.style}
         data-dragging={dragged?.sortable.isDragging === true ? "" : undefined}
+        data-dimmed={dimmed ? "" : undefined}
       >
         {shows !== undefined && notices !== undefined && dotShown(workspace) && (
           <NoticeDot

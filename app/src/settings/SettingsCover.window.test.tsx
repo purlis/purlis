@@ -593,3 +593,231 @@ describe("a read-only project", () => {
     expect(within(covering()).getAllByText("Read-only").length).toBeGreaterThan(0);
   }, 60_000);
 });
+
+describe("the needs-you hand and ⇧⌘I", () => {
+  /** Five chats a project, so one waits on the person and the hand shows. */
+  const WAITING = { projects: 2, chats: 5, workspaces: 2 };
+
+  it("the hand closes Settings and opens the Asks", async () => {
+    const { asked } = await aWindow(WAITING, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    fireEvent.click(await screen.findByTestId("needs-you-button"));
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    expect(await screen.findByRole("tabpanel", { name: "Asks" })).toBeInTheDocument();
+  }, 60_000);
+
+  it("⇧⌘I closes Settings and opens the Asks", async () => {
+    const { asked } = await aWindow(WAITING, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    const mac = onAMac();
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: "I",
+      code: "KeyI",
+      shiftKey: true,
+      metaKey: mac,
+      ctrlKey: !mac,
+    });
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    expect(await screen.findByRole("tabpanel", { name: "Asks" })).toBeInTheDocument();
+  }, 60_000);
+});
+
+describe("the title bar's save button", () => {
+  /** One file unsaved in every project. */
+  const UNSAVED: Answers = {
+    ...SETTINGS,
+    plane_saving: () => ({
+      stage: "changed",
+      changed: ["a.md"],
+      ahead: 0,
+      pr: null,
+      request: "pull request",
+      blocked: null,
+      branch: "main",
+      pushes: true,
+      behind: 0,
+      pushFailed: null,
+      live: [],
+      conflicts: [],
+      conflictKeys: {},
+      notice: null,
+      mode: "push",
+      modeFrom: "charter.toml",
+      journal: [],
+    }),
+  };
+
+  it("stays visible, and closes Settings, then opens Saving", async () => {
+    const { asked } = await aWindow(SHAPE, UNSAVED);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    const bar = screen.getByTestId("title-bar");
+    await userEvent.click(await within(bar).findByRole("button", { name: "Save the project" }));
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    expect(await screen.findByTestId("saving-view")).toBeInTheDocument();
+    expect(asked.some((one) => one.cmd === "save_plane")).toBe(false);
+  }, 60_000);
+});
+
+describe("what acts in place while Settings shows", () => {
+  it("About opens over Settings, which stays", async () => {
+    const { asked } = await aWindow(SHAPE, {
+      ...SETTINGS,
+      about_charter: () => ({
+        version: "0.1.0",
+        build: { kind: "release" },
+        profile: "release",
+        notes: { version: "0.1.0", date: "2026-09-23", markdown: "### Added" },
+      }),
+    });
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await userEvent.click(screen.getByTestId("title-about"));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "About purlis" })).toBeInTheDocument();
+    // Under a modal dialog the cover is hidden from the reader's tree, but it is there.
+    expect(document.querySelector("[data-settings-cover]")).not.toBeNull();
+  }, 60_000);
+
+  it("closing the project Settings shows moves Settings to the next project in front", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    fireEvent.contextMenu(projectTab(0));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^Close/ }));
+    const ending = screen.queryByRole("button", { name: /^Close and end/ });
+    if (ending !== null) await userEvent.click(ending);
+    await settled(asked);
+
+    await waitFor(() => expect(projectInFront()).toBe(nameOf(1)));
+    expect(cover()).not.toBeNull();
+    expect(level()).toBe("Project");
+  }, 60_000);
+});
+
+describe("what else acts in place while Settings shows", () => {
+  it("the kill switch stops every chat, and Settings stays", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await userEvent.click(screen.getByTestId("title-kill-switch"));
+    await settled(asked);
+
+    expect(asked.some((one) => one.cmd === "stop_every_agent")).toBe(true);
+    expect(document.querySelector("[data-settings-cover]")).not.toBeNull();
+  }, 60_000);
+
+  it("the update item opens its dialog over Settings, which stays", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await userEvent.click(screen.getByTestId("status-update"));
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(document.querySelector("[data-settings-cover]")).not.toBeNull();
+  }, 60_000);
+
+  it("moving the project Settings shows to a new window acts in place", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    fireEvent.contextMenu(projectTab(0));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^Move to a new window/ }));
+    await settled(asked);
+
+    expect(asked.some((one) => one.cmd === "move_projects")).toBe(true);
+  }, 60_000);
+});
+
+describe("an action's result", () => {
+  it("shows in Settings' head", async () => {
+    const { asked } = await aWindow(SHAPE, {
+      ...SETTINGS,
+      move_projects: () => {
+        throw new Error("No window could be made for it.");
+      },
+    });
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    // Moving a project acts in place under Settings; its refusal is said in Settings' head.
+    fireEvent.contextMenu(projectTab(0));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^Move to a new window/ }));
+    await settled(asked);
+
+    const head = covering().querySelector("header") as HTMLElement;
+    expect(await within(head).findByText(/No window could be made for it/)).toBeInTheDocument();
+  }, 60_000);
+});
+
+describe("a title-bar or rail row that is not a retarget", () => {
+  it("the popover's New workspace… closes Settings, then asks for the workspace", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Project settings…");
+    await settled(asked);
+    await waitFor(() => expect(level()).toBe("Project"));
+
+    await userEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    const popover = await screen.findByRole("dialog", { name: "Switch workspace" });
+    await userEvent.click(within(popover).getByText("New workspace…"));
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+    expect(await screen.findByRole("dialog", { name: /New workspace/ })).toBeInTheDocument();
+  }, 60_000);
+
+  it("the rail's + closes Settings and shows the opener", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+
+    await userEvent.click(within(stripNamed("Projects")).getByRole("button", { name: /open/i }));
+    await settled(asked);
+
+    expect(cover()).toBeNull();
+  }, 60_000);
+});
+
+describe("the title bar's chips", () => {
+  it("are dimmed while Settings shows, and back after", async () => {
+    const { asked } = await aWindow(SHAPE, SETTINGS);
+    const dimmed = () =>
+      screen.getByTestId("title-bar").querySelectorAll('[data-part="slot"][data-dimmed]').length;
+    expect(dimmed()).toBe(0);
+
+    await palette("Settings…");
+    await settled(asked);
+    await waitFor(() => expect(cover()).not.toBeNull());
+    expect(dimmed()).toBeGreaterThan(0);
+
+    await done(asked);
+    expect(dimmed()).toBe(0);
+  }, 60_000);
+});

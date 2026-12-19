@@ -39,6 +39,7 @@ export function SettingsCover({
   level,
   onLevelChange,
   onDone,
+  said,
 }: {
   /** The target project, the window's front one; none with no project open. */
   plane?: PlaneId;
@@ -47,6 +48,8 @@ export function SettingsCover({
   level: Level;
   onLevelChange: (level: Level) => void;
   onDone: () => void;
+  /** What an action taken in Settings answered (story 51), drawn in its head. */
+  said?: ReactNode;
 }) {
   const own = useRef<HTMLElement>(null);
   const done = useRef(onDone);
@@ -87,6 +90,7 @@ export function SettingsCover({
           <header className="view-head">
             <h2>{SETTINGS_TITLE}</h2>
             <Button onPress={onDone}>Done</Button>
+            {said}
           </header>
           <div className="view-body">
             <ForTheTarget plane={plane}>

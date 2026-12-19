@@ -9301,7 +9301,7 @@ export const PlaneView = memo(function PlaneView({
       openWorkspaceSettings,
       switchLive: (workspace: string) => setLiveAsk(workspace),
       renameWorkspace,
-      openSettingsTab: windowDoes.openSettingsTab,
+      showSettingsAtFocus: windowDoes.showSettingsAtFocus,
       openYourSettings: windowDoes.openYourSettings,
       readAgain: rereadPanels,
       taskBranch: (id: string, act: "merge" | "discard") =>
