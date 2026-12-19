@@ -246,13 +246,15 @@ impl PassOn {
     }
 
     /// [`Self::answered`], with `audit` run once the answer is accepted and before it is kept
-    /// (#9842): told the root's persona and how many tasks wait. An answer refused writes no
-    /// audit, and an audit refused keeps no answer.
+    /// (#9842): told the root's persona and how many tasks wait. An answer refused at the first
+    /// check writes no audit, and an audit refused keeps no answer.
     ///
     /// **The audit is written outside the lock**: its write may wait on the disk or on the
     /// session host, and every dispatch and every read of the question takes this lock. So the
     /// list is checked under the lock, audited without it, then checked again and kept under it:
-    /// an answer whose list changed meanwhile is refused, and keeps nothing.
+    /// an answer whose list changed meanwhile is refused, and keeps nothing. Its audit line is
+    /// already written then, so the log can show an answer that was refused at the second check
+    /// and kept nothing: it claims more than happened, never less.
     fn answered_audited(
         &self,
         root: u32,
@@ -526,7 +528,9 @@ pub fn answer(held: &Held, root: u32, run: bool, seen: &[u32]) -> Result<String,
     let answer = if run { Answer::Run } else { Answer::Keep };
     let mut persona = String::new();
     let waiting = seen.len();
-    // Audited once it is accepted (#9842): an answer refused for a changed list writes nothing.
+    // Audited once the first check accepts it (#9842): an answer refused there for a changed
+    // list writes nothing. One refused at the second check, after the audit, keeps nothing but
+    // leaves its audit line.
     pass_on.answered_audited(root, answer, seen, pass_on.now(), |runs_as, waiting| {
         persona = runs_as.to_owned();
         held.hooks().audit_pass_on(

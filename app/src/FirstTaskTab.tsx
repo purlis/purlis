@@ -54,16 +54,49 @@ export interface FirstTaskDoes {
  * `workspaces/<workspace>/<repo>` for a clone made before it. Read from the root, a workspace
  * named `repos` or `workspaces` is read as itself. A folder outside the root's `workspaces` has
  * no place.
+ *
+ * The root and the folder may spell one place two ways (#9960): one canonical and one not
+ * (`/var` and `/private/var`, or `\\?\` before a drive), or a drive letter in either case. So
+ * either may carry folders in front that the other has not ({@link rootEndsAt}).
  */
 export function placeOf(folder: string, root: string): { repo?: string; workspace?: string } {
   const parts = (path: string) => path.split(/[\\/]/).filter(Boolean);
-  const under = parts(root);
   const all = parts(folder);
-  if (under.some((part, at) => all[at] !== part)) return {};
-  const [top, workspace, next, repo, ...more] = all.slice(under.length);
+  const from = rootEndsAt(all, parts(root));
+  if (from === undefined) return {};
+  const [top, workspace, next, repo, ...more] = all.slice(from);
   if (top !== "workspaces" || workspace === undefined || next === undefined) return {};
   if (repo === undefined) return { workspace, repo: next };
   return next === "repos" && more.length === 0 ? { workspace, repo } : {};
+}
+
+/** One folder's name in two spellings of a path: the same, or one drive letter in either case. */
+const sameName = (one: string, other: string) =>
+  one === other || (/^[A-Za-z]:$/.test(one) && one.toLowerCase() === other.toLowerCase());
+
+/**
+ * **Where the root `under` ends in the folder `all`**, both as their folders' names: the index of
+ * the folder's first part below the root, or `undefined` where the folder is not under it. The
+ * root is read whole from the folder's start, or from a later part where the folder has folders
+ * in front of it (`/private` before `/var`), or with its own folders in front left off where the
+ * root has them. Two parts at least must match, or the whole root where it is shorter, so a root
+ * is never found by its last name alone.
+ */
+function rootEndsAt(all: readonly string[], under: readonly string[]): number | undefined {
+  const least = Math.min(2, under.length);
+  const matches = (at: number, rest: readonly string[]) =>
+    rest.every((part, index) => {
+      const there = all[at + index];
+      return there !== undefined && sameName(there, part);
+    });
+  for (let at = 0; at + under.length <= all.length; at++) {
+    if (matches(at, under)) return at + under.length;
+  }
+  for (let dropped = 1; under.length - dropped >= least; dropped++) {
+    const rest = under.slice(dropped);
+    if (matches(0, rest)) return rest.length;
+  }
+  return undefined;
 }
 
 /**

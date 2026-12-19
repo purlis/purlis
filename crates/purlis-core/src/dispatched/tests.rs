@@ -3390,7 +3390,12 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         name: "tidy up".to_owned(),
         persona: Some("steward".to_owned()),
         place: "alpha".to_owned(),
-        state: State::Running.say(),
+        // The words a waiting row carries (the app's `waiting_on_the_sandbox`), never a running
+        // task's: this row has not started (#9960).
+        state: "waiting on the person's answer about the sandbox, asked on chat 3's pane: it has \
+                no chat yet, so no number, and starts on their answer, or sandboxed once nobody \
+                has answered for 10 minutes"
+            .to_owned(),
         age_secs: None,
         by_person: false,
         branch: None,
