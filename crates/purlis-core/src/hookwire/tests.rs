@@ -2905,7 +2905,8 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::RemoteRefs(_)
                 | Ask::Prerequisites(_)
                 | Ask::PoolStatus(_)
-                | Ask::PoolStandings(_) => Answer::No {
+                | Ask::PoolStandings(_)
+                | Ask::VaultReadHere(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
             }

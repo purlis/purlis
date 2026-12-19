@@ -96,8 +96,8 @@ fn only_a_sandboxed_chat_tells_the_app_of_a_read_here() {
         Arc::new(AtomicBool::new(false)),
     );
     let keys = ["TOKEN".to_owned()];
-    let not = || super::super::setup::Sandboxed::No;
-    let yes = || super::super::setup::Sandboxed::Yes;
+    let not = || crate::secrets::setup::Sandboxed::No;
+    let yes = || crate::secrets::setup::Sandboxed::Yes;
 
     // The mark says so.
     let marked = chat_ctx(project.path(), &env);
