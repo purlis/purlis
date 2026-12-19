@@ -103,10 +103,6 @@ function core(plane: string | null) {
 
 const projects = () => stripNamed("Projects");
 const chatTabs = () => within(stripNamed("Tabs")).queryAllByRole("tab");
-const inFront = () =>
-  within(stripNamed("Tabs"))
-    .queryAllByRole("tab")
-    .find((tab) => tab.getAttribute("aria-selected") === "true");
 
 /** The level the Settings tab on screen is at, by its switcher. */
 const level = () =>
@@ -139,7 +135,8 @@ describe("⌘, opens Settings at the focused level", () => {
     await menuSettings();
 
     await waitFor(() => expect(level()).toBe("Workspace"));
-    expect(inFront()).toHaveTextContent("Settings · alpha");
+    // Over the window, never a tab (#10011).
+    expect(screen.getByRole("region", { name: "Settings" })).toBeInTheDocument();
   });
 
   it("opens the project's level when no workspace is focused", async () => {
@@ -170,17 +167,19 @@ describe("⌘, opens Settings at the focused level", () => {
     await waitFor(() => expect(level()).toBe("You"));
   });
 
-  it("brings the tab already open forward rather than opening a second", async () => {
+  it("leaves Settings on a second press, and adds no tab (#10011)", async () => {
     core(PLANE);
     render(<App />);
     await goToWorkspace("alpha");
     await settled();
+    const tabs = chatTabs().map((tab) => tab.textContent);
 
     await menuSettings();
     await waitFor(() => expect(level()).toBe("Workspace"));
     await menuSettings();
 
-    expect(chatTabs().filter((tab) => /Settings · /.test(tab.textContent ?? ""))).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Settings" })).not.toBeInTheDocument();
+    expect(chatTabs().map((tab) => tab.textContent)).toEqual(tabs);
   });
 });
 

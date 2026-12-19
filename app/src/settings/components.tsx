@@ -198,6 +198,9 @@ export function SettingsLayout({
   holder?: Ref<HTMLDivElement>;
 }) {
   const switcher = useRef<HTMLDivElement>(null);
+  /** Whether the last press on the side column was the pointer's: a click focuses the radio it
+   *  picks, but only a level picked from the keyboard takes the focus back once drawn. */
+  const byPointer = useRef(false);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
   const head = headOf(groups, group);
@@ -235,7 +238,15 @@ export function SettingsLayout({
           filter and the pages, on the window's own ground beside the page. No title of its own:
           the tab names the view (#3147, the operator's ruling of 2026-10-24, after the
           prototype drew "Settings" here). */}
-      <div className="ui-settings-side">
+      <div
+        className="ui-settings-side"
+        onPointerDownCapture={() => {
+          byPointer.current = true;
+        }}
+        onKeyDownCapture={() => {
+          byPointer.current = false;
+        }}
+      >
         <SegmentedControl
           ref={switcher}
           // Small, so its three levels fit the 236 px column in every theme (Classic's words are
@@ -247,7 +258,7 @@ export function SettingsLayout({
             // Picked from the keyboard (the focus is on the switcher), the level drawn next takes
             // the focus back. Forgotten once this pick is done, so a level the caller did not
             // show never takes the focus later.
-            if (switcher.current?.contains(document.activeElement)) {
+            if (!byPointer.current && switcher.current?.contains(document.activeElement)) {
               arrowedTo = to;
               setTimeout(() => {
                 if (arrowedTo === to) arrowedTo = undefined;

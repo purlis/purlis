@@ -115,6 +115,7 @@ import { useOnboarding } from "./useOnboarding";
 import { SettingsCover } from "./settings/Cover";
 import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
 import { enterSettings, PATIENCE } from "./settings/entering";
+import { closeTheDialog, dialogPressedIn } from "./settings/entryGate";
 import {
   hearSettingsShown,
   showSettings,
@@ -3527,15 +3528,23 @@ function App() {
                   plane={inFront}
                   workspace={settingsWorkspace}
                   level={settingsLevel}
-                  onLevelChange={(level) =>
+                  onLevelChange={(level) => {
                     setSettings((was) => ({
                       ...was,
                       level,
                       plane: inFront,
                       workspace: level === "workspace" ? settingsWorkspace : was.workspace,
                       link: undefined,
-                    }))
-                  }
+                    }));
+                    // Another level is a way into it: the keyboard goes to its nav (#1206).
+                    enterSettings(
+                      settingsPlace(
+                        level,
+                        inFront,
+                        level === "workspace" ? settingsWorkspace : undefined,
+                      ),
+                    );
+                  }}
                   onDone={leaveSettings}
                 />
               )}
@@ -3659,26 +3668,5 @@ function calledOn(plane: string): string {
 
 /** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
 type WindowSettings = SettingsAt & { shows: boolean };
-
-/** The dialog the press that is being handled was made in, by where the keyboard is: never the
- *  palette, which closes as its row runs. */
-function dialogPressedIn(): Element | undefined {
-  const at = document.activeElement;
-  const dialog = at?.closest('[role="dialog"], [role="alertdialog"]');
-  return dialog === null || dialog === undefined || dialog.closest(".palette") !== null
-    ? undefined
-    : dialog;
-}
-
-/** **Closes a dialog a way into Settings was pressed in** (spec #9987: a settings link inside a
- *  dialog closes it, then shows Settings), as Esc closes any dialog of the families: said to
- *  where the keyboard is in it. */
-function closeTheDialog(dialog: Element): void {
-  const at = document.activeElement;
-  const target = at instanceof HTMLElement && dialog.contains(at) ? at : dialog;
-  target.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
-  );
-}
 
 export default App;

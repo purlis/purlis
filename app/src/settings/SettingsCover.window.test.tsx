@@ -392,8 +392,8 @@ describe("the rail while Settings shows", () => {
     const rows = within(found)
       .getAllByRole("option")
       .map((one) => one.textContent ?? "")
-      .filter((one) => /project-[12]/.test(one));
-    expect(rows[0]).toMatch(/project-1/);
+      .filter((one) => one.includes(nameOf(1)) || one.includes(nameOf(2)));
+    expect(rows[0]).toContain(nameOf(1));
   }, 60_000);
 });
 
@@ -404,9 +404,7 @@ describe("a link into Settings", () => {
     const real = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = scrolled;
     try {
-      act(() =>
-        showSettingsLink({ group: "you.editor", setting: "you.editor.yours" }),
-      );
+      act(() => showSettingsLink({ group: "you.editor", setting: "you.editor.yours" }));
       await settled(asked);
       await waitFor(() => expect(cover()).not.toBeNull());
       const row = await waitFor(() => {
@@ -427,7 +425,13 @@ describe("focus mode", () => {
     const { asked } = await aWindow(SHAPE, SETTINGS);
     // Focus mode is the window's mark, which takes the rail out of the flow (`App.css`).
     const focused = () => document.querySelector(".window")?.hasAttribute("data-focus-mode");
-    const key = { key: "Enter", code: "Enter", shiftKey: true, metaKey: onAMac(), ctrlKey: !onAMac() };
+    const key = {
+      key: "Enter",
+      code: "Enter",
+      shiftKey: true,
+      metaKey: onAMac(),
+      ctrlKey: !onAMac(),
+    };
     fireEvent.keyDown(window, key);
     await settled(asked);
     await waitFor(() => expect(focused()).toBe(true));

@@ -3,9 +3,10 @@
 
 import { useEffect, useRef } from "react";
 import type { PlaneId } from "../bindings";
-import { aModalIsUp, inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
+import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
 import { Button } from "../ui/button/Button";
 import type { Level } from "./groups";
+import { openOverSettings } from "./entryGate";
 import { SettingsTab } from "./SettingsTab";
 
 /** What Settings is called, in its heading and as the region it is. */
@@ -53,13 +54,12 @@ export function SettingsCover({
     // it lands in closes on it, or the Esc that closed a select would close Settings too.
     let overAtStart = false;
     const before = (event: KeyboardEvent) => {
-      if (event.key === "Escape") overAtStart = openOver(own.current);
+      if (event.key === "Escape") overAtStart = openOverSettings(own.current);
     };
     const after = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || overAtStart) return;
       const on = event.target;
-      if (inAnEditor(on) || inAChat(on) || (on instanceof Element && on.closest(".xterm")))
-        return;
+      if (inAnEditor(on) || inAChat(on) || (on instanceof Element && on.closest(".xterm"))) return;
       done.current();
     };
     window.addEventListener("keydown", before, true);
@@ -97,12 +97,4 @@ export function SettingsCover({
       </div>
     </div>
   );
-}
-
-/** Whether a dialog, a menu or a list is open over the window, outside Settings' own element. */
-function openOver(cover: Element | null): boolean {
-  if (aModalIsUp()) return true;
-  return [
-    ...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'),
-  ].some((one) => cover === null || !cover.contains(one));
 }

@@ -1062,7 +1062,7 @@ export const PlaneView = memo(function PlaneView({
   /** The palette commands approved extensions add (charter-app#341), the window's for the same
    *  reason, and filtered here by what this project has on, as the views are. */
   commands?: readonly ExtensionCommand[];
-    /** A count that goes up each time the window is asked for THIS project's Saving tab
+  /** A count that goes up each time the window is asked for THIS project's Saving tab
    *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
   /** The same, for the Pool setup tab (spec #4469). */

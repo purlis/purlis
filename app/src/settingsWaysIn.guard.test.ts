@@ -24,25 +24,19 @@ describe("the ways into Settings", () => {
   });
 
   /**
-   * A Settings tab is opened only where the funnel lands (`PlaneView`'s handler of the window's
-   * Settings state) and by the level switcher inside Settings itself (`Views`), which moves
-   * between levels rather than coming in. `tabs.ts` makes the views and `links.ts`' `landing`
-   * names them for the handler. A new call elsewhere would be a way in around the window.
+   * **No way in opens a Settings tab** (#10011): Settings is shown over the window, never as a
+   * tab, so nothing makes a Settings view. `tabs.ts` alone names one, to put none back at a
+   * launch and to keep the rename tables until the core's rename arms go (spec #9987, T9).
    */
-  it("open a Settings tab only where the funnel lands", () => {
-    const OPENS = /\b(?:settingsView|workspaceSettingsView)\(/g;
-    const allowed: Record<string, number> = {
-      "PlaneView.tsx": 2,
-      "Views.tsx": 2,
-      "tabs.ts": 4,
-      "settings/links.ts": 2,
-    };
+  it("open no Settings tab: nothing makes a Settings view", () => {
+    const MAKES =
+      /\b(?:settingsView|workspaceSettingsView)\b|view: ["'](?:settings|workspace-settings|preferences)["']/g;
     const found: Record<string, number> = {};
-    for (const file of sourceFiles(isScript)) {
+    for (const file of sourceFiles(isScript).filter((one) => one !== "tabs.ts")) {
       const text = withoutComments(readFileSync(join(SRC, file), "utf8"), "ts");
-      const count = text.match(OPENS)?.length ?? 0;
+      const count = text.match(MAKES)?.length ?? 0;
       if (count > 0) found[file] = count;
     }
-    expect(found).toEqual(allowed);
+    expect(found).toEqual({});
   });
 });

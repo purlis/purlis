@@ -14,12 +14,12 @@ import { GLOBAL } from "../windowprefs";
 import { stripNamed } from "../test-strips";
 
 /**
- * **Reaching Settings from the window** (SE-16, #1166): the palette, the app menu's Settings…
- * (`⌘,`, which the core says with an event), and with no project open. Both open it at the
- * focused level (SE-23): `SettingsGears.test.tsx` has the ladder. What the tab shows is
- * `SettingsTab.test.tsx`'s. "Preferences" is gone from all of them, and so is the old Project
- * settings page (SE-19): the project's menu and its palette row open Settings at the Project
- * level, and a tab of the old page an older launch left open comes back as that.
+ * **Reaching Settings from the window** (SE-16, #1166; shown over the window since #10011): the
+ * palette, the app menu's Settings… (`⌘,`, which the core says with an event), and with no
+ * project open. Each shows Settings over the window, never as a tab, at the focused level
+ * (SE-23): `SettingsGears.test.tsx` has the ladder, `SettingsCover.window.test.tsx` the cover
+ * itself. What Settings shows is `SettingsTab.test.tsx`'s. "Preferences" is gone from all of
+ * them, and a tab of Settings an older launch left open does not come back.
  */
 
 vi.mock("../SessionPane", () => ({
@@ -69,6 +69,8 @@ function core(plane: string | null, views: ViewTab[] = []) {
       if (cmd === "plane_sidebar")
         return { root: plane, personas: [], persona: null, unfiled: [], workspaces: [] };
       if (cmd === "project_settings") return { shared: FILE("shared"), local: FILE("local") };
+      if (cmd === "plane_readiness") return { state: "notChecked", why: "No forge." };
+      if (cmd === "open_plane") return { plane: PLANE, ask: null };
       return null;
     },
     { shouldMockEvents: true },
@@ -88,11 +90,14 @@ const settingsTabs = () =>
     .queryAllByRole("tab")
     .filter((tab) => /^Settings/.test(tab.textContent ?? ""));
 
-/** The Settings tab's own nav, which says it is on screen. */
+/** Settings, over the window. */
+const cover = () => screen.queryByRole("region", { name: "Settings" });
+/** Settings' own nav, which says it is on screen. */
 const groups = () => screen.queryByRole("navigation", { name: "Groups" });
+const done = () => userEvent.click(screen.getByRole("button", { name: "Done" }));
 
 describe("Settings, from the window", () => {
-  it("opens from the palette as a view tab of its own, once", async () => {
+  it("shows from the palette over the window, and adds no tab however often asked", async () => {
     core(PLANE);
     render(
       <StrictMode>
@@ -104,16 +109,18 @@ describe("Settings, from the window", () => {
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(groups()).toBeInTheDocument());
-    expect(settingsTabs()).toHaveLength(1);
+    expect(cover()).toBeInTheDocument();
 
-    await palette("Settings…");
-    await userEvent.keyboard("{Enter}");
-    expect(settingsTabs()).toHaveLength(1);
+    // Asked again from the rail, which stays live over Settings.
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /plane/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Settings…" }));
+    expect(cover()).toBeInTheDocument();
+    await done();
+    expect(cover()).not.toBeInTheDocument();
+    expect(settingsTabs()).toHaveLength(0);
   });
 
-  it("reads nothing of the plane again when it is asked for while it is in front", async () => {
-    // The tab in front, focused, and waiting for nothing: opening it again changes no tab, so
-    // nothing the window reads when its tabs change is read again for it (`openView`).
+  it("reads nothing of the plane again when it is asked for while it shows", async () => {
     const { asked } = core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
@@ -123,14 +130,16 @@ describe("Settings, from the window", () => {
     const reads = () => asked.filter((one) => one === "plane_sidebar").length;
     const before = reads();
 
-    await palette("Settings…");
-    await userEvent.keyboard("{Enter}");
+    // Asked again from the rail, which stays live over Settings.
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /plane/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Settings…" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
 
-    expect(settingsTabs()).toHaveLength(1);
+    expect(cover()).toBeInTheDocument();
     expect(reads()).toBe(before);
   });
 
-  it("moves its own tab to You, and to a level whose tab is open brings that tab forward", async () => {
+  it("moves to You through its level switcher, and Settings… opens at Project again", async () => {
     core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
@@ -146,24 +155,14 @@ describe("Settings, from the window", () => {
         name: "Text",
       }),
     ).toBeInTheDocument();
-    expect(settingsTabs()).toHaveLength(1);
 
-    // Settings… opens at Project again, which no tab shows now; its switcher then finds You's.
+    await done();
     await palette("Settings…");
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
-    expect(settingsTabs()).toHaveLength(2);
-    await userEvent.click(screen.getByRole("radio", { name: "You" }));
-
-    expect(
-      await within(screen.getByRole("navigation", { name: "Groups" })).findByRole("button", {
-        name: "Text",
-      }),
-    ).toBeInTheDocument();
-    expect(settingsTabs()).toHaveLength(2);
   });
 
-  it("opens from the app menu's Settings… (⌘,), which the core says with an event", async () => {
+  it("shows from the app menu's Settings… (⌘,), which the core says with an event", async () => {
     core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
@@ -177,10 +176,10 @@ describe("Settings, from the window", () => {
     });
 
     await waitFor(() => expect(groups()).toBeInTheDocument());
-    expect(settingsTabs()).toHaveLength(1);
+    expect(cover()).toBeInTheDocument();
   });
 
-  it("is drawn where the opener is when no project is open, and Done goes back to it", async () => {
+  it("is shown over the opener when no project is open, at You, and Done goes back to it", async () => {
     core(null);
     render(<App />);
     const opener = () => screen.queryByRole("heading", { name: "Welcome to purlis", level: 1 });
@@ -191,12 +190,46 @@ describe("Settings, from the window", () => {
 
     await waitFor(() => expect(groups()).toBeInTheDocument());
     expect(opener()).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    // The same Settings, at You: Project and Workspace are there, out of reach, saying why.
+    expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
+    for (const level of ["Project", "Workspace"]) {
+      const radio = screen.getByRole("radio", { name: level });
+      expect(radio).toBeDisabled();
+      expect(radio).toHaveAccessibleDescription("Open a project to change its settings");
+    }
+    await done();
     expect(groups()).not.toBeInTheDocument();
     expect(opener()).toBeInTheDocument();
   });
 
-  it("with no project open, a palette row of a You group shows that group where the opener is", async () => {
+  it("keeps You as a project arrives under the Welcome's Settings, and leaving lands on it", async () => {
+    core(null);
+    render(<App />);
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Welcome to purlis", level: 1 })).toBeVisible(),
+    );
+    await palette("Settings…");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(groups()).toBeInTheDocument());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    await act(async () => {
+      await emit("open-plane", PLANE);
+    });
+
+    await screen.findByRole("tab", { name: /plane/ });
+    expect(cover()).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "You" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Project" })).toBeEnabled();
+    await done();
+    expect(cover()).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /plane/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("heading", { name: "Welcome to purlis", level: 1 })).toBeNull();
+  });
+
+  it("with no project open, a palette row of a You group shows that group over the opener", async () => {
     core(null);
     render(<App />);
     await waitFor(() =>
@@ -223,26 +256,37 @@ describe("Settings, from the window", () => {
     expect(within(dialog).queryByRole("option", { name: /Preferences/ })).not.toBeInTheDocument();
   });
 
-  it("puts a Preferences tab an older launch left open back as Settings", async () => {
+  it("puts back no tab of Settings an older launch left open, in any form (#10011)", async () => {
+    const tab = (view: string, key: string, title: string, at: number): ViewTab => ({
+      from: null,
+      view,
+      key,
+      title,
+      workspace: null,
+      at,
+      active: at === 0,
+      pinned: at === 1,
+    });
     core(PLANE, [
-      {
-        from: null,
-        view: "preferences",
-        key: "",
-        title: "Preferences",
-        workspace: null,
-        at: 0,
-        active: true,
-        pinned: false,
-      },
+      tab("preferences", "", "Preferences", 0),
+      tab("settings", "", "Project settings", 1),
+      tab("settings", "you", "Settings", 2),
+      tab("saving", "", "Saving", 3),
     ]);
     render(<App />);
 
-    await waitFor(() => expect(groups()).toBeInTheDocument());
-    expect(settingsTabs()).toHaveLength(1);
+    await waitFor(() =>
+      expect(
+        within(stripNamed("Tabs"))
+          .queryAllByRole("tab")
+          .some((one) => /Saving/.test(one.textContent ?? "")),
+      ).toBe(true),
+    );
+    expect(settingsTabs()).toHaveLength(0);
+    expect(cover()).not.toBeInTheDocument();
   });
 
-  it("opens at the Project level from the project tab's menu, as one tab however often asked", async () => {
+  it("shows at the Project level from the project tab's menu, however often asked", async () => {
     core(PLANE);
     render(
       <StrictMode>
@@ -258,13 +302,14 @@ describe("Settings, from the window", () => {
     await fromTheMenu();
     await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
     expect(screen.queryByTestId("settings-shared")).not.toBeInTheDocument();
-    expect(settingsTabs()).toHaveLength(1);
 
     await fromTheMenu();
-    expect(settingsTabs()).toHaveLength(1);
+    expect(cover()).toBeInTheDocument();
+    await done();
+    expect(settingsTabs()).toHaveLength(0);
   });
 
-  it("opens at the Project level from the palette's Project settings…", async () => {
+  it("shows at the Project level from the palette's Project settings…", async () => {
     core(PLANE);
     render(<App />);
     await screen.findByRole("tab", { name: /plane/ });
@@ -273,25 +318,6 @@ describe("Settings, from the window", () => {
     await userEvent.keyboard("{Enter}");
 
     await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
-    expect(settingsTabs()).toHaveLength(1);
-  });
-
-  it("puts a Project settings tab an older launch left open back as Settings at the Project level", async () => {
-    core(PLANE, [
-      {
-        from: null,
-        view: "settings",
-        key: "",
-        title: "Project settings",
-        workspace: null,
-        at: 0,
-        active: true,
-        pinned: false,
-      },
-    ]);
-    render(<App />);
-
-    await waitFor(() => expect(screen.getByRole("radio", { name: "Project" })).toBeChecked());
-    expect(settingsTabs()).toHaveLength(1);
+    expect(cover()).toBeInTheDocument();
   });
 });
