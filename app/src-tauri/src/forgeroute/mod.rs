@@ -186,9 +186,11 @@ impl Credentials for AccountCredentials {
 }
 
 /// **What a chat is told of slice C's `why`** (#9729): C's own sentence where it was written for
-/// whoever reads it (a sign-in that ended, a forge out of reach, a token past its date), and
-/// otherwise this module's own words for the state. C's other sentences can name a file of the
-/// config folder or quote it, so they never reach a chat.
+/// whoever reads it (a sign-in that ended, a token past its date), and otherwise this module's own
+/// words for the state. C's other sentences can name a file of the config folder or quote it, so
+/// they never reach a chat: a forge out of reach is one of them, since a renewal that could not
+/// be asked can be a file of the config folder that could not be read. Its own text goes to this
+/// machine's log, for the person.
 fn failure_of(host: &str, why: &purlis_core::forge::credential::CredentialError) -> SignInFailure {
     use purlis_core::forge::credential::CredentialError as Why;
     let state = match why {
@@ -199,7 +201,11 @@ fn failure_of(host: &str, why: &purlis_core::forge::credential::CredentialError)
     };
     let said = match why {
         // C's sentence names the step and carries no token.
-        Why::SignInAgain { .. } | Why::Unreachable { .. } | Why::Expired { .. } => why.to_string(),
+        Why::SignInAgain { .. } | Why::Expired { .. } => why.to_string(),
+        Why::Unreachable { .. } => {
+            tracing::warn!("purlis: a chat's sign-in on {host} could not be renewed ({why})");
+            sign_in_words(host, state)
+        }
         Why::None { .. } | Why::Unusable { .. } => sign_in_words(host, state),
     };
     SignInFailure { state, said }

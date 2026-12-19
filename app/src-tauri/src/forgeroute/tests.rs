@@ -1627,6 +1627,33 @@ fn a_chat_is_never_told_a_sign_in_failure_that_names_a_file_of_the_config_folder
     );
 }
 
+/// The rest of #9729: an account on a forge host that is not built in reads its client id from
+/// the pinned-hosts file of the config folder, and a renewal that could not read it is
+/// Unreachable with that file's path and a fragment of it. The chat is told purlis's own
+/// sentence for a forge out of reach, never the path.
+#[test]
+fn a_chat_is_never_told_the_path_of_an_unreadable_pinned_hosts_file_of_a_ghes_account() {
+    use purlis_core::forge::credential::CredentialError as Why;
+    for said in [
+        "purlis cannot read /Users/someone/.config/purlis/forge-hosts.json: Permission denied",
+        "/Users/someone/.config/purlis/forge-hosts.json is not a list of pinned forge hosts: \
+         expected value at line 1 column 1",
+    ] {
+        let unreachable = Why::Unreachable {
+            host: "git.example.com".into(),
+            said: said.into(),
+        };
+        let told = failure_of("git.example.com", &unreachable);
+        assert_eq!(told.state, SignInState::Unavailable);
+        assert!(!told.said.contains('/'), "{}", told.said);
+        assert!(!told.said.contains("forge-hosts"), "{}", told.said);
+        assert_eq!(
+            told.said,
+            sign_in_words("git.example.com", SignInState::Unavailable)
+        );
+    }
+}
+
 #[test]
 fn a_forge_that_could_not_be_reached_is_unreachable_not_ended_and_raises_no_notice() {
     let scene = Scene::new();
