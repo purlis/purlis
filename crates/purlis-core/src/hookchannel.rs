@@ -492,7 +492,9 @@ impl KeptBoard {
 
     /// **The window went** (#2244): what it held an end of turn for may be what only it could
     /// move, so each end of turn held here is asked again, as a program's end asks it.
-    pub fn window_went(&self) {}
+    pub fn window_went(&self) {
+        self.settle();
+    }
 
     /// What hands each line on through `hand_on`, the board moved by one no window took.
     pub fn handing_on(&self, hand_on: purlis_host::HandOn) -> crate::hookwire::relay::HandOn {
