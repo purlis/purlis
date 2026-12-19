@@ -298,7 +298,10 @@ fn a_first_fetch_brings_the_tip_alone_and_the_clone_holds_it_shallow() {
         must(&runner.clone, &["rev-parse", "--is-shallow-repository"]),
         "true"
     );
-    assert_eq!(must(&runner.clone, &["rev-list", "--count", &forge_ref]), "1");
+    assert_eq!(
+        must(&runner.clone, &["rev-list", "--count", &forge_ref]),
+        "1"
+    );
 }
 
 #[test]
@@ -532,6 +535,8 @@ fn the_clones_named_bases_are_taken_from_it_before_the_forge_is_asked() {
         &[
             "fetch",
             "--quiet",
+            // The first runner's clone holds the base without its history (#9929).
+            "--update-shallow",
             &first_runner.clone.display().to_string(),
             &format!("{held_ref}:{held_ref}"),
         ],

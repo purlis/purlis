@@ -1473,7 +1473,9 @@ pub(crate) fn receive_forge(
     repo: &Path,
     bundle: Option<&Path>,
     refs: &[(Ref, String)],
+    cut: &[String],
 ) -> Result<Vec<Ref>, Refused> {
+    shallow::named_well(cut)?;
     use purlis_host::protocol::session::ForgeRole;
     let roles = [
         ForgeRole::Upstream,
@@ -1512,6 +1514,8 @@ pub(crate) fn receive_forge(
         let text = path
             .to_str()
             .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
+        // What the quarantine holds without its parents, recorded as cut first (#9929).
+        let recorded = shallow::record(repo, cut)?;
         let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
         args.extend(
             [
@@ -1531,10 +1535,16 @@ pub(crate) fn receive_forge(
             }
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
-        if !ran.ok() {
-            return Err(git_failed("take what the forge sent", &ran));
-        }
+        let ran = git::run_network(repo, None, &args).map_err(git_missing);
+        let taken = ran.and_then(|ran| {
+            if ran.ok() {
+                Ok(())
+            } else {
+                Err(git_failed("take what the forge sent", &ran))
+            }
+        });
+        recorded.ended(repo, taken.is_ok());
+        taken?;
     }
     for (one, _) in refs
         .iter()

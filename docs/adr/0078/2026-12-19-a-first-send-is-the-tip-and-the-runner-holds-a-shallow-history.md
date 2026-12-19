@@ -35,12 +35,14 @@ history was ended past 3200 MiB. The branch's tip alone, cut by git at depth 1, 
    did. The runner then cuts its bundle against a commit it holds, and rules 1 to 3 of 2026-12-18
    stand as written: a bundle that reached below the cut would carry a commit without its
    parents, which rule 2's check refuses.
-5. **The forge is fetched at depth 1.** Each want is fetched with `--depth=1`, so the pool's
-   `codeSize` measures the tips' files and not the forge's whole history. The quarantine keeps the
-   `shallow` file git writes there; a link in its place, or one in any other place, still makes the
-   repository again from nothing. The bundle from the quarantine to the clone names, as item 1's
-   do, the commits the quarantine holds without their parents, and the clone records them as
-   item 2 says.
+5. **The forge is fetched at depth 1.** Into a quarantine repository that holds no want yet,
+   each want is fetched with `--depth=1`, so the pool's `codeSize` measures the tips' files and
+   not the forge's whole history. A later fetch stands on the wants it holds, and git stops where
+   it finds them. The quarantine keeps the `shallow` file git writes there; a link in its place,
+   or one in any other place, still makes the repository again from nothing. A base taken from
+   the clone is fetched with `--update-shallow`, since the clone may hold it as cut. The bundle
+   from the quarantine to the clone names, as item 1's do, the commits the quarantine holds
+   without their parents that it carries, and the clone records them as item 2 says.
 6. **A cut-off send resumes from its last byte**, as it did (2026-12-16: the desktop keeps the
    bundle, the runner keeps what came). git has no resumable transfer of its own, and the bundle
    is the unit both ends already keep and hash. The cut is git's own answer for the same refs, so a
