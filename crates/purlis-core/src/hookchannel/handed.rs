@@ -19,7 +19,7 @@ use crate::state::Move;
 /// refused commit. Every other line the host hears with no window moves nothing twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Line {
-    Report(crate::hookwire::Report),
+    Report(Box<crate::hookwire::Report>),
     Refused { chat: u32, what: String },
 }
 
@@ -27,7 +27,7 @@ impl Line {
     /// The line `heard` is, where hearing it twice would move the board twice.
     fn of(heard: &Heard) -> Option<Line> {
         match heard {
-            Heard::Report(report) => Some(Line::Report(report.clone())),
+            Heard::Report(report) => Some(Line::Report(Box::new(report.clone()))),
             Heard::Refused(refused) => Some(Line::Refused {
                 chat: refused.chat,
                 what: refused.commit_refused.clone(),
@@ -41,7 +41,7 @@ impl Line {
     fn moved_for(chat: u32, moved: &Move) -> Option<Line> {
         match moved {
             Move::Reported { report, .. } if report.chat == chat => {
-                Some(Line::Report(report.clone()))
+                Some(Line::Report(Box::new(report.clone())))
             }
             Move::CommitRefused { what } => Some(Line::Refused {
                 chat,

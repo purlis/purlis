@@ -524,10 +524,10 @@ impl KeptBoard {
             let running = |board: &crate::state::Board| {
                 board.state(report.chat) == crate::state::State::Running
             };
-            let was = running(&*board);
+            let was = running(&board);
             board.hear_by(heard, now, by.as_ref());
             (
-                was && !running(&*board),
+                was && !running(&board),
                 board.own_work(report.chat).and_then(|work| work.until),
             )
         };
