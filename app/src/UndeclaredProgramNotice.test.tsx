@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { UndeclaredProgram } from "./bindings";
-import { UndeclaredProgramNotice } from "./UndeclaredProgramNotice";
+import { forgetUndeclaredDismissals, UndeclaredProgramNotice } from "./UndeclaredProgramNotice";
 
 /** What the core last told of chat 4's undeclared run, which the test sets and the pane reads. */
 const held = vi.hoisted(() => ({ undeclared: null as UndeclaredProgram | null }));
@@ -51,6 +51,7 @@ afterEach(() => {
   cleanup();
   held.undeclared = null;
   askSettingsLink.mockClear();
+  forgetUndeclaredDismissals();
 });
 
 describe("UndeclaredProgramNotice (#9736)", () => {
@@ -111,6 +112,18 @@ describe("UndeclaredProgramNotice (#9736)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/did not run psql/)).toBeNull();
 
+    tell({ ...PSQL, program: "mysql", line: LINE.replace("psql", "mysql") });
+    expect(await screen.findByText(/did not run mysql/)).toBeTruthy();
+  });
+
+  it("stays put away when its pane comes back, until another report comes", async () => {
+    held.undeclared = PSQL;
+    const first = render(<UndeclaredProgramNotice plane="/p" session={4} />);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    first.unmount();
+
+    render(<UndeclaredProgramNotice plane="/p" session={4} />);
+    expect(screen.queryByText(/did not run psql/)).toBeNull();
     tell({ ...PSQL, program: "mysql", line: LINE.replace("psql", "mysql") });
     expect(await screen.findByText(/did not run mysql/)).toBeTruthy();
   });

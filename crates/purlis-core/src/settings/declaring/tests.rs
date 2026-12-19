@@ -24,9 +24,14 @@ fn asked(program: &str, vault: &str, values: Vec<HandOver>) -> UndeclaredProgram
     }
 }
 
+/// [`declaring`] where the persona may use every vault.
+fn any_vault(persona: &str, asked: &UndeclaredProgram) -> Declaring {
+    declaring(persona, asked, &|_| true)
+}
+
 #[test]
 fn a_plain_report_gets_the_line_always_allow_would_write_and_where_it_goes() {
-    let shown = declaring(
+    let shown = any_vault(
         "devops",
         &asked(
             "kubectl",
@@ -45,7 +50,7 @@ fn a_plain_report_gets_the_line_always_allow_would_write_and_where_it_goes() {
 
 #[test]
 fn several_values_are_written_under_values_and_read_back_as_the_one_tool() {
-    let shown = declaring(
+    let shown = any_vault(
         "devops",
         &asked(
             "psql",
@@ -73,7 +78,7 @@ fn several_values_are_written_under_values_and_read_back_as_the_one_tool() {
 
 #[test]
 fn the_table_is_the_records_persona_quoted_where_a_key_needs_it() {
-    let shown = declaring(
+    let shown = any_vault(
         "ops.team",
         &asked("kubectl", "team", vec![value("K", "k", "file")]),
     );
@@ -89,7 +94,7 @@ fn a_program_that_is_no_plain_name_shows_no_line_and_is_never_repeated() {
         "",
         "c\u{202e}url",
     ] {
-        let shown = declaring(
+        let shown = any_vault(
             "devops",
             &asked(hostile, "team", vec![value("T", "TOKEN", "env")]),
         );
@@ -99,21 +104,62 @@ fn a_program_that_is_no_plain_name_shows_no_line_and_is_never_repeated() {
     }
 }
 
+/// A program that runs other programs as it is told is offered no line, as ADR 0112 offers it no
+/// Run grant, and its name is not repeated (#9736).
 #[test]
-fn a_program_that_runs_whatever_it_is_told_is_named_and_gets_no_line() {
+fn a_program_that_runs_others_gets_no_line_and_is_not_named() {
+    for program in ["bash", "npx", "git", "make", "python3"] {
+        let shown = any_vault(
+            "devops",
+            &asked(program, "team", vec![value("T", "TOKEN", "env")]),
+        );
+        assert_eq!(shown.program, None, "{program}");
+        assert_eq!(shown.line, None, "{program}");
+        assert_eq!(shown.dropped, vec![RUNS_OTHERS.to_owned()], "{program}");
+    }
+}
+
+/// A vault the persona may not use here gets no line, and the judgement is asked only of a vault
+/// whose name passed.
+#[test]
+fn a_vault_the_persona_may_not_use_gets_no_line() {
+    let asked_of = std::cell::RefCell::new(Vec::new());
+    let usable = |vault: &str| {
+        asked_of.borrow_mut().push(vault.to_owned());
+        vault == "team"
+    };
     let shown = declaring(
         "devops",
-        &asked("bash", "team", vec![value("T", "TOKEN", "env")]),
+        &asked("curl", "prod-root", vec![value("T", "TOKEN", "env")]),
+        &usable,
     );
-    assert_eq!(shown.program, None);
     assert_eq!(shown.line, None);
-    assert_eq!(shown.dropped.len(), 1);
-    assert!(shown.dropped[0].starts_with("bash runs whatever it is told"));
+    assert_eq!(shown.dropped, vec![VAULT_NOT_USABLE.to_owned()]);
+
+    let shown = declaring(
+        "devops",
+        &asked("curl", "bad name", vec![value("T", "TOKEN", "env")]),
+        &usable,
+    );
+    assert_eq!(shown.dropped, vec![VAULT_NOT_A_NAME.to_owned()]);
+    assert_eq!(*asked_of.borrow(), ["prod-root"]);
+}
+
+/// A vault name longer than a tool's name may be is no vault name here: the Notice stays short.
+#[test]
+fn a_vault_name_past_the_longest_a_name_may_be_gets_no_line() {
+    let long = "v".repeat(tools::MOST_NAME + 1);
+    let shown = any_vault(
+        "devops",
+        &asked("curl", &long, vec![value("T", "k", "env")]),
+    );
+    assert_eq!(shown.line, None);
+    assert_eq!(shown.dropped, vec![VAULT_NOT_A_NAME.to_owned()]);
 }
 
 #[test]
 fn a_vault_that_is_no_vault_name_shows_no_line_and_is_never_repeated() {
-    let shown = declaring(
+    let shown = any_vault(
         "devops",
         &asked("curl", "te\"am\n../x", vec![value("T", "TOKEN", "env")]),
     );
@@ -124,7 +170,7 @@ fn a_vault_that_is_no_vault_name_shows_no_line_and_is_never_repeated() {
 
 #[test]
 fn a_value_that_fails_is_left_out_with_a_sentence_and_the_rest_make_the_line() {
-    let shown = declaring(
+    let shown = any_vault(
         "devops",
         &asked(
             "curl",
@@ -157,7 +203,7 @@ fn a_value_that_fails_is_left_out_with_a_sentence_and_the_rest_make_the_line() {
 
 #[test]
 fn no_value_left_shows_no_line() {
-    let shown = declaring(
+    let shown = any_vault(
         "devops",
         &asked("curl", "team", vec![value("PATH", "p", "env")]),
     );
@@ -173,7 +219,7 @@ fn more_values_than_a_tool_is_handed_shows_no_line() {
     let many = (0..=tools::MOST_VALUES)
         .map(|n| value(&format!("V{n}"), &format!("k{n}"), "env"))
         .collect();
-    let shown = declaring("devops", &asked("curl", "team", many));
+    let shown = any_vault("devops", &asked("curl", "team", many));
     assert_eq!(shown.line, None);
     assert_eq!(shown.dropped, vec![TOO_MANY_VALUES.to_owned()]);
 }
@@ -181,7 +227,7 @@ fn more_values_than_a_tool_is_handed_shows_no_line() {
 #[test]
 fn nothing_the_report_held_that_failed_reaches_what_is_shown() {
     let marker = "ZZ-HOSTILE";
-    let shown = declaring(
+    let shown = any_vault(
         "devops",
         &asked(
             &format!("{marker}/x"),

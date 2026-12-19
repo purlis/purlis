@@ -10,8 +10,10 @@
 //! word ([`UndeclaredProgram`]), so each field is checked by the rules a declaration is read with:
 //! the program by a tool's name ([`tools::refused_name`]), the vault by a vault's
 //! ([`crate::secrets::registry::name_ok`]), each key by a key's ([`crate::secrets::needs::is_key`])
-//! and each variable by a tool's variable ([`tools::refused_var`]). A field that fails is left out
-//! with a fixed sentence that repeats nothing of it. The line is then written as Always allow
+//! and each variable by a tool's variable ([`tools::refused_var`]). A program that runs other
+//! programs as it is told ([`tools::not_for_a_run_grant`]) is offered no line, as ADR 0112 offers
+//! it no Run grant, and neither is a vault the persona may not use here. A field that fails is
+//! left out with a fixed sentence that repeats nothing of it. The line is then written as Always allow
 //! writes one ([`super::always_allow::line_of`]) and read back through the parser a declaration
 //! goes through ([`tools::keyed`]); it is shown only where that reads it as exactly the tool the
 //! report named. The persona, and so where the line goes, is the caller's own record of the chat.
@@ -40,8 +42,17 @@ pub struct Declaring {
 pub const PROGRAM_NOT_A_NAME: &str =
     "The runner named a program that is not a plain program name, so there is no line to show.";
 
+/// Said where the program runs other programs as it is told, which no line is offered for.
+pub const RUNS_OTHERS: &str = "The runner named a program that runs other programs as it is \
+     told, so purlis offers no line for it.";
+
 /// Said where the vault is not a vault name purlis accepts.
-pub const VAULT_NOT_A_NAME: &str = "The runner named a vault that is not a vault name purlis accepts, so there is no line to show.";
+pub const VAULT_NOT_A_NAME: &str = "The runner named a vault that is not a vault name purlis \
+     accepts, so there is no line to show.";
+
+/// Said where the vault is one this persona may not use here.
+pub const VAULT_NOT_USABLE: &str = "The runner named a vault this chat's persona may not use \
+     here, so there is no line to show.";
 
 /// Said where the report names more values than one tool is handed.
 pub const TOO_MANY_VALUES: &str =
@@ -72,33 +83,44 @@ pub const NOT_READ_BACK: &str =
     "The line built from the runner's report does not read as that one tool, so it is not shown.";
 
 /// **The line for `asked`, under `persona`'s tools** (module docs). `persona` is the caller's
-/// record of the chat, never the report's.
-pub fn declaring(persona: &str, asked: &UndeclaredProgram) -> Declaring {
+/// record of the chat, never the report's. `usable` says whether `persona` may use a vault here,
+/// as a run of its would be judged ([`crate::secrets::brokered::authorise`]): asked only of a
+/// vault whose name passed, and a vault it says no to gets no line.
+pub fn declaring(
+    persona: &str,
+    asked: &UndeclaredProgram,
+    usable: &dyn Fn(&str) -> bool,
+) -> Declaring {
     let table = format!(
         "[sandbox.personas.{}.tools]",
         toml_edit::Key::new(persona).display_repr()
     );
     let mut dropped = Vec::new();
-    let program = match tools::refused_name(&asked.program) {
-        None => Some(asked.program.clone()),
-        Some(_) if plain_name(&asked.program) => {
-            // Plain, so it may be said: one that runs whatever it is told.
-            dropped.push(format!(
-                "{} runs whatever it is told, so no tool may be named after it and there is no \
-                 line to show.",
-                asked.program
-            ));
-            None
-        }
-        Some(_) => {
-            dropped.push(PROGRAM_NOT_A_NAME.to_owned());
-            None
-        }
+    // Each sentence fixed: nothing of what the runner named is repeated.
+    let program = if !tools::plain_name(&asked.program) {
+        dropped.push(PROGRAM_NOT_A_NAME.to_owned());
+        None
+    } else if tools::refused_name(&asked.program).is_some()
+        || tools::not_for_a_run_grant(&asked.program)
+    {
+        // ADR 0112 keeps these out of a Notice: a person who declares one does it in a line they
+        // chose to write, never one a chat's run put in front of them.
+        dropped.push(RUNS_OTHERS.to_owned());
+        None
+    } else {
+        Some(asked.program.clone())
     };
-    let vault_ok = crate::secrets::registry::name_ok(&asked.vault);
-    if !vault_ok {
+    let named =
+        asked.vault.len() <= tools::MOST_NAME && crate::secrets::registry::name_ok(&asked.vault);
+    let vault_ok = if !named {
         dropped.push(VAULT_NOT_A_NAME.to_owned());
-    }
+        false
+    } else if !usable(&asked.vault) {
+        dropped.push(VAULT_NOT_USABLE.to_owned());
+        false
+    } else {
+        true
+    };
     let mut env: Vec<String> = Vec::new();
     let mut file: Vec<String> = Vec::new();
     let mut kept: Vec<(String, tools::Handed, String)> = Vec::new();
@@ -168,16 +190,6 @@ pub fn declaring(persona: &str, asked: &UndeclaredProgram) -> Declaring {
         table,
         dropped,
     }
-}
-
-/// Whether `name` holds only what a tool's name may: what [`tools::refused_name`] reads as plain.
-fn plain_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= tools::MOST_NAME
-        && !name.starts_with(['.', '-'])
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
 }
 
 /// **Whether `text` reads, through the parser a declaration goes through, as exactly the one tool

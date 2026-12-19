@@ -10,6 +10,18 @@ import { askSettingsLink, type SettingsLink } from "./settings/links";
 /** Settings › Project › Sandbox, where a persona's tools are listed and allowed. */
 export const SANDBOX_SETTINGS: SettingsLink = { group: "project.sandbox" };
 
+/**
+ * **What Dismiss put away, for as long as this window runs**: each chat's report, by its project
+ * and chat. Kept outside the pane so moving to another tab and back does not bring it back. A new
+ * report is another one, and is shown.
+ */
+const dismissedReports = new Map<string, string>();
+
+/** Forgets every dismissal: for a test. */
+export function forgetUndeclaredDismissals(): void {
+  dismissedReports.clear();
+}
+
 /** What Copy the line came to: copied, or why not. */
 type Copied = { done: true } | { done: false; why: string };
 
@@ -45,7 +57,8 @@ export function UndeclaredProgramLine({
   const offScreen = useContext(NoticeOf) !== null;
   const Self = offScreen ? "Its" : "This chat's";
   const told = JSON.stringify(undeclared);
-  const [dismissed, setDismissed] = useState<string>();
+  const chat = `${plane}\u0000${session}`;
+  const [dismissed, setDismissed] = useState(() => dismissedReports.get(chat));
   const [copied, setCopied] = useState<{ of: string; copied: Copied }>();
   if (dismissed === told) return null;
   const { line, program, persona, table, file, dropped } = undeclared;
@@ -77,7 +90,10 @@ export function UndeclaredProgramLine({
       persona={persona}
       fixes={line === null ? undefined : [{ label: "Copy the line", onPress: () => copy(line) }]}
       link={settings}
-      onDismiss={() => setDismissed(told)}
+      onDismiss={() => {
+        dismissedReports.set(chat, told);
+        setDismissed(told);
+      }}
     >
       {Self} runner did not run {ran}: {persona} declares no tool for it, and a chat on a runner is
       offered no Run grant.{" "}

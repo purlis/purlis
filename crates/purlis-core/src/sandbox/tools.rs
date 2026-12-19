@@ -158,7 +158,7 @@ const VALUE_KEYS: [&str; 3] = ["key", "as", "optional"];
 pub const MOST_VALUES: usize = 16;
 
 /// The longest tool name read.
-pub(crate) const MOST_NAME: usize = 64;
+pub const MOST_NAME: usize = 64;
 
 /// How a tool's value is handed to its program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -571,13 +571,7 @@ const REFUSED_PREFIXES: &[&str] = &[
 /// **Why `name` may not be a tool**, if it may not: not a program's plain name, or one that
 /// runs whatever it is told ([`REFUSED_NAMES`]).
 pub fn refused_name(name: &str) -> Option<String> {
-    let plain = !name.is_empty()
-        && name.len() <= MOST_NAME
-        && !name.starts_with(['.', '-'])
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'));
-    if !plain {
+    if !plain_name(name) {
         return Some(
             "a tool is named as a program's plain name: letters, digits, '.', '_', '-' and '+', \
              starting with a letter or digit"
@@ -585,6 +579,18 @@ pub fn refused_name(name: &str) -> Option<String> {
         );
     }
     runs_what_it_is_told(name).then(|| runs_anything(name))
+}
+
+/// **Whether `name` is written as a program's plain name** ([`refused_name`]'s first rule):
+/// letters, digits, `.`, `_`, `-` and `+`, starting with neither `.` nor `-`, at most
+/// [`MOST_NAME`] bytes. The one test of it, for whatever else holds a name to a tool's.
+pub fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MOST_NAME
+        && !name.starts_with(['.', '-'])
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+'))
 }
 
 /// The sentence a tool named `name` is refused with where its program runs whatever it is told.
@@ -4407,7 +4413,7 @@ const MOST_VARIABLE_SHOWN: usize = 64;
 /// own programs (`git-shell`), a state transfer script (`wsrep_sst_rsync`), a Percona Toolkit
 /// tool (`pt-kill`) or a debhelper helper (`dh_auto_build`). Each form only takes away an Allow,
 /// so a name it catches by chance loses a notice and nothing more.
-fn not_for_a_run_grant(name: &str) -> bool {
+pub fn not_for_a_run_grant(name: &str) -> bool {
     let refused = |one: &str| {
         !one.is_empty() && (NOT_FOR_A_RUN_GRANT.contains(&one) || runs_what_it_is_told(one))
     };
