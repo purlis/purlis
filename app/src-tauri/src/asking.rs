@@ -2505,6 +2505,7 @@ pub fn pass_on(one: &crate::passon::PassOnShown, since: Option<i64>) -> Option<S
         rule: None,
         secret: None,
         run: None,
+        dispatch: None,
     })
 }
 
