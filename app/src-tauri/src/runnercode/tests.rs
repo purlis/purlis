@@ -840,7 +840,13 @@ impl World {
         let folder = self.root.join("workspaces/app/.worktrees/web/fix-login");
         git(
             &web,
-            &["worktree", "add", "-q", folder.to_str().unwrap(), "fix-login"],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                folder.to_str().unwrap(),
+                "fix-login",
+            ],
         );
         (folder, stale)
     }
@@ -870,7 +876,10 @@ fn a_first_start_in_a_branch_folder_sends_its_tip_alone_and_no_stale_main_of_the
     let there = world.kept().join("workspaces/app/web");
     assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), tip);
     assert_eq!(
-        git(&there, &["for-each-ref", "--format=%(refname)", "refs/heads/"]),
+        git(
+            &there,
+            &["for-each-ref", "--format=%(refname)", "refs/heads/"]
+        ),
         "refs/heads/fix-login",
         "the clone's own checkout, its stale main, was not sent"
     );
@@ -887,7 +896,11 @@ fn a_first_start_in_a_branch_folder_sends_its_tip_alone_and_no_stale_main_of_the
         [tip.as_str()],
         "the runner holds the tip alone, cut once"
     );
-    assert_eq!(world.taken.bundles(), 2, "the project's own code, then the tip of web");
+    assert_eq!(
+        world.taken.bundles(),
+        2,
+        "the project's own code, then the tip of web"
+    );
 }
 
 impl World {
