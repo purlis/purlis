@@ -393,18 +393,58 @@ pub fn drain_while_running(dir: &Path, root: &Path, log: &Mutex<Recorder>, chat:
 /// The window makes each move on its own copy and tells this one ([`KeptBoard::moved`]), so
 /// the two read the same; a window that holds the project takes this one whole
 /// ([`KeptBoard::whole`]). A line no window took moves it here, as the window's own hearing
-/// would with nothing said of what a chat waits on ([`KeptBoard::handing_on`]), and so does a
-/// program that ends with no window there ([`KeptBoard::ended`]): nothing a chat says while the
-/// window is away is lost.
+/// would ([`KeptBoard::handing_on`]), and so does a program that ends with no window there
+/// ([`KeptBoard::ended`]): nothing a chat says while the window is away is lost. What a chat
+/// waits on is read from the project's reopen record, as the window reads it (#2244), so the
+/// end of a turn a task below still works for is held, not raised, and raised as that task
+/// ends.
 #[derive(Clone, Default)]
-pub struct KeptBoard(Arc<Mutex<crate::state::Board>>);
+pub struct KeptBoard {
+    board: Arc<Mutex<crate::state::Board>>,
+    /// Where its project is on this machine, whose reopen record says what each chat waits on
+    /// with no window there (#2244). None says nothing of it, so every end of turn is the
+    /// person's.
+    root: Option<Arc<Path>>,
+}
 
 /// The most a board answered to a window may be, its frame's envelope aside.
 const A_BOARD_IS_AT_MOST: usize = purlis_session_protocol::link::MOST_CONTROL_FRAME_BYTES - 4096;
 
 impl KeptBoard {
+    /// The board of the project at `root`, which reads what its chats wait on from that
+    /// project's reopen record (#2244).
+    pub fn of_project_at(root: &Path) -> KeptBoard {
+        KeptBoard {
+            root: Some(Arc::from(root)),
+            ..KeptBoard::default()
+        }
+    }
+
     fn board(&self) -> std::sync::MutexGuard<'_, crate::state::Board> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.board.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The project's reopen record as it is on disk, where there is one that reads: what the
+    /// window keeps of each chat's task links (#2244). Read outside the board's hold.
+    fn record(&self) -> Option<crate::reopen::Record> {
+        let root = self.root.as_deref()?;
+        crate::reopen::path(root)
+            .is_file()
+            .then(|| crate::reopen::read_or_refusal(root).ok())
+            .flatten()
+    }
+
+    /// `heard`, which no window took, moved on this board: what a chat waits on read from the
+    /// project's reopen record for a line that can end a turn, and for no other.
+    fn hear_with_no_window(&self, heard: &crate::hookwire::relay::Heard) {
+        use crate::hookwire::relay::Heard;
+        let asks_the_record = matches!(
+            heard,
+            Heard::Report(report) if crate::state::kept::ends_or_nudges_a_turn(report)
+        );
+        let record = asks_the_record.then(|| self.record()).flatten();
+        self.board()
+            .hear_by(heard, jiff::Timestamp::now().as_second(), record.as_ref());
     }
 
     /// What hands each line on through `hand_on`, the board moved by one no window took.
@@ -413,8 +453,7 @@ impl KeptBoard {
         Box::new(move |id, heard| {
             let told = serde_json::to_value(heard).is_ok_and(|line| hand_on(id, line));
             if !told {
-                kept.board()
-                    .hear_at(heard, jiff::Timestamp::now().as_second());
+                kept.hear_with_no_window(heard);
             }
             told
         })
@@ -479,18 +518,25 @@ impl KeptBoard {
     /// A line handed on whose window went before it replied (#2006): heard here, as one no
     /// window took is.
     fn unheard(&self, heard: &crate::hookwire::relay::Heard) {
-        self.board()
-            .hear_at(heard, jiff::Timestamp::now().as_second());
+        self.hear_with_no_window(heard);
     }
 
-    /// Chat `number`'s program ended, `exit`, with no window there to say so.
+    /// Chat `number`'s program ended, `exit`, with no window there to say so. **Each end of turn
+    /// held here that waited on it, and on nothing else now, is the person's** (#2244): a task
+    /// that ends is the last thing the chats above it may have waited on, and a chat that ends is
+    /// what its tasks' turns waited on.
     pub fn ended(&self, number: u32, exit: &session::Exit) {
         let code = match exit {
             session::Exit::Code(code) => i32::try_from(*code).ok(),
             // A signal leaves no code behind, and it is not a clean end.
             session::Exit::Signal(_) => None,
         };
-        self.board().exited(number, code);
+        let record = self.record();
+        let mut board = self.board();
+        board.exited(number, code);
+        if let Some(record) = &record {
+            board.settle_by_the_record(record);
+        }
     }
 }
 
@@ -585,7 +631,7 @@ impl purlis_host::Hear for HookChannels {
         let log = self.log.clone();
         drain_at_open(&socket, path, log.recorder().as_deref());
         let tokens = listener.tokens();
-        let board = KeptBoard::default();
+        let board = KeptBoard::of_project_at(path);
         // A chat's spool drained while it runs (#952), set off by its lines.
         let spooled = {
             let (dir, root, log) = (
