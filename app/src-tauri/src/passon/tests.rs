@@ -396,7 +396,7 @@ fn the_tasks_a_chat_waits_on_are_listed_for_it_alone() {
     assert!(pass_on.wait(3, &other, "two", NOW + 1));
     assert_eq!(
         pass_on.waiting_of(3),
-        vec![WaitingTask {
+        vec![TaskOnTheQuestion {
             name: "one".to_owned(),
             persona: None,
             root: 3,

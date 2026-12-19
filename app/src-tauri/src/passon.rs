@@ -106,7 +106,7 @@ pub struct WaitingShown {
 /// **A task waiting on a question, as its asking chat's list has it** (#9842): it has no chat
 /// yet, so no number.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WaitingTask {
+pub struct TaskOnTheQuestion {
     pub name: String,
     /// The persona it is for.
     pub persona: Option<String>,
@@ -299,7 +299,7 @@ impl PassOn {
 
     /// **Chat `asker`'s tasks waiting on a question** (#9842), in the order they asked: what its
     /// list shows of them.
-    pub fn waiting_of(&self, asker: u32) -> Vec<WaitingTask> {
+    pub fn waiting_of(&self, asker: u32) -> Vec<TaskOnTheQuestion> {
         let inner = crate::mainwatch::lock(&self.inner);
         let mut roots: Vec<_> = inner.roots.iter().collect();
         roots.sort_unstable_by_key(|(session, _)| **session);
@@ -308,7 +308,7 @@ impl PassOn {
             .flat_map(|(root, one)| one.waiting.ids().into_iter().map(move |id| (*root, id)))
             .filter_map(|(root, id)| {
                 let wanted = inner.held.get(&id)?;
-                (wanted.chat == asker).then(|| WaitingTask {
+                (wanted.chat == asker).then(|| TaskOnTheQuestion {
                     name: wanted.name.clone(),
                     persona: wanted.to.clone(),
                     root,

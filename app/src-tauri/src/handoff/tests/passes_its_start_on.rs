@@ -747,11 +747,15 @@ fn a_policy_seen_forgets_the_answer_so_lifting_it_asks_again() {
         format!("{text}[sandbox]\nmode = \"on\"\npolicy = \"never\"\n"),
     )
     .expect("the policy");
-    let held_task = a_task_of(&held, &id, root, "while held");
-    assert!(
-        not_passed_on(&held, held_task),
-        "precondition: the policy wins"
-    );
+    // Precondition: the policy wins. The task starts sandboxed, or, on Linux, where a sandboxed
+    // Claude Code chat needs a sandbox-only profile, does not start at all: never without it.
+    match dispatch(&held, &id, &Tickets::default(), root, None, "while held").0 {
+        Answer::Dispatched { chat, .. } => {
+            assert!(not_passed_on(&held, chat), "precondition: the policy wins")
+        }
+        Answer::No { .. } => {}
+        other => panic!("precondition: the policy wins, not {other:?}"),
+    }
 
     // Lifted.
     std::fs::write(&manifest, text).expect("the policy lifted");

@@ -964,7 +964,11 @@ fn first_word_reads_as(label: &str, word: &str) -> bool {
     use unicode_normalization::char::is_combining_mark;
     let seen: String = label
         .chars()
-        .filter(|c| !purlis_unicode::invisible(*c) && !purlis_unicode::default_ignorable(*c))
+        // A space or a tab still ends the word: only what takes no room goes.
+        .filter(|c| {
+            c.is_whitespace()
+                || !(purlis_unicode::invisible(*c) || purlis_unicode::default_ignorable(*c))
+        })
         .collect();
     let folded: String = crate::casefold::folded(&seen)
         .chars()
