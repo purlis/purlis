@@ -959,15 +959,27 @@ fn resolved(offers: &Offers, subject: &Subject) -> Result<Resolution, String> {
 /// **Whether `label`'s first word reads as `word` to a person** (#9813): what they do not see
 /// left out, case and accents folded, a letter written in another script taken for the one it
 /// looks like, and the marks around the word (`Explain:`, `«Explain»`, `Explain…`) not part of
-/// it. Only the whole word: `Explainer` is a word of its own.
+/// it. Only the whole word: `Explainer` is a word of its own. A character that draws as an empty
+/// cell without being a space ([`draws_blank`]) may be read as a gap inside the word or as the
+/// space that ends it, so both readings are tried and either one is enough (#9960):
+/// `Explain\u{2800}web` draws as "Explain web", and `Ex\u{2800}plain` as the word with a gap.
 fn first_word_reads_as(label: &str, word: &str) -> bool {
+    reads_as(label, word, false) || reads_as(label, word, true)
+}
+
+/// [`first_word_reads_as`] for one reading of the blank-drawing characters: as the space that ends
+/// a word when `blank_ends_word`, otherwise left out.
+fn reads_as(label: &str, word: &str, blank_ends_word: bool) -> bool {
     use unicode_normalization::char::is_combining_mark;
     let seen: String = label
         .chars()
-        // A space or a tab still ends the word: only what takes no room goes.
-        .filter(|c| {
-            c.is_whitespace()
-                || !(purlis_unicode::invisible(*c) || purlis_unicode::default_ignorable(*c))
+        .filter_map(|c| {
+            if draws_blank(c) {
+                return blank_ends_word.then_some(' ');
+            }
+            // A space or a tab still ends the word: what takes no room, or draws nothing, goes.
+            let unseen = purlis_unicode::invisible(c) || purlis_unicode::default_ignorable(c);
+            (c.is_whitespace() || !unseen).then_some(c)
         })
         .collect();
     let folded: String = crate::casefold::folded(&seen)
@@ -981,6 +993,17 @@ fn first_word_reads_as(label: &str, word: &str) -> bool {
         .collect();
     let skeleton = |text: &str| unicode_security::skeleton(text).collect::<String>();
     !first.is_empty() && skeleton(&first) == skeleton(word)
+}
+
+/// **Whether `c` draws as an empty cell yet is no space** (#9960): U+2800 BRAILLE PATTERN BLANK,
+/// whose glyph is blank, and the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), which many
+/// fonts draw as a blank with width although they are default-ignorable. Every other blank is
+/// whitespace, which ends a word, and a zero-width character draws nothing, so it is left out.
+fn draws_blank(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2800}' | '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}'
+    )
 }
 
 /// **"Explain this repo"** (#616) for workspace `ws`: none where it holds no clone, one row for

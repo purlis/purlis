@@ -675,9 +675,12 @@ fn task_tool(name: &str) -> Option<TaskTool> {
                 note.as_deref(),
             )
         },
-        chattools::DISPATCH_CANCEL => {
-            |args| dispatch::cancel(dispatch_task(args, chattools::DISPATCH_CANCEL)?)
-        }
+        // `waiting` names a task of this chat's waiting on a question about the sandbox, which
+        // has no chat number yet (#9940); `chat` every other task.
+        chattools::DISPATCH_CANCEL => |args| match chattools::dispatch_waiting_task(args)? {
+            Some(waiting) => dispatch::cancel_waiting(waiting),
+            None => dispatch::cancel(dispatch_task(args, chattools::DISPATCH_CANCEL)?),
+        },
         chattools::DISPATCH_CLOSE => {
             |args| dispatch::close(dispatch_task(args, chattools::DISPATCH_CLOSE)?)
         }

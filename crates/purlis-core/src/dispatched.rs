@@ -93,6 +93,10 @@ pub enum What {
     List,
     /// Cancel task `of`.
     Cancel { of: u32 },
+    /// **Cancel this chat's own task numbered `waiting` on a question about the sandbox**
+    /// (#9940): one that waits on the person's answer, has no chat yet, so no number for
+    /// [`What::Cancel`]. It never starts; nothing else is answered or let go.
+    CancelWaiting { waiting: u32 },
     /// What task `of` said last and the commands it ran (#1981): `purlis dispatch read`.
     Output { of: u32 },
     /// Close finished task `of` (#1981 D-4): `purlis dispatch close`. Its program is ended where
@@ -210,6 +214,9 @@ pub enum Answered {
     Cancelling { of: u32, name: String },
     /// Finished task `of`, called `name`, is closed (#1981 D-4).
     Closed { of: u32, name: String },
+    /// This chat's task numbered `waiting` on a question about the sandbox, called `name`, is
+    /// cancelled (#9940): it never started and never will, so no report comes from it.
+    CancelledWaiting { waiting: u32, name: String },
     /// What task `of`, called `name`, said last and the commands it ran, oldest first (#1981),
     /// as the app heard them from its harness and masked them.
     Output {
@@ -315,7 +322,8 @@ pub fn no_chat_yet() -> String {
     "chat 0 is no chat yet: a task listed without a number either waits on its chat's question \
      about running its tasks without the sandbox, and is given a number when it starts, or \
      finished under a number no longer known. Nothing was done; list your tasks again to find \
-     its number once it has started."
+     its number once it has started. A task of yours that waits on the question is cancelled \
+     by the number its row gives it: `purlis dispatch cancel --waiting <number>`."
         .to_owned()
 }
 
@@ -416,6 +424,11 @@ pub struct Row {
     /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_to_start: bool,
+    /// **Its number on the question it waits on** (#9940), where [`Row::waits_to_start`]: what
+    /// its asking chat cancels it by ([`What::CancelWaiting`]), since it has no chat number yet.
+    /// None for every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<u32>,
     /// **Whether it is alive** (#3900): its program running, when it last ran a command or
     /// sent a note, and how it stands across the app's restart, or that it is orphaned by one.
     /// None for a finished task, whose program has ended and is said to have, and on a row
@@ -2698,7 +2711,16 @@ pub fn list_text(rows: &[Row]) -> String {
         // One that finished before this app was started has no number to be asked after by.
         let chat = match (row.finished, row.chat) {
             // No chat has started for it yet, so it has no number (#9842).
-            (false, _) if row.waits_to_start => "no chat yet".to_owned(),
+            (false, _) if row.waits_to_start => match row.waiting {
+                // What its asking chat cancels it by (#9940).
+                Some(waiting) => {
+                    format!(
+                        "no chat yet; cancel it with `purlis dispatch cancel --waiting \
+                         {waiting}`, or dispatch_cancel with waiting {waiting}"
+                    )
+                }
+                None => "no chat yet".to_owned(),
+            },
             (true, NO_NUMBER_KNOWN) => {
                 "finished earlier, under a chat number no longer known".to_owned()
             }

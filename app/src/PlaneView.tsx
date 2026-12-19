@@ -234,7 +234,6 @@ import {
 import { useRemoveWorkspaceAsked } from "./removeWorkspaceAsk";
 import { useOpenProposalAsked } from "./proposedChangeOpen";
 import { useOpenRunnerWriteAsked } from "./runnerWriteOpen";
-import { useOpenRunnerDispatchAsked } from "./runnerDispatchOpen";
 import { BROWSER_ASK_ENDED, useOpenBrowserAsked } from "./browserNeedsYou";
 import { usePlaneUpdated } from "./PlaneUpdated";
 import { useHarnessCards } from "./harnessCards";
@@ -389,6 +388,7 @@ import {
   SETTINGS_TAB_TITLE,
   settingsView,
   viewNamedNow,
+  goneWithItsLaunch,
   workspaceSettingsTitle,
   workspaceSettingsView,
   viewKey,
@@ -2129,6 +2129,7 @@ export const PlaneView = memo(function PlaneView({
           : { name: chat.name, who: whoOf(chat.persona, chat.harness), label: chat.label };
       },
       view: (view, title) => {
+        if (goneWithItsLaunch(view)) return undefined;
         const now = viewNamedNow(view, title);
         const studio = isSkillStudio(now.view) || studioOfSkillTab(now.view) !== undefined;
         return {
@@ -2182,10 +2183,12 @@ export const PlaneView = memo(function PlaneView({
         // chat has started: one still restoring has not said how it came back.
         if (answer?.status === "ok" && coming.length === 0) settleChatNotes(open);
         // Each as it is named now: a record an older charter wrote can hold a view since renamed.
-        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : []).map((tab) => {
-          const now = viewNamedNow(refOf(tab), tab.title);
-          return { ...tab, ...now.view, title: now.title };
-        });
+        const back = (viewAnswer?.status === "ok" ? (viewAnswer.data ?? []) : [])
+          .filter((tab) => !goneWithItsLaunch(refOf(tab)))
+          .map((tab) => {
+            const now = viewNamedNow(refOf(tab), tab.title);
+            return { ...tab, ...now.view, title: now.title };
+          });
         if (open.length > 0) {
           setReopened(open);
           setHandedFrom((was) => ({
@@ -6831,7 +6834,6 @@ export const PlaneView = memo(function PlaneView({
   useOpenProposalAsked(plane, showView);
   // Open on a runner chat's change its row cannot show whole opens its own tab (#2046).
   useOpenRunnerWriteAsked(plane, showView);
-  useOpenRunnerDispatchAsked(plane, showView);
   /** A browser whose chat asked the person to take it over, taken over from its Ask (#2015):
    *  its view opens, where the bar says they drive and Done hands it back. */
   const showBrowserTakenOver = useCallback(

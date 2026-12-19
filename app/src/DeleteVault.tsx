@@ -62,7 +62,8 @@ export function DeleteVault({
   onCancel: () => void;
 }) {
   const [typed, setTyped] = useState("");
-  const ready = typed === vault && !deleting;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = typed === vault;
   // The keyboard starts in the box the name is typed back into. A question's footer (D-1210-8):
   // the way out first, the delete last at the trailing edge. Return in the box deletes once the
   // name is typed exactly, and not before (D-1210-9).
@@ -80,8 +81,12 @@ export function DeleteVault({
         reserve: ["Delete vault", "Deleting…"],
         variant: "danger",
         isDisabled: !ready,
+        "aria-disabled": deleting || undefined,
+        "aria-busy": deleting,
         byReturn: true,
-        onPress: onDelete,
+        onPress: () => {
+          if (!deleting) onDelete();
+        },
       }}
     >
       {holds === undefined && unreadable === undefined && (

@@ -60,6 +60,7 @@ export function LeaveQuestion({
       cancel={{ children: "Keep editing", isDisabled: busy }}
       alternative={{
         children: "Discard and leave",
+        working: "Leaving…",
         variant: "danger",
         // Unavailable while either answer works, never disabled: the keyboard stays on the one
         // pressed, for a refusal.
@@ -71,6 +72,7 @@ export function LeaveQuestion({
       }}
       main={{
         children: "Save and leave",
+        working: "Leaving…",
         isDisabled: blocked || checking,
         "aria-disabled": busy || undefined,
         "aria-busy": busy,

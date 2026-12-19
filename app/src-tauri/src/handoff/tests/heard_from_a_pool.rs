@@ -89,7 +89,7 @@ fn approve_starts_the_held_dispatch_as_it_was_asked() {
     let waiting = held.runner_dispatches().every()[0].id;
 
     let arrived = Mutex::new(None);
-    crate::runnerdispatches::approved(&held, &id, waiting, &|it| {
+    crate::runnerdispatches::approved(&held, &id, waiting, None, &|it| {
         *arrived.lock().unwrap() = Some(it);
     })
     .expect("approved");
@@ -116,7 +116,7 @@ fn approve_starts_the_held_dispatch_as_it_was_asked() {
         Some(purlis_core::handback::Answered::Started)
     );
     // Answered once: a second Approve starts nothing.
-    assert!(crate::runnerdispatches::approved(&held, &id, waiting, &nothing_opens).is_err());
+    assert!(crate::runnerdispatches::approved(&held, &id, waiting, None, &nothing_opens).is_err());
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn approve_opens_a_held_handoff() {
     let waiting = held.runner_dispatches().every()[0].id;
 
     let arrived = Mutex::new(None);
-    crate::runnerdispatches::approved(&held, &id, waiting, &|it| {
+    crate::runnerdispatches::approved(&held, &id, waiting, None, &|it| {
         *arrived.lock().unwrap() = Some(it);
     })
     .expect("approved");
@@ -415,4 +415,34 @@ fn a_chat_on_a_runner_never_uses_what_was_let_for_chats_of_this_machine() {
         crate::runnerdispatches::pool_allowed(&held, &wanted)
     });
     assert!(!on_the_runner, "a chat on the runner is still asked");
+}
+
+/// **A dispatch heard from a runner shows its facts in its card, never cut** (#9922 review): who
+/// it runs as, where it works and runs, its profile, whatever the length of its task's name.
+#[test]
+fn a_runners_dispatch_with_a_long_name_still_shows_its_facts_in_its_card() {
+    let plane = a_plane_with_personas();
+    let planes = planes();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_as(&held, &plane.root, Some("devops"), &plane.root);
+    // As long as a task's name may be: the ask is refused past it.
+    let name = "n".repeat(purlis_core::reopen::MOST_LABEL);
+    let (_, _) = dispatch_from_the_pool(&held, &id, asking, Some("devops"), &name);
+
+    let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);
+
+    let facts = card.dispatch.expect("its card").facts.expect("its facts");
+    assert_eq!(facts.persona.as_deref(), Some("devops"));
+    // It names no place, so it works where the asking chat stands; this machine keeps no pools.
+    assert!(
+        facts.works.starts_with("the asking chat's folder"),
+        "{}",
+        facts.works
+    );
+    assert_eq!(facts.runs_on, "This machine");
+    // Its persona names no profile, so the asking chat's.
+    assert_eq!(facts.profile.as_deref(), Some("work"));
+    assert_eq!(facts.name.chars().count(), purlis_core::reopen::MOST_LABEL);
+    assert!(!facts.handoff);
 }

@@ -500,4 +500,29 @@ describe("a clone's place, read from the project's root (#9813)", () => {
     expect(placeOf("/elsewhere/workspaces/widget/repos/widget", PLANE)).toEqual({});
     expect(placeOf(`${PLANE}/repos/widget`, PLANE)).toEqual({});
   });
+
+  it("reads a clone whose path is the canonical one of a root spelled through a link (#9960)", () => {
+    const root = "/var/folders/purlis/local-project";
+    const place = { workspace: "widget", repo: "widget" };
+    expect(placeOf(`/private${root}/workspaces/widget/repos/widget`, root)).toEqual(place);
+    expect(placeOf(`${root}/workspaces/widget/repos/widget`, `/private${root}`)).toEqual(place);
+  });
+
+  it("reads a clone under a drive letter spelled in the other case (#9960)", () => {
+    const root = "C:/Users/dev/project";
+    const place = { workspace: "widget", repo: "widget" };
+    expect(placeOf(String.raw`c:\Users\dev\project\workspaces\widget\repos\widget`, root)).toEqual(
+      place,
+    );
+    expect(placeOf(String.raw`\\?\C:\Users\dev\project\workspaces\widget\widget`, root)).toEqual(
+      place,
+    );
+  });
+
+  it("never finds the root by its last folder's name alone (#9960)", () => {
+    expect(placeOf("/local-project/workspaces/widget/repos/widget", PLANE)).toEqual({});
+    expect(placeOf("/other/local-project/workspaces/widget/repos/widget", PLANE)).toEqual({});
+    // #9960: the root's folders further down another place are not the root.
+    expect(placeOf(`/Volumes/backup${PLANE}/workspaces/widget/repos/widget`, PLANE)).toEqual({});
+  });
 });

@@ -6,7 +6,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import { IN_ITS_CHAT, answerTaken, answerThrough, asksMoved, notSnoozed, useAsks } from "./asks";
+import {
+  IN_ITS_CHAT,
+  answerTaken,
+  answerThrough,
+  asksMoved,
+  notSnoozed,
+  opensItsWindow,
+  useAsks,
+} from "./asks";
 import type { Shown } from "./bindings";
 import { OPEN_BROWSER_ASK, type OpenBrowserAsk } from "./browserNeedsYou";
 import { OPEN_PROPOSAL_ASK } from "./proposedChangeOpen";
@@ -14,7 +22,6 @@ import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
 import { REVIEW_PIN_ASK } from "./proposedPinOpen";
 import { REMOVE_WORKSPACE_ASK } from "./removeWorkspaceAsk";
 import { OPEN_RUNNER_WRITE_ASK } from "./runnerWriteOpen";
-import { OPEN_RUNNER_DISPATCH_ASK } from "./runnerDispatchOpen";
 import { PROFILE_SIGN_IN } from "./settings/links";
 import { useRunGrantsMoved, useSandboxCommands } from "./sandboxAsked";
 import { onTheWire } from "./chatEvents.testkit";
@@ -83,7 +90,7 @@ const RUNNER_DISPATCH: Shown = {
   ask: "runner-dispatch:2",
   says: "Asks, from pool builds, to start the task 'check prod' as devops on this machine: look",
   options: [
-    { id: "open", label: "Open", allows: false },
+    { id: "approve", label: "Approve", allows: true },
     { id: "refuse", label: "Refuse", allows: false },
   ],
   source: "runner-dispatch",
@@ -955,25 +962,24 @@ describe("a chat's proposed pin (#5963)", () => {
 });
 
 describe("a runner chat's open or dispatch", () => {
-  it("is refused through its own command, and opened in its tab to approve", async () => {
-    const calls = sent({ refuse_runner_dispatch: null });
-    const asked: unknown[] = [];
-    const heard = (event: Event) => asked.push((event as CustomEvent).detail);
-    window.addEventListener(OPEN_RUNNER_DISPATCH_ASK, heard);
-    expect(await answerTaken(PLANE, RUNNER_DISPATCH, "open")).toEqual({
-      refused: undefined,
-      live: false,
-      opened: true,
+  it("is approved and refused in its card, through its own commands, and opens nothing (#9922)", async () => {
+    const calls = sent({
+      approve_runner_dispatch_keeping: "Started chat 9.",
+      refuse_runner_dispatch: null,
     });
-    window.removeEventListener(OPEN_RUNNER_DISPATCH_ASK, heard);
-    expect(asked).toEqual([{ plane: PLANE, id: 2 }]);
+    expect(opensItsWindow(RUNNER_DISPATCH, "approve")).toBe(false);
+    expect(await answerTaken(PLANE, RUNNER_DISPATCH, "approve")).toEqual(
+      expect.objectContaining({ refused: undefined, live: false, said: "Started chat 9." }),
+    );
     expect(await answerTaken(PLANE, RUNNER_DISPATCH, "refuse")).toEqual({
       refused: undefined,
       live: false,
     });
-    expect(calls.map((one) => [one.cmd, one.args])).toEqual([
-      ["refuse_runner_dispatch", { plane: PLANE, id: 2 }],
+    expect(calls.map((one) => one.cmd)).toEqual([
+      "approve_runner_dispatch_keeping",
+      "refuse_runner_dispatch",
     ]);
+    expect(calls[0].args).toEqual(expect.objectContaining({ plane: PLANE, id: 2, keep: "once" }));
   });
 });
 

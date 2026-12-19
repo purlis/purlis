@@ -165,11 +165,12 @@ export function NewSkillDialog({
 
   const wanted = name.trim();
   const said = description.trim();
-  const writing = way === "write";
+  const byHand = way === "write";
   // An extension's template answers a third party's text: it waits in Drafts (#3091).
-  const drafting = writing && template.kind === "extension";
-  const problem = writing ? nameProblem(wanted, "", takenAt(level)) : undefined;
-  const ready = !busy && said !== "" && (!writing || (wanted !== "" && problem === undefined));
+  const drafting = byHand && template.kind === "extension";
+  const problem = byHand ? nameProblem(wanted, "", takenAt(level)) : undefined;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = said !== "" && (!byHand || (wanted !== "" && problem === undefined));
   const lands = labelOf(levels, level);
   const back = {
     children: "Back",
@@ -184,16 +185,16 @@ export function NewSkillDialog({
     <Dialog
       key={way}
       onClose={onClose}
-      title={writing ? "Write a new skill" : "Ask a chat to draft a skill"}
+      title={byHand ? "Write a new skill" : "Ask a chat to draft a skill"}
       titleId="skill-new"
       description={
-        writing
+        byHand
           ? "Its page opens with the text ready to edit, checked as you type."
           : "A chat opens with the request typed and not sent. Its draft comes back under Drafts, to try and accept."
       }
       initialFocus="field"
       summary={
-        writing
+        byHand
           ? wanted === ""
             ? undefined
             : drafting
@@ -204,7 +205,7 @@ export function NewSkillDialog({
       alternative={back}
       main={{
         // The chat starts where its draft lands (#5184), and the button names the place.
-        children: writing
+        children: byHand
           ? busy
             ? drafting
               ? "Drafting…"
@@ -213,19 +214,21 @@ export function NewSkillDialog({
               ? "Keep it as a draft"
               : "Make it and open its page"
           : `Open a chat ${chatPlace(level, plane)}`,
-        reserve: writing
+        reserve: byHand
           ? ["Make it and open its page", "Making…", "Keep it as a draft", "Drafting…"]
           : levels.map((one) => `Open a chat ${chatPlace(one.level, plane)}`),
         isDisabled: !ready,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: () => {
-          if (!ready) return;
-          if (writing) onMake(level, wanted, said, template);
+          if (!ready || busy) return;
+          if (byHand) onMake(level, wanted, said, template);
           else onDraft(level, said);
         },
       }}
-      data-testid={writing ? "skill-new-write" : "skill-new-draft"}
+      data-testid={byHand ? "skill-new-write" : "skill-new-draft"}
     >
-      {writing && (
+      {byHand && (
         <>
           <SettingRow
             label="Name"
@@ -248,7 +251,7 @@ export function NewSkillDialog({
         </>
       )}
       <SettingRow
-        label={writing ? "What it does, and when a chat should use it" : "What should it do?"}
+        label={byHand ? "What it does, and when a chat should use it" : "What should it do?"}
         help="One line: a chat reads it to know when the skill applies."
         control={(ids) => (
           <Field
@@ -281,7 +284,7 @@ export function NewSkillDialog({
           />
         )}
       />
-      {writing && (
+      {byHand && (
         <SettingRow
           label="Start from"
           control={(ids) => (

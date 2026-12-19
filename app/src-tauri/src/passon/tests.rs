@@ -397,6 +397,8 @@ fn the_tasks_a_chat_waits_on_are_listed_for_it_alone() {
     assert_eq!(
         pass_on.waiting_of(3),
         vec![TaskOnTheQuestion {
+            // The first task to wait in this app, so its number is 0 (#9940).
+            id: 0,
             name: "one".to_owned(),
             persona: None,
             root: 3,

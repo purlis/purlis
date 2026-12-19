@@ -3409,6 +3409,7 @@ fn asked(session: u32, ask: &str) -> Shown {
         last_message: None,
         login: None,
         earlier_messages: None,
+        dispatch: None,
         rule: None,
         secret: None,
         run: None,

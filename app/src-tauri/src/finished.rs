@@ -463,6 +463,7 @@ pub(crate) fn listed_for(
                 last_note: None,
                 noted_secs: None,
                 waits_to_start: false,
+                waiting: None,
                 finished: true,
                 liveness: None,
             })
@@ -524,6 +525,7 @@ fn orphaned_for(
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        waiting: None,
         liveness: Some(orphans_liveness(record)),
     })
 }

@@ -52,9 +52,10 @@ export function NewVault({
   const [settingUp, setSettingUp] = useState(false);
   const guided = provider === "1password";
   const busy = making || settingUp;
-  const ready = name.trim() !== "" && !guided && !making;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = name.trim() !== "" && !guided;
   const create = () => {
-    if (ready) onCreate(name.trim(), provider, null);
+    if (ready && !making) onCreate(name.trim(), provider, null);
   };
   return (
     <Dialog
@@ -75,6 +76,8 @@ export function NewVault({
         children: making ? "Creating…" : "Create vault",
         reserve: ["Create vault", "Creating…"],
         isDisabled: !ready,
+        "aria-disabled": making || undefined,
+        "aria-busy": making,
         onPress: create,
       }}
     >

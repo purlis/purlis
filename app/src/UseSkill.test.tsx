@@ -1,11 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { renderHook, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import {
   ChatSkillSetsHere,
   SkillsChip,
@@ -95,6 +97,39 @@ function opened(listed: ChatSkills | undefined, onUse = vi.fn()) {
     <UseSkill chat="steward 3" skills={listed} busy={false} onUse={onUse} onCancel={vi.fn()} />,
   );
   return onUse;
+}
+
+/** A chat whose one skill, `review`, asks for a pull request. */
+const REVIEWING = skills([skill("review", { arguments: ["pr"] })]);
+
+/**
+ * Use skill…, opened on `review`, as the window holds it: busy from the press until `ask`
+ * answers, and a refusal said as its trouble, the busy flag down (#9850).
+ */
+function TypingUseSkill({ ask }: { ask: (skill: string, values: string[]) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [trouble, setTrouble] = useState<string>();
+  return (
+    <UseSkill
+      chat="steward 3"
+      picks="review"
+      skills={REVIEWING}
+      trouble={trouble}
+      busy={busy}
+      onUse={(name, values) => {
+        setBusy(true);
+        setTrouble(undefined);
+        void ask(name, values).then(
+          () => setBusy(false),
+          (why: unknown) => {
+            setBusy(false);
+            setTrouble(String(why));
+          },
+        );
+      }}
+      onCancel={() => undefined}
+    />
+  );
 }
 
 describe("Use skill…", () => {
@@ -187,6 +222,27 @@ describe("Use skill…", () => {
     expect(screen.getAllByTestId("use-skill-row")).toHaveLength(1);
     fireEvent.keyDown(filter, { key: "Enter" });
     expect(onUse).toHaveBeenCalledWith("review", []);
+  });
+
+  it("keeps the keyboard on Type it through a refusal, and is pressed once (#9850)", async () => {
+    let refuse: (why: unknown) => void = () => undefined;
+    const ask = vi.fn(() => new Promise<void>((_, no) => (refuse = no)));
+    render(<TypingUseSkill ask={ask} />);
+    // It opens on the skill's one box; the person moves to Type it and presses Return.
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
+    const typeIt = screen.getByRole("button", { name: "Type it" });
+    act(() => typeIt.focus());
+    await userEvent.keyboard("{Enter}");
+    const typing = await screen.findByRole("button", { name: "Typing…" });
+    expect(typing).toHaveAttribute("aria-disabled", "true");
+    expect(typing).toHaveAttribute("aria-busy", "true");
+    expect(typing).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(ask).toHaveBeenCalledTimes(1);
+
+    act(() => refuse("the chat takes no typing now"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the chat takes no typing now");
+    expect(screen.getByRole("button", { name: "Type it" })).toHaveFocus();
   });
 
   it("asks a skill's arguments in a second step when Enter takes it", () => {

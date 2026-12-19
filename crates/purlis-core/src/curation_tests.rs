@@ -274,6 +274,16 @@ fn a_workspace_action_whose_label_reads_as_explain_however_written_is_refused() 
         "  explain web",
         "\u{200b}Explain web",
         "Ex\u{200b}plain web",
+        // #9960: a blank cell that is no space is read both as a gap inside the word and as the
+        // space that ends it, and either reading is enough.
+        "Ex\u{2800}plain web",
+        "\u{2800}Explain web",
+        "Explain\u{2800}web",
+        "Explain\u{2800}this repo",
+        "Explain\u{3164}web",
+        "Explain\u{ffa0}web",
+        "Explain\u{115f}web",
+        "Explain\u{1160}this repo",
         "\u{c9}xplain web",
         "E\u{301}xplain web",
         "\u{415}xplain web",
