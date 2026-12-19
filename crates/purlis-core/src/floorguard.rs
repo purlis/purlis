@@ -1174,26 +1174,46 @@ fn lines_unplaced_may_publish(cmd: &str, runs: &str) -> bool {
 /// ([`lines_unplaced_may_publish`]): for a row of [`PUBLISH_FORGE`] or [`PUBLISH_SINCE`] (only
 /// [`MERGE_ROWS`] with the merge half alone), its program as a word ([`names_a_cli`]), under
 /// each name charter has had for charter's rows, and its verb or a CLI's own alias of that verb
-/// ([`merge::aliases_of`]) anywhere in the text as the shell unquotes it. The noun is not
-/// asked, so a merge through the raw API (`gh api …/merge`) is held too.
+/// ([`merge::aliases_of`]) as a word of the text as the shell unquotes it ([`unquoted_words`]).
+/// A row that merges is named by its verb alone, as a merge reaches the forge through its raw
+/// API too (`gh api …/merge`), which names no noun; any other row needs its noun as a word as
+/// well, or every script that names `gh` and holds the word `new` (gh's alias of `release
+/// create`) would count.
 fn may_name_a_held_verb(cmd: &str) -> bool {
-    let text = shellwrap::prefilter_text(cmd);
+    let words = unquoted_words(cmd);
     let only = only_merges();
     PUBLISH_FORGE
         .iter()
         .chain(&PUBLISH_SINCE)
         .filter(|row| !only || MERGE_ROWS.contains(row))
-        .any(|&(cli, noun, verb)| {
+        .any(|row @ &(cli, noun, verb)| {
             let programs: &[&str] = if cli == crate::cliname::ALIAS {
                 &crate::cliname::RECOGNISED
             } else {
                 &[cli]
             };
-            std::iter::once(verb)
-                .chain(merge::aliases_of(cli, noun, verb))
-                .any(|verb| text.contains(verb))
+            (MERGE_ROWS.contains(row) || words.contains(noun))
+                && std::iter::once(verb)
+                    .chain(merge::aliases_of(cli, noun, verb))
+                    .any(|verb| words.contains(verb))
                 && names_a_cli(cmd, false, programs)
         })
+}
+
+/// The words of `cmd` as a shell unquotes them, lower-cased: each line continuation, quote and
+/// backslash taken out, then split at every character that is no letter, digit or `_` (a
+/// newline included, unlike [`shellwrap::prefilter_text`]), so
+/// `me\<newline>rge`, `me'r'ge` and `/pulls/5/merge` each hold `merge`.
+fn unquoted_words(cmd: &str) -> std::collections::HashSet<String> {
+    cmd.replace("\\\n", "")
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect::<String>()
+        .to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// [`floor`] of the line as written.
@@ -3798,8 +3818,15 @@ mod tests {
     #[test]
     fn a_read_in_a_text_whose_lines_cannot_be_placed_is_let_through() {
         for shape in UNPLACED {
-            let cmd = shape.replace("{}", "gh pr view 5");
-            assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+            for call in [
+                "gh pr view 5",
+                "gh pr create --fill",
+                "gh release view v1",
+                "purlis change status x",
+            ] {
+                let cmd = shape.replace("{}", call);
+                assert_eq!(release_floor_reason(&cmd, true), None, "{cmd:?}");
+            }
         }
         for cmd in [
             "cat <<'E'\ngh pr merge 5 # it's\nE\necho a",
