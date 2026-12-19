@@ -132,7 +132,7 @@ minidump-unwind = "0.26"
 # default features: their `cache` is a statement cache the index does not need, and the
 # `sqlite-wasm-rs` backend is for a target purlis never builds. rusqlite and libsqlite3-sys are
 # MIT; SQLite itself is in the public domain.
-rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 # A branch's changes, read in-process (FM-4, D-88f): the explorer reads them by itself after
 # every write an agent makes, so no git process may start in a repository whose config the agent
 # can write. gitoxide reads the index, the working tree and the trees with no program run:
@@ -325,7 +325,7 @@ window-press = []
 dhat = "0.3"
 # Signs a runner image's line as the release does, for the check of it (#2749): the version
 # release-manifest's tests already use.
-minisign = "0.10"
+minisign = "0.11"
 # This crate, fenced, so purlis-core's OWN tests run under the guard as well. A
 # dev-dependency on itself is how a crate turns a feature on for its tests and only its
 # tests; without it the fence would be a rule every crate but this one had to keep.
