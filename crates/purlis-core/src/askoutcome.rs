@@ -326,11 +326,15 @@ pub enum Answer {
         by_queue: bool,
     },
     /// **A held merge the person's press put in `base`'s merge queue or train** (#9920): the chat
-    /// is told again when it merges or leaves.
+    /// is told again if purlis, while it runs, sees it merge or leave.
     Queued { base: String },
     /// **A held merge that left `base`'s merge queue or train without merging** (#9920), and was
     /// `closed` too where it was.
     LeftQueue { base: String, closed: bool },
+    /// **A held merge purlis no longer watches in `base`'s merge queue or train** (#9920): the
+    /// person pressed Stop waiting, as the forge did not say where it stood, so the chat is told
+    /// nothing more of it.
+    NoLongerWatched { base: String },
     /// **A held merge the person pressed, which the forge refused**, in its words (#9920): the
     /// ask still waits.
     Refused { why: String },
@@ -357,6 +361,8 @@ pub enum PutAwayBy {
     AlreadyQueued,
     /// The forge has the request merged already (#9038).
     AlreadyMerged,
+    /// The request was closed on the forge without merging (#9920).
+    AlreadyClosed,
 }
 
 /// How a persona already holds a vault (#5801).
@@ -521,14 +527,20 @@ impl Outcome {
             }
             Answer::Queued { base } => format!(
                 "Put in {}'s merge queue by the person's press, so it merges in its turn — don't \
-                 merge it or push to its branch meanwhile; purlis tells you when it merges or \
-                 leaves the queue.",
+                 merge it or push to its branch meanwhile; purlis tells you if it sees it merge \
+                 or leave the queue while it runs.",
                 code(base)
             ),
             Answer::LeftQueue { base, closed } => format!(
                 "{} {}'s merge queue without merging, so nothing was merged — tell the person; \
                  don't merge it another way.",
                 if *closed { "Closed, and left" } else { "Left" },
+                code(base)
+            ),
+            Answer::NoLongerWatched { base } => format!(
+                "No longer watched in {}'s merge queue: the person stopped waiting for the forge \
+                 to say where it stands, so purlis tells you nothing more of it — check on the \
+                 forge whether it merged before you build on it; don't merge it another way.",
                 code(base)
             ),
             Answer::Refused { why } => format!(
@@ -550,8 +562,12 @@ impl Outcome {
                                     ask again pinned to it."
                     .to_owned(),
                 PutAwayBy::AlreadyQueued => "Put away: the forge has it in a merge queue \
-                                             already, so nothing was done — purlis tells you \
-                                             when it merges or leaves the queue."
+                                             already, so nothing was done — purlis tells you if \
+                                             it sees it merge or leave the queue while it runs."
+                    .to_owned(),
+                PutAwayBy::AlreadyClosed => "Put away: the request was closed on the forge \
+                                             without merging, so nothing was merged — tell the \
+                                             person; don't reopen or merge it another way."
                     .to_owned(),
                 PutAwayBy::AlreadyMerged => "Put away: the forge has it merged already, so \
                                              nothing was done — fetch its base before you \

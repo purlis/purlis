@@ -233,9 +233,11 @@ impl Project for Fake {
     ) -> Result<mergehold::Read, String> {
         self.waited.lock().unwrap().push(within);
         self.locks.lock().unwrap().push(lock);
-        assert_eq!(
-            (on.path.as_str(), on.forge.host.as_str()),
-            ("o/r", "github.com")
+        // GitHub's, or GitLab's where a test puts the ask there (#9920).
+        assert_eq!(on.path, "o/r");
+        assert!(
+            ["github.com", "gitlab.com"].contains(&on.forge.host.as_str()),
+            "{on:?}"
         );
         assert!(number > 0);
         // As the core's read does: a read that skips the lock says it was not read.
@@ -1950,6 +1952,11 @@ fn a_request_a_press_queued_refuses_a_retarget_until_it_lands_or_leaves() {
         assert_eq!(waits(&project), Some(MergeWaits::Queued));
 
         *project.landing.lock().unwrap() = Some(left_as);
+        if left_as == Landing::Open {
+            // One open read may be stale (#9920): it left once the next round reads it so too.
+            assert!(super::watched_once(&project), "{what}: read open once");
+            assert_eq!(waits(&project), Some(MergeWaits::Queued), "{what}: once");
+        }
         assert!(!super::watched_once(&project), "{what}: nothing to watch");
         assert!(
             waits(&project).is_none(),
@@ -3025,8 +3032,9 @@ fn a_retired_ask_tells_its_chat_once_on_every_path() {
     }
 }
 
-/// #9920: an ask the watch finds the forge has queued or merged already is put away, and its
-/// chat told so once. One found queued is then told when it merges.
+/// #9920: an ask the watch finds the forge has queued, merged or closed already is put away, and
+/// its chat told so once. One found queued is then told when it merges; one closed is never told
+/// it is queued, for no queue holds it.
 #[test]
 fn an_ask_the_forge_settled_tells_its_chat_once_and_then_how_the_queue_ended() {
     purlis_core::unsteered!();
@@ -3034,6 +3042,7 @@ fn an_ask_the_forge_settled_tells_its_chat_once_and_then_how_the_queue_ended() {
     for (landing, by) in [
         (Landing::Queued, PutAwayBy::AlreadyQueued),
         (Landing::Merged, PutAwayBy::AlreadyMerged),
+        (Landing::Closed, PutAwayBy::AlreadyClosed),
     ] {
         let project = Fake::new();
         assert!(matches!(
@@ -3062,6 +3071,167 @@ fn an_ask_the_forge_settled_tells_its_chat_once_and_then_how_the_queue_ended() {
         }
         assert_eq!(told_to_4(&project), then, "{landing:?}");
     }
+}
+
+/// #9920: one read of the request open, out of any queue, just after it was queued may be stale:
+/// it is not told as having left, and the merge read after it is told, once.
+#[test]
+fn one_open_read_of_a_queued_request_tells_nothing_and_its_merge_after_is_told() {
+    purlis_core::unsteered!();
+    let project = asked_and_once_more();
+    let mut exchanges = vec![github_pull_into("main")];
+    exchanges.extend(github_contract("lands_through_queue"));
+    exchanges.push(github_pull_into("main"));
+    exchanges.extend(github_contract("enqueue_at"));
+    assert_eq!(pressed_through(&project, exchanges), Ok(None));
+    let queued = Told::Queued {
+        base: "main".to_owned(),
+    };
+
+    *project.landing.lock().unwrap() = Some(Landing::Open);
+    super::watched_once(&project);
+    assert_eq!(
+        told_to_4(&project),
+        std::slice::from_ref(&queued),
+        "one open read is not taken as having left"
+    );
+    assert_eq!(
+        waits(&project),
+        Some(MergeWaits::Queued),
+        "still kept queued"
+    );
+
+    *project.landing.lock().unwrap() = Some(Landing::Merged);
+    super::watched_once(&project);
+    super::watched_once(&project);
+    assert_eq!(
+        told_to_4(&project),
+        [
+            queued,
+            Told::Merged {
+                base: "main".to_owned(),
+                commit: None,
+                by_queue: true,
+            }
+        ],
+        "only the merge is told"
+    );
+}
+
+/// #9920: the person's Stop waiting on a queued request the forge stopped saying of tells the
+/// chat it was queued for that purlis tells it nothing more, once.
+#[test]
+fn stop_waiting_tells_the_chat_it_hears_nothing_more_once() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(&request_at(HEAD), &github(), Some(4));
+    *project.landing.lock().unwrap() = None;
+    for _ in 0..=super::UNREAD_ROUNDS {
+        assert!(super::watched_once(&project));
+    }
+    assert_eq!(waits(&project), Some(MergeWaits::QueueUnread));
+
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+
+    assert_eq!(waits(&project), None);
+    assert_eq!(
+        told_to_4(&project),
+        [Told::NoLongerWatched {
+            base: "main".to_owned()
+        }]
+    );
+}
+
+/// #9920: a press GitLab sets to merge later, which purlis could not cancel, tells the chat the
+/// forge's words, which say so, once, as a refusal, and the ask still waits.
+#[test]
+fn a_press_the_forge_set_to_merge_later_tells_its_chat_the_forges_words_once() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::{Forge, Kind};
+    use serde_json::json;
+    let project = asked_and_once_more();
+    project.holds.on_forge(
+        4,
+        &request_at(HEAD),
+        OnForge {
+            forge: Forge {
+                kind: Kind::GitLab,
+                host: "gitlab.com".to_owned(),
+            },
+            path: "o/r".to_owned(),
+        },
+    );
+    let call = |method: Option<&str>, path: &str, fields: serde_json::Value, reply| {
+        json!({"call": {"endpoint": {"rest": {"method": method, "path": path}}, "fields": fields},
+               "reply": reply})
+    };
+    let ok = |out: serde_json::Value| json!({"code": 0, "out": out.to_string(), "err": ""});
+    let request = json!({"iid": 12, "state": "opened", "sha": HEAD, "target_branch": "main",
+                         "squash": false, "squash_on_merge": false, "title": "Add the parser",
+                         "author": {"username": "octo"}});
+    let exchanges = vec![
+        call(None, "projects/o%2Fr", json!([]), ok(json!({"id": 3}))),
+        call(
+            None,
+            "metadata",
+            json!([]),
+            ok(json!({"version": "19.4.0", "enterprise": false})),
+        ),
+        // Read as the press starts, and again just before the merge (#9444).
+        call(
+            None,
+            "projects/o%2Fr/merge_requests/12",
+            json!([]),
+            ok(request.clone()),
+        ),
+        call(
+            None,
+            "projects/o%2Fr/merge_requests/12",
+            json!([]),
+            ok(request),
+        ),
+        call(
+            Some("PUT"),
+            "projects/o%2Fr/merge_requests/12/merge",
+            json!([{"typed": ["squash", "false"]}, {"text": ["sha", HEAD]}]),
+            ok(json!({"iid": 12, "state": "opened", "merge_when_pipeline_succeeds": true})),
+        ),
+        call(
+            Some("POST"),
+            "projects/o%2Fr/merge_requests/12/cancel_merge_when_pipeline_succeeds",
+            json!([]),
+            json!({"code": 1, "status": 405, "out": "{\"message\": \"405 Method Not Allowed\"}",
+                   "err": "glab: 405 Method Not Allowed (HTTP 405)"}),
+        ),
+    ];
+
+    let transport = recorded(exchanges);
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+    let pressed = super::pressed_in(
+        &project,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        &facts().digest(mergehold::LandAs::Merge),
+        &backend_of,
+    );
+    assert_eq!(
+        transport.unspent().len(),
+        0,
+        "every call was made: {pressed:?}"
+    );
+    let said = pressed.expect_err("nothing merged now");
+
+    let told = told_to_4(&project);
+    assert!(
+        matches!(&told[..], [Told::Refused { why }]
+            if why.contains("set !12 to merge later") && why.contains("Cancel its auto-merge")),
+        "{told:?} ({said})"
+    );
+    assert_eq!(project.holds.every().len(), 1, "the ask still waits");
 }
 
 /// #9920: a queued request whose chat has closed tells nobody when it merges.

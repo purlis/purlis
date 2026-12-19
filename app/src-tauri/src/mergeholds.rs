@@ -133,10 +133,15 @@ struct InQueue {
     /// **Which finding of the request this is** (#9548): one found again while the watch read
     /// the forge of the last is another, and what the watch read is not of it.
     found: u64,
-    /// **The chat told when it merges or leaves** (#9920): the one whose press queued it, or
-    /// whose ask the watch found it queued for. In memory only: one read back after a relaunch,
-    /// or found after its ask went, tells nobody.
+    /// **The chat told when it merges or leaves** (#9920): the one whose press queued it, named
+    /// once it was told so ([`MergeHolds::tell_when_landed`]), or whose ask the watch found it
+    /// queued for. In memory only: one read back after a relaunch, or found after its ask went,
+    /// tells nobody.
     chat: Option<u32>,
+    /// **The forge's last read said it is open, out of any queue** (#9920): one such read may be
+    /// stale, just after its enqueue, so it is taken as having left only when the next round reads
+    /// it so too.
+    open_once: bool,
 }
 
 impl InQueue {
@@ -194,6 +199,7 @@ impl MergeHolds {
                     unread: 0,
                     found,
                     chat: None,
+                    open_once: false,
                 })
                 .collect()
         });
@@ -236,6 +242,7 @@ impl MergeHolds {
                     unread: 0,
                     found: 0,
                     chat: None,
+                    open_once: false,
                 });
         }
     }
@@ -313,8 +320,24 @@ impl MergeHolds {
                 unread: 0,
                 found,
                 chat,
+                open_once: false,
             });
         });
+    }
+
+    /// **Chat `session` is told how `key`'s request, which its press put in a merge queue or
+    /// train, ends there** (#9920): named only once it was told it is queued, so a watch round in
+    /// between never tells it how the queue ended before that. The latest finding of it that names
+    /// no chat yet.
+    fn tell_when_landed(&self, key: &MergeKey, session: u32) {
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(one) = queued
+            .iter_mut()
+            .filter(|one| one.at.key.same_request(key) && one.chat.is_none())
+            .max_by_key(|one| one.found)
+        {
+            one.chat = Some(session);
+        }
     }
 
     /// `was` is in no merge queue or train any more (#9463). **Only that finding of it** (#9548):
@@ -324,8 +347,8 @@ impl MergeHolds {
     }
 
     /// The forge said `was` is queued still (`read`), or did not say (#9491), of that finding of
-    /// it alone (#9548).
-    fn looked_for(&self, was: &InQueue, read: bool) {
+    /// it alone (#9548); or said once it is `open`, out of any queue (#9920).
+    fn looked_for(&self, was: &InQueue, read: bool, open: bool) {
         self.change_queued(|queued| {
             for one in queued.iter_mut().filter(|one| one.is(was)) {
                 one.unread = if read {
@@ -333,6 +356,7 @@ impl MergeHolds {
                 } else {
                     one.unread.saturating_add(1)
                 };
+                one.open_once = open;
             }
         });
     }
@@ -978,12 +1002,15 @@ fn watched_once(project: &dyn Project) -> bool {
     let holds = project.holds();
     for one in holds.queued() {
         match project.landed(&one.at.on, &one.at.key) {
+            // Open once may be a stale read just after its enqueue (#9920): it left only where
+            // the next round reads it open too, so a merge after it is still told.
+            Some(Landing::Open) if !one.open_once => holds.looked_for(&one, true, true),
             Some(landing @ (Landing::Open | Landing::Merged | Landing::Closed)) => {
                 holds.unqueue(&one);
                 landed_from_the_queue(project, &one, landing);
             }
             // Queued still, or not read: a retarget is refused a round more.
-            said => holds.looked_for(&one, said.is_some()),
+            said => holds.looked_for(&one, said.is_some(), false),
         }
     }
     // An ask that went before the watch saw where its request stood (#9491). Each stays listed
@@ -1164,8 +1191,8 @@ fn merge_commit_of(backend: &dyn ForgeBackend, path: &str, number: u64) -> Optio
     }
 }
 
-/// **Chat `session`'s ask for `key` went because the forge has its request already queued or
-/// merged at its head** (#9038): its Chat log says so, as an answer by the forge, never by the
+/// **Chat `session`'s ask for `key` went because the forge has its request already queued,
+/// merged or closed at its head** (#9038): its Chat log says so, as an answer by the forge, never by the
 /// person, and nothing was merged or queued.
 fn settled(project: &dyn Project, session: u32, key: &MergeKey, landing: Landing) {
     let Some(answered) = AskAnswered::settled_by_the_forge(landing) else {
@@ -1179,7 +1206,9 @@ fn settled(project: &dyn Project, session: u32, key: &MergeKey, landing: Landing
     project.record(session, Stop::AskAnswered(answered));
     let by = match landing {
         Landing::Merged => PutAwayBy::AlreadyMerged,
-        _ => PutAwayBy::AlreadyQueued,
+        // No queue holds it, so the chat is never told it will hear how a queue ended (#9920).
+        Landing::Closed => PutAwayBy::AlreadyClosed,
+        Landing::Queued | Landing::Open => PutAwayBy::AlreadyQueued,
     };
     tell(project, session, key, Told::PutAway { by });
 }
@@ -1802,7 +1831,11 @@ pub(crate) fn pressed_in(
             if let Some(surprise) = &surprise {
                 told(project, session, &now, surprise);
             }
+            let queued = matches!(answer, Told::Queued { .. });
             tell(project, session, &now, answer);
+            if queued {
+                project.holds().tell_when_landed(&now, session);
+            }
             Ok(surprise)
         }
         Err(Refused { said, told: answer }) => {
@@ -1975,7 +2008,8 @@ fn press(
             path: on.path.clone(),
         },
         marked,
-        queued: &|| holds.queue(&key, &on, Some(session)),
+        // Its chat is named once it was told it is queued ([`MergeHolds::tell_when_landed`]).
+        queued: &|| holds.queue(&key, &on, None),
     };
     let _pressing = Pressing::of(holds, &key, &on);
     let by = the_window().map_err(Refused::untold)?;
@@ -2217,7 +2251,8 @@ pub async fn stop_waiting_for_queued_merge(
     .await
 }
 
-/// [`stop_waiting_for_queued_merge`] in `project`.
+/// [`stop_waiting_for_queued_merge`] in `project`: the chat a request was queued for is told
+/// it hears nothing more of it (#9920).
 fn stopped_waiting(project: &dyn Project, host: &str, repo: &str, number: u32) {
     let holds = project.holds();
     for one in holds.unread_found() {
@@ -2226,6 +2261,11 @@ fn stopped_waiting(project: &dyn Project, host: &str, repo: &str, number: u32) {
                 "purlis: #{number} of {repo} is no longer waited for in its merge queue"
             );
             holds.unqueue(&one);
+            // Its chat would wait for news no watch brings now (#9920).
+            if let Some(chat) = one.chat.filter(|chat| project.is_open(*chat)) {
+                let base = one.at.key.base.as_str().to_owned();
+                tell(project, chat, &one.at.key, Told::NoLongerWatched { base });
+            }
         }
     }
     if holds.unread_moved() {

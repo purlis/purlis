@@ -494,8 +494,8 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
                 base: "main".to_owned(),
             },
             "Put in `main`'s merge queue by the person's press, so it merges in its turn — don't \
-             merge it or push to its branch meanwhile; purlis tells you when it merges or leaves \
-             the queue.",
+             merge it or push to its branch meanwhile; purlis tells you if it sees it merge or leave \
+             the queue while it runs.",
         ),
         (
             Answer::LeftQueue {
@@ -547,7 +547,22 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
                 by: PutAwayBy::AlreadyQueued,
             },
             "Put away: the forge has it in a merge queue already, so nothing was done — purlis \
-             tells you when it merges or leaves the queue.",
+             tells you if it sees it merge or leave the queue while it runs.",
+        ),
+        (
+            Answer::PutAway {
+                by: PutAwayBy::AlreadyClosed,
+            },
+            "Put away: the request was closed on the forge without merging, so nothing was merged \
+             — tell the person; don't reopen or merge it another way.",
+        ),
+        (
+            Answer::NoLongerWatched {
+                base: "main".to_owned(),
+            },
+            "No longer watched in `main`'s merge queue: the person stopped waiting for the forge to \
+             say where it stands, so purlis tells you nothing more of it — check on the forge \
+             whether it merged before you build on it; don't merge it another way.",
         ),
         (
             Answer::PutAway {
