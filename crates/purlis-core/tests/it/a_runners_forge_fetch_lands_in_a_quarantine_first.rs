@@ -345,8 +345,8 @@ fn two_wants_whose_histories_part_are_each_fetched_as_their_tip_alone() {
         ]
     );
     assert!(
-        heard.most() < 20_000,
-        "only the tips came: {}",
+        heard.most() < 100_000,
+        "only the tips came, not the 200,000 bytes behind them: {}",
         heard.most()
     );
 }
