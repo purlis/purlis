@@ -890,10 +890,18 @@ fn a_first_start_in_a_branch_folder_sends_its_tip_alone_and_no_stale_main_of_the
         "refs/heads/fix-login",
         "the clone's own checkout, its stale main, was not sent"
     );
-    assert_eq!(
-        git(&there, &["cat-file", "-t", &stale]),
-        "commit",
-        "main's commit is in fix-login's history here, so this test can tell it was cut away"
+    // Here main's commit is in fix-login's history, so its absence there is the cut's doing.
+    git(&web, &["merge-base", "--is-ancestor", &stale, &tip]);
+    let held_there =
+        purlis_core::forklock::output(Command::new("git").arg("-C").arg(&there).args([
+            "cat-file",
+            "-e",
+            &format!("{stale}^{{commit}}"),
+        ]))
+        .expect("git runs");
+    assert!(
+        !held_there.status.success(),
+        "main's commit, and its tree, did not reach the runner"
     );
     assert_eq!(
         std::fs::read_to_string(there.join(git(&there, &["rev-parse", "--git-path", "shallow"])))
