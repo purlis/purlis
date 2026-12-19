@@ -267,7 +267,7 @@ fn starts() -> std::sync::MutexGuard<'static, Vec<Told>> {
 
 /// **The start of chat `chat`'s task `task` has its last word** (#9928): its watch tells no
 /// more, from the moment this returns. Called as that word is told, whatever it is.
-pub(crate) fn ended(chat: u32, task: &str) {
+pub(crate) fn ended(_start: Option<&StartId>, chat: u32, task: &str) {
     for one in starts().iter_mut() {
         if one.key.0 == chat && one.key.1 == task {
             one.ended = true;
@@ -277,7 +277,7 @@ pub(crate) fn ended(chat: u32, task: &str) {
 
 /// **The stage the start of chat `chat`'s task `task` was told at last**, while it is watched:
 /// what its stop says it stopped at.
-pub(crate) fn stage_of(chat: u32, task: &str) -> Option<String> {
+pub(crate) fn stage_of(_start: Option<&StartId>, chat: u32, task: &str) -> Option<String> {
     starts()
         .iter()
         .rev()

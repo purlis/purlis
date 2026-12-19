@@ -4437,12 +4437,13 @@ fn not_started_after_holding(
     // **A start that stopped says where, why and what to change** (#9928): the stage its watch
     // saw last, and the pool limits it was refused on, as data. Its last word: no stage after.
     let (chat, task) = start_key(wanted);
+    let start = purlis_session_protocol::steps::start_id();
     let why = &crate::startnotes::stopped_said(
-        crate::startnotes::stage_of(chat, &task).as_deref(),
+        crate::startnotes::stage_of(start.as_ref(), chat, &task).as_deref(),
         why,
         purlis_core::poollimits::refused_so_far().as_ref(),
     );
-    crate::startnotes::ended(chat, &task);
+    crate::startnotes::ended(start.as_ref(), chat, &task);
     its_token_decided_afresh(held, wanted);
     if wanted.moved.is_none()
         && let Ok(name) = dispatchdecision::task_name(&wanted.name)
@@ -4642,7 +4643,8 @@ fn tell_the_asker(
     // Its last word, whatever it is: no stage of its start is told after it (#9928).
     if how != purlis_core::handback::Answered::Starting {
         let (chat, task) = start_key(wanted);
-        crate::startnotes::ended(chat, &task);
+        let start = purlis_session_protocol::steps::start_id();
+        crate::startnotes::ended(start.as_ref(), chat, &task);
     }
     let Some(task) = wanted.shown() else {
         return;

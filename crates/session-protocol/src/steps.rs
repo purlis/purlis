@@ -454,6 +454,9 @@ pub struct Now {
     pub moved: Option<(u64, u64)>,
     /// How long it has run so far (#9928).
     pub took: Duration,
+    /// What it has moved since it began moving, and over how long (#9928): what its rate is
+    /// over, so a resumed send's bytes moved by the try before are no part of how fast it moves.
+    pub this_try: Option<(u64, Duration)>,
     /// How long until its wait gives up, where it was told one (#9928): a send's share of its
     /// pool's Code send time.
     pub left: Option<Duration>,
@@ -503,6 +506,7 @@ pub fn now_for(id: &StartId) -> Option<Now> {
             name: one.name,
             moved: one.moving.as_ref().map(|(moved, of)| (moved.bytes(), *of)),
             took: one.began.elapsed(),
+            this_try: None,
             left: one
                 .gives_up
                 .map(|at| at.saturating_duration_since(Instant::now())),

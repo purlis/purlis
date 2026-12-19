@@ -18,6 +18,7 @@ fn step(name: &'static str) -> Option<Now> {
         name,
         moved: None,
         took: Duration::from_secs(1),
+        this_try: None,
         left: None,
     })
 }
@@ -27,6 +28,7 @@ fn sending(moved: u64, of: u64, took: u64, left: Option<u64>) -> Option<Now> {
         name: "code_send",
         moved: Some((moved * MIB, of * MIB)),
         took: Duration::from_secs(took),
+        this_try: Some((moved * MIB, Duration::from_secs(took))),
         left: left.map(Duration::from_secs),
     })
 }
@@ -226,7 +228,7 @@ fn a_watch_tells_each_step_and_nothing_once_the_start_has_its_last_word() {
     let first = told.lock().unwrap().first().cloned().unwrap_or_default();
     assert!(first.starts_with("sending the code to pool lab"), "{first}");
     // Its last word is told: no stage comes after it, however long the watch runs on.
-    ended(7, "check the queue");
+    ended(Some(&id), 7, "check the queue");
     sending.done();
     let next = steps::begin(Name::StartProgramCall);
     let before = told.lock().unwrap().len();
@@ -242,4 +244,37 @@ fn a_watch_tells_each_step_and_nothing_once_the_start_has_its_last_word() {
         "{:?}",
         told.lock().unwrap()
     );
+}
+
+/// **Two starts of one chat's tasks of one name are told apart** (#9928): each is its own
+/// Start, so the last word of one ends that one's watch alone, and its watch going
+/// takes its own entry.
+#[test]
+fn two_starts_of_the_same_name_from_one_chat_are_each_their_own() {
+    let first = StartId::mint();
+    let second = StartId::mint();
+    let key = (8, "check the queue".to_owned());
+    let quiet = |_: &str| {};
+    let one = Watch::begin_every(
+        first.clone(),
+        key.clone(),
+        None,
+        Duration::from_secs(60),
+        quiet,
+    );
+    let two = Watch::begin_every(second, key, None, Duration::from_secs(60), quiet);
+
+    ended(Some(&first), 8, "check the queue");
+    // The first's watch going takes its own entry, never the second's.
+    assert!(one.finished());
+    assert!(!two.finished(), "the second start has had no last word");
+}
+
+/// **A send too small to measure is said as its stage alone** (#9928), as the card shows it: no
+/// "0 of 1 MiB" a moment before it is done.
+#[test]
+fn a_send_under_two_mib_is_said_as_its_stage_alone() {
+    let mut notes = Notes::new(Some("lab".to_owned()));
+    let said = notes.heard(Instant::now(), sending(0, 1, 2, Some(570)));
+    assert_eq!(said.as_deref(), Some("sending the code to pool lab"));
 }

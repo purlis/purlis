@@ -415,26 +415,63 @@ fn a_moving_steps_rate_and_time_needed_come_from_what_it_moved_in_the_time_it_ra
         name: "code_send",
         moved: Some((100 << 20, 400 << 20)),
         took: Duration::from_secs(50),
+        this_try: Some((100 << 20, Duration::from_secs(50))),
         left: Some(Duration::from_secs(300)),
     };
     assert_eq!(now.per_second(), Some(2 << 20));
     assert_eq!(now.needs_yet(), Some(Duration::from_secs(150)));
 
     let early = Now {
-        took: Duration::from_millis(500),
+        this_try: Some((100 << 20, Duration::from_millis(500))),
         ..now
     };
     assert_eq!((early.per_second(), early.needs_yet()), (None, None));
     let nothing_yet = Now {
         moved: Some((0, 400 << 20)),
+        this_try: Some((0, Duration::from_secs(50))),
         ..now
     };
     assert_eq!(
         (nothing_yet.per_second(), nothing_yet.needs_yet()),
         (None, None)
     );
-    let not_a_send = Now { moved: None, ..now };
+    let not_a_send = Now {
+        moved: None,
+        this_try: None,
+        ..now
+    };
     assert_eq!(not_a_send.per_second(), None);
+}
+
+/// **A resumed send's rate is this try's own** (#9928): the bytes the try before moved, which a
+/// resumed try counts from, are no part of how fast it moves now, so a slow retry that will not
+/// end before it gives up is said as one.
+#[test]
+fn a_resumed_sends_rate_and_time_needed_count_only_what_this_try_moved() {
+    let id = StartId::mint();
+    let _start = starting(id.clone());
+    let step = begin(Name::CodeSend);
+    let moved = Moved::default();
+    // What the try before moved, which this one resumes from.
+    moved.add(300 << 20);
+    step.moving(&moved, 400 << 20);
+    moved.add(2 << 20);
+    let now = now_for(&id).expect("the send is under way");
+    step.done();
+    assert_eq!(now.moved, Some((302 << 20, 400 << 20)));
+    assert_eq!(now.this_try.map(|(bytes, _)| bytes), Some(2 << 20));
+
+    // Two MiB in two seconds, with 98 to go: a MiB a second, and 98 seconds, however much the
+    // try before had moved in the time this one ran.
+    let resumed = Now {
+        name: "code_send",
+        moved: Some((302 << 20, 400 << 20)),
+        took: Duration::from_secs(2),
+        this_try: Some((2 << 20, Duration::from_secs(2))),
+        left: Some(Duration::from_secs(60)),
+    };
+    assert_eq!(resumed.per_second(), Some(1 << 20));
+    assert_eq!(resumed.needs_yet(), Some(Duration::from_secs(98)));
 }
 
 /// A step inside a moving one is the one under way, and moves nothing of its own.

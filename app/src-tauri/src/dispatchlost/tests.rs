@@ -93,3 +93,21 @@ fn a_lost_dispatch_says_where_it_was_when_purlis_closed() {
     };
     assert_eq!(nowhere.said(), "it waited for the person's answer");
 }
+
+/// **The record is the user's alone** (#9928): written 0600 through a temp file of its own
+/// beside it, as purlis's own state is, never left readable by another user.
+#[cfg(unix)]
+#[test]
+fn the_record_is_written_for_the_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let kept = record(dir.path());
+    kept.told(|_| None);
+    kept.keep(&[(3, "check the queue".to_owned(), None, true)]);
+    let mode = std::fs::metadata(path_of(dir.path()))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert!(!path_of(dir.path()).with_extension("json.new").exists());
+}

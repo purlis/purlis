@@ -160,6 +160,7 @@ mod tests {
             name: "code_send",
             moved: Some((120 << 20, 412 << 20)),
             took: Duration::from_secs(60),
+            this_try: Some((120 << 20, Duration::from_secs(60))),
             left: Some(Duration::from_millis(540_400)),
         });
         assert_eq!(
