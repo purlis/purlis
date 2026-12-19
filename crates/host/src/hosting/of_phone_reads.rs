@@ -6,10 +6,10 @@
 //! The host holds none of a chat's words, and none of the vault values a window read, so it can
 //! mask nothing itself. **The window says**, for each project it holds, the names, the finished
 //! work and the person's marks ([`Hosting::phone_summary`]), which every phone's view carries.
-//! **A read goes to a window that holds the chat's project** ([`Hosting::read_for_a_phone`]):
-//! the host hands it what its terminal shows, where the read is of the screen, and the window
-//! answers with it masked, or with nothing where it cannot be sure it is. A host with no such
-//! window refuses the read. Nothing read is kept, written or logged here.
+//! **A read goes to a window that holds the chat's project** ([`Hosting::read_for_a_phone`]),
+//! which answers with it masked, or with nothing where it cannot be sure it is. A host with no
+//! such window refuses the read, and a phone has at most [`MOST_READS_AT_ONCE`] at work. Nothing
+//! read is kept, written or logged here.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use purlis_client_protocol::{
 };
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    PhoneDiff, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone, ScreenHeld,
+    PhoneDiff, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
 };
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
@@ -31,6 +31,12 @@ pub(super) const READ_WITHIN: Duration = Duration::from_secs(20);
 /// What a phone is told where no window that holds the chat's project could be asked.
 const NO_WINDOW: &str = "no purlis window that holds this chat's project could be reached, so \
                          nothing was read. Open the project on your computer";
+
+/// The most reads one phone has handed to a window and not yet answered.
+pub(super) const MOST_READS_AT_ONCE: usize = 2;
+
+/// What a phone is told where it has [`MOST_READS_AT_ONCE`] at work already.
+const READING_ENOUGH: &str = "this phone is reading two things of your computer already. Wait                               for them, then try again";
 
 /// What a phone is told where the window did not answer in time.
 const NOT_ANSWERED: &str = "the purlis window did not answer in time, so nothing was read. Try \
@@ -45,6 +51,27 @@ pub(super) struct Reads {
     /// What each project's window last said its screens show, by the project, with the link
     /// that said it.
     summaries: HashMap<String, (u64, PhoneSummary)>,
+    /// How many reads each phone has at work, by its device id.
+    at_work: HashMap<String, usize>,
+}
+
+/// One read of the phone `device` at work, until it is dropped.
+struct AtWork<'a> {
+    hosting: &'a Hosting,
+    device: String,
+}
+
+impl Drop for AtWork<'_> {
+    fn drop(&mut self) {
+        let mut state = self.hosting.state();
+        let at_work = &mut state.phone_reads.at_work;
+        if let Some(count) = at_work.get_mut(&self.device) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                at_work.remove(&self.device);
+            }
+        }
+    }
 }
 
 impl Reads {
@@ -143,19 +170,17 @@ impl Hosting {
                 let what = match read.what {
                     ClientReads::Report => PhoneReads::Report,
                     ClientReads::Changes => PhoneReads::Changes,
-                    ClientReads::Screen => PhoneReads::Screen,
                 };
-                let screen = match what {
-                    PhoneReads::Screen => match hosted.running.screen() {
-                        Some(screen) => Some(ScreenHeld {
-                            cols: screen.size.columns,
-                            rows: screen.size.rows,
-                            lines: screen.lines,
-                        }),
-                        None => return Err(Reading::OpenOnYourComputer {}),
-                    },
-                    _ => None,
-                };
+                if state
+                    .phone_reads
+                    .at_work
+                    .get(device)
+                    .is_some_and(|count| *count >= MOST_READS_AT_ONCE)
+                {
+                    return Err(Reading::Refused {
+                        why: READING_ENOUGH.to_owned(),
+                    });
+                }
                 let holders: Vec<u64> = state
                     .projects
                     .get(&at)
@@ -179,9 +204,13 @@ impl Hosting {
                         run: read.run.clone(),
                         by: format!("{}:{device}", Scope::Phone.word()),
                         what,
-                        screen: screen.clone(),
                     });
                     if told.try_send(pushed).is_ok() {
+                        *state
+                            .phone_reads
+                            .at_work
+                            .entry(device.to_owned())
+                            .or_default() += 1;
                         return Ok((question, answered, what));
                     }
                     state.phone_reads.forget(question);
@@ -198,6 +227,10 @@ impl Hosting {
             }
             Some(Err(reading)) => return reading,
             Some(Ok(handed)) => handed,
+        };
+        let _at_work = AtWork {
+            hosting: self,
+            device: device.to_owned(),
         };
         let read = match tokio::time::timeout(READ_WITHIN, answered).await {
             Ok(Ok(read)) => read,
@@ -230,8 +263,7 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
     match read {
         PhoneRead::Report { .. } => Some(PhoneReads::Report),
         PhoneRead::Changes { .. } => Some(PhoneReads::Changes),
-        PhoneRead::Screen { .. } => Some(PhoneReads::Screen),
-        PhoneRead::OpenOnYourComputer {} | PhoneRead::Gone {} => None,
+        PhoneRead::OpenOnYourComputer {} | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
     }
 }
 
@@ -248,9 +280,13 @@ fn for_a_phone(read: PhoneRead) -> Reading {
                     mark: file.mark,
                     from: file.from,
                     diff: match file.diff {
-                        PhoneDiff::Text { base, head, hunks } => DiffShown::Text {
-                            base,
-                            head,
+                        PhoneDiff::Text {
+                            base_lines,
+                            head_lines,
+                            hunks,
+                        } => DiffShown::Text {
+                            base_lines,
+                            head_lines,
                             hunks: hunks
                                 .into_iter()
                                 .map(|hunk| Hunk {
@@ -258,6 +294,7 @@ fn for_a_phone(read: PhoneRead) -> Reading {
                                     old_lines: hunk.old_lines,
                                     new_start: hunk.new_start,
                                     new_lines: hunk.new_lines,
+                                    lines: hunk.lines,
                                 })
                                 .collect(),
                         },
@@ -267,10 +304,8 @@ fn for_a_phone(read: PhoneRead) -> Reading {
                 })
                 .collect(),
         }),
-        PhoneRead::Screen { text, cols, rows } => {
-            Reading::Shown(ReadShown::Screen { text, cols, rows })
-        }
         PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
+        PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},
     }
 }

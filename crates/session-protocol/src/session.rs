@@ -810,7 +810,7 @@ use crate::view::{Limits, Views};
 ///
 /// 1.119 has the window give its host what a paired phone's screens show of a project
 /// (#9913): names, finished work and the person's marks ([`Command::PhoneSummary`]). A phone's
-/// read of a chat's report, changes or screen is pushed to a window's link of 1.119 or later
+/// read of a chat's report or changes is pushed to a window's link of 1.119 or later
 /// that holds the chat's project ([`Pushed::ReadForAPhone`], [`READS_FOR_PHONES`]), which masks
 /// it and answers with [`Command::PhoneRead`].
 pub const VERSION: Version = Version {

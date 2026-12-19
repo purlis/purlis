@@ -103,9 +103,6 @@ pub struct ReadForAPhone {
     /// Who asked: `phone:<its device id>`.
     pub by: String,
     pub what: PhoneReads,
-    /// For a screen, what the host holds of it: the window masks it before any of it is sent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub screen: Option<ScreenHeld>,
 }
 
 /// What a phone reads of a chat.
@@ -114,16 +111,12 @@ pub struct ReadForAPhone {
 pub enum PhoneReads {
     Report,
     Changes,
-    Screen,
 }
 
-/// A chat's terminal screen, as the host holds it: one line per row, trailing blanks removed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScreenHeld {
-    pub cols: u16,
-    pub rows: u16,
-    pub lines: Vec<String>,
-}
+/// **The most bytes a read's answer is, as JSON**: half a control frame, so the answer and what
+/// carries it fit one however its text is escaped. A larger one is answered
+/// [`PhoneRead::TooLarge`].
+pub const MOST_READ_BYTES: usize = crate::link::MOST_CONTROL_FRAME_BYTES / 2;
 
 /// **What the window answers a phone's read with** (1.119, #9913).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,10 +132,10 @@ pub enum PhoneRead {
         base: String,
         files: Vec<PhoneFileChanged>,
     },
-    /// The screen, masked, its lines joined by line ends.
-    Screen { text: String, cols: u16, rows: u16 },
     /// Not sent: the window could not be sure every secret in it is masked.
     OpenOnYourComputer {},
+    /// Not sent: larger than [`MOST_READ_BYTES`].
+    TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
     Gone {},
 }
@@ -161,9 +154,11 @@ pub struct PhoneFileChanged {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum PhoneDiff {
+    /// How many lines each side has, and each hunk with a few lines around it: never a side
+    /// whole.
     Text {
-        base: String,
-        head: String,
+        base_lines: u32,
+        head_lines: u32,
         hunks: Vec<PhoneHunk>,
     },
     Binary,
@@ -172,13 +167,14 @@ pub enum PhoneDiff {
     },
 }
 
-/// One of git's hunks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// One hunk, as a unified diff writes it: each line led by `' '`, `-` or `+`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneHunk {
     pub old_start: u32,
     pub old_lines: u32,
     pub new_start: u32,
     pub new_lines: u32,
+    pub lines: Vec<String>,
 }
 
 /// **The phones paired with this host, as it stands**: what `phones` answers.

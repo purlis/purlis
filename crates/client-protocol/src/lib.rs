@@ -33,8 +33,8 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// The version this build speaks, as its major and minor. 1.0 (#9758): follow, act, the chats
 /// and the asks. 1.1 (#9764): each chat names the last turn it began ([`ChatShown::turn`]),
 /// which a message names. 1.2 (#9913): what each screen of the phone shows, the names of chats
-/// and projects, finished work and the person's marks in the snapshot, and a chat's report,
-/// changes and screen read one at a time ([`ReadOf`]).
+/// and projects, finished work and the person's marks in the snapshot, and a chat's report and
+/// changes read one at a time ([`ReadOf`]).
 pub const VERSION: (u16, u16) = (1, 2);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
@@ -79,8 +79,6 @@ pub enum Reads {
     Report,
     /// What the chat's branch changed against the branch it was cut from.
     Changes,
-    /// The chat's terminal screen, as it stands.
-    Screen,
 }
 
 /// **What a read came to** (1.2).
@@ -91,6 +89,8 @@ pub enum Reading {
     Shown(ReadShown),
     /// Not sent: purlis could not be sure every secret in it is masked. Open it on the computer.
     OpenOnYourComputer {},
+    /// Too large to send whole: open it on the computer.
+    TooLarge {},
     /// The chat, or the run named, is there no more.
     Gone {},
     /// This phone may not read it, or the home cannot now, and why.
@@ -111,8 +111,6 @@ pub enum ReadShown {
         base: String,
         files: Vec<FileChanged>,
     },
-    /// The screen's lines, joined by line ends, with no escape in them.
-    Screen { text: String, cols: u16, rows: u16 },
 }
 
 /// One file a chat's branch changed.
@@ -131,10 +129,11 @@ pub struct FileChanged {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum DiffShown {
-    /// Text: each side, empty where the file is absent, and git's hunks between them.
+    /// Text: how many lines each side has, none where the file is absent, and each hunk with a
+    /// few lines of what did not change around it. Never a side whole.
     Text {
-        base: String,
-        head: String,
+        base_lines: u32,
+        head_lines: u32,
         hunks: Vec<Hunk>,
     },
     /// A side git would call binary.
@@ -143,15 +142,16 @@ pub enum DiffShown {
     TooLarge { bytes: u32 },
 }
 
-/// One of git's hunks, by its lines on each side, named as the window's own diff names them
-/// (`FileDiff`), so a phone draws a read with the window's diff.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// **One hunk, as a unified diff writes it**: where it starts on each side, counted from 1, how
+/// many lines it holds of each, and its lines, each led by `' '` where it did not change, `-`
+/// where only the base has it and `+` where only the head does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hunk {
     pub old_start: u32,
     pub old_lines: u32,
     pub new_start: u32,
     pub new_lines: u32,
+    pub lines: Vec<String>,
 }
 
 /// **Follow the home** from the cursor `since` where it can continue from it. A second follow

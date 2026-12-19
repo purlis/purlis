@@ -386,10 +386,10 @@
 {"call":{"id":267,"command":"take_code","project":"01J9PRJCT00000000000000000","repo":"workspaces/app/web","transfer":15,"refs":[{"name":"refs/heads/fix-login","oid":"4e90af629364f93a93f7ad38f3c4d02189bc5dcc"}],"checkout":"refs/heads/fix-login","shallow":["4e90af629364f93a93f7ad38f3c4d02189bc5dcc"]}}
 {"call":{"id":268,"command":"phone_summary","project":"01J9PRJCT00000000000000000","summary":{"name":"purlis","chats":[{"chat":3,"name":"Fix the flaky test"}],"finished":[{"chat":3,"says":"All tests pass.","at":1797500008}],"quiet":{"until":1797503600},"away_since":1797500000}}}
 {"reply":{"re":268,"ok":"done"}}
-{"pushed":{"read_for_a_phone":{"question":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"screen","screen":{"cols":80,"rows":24,"lines":["$ cargo test","ok"]}}}}
-{"call":{"id":269,"command":"phone_read","question":2,"read":{"screen":{"text":"$ cargo test\nok","cols":80,"rows":24}}}}
+{"pushed":{"read_for_a_phone":{"question":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"changes"}}}
+{"call":{"id":269,"command":"phone_read","question":2,"read":{"too_large":{}}}}
 {"reply":{"re":269,"ok":"done"}}
-{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base":"one\n","head":"two\n","hunks":[{"old_start":1,"old_lines":1,"new_start":1,"new_lines":1}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"changed","diff":{"kind":"too-large","bytes":3000000}}]}}}}
+{"call":{"id":270,"command":"phone_read","question":3,"read":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base_lines":9,"head_lines":10,"hunks":[{"old_start":3,"old_lines":4,"new_start":3,"new_lines":5,"lines":[" fn main() {","-    one();","+    two();","+    three();"," }"," "]}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"big.json","mark":"changed","diff":{"kind":"too-large","bytes":3000000}}]}}}}
 {"reply":{"re":270,"ok":"done"}}
 {"call":{"id":271,"command":"phone_read","question":4,"read":{"report":{"text":"All tests pass."}}}}
 {"reply":{"re":271,"ok":"done"}}

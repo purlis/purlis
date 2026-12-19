@@ -912,6 +912,10 @@ pub struct Chats {
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
+    /// **The chats this process started itself**, by number (#9913): not one it took back from
+    /// the session host, whose secrets an earlier process may have handed it. A phone reads only
+    /// these.
+    started_here: Mutex<std::collections::HashSet<u32>>,
     /// Told of the run each start begins, before its program runs (ADR 0066).
     beginning: Mutex<Option<Beginning>>,
     /// Told the number of a run about to be replaced at once ([`Self::when_a_run_is_replaced`]).
@@ -2020,6 +2024,7 @@ impl Chats {
             sessions: Arc::from(host),
             starting: Mutex::new(None),
             reattached: Mutex::new(None),
+            started_here: Mutex::new(std::collections::HashSet::new()),
             beginning: Mutex::new(None),
             replaced_told: Mutex::new(None),
             router: Mutex::new(None),
@@ -7529,6 +7534,14 @@ impl Chats {
         under.unattended |= lock(&self.attendance)
             .get(&session)
             .is_some_and(|fact| fact.unattended());
+        {
+            let mut started_here = lock(&self.started_here);
+            if reattaching {
+                started_here.remove(&session);
+            } else {
+                started_here.insert(session);
+            }
+        }
         open.insert(
             session,
             Running {
@@ -9686,6 +9699,39 @@ impl Chats {
         }
     }
 
+    /// **How chat `session` runs, as a phone's read of it is judged** (#9913,
+    /// `purlis_core::secrets::forphone::may_read`): whether this process started it, in a
+    /// sandbox it composed that holds its whole program and keeps every vault out, and its run.
+    /// `None` where it is not open.
+    pub fn how_it_runs_for_a_phone(
+        &self,
+        session: u32,
+    ) -> Option<purlis_core::secrets::forphone::HowItRuns> {
+        let started_by_this_process = lock(&self.started_here).contains(&session);
+        let open = lock(&self.open);
+        let running = open.get(&session)?;
+        Some(purlis_core::secrets::forphone::HowItRuns {
+            started_by_this_process,
+            composed_by_its_host: running.composed_by_its_host,
+            sandboxed: running.confines.is_some()
+                && matches!(
+                    running.ran,
+                    Some(purlis_session_protocol::session::RunSandbox::By(_))
+                ),
+            whole: running
+                .confines
+                .as_ref()
+                .is_some_and(|confines| confines.whole),
+            vaults_kept_out: running.confines.as_ref().is_some_and(|confines| {
+                confines
+                    .denied
+                    .iter()
+                    .any(|denial| denial.class == purlis_core::sandbox::Class::Vaults)
+            }),
+            run: running.chat.identity.run.clone(),
+        })
+    }
+
     /// **Whether chat `session` is open and its hooks report from outside its reach** (Q235,
     /// Q237): a Claude Code chat under a backend that leaves its hooks outside the sandbox, as
     /// its run began. Any other chat's reports are unverified, and never count toward the block
@@ -10427,6 +10473,7 @@ impl Chats {
             ..
         } = one;
         self.sessions.asleep(number);
+        lock(&self.started_here).remove(&number);
         let how = match &chat.resume {
             Some(id) => Reopened::Resumed(id.clone()),
             None => Reopened::Fresh(purlis_core::reopen::Fresh::NoConversationRecorded),

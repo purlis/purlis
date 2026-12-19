@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  drawn,
   inOrder,
   type Acted,
   type Ask,
@@ -21,13 +22,12 @@ import {
   type Finished,
   type Marks,
   type Report,
-  type Screen,
   type Snapshot,
 } from "./home";
 import { INSTALL, NOW } from "./sample";
 import { outcomeSaid, waitSaid } from "./said";
 
-type Shown = { report: Report } | { changes: Changes } | { screen: Screen };
+type Shown = { report: Report } | { changes: Changes };
 
 type Frame = {
   snapshot?: Snapshot;
@@ -76,14 +76,13 @@ const FILE: Required<Record<keyof ChangedFile, true>> = {
   from: true,
   diff: true,
 };
-const SCREEN: Required<Record<keyof Screen, true>> = { text: true, cols: true, rows: true };
 const MARK_WORDS = ["changed", "added", "deleted", "renamed"];
 const DIFF_KEYS: Record<string, string[]> = {
-  text: ["kind", "base", "head", "hunks"],
+  text: ["kind", "base_lines", "head_lines", "hunks"],
   binary: ["kind"],
   "too-large": ["kind", "bytes"],
 };
-const HUNK_KEYS = ["oldStart", "oldLines", "newStart", "newLines"];
+const HUNK_KEYS = ["old_start", "old_lines", "new_start", "new_lines", "lines"];
 const ASK: Required<Record<keyof Ask, true>> = {
   project: true,
   ask: true,
@@ -138,10 +137,9 @@ describe("the client protocol's recorded frames", () => {
     const shown = frames.flatMap((frame) => frame.read_answer?.read.shown ?? []);
     const reports = shown.flatMap((one) => ("report" in one ? [one.report] : []));
     const changes = shown.flatMap((one) => ("changes" in one ? [one.changes] : []));
-    const screens = shown.flatMap((one) => ("screen" in one ? [one.screen] : []));
-    expect([reports.length, changes.length, screens.length].every((n) => n > 0)).toBe(true);
+    expect(reports.length).toBeGreaterThan(0);
+    expect(changes.length).toBeGreaterThan(0);
     for (const one of reports) expect(unknown(one, REPORT)).toEqual([]);
-    for (const one of screens) expect(unknown(one, SCREEN)).toEqual([]);
     for (const one of changes) {
       expect(unknown(one, CHANGES)).toEqual([]);
       for (const file of one.files) {
@@ -159,7 +157,13 @@ describe("the client protocol's recorded frames", () => {
     const kinds = new Set(
       frames.flatMap((frame) => (frame.read_answer ? Object.keys(frame.read_answer.read) : [])),
     );
-    expect([...kinds].sort()).toEqual(["gone", "open_on_your_computer", "refused", "shown"]);
+    expect([...kinds].sort()).toEqual([
+      "gone",
+      "open_on_your_computer",
+      "refused",
+      "shown",
+      "too_large",
+    ]);
     for (const frame of frames)
       if (frame.read_answer?.read.open_on_your_computer !== undefined)
         expect(Object.keys(frame.read_answer.read.open_on_your_computer as object)).toEqual([]);
@@ -173,6 +177,60 @@ describe("the client protocol's recorded frames", () => {
       expect(outcomeSaid(one.outcome, "Allow once").startsWith("Answered:")).toBe(
         one.class === "done",
       );
+  });
+});
+
+describe("a change as the window's diff draws it", () => {
+  it("stands each line the home sent where it stood, and blanks where it sent none", () => {
+    const diff = drawn({
+      kind: "text",
+      base_lines: 12,
+      head_lines: 13,
+      hunks: [
+        {
+          old_start: 5,
+          old_lines: 4,
+          new_start: 5,
+          new_lines: 5,
+          lines: [" five", " six", "-seven", "+SEVEN", "+more", " eight"],
+        },
+      ],
+    });
+    if (diff.kind !== "text") throw new Error(diff.kind);
+    const base = diff.base.split("\n");
+    const head = diff.head.split("\n");
+    expect(base.length).toBe(13);
+    expect(head.length).toBe(14);
+    expect(base.slice(4, 8)).toEqual(["five", "six", "seven", "eight"]);
+    expect(head.slice(4, 9)).toEqual(["five", "six", "SEVEN", "more", "eight"]);
+    expect(base[0]).toBe("");
+    expect(diff.hunks).toEqual([{ oldStart: 7, oldLines: 1, newStart: 7, newLines: 2 }]);
+  });
+
+  it("names a run of lines added alone by the line it comes after", () => {
+    const diff = drawn({
+      kind: "text",
+      base_lines: 2,
+      head_lines: 3,
+      hunks: [
+        {
+          old_start: 1,
+          old_lines: 2,
+          new_start: 1,
+          new_lines: 3,
+          lines: [" one", "+new", " two"],
+        },
+      ],
+    });
+    if (diff.kind !== "text") throw new Error(diff.kind);
+    expect(diff.base).toBe("one\ntwo\n");
+    expect(diff.head).toBe("one\nnew\ntwo\n");
+    expect(diff.hunks).toEqual([{ oldStart: 1, oldLines: 0, newStart: 2, newLines: 1 }]);
+  });
+
+  it("leaves a file it cannot draw as it came", () => {
+    expect(drawn({ kind: "binary" })).toEqual({ kind: "binary" });
+    expect(drawn({ kind: "too-large", bytes: 9 })).toEqual({ kind: "too-large", bytes: 9 });
   });
 });
 

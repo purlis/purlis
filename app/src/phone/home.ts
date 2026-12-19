@@ -13,8 +13,13 @@
  *   The layout draws each only where the home reports it.
  * - **A read is masked by the home, or not shown** ({@link Read}): no screen here can be handed
  *   text the home could not mask, so none has to judge it.
+ * - **A change comes as its hunks with a few lines around each**, never a file whole
+ *   ({@link DiffSent}), and is drawn with the window's diff ({@link drawn}).
+ * - **The home sends no terminal screen yet** (#9913): it comes with the chat view, and until
+ *   then a link answers {@link Home.screen} `{ masked: false }`, so the phone says to open the
+ *   chat on the computer.
  */
-import type { ChangeMark, FileDiff } from "../bindings";
+import type { ChangeMark, FileDiff, GitHunk } from "../bindings";
 
 /** One answer an ask takes from this phone. */
 export interface Choice {
@@ -131,8 +136,8 @@ export type Unlocked =
 export type Unlock = (doing: Doing) => Promise<Unlocked>;
 
 /** **What a read gives**: the thing, every value the home handed out masked in it, or that it
- *  could not be masked, with nothing of it. */
-export type Read<T> = { masked: true; shown: T } | { masked: false };
+ *  could not be masked, or was too large to send, with nothing of it. */
+export type Read<T> = { masked: true; shown: T } | { masked: false; tooLarge?: true };
 
 /** A chat's report, in its own words. */
 export interface Report {
@@ -147,7 +152,67 @@ export interface ChangedFile {
   mark: ChangeMark;
   /** Where a renamed file came from. */
   from?: string;
-  diff: FileDiff;
+  diff: DiffSent;
+}
+
+/** **One hunk, as a unified diff writes it**: each line led by `" "`, `"-"` or `"+"`. */
+export interface HunkSent {
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  lines: string[];
+}
+
+/** **One file's change, as the home sends it**: for text, how many lines each side has and its
+ *  hunks with a few lines around each. */
+export type DiffSent =
+  | { kind: "text"; base_lines: number; head_lines: number; hunks: HunkSent[] }
+  | { kind: "binary" }
+  | { kind: "too-large"; bytes: number };
+
+/** **A change as the window's diff draws it**: each side its own length, the lines the home sent
+ *  where they stand and blank lines where it sent none, which the diff folds away as unchanged,
+ *  and each run of lines taken away or added as one of `git diff -U0`'s hunks. */
+export function drawn(diff: DiffSent): FileDiff {
+  if (diff.kind !== "text") return diff;
+  const base = Array<string>(diff.base_lines).fill("");
+  const head = Array<string>(diff.head_lines).fill("");
+  const runs: GitHunk[] = [];
+  for (const hunk of diff.hunks) {
+    let old = hunk.old_lines === 0 ? hunk.old_start : hunk.old_start - 1;
+    let now = hunk.new_lines === 0 ? hunk.new_start : hunk.new_start - 1;
+    let run: GitHunk | undefined;
+    for (const line of hunk.lines) {
+      const text = line.slice(1);
+      if (line.startsWith("-") || line.startsWith("+")) {
+        if (run === undefined) {
+          run = { oldStart: old, oldLines: 0, newStart: now, newLines: 0 };
+          runs.push(run);
+        }
+        if (line.startsWith("-")) {
+          base[old++] = text;
+          run.oldLines++;
+        } else {
+          head[now++] = text;
+          run.newLines++;
+        }
+      } else {
+        base[old++] = text;
+        head[now++] = text;
+        run = undefined;
+      }
+    }
+  }
+  // `git diff -U0` counts from 1, and names a side with no lines by the line it comes after.
+  const hunks = runs.map((run) => ({
+    oldStart: run.oldLines === 0 ? run.oldStart : run.oldStart + 1,
+    oldLines: run.oldLines,
+    newStart: run.newLines === 0 ? run.newStart : run.newStart + 1,
+    newLines: run.newLines,
+  }));
+  const side = (lines: string[]) => (lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+  return { kind: "text", base: side(base), head: side(head), hunks };
 }
 
 /** What a chat's branch changed. */
@@ -171,6 +236,7 @@ export interface Home {
   act: (doing: Doing, proof?: Proof) => Promise<Acted>;
   report: (chat: string) => Promise<Read<Report>>;
   changes: (chat: string) => Promise<Read<Changes>>;
+  /** Not sent yet (#9913): `{ masked: false }` from a link to a home. */
   screen: (chat: string) => Promise<Read<Screen>>;
 }
 

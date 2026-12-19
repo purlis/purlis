@@ -140,8 +140,8 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "shown",
         "report",
         "changes",
-        "screen",
         "open_on_your_computer",
+        "too_large",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),

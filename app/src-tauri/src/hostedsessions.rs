@@ -7024,6 +7024,18 @@ impl crate::hostedasks::Host for AsksHost {
     ) -> Result<Answer, purlis_session_protocol::session::Refusal> {
         self.link.call_refused_within(command, within)
     }
+
+    fn reads_for_phones(&self) -> bool {
+        self.link.version() >= purlis_session_protocol::session::READS_FOR_PHONES
+    }
+
+    fn some_phone_paired(&self) -> bool {
+        matches!(
+            self.link
+                .call_refused_within(Command::Phones, Duration::from_secs(5)),
+            Ok(Answer::Phones(now)) if !now.phones.is_empty()
+        )
+    }
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.
@@ -8109,9 +8121,11 @@ impl SessionHost for HostedSessions {
     }
 
     fn asks_moved(&self) {
-        let holding = self.holding();
-        self.asks
-            .moved(move |asks| AsksHost::reached(&holding, asks));
+        let (holding, now) = (self.holding(), self.holding());
+        self.asks.moved(
+            move |asks| AsksHost::reached(&holding, asks),
+            move |asks| AsksHost::there_now(&now, asks),
+        );
     }
 
     fn answer_an_ask(&self, session: u32, ask: &str, option: &str) -> Option<Result<(), String>> {

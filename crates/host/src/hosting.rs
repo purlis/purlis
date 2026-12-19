@@ -338,11 +338,6 @@ pub trait Running: Send + Sync + 'static {
     }
     /// Its process, while it runs.
     fn process(&self) -> Option<u32>;
-    /// **What its terminal shows now** (#9913): what a phone's read of its screen is made from,
-    /// once the window has masked it. `None` for a program that is not a terminal's.
-    fn screen(&self) -> Option<purlis_terminal::engine::Screen> {
-        None
-    }
     /// When its process started, as the kernel says it, where it says: what the host record
     /// tells it apart from a later process given the same number by (#2007).
     fn process_started(&self) -> Option<String> {
@@ -562,10 +557,6 @@ impl Running for Terminal {
 
     fn process(&self) -> Option<u32> {
         self.0.process_id()
-    }
-
-    fn screen(&self) -> Option<purlis_terminal::engine::Screen> {
-        Some(self.0.screen())
     }
 
     fn readiness(&self) -> Readiness {

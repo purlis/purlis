@@ -8,33 +8,48 @@
 //! - **What every screen shows** ([`summary`]): the project's name, each open chat's name, each
 //!   chat that finished a turn and waits for the person with the first line of what it said, and
 //!   whether the person is Quiet or away. Given to the session host, which every phone reads.
-//! - **A read** ([`read`]): a chat's last message, what its branch changed, or its terminal
-//!   screen as the host holds it, read only when a phone asks, kept nowhere, every value this
-//!   process read from a vault and every credential-shaped stretch masked
-//!   (`purlis_core::secrets::forphone`).
+//! - **A read** ([`read`]): a chat's last message, or what its branch changed, read only when a
+//!   phone asks, kept nowhere, every value this process read from a vault and every
+//!   credential-shaped stretch masked (`purlis_core::secrets::forphone`). A change is sent as its
+//!   hunks with a few lines around each, never a file whole.
 //!
-//! **Nothing is sent where purlis is in doubt.** A chat that does not run in its sandbox may have
-//! read a secret in its own process, which this one never saw, so its words, changes and screen
-//! are never read for a phone. A text the masks cannot be sure of, a change outside a branch of
-//! the chat's own, and a read too large to mask whole each answer *open it on your computer*.
+//! **Nothing is sent where purlis is in doubt.** What a chat said or changed is shown only of a
+//! chat whose every secret came to it through this process (`forphone::may_read`), and only in
+//! the run the phone saw: a finished chat of any other shows no line of what it said, and a read
+//! of one, a text the masks cannot be sure of, and a change outside a branch of the chat's own
+//! each answer *open it on your computer*. A read larger than a frame carries, or slower to make
+//! than a phone waits, answers *too large*.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-use purlis_core::secrets::forphone;
+use purlis_core::secrets::forphone::{self, HowItRuns};
 use purlis_session_protocol::phones::{
-    ChatFinished, ChatNamed, PhoneDiff, PhoneFileChanged, PhoneHunk, PhoneRead, PhoneReads,
-    PhoneSummary, QuietUntil, ReadForAPhone,
+    ChatFinished, ChatNamed, MOST_READ_BYTES, PhoneDiff, PhoneFileChanged, PhoneHunk, PhoneRead,
+    PhoneReads, PhoneSummary, QuietUntil, ReadForAPhone,
 };
 
-use crate::piecefiles::{ChangeMark, FileDiff};
+use crate::piecefiles::{ChangeMark, FileDiff, GitHunk};
 use crate::planes::Held;
 
-/// The most files of a branch's changes a phone is sent: the rest are left out.
+/// The most files of a branch's changes a phone is sent: a branch that changed more is too large.
 const MOST_FILES: usize = 200;
 
-/// The most bytes of text a read of changes carries: a file past it is said as too large.
-const MOST_TEXT_BYTES: usize = 1 << 20;
+/// The most bytes of the two sides of one file read to make its hunks: a file past it is said as
+/// too large.
+const MOST_SIDE_BYTES: usize = 1 << 20;
+
+/// How long a read of changes is made for before it is answered as too large: well inside what
+/// the host waits for it.
+const MOST_READ_TIME: Duration = Duration::from_secs(10);
+
+/// The lines of what did not change sent on each side of a hunk.
+const CONTEXT: usize = 3;
+
+/// The fewest lines of what did not change the phone's diff folds away: a stretch shorter than
+/// this between the lines sent is sent too, so no line the phone draws is one it was not sent.
+const FOLDED_AT_LEAST: usize = 4;
 
 /// The most bytes of the first line of what a finished chat said.
 const MOST_SAYS_BYTES: usize = 200;
@@ -44,48 +59,39 @@ const MOST_SAYS_BYTES: usize = 200;
 #[derive(Default)]
 pub(crate) struct FirstSeen(Mutex<HashMap<u32, (String, u64)>>);
 
+/// One open chat that waits for the person, and what it said last.
+struct Waiting {
+    chat: u32,
+    how: Option<HowItRuns>,
+    said: String,
+}
+
 /// **What a phone's screens show of the project `held`**, at `now`, in seconds since 1970.
 pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSummary {
     let chats = held.chats();
     let open = chats.open_now();
-    let mut seen = first_seen
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut finished = Vec::new();
-    let mut still = HashMap::new();
-    for one in open.iter().filter(|one| one.harness.is_some()) {
-        let glance = held.board().glance(one.session);
-        if glance.in_its_turn() || glance.asking {
-            continue;
-        }
-        let Some(said) = held
-            .tasks()
-            .ledger()
-            .last_said(one.session)
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        let at = match seen.get(&one.session) {
-            Some((was, at)) if *was == said => *at,
-            _ => now,
-        };
-        finished.push(ChatFinished {
-            chat: one.session,
-            says: first_line_masked(&said),
-            at,
-        });
-        still.insert(one.session, (said, at));
-    }
-    *seen = still;
-    finished.sort_by(|a, b| b.at.cmp(&a.at));
+    let waiting = open
+        .iter()
+        .filter(|one| one.harness.is_some())
+        .filter_map(|one| {
+            let glance = held.board().glance(one.session);
+            if glance.in_its_turn() || glance.asking {
+                return None;
+            }
+            Some(Waiting {
+                chat: one.session,
+                how: chats.how_it_runs_for_a_phone(one.session),
+                said: held.tasks().ledger().last_said(one.session)?.to_owned(),
+            })
+        })
+        .collect();
+    let finished = finished(waiting, first_seen, now);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     PhoneSummary {
         name: held
             .root()
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned()),
+            .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
         chats: open
             .iter()
             .filter_map(|one| {
@@ -100,6 +106,48 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         quiet: quiet.then(QuietUntil::default),
         away_since,
     }
+}
+
+/// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
+fn may_show(how: Option<&HowItRuns>) -> bool {
+    how.is_some_and(|how| {
+        how.run
+            .as_deref()
+            .is_some_and(|run| forphone::may_read(how, run))
+    })
+}
+
+/// **The finished chats of `waiting`, newest first**: each with the first line of what it said
+/// where a phone may be shown it, and none of it where not.
+fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<ChatFinished> {
+    let mut seen = first_seen
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut still = HashMap::new();
+    let mut finished: Vec<ChatFinished> = waiting
+        .into_iter()
+        .map(|one| {
+            let at = match seen.get(&one.chat) {
+                Some((was, at)) if *was == one.said => *at,
+                _ => now,
+            };
+            let says = if may_show(one.how.as_ref()) {
+                first_line_masked(&one.said)
+            } else {
+                None
+            };
+            still.insert(one.chat, (one.said, at));
+            ChatFinished {
+                chat: one.chat,
+                says,
+                at,
+            }
+        })
+        .collect();
+    *seen = still;
+    finished.sort_by_key(|one| std::cmp::Reverse(one.at));
+    finished
 }
 
 /// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: none where it cannot be
@@ -123,23 +171,30 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if !held.is_the_chat_a_phone_saw(read.chat, &read.program) {
         return PhoneRead::Gone {};
     }
-    let chats = held.chats();
-    // A chat outside its sandbox may hold a secret this process never read.
-    if !(chats.runs_sandboxed(read.chat) || chats.sandboxed_by_its_host(read.chat)) {
+    let how = held.chats().how_it_runs_for_a_phone(read.chat);
+    if how
+        .as_ref()
+        .is_none_or(|how| how.run.as_deref() != Some(read.run.as_str()))
+    {
+        return PhoneRead::Gone {};
+    }
+    if !how.is_some_and(|how| forphone::may_read(&how, &read.run)) {
         return PhoneRead::OpenOnYourComputer {};
     }
     let shown = match read.what {
         PhoneReads::Report => report(held, read.chat),
-        PhoneReads::Screen => read.screen.as_ref().and_then(|screen| {
-            Some(PhoneRead::Screen {
-                text: forphone::screen_for_a_phone(&screen.lines)?,
-                cols: screen.cols,
-                rows: screen.rows,
-            })
-        }),
-        PhoneReads::Changes => changes(held, read.chat),
+        PhoneReads::Changes => changes(held, read.chat, Instant::now() + MOST_READ_TIME),
     };
-    shown.unwrap_or(PhoneRead::OpenOnYourComputer {})
+    match shown {
+        Some(shown) if fits(&shown) => shown,
+        Some(_) => PhoneRead::TooLarge {},
+        None => PhoneRead::OpenOnYourComputer {},
+    }
+}
+
+/// Whether `read` fits [`MOST_READ_BYTES`] as JSON, escapes and all.
+fn fits(read: &PhoneRead) -> bool {
+    serde_json::to_string(read).is_ok_and(|json| json.len() <= MOST_READ_BYTES)
 }
 
 fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
@@ -152,60 +207,189 @@ fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
     })
 }
 
-/// What chat `chat`'s branch of its own changed against the branch it was cut from: none where
-/// it works in no branch of its own, or anything of it cannot be masked.
-fn changes(held: &Held, chat: u32) -> Option<PhoneRead> {
+/// What chat `chat`'s branch of its own changed against the branch it was cut from, made by
+/// `until`: none where it works in no branch of its own, or anything of it cannot be masked.
+fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
     let cwd = held.chats().chat_at(chat)?.cwd?;
     let place = purlis_core::files::turns::place_of(held.root(), &cwd)?;
     let piece = Some(place.piece?);
     let branch = || crate::piecefiles::branch(&place.ws, &place.repo, &piece);
     let status = crate::piecefiles::status_of(held.root(), branch()).ok()?;
-    let mut left = MOST_TEXT_BYTES;
+    if status.more > 0 || status.changes.len() > MOST_FILES {
+        return Some(PhoneRead::TooLarge {});
+    }
+    let base = match status.base {
+        Some(base) => forphone::masked_for_a_phone(&base)?,
+        None => String::new(),
+    };
     let mut files = Vec::new();
-    for change in status.changes.into_iter().take(MOST_FILES) {
+    let mut left = MOST_READ_BYTES;
+    for change in status.changes {
+        if Instant::now() > until {
+            return Some(PhoneRead::TooLarge {});
+        }
         let changed =
             crate::piecefiles::what_changed_of(held.root(), branch(), &change.path).ok()?;
-        let diff = match changed.diff {
-            FileDiff::Text { base, head, hunks } => {
-                let bytes = base.len() + head.len();
-                if bytes > left {
-                    PhoneDiff::TooLarge {
-                        bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
-                    }
-                } else {
-                    left -= bytes;
-                    PhoneDiff::Text {
-                        base: forphone::masked_for_a_phone(&base)?,
-                        head: forphone::masked_for_a_phone(&head)?,
-                        hunks: hunks
-                            .into_iter()
-                            .map(|hunk| PhoneHunk {
-                                old_start: hunk.old_start,
-                                old_lines: hunk.old_lines,
-                                new_start: hunk.new_start,
-                                new_lines: hunk.new_lines,
-                            })
-                            .collect(),
-                    }
-                }
-            }
-            FileDiff::Binary => PhoneDiff::Binary,
-            FileDiff::TooLarge { bytes } => PhoneDiff::TooLarge { bytes },
-        };
-        files.push(PhoneFileChanged {
+        let mut file = PhoneFileChanged {
             path: forphone::masked_for_a_phone(&change.path)?,
             mark: mark_word(change.mark).to_owned(),
             from: match change.from {
                 Some(from) => Some(forphone::masked_for_a_phone(&from)?),
                 None => None,
             },
-            diff,
-        });
+            diff: diff_for_a_phone(changed.diff)?,
+        };
+        let mut bytes = json_bytes(&file);
+        if bytes > left
+            && let PhoneDiff::Text { .. } = file.diff
+        {
+            file.diff = PhoneDiff::TooLarge {
+                bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+            };
+            bytes = json_bytes(&file);
+        }
+        if bytes > left {
+            return Some(PhoneRead::TooLarge {});
+        }
+        left -= bytes;
+        files.push(file);
     }
-    Some(PhoneRead::Changes {
-        base: status.base.unwrap_or_default(),
-        files,
+    Some(PhoneRead::Changes { base, files })
+}
+
+/// The bytes of `file` as JSON.
+fn json_bytes(file: &PhoneFileChanged) -> usize {
+    serde_json::to_string(file).map_or(usize::MAX, |json| json.len())
+}
+
+/// One file's change, its hunks masked with a few lines around each: none where a side cannot be
+/// masked.
+fn diff_for_a_phone(diff: FileDiff) -> Option<PhoneDiff> {
+    Some(match diff {
+        FileDiff::Text { base, head, hunks } => {
+            let bytes = base.len() + head.len();
+            if bytes > MOST_SIDE_BYTES {
+                return Some(PhoneDiff::TooLarge {
+                    bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+                });
+            }
+            // Each side masked whole, so a stretch the masks find over several lines withholds
+            // it, though the lines sent hold only a part of it. A mask never takes a line's end,
+            // so each line stands where it stood.
+            let base = forphone::masked_for_a_phone(&base)?;
+            let head = forphone::masked_for_a_phone(&head)?;
+            let base: Vec<&str> = base.lines().collect();
+            let head: Vec<&str> = head.lines().collect();
+            PhoneDiff::Text {
+                base_lines: u32::try_from(base.len()).unwrap_or(u32::MAX),
+                head_lines: u32::try_from(head.len()).unwrap_or(u32::MAX),
+                hunks: with_context(&base, &head, &hunks),
+            }
+        }
+        FileDiff::Binary => PhoneDiff::Binary,
+        FileDiff::TooLarge { bytes } => PhoneDiff::TooLarge { bytes },
     })
+}
+
+/// One of git's hunks, by where each side's lines start and end, counted from 0.
+#[derive(Clone, Copy)]
+struct Span {
+    old: (usize, usize),
+    new: (usize, usize),
+}
+
+impl Span {
+    fn of(hunk: &GitHunk) -> Self {
+        // `git diff -U0` names a side with no lines by the line it comes after.
+        let side = |start: u32, lines: u32| {
+            let start = start as usize;
+            let from = if lines == 0 {
+                start
+            } else {
+                start.saturating_sub(1)
+            };
+            (from, from + lines as usize)
+        };
+        Self {
+            old: side(hunk.old_start, hunk.old_lines),
+            new: side(hunk.new_start, hunk.new_lines),
+        }
+    }
+}
+
+/// **`hunks`, as a unified diff writes them with [`CONTEXT`] lines around each**: hunks closer
+/// than that are one, and a stretch of what did not change shorter than [`FOLDED_AT_LEAST`] is
+/// sent whole, at the top and the end of the file too.
+fn with_context(base: &[&str], head: &[&str], hunks: &[GitHunk]) -> Vec<PhoneHunk> {
+    let spans: Vec<Span> = hunks.iter().map(Span::of).collect();
+    let mut groups: Vec<Vec<Span>> = Vec::new();
+    for span in spans {
+        match groups.last_mut() {
+            Some(group)
+                if group.last().is_some_and(|last| {
+                    span.old.0.saturating_sub(last.old.1) < 2 * CONTEXT + FOLDED_AT_LEAST
+                }) =>
+            {
+                group.push(span);
+            }
+            _ => groups.push(vec![span]),
+        }
+    }
+    let count = groups.len();
+    groups
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, group)| {
+            let (first, last) = (*group.first()?, *group.last()?);
+            let lead = first.old.0;
+            let lo = if at == 0 && lead < CONTEXT + FOLDED_AT_LEAST {
+                0
+            } else {
+                lead.saturating_sub(CONTEXT)
+            };
+            let tail = base.len().saturating_sub(last.old.1);
+            let hi = if at + 1 == count && tail < CONTEXT + FOLDED_AT_LEAST {
+                base.len()
+            } else {
+                (last.old.1 + CONTEXT).min(base.len())
+            };
+            let same = |from: usize, to: usize| {
+                base.get(from..to.max(from))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|line| format!(" {line}"))
+                    .collect::<Vec<_>>()
+            };
+            let mut lines = Vec::new();
+            let mut at_old = lo;
+            let (mut removed, mut added) = (0, 0);
+            for span in &group {
+                lines.extend(same(at_old, span.old.0));
+                for line in base.get(span.old.0..span.old.1).unwrap_or_default() {
+                    lines.push(format!("-{line}"));
+                    removed += 1;
+                }
+                for line in head.get(span.new.0..span.new.1).unwrap_or_default() {
+                    lines.push(format!("+{line}"));
+                    added += 1;
+                }
+                at_old = span.old.1;
+            }
+            lines.extend(same(at_old, hi));
+            let old_lines = hi.saturating_sub(lo);
+            let new_lines = (old_lines + added).saturating_sub(removed);
+            let new_lo = (lo + first.new.0).saturating_sub(first.old.0);
+            let start = |lo: usize, lines: usize| if lines == 0 { lo } else { lo + 1 };
+            let number = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+            Some(PhoneHunk {
+                old_start: number(start(lo, old_lines)),
+                old_lines: number(old_lines),
+                new_start: number(start(new_lo, new_lines)),
+                new_lines: number(new_lines),
+                lines,
+            })
+        })
+        .collect()
 }
 
 fn mark_word(mark: ChangeMark) -> &'static str {
@@ -220,6 +404,39 @@ fn mark_word(mark: ChangeMark) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chat this process started whole in a sandbox of its own, in the run `R1`.
+    fn readable() -> HowItRuns {
+        HowItRuns {
+            started_by_this_process: true,
+            composed_by_its_host: false,
+            sandboxed: true,
+            whole: true,
+            vaults_kept_out: true,
+            run: Some("R1".into()),
+        }
+    }
+
+    fn waiting(chat: u32, how: Option<HowItRuns>) -> Waiting {
+        Waiting {
+            chat,
+            how,
+            said: format!("Chat {chat} is done.\nThe rest."),
+        }
+    }
+
+    fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> GitHunk {
+        GitHunk {
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+        }
+    }
+
+    fn numbered(lines: usize) -> Vec<String> {
+        (1..=lines).map(|n| format!("line {n}")).collect()
+    }
 
     #[test]
     fn the_first_line_said_is_shown_trimmed_and_cut_where_it_is_long() {
@@ -236,5 +453,127 @@ mod tests {
     #[test]
     fn a_first_line_that_cannot_be_masked_is_not_shown() {
         assert_eq!(first_line_masked("done\u{1b}[0m"), None);
+    }
+
+    #[test]
+    fn a_finished_chat_shows_what_it_said_only_where_a_phone_may_read_it() {
+        let taken_back = HowItRuns {
+            started_by_this_process: false,
+            ..readable()
+        };
+        let a_runners = HowItRuns {
+            composed_by_its_host: true,
+            ..readable()
+        };
+        let in_part = HowItRuns {
+            whole: false,
+            ..readable()
+        };
+        let shown = finished(
+            vec![
+                waiting(1, Some(readable())),
+                waiting(2, Some(taken_back)),
+                waiting(3, Some(a_runners)),
+                waiting(4, Some(in_part)),
+                waiting(5, None),
+            ],
+            &FirstSeen::default(),
+            100,
+        );
+        let says: Vec<(u32, Option<&str>)> = shown
+            .iter()
+            .map(|one| (one.chat, one.says.as_deref()))
+            .collect();
+        assert_eq!(
+            says,
+            [
+                (1, Some("Chat 1 is done.")),
+                (2, None),
+                (3, None),
+                (4, None),
+                (5, None)
+            ],
+            "every finished chat is listed, and only the first says what it said"
+        );
+    }
+
+    #[test]
+    fn a_change_is_sent_as_its_hunks_with_three_lines_around_each_and_never_whole() {
+        let base = numbered(40);
+        let mut head = base.clone();
+        head[19] = "line twenty".into();
+        let (base, head): (Vec<&str>, Vec<&str>) = (
+            base.iter().map(String::as_str).collect(),
+            head.iter().map(String::as_str).collect(),
+        );
+
+        let hunks = with_context(&base, &head, &[hunk(20, 1, 20, 1)]);
+
+        assert_eq!(hunks.len(), 1);
+        let one = &hunks[0];
+        assert_eq!(
+            (one.old_start, one.old_lines, one.new_start, one.new_lines),
+            (17, 7, 17, 7)
+        );
+        assert_eq!(
+            one.lines,
+            [
+                " line 17",
+                " line 18",
+                " line 19",
+                "-line 20",
+                "+line twenty",
+                " line 21",
+                " line 22",
+                " line 23"
+            ]
+        );
+    }
+
+    #[test]
+    fn hunks_close_together_are_one_and_a_short_stretch_at_either_end_is_sent_whole() {
+        let base = numbered(12);
+        let mut head = base.clone();
+        head[1] = "two".into();
+        head[9] = "ten".into();
+        let (base, head): (Vec<&str>, Vec<&str>) = (
+            base.iter().map(String::as_str).collect(),
+            head.iter().map(String::as_str).collect(),
+        );
+
+        let hunks = with_context(&base, &head, &[hunk(2, 1, 2, 1), hunk(10, 1, 10, 1)]);
+
+        assert_eq!(hunks.len(), 1, "seven lines apart is one hunk");
+        let one = &hunks[0];
+        assert_eq!((one.old_start, one.old_lines), (1, 12), "the whole file");
+        assert_eq!((one.new_start, one.new_lines), (1, 12));
+        assert_eq!(one.lines.len(), 14);
+    }
+
+    #[test]
+    fn a_line_added_and_one_taken_away_are_counted_on_their_own_sides() {
+        let base = numbered(30);
+        let mut head = base.clone();
+        head.insert(15, "new".into());
+        head.remove(24);
+        let (base, head): (Vec<&str>, Vec<&str>) = (
+            base.iter().map(String::as_str).collect(),
+            head.iter().map(String::as_str).collect(),
+        );
+
+        // After line 15, one line added; line 24 taken away, after line 24 of the head.
+        let hunks = with_context(&base, &head, &[hunk(15, 0, 16, 1), hunk(24, 1, 24, 0)]);
+
+        assert_eq!(hunks.len(), 1, "eight lines apart is one hunk");
+        let one = &hunks[0];
+        assert_eq!((one.old_start, one.old_lines), (13, 18));
+        assert_eq!((one.new_start, one.new_lines), (13, 18));
+        assert_eq!(one.lines.len(), 19);
+        assert_eq!(one.lines[3], "+new");
+        assert_eq!(one.lines[12], "-line 24");
+        assert_eq!(
+            one.lines[18], " line 30",
+            "six lines at the end are sent whole"
+        );
     }
 }

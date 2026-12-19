@@ -114,15 +114,13 @@ const FOOTER_BEFORE = [
   '  <a href="/contact-us">Contact</a>',
   "  <p>020 7946 0000</p>",
   "</footer>",
-  "",
-].join("\n");
+];
 const FOOTER_AFTER = [
   "<footer>",
   '  <a href="/contact">Contact</a>',
   '  <p><a href="tel:+442079460000">020 7946 0000</a></p>',
   "</footer>",
-  "",
-].join("\n");
+];
 
 const CHANGES: Read<Changes> = {
   masked: true,
@@ -134,9 +132,24 @@ const CHANGES: Read<Changes> = {
         mark: "changed",
         diff: {
           kind: "text",
-          base: FOOTER_BEFORE,
-          head: FOOTER_AFTER,
-          hunks: [{ oldStart: 2, oldLines: 2, newStart: 2, newLines: 2 }],
+          base_lines: FOOTER_BEFORE.length,
+          head_lines: FOOTER_AFTER.length,
+          hunks: [
+            {
+              old_start: 1,
+              old_lines: 4,
+              new_start: 1,
+              new_lines: 4,
+              lines: [
+                ` ${FOOTER_BEFORE[0]}`,
+                `-${FOOTER_BEFORE[1]}`,
+                `-${FOOTER_BEFORE[2]}`,
+                `+${FOOTER_AFTER[1]}`,
+                `+${FOOTER_AFTER[2]}`,
+                ` ${FOOTER_BEFORE[3]}`,
+              ],
+            },
+          ],
         },
       },
       { path: "site/images/map.png", mark: "added", diff: { kind: "binary" } },

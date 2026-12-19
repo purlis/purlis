@@ -1234,6 +1234,17 @@ impl Home {
         }
     }
 
+    /// Waits for the read the host hands the window, and leaves it unanswered.
+    async fn handed_a_read(&mut self) -> purlis_session_protocol::phones::ReadForAPhone {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::ReadForAPhone(read)))) = told {
+                return read;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no read was handed over");
+        }
+    }
+
     /// Whether the window was handed any read within a moment.
     async fn was_handed_a_read(&mut self) -> bool {
         loop {
@@ -1307,10 +1318,6 @@ async fn a_read_is_handed_to_the_window_and_what_it_masked_reaches_the_phone() {
     assert_eq!(handed.run, RUN);
     assert_eq!(handed.by, format!("phone:{PHONE}"));
     assert_eq!(handed.what, PhoneReads::Report);
-    assert_eq!(
-        handed.screen, None,
-        "only a screen's read carries the screen"
-    );
     // A read is not an action: nothing of it is recorded.
     assert_eq!(home.log.said(), [format!("linked {PHONE}")]);
 }
@@ -1341,10 +1348,9 @@ async fn an_answer_of_another_kind_than_the_phone_asked_for_shows_nothing() {
     let snapshot = on.reads().await;
 
     let id = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
-    home.reads_for_a_phone(PhoneRead::Screen {
-        text: "$ ls".into(),
-        cols: 80,
-        rows: 24,
+    home.reads_for_a_phone(PhoneRead::Changes {
+        base: "main".into(),
+        files: Vec::new(),
     })
     .await;
 
@@ -1352,61 +1358,51 @@ async fn an_answer_of_another_kind_than_the_phone_asked_for_shows_nothing() {
 }
 
 #[tokio::test]
-async fn a_screen_the_host_cannot_read_is_not_sent_and_no_window_is_asked() {
+async fn a_read_too_large_to_send_reaches_the_phone_as_too_large() {
     use purlis_client_protocol::{Reading, Reads};
+    use purlis_session_protocol::phones::PhoneRead;
     let mut home = Home::with(Vec::new()).await;
-    // A stand-in, which has no terminal of its own.
     a_chat_runs(&home).await;
     let mut on = home.linked().await;
     let snapshot = on.reads().await;
 
-    let id = on.asks_to_read(&snapshot, RUN, Reads::Screen).await;
+    let id = on.asks_to_read(&snapshot, RUN, Reads::Changes).await;
+    home.reads_for_a_phone(PhoneRead::TooLarge {}).await;
 
-    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
-    assert!(!home.was_handed_a_read().await);
+    assert_eq!(on.reading(id).await, Reading::TooLarge {});
 }
 
 #[tokio::test]
-async fn a_screens_read_hands_the_window_what_the_terminal_shows_and_the_phone_its_masked_text() {
-    use purlis_client_protocol::{ReadShown, Reading, Reads};
-    use purlis_session_protocol::phones::{PhoneRead, PhoneReads, ScreenHeld};
-    let folder = tempfile::tempdir().unwrap();
-    let stand_ins = StandIns::default();
-    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, stand_ins.clone());
-    let mut home = Home::of(folder, host, Vec::new()).await;
+async fn a_phone_has_at_most_two_reads_at_work_and_one_answered_makes_room() {
+    use purlis_client_protocol::{Reading, Reads};
+    use purlis_session_protocol::phones::PhoneRead;
+    let mut home = Home::with(Vec::new()).await;
     a_chat_runs(&home).await;
-    stand_ins.last().seen().screen = Some(vec!["$ deploy".into(), "token abc".into()]);
     let mut on = home.linked().await;
     let snapshot = on.reads().await;
 
-    let id = on.asks_to_read(&snapshot, RUN, Reads::Screen).await;
-    let handed = home
-        .reads_for_a_phone(PhoneRead::Screen {
-            text: "$ deploy\ntoken ***".into(),
-            cols: 80,
-            rows: 24,
-        })
-        .await;
+    let first = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
+    let handed = home.handed_a_read().await;
+    on.asks_to_read(&snapshot, RUN, Reads::Changes).await;
+    home.handed_a_read().await;
+    let third = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
 
-    assert_eq!(handed.what, PhoneReads::Screen);
-    assert_eq!(
-        handed.screen,
-        Some(ScreenHeld {
-            cols: 80,
-            rows: 24,
-            lines: vec!["$ deploy".into(), "token abc".into()],
-        }),
-        "the window is handed the screen to mask"
+    match on.reading(third).await {
+        Reading::Refused { why } => assert!(why.contains("two things"), "{why}"),
+        other => panic!("a third read at once was not refused: {other:?}"),
+    }
+    assert!(
+        !home.was_handed_a_read().await,
+        "the window was handed a third"
     );
-    assert_eq!(
-        on.reading(id).await,
-        Reading::Shown(ReadShown::Screen {
-            text: "$ deploy\ntoken ***".into(),
-            cols: 80,
-            rows: 24,
-        }),
-        "the phone is sent what the window masked, and never what the terminal showed"
-    );
+
+    home.window
+        .phone_read(handed.question, PhoneRead::Gone {})
+        .await
+        .unwrap();
+    assert_eq!(on.reading(first).await, Reading::Gone {});
+    on.asks_to_read(&snapshot, RUN, Reads::Report).await;
+    home.handed_a_read().await;
 }
 
 #[tokio::test]
