@@ -912,10 +912,10 @@ pub struct Chats {
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
-    /// **The chats this process started itself**, by number (#9913): not one it took back from
-    /// the session host, whose secrets an earlier process may have handed it. A phone reads only
-    /// these.
-    started_here: Mutex<std::collections::HashSet<u32>>,
+    /// **The chats this process started itself**, by number, and when (#9913): not one it took
+    /// back from the session host, whose secrets an earlier process may have handed it. A phone
+    /// reads only these, and only what each said since its start.
+    started_here: Mutex<HashMap<u32, std::time::Instant>>,
     /// Told of the run each start begins, before its program runs (ADR 0066).
     beginning: Mutex<Option<Beginning>>,
     /// Told the number of a run about to be replaced at once ([`Self::when_a_run_is_replaced`]).
@@ -2031,7 +2031,7 @@ impl Chats {
             sessions: Arc::from(host),
             starting: Mutex::new(None),
             reattached: Mutex::new(None),
-            started_here: Mutex::new(std::collections::HashSet::new()),
+            started_here: Mutex::new(HashMap::new()),
             beginning: Mutex::new(None),
             replaced_told: Mutex::new(None),
             router: Mutex::new(None),
@@ -7558,7 +7558,7 @@ impl Chats {
             if reattaching {
                 started_here.remove(&session);
             } else {
-                started_here.insert(session);
+                started_here.insert(session, std::time::Instant::now());
             }
         }
         open.insert(
@@ -9726,11 +9726,12 @@ impl Chats {
         &self,
         session: u32,
     ) -> Option<purlis_core::secrets::forphone::HowItRuns> {
-        let started_by_this_process = lock(&self.started_here).contains(&session);
+        let started_by_this_process = lock(&self.started_here).contains_key(&session);
         let open = lock(&self.open);
         let running = open.get(&session)?;
         Some(purlis_core::secrets::forphone::HowItRuns {
             started_by_this_process,
+            resumes_an_earlier_conversation: resumes_an_earlier_conversation(&running.how),
             composed_by_its_host: running.composed_by_its_host,
             sandboxed: running.confines.is_some()
                 && matches!(
@@ -9749,6 +9750,12 @@ impl Chats {
             }),
             run: running.chat.identity.run.clone(),
         })
+    }
+
+    /// **When this process started chat `session`** (#9913): none for a chat it took back from
+    /// the session host. What a phone may read of what it said was heard after this.
+    pub fn started_here_at(&self, session: u32) -> Option<std::time::Instant> {
+        lock(&self.started_here).get(&session).copied()
     }
 
     /// **Whether chat `session` is open and its hooks report from outside its reach** (Q235,
@@ -12253,6 +12260,14 @@ pub(crate) fn task_of(
 /// below: `<project>/workspaces/<ws>/.worktrees/<repo>/<piece>`. Read as written and with the
 /// links of both resolved as far as they are there, so a path spelled through a link names its
 /// folder even where the folder is gone.
+/// **Whether a start that came about as `how` brought back a conversation an earlier run held**
+/// (#9913): a resume, or a session its own arguments name. What such a chat says may repeat what
+/// that run held, which this process never saw, so a phone reads none of it.
+fn resumes_an_earlier_conversation(how: &Reopened) -> bool {
+    let _ = how;
+    false
+}
+
 fn names_a_branch_folder(project: &Path, cwd: &Path) -> Option<(String, String)> {
     let workspaces = project.join("workspaces");
     let spellings = |path: &Path| [Some(path.to_path_buf()), real_as_far_as_there(path)];

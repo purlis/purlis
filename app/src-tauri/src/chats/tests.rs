@@ -14811,3 +14811,53 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
     chats.close(second).expect("closes");
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
 }
+
+/// #9913: **a chat whose start brought back an earlier conversation is not one a phone reads**,
+/// though this process started it: a Restart, or a relaunch after the app restarted or was
+/// updated, resumes what an earlier run held.
+#[test]
+fn a_chat_started_here_that_resumed_an_earlier_conversation_is_said_to_have_resumed_it() {
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::new();
+    for (session, how) in [
+        (1, Reopened::Resumed(SessionId::new(ID).expect("an id"))),
+        (2, Reopened::Fresh(Fresh::SessionNamedByTheOperator)),
+        (3, Reopened::Fresh(Fresh::NoConversationRecorded)),
+    ] {
+        lock(&chats.open).insert(
+            session,
+            Running {
+                chat: a_resumable_chat_in(plane.path()),
+                how,
+                harness: Some(Harness::ClaudeCode),
+                declared: None,
+                workspace: None,
+                confinement: None,
+                confines: None,
+                started_with: StartedWith::default(),
+                composed_by_its_host: false,
+                pools_unknown: false,
+                ran: None,
+                grants_as: None,
+                skills: None,
+                plane_skills: true,
+                skills_read: Default::default(),
+                last_prompt: None,
+                runs_as: None,
+                runners_word: None,
+                reports_verified: false,
+                clones_at_start: None,
+                prompt_key: None,
+            },
+        );
+        lock(&chats.started_here).insert(session, std::time::Instant::now());
+    }
+    let resumed = |session| {
+        let how = chats.how_it_runs_for_a_phone(session).expect("open");
+        assert!(how.started_by_this_process, "{session}");
+        how.resumes_an_earlier_conversation
+    };
+    assert!(resumed(1), "a resume");
+    assert!(resumed(2), "a session its own arguments name");
+    assert!(!resumed(3), "a new conversation");
+}

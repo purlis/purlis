@@ -18,9 +18,10 @@ computer.
   host before 1.119, and none while the host says no phone is paired with it. It makes the
   summary on a thread of its own, so no ask waits on it.
 - **Names are masked as a read is below**, a project's and a chat's alike, and a name that cannot
-  be is left out.
+  be is left out. A chat's name is given only where a read of the chat would be sent.
 - **A finished chat shows the first line of what it said last** only where a read of the chat
-  would be sent, masked; elsewhere it is listed with none of its words.
+  would be sent, and only what the window heard it say since this start, masked; elsewhere it is
+  listed with none of its words.
 - **A phone of client protocol 1.1 is sent no change it does not know.**
 
 ## A read of a chat
@@ -34,13 +35,19 @@ computer.
   the chat's project (`read_for_a_phone`, answered `phone_read`), the one that linked last. With
   none, the read is refused.
 - **Only of a chat whose every secret came to it through that window.** The window started the
-  chat itself, since it began; composed its sandbox, which holds the chat's whole program and
-  keeps every vault's storage from it; and the chat runs in it. A chat taken back from the
-  session host after the window started again, one a runner composed, and one whose sandbox
-  holds only the commands it runs are not read: the phone says to open it on the computer.
+  chat itself, since it began, as a new conversation; composed its sandbox, which holds the
+  chat's whole program and keeps every vault's storage from it; and the chat runs in it. A chat
+  taken back from the session host after the window started again, one whose start resumed an
+  earlier conversation (a Restart, or a relaunch after the app restarted or was updated), one a
+  runner composed, and one whose sandbox holds only the commands it runs are not read: the phone
+  says to open it on the computer.
+- **A report is what the chat said last since this start, as the window heard it.** What an
+  earlier run said, and what the session host hands back of what an earlier window heard, is not
+  sent: a chat whose last words are those is answered as one to open on the computer.
 - **What is masked:** every value the window's process read from a vault, and every
   credential-shaped stretch, after a line's carriage return is read as its end and every
   character that draws nothing is taken out.
+- **Files in the changes view are shown as they are, as on the computer**, with the masks above.
 - **A change is sent as its hunks**, each with three lines around it and a stretch shorter than
   four lines between them sent whole, and the number of lines on each side. A file is never sent
   whole. Each side is masked whole before its lines are cut, so a stretch over several lines

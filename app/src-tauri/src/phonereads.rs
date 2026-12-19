@@ -64,6 +64,9 @@ struct Waiting {
     chat: u32,
     how: Option<HowItRuns>,
     said: String,
+    /// What it said was heard by this process since the chat's start: not words of an earlier
+    /// run, or of an earlier process that the session host handed back.
+    said_in_this_run: bool,
 }
 
 /// **What a phone's screens show of the project `held`**, at `now`, in seconds since 1970.
@@ -78,10 +81,17 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             if glance.in_its_turn() || glance.asking {
                 return None;
             }
+            // Read before the ledger is taken, so no lock of the chats is taken under it.
+            let how = chats.how_it_runs_for_a_phone(one.session);
+            let since = chats.started_here_at(one.session);
+            let mut ledger = held.tasks().ledger();
+            let said_in_this_run =
+                since.is_some_and(|since| ledger.last_said_since(one.session, since).is_some());
             Some(Waiting {
                 chat: one.session,
-                how: chats.how_it_runs_for_a_phone(one.session),
-                said: held.tasks().ledger().last_said(one.session)?.to_owned(),
+                how,
+                said: ledger.last_said(one.session)?.to_owned(),
+                said_in_this_run,
             })
         })
         .collect();
@@ -92,8 +102,10 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             .root()
             .file_name()
             .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
+        // A chat's name only where a phone may read the chat (#9913).
         chats: open
             .iter()
+            .filter(|one| may_show(chats.how_it_runs_for_a_phone(one.session).as_ref()))
             .filter_map(|one| {
                 let name = chats.shown_name(one.session)?;
                 Some(ChatNamed {
@@ -132,7 +144,7 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
                 Some((was, at)) if *was == one.said => *at,
                 _ => now,
             };
-            let says = if may_show(one.how.as_ref()) {
+            let says = if one.said_in_this_run && may_show(one.how.as_ref()) {
                 first_line_masked(&one.said)
             } else {
                 None
@@ -197,8 +209,17 @@ fn fits(read: &PhoneRead) -> bool {
     serde_json::to_string(read).is_ok_and(|json| json.len() <= MOST_READ_BYTES)
 }
 
+/// What chat `chat` said last, where this process heard it since the chat's start: none where it
+/// has said nothing yet, and an answer of none where what it said last is an earlier run's.
 fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
-    let said = held.tasks().ledger().last_said(chat).map(str::to_owned);
+    let since = held.chats().started_here_at(chat)?;
+    let mut ledger = held.tasks().ledger();
+    let said = match ledger.last_said_since(chat, since) {
+        Some(said) => Some(said.to_owned()),
+        None if ledger.last_said(chat).is_some() => return None,
+        None => None,
+    };
+    drop(ledger);
     Some(PhoneRead::Report {
         text: match said {
             Some(said) => Some(forphone::masked_for_a_phone(&said)?),
@@ -409,6 +430,7 @@ mod tests {
     fn readable() -> HowItRuns {
         HowItRuns {
             started_by_this_process: true,
+            resumes_an_earlier_conversation: false,
             composed_by_its_host: false,
             sandboxed: true,
             whole: true,
@@ -422,6 +444,7 @@ mod tests {
             chat,
             how,
             said: format!("Chat {chat} is done.\nThe rest."),
+            said_in_this_run: true,
         }
     }
 
@@ -469,6 +492,14 @@ mod tests {
             whole: false,
             ..readable()
         };
+        let resumed = HowItRuns {
+            resumes_an_earlier_conversation: true,
+            ..readable()
+        };
+        let said_before_its_start = Waiting {
+            said_in_this_run: false,
+            ..waiting(7, Some(readable()))
+        };
         let shown = finished(
             vec![
                 waiting(1, Some(readable())),
@@ -476,6 +507,8 @@ mod tests {
                 waiting(3, Some(a_runners)),
                 waiting(4, Some(in_part)),
                 waiting(5, None),
+                waiting(6, Some(resumed)),
+                said_before_its_start,
             ],
             &FirstSeen::default(),
             100,
@@ -491,7 +524,9 @@ mod tests {
                 (2, None),
                 (3, None),
                 (4, None),
-                (5, None)
+                (5, None),
+                (6, None),
+                (7, None)
             ],
             "every finished chat is listed, and only the first says what it said"
         );

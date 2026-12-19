@@ -7,8 +7,9 @@
 //! nothing at all.
 //!
 //! **Only of a chat whose every secret this process saw** ([`may_read`]): one it started itself
-//! since it began, in a sandbox it composed that holds the chat's whole program and keeps every
-//! vault from it, so whatever secret the chat holds came to it through this process.
+//! since it began, without bringing back a conversation an earlier run held, in a sandbox it
+//! composed that holds the chat's whole program and keeps every vault from it, so whatever
+//! secret the chat holds came to it through this process.
 //!
 //! **Nothing is sent where purlis cannot be sure the masks hold.** Each of these makes a text
 //! one no phone is shown, and the phone says to open it on the computer:
@@ -34,6 +35,9 @@ pub struct HowItRuns {
     /// This process started it, since this process began: not a chat it took back from the
     /// session host, whose secrets an earlier process may have handed it.
     pub started_by_this_process: bool,
+    /// Its start brought back a conversation an earlier run held (a Restart, or a relaunch
+    /// after the app restarted or was updated): what it says may repeat what that run held.
+    pub resumes_an_earlier_conversation: bool,
     /// Its host composed it, as a runner composes its chats: this process holds no record of
     /// its sandbox.
     pub composed_by_its_host: bool,
@@ -200,6 +204,7 @@ mod tests {
     fn readable() -> HowItRuns {
         HowItRuns {
             started_by_this_process: true,
+            resumes_an_earlier_conversation: false,
             composed_by_its_host: false,
             sandboxed: true,
             whole: true,
@@ -309,6 +314,15 @@ mod tests {
             ..readable()
         };
         assert!(!may_read(&taken_back, "R1"));
+    }
+
+    #[test]
+    fn a_chat_that_resumed_an_earlier_conversation_may_not_be_read() {
+        let resumed = HowItRuns {
+            resumes_an_earlier_conversation: true,
+            ..readable()
+        };
+        assert!(!may_read(&resumed, "R1"));
     }
 
     #[test]

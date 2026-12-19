@@ -770,6 +770,11 @@ pub struct Ledger {
     /// told to the board the session host keeps, which hands them back to the next window
     /// (#4709). The one source of what a chat waiting on the person said.
     last: HashMap<u32, std::collections::VecDeque<String>>,
+    /// By chat, **when this process heard the newest of `last`** from its harness (#9913): none
+    /// for words a board taken from the session host handed back ([`Self::said_again`]), which
+    /// an earlier process heard. What a phone may read is only what was heard since the chat's
+    /// start ([`Self::last_said_since`]).
+    heard_at: HashMap<u32, std::time::Instant>,
     /// By chat, **the question purlis's MCP server said it asks the person** in the harness's
     /// form (#4710, `ask_operator`), masked by the app before it is kept, until the server says
     /// it is answered, a turn of the person's begins or the chat closes. No turn's message
@@ -1559,6 +1564,7 @@ impl Ledger {
     /// remembered of it, as a task or as an asking chat.
     pub fn forget(&mut self, chat: u32, task_of: Option<(u32, &str)>) {
         self.last.remove(&chat);
+        self.heard_at.remove(&chat);
         self.asking.remove(&chat);
         let entry = self.tasks.remove(&chat);
         // **A report that still waits for the asking chat's next turn is still told of**
@@ -1633,6 +1639,8 @@ impl Ledger {
         if let Some(said) = self.last.remove(&old) {
             self.last.insert(new, said);
         }
+        // Heard before the new number's start, so none of it is what its run said (#9913).
+        self.heard_at.remove(&old);
         if let Some(asking) = self.asking.remove(&old) {
             self.asking.insert(new, asking);
         }
@@ -1746,6 +1754,7 @@ impl Ledger {
             said.pop_front();
         }
         said.push_back(text);
+        self.heard_at.insert(chat, std::time::Instant::now());
     }
 
     /// Task `task` ran `ran` (#1981), masked by the app already. Kept for a task alone, the
@@ -1776,6 +1785,14 @@ impl Ledger {
             .get(&chat)
             .and_then(|said| said.back())
             .map(String::as_str)
+    }
+
+    /// **What chat `chat` said last, where this process heard it after `since`** (#9913): the
+    /// chat's start, for what a phone may read. None for words heard before it, by an earlier
+    /// run or an earlier process.
+    pub fn last_said_since(&mut self, chat: u32, since: std::time::Instant) -> Option<&str> {
+        let _ = (self.heard_at.get(&chat), since);
+        self.last_said(chat)
     }
 
     /// **What this ledger keeps of chats' words, masked again where a vault value was read
