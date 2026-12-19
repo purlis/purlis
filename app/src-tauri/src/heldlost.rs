@@ -96,7 +96,7 @@ pub fn take(root: &Path) -> Vec<Waiting> {
 
 /// The file at `path`, where it is no larger than [`MOST_BYTES`]: read through a limit, so a
 /// file that grows while it is read is refused too.
-fn read_capped(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_capped(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();

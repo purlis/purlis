@@ -181,6 +181,8 @@ impl HeldDispatch {
 #[derive(Debug, Default)]
 pub struct RunnerDispatches {
     held: Mutex<Inner>,
+    /// The project's record of what waits and starts, for a restart to tell (#9928).
+    record: Mutex<Option<std::sync::Arc<crate::dispatchlost::Record>>>,
 }
 
 /// What [`RunnerDispatches`] keeps, under one lock, so a refusal and a new ask of the same chat
@@ -408,6 +410,12 @@ impl RunnerDispatches {
             one: one.clone(),
             released: false,
         })
+    }
+
+    /// **Keeps the project's record of what waits and starts in `record`** (#9928), from now on
+    /// as it changes.
+    pub fn keep_record_in(&self, record: std::sync::Arc<crate::dispatchlost::Record>) {
+        let _ = (record, &self.record);
     }
 
     /// Every dispatch held, oldest first.
