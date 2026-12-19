@@ -820,6 +820,77 @@ fn a_first_send_to_a_runner_is_the_branchs_tip_alone_and_its_commits_still_come_
 }
 
 impl World {
+    /// **The clone `web` is checked out on a `main` left behind**, and its branch `fix-login`,
+    /// far ahead of it, stands in a branch folder (#10018), as purlis's own clone stood when its
+    /// first cut send carried two trees: `fix-login` merges a side line that parts from `main`'s
+    /// history below `main`, so a send of it that stands on `main` alone needs history below it.
+    /// The branch folder, and `main`'s commit, which no send of `fix-login` alone carries.
+    fn a_branch_folder_beside_a_stale_main(&self) -> (PathBuf, String) {
+        let web = self.root.join("workspaces/app/web");
+        git(&web, &["checkout", "-q", "main"]);
+        git(&web, &["checkout", "-q", "-b", "side"]);
+        committed(&web, "side.rs", "fn side() {}\n");
+        git(&web, &["checkout", "-q", "main"]);
+        let stale = committed(&web, "stale.rs", "fn stale() {}\n");
+        git(&web, &["branch", "-q", "-f", "fix-login", "main"]);
+        git(&web, &["checkout", "-q", "fix-login"]);
+        git(&web, &["merge", "-q", "--no-edit", "side"]);
+        committed(&web, "login.rs", "fn log_in() {}\n");
+        git(&web, &["checkout", "-q", "main"]);
+        let folder = self.root.join("workspaces/app/.worktrees/web/fix-login");
+        git(
+            &web,
+            &["worktree", "add", "-q", folder.to_str().unwrap(), "fix-login"],
+        );
+        (folder, stale)
+    }
+}
+
+/// #10018: **a chat's first start in a branch folder sends that branch's tip alone**: the clone's
+/// own checkout, a `main` left months behind, is neither sent nor kept, and the branch goes in
+/// one bundle, cut once, not refused for a base below a stale cut and sent again.
+#[test]
+fn a_first_start_in_a_branch_folder_sends_its_tip_alone_and_no_stale_main_of_the_clone() {
+    let world = World::new();
+    let (folder, stale) = world.a_branch_folder_beside_a_stale_main();
+    let web = world.root.join("workspaces/app/web");
+    let tip = git(&web, &["rev-parse", "fix-login"]);
+
+    let _ = world.sessions.open_named(
+        None,
+        &Named {
+            workspace: Some("app".into()),
+            folder: Some(folder),
+            ..crate::hostedsessions::tests::by_its_names()
+        },
+        Default::default(),
+        &|_| {},
+    );
+
+    let there = world.kept().join("workspaces/app/web");
+    assert_eq!(git(&there, &["rev-parse", "refs/heads/fix-login"]), tip);
+    assert_eq!(
+        git(&there, &["for-each-ref", "--format=%(refname)", "refs/heads/"]),
+        "refs/heads/fix-login",
+        "the clone's own checkout, its stale main, was not sent"
+    );
+    assert_eq!(
+        git(&there, &["cat-file", "-t", &stale]),
+        "commit",
+        "main's commit is in fix-login's history here, so this test can tell it was cut away"
+    );
+    assert_eq!(
+        std::fs::read_to_string(there.join(git(&there, &["rev-parse", "--git-path", "shallow"])))
+            .unwrap_or_default()
+            .lines()
+            .collect::<Vec<_>>(),
+        [tip.as_str()],
+        "the runner holds the tip alone, cut once"
+    );
+    assert_eq!(world.taken.bundles(), 2, "the project's own code, then the tip of web");
+}
+
+impl World {
     /// The clone `web` of `app` holds 256 KiB that does not compress and is sent to the runner,
     /// whose chat then commits there: the clone here, the one there, and that commit.
     fn a_large_clone_worked_in_there(&self) -> (PathBuf, PathBuf, String) {
