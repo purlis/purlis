@@ -669,6 +669,7 @@ fn value(var: &str, handed: Handed, key: &str) -> super::Value {
 fn kibana() -> Tool {
     Tool {
         name: "curl".to_owned(),
+        program: None,
         vault: "logs".to_owned(),
         values: vec![
             value("KIBANA_PASS", Handed::File, "kibana-password"),
@@ -1073,7 +1074,11 @@ fn a_tool_whose_program_runs_what_it_is_told_is_refused_as_found_and_as_its_link
         assert_eq!(resolved.ready, Vec::<Ready>::new(), "{target}");
         assert_eq!(resolved.left.len(), 1, "{target}: {:?}", resolved.left);
         assert!(
-            resolved.left[0].starts_with("devops's tool fetch runs nothing: fetch runs whatever"),
+            // It names the program found, through the link (#6966).
+            resolved.left[0].starts_with(&format!(
+                "devops's tool fetch runs nothing: {} runs whatever",
+                target.to_ascii_lowercase()
+            )),
             "{target}: {:?}",
             resolved.left
         );
