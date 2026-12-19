@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797681543397,
+  "lastUpdate": 1797682007979,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -80850,6 +80850,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0238775,
             "unit": "ms",
             "extra": "median of 5 runs: 101.596, 101.910, 102.024, 102.054, 102.229 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "51e5b51168d897bbaf4930fcf2b4ca56f5962998",
+          "message": "Phone inbox: accept the push amendments (#9767) (#9981)\n\n* Spec: the phone inbox, and ADR 0134: a project has one home (#9754)\n\nThe phone inbox spec (docs/phone-inbox.md), the words home, client and relay in\nCONTEXT.md beside runner, ADR 0134, and ADR 0068 amended for it.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA097S34J5KA664TJFS01A7Y\nPurlis-Persona: steward\n\n* ADR 0135 (proposed): a client reads a snapshot, follows changes from a cursor, and acts once (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home's time on a quiet stream; a reused id with other words is refused (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: a client may reply to a chat's question it was sent whole (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01MA09A8PGRCPB0MP0S4ED62CV\nPurlis-Persona: steward\n\n* ADR 0135: the home enforces the client's limits, and late or repeated actions are bounded (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Spec, ADR 0134 and its terms: marks, offline answers, the phone's key and wording (#9754)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0135 accepted: an Allow is never queued, quiet is per client, and a phone unlocks before acting (#9755)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* ADR 0136 (proposed): a phone is paired once by a code and reaches its home only by its own key (#9758, #9759, #9760)\n\nThreat model, what the home enforces, pairing by QR and a number typed on the computer,\nthe phone's three keys and removal, what listens and when, how a sandboxed chat is kept\nout, and the tests that would prove each rule. Revised after an adversarial review.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MA0ANS6EVS4YVYSEHC78TQ9H\nPurlis-Persona: steward\n\n* ADR 0136 accepted (#9758, #9759, #9760)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n* Phone inbox: accept the push amendments; a wake-up needs the phone's ticket (#9767)\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-5\nPurlis-Chat: 01M9ZEV00VZJP5WE5TC6JKD3ED\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-19T11:23:19Z",
+          "tree_id": "a442c7f66707cbd8e5bb9895ee17d1b3117233d6",
+          "url": "https://github.com/purlis/purlis/commit/51e5b51168d897bbaf4930fcf2b4ca56f5962998"
+        },
+        "date": 1797681991172,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7279505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.709, 0.713, 0.728, 0.729, 0.730 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3929525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.364, 16.375, 16.393, 16.459, 16.567 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5725065,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.664, 101.358, 101.573, 102.344, 102.895 ms"
           }
         ]
       }
