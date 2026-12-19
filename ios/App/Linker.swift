@@ -461,7 +461,9 @@ final class Linker {
     /// may still confirm it.
     private func mayStillBeConfirmed() -> Bool {
         guard let at = pinned?.introducedAt else { return false }
-        return Date().timeIntervalSince(at) < Self.mayStillConfirmFor
+        // A clock set back since gives a time before the introduction: that says nothing.
+        let elapsed = Date().timeIntervalSince(at)
+        return elapsed >= 0 && elapsed < Self.mayStillConfirmFor
     }
 
     /// The connection did not open, or went: try again later.

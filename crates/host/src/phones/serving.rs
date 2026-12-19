@@ -120,6 +120,8 @@ where
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            // Ended first: a removed phone is sent only the outcomes of what it had begun.
+            biased;
             () = linked.ended() => {
                 // What the phone had begun is answered before the link ends: its own removal too.
                 while let Some(done) = at_work.join_next().await {

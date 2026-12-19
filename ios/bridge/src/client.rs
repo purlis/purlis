@@ -647,7 +647,9 @@ impl State {
                     Moved::Nothing {} => {}
                     Moved::Finished(finished) => {
                         view.finished.retain(|one| one.chat != finished.chat);
-                        view.finished.insert(0, *finished);
+                        view.finished.push(*finished);
+                        // Newest first, as the snapshot has it, whatever order changes come in.
+                        view.finished.sort_by_key(|one| std::cmp::Reverse(one.at));
                     }
                     Moved::FinishedGone { chat } => view.finished.retain(|one| one.chat != chat),
                     Moved::Marks(marks) => view.marks = marks,
