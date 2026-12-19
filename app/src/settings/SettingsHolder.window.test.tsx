@@ -70,7 +70,7 @@ const LAYOUT: LaidOut = {
 };
 
 /** A tab window of {@link ONE}, as the core draws it, and what it asked. */
-async function aTabWindow() {
+async function aTabWindow(holder: () => unknown = () => "main") {
   mockWindows("window-1");
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   const listeners = new Map<string, number[]>();
@@ -100,7 +100,7 @@ async function aTabWindow() {
     if (cmd === "chats_that_would_not_start") return [];
     if (cmd === "recent_planes") return { planes: [], dropped: [], forgetful: null };
     if (cmd === "extensions_on") return [];
-    if (cmd === "ask_settings_in_holder") return "main";
+    if (cmd === "ask_settings_in_holder") return holder();
     return null;
   });
   render(<App />);
@@ -126,6 +126,20 @@ declare global {
 const cover = () => screen.queryByRole("region", { name: "Settings" });
 
 describe("in a tab window", () => {
+  it("says so when the holder could not be asked", async () => {
+    const { say } = await aTabWindow(() => {
+      throw new Error("No window holds that project.");
+    });
+
+    say("settings-asked");
+
+    // Said aloud, and kept with the window's results (#3344).
+    await waitFor(() =>
+      expect(screen.getByTestId("said-aloud")).toHaveTextContent("No window holds that project."),
+    );
+    expect(cover()).toBeNull();
+  });
+
   it("⌘, asks the window holding the project, and shows no Settings here", async () => {
     const { say, holderAsked } = await aTabWindow();
 

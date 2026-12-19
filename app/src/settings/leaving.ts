@@ -36,3 +36,6 @@ export function hearLeaving(hear: (ask: LeavingAsk) => void): () => void {
     hearing.delete(hear);
   };
 }
+
+/** How long an ask that left Settings waits for its project to offer its row, then is dropped. */
+export const LEAVING_PATIENCE = 10_000;

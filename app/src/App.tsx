@@ -117,7 +117,12 @@ import { SettingsCover } from "./settings/Cover";
 import { levelOf, linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
 import { enterSettings, PATIENCE } from "./settings/entering";
 import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
-import { hearLeaving, leaveSettingsFor, type LeavingAsk } from "./settings/leaving";
+import {
+  hearLeaving,
+  LEAVING_PATIENCE,
+  leaveSettingsFor,
+  type LeavingAsk,
+} from "./settings/leaving";
 import {
   hearSettingsShown,
   SETTINGS_ASKED_HERE,
@@ -1354,8 +1359,7 @@ function App() {
         const place = settingsPlace(level, plane, workspace);
         const link = at.link;
         if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
-        if (plane !== undefined && plane !== inFrontNow.current)
-          setShowing({ at: "plane", plane });
+        if (plane !== undefined && plane !== inFrontNow.current) setShowing({ at: "plane", plane });
         setSettings({ level, plane, workspace, link, origin: at.origin, shows: true });
         enterSettings(place);
       };
@@ -1391,7 +1395,12 @@ function App() {
       if (tabWindowNumber !== undefined && plane !== undefined) {
         void commands
           .askSettingsInHolder(inTheHolder({ ...at, origin }, plane))
-          .catch(() => undefined);
+          .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
+          .then((asked) => {
+            // Nothing shows here, so a refusal is said, never dropped (docs/ui-copy.md).
+            if (asked.status === "error")
+              setReport({ from: "settings.holder", refused: true, words: asked.error });
+          });
         return;
       }
       closeTheSwitch();
@@ -1424,6 +1433,18 @@ function App() {
    * window: a later ask takes its place, and a retarget before it runs drops it.
    */
   const [leaving, setLeaving] = useState<LeavingAsk>();
+  /** Under Settings, closes it first; then brings `plane` to the front and runs `open` there. */
+  const leaveSettingsToOpen = useCallback(
+    (plane: string, open: () => void) =>
+      leaveSettingsFor({
+        plane,
+        go: () => {
+          setShowing({ at: "plane", plane });
+          open();
+        },
+      }),
+    [],
+  );
   useEffect(
     () =>
       hearLeaving((ask) => {
@@ -1463,21 +1484,13 @@ function App() {
       openSettings: (plane: string) => showSettings({ level: "project", plane }),
       // Saving and Pool setup are tabs: under Settings, each closes it first (`leaving.ts`).
       openSaving: (plane: string) =>
-        leaveSettingsFor({
-          plane,
-          go: () => {
-            setShowing({ at: "plane", plane });
-            setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-          },
-        }),
+        leaveSettingsToOpen(plane, () =>
+          setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
+        ),
       openPoolSetup: (plane: string) =>
-        leaveSettingsFor({
-          plane,
-          go: () => {
-            setShowing({ at: "plane", plane });
-            setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-          },
-        }),
+        leaveSettingsToOpen(plane, () =>
+          setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
+        ),
       // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
       // else the project's (the plane root is not a workspace), else You with no project.
       showSettingsAtFocus: () => {
@@ -1494,7 +1507,15 @@ function App() {
       openYourSettings: () => showSettings({ level: "you" }),
       quit: () => void commands.askToQuit().catch(() => undefined),
     }),
-    [closeProject, leaveSettings, moveProject, pinProject, retryProject, toggleFocusMode],
+    [
+      closeProject,
+      leaveSettings,
+      leaveSettingsToOpen,
+      moveProject,
+      pinProject,
+      retryProject,
+      toggleFocusMode,
+    ],
   );
 
   /**
@@ -1812,11 +1833,12 @@ function App() {
   /** **Settings covers the window** (#10011): it shows, and there is a project under it. */
   const covered = settings.shows && inFront !== undefined;
   // The ask that left Settings runs once its project is in front again, settled, and offers its
-  // row; another project in front first drops it (`leaving` above).
+  // row; another project in front first drops it, and so does Settings shown again
+  // (`leaving` above).
   const leavingReport = leaving === undefined ? undefined : reports[leaving.plane];
   useEffect(() => {
-    if (leaving === undefined || settings.shows) return;
-    if (inFront !== leaving.plane) return setLeaving(undefined);
+    if (leaving === undefined) return;
+    if (settings.shows || inFront !== leaving.plane) return setLeaving(undefined);
     if (leavingReport?.settled !== true) return;
     const row = leaving.row;
     if (row !== undefined && !leavingReport.offers.some((one) => one.id === row && one.available))
@@ -1824,6 +1846,15 @@ function App() {
     setLeaving(undefined);
     leaving.go();
   }, [leaving, leavingReport, settings.shows, inFront]);
+  // A row its project never offers (a chat with no row here) is not waited for for ever.
+  useEffect(() => {
+    if (leaving === undefined) return;
+    const drop = setTimeout(
+      () => setLeaving((was) => (was === leaving ? undefined : was)),
+      LEAVING_PATIENCE,
+    );
+    return () => clearTimeout(drop);
+  }, [leaving]);
   /**
    * **The workspace Settings offers, and the level it shows**: the workspace asked for in the
    * project in front, else that project's focused workspace (the rail moved the target since:
@@ -1924,10 +1955,14 @@ function App() {
    * under Settings. Kept as React keeps a value from the last draw: set again as Settings comes
    * and goes, so a result from before it showed is not said in it.
    */
-  const [saidAtEntry, setSaidAtEntry] = useState<{ shows: boolean; said?: Said }>({
-    shows: false,
-  });
-  if (saidAtEntry.shows !== settings.shows) setSaidAtEntry({ shows: settings.shows, said });
+  const [saidAtEntry, setSaidAtEntry] = useState<{
+    shows: boolean;
+    front: string | undefined;
+    said?: Said;
+  }>({ shows: false, front: undefined });
+  // Taken again when the rail changes the project: its last answer is from before, too.
+  if (saidAtEntry.shows !== settings.shows || saidAtEntry.front !== inFront)
+    setSaidAtEntry({ shows: settings.shows, front: inFront, said });
   const saidInSettings =
     settings.shows && said !== undefined && said !== saidAtEntry.said && said !== closedSaid
       ? said
@@ -2780,18 +2815,13 @@ function App() {
     const plane = inFrontNow.current;
     if (plane === undefined) return;
     // Under Settings, it closes Settings first (spec #9987 story 43; `settings/leaving.ts`).
-    leaveSettingsFor({
-      plane,
-      go: () => {
-        setShowing({ at: "plane", plane });
-        setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
-    });
-  }, []);
+    leaveSettingsToOpen(plane, () => setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })));
+  }, [leaveSettingsToOpen]);
   // **⇧⌘I under Settings** (spec #9987 story 43): the project view that hears it is covered, so
   // the window hears it, and it closes Settings and opens the Asks as the hand does.
+  const coversAProject = settings.shows && inFront !== undefined;
   useEffect(() => {
-    if (!settings.shows) return;
+    if (!coversAProject) return;
     const key = (e: KeyboardEvent) => {
       if (!isKey(e, "view.asks") || inADialog()) return;
       e.preventDefault();
@@ -2800,7 +2830,7 @@ function App() {
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [settings.shows, openInbox]);
+  }, [coversAProject, openInbox]);
   /**
    * **A clicked notification lands on the Inbox at its chat's group** (#1694, I-7): its project
    * brought to the front, at the first chat it counted that still has something waiting there
@@ -2814,27 +2844,19 @@ function App() {
       if (to.update !== undefined) {
         const { update } = to;
         // Under Settings, it closes Settings first (#10012, `settings/leaving.ts`).
-        leaveSettingsFor({
-          plane,
-          go: () => {
-            setShowing({ at: "plane", plane });
-            setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, update }));
-          },
-        });
+        leaveSettingsToOpen(plane, () =>
+          setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, update })),
+        );
         return;
       }
       const asks = registry.held[plane] ?? [];
       const session = landsOn(to, (chat) => asks.some((ask) => ask.session === chat));
       if (session === undefined) return;
-      leaveSettingsFor({
-        plane,
-        go: () => {
-          setShowing({ at: "plane", plane });
-          setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session }));
-        },
-      });
+      leaveSettingsToOpen(plane, () =>
+        setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session })),
+      );
     },
-    [registry.held],
+    [registry.held, leaveSettingsToOpen],
   );
   useNotificationLanding(landOnNotified);
   /** The projects whose view has a close or a "Who draws it?" question up (#2761). */
