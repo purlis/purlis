@@ -13,7 +13,8 @@ import {
 import { Choice, Field, SettingActions, SettingRow } from "./components";
 import type { PlaneId } from "../bindings";
 import type { Driven, EntryOp, EntryReferrer, EntryRefused, EntryRefusal } from "./driver";
-import { askSettingsLink, referrerElsewhere } from "./links";
+import { referrerElsewhere } from "./links";
+import { showSettingsLink } from "./show";
 import { OutLink } from "./OutLink";
 import type { Collection, CollectionEntry, EntryField, Setting } from "./groups";
 import { HostStatus } from "../ui/badge/Badge";
@@ -544,7 +545,7 @@ function ReferrerLink({
       <Button
         size="sm"
         onPress={() =>
-          elsewhere === undefined ? onGo(group ?? "") : askSettingsLink(plane, elsewhere.link)
+          elsewhere === undefined ? onGo(group ?? "") : showSettingsLink(elsewhere.link, plane)
         }
       >
         Fix it in Settings

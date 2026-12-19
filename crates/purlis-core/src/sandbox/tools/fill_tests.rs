@@ -180,3 +180,58 @@ fn a_fill_line_armed_by_any_road_is_never_run() {
     .expect_err("never run");
     assert!(refused.contains("browser_fill_secret"), "{refused}");
 }
+
+#[test]
+fn always_on_a_fill_notice_beside_a_tool_one_in_case_leaves_both_lines_working() {
+    // #9986: the press used to write `token` beside `Token`, and the next read refused both.
+    let text = r#"[sandbox.personas.qa.tools]
+Token = { vault = "qa", key = "token", as = "T env" }
+"#;
+    let (name, table) =
+        crate::secretfill::line(text, "qa", "qa", "token", "https://dash.example.test")
+            .expect("a line Always writes");
+    assert_eq!(
+        name, "token-2",
+        "a name the persona has in another case is taken"
+    );
+    let written =
+        crate::loginask::with_tool_line(text, "qa", &name, &table).expect("the line written");
+    let top: toml::Value = toml::from_str(&written).expect("TOML");
+    let (tools, refused) = keyed(
+        top["sandbox"]["personas"]["qa"].get("tools"),
+        HERE,
+        "charter.toml",
+        &["sandbox", "personas", "qa"],
+    );
+    let refused: Vec<String> = refused.into_iter().map(|one| one.why).collect();
+    assert_eq!(refused, Vec::<String>::new(), "{written}");
+    let mut names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Token", "token-2"]);
+}
+
+#[test]
+fn a_fill_line_folds_with_no_tool_one_in_case_and_a_browser_login_does() {
+    // A fill line writes no shim, so `token` beside `Token` collides with nothing.
+    let (tools, refused) = read(
+        r#"tools = {
+            Token = { vault = "qa", key = "token", as = "T env" },
+            token = { vault = "qa", key = "token", fill = "https://dash.example.test" } }"#,
+    );
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(tools.len(), 2, "{tools:?}");
+    // A browser login writes one, which says how to ask for it, so the two are one file.
+    let (tools, refused) = read(
+        r#"tools = {
+            Token = { vault = "qa", key = "token", as = "T env" },
+            token = { vault = "qa", browser = "https://shop.example.test/login", key = "pw" } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(
+        refused
+            .iter()
+            .all(|why| why.contains("differs only in case")),
+        "{refused:?}"
+    );
+}

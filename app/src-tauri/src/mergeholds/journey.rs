@@ -42,6 +42,11 @@ use super::{MergeHolds, Project, answer_within};
 
 /// The chat whose route held the enqueue.
 const SESSION: u32 = 7;
+/// Its lasting id (ADR 0066), which a restart keeps though its number changes (#9957).
+const SESSION_ID: &str = "01JFB7AAAAAAAAAAAAAAAAAAAA";
+/// Another chat of the project, which asks for the same request in some journeys (#9957).
+const OTHER: u32 = 8;
+const OTHER_ID: &str = "01JFB8BBBBBBBBBBBBBBBBBBBB";
 const REPO: &str = "acme/app";
 
 /// The fake, asked in-process as the native transport would ask github.com.
@@ -97,10 +102,14 @@ struct Journey {
     root: PathBuf,
     clone: PathBuf,
     holds: MergeHolds,
+    /// Where the holds keep the requests in a merge queue, so a restart reads them back (#9957).
+    kept: purlis_core::mergequeued::Store,
+    /// The chats open now, by number and lasting id.
+    open: Mutex<Vec<(u32, String)>>,
     /// What the chat's Chat log was told, in order.
     recorded: Mutex<Vec<Stop>>,
-    /// What the chat was told on its next turn, in order.
-    told: Mutex<Vec<purlis_core::askoutcome::Outcome>>,
+    /// What each chat was told on its next turn, in order.
+    told: Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>,
 }
 
 impl Journey {
@@ -123,16 +132,49 @@ impl Journey {
         let row = json!({"path_with_namespace": REPO, "forge": "github",
                          "web_url": "https://github.com/acme/app"});
         std::fs::write(inventory, json!({"repos": [row]}).to_string()).unwrap();
+        let kept = purlis_core::mergequeued::Store::at(top.join("merge-queued"));
         Journey {
             _dir: dir,
             fake,
             over,
+            holds: MergeHolds::kept(Some(kept.clone()), &root),
+            kept,
             root,
             clone,
-            holds: MergeHolds::default(),
+            open: Mutex::new(vec![
+                (SESSION, SESSION_ID.to_owned()),
+                (OTHER, OTHER_ID.to_owned()),
+            ]),
             recorded: Mutex::default(),
             told: Mutex::default(),
         }
+    }
+
+    /// **The app restarts** (#9957): the holds are read back from where they were kept, and the
+    /// chats open now are `open`, each by its number in the new run and its lasting id. What
+    /// the chats were told before is forgotten.
+    fn restarted(&mut self, open: &[(u32, &str)]) {
+        self.holds = MergeHolds::kept(Some(self.kept.clone()), &self.root);
+        *self.open.lock().unwrap() = open
+            .iter()
+            .map(|(session, id)| (*session, (*id).to_owned()))
+            .collect();
+        self.told.lock().unwrap().clear();
+    }
+
+    /// The forge's merge queue writes its group and, with no checks to wait for, merges it.
+    fn queue_merges(&self, number: u64) -> String {
+        for _ in 0..3 {
+            self.fake
+                .clock()
+                .advance(std::time::Duration::from_secs(60));
+            let _ = self.queued();
+        }
+        assert!(self.queued().is_empty(), "the queue merged it");
+        self.worked_out(number)["merge_commit_sha"]
+            .as_str()
+            .expect("the fake names the merge commit")
+            .to_owned()
     }
 
     fn backend(&self, on: &OnForge) -> Box<dyn ForgeBackend> {
@@ -175,6 +217,11 @@ impl Journey {
 
     /// The enqueue of request `number` pinned to `head`, as the forge route hands it over.
     fn enqueue(&self, number: u64, head: &str) -> (Answer, String) {
+        self.enqueue_by(SESSION, number, head)
+    }
+
+    /// [`Self::enqueue`], held on chat `session`'s route.
+    fn enqueue_by(&self, session: u32, number: u64, head: &str) -> (Answer, String) {
         let Requested::Merge(request) = Requested::land_of(
             Repo::try_from(REPO).unwrap(),
             number,
@@ -184,7 +231,7 @@ impl Journey {
             unreachable!("a land is a merge request")
         };
         let ask = MergeAsk {
-            chat: SESSION,
+            chat: session,
             request: request.clone(),
             cwd: self.clone.display().to_string(),
         };
@@ -218,13 +265,28 @@ impl Journey {
     /// The press of the ask's Enqueue as the window's command runs it, digest and all, so the
     /// chat is told what it did (#9920).
     fn pressed_as_the_window(&self, number: u64, head: &str) -> Result<(), String> {
+        self.pressed_by_the_window_for(SESSION, number, head)
+    }
+
+    /// [`Self::pressed_as_the_window`], on chat `session`'s ask.
+    fn pressed_by_the_window_for(
+        &self,
+        session: u32,
+        number: u64,
+        head: &str,
+    ) -> Result<(), String> {
         let number = u32::try_from(number).unwrap();
-        super::reread(self, SESSION, REPO, number, head, Reread::AsksOnceMore)?;
-        let waits = self.holds.every()[0].clone();
+        super::reread(self, session, REPO, number, head, Reread::AsksOnceMore)?;
+        let waits = self
+            .holds
+            .every()
+            .into_iter()
+            .find(|one| one.session == session)
+            .expect("the chat's ask waits");
         let backend_of = |on: &OnForge| self.backend(on);
         super::pressed_in(
             self,
-            SESSION,
+            session,
             REPO,
             number,
             head,
@@ -237,11 +299,17 @@ impl Journey {
 
     /// What the chat was told, in turn: every telling is of the journey's request.
     fn told(&self, number: u64) -> Vec<purlis_core::askoutcome::Answer> {
+        self.told_to(SESSION, number)
+    }
+
+    /// What chat `session` was told, in turn: every telling is of the journey's request.
+    fn told_to(&self, session: u32, number: u64) -> Vec<purlis_core::askoutcome::Answer> {
         self.told
             .lock()
             .unwrap()
             .iter()
-            .map(|outcome| {
+            .filter(|(chat, _)| *chat == session)
+            .map(|(_, outcome)| {
                 assert_eq!(
                     outcome.about,
                     purlis_core::askoutcome::About::Merge {
@@ -269,7 +337,23 @@ impl Project for Journey {
         &self.root
     }
     fn is_open(&self, chat: u32) -> bool {
-        chat == SESSION
+        self.open
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(open, _)| *open == chat)
+    }
+    fn id_of(&self, chat: u32) -> Option<String> {
+        let open = self.open.lock().unwrap();
+        open.iter()
+            .find(|(open, _)| *open == chat)
+            .map(|(_, id)| id.clone())
+    }
+    fn session_of_id(&self, id: &str) -> Option<u32> {
+        let open = self.open.lock().unwrap();
+        open.iter()
+            .find(|(_, open)| open == id)
+            .map(|(chat, _)| *chat)
     }
     fn allow(&self, _chat: u32) -> Result<(), String> {
         Ok(())
@@ -297,8 +381,8 @@ impl Project for Journey {
         self.recorded.lock().unwrap().push(stop);
     }
     fn keep_update(&self, _chat: u32, _key: String, _says: String) {}
-    fn tell_chat(&self, _chat: u32, outcome: purlis_core::askoutcome::Outcome) {
-        self.told.lock().unwrap().push(outcome);
+    fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome) {
+        self.told.lock().unwrap().push((chat, outcome));
     }
     fn moved(&self) {}
     fn queue_unread_moved(&self, _refused: Option<super::QueuedUnread>) {}
@@ -476,15 +560,9 @@ fn a_press_of_a_held_enqueue_whose_base_conflicts_since_it_was_asked_puts_the_as
         "its Chat log says the forge put it away"
     );
     assert_eq!(
-        *journey.told.lock().unwrap(),
-        vec![purlis_core::askoutcome::Outcome {
-            about: purlis_core::askoutcome::About::Merge {
-                repo: REPO.to_owned(),
-                number,
-            },
-            answer: purlis_core::askoutcome::Answer::Conflicts {
-                base: "main".to_owned(),
-            },
+        journey.told(number),
+        [purlis_core::askoutcome::Answer::Conflicts {
+            base: "main".to_owned(),
         }],
         "the chat is told to take its base first"
     );
@@ -551,11 +629,13 @@ fn a_held_enqueue_asked_again_once_it_conflicts_says_the_ask_already_waiting_wou
     );
 }
 
-/// #9920: a request a press queued names its chat only once the chat was told it is queued, so a
-/// watch round between the forge taking it and that telling never tells the chat how the queue
-/// ended before it was told it is queued.
+/// #9957, 4: a request a press queued names its chat only once the chat was told it is queued,
+/// so a watch round between the forge taking it and that telling tells the chat nothing yet; and
+/// once the chat is told it is queued, it is told how the queue ended, which the watch saw before
+/// it was named. Red where that end was lost.
 #[test]
-fn a_watch_before_the_queued_telling_tells_the_chat_nothing() {
+fn a_merge_the_watch_saw_before_the_queued_telling_is_told_after_it() {
+    use purlis_core::askoutcome::Answer as Told;
     purlis_core::unsteered!();
     let journey = Journey::new();
     let (number, head) = journey.a_pull_request();
@@ -565,21 +645,168 @@ fn a_watch_before_the_queued_telling_tells_the_chat_nothing() {
 
     // The forge takes it, and the press has not told the chat yet.
     journey.pressed(number, &head).expect("the press enqueues");
-    for _ in 0..3 {
-        journey
-            .fake
-            .clock()
-            .advance(std::time::Duration::from_secs(60));
-        let _ = journey.queued();
-    }
-    assert!(journey.queued().is_empty(), "the queue merged it");
+    let commit = journey.queue_merges(number);
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+    assert!(
+        journey.told(number).is_empty(),
+        "nothing before the queued telling: {:?}",
+        journey.told(number)
+    );
+
+    // The press's own end: the chat is told it is queued, and named for its end.
+    let key = MergeKey {
+        repo: Repo::try_from(REPO).unwrap(),
+        number,
+        head: HeadSha::try_from(head.clone()).unwrap(),
+        base: "main".try_into().unwrap(),
+    };
+    let on = OnForge {
+        forge: Forge {
+            kind: purlis_core::forge::Kind::GitHub,
+            host: "github.com".to_owned(),
+        },
+        path: REPO.to_owned(),
+    };
+    super::told_queued(&journey, SESSION, &key, &on);
+    super::watched_once(&journey);
+
+    assert_eq!(
+        journey.told(number),
+        [
+            Told::Queued {
+                base: "main".to_owned()
+            },
+            Told::Merged {
+                base: "main".to_owned(),
+                commit: Some(commit),
+                by_queue: true,
+            }
+        ],
+        "queued, then the merge the watch saw, once"
+    );
+}
+
+/// #9957, 1: the chat whose press queued a request is told how the queue ended though the app
+/// restarted in between, by its lasting id: the chat is numbered anew in the new run, and the
+/// number it had is another chat's now, which is told nothing. Red where the queue was read back
+/// naming no chat.
+#[test]
+fn a_queued_merge_is_told_to_its_chat_once_after_a_restart() {
+    use purlis_core::askoutcome::Answer as Told;
+    purlis_core::unsteered!();
+    let mut journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    assert!(matches!(
+        journey.enqueue(number, &head).0,
+        Answer::MergeHeld { .. }
+    ));
+    journey
+        .pressed_as_the_window(number, &head)
+        .expect("the press enqueues");
+    assert_eq!(
+        journey.told(number),
+        [Told::Queued {
+            base: "main".to_owned()
+        }]
+    );
+
+    // The chat comes back as number 12; number 7 is another chat now.
+    journey.restarted(&[(SESSION, "01JFB9CCCCCCCCCCCCCCCCCCCC"), (12, SESSION_ID)]);
+    let commit = journey.queue_merges(number);
     super::watched_once(&journey);
     super::watched_once(&journey);
 
+    let merged = Told::Merged {
+        base: "main".to_owned(),
+        commit: Some(commit),
+        by_queue: true,
+    };
+    assert_eq!(
+        journey.told_to(12, number),
+        [merged],
+        "told it merged, once"
+    );
     assert!(
-        journey.told(number).is_empty(),
-        "{:?}",
-        journey.told(number)
+        journey.told_to(SESSION, number).is_empty(),
+        "the chat numbered as it was is told nothing"
+    );
+}
+
+/// #9957, 1: a queued request whose chat is not open after a restart tells nobody when it merges.
+#[test]
+fn a_queued_merge_whose_chat_did_not_come_back_after_a_restart_tells_nobody() {
+    purlis_core::unsteered!();
+    let mut journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    assert!(matches!(
+        journey.enqueue(number, &head).0,
+        Answer::MergeHeld { .. }
+    ));
+    journey
+        .pressed_as_the_window(number, &head)
+        .expect("the press enqueues");
+
+    journey.restarted(&[(SESSION, "01JFB9CCCCCCCCCCCCCCCCCCCC")]);
+    journey.queue_merges(number);
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+
+    assert!(journey.told.lock().unwrap().is_empty());
+    assert!(journey.holds.queued().is_empty(), "let go all the same");
+}
+
+/// #9957, 2: two chats asked to queue one request. The person's press of the first's queues it;
+/// the watch finds it queued for the second's ask and puts that ask away; once it merges, each
+/// chat is told so, once. Red where the second's finding took the first chat's place.
+#[test]
+fn two_chats_queued_on_one_request_are_each_told_its_merge_once() {
+    use purlis_core::askoutcome::Answer as Told;
+    use purlis_core::askoutcome::PutAwayBy;
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    let (number, head) = journey.a_pull_request();
+    journey.worked_out(number);
+    for chat in [SESSION, OTHER] {
+        assert!(matches!(
+            journey.enqueue_by(chat, number, &head).0,
+            Answer::MergeHeld { .. }
+        ));
+    }
+    assert_eq!(journey.holds.every().len(), 2, "each chat's ask waits");
+
+    journey
+        .pressed_by_the_window_for(SESSION, number, &head)
+        .expect("the press enqueues");
+    super::watched_once(&journey);
+    let commit = journey.queue_merges(number);
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+
+    let merged = Told::Merged {
+        base: "main".to_owned(),
+        commit: Some(commit),
+        by_queue: true,
+    };
+    assert_eq!(
+        journey.told_to(SESSION, number),
+        [
+            Told::Queued {
+                base: "main".to_owned()
+            },
+            merged.clone()
+        ]
+    );
+    assert_eq!(
+        journey.told_to(OTHER, number),
+        [
+            Told::PutAway {
+                by: PutAwayBy::AlreadyQueued
+            },
+            merged
+        ]
     );
 }
 

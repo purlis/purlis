@@ -125,7 +125,10 @@ export function PassOnTasks({
           <Button
             size="sm"
             aria-label={`Cancel task ${inertly(one.name)}`}
-            isDisabled={busy}
+            // Unavailable while the core answers, never disabled: a disabled button loses the
+            // keyboard in WebKit when a frame is drawn before it is enabled again (#9850).
+            aria-disabled={busy || undefined}
+            aria-busy={busy}
             onPress={(press) => {
               if (mayAct(press.target)) cancel(one.id);
             }}

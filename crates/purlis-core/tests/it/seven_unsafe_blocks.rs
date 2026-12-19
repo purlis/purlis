@@ -636,15 +636,27 @@ fn uniffi_generates_code_in_the_iphone_bridge_alone() {
 
 /// What the bridge depends on, by name: UniFFI, whose macros generate its FFI, and crates
 /// whose own code is theirs. Another is a change to this list, and a review of what it writes.
-const BRIDGE_DEPENDENCIES: [&str; 4] = [
+/// Besides UniFFI's, the only macros of these the bridge expands are serde's and thiserror's
+/// derives, whose generators write no `unsafe`.
+const BRIDGE_DEPENDENCIES: [&str; 13] = [
+    "base64",
+    "getrandom",
+    "httparse",
     "purlis-client-protocol",
+    "serde",
     "serde_json",
+    "sha1",
+    "sha2",
+    "snow",
     "thiserror",
+    "tungstenite",
     "uniffi",
+    "zeroize",
 ];
 
-/// What the bridge's tests depend on, by name.
-const BRIDGE_DEV_DEPENDENCIES: [&str; 1] = ["p256"];
+/// What the bridge's tests depend on, by name. Of these, only `#[tokio::test]` expands in the
+/// bridge, and its generator writes no `unsafe`.
+const BRIDGE_DEV_DEPENDENCIES: [&str; 3] = ["p256", "purlis-session-protocol", "tokio"];
 
 /// The iPhone app's workspace manifest and its bridge's, as they are on disk.
 fn iphone_manifests() -> (String, String) {

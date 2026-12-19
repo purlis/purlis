@@ -355,8 +355,10 @@ pub fn line(
         .and_then(|it| it.get(persona))
         .and_then(|it| it.get(crate::sandbox::tools::KEY))
         .and_then(toml::Value::as_table);
+    // A name the persona has in another case is taken too (#9986): two tools one in case are
+    // both refused where either writes a shim.
     let name = fill::name_for(key, &|name| {
-        tools.is_some_and(|tools| tools.contains_key(name))
+        tools.is_some_and(|tools| tools.keys().any(|it| it.eq_ignore_ascii_case(name)))
     })?;
     let mut table = toml_edit::InlineTable::new();
     table.insert("vault", vault.into());

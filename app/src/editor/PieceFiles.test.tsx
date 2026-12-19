@@ -10,7 +10,7 @@ import type { BranchChanged, ChangeMark, FolderEntry, PieceFile, PlaneId } from 
 import { PieceFileTab, PieceFilesTab } from "./PieceFiles";
 import { jumpTo } from "../fileJump";
 import { forgetYourEditor, setYourEditor } from "../yourEditor";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "../settings/links";
+import { hearSettingsShown, type SettingsAt } from "../settings/show";
 import { REVEAL_SAID, type Offer } from "../actions";
 import { forgetLastRead, KEPT, lastRead, readAt } from "./lastRead";
 import { forgetSvgProbe } from "./imagePreview";
@@ -735,9 +735,8 @@ describe("open in your editor (RC-20)", () => {
 
   it("links the ask for an editor to Settings' Editor group (#1201)", async () => {
     core({ "a.txt": { kind: "text", text: "hello\n" } });
-    const asked: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => asked.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const asked: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => asked.push(at));
     try {
       render(<PieceFileTab plane={PLANE} cut={CUT} path="a.txt" />);
       await userEvent.click(await button());
@@ -745,10 +744,10 @@ describe("open in your editor (RC-20)", () => {
       await userEvent.click(await screen.findByRole("button", { name: "Choose your editor" }));
 
       expect(asked).toEqual([
-        { plane: PLANE, link: { group: "you.editor", setting: "you.editor.yours" } },
+        { level: "you", plane: PLANE, link: { group: "you.editor", setting: "you.editor.yours" } },
       ]);
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 
