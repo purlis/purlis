@@ -517,3 +517,20 @@ fn a_tasks_end_is_the_persons_while_its_dispatchers_own_end_is_held_on_it() {
     assert!(!board.held(2), "{}", seen(&board, 2));
     assert_eq!(board.needs_you(), [2], "one of the two is the person's");
 }
+
+#[test]
+fn by_the_record_a_task_held_on_its_dispatcher_is_raised_whatever_ends_the_dispatchers_turn() {
+    let record = a_record_holding(&[(1, None), (2, Some((1, false)))]);
+    let mut board = a_board_with(&[1, 2]);
+    heard_by(&mut board, &record, 1, Event::UserPromptSubmit);
+    a_turn_by(&mut board, &record, 2);
+    assert!(board.held(2), "{}", seen(&board, 2));
+
+    // An API error ends the dispatcher's turn, in place of its `Stop`.
+    heard_by(&mut board, &record, 1, Event::StopFailure);
+
+    assert!(!board.held(2), "{}", seen(&board, 2));
+    let mut raised = board.needs_you();
+    raised.sort_unstable();
+    assert_eq!(raised, [1, 2]);
+}
