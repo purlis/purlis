@@ -1150,13 +1150,14 @@ const LINES_UNPLACED: &str = "A quote in it is never closed, or it ends in a bac
 /// of, spelled as one through quotes and backslashes, and that command's words; a word the shell
 /// fills in beside them; or an ANSI-C quotation. `runs`
 /// is `cmd` without the heredoc bodies no shell runs: a script that lexes once those are taken
-/// out (a commit message in a heredoc) is read as before.
-fn lines_unplaced_may_publish(cmd: &str, runs: &str) -> bool {
+/// out (a commit message in a heredoc) is read as before. `as_written` says `cmd` is the text the
+/// floor was handed, not one of its own readings of it.
+fn lines_unplaced_may_publish(cmd: &str, runs: &str, as_written: bool) -> bool {
     let heredoc = cmd.contains("<<") && cmd.contains('#');
     if !heredoc && !cmd.contains("\\\\\n") {
         return false;
     }
-    if !may_name_a_held_verb(cmd) {
+    if !may_name_a_held_verb(cmd, as_written) {
         return false;
     }
     let unlexed = |runs: &str| shellseg::lex(&shellseg::unbacktick(runs)).is_err();
@@ -1184,9 +1185,11 @@ fn lines_unplaced_may_publish(cmd: &str, runs: &str) -> bool {
 ///   words ([`a_fill_may_name_a_held_command`]), as the placed floor reads a filled-in program,
 ///   noun or verb as unreadable.
 /// - **An ANSI-C quotation that holds an escape** ([`an_ansi_c_escape`]), which the shell
-///   decodes, so no substring of the text as written names what it spells.
-fn may_name_a_held_verb(cmd: &str) -> bool {
-    if an_ansi_c_escape(cmd) {
+///   decodes, so no substring of the text as written names what it spells; asked only of the
+///   text `as_written`, as the floor's own readings of it, a level in, have decoded each
+///   quotation already and spell some characters back as one.
+fn may_name_a_held_verb(cmd: &str, as_written: bool) -> bool {
+    if as_written && an_ansi_c_escape(cmd) {
         return true;
     }
     let held = held_by_words();
@@ -1367,8 +1370,11 @@ fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
         }
         let toks: Vec<&str> = line.split_whitespace().collect();
         let mut line_words = None;
+        // How many backticks the words so far hold: an odd count leaves a substitution open.
+        let mut backticks = 0;
         (0..toks.len()).any(|i| {
             let tok = toks[i];
+            backticks += tok.matches('`').count();
             if tok.starts_with('-') {
                 return false;
             }
@@ -1376,7 +1382,18 @@ fn a_fill_may_name_a_held_command(cmd: &str, held: &[HeldByWords]) -> bool {
             let a_held_program = held
                 .iter()
                 .any(|command| command.programs.contains(&program.as_str()));
-            if a_held_program && command_words_after(&toks, i).take(2).any(fills) {
+            // A program inside an open backtick substitution (or a code span in prose, which
+            // reads the same) is followed by the backtick that closes it, which fills nothing in
+            // for it: a substitution nests inside one only as an escaped backtick (`\``).
+            let inside = backticks % 2 == 1;
+            let fills_for_it = |word: &str| {
+                if inside {
+                    word.contains("\\`") || fills(&word.replace('`', ""))
+                } else {
+                    fills(word)
+                }
+            };
+            if a_held_program && command_words_after(&toks, i).take(2).any(fills_for_it) {
                 return true;
             }
             if !fills(tok) {
@@ -1410,14 +1427,16 @@ fn command_words_after<'a>(toks: &'a [&'a str], i: usize) -> impl Iterator<Item 
 /// A whitespace-split word as the program or a command word it may be: its quotes and
 /// backslashes taken out, the characters that open a group or a substitution before it and
 /// those that close one after it trimmed, lower-cased and read as a file name ([`base_lower`]),
-/// so `"gh"`, `$(gh` and `/usr/bin/gh` are each `gh`.
+/// so `"gh"`, `$(gh`, ``x=`gh`` and `/usr/bin/gh` are each `gh`.
 fn bare_word(tok: &str) -> String {
     let unquoted: String = tok
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
+    // What an assignment in front of it gives the name (`x=$(gh`, ``x=`gh``).
+    let value = unquoted.rsplit('=').next().unwrap_or_default();
     base_lower(
-        unquoted
+        value
             .trim_start_matches(['(', '{', '!', '`', '$'])
             .trim_end_matches([';', ')', '&', '|', '}', '`']),
     )
@@ -1475,7 +1494,7 @@ fn floor_as_written(cmd: &str, unattended: bool, depth: usize) -> Option<String>
     // A heredoc body nothing runs is data, and only the substitutions of one the shell
     // expands run (#6293).
     let runs = crate::heredoc::commands_a_shell_runs_without_the_hedge(cmd);
-    if lines_unplaced_may_publish(cmd, &runs) {
+    if lines_unplaced_may_publish(cmd, &runs, depth == 0) {
         return Some(format!("{fix}{} {LINES_UNPLACED}", merge::UNREADABLE));
     }
     let mut segments = match &read_once {
@@ -4126,6 +4145,20 @@ mod tests {
         ]);
     }
 
+    /// A backtick that closes the substitution or code span a held program stands in fills
+    /// nothing in for it, and an escaped one, which nests a substitution there, does.
+    #[test]
+    fn a_backtick_that_closes_a_held_programs_span_fills_in_nothing() {
+        assert!(!may_name_a_held_verb(
+            "echo \"run `purlis worktree commit` or `gh pr view`\"",
+            true
+        ));
+        assert!(!may_name_a_held_verb("x=`gh pr view 5`", true));
+        assert!(may_name_a_held_verb("x=`gh pr \\`printf me\\`rge 5`", true));
+        assert!(may_name_a_held_verb("x=`gh pr $v 5`", true));
+        assert!(may_name_a_held_verb("echo `gh` `pr` `merge`", true));
+    }
+
     /// A word filled in away from a held program or a held command's words is no held command,
     /// and the texts stay let through.
     #[test]
@@ -4160,7 +4193,7 @@ mod tests {
                     let body = line.repeat(times * 8_192 / line.len());
                     let cmd = format!("echo y \\\\\n{body}gh pr me${{x}}rge {times}{n}\necho '");
                     let began = Instant::now();
-                    let said = may_name_a_held_verb(&cmd);
+                    let said = may_name_a_held_verb(&cmd, true);
                     (began.elapsed(), said)
                 })
                 .min_by_key(|(took, _)| *took)
